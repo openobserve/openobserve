@@ -68,10 +68,14 @@ import {
   toneOfSigmaLevel,
   type SeverityTone,
 } from "@/utils/security/severity";
-import { b64EncodeUnicode, formatEventCount } from "@/utils/formatters";
+import { b64EncodeUnicode, formatEventCount, uiIntlLocale } from "@/utils/formatters";
 import { displayOrder, positionOf, stepRow, type NavTable } from "@/utils/security/recordNav";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import { matchesAnyKey } from "@/utils/filterKeys";
+import { useQuery } from "@tanstack/vue-query";
+import { caseStatsQuery } from "@/services/securityCases.queries";
+import type { DetectionVerdicts, StatsWindow } from "@/services/securityCases";
+import { MIN_FP_SAMPLE, fpRateOf, fpRateSortValue } from "@/utils/security/cases";
 
 const { t } = useI18nTyped();
 const store = useStore();
@@ -80,7 +84,7 @@ const router = useRouter();
 const orgId = computed(() => store.state.selectedOrganization?.identifier ?? "");
 const { confirm } = useConfirmDialog();
 // Creating, editing and running detections is authoring (POST); deleting one is admin (DELETE).
-const { loaded: accessLoaded, canAuthor, canAdmin } = useSecurityAccess();
+const { loaded: accessLoaded, canEnter, canAuthor, canAdmin } = useSecurityAccess();
 const {
   shown: autoResolveShown,
   savedFor: autoResolvesOf,
@@ -184,6 +188,8 @@ interface Row {
   lastOutcome: string;
   schedule: string;
   isSiem: boolean;
+  /** Verdicts on its cases closed in the FP window; absent when none closed. */
+  verdicts: DetectionVerdicts | null;
   entry: DetectionRow;
 }
 
@@ -202,6 +208,21 @@ function scheduleOf(alert: Record<string, any>): string {
   const tc = alert.trigger_condition;
   if (!tc?.frequency || !tc?.period) return "—";
   return t("siem.detections.scheduleValue", { every: tc.frequency, over: tc.period });
+}
+
+// A month, so most detections have the five verdicts their rate needs.
+const FP_WINDOW: StatsWindow = "30d";
+const verdictStats = useQuery(() => ({
+  ...caseStatsQuery(orgId.value, FP_WINDOW, true),
+  enabled: !!orgId.value && canEnter.value,
+}));
+const percent = computed(
+  () => new Intl.NumberFormat(uiIntlLocale(), { style: "percent", maximumFractionDigits: 0 }),
+);
+// Only the button re-reads the verdicts: mount and org changes already start the query.
+function refreshAll() {
+  void verdictStats.refetch();
+  void refresh();
 }
 
 const scoped = computed<Row[]>(() =>
@@ -225,6 +246,7 @@ const scoped = computed<Row[]>(() =>
       lastOutcome: String(alert.last_outcome ?? ""),
       schedule: scheduleOf(alert),
       isSiem: entry.meta.isSiem,
+      verdicts: (alert.id && verdictStats.data.value?.by_detection?.[String(alert.id)]) || null,
       entry,
     };
   }),
@@ -369,6 +391,18 @@ const columns = computed<OTableColumnDef<Row>[]>(() => [
     accessorKey: "firings",
     size: 150,
     sortable: true,
+  },
+  {
+    id: "fpRate",
+    header: t("siem.detections.column.fpRate"),
+    accessorFn: (r) => fpRateSortValue(r.verdicts),
+    size: 150,
+    hideable: true,
+    sortable: true,
+    meta: {
+      align: "right",
+      headerTooltip: t("siem.detections.fpRate.hint", { min: MIN_FP_SAMPLE }),
+    },
   },
   {
     id: "lastRun",
@@ -998,7 +1032,7 @@ watch(orgId, () => void refresh());
             icon-left="refresh"
             :loading="loading"
             data-test="security-detections-refresh"
-            @click="refresh"
+            @click="refreshAll"
           >
             <OTooltip side="bottom" :content="t('siem.detections.refresh')" />
           </OButton>
@@ -1108,6 +1142,36 @@ watch(orgId, () => void refresh());
             <OTimeCell :value="row.lastFiredUs" unit="us" class="text-xs" />
           </div>
           <span v-else class="text-text-secondary">{{ firingsLoading ? "…" : "—" }}</span>
+        </template>
+        <template #cell-fpRate="{ row }">
+          <span
+            v-if="fpRateOf(row.verdicts) !== null"
+            class="tabular-nums"
+            :data-test="`security-detections-fp-rate-${row.id}`"
+            >{{ percent.format(fpRateOf(row.verdicts) ?? 0)
+            }}<OTooltip
+              :content="
+                t('siem.detections.fpRate.detail', {
+                  fp: row.verdicts?.fp ?? 0,
+                  total: row.verdicts?.total ?? 0,
+                })
+              "
+          /></span>
+          <span
+            v-else-if="row.verdicts?.total"
+            class="text-text-secondary text-xs"
+            :data-test="`security-detections-fp-rate-${row.id}`"
+            >{{ t("siem.detections.fpRate.tooFew")
+            }}<OTooltip
+              :content="
+                t(
+                  'siem.detections.fpRate.tooFewHint',
+                  { n: row.verdicts.total, min: MIN_FP_SAMPLE },
+                  row.verdicts.total,
+                )
+              "
+          /></span>
+          <span v-else class="text-text-secondary">—</span>
         </template>
         <template #cell-lastRun="{ row }">
           <div v-if="row.lastRunUs" class="flex min-w-0 items-center gap-2">

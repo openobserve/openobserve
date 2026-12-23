@@ -304,9 +304,8 @@ SELECT * FROM pipeline WHERE org = $1 AND source_type = $2 AND stream_org = $3 A
         let row = sqlx::query(query)
             .bind(pipeline_id)
             .fetch_optional(&pool)
-            .await
-            .map_err(|_| Error::from(DbError::KeyNotExists(pipeline_id.to_string())))?;
-        super::decode_row(pipeline_id, row)
+            .await;
+        super::decode_fetched(pipeline_id, row)
     }
 
     async fn get_with_same_source_stream(&self, pipeline: &Pipeline) -> Result<Vec<Pipeline>> {

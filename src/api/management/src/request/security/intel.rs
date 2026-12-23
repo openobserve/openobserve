@@ -21,7 +21,7 @@ use config::meta::{
 use futures::{StreamExt, stream};
 use o2_enterprise::enterprise::security::{
     intel::{
-        self, ValidateRequest,
+        self, ListChange, ValidateRequest,
         plan::{
             MAX_SIGHTING_SERIES, MAX_SWEEP_INDICATORS, MAX_SWEEP_STREAMS, SWEEP_CONCURRENCY,
             SightingSeries, SightingsRequest, SightingsResponse, SweepRequest, SweepResponse,
@@ -51,6 +51,27 @@ const READ_REFUSED: &str = "Threat intel needs the Security permission";
 
 const MAX_SWEEP_RANGE_MICROS: i64 = 30 * 24 * 3600 * 1_000_000;
 
+/// SweepSecurityIntel
+#[utoipa::path(
+    post,
+    path = "/{org_id}/security/intel/sweep",
+    context_path = "/api",
+    tag = "Security",
+    operation_id = "SweepSecurityIntel",
+    summary = "Sweep Security sources for threat-intel indicators",
+    description = "Searches the given Security source streams for the indicators, with the caller's own search permissions, and returns sightings per indicator plus how many indicators were fully checked",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path, description = "Organization name")),
+    request_body(content = inline(SweepRequest), description = "Indicators, Security source streams and time window", content_type = "application/json"),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = inline(SweepResponse)),
+        (status = 400, description = "Bad Request", content_type = "application/json"),
+        (status = 403, description = "Forbidden", content_type = "application/json"),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "category": "security", "description": "Search Security source streams for threat-intel indicators (IPs, domains, hashes, URLs) over a window of at most 30 days and return where each was seen; read-only"}))
+    ),
+)]
 pub async fn sweep(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -237,18 +258,21 @@ pub async fn validate(
     MetaHttpResponse::json(intel::validate(&req))
 }
 
-/// A threat-intel list write or delete also needs that Security grant, not just enrichment's.
+/// A threat-intel list change also needs its Security grant, not just enrichment's.
 pub async fn guard_intel_list(
     org_id: &str,
     user_id: &str,
     table: &str,
-    method: &str,
+    change: ListChange,
 ) -> Result<(), Response> {
-    require_permission(
-        openobserve_core::security::try_intel_list_write_allowed(org_id, user_id, table, method)
-            .await,
-        openobserve_core::security::INTEL_LIST_REFUSED,
+    super::guard_security(
+        org_id,
+        user_id,
+        change.method(),
+        intel::is_intel_list(table),
+        change.refusal(),
     )
+    .await
 }
 
 fn validate_sweep_range(start_time: i64, end_time: i64) -> Result<(), &'static str> {
@@ -318,24 +342,49 @@ mod tests {
     #[tokio::test]
     async fn test_non_intel_tables_pass_without_a_security_grant() {
         let stranger = format!("{}@example.com", config::ider::ksuid());
-        assert!(
-            guard_intel_list("org", &stranger, "geoip", "POST")
-                .await
-                .is_ok()
-        );
-        assert!(
-            guard_intel_list("org", &stranger, "geoip", "DELETE")
-                .await
-                .is_ok()
-        );
+        for change in [ListChange::Edit, ListChange::Delete] {
+            assert!(
+                guard_intel_list("org", &stranger, "geoip", change)
+                    .await
+                    .is_ok()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_the_security_author_grant_deletes_a_list_and_the_refusal_names_the_delete() {
+        let engineer = format!("{}@example.com", config::ider::ksuid());
+        super::super::tests::grant(&engineer, &["GET", "POST"]);
+        for change in [ListChange::Delete, ListChange::RemoveIndicators] {
+            assert!(
+                guard_intel_list("org", &engineer, "ioc_owned", change)
+                    .await
+                    .is_ok(),
+                "{change:?}"
+            );
+        }
+        let reader = format!("{}@example.com", config::ider::ksuid());
+        super::super::tests::grant(&reader, &["GET"]);
+        let refused = guard_intel_list("org", &reader, "ioc_owned", ListChange::Delete)
+            .await
+            .unwrap_err();
+        let body = axum::body::to_bytes(refused.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.contains("Deleting a threat-intel list"), "{text}");
     }
 
     #[tokio::test]
     async fn test_intel_lists_are_checked_against_the_security_grant() {
         let stranger = format!("{}@example.com", config::ider::ksuid());
-        for (table, method) in [("ioc_feed", "POST"), ("threat_intel_x", "DELETE")] {
+        for (table, change) in [
+            ("ioc_feed", ListChange::Edit),
+            ("threat_intel_x", ListChange::RemoveIndicators),
+        ] {
+            let method = change.method();
             let allowed = super::super::try_security_allowed("org", &stranger, method).await;
-            let res = guard_intel_list("org", &stranger, table, method).await;
+            let res = guard_intel_list("org", &stranger, table, change).await;
             match allowed {
                 Ok(allowed) => {
                     assert_eq!(res.is_ok(), allowed, "{table} {method}");

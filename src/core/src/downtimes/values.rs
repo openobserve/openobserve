@@ -456,7 +456,7 @@ pub async fn search_values(
     let timeout_secs = plan.deadline.as_secs().max(1) as i64;
     let rows = plan.rows_per_stream;
     let found = run_parallel(queries, plan.deadline, move |query| async move {
-        match run_search(org, &query, start, end, rows, timeout_secs).await {
+        match run_search(org, user_id, &query, start, end, rows, timeout_secs).await {
             Ok((hits, partial)) => (
                 hits.iter()
                     .filter_map(|hit| hit_value(hit, &query))
@@ -735,6 +735,7 @@ async fn may_search(
 
 async fn run_search(
     org: &str,
+    user_id: &str,
     query: &StreamQuery,
     start_time: i64,
     end_time: i64,
@@ -745,7 +746,9 @@ async fn run_search(
         .with_size(rows as i64)
         .with_timeout(timeout_secs);
     let trace_id = config::ider::generate();
-    let input = SearchInput::internal(&trace_id, org, query.stream_type, req);
+    // Run as the caller so per-user row filters, such as the triggers SIEM rows, apply.
+    let input =
+        SearchInput::internal(&trace_id, org, query.stream_type, req).with_user_id(Some(user_id));
     let resp = search_service::search(input).await?;
     Ok((resp.hits, resp.is_partial))
 }

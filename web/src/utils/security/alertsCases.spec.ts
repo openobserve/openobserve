@@ -18,6 +18,8 @@ import {
   caseDetections,
   caseFirings,
   firingRange,
+  fpRateOf,
+  fpRateSortValue,
   groupValueRows,
   timeToClose,
   toTimeline,
@@ -368,5 +370,16 @@ describe("case times", () => {
     });
     expect(raised.key).toBe("detectionJoinedRaised");
     expect(raised.params).toMatchObject({ rule: "Spray", level: "—", from: "P2", to: "P1" });
+  });
+});
+
+describe("false positive rate", () => {
+  it("is shown from five verdicts and sorts ahead of too few and none", () => {
+    expect(fpRateOf({ fp: 2, total: 5 })).toBe(0.4);
+    expect(fpRateOf({ fp: 4, total: 4 })).toBeNull();
+    expect(fpRateOf(undefined)).toBeNull();
+    expect(fpRateSortValue({ fp: 0, total: 6 })).toBe(0);
+    expect(fpRateSortValue({ fp: 1, total: 1 })).toBe(-1);
+    expect(fpRateSortValue(null)).toBe(-2);
   });
 });

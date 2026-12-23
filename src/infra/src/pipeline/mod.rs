@@ -318,6 +318,21 @@ where
     decoded
 }
 
+/// [`decode_row`] of a fetch; only a fetch that found no row is `KeyNotExists`, never a failed one.
+pub(crate) fn decode_fetched<R>(
+    pipeline_id: &str,
+    fetched: sqlx::Result<Option<R>>,
+) -> Result<Decoded>
+where
+    R: sqlx::Row,
+    for<'r> Pipeline: sqlx::FromRow<'r, R>,
+    for<'r> &'r str: sqlx::ColumnIndex<R>,
+    for<'r> String: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
+    for<'r> bool: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
+{
+    decode_row(pipeline_id, fetched?)
+}
+
 /// Decodes the row `get_by_id` found; one this version cannot read is not a missing key.
 pub(crate) fn decode_row<R>(pipeline_id: &str, row: Option<R>) -> Result<Decoded>
 where

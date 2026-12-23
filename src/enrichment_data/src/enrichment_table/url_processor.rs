@@ -435,7 +435,7 @@ async fn process_single_url_job(org_id: &str, table_name: &str) -> Result<()> {
 
         match result {
             // ===== SUCCESS PATH =====
-            Ok((records, bytes)) => {
+            Ok((records, bytes, left_out)) => {
                 log::info!(
                     "[ENRICHMENT::URL] Successfully processed job {} for {}/{}: {} records, {} bytes",
                     job_id,
@@ -471,6 +471,8 @@ async fn process_single_url_job(org_id: &str, table_name: &str) -> Result<()> {
 
                 // Mark as completed (progress already updated during processing)
                 job.mark_completed();
+                // A list feed's skipped rows are reported on the completed job, not as a failure.
+                job.error_message = left_out;
                 if let Err(e) = save_url_job(&job).await {
                     log::error!(
                         "[ENRICHMENT::URL] Failed to mark job {} as completed: {}",
@@ -1390,9 +1392,85 @@ impl UrlCsvProcessor {
     }
 }
 
+/// A guarded feed's lock token and list rules, kept across one job's batches.
+#[derive(Clone)]
+struct FeedList {
+    fence: super::write_lock::Fence,
+    #[cfg(feature = "enterprise")]
+    rows: std::sync::Arc<
+        std::sync::Mutex<o2_enterprise::enterprise::security::intel::lists::ListRows>,
+    >,
+}
+
+impl FeedList {
+    /// An appending job dedups against the stored rows; a replacing one starts empty.
+    async fn start(
+        lock: &super::write_lock::TableWriteLock,
+        org_id: &str,
+        stream_name: &str,
+        appending: bool,
+    ) -> Result<Self> {
+        let fence = lock
+            .fence()
+            .cloned()
+            .ok_or_else(|| anyhow!("the list's write lock carries no token"))?;
+        #[cfg(feature = "enterprise")]
+        {
+            use o2_enterprise::enterprise::security::intel::lists::ListRows;
+
+            let stored = if appending {
+                super::snapshot::read_complete_rows(org_id, stream_name).await?
+            } else {
+                Vec::new()
+            };
+            Ok(Self {
+                fence,
+                rows: std::sync::Arc::new(std::sync::Mutex::new(ListRows::new(&stored))),
+            })
+        }
+        #[cfg(not(feature = "enterprise"))]
+        {
+            let _ = (org_id, stream_name, appending);
+            Ok(Self { fence })
+        }
+    }
+
+    fn admit(
+        &self,
+        batch: Vec<json::Map<String, json::Value>>,
+    ) -> Vec<json::Map<String, json::Value>> {
+        #[cfg(feature = "enterprise")]
+        {
+            self.rows
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .admit(batch)
+        }
+        #[cfg(not(feature = "enterprise"))]
+        batch
+    }
+
+    /// The rows the rules left out, or an error when the feed held no valid row at all.
+    fn finish(&self) -> Result<Option<String>> {
+        #[cfg(feature = "enterprise")]
+        {
+            let rows = self.rows.lock().unwrap_or_else(|p| p.into_inner());
+            if rows.added + rows.duplicates == 0 {
+                return Err(anyhow!(
+                    "the feed held no valid indicator ({} invalid rows), so the list was left as it was",
+                    rows.invalid
+                ));
+            }
+            Ok(rows.feed_summary())
+        }
+        #[cfg(not(feature = "enterprise"))]
+        Ok(None)
+    }
+}
+
 /// Process enrichment table URL by fetching and saving in batches
 ///
-/// Returns: (total_records, total_bytes)
+/// Returns: (total_records, total_bytes, what a threat-intel list's rules left out)
 ///
 /// This function handles both fresh downloads and resume scenarios:
 /// - If job.supports_range == true and job.last_byte_position > 0: Attempts resume
@@ -1403,9 +1481,23 @@ async fn process_enrichment_table_url(
     url: &str,
     append_data: bool,
     job: &EnrichmentTableUrlJob,
-) -> Result<(i64, u64)> {
+) -> Result<(i64, u64, Option<String>)> {
     let (processor, redactor) = job_processor(org_id, table_name, url).await?;
-    let fetched = fetch_job_url(org_id, table_name, append_data, job, &processor).await;
+    let stream_name = config::utils::schema::format_stream_name(table_name.to_string());
+    // A list is held for the whole download, so dedup and the cap span its batches.
+    let lock = super::write_lock::TableWriteLock::acquire_if_guarded(org_id, &stream_name).await?;
+    let fetched = fetch_job_url(
+        org_id,
+        table_name,
+        append_data,
+        job,
+        &processor,
+        lock.as_ref(),
+    )
+    .await;
+    if let Some(lock) = lock {
+        lock.release().await;
+    }
     redacted(redactor.as_ref(), fetched)
 }
 
@@ -1470,7 +1562,8 @@ async fn fetch_job_url(
     append_data: bool,
     job: &EnrichmentTableUrlJob,
     processor: &UrlCsvProcessor,
-) -> Result<(i64, u64)> {
+    lock: Option<&super::write_lock::TableWriteLock>,
+) -> Result<(i64, u64, Option<String>)> {
     let url = processor.url();
 
     // Determine if we should attempt resume
@@ -1574,6 +1667,14 @@ async fn fetch_job_url(
 
     // Determine if we're resuming (important for append behavior)
     let is_resuming = resume_from_byte.is_some();
+    let feed = match lock {
+        Some(lock) => {
+            let stream_name = config::utils::schema::format_stream_name(table_name.to_string());
+            Some(FeedList::start(lock, org_id, &stream_name, append_data || is_resuming).await?)
+        }
+        None => None,
+    };
+    let saved_any = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 
     // Clone Arc references for the callback
     let total_records_clone = total_records.clone();
@@ -1602,9 +1703,31 @@ async fn fetch_job_url(
             let total_bytes = total_bytes_clone.clone();
             let has_schema = has_schema_clone.clone();
             let last_batch_timestamp = last_batch_timestamp_clone.clone();
+            let feed = feed.clone();
+            let saved_any = saved_any.clone();
 
             async move {
-                let is_first_batch = batch_idx == 0;
+                let records = match &feed {
+                    Some(feed) => feed.admit(records),
+                    None => records,
+                };
+                // A list's batch that keeps no row writes nothing, so it can never empty the list.
+                if feed.is_some() && records.is_empty() {
+                    return Ok(());
+                }
+                // A list is charged for the rows it keeps, not for the duplicates it dropped.
+                let stored_bytes = match &feed {
+                    Some(_) => records
+                        .iter()
+                        .map(|r| json::estimate_json_bytes(&json::Value::Object(r.clone())) as u64)
+                        .sum(),
+                    None => batch_bytes,
+                };
+                // A list replaces on its first stored batch, which may not be the first fetched.
+                let is_first_batch = match feed {
+                    Some(_) => !saved_any.load(std::sync::atomic::Ordering::Relaxed),
+                    None => batch_idx == 0,
+                };
                 let record_count = records.len();
 
                 log::info!(
@@ -1635,10 +1758,12 @@ async fn fetch_job_url(
                     records,
                     should_append,
                     is_first_batch,
+                    feed.as_ref().map(|feed| &feed.fence),
                 )
                 .await
                 {
                     Ok((batch_schema, batch_timestamp)) => {
+                        saved_any.store(true, std::sync::atomic::Ordering::Relaxed);
                         if is_first_batch {
                             // If first batch returned empty schema, we can't proceed
                             if batch_schema.fields().is_empty() {
@@ -1661,7 +1786,7 @@ async fn fetch_job_url(
 
                         // Update totals
                         total_records.fetch_add(record_count as i64, std::sync::atomic::Ordering::Relaxed);
-                        total_bytes.fetch_add(batch_bytes, std::sync::atomic::Ordering::Relaxed);
+                        total_bytes.fetch_add(stored_bytes, std::sync::atomic::Ordering::Relaxed);
 
                         log::info!(
                             "[ENRICHMENT::URL] {}/{} - Successfully saved batch {}",
@@ -1730,6 +1855,10 @@ async fn fetch_job_url(
             table_name
         ));
     }
+    let left_out = match &feed {
+        Some(feed) => feed.finish()?,
+        None => None,
+    };
 
     // Extract final totals
     let final_total_records = total_records.load(std::sync::atomic::Ordering::Relaxed);
@@ -1756,7 +1885,23 @@ async fn fetch_job_url(
         table_name
     );
 
-    // Get schema from stream_schema_map
+    // A feed that stored nothing still shows rows an earlier attempt committed without a cutoff.
+    if let Some(feed) = &feed
+        && !saved_any.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        log::info!("[ENRICHMENT::URL] {org_id}/{table_name} - The feed stored no new row");
+        let hold = held(&feed.fence, &stream_name).await?;
+        if let Err(res) = super::reconcile_cutoff(&hold, org_id, &stream_name).await {
+            return Err(anyhow!(
+                "enrichment table [{stream_name}] stats were not published ({})",
+                res.status()
+            ));
+        }
+        hold.commit().await?;
+        super::notify(org_id, &stream_name).await;
+        super::sync_regions(&feed.fence, org_id, &stream_name).await?;
+        return Ok((final_total_records, final_total_bytes, left_out));
+    }
 
     let mut stream_schema_map: HashMap<String, infra::schema::SchemaCache> = HashMap::new();
     stream_schema_exists(
@@ -1780,32 +1925,27 @@ async fn fetch_job_url(
     };
     let total_expected_size_in_bytes = current_size_in_bytes + final_total_bytes as f64;
 
-    // Update meta table stats
-    let mut enrich_meta_stats = db::enrichment_table::get_meta_table_stats(org_id, &stream_name)
-        .await
-        .unwrap_or_default();
-
-    if !append_data {
-        enrich_meta_stats.start_time = started_at;
-    }
-    if enrich_meta_stats.start_time == 0 {
-        enrich_meta_stats.start_time =
-            db::enrichment_table::get_start_time(org_id, &stream_name).await;
-    }
-    enrich_meta_stats.end_time = timestamp;
-    enrich_meta_stats.size = total_expected_size_in_bytes as i64;
-
-    // The stream_stats table takes some time to update, so we need to update the enrichment table
-    // size in the meta table to avoid exceeding the `ZO_ENRICHMENT_TABLE_LIMIT`.
-    if let Err(e) =
-        db::enrichment_table::update_meta_table_stats(org_id, &stream_name, enrich_meta_stats).await
+    let hold = match &feed {
+        Some(feed) => Some(held(&feed.fence, &stream_name).await?),
+        None => None,
+    };
+    if let Err(res) = super::publish_stats(
+        hold.as_ref(),
+        org_id,
+        &stream_name,
+        (!append_data).then_some(started_at),
+        timestamp,
+        total_expected_size_in_bytes as i64,
+    )
+    .await
     {
-        log::error!(
-            "[ENRICHMENT::URL] {}/{} - Error updating meta table stats: {}",
-            org_id,
-            table_name,
-            e
-        );
+        return Err(anyhow!(
+            "enrichment table [{stream_name}] stats were not published ({}); the job did not complete",
+            res.status()
+        ));
+    }
+    if let Some(hold) = hold {
+        hold.commit().await?;
     }
 
     // Notify update
@@ -1819,6 +1959,9 @@ async fn fetch_job_url(
             e
         );
     }
+    if let Some(feed) = &feed {
+        super::sync_regions(&feed.fence, org_id, &stream_name).await?;
+    }
 
     log::info!(
         "[ENRICHMENT::URL] {}/{} - Completed processing: {} total records, {} total bytes",
@@ -1828,7 +1971,21 @@ async fn fetch_job_url(
         final_total_bytes
     );
 
-    Ok((final_total_records, final_total_bytes))
+    Ok((final_total_records, final_total_bytes, left_out))
+}
+
+/// The hold a guarded feed's step runs in; an error once another writer took the list.
+async fn held(
+    fence: &super::write_lock::Fence,
+    stream_name: &str,
+) -> Result<super::write_lock::FenceHold> {
+    fence.hold().await?.ok_or_else(|| lost_lock(stream_name))
+}
+
+fn lost_lock(stream_name: &str) -> anyhow::Error {
+    anyhow!(
+        "enrichment table [{stream_name}] write lock passed to another writer; nothing was written"
+    )
 }
 
 /// Batch-optimized version of save_enrichment_data for URL processing.
@@ -1847,22 +2004,7 @@ async fn save_enrichment_batch(
     payload: Vec<json::Map<String, json::Value>>,
     append_data: bool,
     is_first_batch: bool,
-) -> Result<(arrow_schema::Schema, i64)> {
-    let stream_name = config::utils::schema::format_stream_name(table_name.to_string());
-    let lock = super::write_lock::TableWriteLock::acquire_if_guarded(org_id, &stream_name).await?;
-    let res = save_batch_unlocked(org_id, table_name, payload, append_data, is_first_batch).await;
-    if let Some(lock) = lock {
-        lock.release().await;
-    }
-    res
-}
-
-async fn save_batch_unlocked(
-    org_id: &str,
-    table_name: &str,
-    payload: Vec<json::Map<String, json::Value>>,
-    append_data: bool,
-    is_first_batch: bool,
+    fence: Option<&super::write_lock::Fence>,
 ) -> Result<(arrow_schema::Schema, i64)> {
     use config::{
         SIZE_IN_MB, TIMESTAMP_COL_NAME,
@@ -1896,12 +2038,18 @@ async fn save_batch_unlocked(
         return Err(anyhow!(violation));
     }
 
+    let hold = match fence {
+        Some(fence) => Some(held(fence, &stream_name).await?),
+        None => None,
+    };
     let mut stream_schema_map: HashMap<String, infra::schema::SchemaCache> = HashMap::new();
     // Only the first batch may replace the table; later batches add to what it wrote.
+    let appending = append_data || !is_first_batch;
     let upload = super::upload::begin_upload(
         org_id,
         &stream_name,
-        append_data || !is_first_batch,
+        appending,
+        hold.is_some(),
         &mut stream_schema_map,
     )
     .await;
@@ -1963,6 +2111,21 @@ async fn save_batch_unlocked(
     .await
     .map_err(|e| anyhow!("Error checking schema: {}", e))?;
 
+    if let Some(hold) = hold {
+        // A guarded replace deletes its rows whether or not a schema survived an interrupted one.
+        if !crate::enrichment::storage::database::store_held(
+            &hold,
+            &stream_name,
+            &records,
+            timestamp,
+            !appending,
+        )
+        .await?
+        {
+            return Err(lost_lock(&stream_name));
+        }
+        hold.commit().await?;
+    }
     if records.is_empty() {
         // Return empty schema if no records
         return Ok((arrow_schema::Schema::empty(), timestamp));
@@ -1981,6 +2144,10 @@ async fn save_batch_unlocked(
         return Ok((schema, timestamp));
     }
 
+    // A guarded table's rows went to the database in the fenced write above.
+    if fence.is_some() {
+        return Ok((schema, timestamp));
+    }
     // Store data based on size threshold
     // If data size is less than the merge threshold, store in database
     // Otherwise, store directly to remote storage
@@ -2537,6 +2704,179 @@ mod tests {
             }
         });
         (format!("http://127.0.0.1:{port}"), seen)
+    }
+
+    /// A local server answering every request with `body` as CSV.
+    #[cfg(feature = "enterprise")]
+    async fn serve_csv(body: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 65536];
+                let _ = sock.read(&mut buf).await;
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(reply.as_bytes()).await;
+            }
+        });
+        format!("http://127.0.0.1:{port}/feed.csv")
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_feed_of_only_stored_indicators_keeps_the_list_visible() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_feed_of_only_stored_indicators_keeps_the_list_visible"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+                // Its own SQLite file, so its migration never waits on the parent's tests.
+                ("ZO_DATA_DB_DIR", "./data/openobserve/db_dup_feed/"),
+            ],
+            || async {
+                crate::meta_store().await;
+                let table = format!("ioc_dup_feed_{}", config::ider::generate_trace_id());
+                let rows = ["1.2.3.4", "5.6.7.8"]
+                    .map(|ip| json::Map::from_iter([("indicator".to_string(), json::json!(ip))]));
+                let saved =
+                    super::super::save_enrichment_data("org1", &table, rows.to_vec(), false)
+                        .await
+                        .unwrap();
+                assert!(saved.status().is_success());
+                let cutoff = || async {
+                    infra::table::enrichment_tables::get_meta_stats_primary("org1", &table)
+                        .await
+                        .unwrap()
+                        .end_time
+                };
+                let before = cutoff().await;
+                let url = serve_csv("indicator\n1.2.3.4\n5.6.7.8\n").await;
+                let job =
+                    EnrichmentTableUrlJob::new("org1".into(), table.clone(), url.clone(), true);
+                let processor = UrlCsvProcessor::new(url);
+                let lock = super::super::write_lock::TableWriteLock::acquire("org1", &table)
+                    .await
+                    .unwrap();
+                let fetched =
+                    fetch_job_url("org1", &table, true, &job, &processor, Some(&lock)).await;
+                lock.release().await;
+                let (_, _, left_out) = fetched.unwrap();
+                assert!(left_out.unwrap_or_default().contains("2 duplicates"));
+                assert_eq!(cutoff().await, before, "the stored rows stay visible");
+            },
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_feed_is_charged_for_the_rows_it_keeps_not_the_duplicates_it_dropped() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_feed_is_charged_for_the_rows_it_keeps_not_the_duplicates_it_dropped"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+                ("ZO_DATA_DB_DIR", "./data/openobserve/db_feed_size/"),
+            ],
+            || async {
+                crate::meta_store().await;
+                let table = format!("ioc_feed_size_{}", config::ider::generate_trace_id());
+                let row = json::Map::from_iter([("indicator".to_string(), json::json!("1.2.3.4"))]);
+                let saved = super::super::save_enrichment_data("org1", &table, vec![row], false)
+                    .await
+                    .unwrap();
+                assert!(saved.status().is_success());
+                let body = format!("indicator\n{}5.6.7.8\n", "1.2.3.4\n".repeat(5_000));
+                let url = serve_csv(Box::leak(body.into_boxed_str())).await;
+                let job =
+                    EnrichmentTableUrlJob::new("org1".into(), table.clone(), url.clone(), true);
+                let processor = UrlCsvProcessor::new(url);
+                let lock = super::super::write_lock::TableWriteLock::acquire("org1", &table)
+                    .await
+                    .unwrap();
+                let fetched =
+                    fetch_job_url("org1", &table, true, &job, &processor, Some(&lock)).await;
+                lock.release().await;
+                fetched.unwrap();
+                let size = infra::table::enrichment_tables::get_meta_stats_primary("org1", &table)
+                    .await
+                    .unwrap()
+                    .size;
+                assert!(
+                    size < 1_000,
+                    "two stored indicators were charged {size} bytes"
+                );
+            },
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_retried_duplicate_only_feed_shows_rows_an_earlier_attempt_committed() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_retried_duplicate_only_feed_shows_rows_an_earlier_attempt_committed"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+                ("ZO_DATA_DB_DIR", "./data/openobserve/db_feed_retry/"),
+            ],
+            || async {
+                crate::meta_store().await;
+                let table = format!("ioc_feed_retry_{}", config::ider::generate_trace_id());
+                let row = json::Map::from_iter([("indicator".to_string(), json::json!("1.2.3.4"))]);
+                let saved = super::super::save_enrichment_data("org1", &table, vec![row], false)
+                    .await
+                    .unwrap();
+                assert!(saved.status().is_success());
+                let cutoff = || async {
+                    infra::table::enrichment_tables::get_meta_stats_primary("org1", &table)
+                        .await
+                        .unwrap()
+                        .end_time
+                };
+                let lock = super::super::write_lock::TableWriteLock::acquire("org1", &table)
+                    .await
+                    .unwrap();
+                // The first attempt's batch committed, then publishing its cutoff failed.
+                let hidden_at = cutoff().await + 1_000;
+                let hold = held(lock.fence().unwrap(), &table).await.unwrap();
+                let hidden = json::json!({"indicator": "5.6.7.8", "_timestamp": hidden_at});
+                crate::enrichment::storage::database::store_held(
+                    &hold,
+                    &table,
+                    &[hidden],
+                    hidden_at,
+                    false,
+                )
+                .await
+                .unwrap();
+                hold.commit().await.unwrap();
+                let url = serve_csv("indicator\n1.2.3.4\n5.6.7.8\n").await;
+                let job =
+                    EnrichmentTableUrlJob::new("org1".into(), table.clone(), url.clone(), true);
+                let processor = UrlCsvProcessor::new(url);
+                let fetched =
+                    fetch_job_url("org1", &table, true, &job, &processor, Some(&lock)).await;
+                lock.release().await;
+                fetched.unwrap();
+                assert!(
+                    cutoff().await >= hidden_at,
+                    "the retry made the committed row visible"
+                );
+            },
+        );
     }
 
     /// The rows fetched from `template` with `{{secrets.P}}` rendered as `value`, or the error.

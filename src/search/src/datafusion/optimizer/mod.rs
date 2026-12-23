@@ -81,9 +81,11 @@ use crate::{
     datafusion::{
         optimizer::{
             add_sort_and_limit::AddSortAndLimitRule,
-            analyzer::shared_subplan::MarkSharedSubplanRule,
-            like_to_str_match::RewriteLikeToStrMatch, limit_join_right_side::LimitJoinRightSide,
-            rewrite_histogram::RewriteHistogram, shared_subplan::StripDivergedSharedSubplanRule,
+            analyzer::{hidden_rows::HideRowsRule, shared_subplan::MarkSharedSubplanRule},
+            like_to_str_match::RewriteLikeToStrMatch,
+            limit_join_right_side::LimitJoinRightSide,
+            rewrite_histogram::RewriteHistogram,
+            shared_subplan::StripDivergedSharedSubplanRule,
         },
         physical_optimizer::{
             aggregate_topk::AggregateTopkRule,
@@ -101,8 +103,15 @@ use crate::{
     sql::Sql,
 };
 
-pub fn generate_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
+pub fn generate_analyzer_rules(sql: &Sql) -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
     let mut rules: Vec<Arc<dyn AnalyzerRule + Send + Sync>> = Vec::new();
+    // Before shared-subplan marking, which prunes columns the filter reads.
+    if !sql.hidden_rows.is_empty() {
+        rules.push(Arc::new(HideRowsRule::new(
+            sql.hidden_rows.clone(),
+            sql.stream_type,
+        )));
+    }
     if config::get_config().search.feature_shared_cte_enabled {
         rules.push(Arc::new(MarkSharedSubplanRule::new()));
     }
@@ -425,6 +434,7 @@ mod tests {
             histogram_offset: Some(0),
             sorted_by_time: false,
             raw_streams: Default::default(),
+            hidden_rows: Vec::new(),
         }
     }
 

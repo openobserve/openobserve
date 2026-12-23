@@ -28,7 +28,14 @@ import {
 } from "@/utils/featureGate";
 import type { AccessDenial } from "@/composables/useAccessStore";
 
-const NO_ACCESS: SecurityAccess = { read: false, triage: false, author: false, admin: false };
+const NO_ACCESS: SecurityAccess = {
+  read: false,
+  triage: false,
+  author: false,
+  admin: false,
+  open_incident: false,
+  link_incident: false,
+};
 
 /** Security ships only in enterprise and cloud builds; OSS never shows it. */
 export const isSecurityGated = (): boolean =>
@@ -56,8 +63,6 @@ const SECURITY_PRESET_BY_PERMISSION: Partial<Record<AccessDenial["permission"], 
 // The pages read these alongside Security, and the viewer preset grants each of them.
 // Security read already covers the sources, so a refused stream is one no Security preset lifts.
 const SECURITY_READ_COMPANIONS = new Set(["alerts", "alert_folders", "incidents"]);
-// Intel reads threat-intel lists, which the viewer preset leaves out and the analyst preset grants.
-const SECURITY_ANALYST_COMPANIONS = new Set(["enrichment_tables"]);
 
 /** The preset that lifts the first denial it can name, or null when none of the denials is a Security one. */
 export const securityPresetFor = (denials: AccessDenial[]): SecurityPresetId | null => {
@@ -68,11 +73,6 @@ export const securityPresetFor = (denials: AccessDenial[]): SecurityPresetId | n
       (permission === "list" || permission === "get")
     )
       return "security_viewer";
-    if (
-      SECURITY_ANALYST_COMPANIONS.has(resource.key) &&
-      (permission === "list" || permission === "get")
-    )
-      return "soc_analyst";
   }
   return null;
 };
@@ -138,6 +138,13 @@ export function useSecurityAccess() {
     canTriage: computed(() => canEnter.value && access.value.triage),
     canAuthor: computed(() => canEnter.value && access.value.author),
     canAdmin: computed(() => canEnter.value && access.value.admin),
+    // A server that omits a flag predates it and enforces nothing new, so only an explicit false hides.
+    canOpenIncident: computed(
+      () => canEnter.value && access.value.triage && access.value.open_incident !== false,
+    ),
+    canLinkIncident: computed(
+      () => canEnter.value && access.value.triage && access.value.link_incident !== false,
+    ),
     licenseLocked,
     feature,
     failed,

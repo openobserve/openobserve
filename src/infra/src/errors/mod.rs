@@ -317,6 +317,9 @@ pub enum ErrorCodes {
     SearchHistogramNotAvailable(String),
     /// The stream holds internal records that only their own API reads; carries the stream.
     SearchStreamProtected(String),
+    /// Rows of the stream need the Security read permission and could not be filtered out;
+    /// carries the stream.
+    SearchSecurityReadRequired(String),
     /// The o2-ai replica holding a conversation is unreachable; carries the
     /// session id. Recoverable — the UI restores it into a fresh session.
     AiSessionOwnerUnavailable(String),
@@ -412,7 +415,9 @@ impl ErrorCodes {
             ErrorCodes::SearchCancelQuery(_) | ErrorCodes::RatelimitExceeded(_) => 429,
             ErrorCodes::SearchTimeout(_) => 408,
             ErrorCodes::AiSessionOwnerUnavailable(_) | ErrorCodes::AiChatSessionBusy(_) => 409,
-            ErrorCodes::LicenseFeatureNotEntitled(_) | ErrorCodes::SearchStreamProtected(_) => 403,
+            ErrorCodes::LicenseFeatureNotEntitled(_)
+            | ErrorCodes::SearchStreamProtected(_)
+            | ErrorCodes::SearchSecurityReadRequired(_) => 403,
             ErrorCodes::ServerInternalError(_) | ErrorCodes::SearchParquetFileNotFound => 500,
             ErrorCodes::ServiceUnavailable(_) | ErrorCodes::AuthzUnavailable(_) => 503,
             ErrorCodes::InvalidParams(_)
@@ -446,6 +451,7 @@ impl ErrorCodes {
             ErrorCodes::RatelimitExceeded(_) => 20012,
             ErrorCodes::SearchHistogramNotAvailable(_) => 20013,
             ErrorCodes::SearchStreamProtected(_) => 20014,
+            ErrorCodes::SearchSecurityReadRequired(_) => 20015,
             ErrorCodes::AiSessionOwnerUnavailable(_) => 30001,
             ErrorCodes::AiChatSessionBusy(_) => 30002,
             ErrorCodes::LicenseFeatureNotEntitled(_) => 40001,
@@ -485,6 +491,9 @@ impl ErrorCodes {
             ErrorCodes::SearchStreamProtected(stream) => {
                 format!("Stream {stream} holds internal records and cannot be searched")
             }
+            ErrorCodes::SearchSecurityReadRequired(stream) => format!(
+                "Stream {stream} holds Security rows: reading them needs the Security read permission (security GET)"
+            ),
             ErrorCodes::AiSessionOwnerUnavailable(_) => {
                 "The replica serving this conversation is unavailable".to_string()
             }
@@ -523,6 +532,7 @@ impl ErrorCodes {
             ErrorCodes::RatelimitExceeded(msg) => msg.to_owned(),
             ErrorCodes::SearchHistogramNotAvailable(msg) => msg.to_owned(),
             ErrorCodes::SearchStreamProtected(stream) => stream.to_owned(),
+            ErrorCodes::SearchSecurityReadRequired(stream) => stream.to_owned(),
             ErrorCodes::AiSessionOwnerUnavailable(session_id) => session_id.to_owned(),
             ErrorCodes::AiChatSessionBusy(session_id) => session_id.to_owned(),
             ErrorCodes::LicenseFeatureNotEntitled(features) => features.to_owned(),
@@ -549,6 +559,7 @@ impl ErrorCodes {
             ErrorCodes::RatelimitExceeded(msg) => msg.to_owned(),
             ErrorCodes::SearchHistogramNotAvailable(msg) => msg.to_owned(),
             ErrorCodes::SearchStreamProtected(_) => "".to_string(),
+            ErrorCodes::SearchSecurityReadRequired(_) => "".to_string(),
             ErrorCodes::AiSessionOwnerUnavailable(session_id) => session_id.to_owned(),
             ErrorCodes::AiChatSessionBusy(session_id) => session_id.to_owned(),
             ErrorCodes::LicenseFeatureNotEntitled(features) => features.to_owned(),
@@ -607,6 +618,7 @@ impl ErrorCodes {
             20012 => Ok(ErrorCodes::RatelimitExceeded(message)),
             20013 => Ok(ErrorCodes::SearchHistogramNotAvailable(message)),
             20014 => Ok(ErrorCodes::SearchStreamProtected(message)),
+            20015 => Ok(ErrorCodes::SearchSecurityReadRequired(message)),
             30001 => Ok(ErrorCodes::AiSessionOwnerUnavailable(message)),
             30002 => Ok(ErrorCodes::AiChatSessionBusy(message)),
             40001 => Ok(ErrorCodes::LicenseFeatureNotEntitled(message)),
@@ -723,6 +735,19 @@ mod tests {
         );
         match ErrorCodes::from_json(&err.to_json()).unwrap() {
             ErrorCodes::SearchStreamProtected(stream) => assert_eq!(stream, "s"),
+            other => panic!("round trip lost the variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rows_needing_security_read_are_a_403_naming_the_permission() {
+        let err = ErrorCodes::SearchSecurityReadRequired("triggers".into());
+        assert_eq!(err.http_status(), 403);
+        assert_eq!(err.get_code(), 20015);
+        assert!(err.get_message().contains("Security read permission"));
+        assert!(err.get_message().contains("triggers"));
+        match ErrorCodes::from_json(&err.to_json()).unwrap() {
+            ErrorCodes::SearchSecurityReadRequired(stream) => assert_eq!(stream, "triggers"),
             other => panic!("round trip lost the variant: {other:?}"),
         }
     }

@@ -32,7 +32,7 @@ use config::{
     },
     router::{
         extract_path_without_query, is_fixed_querier_route, is_public_dashboard_slug,
-        is_querier_route, is_querier_route_by_body, public_dashboard_slug,
+        is_querier_request, is_querier_route_by_body, public_dashboard_slug,
     },
     utils::{json, rand::get_rand_element},
 };
@@ -125,7 +125,8 @@ async fn route(req: Request, path: String, public_slug: Option<String>) -> Respo
 
     // Resolve the candidate nodes (preferred node first, the rest are fail-over
     // targets used when the preferred node can't be reached).
-    let (full_path, nodes) = match resolve_candidates(&path, &cfg.common.base_uri).await {
+    let method = req.method().as_str().to_string();
+    let (full_path, nodes) = match resolve_candidates(&method, &path, &cfg.common.base_uri).await {
         Ok(v) => v,
         Err(error) => {
             log::error!(
@@ -157,7 +158,11 @@ async fn route(req: Request, path: String, public_slug: Option<String>) -> Respo
 /// can serve it. The first node is the preferred pick (per the dispatch
 /// strategy); the remaining nodes are fail-over candidates the proxy retries on
 /// when the preferred node is unreachable (e.g. while it is being restarted).
-async fn resolve_candidates(path: &str, base_uri: &str) -> Result<(String, Vec<Node>), String> {
+async fn resolve_candidates(
+    method: &str,
+    path: &str,
+    base_uri: &str,
+) -> Result<(String, Vec<Node>), String> {
     // Strip base URI if present
     let api_path = if !base_uri.is_empty() {
         path.strip_prefix(base_uri).unwrap_or(path)
@@ -165,7 +170,7 @@ async fn resolve_candidates(path: &str, base_uri: &str) -> Result<(String, Vec<N
         path
     };
 
-    let (node_type, nodes) = if is_querier_route(api_path) {
+    let (node_type, nodes) = if is_querier_request(method, api_path) {
         (Role::Querier, get_querier_nodes(path).await)
     } else {
         (
@@ -891,6 +896,8 @@ pub fn create_splunk_collector_proxy_routes() -> axum::Router {
 
 #[cfg(test)]
 mod tests {
+    use config::router::is_querier_route;
+
     use super::*;
 
     #[test]
@@ -1069,7 +1076,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_resolve_candidates_with_base_uri() {
-        let result = resolve_candidates("/base/api/default/summary", "/base").await;
+        let result = resolve_candidates("GET", "/base/api/default/summary", "/base").await;
         match result {
             Ok((full_path, nodes)) => {
                 assert!(full_path.contains("/api/default/summary"));

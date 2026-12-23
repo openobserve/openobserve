@@ -74,6 +74,8 @@ import securityCases, {
   type CaseAssignee,
   type CaseRow,
   type CaseSearchFilters,
+  type DurationSummary,
+  type StatsWindow,
 } from "@/services/securityCases";
 import {
   bulkUpdateCasesMutation,
@@ -81,7 +83,9 @@ import {
   caseMatchIdsQuery,
   caseSearchQuery,
   caseSettingsQuery,
+  caseStatsQuery,
   mergeCasesMutation,
+  securityCaseKeys,
   suppressFromCaseMutation,
 } from "@/services/securityCases.queries";
 import { useOrgUserNames } from "@/composables/useOrgUserNames";
@@ -172,7 +176,9 @@ import {
 
 const { t, locale } = useI18nTyped();
 const store = useStore();
-const { canTriage, canAuthor, canAdmin } = useSecurityAccess();
+const { canTriage, canAuthor, canAdmin, canOpenIncident, canLinkIncident } = useSecurityAccess();
+/** Escalating opens a new incident or links an existing one; with neither grant it would only 403. */
+const canEscalate = computed(() => canOpenIncident.value || canLinkIncident.value);
 const route = useRoute();
 const router = useRouter();
 const orgId = computed(() => store.state.selectedOrganization?.identifier ?? "");
@@ -503,6 +509,12 @@ function assigneeOption(u: CaseAssignee) {
 
 function refetchCases() {
   void list.refetch();
+  statsChanged();
+}
+
+// Any triage, close or verdict moves MTTA, MTTR or a detection's rate, in every window.
+function statsChanged() {
+  void queryClient.invalidateQueries({ queryKey: securityCaseKeys.allStats(orgId.value) });
 }
 
 function refresh() {
@@ -534,6 +546,45 @@ const stats = computed<StatItem[]>(() =>
     dataTest: `security-cases-stat-${status}`,
   })),
 );
+const METRICS_WINDOW: StatsWindow = "7d";
+const caseStats = useQuery(() => ({
+  ...caseStatsQuery(orgId.value, METRICS_WINDOW),
+  enabled: !!orgId.value,
+}));
+function seconds(value: number | null | undefined): string {
+  return value == null ? "—" : formatElapsed(value * 1000);
+}
+function metricTile(key: "mtta" | "mttr", summary: DurationSummary | undefined): StatItem {
+  const detail = summary?.count
+    ? t(
+        "siem.cases.metrics.detail",
+        {
+          p90: seconds(summary.p90_seconds),
+          mean: seconds(summary.mean_seconds),
+          n: summary.count,
+        },
+        summary.count,
+      )
+    : "";
+  return {
+    key,
+    label: t(`siem.cases.metrics.${key}`),
+    value: seconds(summary?.median_seconds),
+    sub: t("siem.cases.metrics.median"),
+    subIcon: "info-outline",
+    subTooltip: [t(`siem.cases.metrics.${key}Hint`), detail, t("siem.cases.metrics.excluded")]
+      .filter(Boolean)
+      .join(" "),
+    icon: key === "mtta" ? "hourglass-empty" : "task-alt",
+    tone: "neutral",
+    selectable: false,
+    dataTest: `security-cases-stat-${key}`,
+  };
+}
+const metricStats = computed<StatItem[]>(() => [
+  metricTile("mtta", caseStats.data.value?.mtta),
+  metricTile("mttr", caseStats.data.value?.mttr),
+]);
 // One more read for the tile's count, only where AutoResolve runs.
 const responseTotal = useQuery(() => ({
   ...caseSearchQuery(orgId.value, { ...tileFilters.value, response: NEEDS_APPROVAL, limit: 1 }),
@@ -1811,6 +1862,7 @@ async function postComment() {
   postingId.value = id;
   try {
     await incidentsService.postComment(orgId.value, id, text);
+    statsChanged();
     const { [id]: _posted, ...rest } = drafts.value;
     drafts.value = rest;
   } catch (e: any) {
@@ -2162,6 +2214,13 @@ onMounted(() => {
                 data-test="security-cases-response-stats"
                 @select="onResponseTile"
               />
+              <OStatStrip
+                :items="metricStats"
+                :loading="caseStats.isPending.value"
+                :row="false"
+                class="border-border-default border-s ps-2"
+                data-test="security-cases-metric-stats"
+              />
             </div>
           </div>
         </template>
@@ -2372,7 +2431,13 @@ onMounted(() => {
       @next="step(1)"
     >
       <template
-        v-if="canTriage && summary && summary.status !== 'resolved' && !linkedIncidents.length"
+        v-if="
+          canTriage &&
+          canEscalate &&
+          summary &&
+          summary.status !== 'resolved' &&
+          !linkedIncidents.length
+        "
         #actions
       >
         <OButton
@@ -2990,8 +3055,10 @@ onMounted(() => {
       :read-only="!canAdmin"
     />
     <SecurityCaseEscalateDialog
-      v-if="canTriage && escalateOpen && summary"
+      v-if="canTriage && canEscalate && escalateOpen && summary"
       v-model:open="escalateOpen"
+      :can-open-new="canOpenIncident"
+      :can-link="canLinkIncident"
       :case-id="summary.id"
       :title="summary.title || t('siem.overview.untitledCase')"
       :priority="summary.severity"

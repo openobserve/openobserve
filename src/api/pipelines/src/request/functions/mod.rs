@@ -26,13 +26,15 @@ use config::meta::{
 use openobserve_api_common::{extractors::Headers, request::bulk_change};
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use openobserve_core::background_access::StreamReadCheck;
+use openobserve_core::authz::unavailable::{list_error_response, require_permission};
 #[cfg(feature = "enterprise")]
-use openobserve_core::{
-    auth::try_check_permissions,
-    authz::unavailable::{list_error_response, require_permission},
-};
+use openobserve_core::background_access::StreamReadCheck;
 
+#[cfg(feature = "enterprise")]
+use crate::request::{
+    Target, allowed,
+    security_owned::{self, Change, Owned},
+};
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
     request::{BulkDeleteRequest, BulkDeleteResponse},
@@ -90,6 +92,14 @@ pub async fn save_function(
         config::meta::audit::ObjectType::Function,
         &transform.name,
     );
+    #[cfg(feature = "enterprise")]
+    let owned = owned_function([transform.name.as_str()]);
+    #[cfg(feature = "enterprise")]
+    if let Err(res) =
+        security_owned::guard(&org_id, &user_email.user_id, Change::Edit, owned.as_ref()).await
+    {
+        return res;
+    }
     #[cfg(feature = "enterprise")]
     let saved = {
         let org = org_id.clone();
@@ -202,7 +212,18 @@ pub async fn list_functions(
         ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a function", "category": "functions", "requires_confirmation": true}))
     )
 )]
-pub async fn delete_function(Path((org_id, name)): Path<(String, String)>) -> Response {
+pub async fn delete_function(
+    Path((org_id, name)): Path<(String, String)>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    let owned = owned_function([name.as_str()]);
+    #[cfg(feature = "enterprise")]
+    if let Err(res) =
+        security_owned::guard(&org_id, &user_email.user_id, Change::Delete, owned.as_ref()).await
+    {
+        return res;
+    }
     match openobserve_core::functions::delete_function(&org_id, &name).await {
         Ok(_) => (
             StatusCode::OK,
@@ -271,21 +292,21 @@ pub async fn delete_function_bulk(
 
     #[cfg(feature = "enterprise")]
     for name in &req.ids {
-        let answer = try_check_permissions(
-            name,
-            &org_id,
-            &_user_id,
-            "functions",
-            "DELETE",
-            None,
-            false,
-            false,
-            true,
-        )
-        .await;
+        let answer = allowed(&org_id, &_user_id, "functions", Target::One(name), "DELETE").await;
         if let Err(res) = require_permission(answer, "Unauthorized Access") {
             return res;
         }
+    }
+    #[cfg(feature = "enterprise")]
+    if let Err(res) = security_owned::guard(
+        &org_id,
+        &_user_id,
+        Change::Delete,
+        owned_function(req.ids.iter().map(String::as_str)).as_ref(),
+    )
+    .await
+    {
+        return res;
     }
 
     let mut successful = Vec::with_capacity(req.ids.len());
@@ -358,6 +379,14 @@ pub async fn update_function(
     let mut transform = func;
     transform.name = transform.name.trim().to_string();
     transform.function = transform.function.trim().to_string();
+    #[cfg(feature = "enterprise")]
+    let owned = owned_function([name, transform.name.as_str()]);
+    #[cfg(feature = "enterprise")]
+    if let Err(res) =
+        security_owned::guard(&org_id, &user_email.user_id, Change::Edit, owned.as_ref()).await
+    {
+        return res;
+    }
     #[cfg(feature = "enterprise")]
     let check = StreamReadCheck {
         org_id: &org_id,
@@ -474,6 +503,15 @@ pub async fn test_function(
         Ok(result) => result,
         Err(err) => (StatusCode::BAD_REQUEST, err.to_string()).into_response(),
     }
+}
+
+/// The first pack function among `names`; a function's name is its identity, so none is read.
+#[cfg(feature = "enterprise")]
+fn owned_function<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<Owned> {
+    names
+        .into_iter()
+        .find(|name| security_owned::function_owned(name))
+        .map(Owned::function)
 }
 
 #[cfg(test)]
@@ -700,6 +738,122 @@ mod tests {
                     .await
                     .is_ok()
             );
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod security_owned_functions {
+        use axum::{Json, body::to_bytes, extract::Path, http::StatusCode};
+        use config::meta::function::Transform;
+        use o2_enterprise::enterprise::security::audit::tracked;
+        use openobserve_api_common::extractors::Headers;
+        use openobserve_core::auth::UserEmail;
+
+        use super::super::*;
+        use crate::request::tests::grant;
+
+        const PACK_FN: &str = "ocsf_aws_vpc_flow_v1";
+
+        fn caller(grants: &[(&str, Target<'_>, &str)]) -> Headers<UserEmail> {
+            let user_id = format!("{}@example.com", config::ider::ksuid());
+            grant(&user_id, grants);
+            Headers(UserEmail { user_id })
+        }
+
+        fn transform(name: &str, function: &str) -> Transform {
+            Transform {
+                name: name.to_string(),
+                function: function.to_string(),
+                params: "row".to_string(),
+                num_args: 1,
+                trans_type: Some(0),
+                streams: None,
+            }
+        }
+
+        async fn message(resp: Response) -> String {
+            let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            body["message"].as_str().unwrap_or_default().to_string()
+        }
+
+        #[tokio::test]
+        async fn a_pack_function_save_or_update_needs_security_post() {
+            let editor = || caller(&[("functions", Target::All, "PUT")]);
+            let (resp, marked) = tracked(save_function(
+                Path("so_fn_org".to_string()),
+                editor(),
+                Json(transform(PACK_FN, ".a = 1")),
+            ))
+            .await;
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+            assert!(marked);
+            assert_eq!(
+                message(resp).await,
+                format!(
+                    "Function '{PACK_FN}' is managed by Security: changing it needs the Security \
+                     author permission (security POST)"
+                )
+            );
+            for (path, body) in [(PACK_FN, "my_fn"), ("my_fn", PACK_FN)] {
+                let resp = update_function(
+                    Path(("so_fn_org".to_string(), path.to_string())),
+                    editor(),
+                    Json(transform(body, ".a = 1")),
+                )
+                .await;
+                assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{path} -> {body}");
+            }
+            // An empty body is the save's own 400, so the Security check let it through.
+            let resp = save_function(
+                Path("so_fn_org".to_string()),
+                caller(&[("security", Target::All, "POST")]),
+                Json(transform(PACK_FN, "")),
+            )
+            .await;
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        }
+
+        #[tokio::test]
+        async fn a_pack_function_delete_needs_security_delete() {
+            let resp = delete_function(
+                Path(("so_fn_org".to_string(), PACK_FN.to_string())),
+                caller(&[("security", Target::All, "POST")]),
+            )
+            .await;
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+            assert!(message(resp).await.ends_with("(security DELETE)"));
+        }
+
+        #[tokio::test]
+        async fn a_bulk_delete_naming_a_pack_function_is_refused_whole() {
+            let editor = caller(&[
+                ("functions", Target::One("my_fn"), "DELETE"),
+                ("functions", Target::One(PACK_FN), "DELETE"),
+            ]);
+            let (resp, marked) = tracked(delete_function_bulk(
+                Path("so_fn_org".to_string()),
+                editor,
+                Json(BulkDeleteRequest {
+                    ids: vec!["my_fn".to_string(), PACK_FN.to_string()],
+                }),
+            ))
+            .await;
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+            assert!(marked);
+            assert!(message(resp).await.contains(&format!("'{PACK_FN}'")));
+        }
+
+        #[tokio::test]
+        async fn an_ordinary_function_asks_no_security_grant() {
+            let (resp, marked) = tracked(save_function(
+                Path("so_fn_org".to_string()),
+                caller(&[]),
+                Json(transform("ocsf_my_own_v1", "")),
+            ))
+            .await;
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+            assert!(!marked);
         }
     }
 }

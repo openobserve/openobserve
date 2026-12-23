@@ -41,6 +41,8 @@ describe("security.getAccess", () => {
       triage: true,
       author: true,
       admin: true,
+      open_incident: true,
+      link_incident: true,
     });
   });
 

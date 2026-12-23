@@ -84,12 +84,11 @@ export const JOB_PRESETS: JobPreset[] = [
     icon: "manage-search",
     tone: "security",
     // No stream grant: Security read covers the org's Security sources and nothing else.
+    // Threat-intel lists and their rows come from Security read routes, so no enrichment-table grant.
     grants: {
       security: READ_TRIAGE,
       incidents: READ_TRIAGE,
       afolder: READ,
-      // The Intel page lists threat-intel enrichment tables.
-      enrichment_table: READ,
     },
   },
   {

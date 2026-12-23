@@ -18,6 +18,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import type { Router } from "vue-router";
 import store from "@/test/unit/helpers/store";
 import alertsService from "@/services/alerts";
+import securityCases from "@/services/securityCases";
 import { invalidateSiemDetections } from "@/composables/security/useSiemDetections";
 import {
   RULE_ACCESS_KEY,
@@ -39,6 +40,10 @@ const confirmMock = vi.hoisted(() => vi.fn());
 vi.mock("@/services/alerts", async (importOriginal) => {
   const { automockService } = await import("@/test/unit/helpers/mockService");
   return automockService(await importOriginal<typeof import("@/services/alerts")>());
+});
+vi.mock("@/services/securityCases", async (importOriginal) => {
+  const { automockService } = await import("@/test/unit/helpers/mockService");
+  return automockService(await importOriginal<typeof import("@/services/securityCases")>());
 });
 vi.mock("@/composables/security/useSecurityAccess", async () => {
   const f = await import("./__fixtures__/securityFixtures");
@@ -275,5 +280,54 @@ describe("SecurityDetections authoring access", () => {
     ).toBeUndefined();
     expect(w.find(sel("security-detection-drawer-toggle")).exists()).toBe(true);
     expect(w.find(sel("security-detection-drawer-delete")).exists()).toBe(false);
+  });
+});
+
+describe("SecurityDetections false positive rate", () => {
+  const verdicts = (by_detection: Record<string, unknown>) =>
+    okResponse({ window: "30d", mtta: {}, mttr: {}, open: {}, closed: {}, by_detection });
+
+  it("shows each detection's rate over 30 days from five verdicts, and n too small below", async () => {
+    vi.mocked(securityCases.stats).mockResolvedValue(
+      verdicts({
+        "alert-stop-logging": { fp: 2, tp: 3, benign: 0, total: 5, fp_rate: 0.4 },
+        "alert-access-key": { fp: 1, tp: 1, benign: 0, total: 2, fp_rate: 0.5 },
+      }) as never,
+    );
+    const w = await mountView();
+    expect(securityCases.stats).toHaveBeenCalledWith("default", "30d", true);
+    expect(w.find('[data-test="security-detections-fp-rate-alert-stop-logging"]').text()).toBe(
+      "40%",
+    );
+    expect(w.find('[data-test="security-detections-fp-rate-alert-access-key"]').text()).toBe(
+      "n too small",
+    );
+  });
+
+  it("sorts rates by value, ahead of detections with too few verdicts and those with none", async () => {
+    vi.mocked(securityCases.stats).mockResolvedValue(
+      verdicts({
+        "alert-stop-logging": { fp: 0, tp: 6, benign: 0, total: 6, fp_rate: 0 },
+        "alert-access-key": { fp: 1, tp: 0, benign: 0, total: 1, fp_rate: 1 },
+      }) as never,
+    );
+    const w = await mountView();
+    const table = w.findComponent({ name: "OTable" });
+    const column = (table.props("columns") as any[]).find((c) => c.id === "fpRate");
+    expect(column.sortable).toBe(true);
+    const value = (id: string) =>
+      column.accessorFn((table.props("data") as any[]).find((r) => r.id === id));
+    expect(value("alert-stop-logging")).toBe(0);
+    expect(value("alert-access-key")).toBe(-1);
+    expect(column.accessorFn({ verdicts: null })).toBe(-2);
+  });
+
+  it("reads the verdicts again on refresh, as analysts may have closed cases since", async () => {
+    vi.mocked(securityCases.stats).mockResolvedValue(verdicts({}) as never);
+    const w = await mountView();
+    expect(securityCases.stats).toHaveBeenCalledTimes(1);
+    await w.find('[data-test="security-detections-refresh"]').trigger("click");
+    await flushPromises();
+    expect(securityCases.stats).toHaveBeenCalledTimes(2);
   });
 });

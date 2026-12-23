@@ -5,6 +5,9 @@ all DowntimeValues
 all ExportAlert
 all ExtractPatterns
 all GenerateSql
+ent GetSecurityEntityDetail
+ent GetSecurityEntityGraph
+ent ListSecurityEntities
 all PreviewDowntime
 ent PreviewExperiment
 all PreviewFleetDesired
@@ -12,8 +15,11 @@ ent PreviewLlmJudgeOutputSchema
 all ProfilesMerge
 all ProfilesSeries
 all PrometheusParseTree
+ent ScoreSecurityUsers
 all SearchHistory
 all SearchSQL
+ent SearchSecurityEvents
+ent SweepSecurityIntel
 all TestModelMatch
 all ValidateCompositeAlert
 all ValidateFleetConfig

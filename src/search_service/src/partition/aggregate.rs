@@ -374,6 +374,7 @@ mod tests {
             histogram_offset: None,
             sorted_by_time: true,
             raw_streams: RawStreams::default(),
+            hidden_rows: Vec::new(),
         };
         let check = |state: Option<&StreamingAggsState>| check_streaming_redaction(&sql, state);
         let with_digest =

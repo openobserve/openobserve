@@ -20,7 +20,7 @@ import store from "@/test/unit/helpers/store";
 import alertsService from "@/services/alerts";
 import streamService from "@/services/stream";
 import { invalidateSiemDetections } from "@/composables/security/useSiemDetections";
-import { ROOT_RULE_ID } from "./__fixtures__/sigmaFixtures";
+import { ROOT_RULE_ID, stopLoggingRule } from "./__fixtures__/sigmaFixtures";
 import {
   RULE_ACCESS_KEY,
   RULE_STOP_LOGGING,
@@ -250,6 +250,38 @@ describe("SecurityContent rules not runnable yet", () => {
     const targets = document.querySelectorAll('[data-test="security-content-bulk-targets"] li');
     expect(targets.length).toBe(Number(ready));
     expect(document.body.textContent).toContain(`Install ${ready} detection`);
+  });
+
+  it("offers a rule installed on one stream for its second stream, and only that one", async () => {
+    const streams = schemaStreamsResponse();
+    streams.data.list.push({ ...streams.data.list[0], name: "aws_cloudtrail_eu" });
+    vi.mocked(streamService.nameList).mockResolvedValue(streams as never);
+    const w = await mountView();
+    await w.find('[data-test="security-content-select-runnable"]').trigger("click");
+    await flushPromises();
+    await w.find('[data-test="security-content-install-selected"]').trigger("click");
+    await flushPromises();
+    const keys = [
+      ...document.querySelectorAll('[data-test="security-content-bulk-targets"] li'),
+    ].map((li) => li.getAttribute("data-test"));
+    const target = (stream: string) =>
+      `security-content-bulk-target-${stopLoggingRule.key}/${stream}`;
+    expect(keys).toContain(target("aws_cloudtrail_eu"));
+    expect(keys).not.toContain(target("aws_cloudtrail"));
+  });
+
+  it("shows a rule installed on one of two streams as ready on the other, not only installed", async () => {
+    const streams = schemaStreamsResponse();
+    streams.data.list.push({ ...streams.data.list[0], name: "aws_cloudtrail_eu" });
+    vi.mocked(streamService.nameList).mockResolvedValue(streams as never);
+    const w = await mountView();
+    const row = ruleRow(w, stopLoggingRule.title);
+    expect(row?.find(`[data-test="security-content-partial-${stopLoggingRule.key}"]`).text()).toBe(
+      "Ready to install on 1 more stream",
+    );
+    await w.find('[data-test="security-content-stat-ready"]').trigger("click");
+    await flushPromises();
+    expect(ruleRow(w, stopLoggingRule.title)).toBeDefined();
   });
 
   const installRunnable = async (w: VueWrapper) => {

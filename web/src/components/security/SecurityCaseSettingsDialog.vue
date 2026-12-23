@@ -9,6 +9,8 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
+import OFormRadioGroup from "@/lib/forms/Radio/OFormRadioGroup.vue";
+import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import SecurityKeyValues, { type KeyValueRow } from "./SecurityKeyValues.vue";
@@ -21,12 +23,16 @@ import {
   MAX_QUIET_AFTER_HOURS,
 } from "@/utils/security/caseGrouping";
 import {
+  AUTOMATIC,
   DEFAULT_PROMOTE_AFTER_EVALUATIONS,
   DEFAULT_PROMOTE_AFTER_HOURS,
+  MAX_GROUP_WINDOW_HOURS,
   MAX_OVERFLOW_CASES_PER_HOUR,
   MAX_PROMOTE_AFTER_EVALUATIONS,
   MAX_PROMOTE_AFTER_HOURS,
   makeCaseSettingsSchema,
+  windowHours,
+  windowMinutes,
   type CaseSettingsValues,
 } from "./SecurityCaseSettingsDialog.schema";
 
@@ -42,6 +48,12 @@ const store = useStore();
 const org = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
 const FORM_ID = "security-case-settings-form";
 const schema = makeCaseSettingsSchema(t);
+const GROUPING = [
+  { value: "entity", label: "groupingEntity", hint: "groupingEntityHint" },
+  { value: AUTOMATIC, label: "groupingAutomatic", hint: "groupingAutomaticHint" },
+  { value: "detection", label: "groupingDetection", hint: "groupingDetectionHint" },
+] as const;
+const key = (k: string) => `siem.cases.settings.${k}`;
 
 const settings = useQuery(() => ({
   ...caseSettingsQuery(org.value),
@@ -58,6 +70,8 @@ const defaults = computed<CaseSettingsValues | null>(() => {
         promote_after_evaluations:
           current.promote_after_evaluations ?? DEFAULT_PROMOTE_AFTER_EVALUATIONS,
         promote_after_hours: current.promote_after_hours ?? DEFAULT_PROMOTE_AFTER_HOURS,
+        default_grouping: current.default_grouping ?? AUTOMATIC,
+        group_window_hours: windowHours(current.group_window_minutes),
       }
     : null;
 });
@@ -66,6 +80,16 @@ const readRows = computed<KeyValueRow[]>(() => {
   if (!v) return [];
   const unit = (n: number | string, key: string) => `${n} ${t(key)}`;
   return [
+    {
+      key: "grouping",
+      label: t(key("grouping")),
+      value: t(key(GROUPING.find((o) => o.value === v.default_grouping)?.label ?? "")),
+    },
+    {
+      key: "window",
+      label: t(key("groupWindowHours")),
+      value: windowText(settings.data.value?.group_window_minutes ?? 0),
+    },
     {
       key: "quiet",
       label: t("siem.cases.settings.quietAfterHours"),
@@ -90,6 +114,14 @@ const readRows = computed<KeyValueRow[]>(() => {
     },
   ];
 });
+// The stored minutes, not the form's whole hours, so a 15-minute window never reads as Off.
+function windowText(minutes: number) {
+  if (!minutes) return t(key("readOnlyOff"));
+  if (minutes % 60) {
+    return t("siem.detections.caseGrouping.spanShort.minutes", { n: minutes }, minutes);
+  }
+  return t(key("hourCount"), { n: minutes / 60 }, minutes / 60);
+}
 function promoteText(evaluations: number, hours: number) {
   if (!evaluations) return t("siem.cases.settings.readOnlyOff");
   return t("siem.cases.settings.promoteValue", {
@@ -99,6 +131,13 @@ function promoteText(evaluations: number, hours: number) {
 }
 const save = useMutation(() => saveCaseSettingsMutation(org.value));
 const saveError = ref<I18nText | null>(null);
+// The field shows whole hours, so equality with the shown value cannot tell an edit from none.
+const windowEdited = ref(false);
+const windowListeners = {
+  onChange: () => {
+    windowEdited.value = true;
+  },
+};
 
 watch(
   () => props.open,
@@ -106,6 +145,13 @@ watch(
     if (open) saveError.value = null;
   },
 );
+// The values the mounted form started from; the cache may refresh under it while it is open.
+const shown = ref<CaseSettingsValues | null>(null);
+// Every mount of the form starts from the stored window, so the edit bit lives as long as it.
+function onFormMounted() {
+  windowEdited.value = false;
+  shown.value = defaults.value;
+}
 
 const serverMessage = (err: unknown): I18nText | null => {
   const data = (err as { response?: { data?: { message?: string; error?: string } } })?.response
@@ -124,8 +170,31 @@ async function onSubmit(value: CaseSettingsValues) {
   const current = settings.data.value;
   if (!current) return;
   saveError.value = null;
+  const { default_grouping, group_window_hours, ...fields } = parsed;
+  const before = shown.value ?? defaults.value;
+  // Only what was changed in the form overrides the server's latest values, which may be newer.
+  const changed = Object.fromEntries(
+    Object.entries(fields).filter(
+      ([k, v]) => Number(v) !== Number(before?.[k as keyof typeof fields]),
+    ),
+  );
+  const grouping =
+    default_grouping === before?.default_grouping
+      ? (current.default_grouping ?? null)
+      : default_grouping === AUTOMATIC
+        ? null
+        : default_grouping;
   try {
-    await save.mutateAsync({ ...current, ...parsed });
+    await save.mutateAsync({
+      ...current,
+      ...changed,
+      default_grouping: grouping,
+      group_window_minutes: windowMinutes(
+        group_window_hours,
+        current.group_window_minutes,
+        windowEdited.value,
+      ),
+    });
   } catch (err) {
     saveError.value = serverMessage(err) || t("siem.cases.settings.saveFailed");
     return;
@@ -182,8 +251,45 @@ async function onSubmit(value: CaseSettingsValues) {
         :schema="schema"
         :default-values="defaults"
         class="flex flex-col gap-5"
+        @vue:mounted="onFormMounted"
         @submit="onSubmit"
       >
+        <span class="text-text-label -mb-3 text-sm font-medium">{{ t(key("grouping")) }}</span>
+        <OFormRadioGroup
+          name="default_grouping"
+          :label="t(key('grouping'))"
+          orientation="vertical"
+          class="flex flex-col gap-2"
+          data-test="security-case-settings-grouping"
+        >
+          <ORadio
+            v-for="o in GROUPING"
+            :key="o.value"
+            :value="o.value"
+            variant="card"
+            :data-test="`security-case-settings-grouping-${o.value}`"
+          >
+            <template #label>
+              <span class="flex flex-col gap-1">
+                <span>{{ t(key(o.label)) }}</span>
+                <span class="text-text-secondary text-xs font-normal">{{ t(key(o.hint)) }}</span>
+              </span>
+            </template>
+          </ORadio>
+        </OFormRadioGroup>
+        <span class="text-input-hint -mt-3 text-xs leading-snug">{{ t(key("groupingHint")) }}</span>
+        <OFormInput
+          name="group_window_hours"
+          type="number"
+          :min="0"
+          :max="MAX_GROUP_WINDOW_HOURS"
+          :label="t(key('groupWindowHours'))"
+          :suffix="t(key('hours'))"
+          :help-text="t(key('groupWindowHint'))"
+          :listeners="windowListeners"
+          required
+          data-test="security-case-settings-window"
+        />
         <OFormInput
           name="quiet_after_hours"
           type="number"

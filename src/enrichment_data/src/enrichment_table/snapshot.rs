@@ -32,7 +32,8 @@ use crate::enrichment::storage::Values;
 /// a batch or file that cannot be read whole fails the read, so no rewrite starts from part.
 pub async fn read_complete(org_id: &str, table: &str) -> anyhow::Result<Vec<json::Value>> {
     let mut rows = file_rows(org_id, table).await?;
-    let mut records = infra::table::enrichment_tables::get_by_org_and_name(org_id, table)
+    // A rewrite is checked against this read, so a lagging replica would let it pass the cap.
+    let mut records = infra::table::enrichment_tables::get_by_org_and_name_primary(org_id, table)
         .await
         .context("reading the table's database batches")?;
     records.sort_by_key(|record| record.created_at);
@@ -40,6 +41,21 @@ pub async fn read_complete(org_id: &str, table: &str) -> anyhow::Result<Vec<json
         rows.extend(batch_rows(&record.data)?);
     }
     Ok(rows)
+}
+
+/// [`read_complete`] as rows; a stored value that is not an object is not a row.
+pub async fn read_complete_rows(
+    org_id: &str,
+    table: &str,
+) -> anyhow::Result<Vec<json::Map<String, json::Value>>> {
+    Ok(read_complete(org_id, table)
+        .await?
+        .into_iter()
+        .filter_map(|value| match value {
+            json::Value::Object(row) => Some(row),
+            _ => None,
+        })
+        .collect())
 }
 
 async fn file_rows(org_id: &str, table: &str) -> anyhow::Result<Vec<json::Value>> {

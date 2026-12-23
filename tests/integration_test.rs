@@ -8531,6 +8531,7 @@ mod tests {
             stream_name,
             config::meta::stream::StreamType::EnrichmentTables,
             (0, chrono::Utc::now().timestamp_micros()),
+            true,
         )
         .await;
 
