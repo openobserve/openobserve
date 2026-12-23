@@ -182,7 +182,6 @@
       "addSource": "Ajouter un flux comme source",
       "removeSource": "Retirer des sources",
       "autoSource": "Sélectionné automatiquement : {label}, {n}% de correspondance",
-      "nameSource": "Sélectionné car son nom ressemble à une source de sécurité",
       "autoTag": "auto",
       "suggested": "Suggéré",
       "suggestedSource": "Ressemble à {label} ({n}% de correspondance)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "La chronologie et la répartition par gravité suivent les filtres du constructeur. Revenez au constructeur pour les voir pour cette recherche.",
       "noStreamTitle": "Aucun flux à rechercher",
       "noStreamHint": "Ingérez des logs de sécurité pour commencer la chasse. Les flux apparaissent ici dès que les données arrivent.",
-      "showingOf": "Affichage des {shown} derniers événements sur {total}",
       "count": "{n} événement | {n} événements",
       "hideTimeline": "Masquer la chronologie",
       "showTimeline": "Afficher la chronologie",
@@ -233,7 +231,6 @@
       "searchFailed": "Échec de la recherche",
       "cancel": "Annuler",
       "cancelled": "Recherche annulée",
-      "latestCount": "{n} événement correspondant le plus récent | {n} événements correspondants les plus récents",
       "sql": "SQL",
       "invertFilter": "Basculer entre l’inclusion et l’exclusion",
       "timeColumnAlwaysShown": "Toujours affiché comme colonne Heure",
@@ -385,7 +382,6 @@
         "evaluation": "Durée de l'évaluation",
         "windowRange": "Fenêtre évaluée",
         "group": "Groupe",
-        "error": "Erreur",
         "evaluatedAt": "Évalué à"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "Cas",
       "subtitle": "Déclenchements corrélés, qualifiés jusqu'à un verdict",
       "eyebrow": "Cas",
-      "search": "Filtrer cette page par titre, id, assigné ou entité",
       "refresh": "Actualiser",
       "loadError": "Impossible de charger les cas",
       "openError": "Impossible d'ouvrir le cas",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "Priorité",
         "title": "Cas",
-        "entity": "Entité",
         "status": "Statut",
         "alerts": "Alertes",
         "assignee": "Propriétaire",
@@ -639,7 +633,6 @@
         "loadFailed": "Impossible de charger les paramètres des cas",
         "saveFailed": "Impossible d'enregistrer les paramètres des cas",
         "wholeNumber": "Saisissez un nombre entier",
-        "range": "Saisissez une valeur de 0 à {max}",
         "quietAfterHours": "Afficher « Aucune nouvelle alerte » après",
         "quietAfterHoursHint": "La dernière activité affiche « Aucune nouvelle alerte · N j » une fois qu'un cas n'a reçu aucune alerte pendant cette durée. Son statut ne change pas ; la prochaine alerte l'efface.",
         "autoCloseLowPriorityDays": "Clôturer les cas P3/P4 silencieux après",
@@ -736,7 +729,6 @@
         "error": "Impossible de supprimer les alertes similaires",
         "noEntity": "Supprimer les similaires est indisponible : ce cas ne désigne aucun hôte, utilisateur ni adresse"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Clore comme bénin et supprimer",
       "moreActions": "Plus d'actions",
       "noEvidence": "Aucun événement correspondant n'a été trouvé pour ce déclenchement.",
@@ -1111,7 +1103,6 @@
         "hours": "il y a {n} h",
         "days": "il y a {n} j"
       },
-      "firingsError": "Impossible de charger l'historique des déclenchements",
       "firingsErrorBanner": "Les compteurs de déclenchements sont indisponibles : {reason}",
       "validation": {
         "positive": "Doit être d'au moins 1 minute",
@@ -1616,8 +1607,7 @@
       "stat": {
         "critical": "Risque critique",
         "high": "Risque élevé",
-        "medium": "Risque moyen",
-        "all": "Utilisateurs analysés"
+        "medium": "Risque moyen"
       },
       "signal": {
         "volume": "Pic de volume",
@@ -1673,7 +1663,6 @@
       "currentPartial": "La fenêtre actuelle a renvoyé des données partielles ; les comptages peuvent être sous-estimés.",
       "limited": "{stream} : ~{rows} lignes dans {window} et sa référence de {baseline}. Seuls les {slice} derniers et les {slice} précédant la fenêtre sont lus ; les signaux de première détection, de nouvelle IP et d'heures inhabituelles ne sont donc pas évalués, pas plus que les signaux de volume et de taux d'échec pour ses utilisateurs.",
       "limitedMany": "{n} grandes sources ne sont lues que sur les {slice} derniers de {window} et les {slice} qui le précèdent, et non sur l'intégralité de la référence de {baseline} ; les signaux de première détection, de nouvelle IP et d'heures inhabituelles ne sont donc pas évalués pour elles, pas plus que les signaux de volume et de taux d'échec pour leurs utilisateurs : {streams}",
-      "provisional": "Lecture des sources en cours : les signaux de première détection, de nouvelle IP et d'heures inhabituelles apparaîtront une fois que toutes les sources auront répondu.",
       "limitedTag": "Derniers {slice}",
       "limitedTagHint": "Certains événements de cet utilisateur proviennent d'une source trop volumineuse pour la fenêtre complète ; ceux-ci ne sont comptés que sur les {slice} derniers.",
       "excluded": "Exclus (leurs données n'ont pas pu être lues dans les deux fenêtres) : {streams}.",
@@ -1860,7 +1849,6 @@
     },
     "sources": {
       "title": "Sources de données",
-      "comingSoon": "L'intégration guidée avec des modèles de normalisation OCSF arrive bientôt. En attendant, ingérez les logs de sécurité comme n'importe quel flux ; la page Événements les identifie et les normalise automatiquement.",
       "subtitle": "Attachez un pack OCSF pour normaliser un flux lors de l'ingestion, ou incluez-le tel quel comme source de sécurité.",
       "colStream": "Flux",
       "colSourceType": "Type de source",
