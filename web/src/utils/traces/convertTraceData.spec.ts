@@ -24,7 +24,6 @@ import {
   getServiceIconDataUrl,
   iconSvgForType,
   NETWORK_EDGE_WIDTH,
-  TREE_LABEL_FONT_SIZE,
 } from "./convertTraceData";
 import { buildSyntheticServiceGraph } from "./__fixtures__/syntheticServiceGraph";
 import { TREE_EDGE, TREE_LOOP_REACH, treeEdgeRenderer } from "./treeEdgeSeries";
@@ -906,6 +905,21 @@ describe("convertServiceGraphToNetwork layered layout", () => {
       return Math.sign((b.x - a.x) * (ctrl[1] - a.y) - (b.y - a.y) * (ctrl[0] - a.x));
     };
     expect(series.links.map(side).sort()).toEqual([-1, 1]);
+  });
+
+  it("keeps an entry that calls itself in the first column", () => {
+    const xs = (selfCall: boolean) => {
+      const edges = [
+        { from: null, to: "a" },
+        { from: "a", to: "b" },
+        { from: "b", to: "c" },
+        ...(selfCall ? [{ from: "a", to: "a" }] : []),
+      ].map((e) => ({ ...e, total_requests: 1 }));
+      const graph = { nodes: ["a", "b", "c"].map((id) => ({ id, label: id })), edges };
+      const series: any = convertServiceGraphToNetwork(graph, "layered").options.series[0];
+      return ["a", "b", "c"].map((id) => series.data.find((n: any) => n.id === id).x);
+    };
+    expect(xs(true)).toEqual(xs(false));
   });
 
   describe("tree view over a rank-skipping call and a crossing", () => {

@@ -1001,7 +1001,7 @@ export default defineComponent({
           ? (zoomCorner.value ?? undefined)
           : undefined;
       const zoomKey = zoomControls ? `${zoomControls.left},${zoomControls.top}` : "";
-      const viewKey = `${vizType}/${layoutType}/${canvas.width}x${canvas.height}/${canvas.chartWidth}/${inset}/${zoomKey}`;
+      const viewKey = `${isDark.value ? "dark" : "light"}/${vizType}/${layoutType}/${canvas.width}x${canvas.height}/${canvas.chartWidth}/${inset}/${zoomKey}`;
 
       // Use cached options if chartKey hasn't changed (prevents double rendering)
       // BUT only if no filters are active and no new baselines have arrived

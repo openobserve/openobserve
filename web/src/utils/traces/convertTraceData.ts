@@ -1498,7 +1498,7 @@ export const convertServiceGraphToNetwork = (
       // Skip the entry edge (from == null): it is not a real predecessor, and
       // counting it would push the true root (the app) to rank 1+, cascading a
       // wrong depth onto the whole chain.
-      if (e.from != null && preds.has(e.to) && !back.has(`${e.from}|||${e.to}`))
+      if (e.from != null && e.from !== e.to && preds.has(e.to) && !back.has(`${e.from}|||${e.to}`))
         preds.get(e.to)!.push(e.from);
     });
     const visit = (id: string, seen: Set<string>): number => {
@@ -2088,7 +2088,9 @@ function backEdgeKeys(
   const called = new Set<string>();
   for (const { from, to } of edges) {
     if (from == null || !ids.has(from) || !ids.has(to)) continue;
-    callees.set(from, [...(callees.get(from) ?? []), to]);
+    const list = callees.get(from);
+    if (list) list.push(to);
+    else callees.set(from, [to]);
     if (from !== to) called.add(to);
   }
   const open = new Set<string>();
