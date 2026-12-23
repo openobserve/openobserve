@@ -600,7 +600,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <span
                       v-if="logsCellHtml(col.id, row)"
                       class="log-cell-html"
-                      :class="severityFieldTextClass(col.id, value)"
+                      :class="[
+                        severityFieldTextClass(col.id, value),
+                        logLineClass(col.id, row, value),
+                      ]"
                       :data-test="
                         col.id === logsTimestampCol ? 'log-row-timestamp-value' : undefined
                       "
@@ -608,11 +611,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     />
                     <span
                       v-else
-                      :class="severityFieldTextClass(col.id, value)"
+                      :class="[
+                        severityFieldTextClass(col.id, value),
+                        logLineClass(col.id, row, value),
+                      ]"
                       :data-test="
                         col.id === logsTimestampCol ? 'log-row-timestamp-value' : undefined
                       "
-                      >{{ value }}</span
+                      >{{ plainCellValue(col.id, row, value) }}</span
                     >
                     <span
                       v-if="col.id === logsTimestampCol"
@@ -663,6 +669,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :column="column"
                         :row="row"
                         :value="value"
+                        :copy-value="logLineCopyText(column.id, row, value)"
                         :selected-stream-fields="searchObj.data.stream.selectedStreamFields"
                         :hide-search-term-actions="false"
                         :hide-ai="column.id === 'source'"
@@ -729,7 +736,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OContextMenuItem
                 icon-left="content-copy"
                 data-test="log-context-menu-copy-value"
-                @select="copyLogToClipboard(contextCell.value)"
+                @select="
+                  copyLogToClipboard(
+                    logLineCopyText(contextCell.columnId, contextCell.row, contextCell.value) ??
+                      contextCell.value,
+                  )
+                "
               >
                 {{ t("logs.cellActions.copy") }}
               </OContextMenuItem>
@@ -1087,6 +1099,7 @@ import {
 } from "@/composables/useLogs/freeTextSearch";
 import LogsMissingStreamBanner from "@/plugins/logs/LogsMissingStreamBanner.vue";
 import { useLogsHighlighter } from "@/composables/useLogsHighlighter";
+import { ESC, logLineBody, stripAnsi } from "@/utils/logs/ansi";
 import {
   severityFieldTextClass,
   severityIndicatorColor,
@@ -3075,6 +3088,23 @@ export default defineComponent({
     const showLogCellActions = (column: any, row: any) =>
       column.meta?.closable ? row[column.id] != null : column.id === "source";
 
+    // The text of a cell that reads as a log line; null for every other cell.
+    const logLineText = (columnId: string, row: any, value: unknown): string | null => {
+      if (columnId === "source") return logLineBody(row);
+      if (typeof value !== "string") return null;
+      return columnId === "body" || value.includes(ESC) ? value : null;
+    };
+    const logLineClass = (columnId: string, row: any, value: unknown): string => {
+      if (logLineText(columnId, row, value) === null) return "";
+      return searchObj.meta.toggleSourceWrap ? "whitespace-pre-wrap" : "whitespace-pre";
+    };
+    const logLineCopyText = (columnId: string, row: any, value: unknown): string | undefined => {
+      const line = logLineText(columnId, row, value);
+      return line === null ? undefined : stripAnsi(line);
+    };
+    const plainCellValue = (columnId: string, row: any, value: unknown): unknown =>
+      logLineCopyText(columnId, row, value) ?? value;
+
     // ── Right-click cell actions ──────────────────────────────────────────────
     // The cell the user last right-clicked, held as plain values (not the
     // TanStack cell) so the menu keeps rendering correctly even if the
@@ -3206,6 +3236,7 @@ export default defineComponent({
         searchObj.data.highlightQuery || "",
         100,
         selectedStreamFullTextSearchKeys.value,
+        true,
       );
     };
     // `immediate` so a mount with results already present still highlights them.
@@ -3379,6 +3410,9 @@ export default defineComponent({
       logsTimestampCol,
       showLogCellActions,
       logsCellHtml,
+      logLineClass,
+      logLineCopyText,
+      plainCellValue,
       logsRowIndex,
       logsRowKey,
       getLogRowStatusColor,

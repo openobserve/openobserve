@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { shallowRef, toRaw } from "vue";
+import { stripAnsi } from "@/utils/logs/ansi";
 
 /**
  * Explicit severity/status fields take precedence over HTTP status, then message inference.
@@ -347,6 +348,8 @@ export const SEVERITY_HTTP_FIELDS = [
 export const SEVERITY_MESSAGE_FIELDS = ["message", "msg", "body", "log", "content"] as const;
 
 export const SEVERITY_MESSAGE_SCAN_CHARS = 512;
+// Room for escape codes, so stripping them still leaves a full scan window.
+const SEVERITY_MESSAGE_RAW_CHARS = SEVERITY_MESSAGE_SCAN_CHARS * 4;
 
 const SYSLOG_SEVERITY_FIELDS: ReadonlySet<string> = new Set(["syslog_severity", "syslog.severity"]);
 
@@ -576,7 +579,10 @@ export function resolveSeverityFieldValue(
 }
 
 export function inferSeverityFromMessage(text: string): KnownLogSeverityLevel | null {
-  const head = text.slice(0, SEVERITY_MESSAGE_SCAN_CHARS);
+  const head = stripAnsi(text.slice(0, SEVERITY_MESSAGE_RAW_CHARS)).slice(
+    0,
+    SEVERITY_MESSAGE_SCAN_CHARS,
+  );
   for (const rule of MESSAGE_RULES) {
     const level = rule(head);
     if (level) return level;
