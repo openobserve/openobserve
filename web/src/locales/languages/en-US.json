@@ -20943,7 +20943,7 @@
       "annotate": {
         "button": "Add to annotation queue",
         "success": "Added to {queue}",
-        "alreadyQueued": "Already in {queue}",
+        "alreadyQueued": "Already added to {queue}",
         "error": "Failed to add this item to the annotation queue"
       },
       "dataset": {

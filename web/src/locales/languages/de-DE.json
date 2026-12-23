@@ -20887,7 +20887,7 @@
       "annotate": {
         "button": "Zur Annotations-Warteschlange hinzufügen",
         "success": "Zu {queue} hinzugefügt",
-        "alreadyQueued": "Bereits in {queue}",
+        "alreadyQueued": "Bereits zu {queue} hinzugefügt",
         "error": "Das Element konnte nicht zur Annotations-Warteschlange hinzugefügt werden"
       },
       "dataset": {

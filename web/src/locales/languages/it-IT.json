@@ -20887,7 +20887,7 @@
       "annotate": {
         "button": "Aggiungi alla coda di annotazione",
         "success": "Aggiunto a {queue}",
-        "alreadyQueued": "Già in {queue}",
+        "alreadyQueued": "Già aggiunto a {queue}",
         "error": "Impossibile aggiungere questo elemento alla coda di annotazione"
       },
       "dataset": {

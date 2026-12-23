@@ -3426,7 +3426,7 @@ describe("TraceDetailsSidebar — add span to queue", () => {
   const QUEUE = '[data-test="queue-submenu-stub"]';
   const queueStub = {
     AddToQueueSubmenu: {
-      props: ["scope", "queues", "loading", "label"],
+      props: ["scope", "queues", "loading", "disabled", "label"],
       emits: ["open", "select"],
       template: '<div data-test="queue-submenu-stub" :data-label="label" />',
     },
@@ -3469,7 +3469,10 @@ describe("TraceDetailsSidebar — add span to queue", () => {
     expect(submenu.props("queues")).toEqual([SAFETY_QUEUE]);
 
     submenu.vm.$emit("select", SAFETY_QUEUE);
+    await w.vm.$nextTick();
+    expect(submenu.props("disabled")).toBe(true);
     await flushPromises();
+    expect(submenu.props("disabled")).toBe(false);
     expect(addSpy).toHaveBeenCalledWith("test-org", "q1", [
       {
         scope: "span",

@@ -20887,7 +20887,7 @@
       "annotate": {
         "button": "Thêm vào hàng đợi gán nhãn",
         "success": "Đã thêm vào {queue}",
-        "alreadyQueued": "Đã có trong {queue}",
+        "alreadyQueued": "Đã được thêm vào {queue} trước đó",
         "error": "Không thể thêm mục này vào hàng đợi gán nhãn"
       },
       "dataset": {

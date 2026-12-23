@@ -91,6 +91,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :queues="queues"
               :loading="queuesLoading"
               :busy="addingId === BULK"
+              :disabled="addingId !== null"
               variant="primary"
               :label="
                 t('aiObservability.discovery.addSelectedToQueue', { count: selectedRows.length })
@@ -258,6 +259,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :queues="queues"
             :loading="queuesLoading"
             :busy="addingId === row.targetId"
+            :disabled="addingId !== null"
             :label="t('aiObservability.discovery.addToQueueShort')"
             :data-test="`ai-discovery-add-${row.targetId}`"
             @open="loadQueues"
@@ -317,6 +319,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :queues="queues"
               :loading="queuesLoading"
               :busy="addingId === drawerRow.targetId"
+              :disabled="addingId !== null"
               variant="outline"
               size="xs"
               :label="t('aiObservability.discovery.addToQueueShort')"
@@ -1026,6 +1029,7 @@ async function loadQueues() {
 async function addToQueue(queue: LlmQueue, rows: LlmDiscoveryItem[]) {
   const org = orgId.value;
   if (!rows.length || !org || addingId.value !== null) return;
+  const addedScope = scope.value;
   addingId.value = rows.length === 1 ? rows[0].targetId : BULK;
   try {
     const result = await llmDiscoveryService.addToQueue(org, queue.id, rows);
@@ -1053,7 +1057,10 @@ async function addToQueue(queue: LlmQueue, rows: LlmDiscoveryItem[]) {
     const failed = new Set(result.errors.map(({ index }) => index));
     const done = new Set(rows.flatMap((row, i) => (failed.has(i) ? [] : row.targetId)));
     // The user may have picked other rows meanwhile, so only the finished ones are dropped.
-    await fetchItems(() => selectedIds.value.filter((id) => !done.has(id)));
+    // Another scope lists other objects, and one of them can have the same ID.
+    await fetchItems(() =>
+      selectedIds.value.filter((id) => scope.value !== addedScope || !done.has(id)),
+    );
   } catch {
     toast({ variant: "error", message: t("aiObservability.discovery.addError") });
   } finally {

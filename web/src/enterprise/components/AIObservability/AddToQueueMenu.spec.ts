@@ -91,6 +91,44 @@ describe("AddToQueueMenu", () => {
     expect(wrapper.emitted("select")?.[0]).toEqual([QUEUES[0]]);
   });
 
+  it.each([{ disabled: true }, { busy: true }])(
+    "offers no queue while an add runs (%o)",
+    async (props) => {
+      const wrapper = await mountOpen(props);
+
+      const eligible = wrapper.find('[data-test="add-to-queue-menu-item-q1"]');
+      expect(eligible.attributes("data-disabled")).toBeDefined();
+      await eligible.trigger("click");
+      expect(wrapper.emitted("select")).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["labelled", {}],
+    ["icon", { compact: true }],
+    ["split", { compact: true, splitAction: true }],
+  ])(
+    "disables the %s trigger while another add runs, and keeps focus on a busy one",
+    (_n, shape) => {
+      const trigger = (state: { disabled: boolean; busy?: boolean }) =>
+        mount(AddToQueueMenu, {
+          props: {
+            scope: "trace",
+            queues: QUEUES,
+            label: "Add To Queue",
+            ...shape,
+            ...state,
+          } as any,
+        })
+          .findAll("button")
+          .at(-1)!
+          .attributes("disabled");
+      expect(trigger({ disabled: true })).toBeDefined();
+      expect(trigger({ disabled: true, busy: true })).toBeUndefined();
+      expect(trigger({ disabled: false })).toBeUndefined();
+    },
+  );
+
   it("shows the loading and empty notes inside the section", async () => {
     const loading = await mountOpen({ queues: [], loading: true });
     expect(loading.find('[data-test="add-to-queue-menu-loading"]').exists()).toBe(true);

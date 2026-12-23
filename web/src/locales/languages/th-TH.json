@@ -20885,7 +20885,7 @@
       "annotate": {
         "button": "เพิ่มลงในคิวแอนโนเทชัน",
         "success": "Added to {queue}",
-        "alreadyQueued": "อยู่ใน {queue} อยู่แล้ว",
+        "alreadyQueued": "เพิ่มไปยัง {queue} แล้วก่อนหน้านี้",
         "error": "ไม่สามารถเพิ่มรายการนี้ลงในคิวแอนโนเทชัน"
       },
       "dataset": {

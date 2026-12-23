@@ -20887,7 +20887,7 @@
       "annotate": {
         "button": "アノテーションキューに追加",
         "success": "{queue} に追加しました",
-        "alreadyQueued": "既に {queue} に含まれています",
+        "alreadyQueued": "既に {queue} に追加済みです",
         "error": "このアイテムのアノテーションキューへの追加に失敗しました"
       },
       "dataset": {

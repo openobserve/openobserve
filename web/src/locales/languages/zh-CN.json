@@ -20887,7 +20887,7 @@
       "annotate": {
         "button": "添加到标注队列",
         "success": "已添加到 {queue}",
-        "alreadyQueued": "已在 {queue} 中",
+        "alreadyQueued": "之前已添加到 {queue}",
         "error": "添加此条目到标注队列失败"
       },
       "dataset": {

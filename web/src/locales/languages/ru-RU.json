@@ -20887,7 +20887,7 @@
       "annotate": {
         "button": "Добавить в очередь аннотаций",
         "success": "Добавлено в {queue}",
-        "alreadyQueued": "Уже в очереди {queue}",
+        "alreadyQueued": "Уже добавлено в {queue}",
         "error": "Не удалось добавить этот элемент в очередь аннотаций"
       },
       "dataset": {

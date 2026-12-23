@@ -55,7 +55,7 @@ vi.mock("@/lib/overlay/Dropdown/ODropdownSub.vue", () => ({
 vi.mock("./AddToQueueMenuItems.vue", () => ({
   default: {
     name: "AddToQueueMenuItems",
-    props: ["scope", "queues", "loading"],
+    props: ["scope", "queues", "loading", "disabled"],
     emits: ["select"],
     template: `<div class="items" :data-scope="scope" :data-queues="(queues || []).length" />`,
   },
@@ -131,6 +131,13 @@ describe("AddToQueueSubmenu", () => {
     expect(wrapper.emitted("open")).toHaveLength(1);
     expect(wrapper.find(".items").attributes("data-queues")).toBe("1");
     expect(wrapper.find(".items").attributes("data-scope")).toBe("span");
+  });
+
+  it("offers no queue while the host adds", () => {
+    const wrapper = mount(AddToQueueSubmenu, {
+      props: { scope: "span", queues: [QUEUE], label: "Add span to queue", disabled: true },
+    });
+    expect(wrapper.findComponent({ name: "AddToQueueMenuItems" }).props("disabled")).toBe(true);
   });
 
   it("hands the picked queue to the host", () => {

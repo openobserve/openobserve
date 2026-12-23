@@ -20887,7 +20887,7 @@
       "annotate": {
         "button": "Dodaj do kolejki adnotacji",
         "success": "Dodano do kolejki {queue}",
-        "alreadyQueued": "Już w kolejce {queue}",
+        "alreadyQueued": "Już dodano do kolejki {queue}",
         "error": "Nie udało się dodać tego elementu do kolejki adnotacji"
       },
       "dataset": {

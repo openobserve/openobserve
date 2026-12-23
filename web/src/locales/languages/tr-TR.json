@@ -20887,7 +20887,7 @@
       "annotate": {
         "button": "Açıklama kuyruğuna ekle",
         "success": "{queue} kuyruğuna eklendi",
-        "alreadyQueued": "Zaten {queue} kuyruğunda",
+        "alreadyQueued": "{queue} kuyruğuna zaten eklendi",
         "error": "Bu öğe açıklama kuyruğuna eklenemedi"
       },
       "dataset": {

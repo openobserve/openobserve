@@ -20887,7 +20887,7 @@
       "annotate": {
         "button": "Toevoegen aan annotatiewachtrij",
         "success": "Toegevoegd aan {queue}",
-        "alreadyQueued": "Staat al in {queue}",
+        "alreadyQueued": "Al toegevoegd aan {queue}",
         "error": "Toevoegen van dit item aan de annotatiewachtrij mislukt"
       },
       "dataset": {

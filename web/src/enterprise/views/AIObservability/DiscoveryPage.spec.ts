@@ -139,7 +139,8 @@ vi.mock("@/lib/core/Table/OTable.vue", () => ({
       :data-columns="(columns || []).map(c => c.id).join(',')">
       <slot name="toolbar" /><slot name="selection-actions" /><slot name="footer-note" />
       <div v-for="row in data || []" class="o-row" @click="$emit('rowClick', row)">
-        <slot name="cell-trace" :row="row" /><slot name="cell-quality" :row="row" /></div></div>`,
+        <slot name="cell-trace" :row="row" /><slot name="cell-quality" :row="row" />
+        <slot name="cell-actions" :row="row" /></div></div>`,
   },
 }));
 
@@ -156,7 +157,7 @@ vi.mock("@/lib/forms/Select/OSelect.vue", () => ({
 vi.mock("@/enterprise/components/AIObservability/AddToQueueMenu.vue", () => ({
   default: {
     name: "AddToQueueMenu",
-    props: ["scope", "queues", "loading", "busy", "label", "variant", "dataTest"],
+    props: ["scope", "queues", "loading", "busy", "disabled", "label", "variant", "dataTest"],
     emits: ["select", "open"],
     template: `<button class="add-to-queue-menu" :data-scope="scope" :data-test="dataTest" />`,
   },
@@ -731,7 +732,7 @@ describe("DiscoveryPage add to queue", () => {
   });
 
   it.each([
-    [1, "Already in Safety"],
+    [1, "Already added to Safety"],
     [2, "All 2 selected items are already in Safety."],
   ])("says so when all %i items were already queued", async (count, message) => {
     mockAddToQueue.mockResolvedValueOnce({ enqueued: 0, skipped: count, errors: [] });
@@ -782,6 +783,41 @@ describe("DiscoveryPage add to queue", () => {
 
     expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
     expect(mockSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables the menu of every row and of the selection while one add runs", async () => {
+    const row = searchResult().items[0];
+    const rows = ["trace-1", "trace-2"].map((targetId) => ({ ...row, targetId }));
+    mockSearch.mockResolvedValue({ ...searchResult(), items: rows });
+    let finish!: (val: { enqueued: number; skipped: number; errors: [] }) => void;
+    mockAddToQueue.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const wrapper = await mountPage();
+    (wrapper.vm as any).$.setupState.selectedIds = ["trace-2"];
+    await flushPromises();
+    const menus = () =>
+      wrapper
+        .findAllComponents({ name: "AddToQueueMenu" })
+        .map((menu) => [menu.props("dataTest"), menu.props("busy"), menu.props("disabled")]);
+    const idle = [
+      ["ai-discovery-bulk-add", false, false],
+      ["ai-discovery-add-trace-1", false, false],
+      ["ai-discovery-add-trace-2", false, false],
+    ];
+    expect(menus()).toEqual(idle);
+
+    wrapper
+      .findComponent('[data-test="ai-discovery-add-trace-1"]')
+      .vm.$emit("select", { id: "q1", name: "Safety" });
+    await flushPromises();
+    expect(menus()).toEqual([
+      ["ai-discovery-bulk-add", false, true],
+      ["ai-discovery-add-trace-1", true, true],
+      ["ai-discovery-add-trace-2", false, true],
+    ]);
+
+    finish({ enqueued: 1, skipped: 0, errors: [] });
+    await flushPromises();
+    expect(menus()).toEqual(idle);
   });
 
   it("ignores overlapping addToQueue submissions while one is in flight", async () => {
@@ -857,6 +893,27 @@ describe("DiscoveryPage add to queue", () => {
 
       expect(mockSearch).toHaveBeenCalledTimes(2);
       expect(state.selectedIds).toEqual(["picked"]);
+    });
+
+    it("keeps an object of another scope that has the ID of the added one", async () => {
+      const item = searchResult().items[0];
+      mockSearch.mockImplementation(async (_org: string, { scope }: { scope: string }) => ({
+        ...searchResult(),
+        items: [{ ...item, scope, targetId: "abc" }],
+      }));
+      const finish = slowAdd();
+      const wrapper = await mountPage();
+      const state = (wrapper.vm as any).$.setupState;
+      const pending = state.addToQueue({ id: "q1", name: "Safety" }, [state.items[0]]);
+
+      state.onScopeChange("session");
+      await flushPromises();
+      state.selectedIds = ["abc"];
+      finish();
+      await pending;
+
+      expect(state.items[0].scope).toBe("session");
+      expect(state.selectedIds).toEqual(["abc"]);
     });
   });
 

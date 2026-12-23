@@ -20887,7 +20887,7 @@
       "annotate": {
         "button": "Adicionar à fila de anotação",
         "success": "Adicionado a {queue}",
-        "alreadyQueued": "Já está em {queue}",
+        "alreadyQueued": "Já adicionado a {queue}",
         "error": "Não foi possível adicionar este item à fila de anotação"
       },
       "dataset": {

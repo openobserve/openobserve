@@ -29,6 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :variant="variant"
         :size="compactSize"
         :loading="busy"
+        :disabled="disabled && !busy"
         :aria-label="label"
         :data-test="dataTest"
         @click.stop
@@ -49,7 +50,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OIcon name="fact-check" size="sm" />
           <OTooltip side="bottom" :content="actionLabel" />
         </OButton>
-        <OButton :variant="variant" :size="compactSize" tabindex="-1" aria-hidden="true">
+        <OButton
+          :variant="variant"
+          :size="compactSize"
+          :disabled="disabled && !busy"
+          tabindex="-1"
+          aria-hidden="true"
+        >
           <OIcon :name="open ? 'expand-less' : 'expand-more'" size="xs" />
         </OButton>
         <OTooltip side="bottom" :content="label" />
@@ -61,6 +68,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :size="size"
         icon-left="add"
         :loading="busy"
+        :disabled="disabled && !busy"
         :data-test="dataTest"
       >
         {{ label }}
@@ -72,6 +80,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :scope="scope"
         :queues="queues"
         :loading="loading"
+        :disabled="disabled || busy"
         @select="onSelect"
         @manage="open = false"
       />
@@ -103,6 +112,8 @@ withDefaults(
     label: I18nText;
     loading?: boolean;
     busy?: boolean;
+    /** Another add runs, so this one must wait. */
+    disabled?: boolean;
     variant?: ButtonVariant;
     /** Size of the labelled trigger; a table footer passes "sm" to match its other bulk actions. */
     size?: ButtonSize;
@@ -121,6 +132,7 @@ withDefaults(
   {
     loading: false,
     busy: false,
+    disabled: false,
     variant: "outline",
     size: "sm-toolbar",
     compact: false,

@@ -20887,7 +20887,7 @@
       "annotate": {
         "button": "어노테이션 큐에 추가",
         "success": "{queue}에 추가됨",
-        "alreadyQueued": "이미 {queue}에 있습니다",
+        "alreadyQueued": "이미 {queue}에 추가됨",
         "error": "이 항목을 어노테이션 큐에 추가하지 못했습니다"
       },
       "dataset": {
