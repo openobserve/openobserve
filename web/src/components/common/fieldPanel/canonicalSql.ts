@@ -31,7 +31,7 @@ const canonicalWhere = (node: unknown): unknown => {
     const all = list.map(canonicalWhere).flatMap((item) => (isNode(item) && item.AND) || [item]);
     const only = all[0];
     if (all.length > 1) return [{ AND: all }];
-    return ((isNode(only) && only.OR) || [only]) as unknown[];
+    return isNode(only) && Array.isArray(only.OR) ? only.OR : [only];
   });
   return any.length > 1 ? { OR: any } : any[0];
 };

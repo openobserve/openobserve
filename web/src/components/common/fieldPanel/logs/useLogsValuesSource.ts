@@ -55,8 +55,10 @@ export interface LogsValuesSource {
   noteRun: (run?: RunOrigin) => number;
   /** The run with this id brought results: it becomes the last run and, unless it was an auto-refresh tick, marks each open field read from another query or before the user's own run. */
   markStaleFields: (id: number) => void;
+  /** The run with this id ended without results, so nothing will read its record. */
+  forgetRun: (id: number) => void;
   valuesStatus: (field: PanelField) => FieldValuesStatus | null;
-  /** Recounts one field for the last run. */
+  /** Recounts one field for what the page holds now, run or not. */
   refreshValues: (name: string) => void;
   /** True when an open field's counts come from SQL whose WHERE the values API drops. */
   countsWholeStream: (field: PanelField) => boolean;
@@ -159,9 +161,6 @@ export function useLogsValuesSource(deps: LogsValuesDeps): LogsValuesSource {
   const ofTheseStreams = (context: RunContext | null | undefined) =>
     context?.streamsKey === deps.streamsKey() ? context : null;
 
-  // Counts follow the last successful run, so an edit not yet run does not change what a field reads.
-  const runContext = (): RunContext => ofTheseStreams(lastRun.value) ?? liveContext();
-
   const planFor = (name: string, streams: string[], context: RunContext) =>
     deps.buildValuesPlan(name, streams, context.range, context.query);
 
@@ -203,16 +202,16 @@ export function useLogsValuesSource(deps: LogsValuesDeps): LogsValuesSource {
   const isExpandable = (field: PanelField) =>
     field.isSchemaField && field.showValues && !(field.ftsKey && !deps.showFtsFieldValues());
 
-  // The list is reset before the run is read, so a query that cannot be read still leaves a state behind.
+  // The list is reset before the page is read, so a query that cannot be read still leaves a state behind.
   const startFieldValues = (name: string, streams: string[], keepValues = false) => {
     sizePerField.value[name] = deps.pageSize();
     forgetUnfiltered(name);
     cancelFieldStream(name);
     resetFieldValues(name, true, keepValues);
     pinnedStreams[name] = streams;
-    // With no run to follow the field reads the range as it is now, so it is as new as a run still loading.
-    pinnedManualRun[name] = ofTheseStreams(lastRun.value) ? landedManualRun : manualRuns;
-    const context = runContext();
+    // The field reads the page as it is now, so it is as new as a run still loading.
+    pinnedManualRun[name] = manualRuns;
+    const context = liveContext();
     const plan = planFor(name, streams, context);
     pinnedRange.value[name] = context.range;
     pinnedKeys[name] = planKeys(context.rangeKey, plan);
@@ -350,10 +349,14 @@ export function useLogsValuesSource(deps: LogsValuesDeps): LogsValuesSource {
     return runIds;
   };
 
-  // A run that brought no results is never named here; a later one that did forgets it with every older run.
+  const forgetRun = (id: number) => {
+    notedRuns.delete(id);
+  };
+
   const markStaleFields = (id: number) => {
     const run = notedRuns.get(id);
     if (!run) return;
+    // An older run that lands later must not replace this one.
     for (const noted of notedRuns.keys()) if (noted <= id) notedRuns.delete(noted);
     // A run whose query could not be read leaves the last run and its marks as they are.
     if (!run.context) return;
@@ -402,6 +405,7 @@ export function useLogsValuesSource(deps: LogsValuesDeps): LogsValuesSource {
     valueSearchTerm: (name) => keywordPerField.value[name] ?? "",
     noteRun,
     markStaleFields,
+    forgetRun,
     valuesStatus,
     refreshValues,
     countsWholeStream,

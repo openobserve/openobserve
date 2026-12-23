@@ -86,7 +86,7 @@ export interface TracesFieldSourceOptions {
 export interface TracesFieldSource extends FieldPanelSource {
   /** Fetches every open field again once the page has the new stream's fields and query. */
   refreshOpenFieldValues: () => void;
-  /** Records the query a run sends, so fields opened or recounted later read it, and stops every refresh. */
+  /** Records the query a run sends, so open fields can be compared with it, and stops every refresh. */
   noteRun: (run?: { manual?: boolean }) => void;
   /** Called once the noted run brought results: every count from before the latest manual run is stale. */
   landRun: () => void;
@@ -451,6 +451,7 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
   const lastRun = ref<QueryContext | null>(null);
   let manualRuns = 0;
   let landedManualRun = 0;
+  let runUnsettled = false;
   const counts = useStaleFieldCounts<PinnedRequest>({
     fieldValues,
     matchesLastRun: (name) => {
@@ -473,11 +474,8 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
   });
   const { clearStatus } = counts;
 
-  // Counts follow the results on screen, so an edit not yet run does not change what a field reads.
-  const runContext = (): QueryContext =>
-    lastRun.value?.stream === streamName.value ? lastRun.value : liveContext();
-
-  const pinQuery = (name: string, context: QueryContext = runContext(), attempt?: number) => {
+  const pinQuery = (name: string, attempt?: number) => {
+    const context = liveContext();
     pinned.value[name] = {
       stream: context.stream,
       range: context.range,
@@ -592,7 +590,7 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
         continue;
       }
       clearStatus(name);
-      pinQuery(name, liveContext());
+      pinQuery(name);
       if (hasOverride(name)) {
         // The override may have reported this load before the marks were cleared.
         if (fieldValues.value[name]?.isLoading) counts.trackLoad(name);
@@ -606,6 +604,7 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
   // Traces has no auto-refresh runs, so every run stops a refresh for the query before it.
   const noteRun = ({ manual = false } = {}) => {
     lastRun.value = liveContext();
+    runUnsettled = true;
     if (manual) manualRuns++;
     counts.stopRecounts();
   };
@@ -615,7 +614,12 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     landedManualRun = manualRuns;
   };
 
-  const markStaleFields = () => expandedFields.value.forEach(counts.markStale);
+  // Loading a page of rows settles too, but it is no run, so counts read for a later edit stay unmarked.
+  const markStaleFields = () => {
+    if (!runUnsettled) return;
+    runUnsettled = false;
+    expandedFields.value.forEach(counts.markStale);
+  };
 
   // The override loads itself, so its field's state is what it reports.
   const onExpansionLoad = (name: string, state: ExpansionLoadState) => {
@@ -632,7 +636,7 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     forgetUnfiltered(name);
     counts.recount(name, () => {
       if (hasOverride(name)) {
-        pinQuery(name, runContext(), ++attempts);
+        pinQuery(name, ++attempts);
         resetFieldValues(name, true);
         return;
       }

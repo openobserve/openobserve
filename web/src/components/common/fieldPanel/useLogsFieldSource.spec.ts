@@ -1573,13 +1573,13 @@ describe("useLogsFieldSource", () => {
         expect(status("method")).toBe("stale");
       });
 
-      it("recounts a stale field for the last run on refresh, not for the unrun editor text", async () => {
+      it("recounts a stale field for the editor text on refresh, though it was not run", async () => {
         searchObj.data.query = "level='warn'";
         run();
         searchObj.data.query = "level='debug'";
         source.refreshValues?.("method");
         expect(status("method")).toBe("refreshing");
-        expect(decodeSql()).toEqual([["s1", `SELECT * FROM "s1" WHERE "level" = 'warn'`]]);
+        expect(decodeSql()).toEqual([["s1", `SELECT * FROM "s1" WHERE "level" = 'debug'`]]);
         settle([[{ zo_sql_key: "POST", zo_sql_num: 2 }]]);
         await nextTick();
         expect(status("method")).toBeNull();
@@ -1602,24 +1602,27 @@ describe("useLogsFieldSource", () => {
         expect(status("method")).toBeNull();
       });
 
-      it("loads a field opened after an unrun region or cluster change for the run's", () => {
+      it("loads a field opened after an unrun region or cluster change for the new ones", () => {
         searchObj.meta.regions = ["eu-west"];
         searchObj.meta.clusters = ["c2"];
         open("service_name", ["s1"]);
         expect(sent.map((request) => [request.regions, request.clusters])).toEqual([
-          [["us-east"], ["c1"]],
+          [["eu-west"], ["c2"]],
         ]);
         run();
         expect(status("method")).toBe("stale");
       });
 
-      it("loads a field opened after an unrun edit for the last run, with no mark", async () => {
+      it("loads a field opened after an unrun edit for that edit, with no mark until another query runs", async () => {
         searchObj.data.query = "method='GET'";
         open("service_name", ["s1"]);
-        expect(decodeSql()).toEqual([["s1", `SELECT * FROM "s1" WHERE "level" = 'error'`]]);
+        expect(decodeSql()).toEqual([["s1", `SELECT * FROM "s1" WHERE "method" = 'GET'`]]);
         settle();
         await nextTick();
         expect(status("service_name")).toBeNull();
+        run();
+        expect(status("service_name")).toBeNull();
+        searchObj.data.query = "level='error'";
         run();
         expect(status("service_name")).toBe("stale");
       });
@@ -1631,9 +1634,8 @@ describe("useLogsFieldSource", () => {
         await nextTick();
         searchObj.meta.sqlMode = true;
         searchObj.data.query = query;
-        source.markStaleFields(source.noteRun());
-        searchObj.data.query = `SELECT * FROM "s1"`;
         open("level", streams);
+        searchObj.data.query = `SELECT * FROM "s1"`;
         return source.valuesCaption?.(field("level", { streams })) ?? null;
       };
 
@@ -1657,7 +1659,7 @@ describe("useLogsFieldSource", () => {
           "a UNION over one stream",
           `SELECT * FROM "s1" WHERE level = 'x' UNION ALL SELECT * FROM "s1" WHERE level = 'y'`,
         ],
-      ])("says the counts cover the whole stream after a run with %s", async (_label, query) => {
+      ])("says the counts cover the whole stream when counted for %s", async (_label, query) => {
         expect(await caption(query)).toEqual({
           text: "Counts ignore your filters and cover the whole stream in the current range",
           testId: "logs-field-values-whole-stream-caption",
@@ -1981,6 +1983,7 @@ describe("useLogsFieldSource", () => {
     const follower = () => ({
       noteRun: vi.fn(() => ++ids),
       markStaleFields: vi.fn(),
+      forgetRun: vi.fn(),
     });
     beforeEach(() => {
       ids = 0;
@@ -2005,6 +2008,7 @@ describe("useLogsFieldSource", () => {
       settle(null);
       expect(runs.markStaleFields).toHaveBeenCalledTimes(1);
       expect(runs.markStaleFields).toHaveBeenCalledWith(3);
+      expect(runs.forgetRun.mock.calls).toEqual([[1], [2]]);
       settle(null);
       expect(runs.markStaleFields).toHaveBeenCalledTimes(1);
       grid.stop();
@@ -2024,6 +2028,7 @@ describe("useLogsFieldSource", () => {
       settle({ error: {} });
       grid.cancelled(true);
       expect(runs.markStaleFields).not.toHaveBeenCalled();
+      expect(runs.forgetRun.mock.calls).toEqual([[1], [2]]);
       grid.note({ tick: true });
       expect(runs.noteRun).toHaveBeenLastCalledWith({ tick: true });
       grid.cancelled(true);
@@ -2035,11 +2040,17 @@ describe("useLogsFieldSource", () => {
       const runs = follower();
       await followPatternsRun(runs, async () => undefined);
       expect(runs.markStaleFields).not.toHaveBeenCalled();
+      expect(runs.forgetRun).toHaveBeenCalledWith(1);
       await followPatternsRun(runs, async () => true, { manual: true });
       expect(runs.noteRun).toHaveBeenCalledTimes(2);
       expect(runs.noteRun).toHaveBeenLastCalledWith({ manual: true });
       expect(runs.markStaleFields).toHaveBeenCalledTimes(1);
       expect(runs.markStaleFields).toHaveBeenCalledWith(2);
+      const failing = followPatternsRun(runs, async () => {
+        throw new Error("failed");
+      });
+      await expect(failing).rejects.toThrow("failed");
+      expect(runs.forgetRun.mock.calls).toEqual([[1], [3]]);
     });
   });
 

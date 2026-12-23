@@ -51,9 +51,11 @@ export interface LogsFieldSource extends FieldPanelSource {
   noteRun: (run?: RunOrigin) => number;
   /** Called once the run with this id brought results: marks each open field whose counts came from another query or from before the user's own run, unless it was a tick. */
   markStaleFields: (id: number) => void;
+  /** Called once the run with this id ended without results or was replaced. */
+  forgetRun: (id: number) => void;
 }
 
-type RunFollower = Pick<LogsFieldSource, "noteRun" | "markStaleFields">;
+type RunFollower = Pick<LogsFieldSource, "noteRun" | "markStaleFields" | "forgetRun">;
 
 /**
  * Follows the grid runs: `note` records a full run as it starts, and the run that brings rows, whole or cut
@@ -71,11 +73,14 @@ export const followGridRuns = (
   const end = (landed: boolean) => {
     const id = gridRun;
     gridRun = undefined;
-    if (id !== undefined && landed) source.markStaleFields(id);
+    if (id === undefined) return;
+    if (landed) source.markStaleFields(id);
+    else source.forgetRun(id);
   };
   const stop = onRunSettled((run) => end(!run.error));
   return {
     note: (run) => {
+      end(false);
       gridRun = source.noteRun(run);
     },
     cancelled: end,
@@ -90,7 +95,13 @@ export const followPatternsRun = async (
   origin: RunOrigin = {},
 ): Promise<void> => {
   const run = source.noteRun(origin);
-  if (await extract()) source.markStaleFields(run);
+  let landed: boolean | undefined;
+  try {
+    landed = await extract();
+  } finally {
+    if (landed) source.markStaleFields(run);
+    else source.forgetRun(run);
+  }
 };
 
 const toPanelField = (row: Record<string, unknown>): PanelField => {
@@ -335,6 +346,7 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
     refreshValues: values.refreshValues,
     noteRun: values.noteRun,
     markStaleFields: values.markStaleFields,
+    forgetRun: values.forgetRun,
     selectStreams: picker.selectStreams,
     changeStreamType: picker.changeStreamType,
     refreshStreams: picker.refreshStreams,
