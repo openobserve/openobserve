@@ -243,14 +243,19 @@ export const usePanelDataLoader = (
     { flush: "sync" },
   );
 
+  // The shown rows are a run's whole answer. isPartialData cannot tell: the next load resets it while they still show.
+  let isShownResultWhole = false;
+
   const writeStateToCache = async (cacheTimeRange: { start_time: number; end_time: number }) => {
-    // Restore rejects an incomplete state, so writing one would only delete the last complete entry.
-    if (state.loading || state.isPartialData) return;
+    if (!isShownResultWhole) return;
     await savePanelCache(getCacheKey(), { ...toRaw(state) }, cacheTimeRange);
   };
 
   const saveCurrentStateToCache = async () => {
     refreshAfterRestore.markIfComplete();
+    // Restore rejects an incomplete state, so writing one would only delete the last complete entry.
+    if (state.loading || state.isPartialData || state.errorDetail?.message) return;
+    isShownResultWhole = true;
     await writeStateToCache({
       start_time: selectedTimeObj?.value?.start_time?.getTime(),
       end_time: selectedTimeObj?.value?.end_time?.getTime(),
@@ -411,8 +416,7 @@ export const usePanelDataLoader = (
     if (abortController) {
       abortController?.abort();
     }
-    // The restored entry is still the last complete result; re-saving would stamp it with the new window.
-    if (!keptRestoredResult) saveCurrentStateToCache();
+    // Nothing to save: a whole result was saved when its run ended, and saving it now would stamp it with the new window.
   };
 
   // Aborting the controller only stops the client; the superseded searches keep running server-side until cancelled.
@@ -582,6 +586,7 @@ export const usePanelDataLoader = (
       refreshAfterRestore.holdIfQueued();
       failedRefreshHold.loadStarted();
       fetched = true;
+      isShownResultWhole = false;
       state.loading = true;
       state.isCachedDataDifferWithCurrentTimeRange = false;
 
@@ -980,6 +985,7 @@ export const usePanelDataLoader = (
 
       // set that the cache is restored
       isRestoredFromCache = true;
+      isShownResultWhole = !state.errorDetail?.message;
       // Same tick as the restored data, so the renderer's first flush already converts it.
       isFirstLoadSettled.value = true;
 
