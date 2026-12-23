@@ -19521,6 +19521,9 @@
       "notScoredYet": "Henüz puanlanmadı"
     },
     "traceDetails": {
+      "loadingBrowserData": "Tarayıcı verileri yükleniyor",
+      "showBrowserData": "Tarayıcı verilerini göster",
+      "showBrowserDataHint": "Bu izin sayfa görüntülemesini, kullanıcı eylemlerini ve tarayıcı isteklerini span'lere ekler",
       "sessionId": "Oturum ID",
       "viewSession": "Oturumu görüntüle",
       "evaluate": "Değerlendir",

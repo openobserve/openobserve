@@ -19521,6 +19521,9 @@
       "notScoredYet": "Non ancora valutato"
     },
     "traceDetails": {
+      "loadingBrowserData": "Caricamento dei dati del browser",
+      "showBrowserData": "Mostra i dati del browser",
+      "showBrowserDataHint": "Aggiunge agli span la visualizzazione della pagina, le azioni dell'utente e le richieste del browser di questa traccia",
       "sessionId": "ID sessione",
       "viewSession": "Visualizza sessione",
       "evaluate": "Valuta",

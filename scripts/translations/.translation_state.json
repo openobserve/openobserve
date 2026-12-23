@@ -42901,6 +42901,9 @@
       "unknownError": "43c4deec555b4c7e"
     },
     "traceDetails": {
+      "loadingBrowserData": "29f92ad08ec9af77",
+      "showBrowserData": "ddb0e2dcc42a9c5a",
+      "showBrowserDataHint": "865d299abe45a615",
       "addToDataset": "159d93ec1948b77b",
       "annotate": "205fc388c79eb846",
       "copySessionId": "59cbf182087e3665",

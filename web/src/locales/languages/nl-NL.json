@@ -19521,6 +19521,9 @@
       "notScoredYet": "Nog niet gescoord"
     },
     "traceDetails": {
+      "loadingBrowserData": "Browsergegevens laden",
+      "showBrowserData": "Browsergegevens tonen",
+      "showBrowserDataHint": "Voegt de paginaweergave, gebruikersacties en browserverzoeken van deze trace toe aan de spans",
       "sessionId": "Sessie-ID",
       "viewSession": "Sessie bekijken",
       "evaluate": "Evalueren",

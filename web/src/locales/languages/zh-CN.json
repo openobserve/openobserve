@@ -19521,6 +19521,9 @@
       "notScoredYet": "尚未评分"
     },
     "traceDetails": {
+      "loadingBrowserData": "正在加载浏览器数据",
+      "showBrowserData": "显示浏览器数据",
+      "showBrowserDataHint": "将此链路的页面浏览、用户操作和浏览器请求添加到 span 中",
       "sessionId": "会话ID",
       "viewSession": "查看会话",
       "evaluate": "评估",

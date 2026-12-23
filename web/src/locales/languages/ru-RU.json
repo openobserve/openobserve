@@ -19521,6 +19521,9 @@
       "notScoredYet": "Ещё не оценено"
     },
     "traceDetails": {
+      "loadingBrowserData": "Загрузка данных браузера",
+      "showBrowserData": "Показать данные браузера",
+      "showBrowserDataHint": "Добавляет к спанам просмотр страницы, действия пользователя и запросы браузера из этой трассировки",
       "sessionId": "ID сессии",
       "viewSession": "Открыть сессию",
       "evaluate": "Оценить",

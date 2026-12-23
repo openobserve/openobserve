@@ -19521,6 +19521,9 @@
       "notScoredYet": "Ainda sem pontuação"
     },
     "traceDetails": {
+      "loadingBrowserData": "A carregar dados do navegador",
+      "showBrowserData": "Mostrar dados do navegador",
+      "showBrowserDataHint": "Adiciona aos spans a visualização de página, as ações do utilizador e os pedidos do navegador deste rastreio",
       "sessionId": "ID da Sessão",
       "viewSession": "Ver sessão",
       "evaluate": "Avaliar",

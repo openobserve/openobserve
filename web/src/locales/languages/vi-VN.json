@@ -19521,6 +19521,9 @@
       "notScoredYet": "Chưa được chấm điểm"
     },
     "traceDetails": {
+      "loadingBrowserData": "Đang tải dữ liệu trình duyệt",
+      "showBrowserData": "Hiển thị dữ liệu trình duyệt",
+      "showBrowserDataHint": "Thêm lượt xem trang, thao tác người dùng và yêu cầu trình duyệt của trace này vào các span",
       "sessionId": "ID phiên",
       "viewSession": "Xem phiên",
       "evaluate": "Đánh giá",
