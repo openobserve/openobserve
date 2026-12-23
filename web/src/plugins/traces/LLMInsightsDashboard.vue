@@ -192,31 +192,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="llm-insights"
     />
 
-    <!-- Kept mounted: it holds the picked versions, which the scope row still shows. -->
-    <AiCancelGate
+    <VersionCompareView
       v-if="genAiAgentMappingAccess.allowed && compareMode"
-      :cancelled="versionCompare.cancelled.value"
-      keep-mounted
-      data-test="llm-insights-compare-cancelled"
-    >
-      <VersionCompareView
-        pickers-target="#llm-insights-compare-pickers"
-        :version-list="compareVersionList"
-        :initial-pair="compareInitialPair"
-        :stream="effectiveStream"
-        :windows="versionCompare.windows.value"
-        :result="versionCompare.result.value"
-        :error-diff="versionCompare.errorDiff.value"
-        :sparklines-a="versionCompare.sparklinesA.value"
-        :sparklines-b="versionCompare.sparklinesB.value"
-        :sampled-note="versionCompare.sampledNote.value"
-        :loading="versionCompare.loading.value"
-        class="flex-1 overflow-y-auto pb-3"
-        data-test="llm-insights-compare-view"
-        @exit="leaveCompareMode"
-        @run="onCompareRun"
-      />
-    </AiCancelGate>
+      pickers-target="#llm-insights-compare-pickers"
+      :version-list="compareVersionList"
+      :initial-pair="compareInitialPair"
+      :stream="effectiveStream"
+      :windows="versionCompare.windows.value"
+      :result="versionCompare.result.value"
+      :error-diff="versionCompare.errorDiff.value"
+      :sparklines-a="versionCompare.sparklinesA.value"
+      :sparklines-b="versionCompare.sparklinesB.value"
+      :sampled-note="versionCompare.sampledNote.value"
+      :loading="versionCompare.loadingA.value || versionCompare.loadingB.value"
+      class="flex-1 overflow-y-auto pb-3"
+      data-test="llm-insights-compare-view"
+      @exit="leaveCompareMode"
+      @run="onCompareRun"
+    />
 
     <!-- Single-select dashboard body — hidden entirely while compareMode is
          ON (VersionCompareView renders in its place above). Grouped under one
@@ -1016,7 +1009,6 @@ async function loadReleaseVersions() {
       ? null
       : selectedEnv.value || null;
   if (forced) {
-    compareSeq++;
     releaseVersionKey = "";
     inFlightReleaseVersions.clear();
     await queryClient.invalidateQueries({
@@ -1036,13 +1028,6 @@ async function loadReleaseVersions() {
   if (res !== null) {
     releaseVersionKey = res.key;
     releaseVersionList.value = res.list;
-    if (compareMode.value) {
-      const stream = effectiveStream.value;
-      const unsetEnv = selectedEnv.value === "__unset__";
-      compareVersionList.value = res.list.filter(
-        (v) => v.source_stream === stream && (!unsetEnv || !v.env),
-      );
-    }
   } else {
     releaseVersionList.value = [];
     releaseVersionKey = "";
@@ -1304,53 +1289,39 @@ const compareDateDisabled = computed(
   () => compareMode.value && compareAlign.value !== "sameWallClock",
 );
 
-let compareSeq = 0;
-
 async function enterCompareMode(pair?: { a: string; b: string }) {
   if (!pair && !canCompare.value) return;
-  const mine = ++compareSeq;
-  const load = pageLoad.signal();
   compareInitialPair.value = pair ?? null;
   compareMode.value = true;
   const orgId = store.state.selectedOrganization?.identifier;
   if (!orgId || !selectedAgentName.value) return;
+  const nowMicros = Date.now() * 1000;
   const stream = effectiveStream.value;
   // "(No env)" is its own variant: the service reads a null env as any env.
   const unsetEnv = selectedEnv.value === "__unset__";
-  const env = unsetEnv ? null : pinnedEnv.value || null;
-  const res = await fetchReleaseVersions(
-    orgId,
-    selectedAgentName.value,
-    env,
-    props.startTime,
-  ).catch(() => null);
-  if (mine !== compareSeq || !compareMode.value) return;
-  if (load.aborted) {
-    versionCompare.cancel(true);
-    return;
-  }
-  compareVersionList.value = (res?.list ?? []).filter(
-    (v) => v.source_stream === stream && (!unsetEnv || !v.env),
-  );
+  compareVersionList.value = (
+    await genAiAgentMappingService.listVersionsForCompare(
+      orgId,
+      selectedAgentName.value,
+      unsetEnv ? null : pinnedEnv.value || null,
+      nowMicros,
+      props.startTime,
+    )
+  ).filter((v) => v.source_stream === stream && (!unsetEnv || !v.env));
 }
 
 function exitCompareMode() {
   // Stop the compare queries; a run still in flight would otherwise write into the next compare.
-  compareSeq++;
-  versionCompare.clear();
+  versionCompare.cancel();
   compareMode.value = false;
   compareVersionList.value = [];
   compareInitialPair.value = null;
   comparePair.value = null;
+  versionCompare.windows.value = null;
+  versionCompare.result.value = null;
   // Force a fresh setPair() (and its intentional blank) on the next compare entry.
   lastComparePairKey.value = null;
 }
-
-const pageWindow = () => ({
-  start: props.startTime,
-  end: props.endTime,
-  picked: pageLoad.viewKey(),
-});
 
 /** Back to the page, which loads what it names now unless it already shows that. */
 function leaveCompareMode() {
@@ -1379,10 +1350,9 @@ async function onCompareRun(payload: {
   if (pairKey !== lastComparePairKey.value) {
     lastComparePairKey.value = pairKey;
     versionCompare.setPair(payload.a, payload.b);
-  } else {
-    versionCompare.updatePair(payload.a, payload.b);
   }
-  const sharedWindow = payload.align === "sameWallClock" ? pageWindow() : undefined;
+  const sharedWindow =
+    payload.align === "sameWallClock" ? { start: props.startTime, end: props.endTime } : undefined;
   await versionCompare.run(effectiveStream.value, payload.manual, sharedWindow);
   if (versionCompare.result.value && !versionCompare.errorA.value && !versionCompare.errorB.value) {
     analytics.track("agent_version_compare_completed", { align: payload.align });
@@ -1395,7 +1365,10 @@ async function onCompareRun(payload: {
 watch([() => props.startTime, () => props.endTime], async () => {
   if (!compareMode.value || compareAlign.value !== "sameWallClock") return;
   if (!versionCompare.windows.value) return;
-  await versionCompare.run(effectiveStream.value, undefined, pageWindow());
+  await versionCompare.run(effectiveStream.value, undefined, {
+    start: props.startTime,
+    end: props.endTime,
+  });
 });
 
 // Changing the agent identity (name or env) while comparing invalidates the
@@ -2015,7 +1988,6 @@ async function loadInsights(
     const end = endTime ?? props.endTime;
     if (!start || !end) return;
     if (force) {
-      compareSeq++;
       const pageKey = props.refreshKey ?? 0;
       if (pageKey !== lastPageRefreshKey) {
         lastPageRefreshKey = pageKey;
@@ -2207,7 +2179,9 @@ async function refresh(startTime?: number, endTime?: number, force = true, windo
 }
 
 // The header's Cancel/Refresh: the whole load and a compare run, not just the KPI summary.
-const loading = computed(() => loadInFlight.value || versionCompare.loading.value);
+const loading = computed(
+  () => loadInFlight.value || versionCompare.loadingA.value || versionCompare.loadingB.value,
+);
 
 // Cancel, another organization and leaving the page all end its load; nothing still on its way may land.
 pageLoad.onEnd(() => {

@@ -141,7 +141,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           <div class="h-56 p-2">
             <OSkeleton
-              v-if="loading && !sparklinesA"
+              v-if="loading && !windows"
               type="rect"
               class="rounded-default h-full w-full"
               data-test="version-compare-chart-skeleton"
@@ -202,7 +202,6 @@ import type { AlignMode, CompareWindows } from "@/plugins/traces/versionCompare/
 import type { CompareResult } from "@/plugins/traces/versionCompare/compareResult";
 import { formatDuration, formatMicros } from "@/plugins/traces/versionCompare/formatDuration";
 import type { LLMSparklineSeries } from "@/plugins/traces/composables/useLLMInsights";
-import { useAiCancelViewState } from "@/enterprise/composables/useAiCancelView";
 import type { ErrorDiff } from "@/services/gen-ai-agent-mapping.service";
 
 defineOptions({ name: "VersionCompareView" });
@@ -278,11 +277,7 @@ const versionOptions = computed<SelectOption[]>(() =>
 
 // Sort deduped versions so "current" and "previous" are distinct regardless of bucket count.
 function seedDefaults() {
-  if (selectedA.value && selectedB.value) {
-    // A refreshed list moves the windows of the versions compared.
-    if (ran && armAMeta.value && armBMeta.value && seenKey() !== ran.seen) requestRun(ran.manual);
-    return;
-  }
+  if (selectedA.value && selectedB.value) return;
   const listed = new Set(uniqueVersions.value.map((v) => v.version));
   const preset = props.initialPair;
   if (preset && preset.a !== preset.b && listed.has(preset.a) && listed.has(preset.b)) {
@@ -439,25 +434,13 @@ const methodNote = computed(() => {
   return raw([clamp, props.sampledNote ?? ""].filter(Boolean).join(" "));
 });
 
-interface ManualWindows {
+function requestRun(manual?: {
   a?: { start: number; end: number };
   b?: { start: number; end: number };
-}
-const cancelView = useAiCancelViewState();
-// What the last requested run was based on.
-let ran: { seen: string; manual?: ManualWindows } | null = null;
-// Counts the Cancels too: a list that lands after one runs again even when nothing in it moved.
-const seenKey = () =>
-  JSON.stringify([
-    cancelView?.cancelCount.value,
-    ...[armAMeta.value, armBMeta.value].map((v) => [v?.first_seen, v?.last_seen]),
-  ]);
-
-function requestRun(manual?: ManualWindows) {
+}) {
   const a = armAMeta.value;
   const b = armBMeta.value;
   if (!a || !b) return;
-  ran = { seen: seenKey(), manual };
   emit("run", { a, b, align: align.value, manual });
 }
 

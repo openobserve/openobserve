@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <!-- Unmounting the data region also stops any reads its panels still run. -->
   <OEmptyState
-    v-if="isCancelled"
+    v-if="cancelView?.cancelled.value"
     v-bind="$attrs"
     preset="page-cancelled"
     :size="size"
@@ -25,30 +25,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @action="cancelView?.refresh()"
   />
   <!-- A data region that also owns the page's loads stays mounted, hidden. -->
-  <div v-if="keepMounted" v-show="!isCancelled" class="contents">
+  <div v-if="keepMounted" v-show="!cancelView?.cancelled.value" class="contents">
     <slot />
   </div>
-  <slot v-else-if="!isCancelled" />
+  <slot v-else-if="!cancelView?.cancelled.value" />
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useAiCancelViewState } from "@/enterprise/composables/useAiCancelView";
 
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(
-  defineProps<{
-    dataTest: string;
-    size?: "hero" | "block";
-    keepMounted?: boolean;
-    /** For a region with a rule of its own, in place of the page's. */
-    cancelled?: boolean;
-  }>(),
-  { size: "hero", keepMounted: false, cancelled: undefined },
-);
+withDefaults(defineProps<{ dataTest: string; size?: "hero" | "block"; keepMounted?: boolean }>(), {
+  size: "hero",
+  keepMounted: false,
+});
 
 const cancelView = useAiCancelViewState();
-const isCancelled = computed(() => props.cancelled ?? cancelView?.cancelled.value ?? false);
 </script>

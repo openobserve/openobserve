@@ -126,24 +126,6 @@ function mountView(
   });
 }
 
-describe("VersionCompareView — a refreshed version list", () => {
-  const seenLater = { ...AGENT_A, last_seen: AGENT_A.last_seen! + 3_600_000_000 };
-  const runs = (wrapper: ReturnType<typeof mountView>) =>
-    (wrapper.emitted("run") ?? []).map(([run]) => run as Record<string, any>);
-
-  it("runs again when a compared version was seen later, and not for the same list", async () => {
-    const wrapper = mountView();
-    expect(runs(wrapper)).toHaveLength(1);
-    await wrapper.setProps({ versionList: [{ ...AGENT_A }, { ...AGENT_B }] });
-    expect(runs(wrapper)).toHaveLength(1);
-
-    await wrapper.setProps({ versionList: [seenLater, AGENT_B] });
-    expect(runs(wrapper)).toHaveLength(2);
-    const arms = [runs(wrapper)[1].a, runs(wrapper)[1].b];
-    expect(arms).toContainEqual(seenLater);
-  });
-});
-
 describe("VersionCompareView — default version seeding", () => {
   it("seeds A and B to two DISTINCT versions even when versionList has duplicate rows per version", () => {
     // `listVersionsForCompare` returns one row per version PER time-bucket, so a

@@ -45,8 +45,6 @@ const KINDS = {
   attribution: /AS unpriced/,
   chart: /./,
 } as const;
-// Version compare: both arms' totals, the comparison endpoint, and the raw samples it falls back to.
-const COMPARE_KINDS = ["arms", "comparison", "samples"];
 const net = vi.hoisted(() => ({
   asked: [] as any[],
   requests: [] as string[],
@@ -59,10 +57,6 @@ const net = vi.hoisted(() => ({
   landed: {} as Record<string, any[]>,
   /** The cost panel's dimension in each of its requests. */
   dims: [] as string[],
-  /** Whether the comparison endpoint can answer; else compare reads raw samples. */
-  sketches: true,
-  /** Minutes the versions were seen for since the first load. */
-  seen: 0,
 }));
 
 function viewOf(agent: string, filter: string, start: number, end: number): Asked {
@@ -102,8 +96,8 @@ vi.mock("@/composables/useStreamingSearch", () => ({
       const [first] = Array.isArray(query.sql) ? query.sql : [query.sql];
       const sql: string = first.sql ?? first;
       const version = /gen_ai_agent_version = '(\w+)'/.exec(sql)?.[1];
-      const arm =
-        version && !KINDS.watch.test(sql) && (/ORDER BY rand/.test(sql) ? "samples" : "arms");
+      // Version compare reads one version at a time, as Release watch does.
+      const arm = version && !KINDS.watch.test(sql) && "arms";
       const kind = arm || Object.entries(KINDS).find(([, pattern]) => pattern.test(sql))![0];
       const agent = (/gen_ai_agent_name = '(\w+)'/.exec(sql)?.[1] ?? "") + (version ?? "");
       const asked = viewOf(agent, filterOf(sql), query.start_time, query.end_time);
@@ -165,7 +159,7 @@ vi.mock("@/services/http", () => ({
         const asked = viewOf(`${a.agent_name}${a.version}`, "", a.start_time, a.end_time);
         const metric = { a: asked.n, b: 1, delta: 0, ci_low: 0, ci_high: 0 };
         const land = () => {
-          const sketch = { ...metric, insufficient: !net.sketches };
+          const sketch = { ...metric, insufficient: false };
           resolve({ data: { p50: sketch, p95: sketch, p99: sketch, cost: sketch } });
         };
         deliver("comparison", asked, land, () => reject(new Error("failed")));
@@ -179,7 +173,7 @@ vi.mock("@/services/http", () => ({
       // Both lists come from one endpoint; the versions one reads a month.
       const wide = end - start > 86_400_000_000;
       const kind = isHealth ? "health" : wide ? "versions" : "agents";
-      const { round, seen } = net;
+      const { round } = net;
       return new Promise((resolve, reject) => {
         const asked = isHealth
           ? viewOf(params!.agent ?? "", "", start, end)
@@ -189,9 +183,9 @@ vi.mock("@/services/http", () => ({
             [1, 2, 3].map((version) => ({
               ...{ name, version: String(version), env: "prod", source_stream: "default" },
               source_stream_type: "traces",
-              // Each version ran for an hour of its own, then a little longer.
+              // Each version ran for an hour of its own, then a minute more per refresh.
               first_seen: NOW * 1000 - (12 - 2 * version) * HOUR,
-              last_seen: lastSeen(version, seen),
+              last_seen: lastSeen(version, round),
             })),
           );
           resolve({ data: isHealth ? { checked_at: asked.n, checks: [] } : { agents } });
@@ -274,7 +268,6 @@ async function press() {
 async function refresh() {
   expect(isLoading()).toBe(false);
   net.round++;
-  net.seen++;
   vi.setSystemTime(Date.now() + 120_000);
   await press();
 }
@@ -528,58 +521,7 @@ const align = async (mode: string) => {
   compareView().findAllComponents({ name: "OToggleGroup" })[0].vm.$emit("update:modelValue", mode);
   await settle();
 };
-const COMPARE_CHANGES = {
-  "a plain refresh": refresh,
-  "other versions": async () => {
-    compareView().findComponent({ name: "VersionCompareBar" }).vm.$emit("update:a", "1");
-    await settle();
-  },
-  "another alignment": () => align("sameWallClock"),
-  // Only this alignment reads the page's hour.
-  "another hour": CHANGES["another hour"],
-};
-const COMPARE_CASES = ["versions", "strip", ...COMPARE_KINDS].flatMap((request) =>
-  Object.keys(COMPARE_CHANGES).flatMap((change) =>
-    ["held", "landed"].map(
-      (order) => [change as keyof typeof COMPARE_CHANGES, request, order] as const,
-    ),
-  ),
-);
-/** The comparison on screen: its numbers with the windows and notes that describe them. */
-function compared() {
-  const { windows, result, errorDiff, sparklinesA, sparklinesB, sampledNote } =
-    compareView().props();
-  return JSON.parse(
-    JSON.stringify({ windows, result, errorDiff, sparklinesA, sparklinesB, sampledNote }),
-  );
-}
-const compareCancelled = () => page.find('[data-test="llm-insights-compare-cancelled"]').exists();
-/** At any time: the counts, the windows and the series of a comparison are those of one run. */
-function checkComparedFits() {
-  const { windows, result, sparklinesA, sparklinesB } = compared();
-  if (!result) return;
-  const starts = [result.nA, result.nB].map((n) => net.asked.find((a) => a.n === n)!.start);
-  expect([sparklinesA.traces, sparklinesB.traces]).toEqual([[result.nA], [result.nB]]);
-  // By wall clock both arms read the hour of the page, whatever their own windows are.
-  if (starts[0] !== starts[1]) expect([windows.a.start, windows.b.start]).toEqual(starts);
-}
-/** The comparison is of the versions and windows that were asked for last. */
-function checkCompared() {
-  const { a, b } = compareView().findComponent({ name: "VersionCompareBar" }).props();
-  const { windows, result } = compared();
-  const { startTime } = page.findComponent(LLMInsightsDashboard).props();
-  const isWall = compareView().findComponent({ name: "OToggleGroup" }).props("modelValue");
-  for (const [version, n, window] of [
-    [a, result.nA, windows.a],
-    [b, result.nB, windows.b],
-  ]) {
-    const asked = net.sent.arms.findLast((arm) => arm.agent === `alpha${version}`);
-    expect(n).toBe(asked.n);
-    expect(asked.start).toBe(isWall === "sameWallClock" ? startTime : window.start);
-  }
-  expect(compareCancelled()).toBe(false);
-  expect(isLoading()).toBe(false);
-}
+const compareResult = () => compareView().props("result");
 async function leaveCompare() {
   (page.findComponent(LLMInsightsDashboard).vm as any).exitCompareMode();
   await settle();
@@ -705,7 +647,7 @@ describe("LLMInsightsPage — Cancel", () => {
     useAiDateRange().state.value = { ...DEFAULT_AI_DATE_STATE, relativeTimePeriod: "1h" };
     picked = { agent: "alpha", filter: "", hour: null };
     Object.assign(net, { asked: [], requests: [], round: 0, held: [], sent: {}, landed: {} });
-    Object.assign(net, { fail: "", dims: [], sketches: true, seen: 0 });
+    Object.assign(net, { fail: "", dims: [] });
     state.zoConfig = {};
     net.hold.clear();
     global.IntersectionObserver = vi.fn(function (this: any, callback: any) {
@@ -922,59 +864,6 @@ describe("LLMInsightsPage — Cancel", () => {
     },
   );
 
-  it.each(COMPARE_CASES)(
-    "comparing versions, after %s and a refresh, Cancel drops a late %s answer (%s)",
-    async (change, request, order) => {
-      await enterCompare();
-      if (change === "another hour") await align("sameWallClock");
-      checkCompared();
-      net.sketches = request !== "samples";
-      let before = compared();
-      if (order === "held") net.hold.add(request);
-      await COMPARE_CHANGES[change]();
-      let isOther = change !== "a plain refresh";
-      if (!isLoading()) {
-        checkCompared();
-        before = compared();
-        isOther = false;
-        for (const kind of order === "held" ? ["everything"] : [request, "strip"])
-          net.hold.add(kind);
-        await refresh();
-      }
-      expect(isLoading()).toBe(true);
-      checkComparedFits();
-      const isRunning = compareView().props("loading");
-      const want = isRunning ? before : compared();
-
-      await press();
-      const sent = [...net.requests];
-      await release();
-      expect(net.requests).toEqual(sent);
-      expect(isLoading()).toBe(false);
-      expect(compareCancelled()).toBe(isRunning && isOther);
-      if (!compareCancelled()) expect(compared()).toEqual(want);
-
-      // Nothing in the list moved since, and the comparison still runs again.
-      net.seen--;
-      await refresh();
-      checkCompared();
-      expect(net.sent.arms.at(-1).round).toBe(net.round);
-      await leaveCompare();
-      await checkNewest();
-    },
-  );
-
-  it("says so when Cancel stops the list a comparison opens on, and compares on the next refresh", async () => {
-    net.hold.add("everything");
-    await refresh();
-    await enterCompare();
-    await press();
-    await release();
-    expect(compareCancelled()).toBe(true);
-    await refresh();
-    checkCompared();
-  });
-
   it("loads the hour the page names on leaving a comparison made after Cancel", async () => {
     await enterCompare();
     await align("sameWallClock");
@@ -983,8 +872,9 @@ describe("LLMInsightsPage — Cancel", () => {
     await press();
     await release();
     // The comparison is of the new hour; the page behind it never loaded that one.
-    await COMPARE_CHANGES["other versions"]();
-    checkCompared();
+    compareView().findComponent({ name: "VersionCompareBar" }).vm.$emit("update:a", "1");
+    await settle();
+    expect(compareResult()).not.toBeNull();
     await leaveCompare();
     await checkNewest();
   });
@@ -998,8 +888,7 @@ describe("LLMInsightsPage — Cancel", () => {
         if (step === "compare" && !page.find('[data-test="llm-insights-compare-entry"]').exists())
           continue;
         await WALK[step]();
-        if (compareView().exists()) checkComparedFits();
-        else checkFits();
+        if (!compareView().exists()) checkFits();
         checkSettled();
       }
       expect(isLoading()).toBe(false);
@@ -1030,37 +919,10 @@ describe("LLMInsightsPage — Cancel", () => {
     await press();
     await release();
     await enterCompare();
-    checkCompared();
+    expect(compareResult()).not.toBeNull();
     await leaveCompare();
     await checkNewest();
   });
-
-  it.each(["alpha2", "arms", "samples"])(
-    "clears what a comparison cannot tell when the %s answer fails, and compares again",
-    async (failing) => {
-      await enterCompare();
-      checkCompared();
-      net.sketches = false;
-      net.fail = failing;
-      await refresh();
-      const { result, sparklinesA, sparklinesB } = compared();
-      if (failing === "samples") checkComparedFits();
-      else {
-        expect(result).toBeNull();
-        const { a, b } = compareView().findComponent({ name: "VersionCompareBar" }).props();
-        for (const [version, series] of [
-          [a, sparklinesA],
-          [b, sparklinesB],
-        ])
-          if (failing === "arms" || failing === `alpha${version}`)
-            expect(series?.traces ?? []).toEqual([]);
-      }
-      net.fail = "";
-      await refresh();
-      checkCompared();
-      checkComparedFits();
-    },
-  );
 
   it("ends what is running when the next load has nothing to ask", async () => {
     [...Object.keys(KINDS), "health"].forEach((kind) => net.hold.add(kind));

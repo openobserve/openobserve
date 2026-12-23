@@ -134,7 +134,15 @@ export function useLLMInsights() {
   const lastRunAt = computed(() => last.value?.at ?? null);
   const loading = ref(false);
   // Hidden while a load runs, so a Cancel leaves the page as it was before it.
-  const error = computed(() => (loading.value ? null : (last.value?.error ?? null)));
+  const error = computed({
+    get: () => (loading.value ? null : (last.value?.error ?? null)),
+    // Version compare reports failures of its own on its arms.
+    set: (message: string | null) => {
+      if (!message && !last.value) return;
+      const shown = last.value ?? { ...NO_NUMBERS, view: null, at: Date.now() };
+      last.value = { ...shown, error: message };
+    },
+  });
   // Separate flag for the P95 card — it rides its own whole-window query, so
   // the rest of the strip (histogram-backed) never blocks on it.
   const p95Loading = ref(false);
@@ -431,16 +439,15 @@ export function useLLMInsights() {
     agent?: GenAiAgentListItem | null,
     extraFilter = "",
     costStatusTracked = false,
-    options?: { includeLatency?: boolean; view?: InsightsView },
+    options?: { view?: InsightsView },
   ): Promise<ShownInsights | null> {
     if (!streamName || !startTime || !endTime) return null;
-    const includeLatency = options?.includeLatency ?? true;
     const seq = ++fetchSeq;
     const isLatest = () => seq === fetchSeq;
     // The load this one supersedes resolves null; its queries stop scanning on the server.
     abortActive();
     loading.value = true;
-    p95Loading.value = includeLatency;
+    p95Loading.value = true;
 
     // Built from these, never from what is shown, so the caller's snapshot is of this load alone.
     const own: {
@@ -448,7 +455,7 @@ export function useLLMInsights() {
       p95: number;
       p95Missing: boolean;
       p95Partial: string[] | null;
-    } = { p95: 0, p95Missing: includeLatency, p95Partial: null };
+    } = { p95: 0, p95Missing: true, p95Partial: null };
     const view = options?.view ?? null;
     let at = 0;
     const outcome = ({ totals, series, partialReasons }: LLMSummary): ShownInsights => ({
@@ -490,22 +497,20 @@ export function useLLMInsights() {
         if (isLatest()) loading.value = false;
       });
 
-    // Separate whole-window P95 with its own loader — skipped when callers discard it.
-    const p95Promise = includeLatency
-      ? fetchLatency(streamName, startTime, endTime, agent, extraFilter)
-          .then((latency) => {
-            own.p95 = latency.p95;
-            own.p95Missing = false;
-            own.p95Partial = latency.partialReasons;
-          })
-          .catch((e: any) => {
-            console.error("LLM Insights P95 fetch error:", e);
-          })
-          .finally(() => {
-            show();
-            if (isLatest()) p95Loading.value = false;
-          })
-      : Promise.resolve();
+    // Separate whole-window P95 with its own loader — never blocks the strip.
+    const p95Promise = fetchLatency(streamName, startTime, endTime, agent, extraFilter)
+      .then((latency) => {
+        own.p95 = latency.p95;
+        own.p95Missing = false;
+        own.p95Partial = latency.partialReasons;
+      })
+      .catch((e: any) => {
+        console.error("LLM Insights P95 fetch error:", e);
+      })
+      .finally(() => {
+        show();
+        if (isLatest()) p95Loading.value = false;
+      });
 
     await Promise.all([summaryPromise, p95Promise]);
     // Superseded or failed: nothing for the caller to cache.

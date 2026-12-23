@@ -89,9 +89,9 @@ const mockHealthCancel = vi.fn();
 // The panels' own queries (failing tools, cost attribution) and their unmount cancel.
 const mockPanelQuery = vi.fn(async (): Promise<unknown[]> => []);
 const mockPanelCancelAll = vi.fn();
-const mockCompareLoading = ref(false);
+const mockCompareLoadingA = ref(false);
 const mockCompareCancel = vi.fn(() => {
-  mockCompareLoading.value = false;
+  mockCompareLoadingA.value = false;
 });
 
 vi.mock("./composables/useLLMInsights", () => ({
@@ -144,21 +144,19 @@ vi.mock("./composables/useLLMStreamQuery", () => ({
 
 vi.mock("./composables/useVersionCompare", () => ({
   useVersionCompare: () => ({
-    loading: mockCompareLoading,
+    loadingA: mockCompareLoadingA,
+    loadingB: ref(false),
     cancel: mockCompareCancel,
-    clear: mockCompareCancel,
     windows: ref(null),
     result: ref(null),
     errorDiff: ref(null),
     sparklinesA: ref(null),
     sparklinesB: ref(null),
     sampledNote: ref(null),
-    cancelled: ref(false),
     align: ref("sinceRollout"),
     errorA: ref(null),
     errorB: ref(null),
     setPair: vi.fn(),
-    updatePair: vi.fn(),
     run: vi.fn(),
   }),
 }));
@@ -322,7 +320,7 @@ beforeEach(() => {
   queryClient.clear();
   mockP95Unavailable.value = false;
   mockPanelQuery.mockImplementation(async () => []);
-  mockCompareLoading.value = false;
+  mockCompareLoadingA.value = false;
   panelMounts = [];
   for (const k of Object.keys(mockRouteQuery)) delete mockRouteQuery[k];
   mockRouteQuery.type = "stream";
@@ -907,7 +905,7 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     expect(vm.loading).toBe(false);
 
     vm.compareMode = true;
-    mockCompareLoading.value = true;
+    mockCompareLoadingA.value = true;
     expect(vm.loading).toBe(true);
     vm.cancel();
     expect(mockCompareCancel).toHaveBeenCalled();
