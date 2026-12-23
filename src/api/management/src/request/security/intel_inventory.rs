@@ -245,7 +245,7 @@ pub async fn list_intel_indicators(
     let limit = query.limit.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE);
     let end = chrono::Utc::now().timestamp_micros() + 3_600_000_000;
     let rows = SearchRequest::new(sql.rows, READ_START_US, end)
-        .with_from(query.offset as i64)
+        .with_from(i64::try_from(query.offset).unwrap_or(i64::MAX))
         .with_size(limit as i64);
     let count = SearchRequest::new(sql.count, READ_START_US, end).with_size(1);
     let (rows, count) = match tokio::try_join!(

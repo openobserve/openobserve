@@ -382,12 +382,12 @@ pub async fn content_version(org: &str, table_name: &str) -> Result<i64, errors:
 
 /// Whether a table has a schema, a meta-stats row or a URL job, read from the primary.
 pub async fn exists_primary(org: &str, table_name: &str) -> Result<bool, errors::Error> {
+    use crate::table::entity::enrichment_table_urls as urls;
     if schema_exists_primary(org, table_name).await?
         || get_meta_stats_primary(org, table_name).await.is_some()
     {
         return Ok(true);
     }
-    use crate::table::entity::enrichment_table_urls as urls;
     Ok(urls::Entity::find()
         .filter(urls::Column::Org.eq(org))
         .filter(urls::Column::Name.eq(table_name))
