@@ -27,6 +27,7 @@ const mountPanel = (props: Record<string, unknown>) =>
       connecting: false,
       canManage: true,
       canConnect: true,
+      canDisconnect: true,
       ...props,
     },
   });
@@ -63,6 +64,22 @@ describe("AssistantToolsetOAuthConnection", () => {
       expect(w.find('[data-test="ai-toolset-oauth-not-connected"]').exists()).toBe(true);
       expect(w.find('[data-test="ai-toolset-oauth-reconnect-required"]').exists()).toBe(true);
     }
+  });
+
+  it("keeps Disconnect while a connection is stored, whatever state it is in", async () => {
+    const disconnect = (w: ReturnType<typeof mountPanel>) =>
+      w.find('[data-test="ai-toolset-oauth-disconnect"]');
+    for (const props of [
+      {},
+      { reconnectRequired: true },
+      { appChanged: true, canConnect: false },
+    ]) {
+      const w = mountPanel(props);
+      await disconnect(w).trigger("click");
+      expect(w.emitted("disconnect")).toHaveLength(1);
+    }
+    expect(disconnect(mountPanel({ connection: null })).exists()).toBe(false);
+    expect(disconnect(mountPanel({ appChanged: true, canManage: false })).exists()).toBe(false);
   });
 
   it("says the installation's app changed instead of blaming the vendor", () => {

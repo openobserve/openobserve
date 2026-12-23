@@ -53,16 +53,6 @@
         >
           {{ t("aiToolset.oauth.reconnect") }}
         </OButton>
-        <OButton
-          v-if="canManage"
-          variant="outline-destructive"
-          size="sm-action"
-          :disabled="!canConnect"
-          data-test="ai-toolset-oauth-disconnect"
-          @click="emit('disconnect')"
-        >
-          {{ t("aiToolset.oauth.disconnect") }}
-        </OButton>
       </template>
       <template v-else>
         <span class="text-text-secondary text-sm" data-test="ai-toolset-oauth-not-connected">
@@ -80,6 +70,16 @@
           {{ t("aiToolset.oauth.connect") }}
         </OButton>
       </template>
+      <OButton
+        v-if="canManage && connection"
+        variant="outline-destructive"
+        size="sm-action"
+        :disabled="!canDisconnect"
+        data-test="ai-toolset-oauth-disconnect"
+        @click="emit('disconnect')"
+      >
+        {{ t("aiToolset.oauth.disconnect") }}
+      </OButton>
     </div>
     <p
       v-if="reconnectRequired || appChanged"
@@ -132,6 +132,7 @@ const props = defineProps<{
   /** Connecting changes the toolset, so only a caller who may update it gets the buttons. */
   canManage: boolean;
   canConnect: boolean;
+  canDisconnect: boolean;
   /** Why Connect is off, when the reason is the form's state rather than a busy popup. */
   blockedReason?: I18nKey;
 }>();

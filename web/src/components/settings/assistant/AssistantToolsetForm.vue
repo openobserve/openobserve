@@ -311,6 +311,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :connecting="oauthConnect.connecting.value"
                       :can-manage="!readOnly"
                       :can-connect="canConnect"
+                      :can-disconnect="canDisconnect"
                       :blocked-reason="connectBlockedReason"
                       @connect="oauthConnect.open"
                       @disconnect="disconnect"
@@ -858,12 +859,12 @@ const oauthConnect = useToolsetOAuthConnect({
   onForbidden: () => void refuseWrite(),
 });
 const disconnecting = ref(false);
+// Needs no app, so a sign-in whose shared app was removed can still be cleared.
+const canDisconnect = computed(
+  () => !connectBlockedReason.value && !oauthConnect.connecting.value && !disconnecting.value,
+);
 const canConnect = computed(
-  () =>
-    !connectBlockedReason.value &&
-    (appMode.value === "own" || appMode.value === "shared") &&
-    !oauthConnect.connecting.value &&
-    !disconnecting.value,
+  () => canDisconnect.value && (appMode.value === "own" || appMode.value === "shared"),
 );
 
 function pickClientSecret(name: string) {
