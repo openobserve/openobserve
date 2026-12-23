@@ -23,8 +23,10 @@ export const resolveTracesFilter = (
   parser: unknown,
   streamName: string,
 ): string => {
-  // Callers append the scope, ORDER BY or GROUP BY on the same line, which a trailing -- comment would swallow.
-  const trimmed = stripSqlComments(text ?? "").trim();
+  // Callers append the scope, ORDER BY or GROUP BY on the same line, which a trailing -- comment would swallow and a trailing ; would cut off.
+  const trimmed = stripSqlComments(text ?? "")
+    .replace(/[;\s]+$/, "")
+    .trimStart();
   const durationResolved = parseDurationWhereClause(trimmed, parser, streamName);
   return parseSpanKindWhereClause(
     typeof durationResolved === "string" ? durationResolved : trimmed,

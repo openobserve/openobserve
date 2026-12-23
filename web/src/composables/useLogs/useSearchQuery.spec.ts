@@ -174,6 +174,7 @@ vi.mock("@/utils/zincutils", async () => {
 
 vi.mock("@/utils/query/sqlIdentifiers", () => ({
   quoteSqlIdentifierIfNeeded: quoteSqlIdentifierIfNeededMock,
+  quoteTypedFieldName: quoteSqlIdentifierIfNeededMock,
 }));
 
 vi.mock("@/utils/date", () => ({

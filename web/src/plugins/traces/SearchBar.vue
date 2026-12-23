@@ -2071,6 +2071,8 @@ export default defineComponent({
         title: t("search.deleteSavedView"),
         messageKeypath: "search.deleteSavedViewConfirm",
         messageName: view.view_name,
+        confirmLabel: t("common.delete"),
+        focusCancel: true,
         confirmVariant: "destructive",
       });
       if (!confirmed) return;

@@ -30,7 +30,12 @@ use search_service as SearchService;
 use tokio::sync::mpsc;
 use tracing::{Instrument, Span};
 
-use super::{plan::TraceListPlan, query::TraceSearchContext, response::TraceBatch, topk::TopKHeap};
+use super::{
+    plan::TraceListPlan,
+    query::TraceSearchContext,
+    response::{ListNotices, TraceBatch},
+    topk::TopKHeap,
+};
 use crate::search::error_utils::map_error_to_http_response;
 
 #[cfg_attr(test, derive(Clone))]
@@ -154,7 +159,7 @@ async fn run(
     let (start_time, end_time) = plan.options.range;
     let from = plan.options.from;
     let size = plan.options.size;
-    let range_error = plan.options.range_error.clone();
+    let mut notices = ListNotices::new(&plan.options.range_error);
     if sender
         .send(Ok(StreamResponses::Progress { percent: 0 }))
         .await
@@ -244,7 +249,6 @@ async fn run(
     let hits_to_deliver = size;
     let mut hits_delivered: i64 = 0;
     let mut total_across_partitions: usize = 0;
-    let mut range_error_sent = false;
     let mut seen_trace_ids: HashSet<String> = HashSet::new();
     let mut consecutive_empty_partitions: i64 = 0;
 
@@ -273,7 +277,7 @@ async fn run(
         req1.query.from = 0;
         req1.query.size = fetch_size;
 
-        let agg_res = match ctx.search(&req1).await {
+        let mut agg_res = match ctx.search(&req1).await {
             Ok(res) => res,
             Err(e) => {
                 log::error!(
@@ -284,6 +288,7 @@ async fn run(
             }
         };
 
+        notices.collect(&mut agg_res);
         let raw_hit_count = agg_res.hits.len();
         if !is_non_ts_order_by {
             if raw_hit_count == 0 {
@@ -366,6 +371,7 @@ async fn run(
             (p_start, p_end),
             &base_req,
             &sender,
+            &mut notices,
         )
         .await
         else {
@@ -381,10 +387,7 @@ async fn run(
         hits_delivered += deliverable.len() as i64;
 
         let mut results = page_response(deliverable, total_across_partitions, &trace_id);
-        if !range_error.is_empty() && !range_error_sent {
-            results.function_error.push(range_error.clone());
-            range_error_sent = true;
-        }
+        notices.attach(&mut results);
 
         let progress = ((idx + 1) * 100) / total_partitions;
         if sender
@@ -425,6 +428,14 @@ async fn run(
         };
 
         if deliverable_q1.is_empty() {
+            send_unsent_failures(
+                &mut notices,
+                total,
+                &trace_id,
+                (start_time, end_time),
+                &sender,
+            )
+            .await;
             let _ = sender.send(Ok(StreamResponses::Done)).await;
             return;
         }
@@ -436,6 +447,7 @@ async fn run(
             (start_time, end_time),
             &base_req,
             &sender,
+            &mut notices,
         )
         .await
         else {
@@ -449,9 +461,7 @@ async fn run(
             .collect();
 
         let mut results = page_response(deliverable, total, &trace_id);
-        if !range_error.is_empty() {
-            results.function_error.push(range_error.clone());
-        }
+        notices.attach(&mut results);
 
         let _ = sender
             .send(Ok(StreamResponses::SearchResponse {
@@ -468,7 +478,42 @@ async fn run(
         return;
     }
 
+    send_unsent_failures(
+        &mut notices,
+        total_across_partitions,
+        &trace_id,
+        (start_time, end_time),
+        &sender,
+    )
+    .await;
     let _ = sender.send(Ok(StreamResponses::Done)).await;
+}
+
+/// Sends the failures no page of rows carried on a page without rows, so a failed query does not
+/// read as an empty result.
+async fn send_unsent_failures(
+    notices: &mut ListNotices,
+    total: usize,
+    trace_id: &str,
+    (start_time, end_time): (i64, i64),
+    sender: &mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
+) {
+    if !notices.has_unsent_failure() {
+        return;
+    }
+    let mut results = page_response(vec![], total, trace_id);
+    notices.attach(&mut results);
+    let _ = sender
+        .send(Ok(StreamResponses::SearchResponse {
+            results,
+            streaming_aggs: false,
+            streaming_id: None,
+            time_offset: TimeOffset {
+                start_time,
+                end_time,
+            },
+        }))
+        .await;
 }
 
 async fn load_batch(
@@ -478,8 +523,12 @@ async fn load_batch(
     range: (i64, i64),
     base_request: &Request,
     sender: &mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
+    notices: &mut ListNotices,
 ) -> Option<TraceBatch> {
-    let hits = match ctx.summarize_traces(plan, base_request, hits, range).await {
+    let hits = match ctx
+        .summarize_traces(plan, base_request, hits, range, notices)
+        .await
+    {
         Ok(hits) => hits,
         Err(error) => {
             log::error!(
@@ -496,7 +545,13 @@ async fn load_batch(
     }
     let service_range = batch.range;
     if let Err(error) = ctx
-        .fill_services(&mut batch, base_request, &plan.columns, service_range)
+        .fill_services(
+            &mut batch,
+            base_request,
+            &plan.columns,
+            service_range,
+            notices,
+        )
         .await
     {
         log::error!(
@@ -614,6 +669,28 @@ mod tests {
         assert_eq!(page.trace_id, "4bf92f3577b34da6");
         assert_eq!(page.total, 7);
         assert_eq!(ids(&page.hits), ["a", "b"]);
+    }
+
+    #[tokio::test]
+    async fn a_failure_without_rows_is_sent_once_and_a_clean_run_sends_nothing() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let mut notices = ListNotices::new("range cut");
+        send_unsent_failures(&mut notices, 0, "t", (1, 2), &tx).await;
+        assert!(rx.try_recv().is_err());
+
+        notices.collect(&mut config::meta::search::Response {
+            is_partial: true,
+            function_error: vec!["cast failed".to_string()],
+            ..Default::default()
+        });
+        send_unsent_failures(&mut notices, 0, "t", (1, 2), &tx).await;
+        send_unsent_failures(&mut notices, 0, "t", (1, 2), &tx).await;
+        let Ok(Ok(StreamResponses::SearchResponse { results, .. })) = rx.try_recv() else {
+            panic!("expected a page with the failure");
+        };
+        assert!(results.hits.is_empty());
+        assert_eq!(results.function_error, ["range cut", "cast failed"]);
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

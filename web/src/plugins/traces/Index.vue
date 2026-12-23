@@ -797,18 +797,16 @@ const splitterModel = ref(90);
 const fieldValues = ref({});
 
 const { isMobile, isTablet } = useBreakpoint();
+// Below lg the toolbar wraps to a second row, so the pane needs that much more to leave the editor its line.
+const queryPaneBase = computed(() => (isMobile.value ? 150 : isTablet.value ? 128 : 90));
 const mobileFieldsOpen = ref(false);
 watch(
   isMobile,
   (mobile, wasMobile) => {
     if (mobile) {
       searchObj.config.splitterModel = 0;
-      splitterModel.value = 150;
-    } else if (wasMobile) {
-      if (searchObj.config.splitterModel === 0 && searchObj.meta.showFields) {
-        searchObj.config.splitterModel = searchObj.config.lastSplitterPosition || 20;
-      }
-      splitterModel.value = 90;
+    } else if (wasMobile && searchObj.config.splitterModel === 0 && searchObj.meta.showFields) {
+      searchObj.config.splitterModel = searchObj.config.lastSplitterPosition || 20;
     }
   },
   { immediate: true },
@@ -816,15 +814,26 @@ watch(
 // Pixels the filter builder has grown past one line; null while the text editor is shown.
 const filterBuilderGrowth = ref<number | null>(null);
 let autoSplitterHeight = 0;
+// A dragged height that a wrapped toolbar outgrew, for the way back to a wider screen.
+let outgrownHeight: number | null = null;
 // The query pane grows with the builder and shrinks back, but never overrides a larger user-set height.
-watch([filterBuilderGrowth, isMobile], ([growth, mobile]) => {
-  const base = mobile ? 150 : 90;
-  const target = base + (growth ?? 0);
-  if (splitterModel.value < target || splitterModel.value <= Math.max(base, autoSplitterHeight)) {
-    splitterModel.value = target;
-  }
-  autoSplitterHeight = target;
-});
+watch(
+  [filterBuilderGrowth, queryPaneBase],
+  ([growth, base], [, lastBase = base]) => {
+    const target = base + (growth ?? 0);
+    const height = splitterModel.value;
+    if (base > lastBase && height > autoSplitterHeight && height < target) outgrownHeight = height;
+    const widened = base < lastBase;
+    // Dragged since, so that height is no longer the one to go back to.
+    if (widened && height !== autoSplitterHeight) outgrownHeight = null;
+    if (height < target || height <= Math.max(base, autoSplitterHeight)) {
+      splitterModel.value = Math.max(target, (widened && outgrownHeight) || 0);
+    }
+    if (widened && !isTablet.value) outgrownHeight = null;
+    autoSplitterHeight = target;
+  },
+  { immediate: true },
+);
 // md–lg: the desktop 20% pane is ~140px, too narrow for the stream picker.
 let preTabletSplitter: number | null = null;
 watch(
@@ -1195,7 +1204,10 @@ function buildSearch(
 
       builtWhereClause = whereClause;
       builtFromClause = "";
-      req.query.sql = req.query.sql.replace("[WHERE_CLAUSE]", " WHERE " + whereClause);
+      req.query.sql = req.query.sql.replace(
+        "[WHERE_CLAUSE]",
+        whereClause ? " WHERE " + whereClause : "",
+      );
     } else {
       builtWhereClause = "";
       builtFromClause = "";
@@ -2366,13 +2378,15 @@ async function loadPageData({ leftOrg = "", forceRun = false } = {}) {
   if (generation !== pageGeneration) return;
   pageLoaded = true;
   pendingLanding = null;
+  const linkRun = pendingLinkRun && !searchObj.meta.sqlMode && !urlFromLeftOrg;
+  pendingLinkRun = false;
   if (searchObj.data.stream.selectedStream.value && !fromAssistant()) {
     // Only a restore from recent searches is a user run; any other landing runs without recording.
     if (landing) {
       if (landing.run) searchData("auto");
     } else if (
-      (streamFromUrl || !isAutoRunOff()) &&
-      (forcedRun || forceRun || !reopensStagedEdit())
+      (streamFromUrl || linkRun || !isAutoRunOff()) &&
+      (forcedRun || forceRun || linkRun || !reopensStagedEdit())
     ) {
       searchData("landing");
     }
@@ -2404,6 +2418,8 @@ const reopensStagedEdit = () =>
 const pageActive = ref(true);
 let activatedBefore = false;
 let shownQueryKey = "";
+// A new link that names a stream or filter is not a staged edit, so its search runs; kept until a load acts on it.
+let pendingLinkRun = false;
 let searchInterrupted = false;
 let countInterrupted = false;
 let fieldsInterrupted = false;
@@ -2538,6 +2554,10 @@ onActivated(async () => {
   if (menuReturn) router.replace({ query: shownQuery });
   const queryChanged = !menuReturn && routeQueryKey() !== shownQueryKey;
   if (!menuReturn) shownQueryKey = routeQueryKey();
+  if (queryChanged) {
+    const { stream, filter } = router.currentRoute.value.query;
+    pendingLinkRun = typeof stream === "string" || typeof filter === "string";
+  }
   const rerunSearch = searchInterrupted;
   const rerunCount = countInterrupted;
   const reloadFields = fieldsInterrupted;
@@ -2576,10 +2596,9 @@ onActivated(async () => {
   if (queryChanged && typeof params.filter === "string") {
     restoreUrlQueryParams();
     if (applyHandoffFilter()) {
+      // A reload or org switch above may have used it up on the load without the filter.
+      pendingLinkRun = true;
       await loadPageData();
-      await nextTick();
-      if (left()) return;
-      runQueryFn(false);
       reloaded = true;
     }
   }

@@ -26,7 +26,7 @@ use infra::errors::Error;
 use plan::{TraceColumns, TraceListOptions, TraceSort, validate_filter};
 pub use plan::{TraceListMode, TraceListPlan};
 pub use query::TraceSearchContext;
-use response::TraceBatch;
+use response::{ListNotices, TraceBatch};
 pub use stream::stream_response;
 
 use crate::{common::meta::http::HttpResponse as MetaHttpResponse, traces::schema_compat};
@@ -96,8 +96,10 @@ pub async fn run(ctx: &TraceSearchContext, plan: &TraceListPlan) -> Result<Trace
     if response.hits.is_empty() {
         return Ok(TraceListResult::Empty(Box::new(response)));
     }
+    // The complete list answers with its range notice only, so these are not read.
+    let mut notices = ListNotices::default();
     let hits = ctx
-        .summarize_traces(plan, &request, response.hits, options.range)
+        .summarize_traces(plan, &request, response.hits, options.range, &mut notices)
         .await
         .inspect_err(|error| {
             log::error!("get traces latest full-summary error: {error:?}");
@@ -105,10 +107,16 @@ pub async fn run(ctx: &TraceSearchContext, plan: &TraceListPlan) -> Result<Trace
     let mut batch = TraceBatch::from_hits(&hits, options.range);
     drop(hits);
     let service_range = batch.range;
-    ctx.fill_services(&mut batch, &request, &plan.columns, service_range)
-        .await
-        .inspect_err(|error| {
-            log::error!("get traces latest service-breakdown error: {error:?}");
-        })?;
+    ctx.fill_services(
+        &mut batch,
+        &request,
+        &plan.columns,
+        service_range,
+        &mut notices,
+    )
+    .await
+    .inspect_err(|error| {
+        log::error!("get traces latest service-breakdown error: {error:?}");
+    })?;
     Ok(TraceListResult::Complete(batch))
 }

@@ -103,6 +103,67 @@ describe("buildTraceServiceGraph", () => {
     });
   });
 
+  describe("when a caller span is named after the service it calls", () => {
+    const callApi = { infer_service_name: "api" };
+    const failed = { span_status: "ERROR" };
+    const apiCounts = (spans: Parameters<typeof buildTraceServiceGraph>[0]) => {
+      const { requests, errors } = buildTraceServiceGraph(spans).nodes.find((n) => n.id === "api")!;
+      return { requests, errors };
+    };
+
+    it.each([
+      ["both sides OK", {}, {}, 0],
+      ["only the called service failed", {}, failed, 1],
+      ["only the caller failed", failed, {}, 1],
+      ["both sides failed", failed, failed, 1],
+    ])("counts one request when %s", (_name, caller, entry, errors) => {
+      const graph = buildTraceServiceGraph([
+        span("root", "web"),
+        span("call", "web", "root", { ...callApi, ...caller }),
+        span("entry", "api", "call", entry),
+      ]);
+      expect(graph.nodes.map((n) => [n.id, n.requests, n.errors])).toEqual([
+        ["api", 1, errors],
+        ["web", 1, 0],
+      ]);
+      expect(graph.edges).toEqual([{ from: "web", to: "api", total_requests: 1 }]);
+    });
+
+    it("counts the failure when the calling span is the trace root", () => {
+      expect(
+        apiCounts([span("call", "web", "", callApi), span("entry", "api", "call", failed)]),
+      ).toEqual({ requests: 1, errors: 1 });
+    });
+
+    it("counts the failure once when the caller has nested client spans", () => {
+      expect(
+        apiCounts([
+          span("root", "web"),
+          span("outer", "web", "root", callApi),
+          span("inner", "web", "outer", callApi),
+          span("entry", "api", "inner", failed),
+        ]),
+      ).toEqual({ requests: 1, errors: 1 });
+    });
+
+    it("still ignores a failed inner span of the called service", () => {
+      expect(
+        apiCounts([
+          span("root", "web"),
+          span("call", "web", "root", callApi),
+          span("entry", "api", "call"),
+          span("internal", "api", "entry", failed),
+        ]),
+      ).toEqual({ requests: 1, errors: 0 });
+    });
+
+    it("returns for spans that are each other's parent", () => {
+      expect(
+        apiCounts([span("call", "web", "entry", callApi), span("entry", "api", "call", failed)]),
+      ).toEqual({ requests: 0, errors: 0 });
+    });
+  });
+
   it("names inferred services by their inferred identity and carries the service type", () => {
     const graph = buildTraceServiceGraph([
       span("a", "api"),
