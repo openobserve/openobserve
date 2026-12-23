@@ -30,7 +30,7 @@
 // Like the real composable: resolves to this call's snapshot (the KPI cache stores it).
 const fetchKpis = async (...args: unknown[]) => {
   landKpis((args[6] as { view: InsightsView }).view);
-  return { kpi: {}, sparklines: {}, p95Unavailable: mockP95Unavailable.value };
+  return { kpi: {}, sparklines: {}, taskDurationGap: mockTaskDurationGap.value };
 };
 const mockFetchAll = vi.fn(fetchKpis);
 const mockCancelAll = vi.fn();
@@ -41,6 +41,7 @@ const mockGetStreams = vi.fn().mockResolvedValue({
     { name: "other", settings: { is_llm_stream: false } },
   ],
 });
+const mockGetStream = vi.fn();
 const mockRouterPush = vi.fn();
 const mockRouterReplace = vi.fn(() => Promise.resolve());
 const mockListAgents = vi.fn();
@@ -51,19 +52,19 @@ const mockRouteQuery: Record<string, string> = {};
 
 import { defineComponent, reactive, ref } from "vue";
 import type { DataHealthResponse } from "@/services/gen-ai-data-health.service";
+import type { LLMKPI, TaskDurationGap } from "./composables/useLLMInsights";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
 
 const mockStoreState = reactive({ selectedOrganization: { identifier: "test-org" } });
 
 // Reactive refs the composable mock returns — tests can read these
 // after asserting on fetch behaviour.
-const mockKpi = ref({
+const mockKpi = ref<LLMKPI>({
   requestCount: 0,
   traceCount: 0,
   errorCount: 0,
   totalTokens: 0,
   totalCost: 0,
-  p95DurationMicros: 0,
 });
 const mockSparklines = ref({
   cost: [],
@@ -71,10 +72,11 @@ const mockSparklines = ref({
   traces: [],
   p95Micros: [],
   errorRate: [],
+  ttftMicros: [],
 });
 const mockLoading = ref(false);
-const mockP95Loading = ref(false);
-const mockP95Unavailable = ref(false);
+const mockTaskDurationLoading = ref(false);
+const mockTaskDurationGap = ref<TaskDurationGap | null>(null);
 const mockPartialReasons = ref<string[] | null>(null);
 const mockError = ref<string | null>(null);
 const mockLastRunAt = ref<number | null>(null);
@@ -97,13 +99,14 @@ const mockCompareCancel = vi.fn(() => {
   mockCompareLoadingA.value = false;
 });
 
-vi.mock("./composables/useLLMInsights", () => ({
+vi.mock("./composables/useLLMInsights", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./composables/useLLMInsights")>()),
   useLLMInsights: () => ({
     kpi: mockKpi,
     sparklines: mockSparklines,
     loading: mockLoading,
-    p95Loading: mockP95Loading,
-    p95Unavailable: mockP95Unavailable,
+    taskDurationLoading: mockTaskDurationLoading,
+    taskDurationGap: mockTaskDurationGap,
     partialReasons: mockPartialReasons,
     view: mockKpiView,
     error: mockError,
@@ -167,7 +170,7 @@ vi.mock("./composables/useVersionCompare", () => ({
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({
     getStreams: mockGetStreams,
-    getStream: async () => ({ schema: [] }),
+    getStream: mockGetStream,
   }),
 }));
 
@@ -323,7 +326,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   clearInsightsCaches();
   queryClient.clear();
-  mockP95Unavailable.value = false;
+  mockTaskDurationGap.value = null;
+  mockGetStream.mockResolvedValue({ schema: [{ name: "_timestamp" }] });
   mockPartialReasons.value = null;
   mockPanelQuery.mockImplementation(async () => []);
   mockCompareLoadingA.value = false;
@@ -340,7 +344,6 @@ beforeEach(() => {
     errorCount: 0,
     totalTokens: 0,
     totalCost: 0,
-    p95DurationMicros: 0,
   };
   mockSparklines.value = {
     cost: [],
@@ -348,9 +351,10 @@ beforeEach(() => {
     traces: [],
     p95Micros: [],
     errorRate: [],
+    ttftMicros: [],
   };
   mockLoading.value = false;
-  mockP95Loading.value = false;
+  mockTaskDurationLoading.value = false;
   mockError.value = null;
   mockKpiView.value = null;
   mockLastRunAt.value = null;
@@ -467,10 +471,10 @@ describe("LLMInsightsDashboard — loadInsights guards", () => {
     expect(mockRestore).toHaveBeenCalledWith(expect.objectContaining({ kpi: {}, sparklines: {} }));
   });
 
-  it("does not cache a load whose P95 query failed, so a return asks for it again", async () => {
+  it("does not cache a load whose task duration is missing, so a return asks for it again", async () => {
     const wrapper = mountDashboard();
     await flushPromises();
-    mockP95Unavailable.value = true;
+    mockTaskDurationGap.value = "notLoaded";
     await (wrapper.vm as any).refresh();
     await flushPromises();
     mockFetchAll.mockClear();
@@ -738,10 +742,10 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
   };
 
   beforeEach(() => {
-    // Like the real cancelAll: it ends the KPI load and the P95 one.
+    // Like the real cancelAll: it ends the KPI load and the task duration one.
     mockCancelAll.mockImplementation(() => {
       mockLoading.value = false;
-      mockP95Loading.value = false;
+      mockTaskDurationLoading.value = false;
     });
   });
 
@@ -769,14 +773,14 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     config.isEnterprise = originalIsEnterprise;
   });
 
-  /** Mounts with a load in flight: the summary still out, or landed with only P95 out. */
+  /** Mounts with a load in flight: the summary still out, or landed with only the task duration out. */
   async function mountMidLoad(summaryOut: boolean) {
     // A cancelled load resolves to null, which the default mock's return type leaves out.
     const kpiFetch = Promise.withResolvers<null>();
     mockFetchAll.mockImplementationOnce((...args) => {
       if (!summaryOut) landKpis((args[6] as { view: InsightsView }).view);
       mockLoading.value = summaryOut;
-      mockP95Loading.value = true;
+      mockTaskDurationLoading.value = !summaryOut;
       return kpiFetch.promise as never;
     });
     const { wrapper, vm } = mountInView();
@@ -815,7 +819,7 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     expect(wrapper.find('[data-test="llm-top-errors"]').exists()).toBe(true);
   });
 
-  it("keeps the KPIs that landed when only P95 was still out, and stops the panels' queries so none fills in", async () => {
+  it("keeps the KPIs that landed when only the task duration was still out, and stops the panels' queries so none fills in", async () => {
     mockKpi.value = { ...mockKpi.value, requestCount: 10, traceCount: 5 };
     const toolsQuery = Promise.withResolvers<unknown[]>();
     mockPanelQuery.mockImplementation(() => toolsQuery.promise);
@@ -889,11 +893,10 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     expect(mockFetchAll).not.toHaveBeenCalled();
   });
 
-  it("reads as loading through P95 and a compare run after the summary lands", async () => {
+  it("reads as loading through the task duration and a compare run after the summary lands", async () => {
     const kpiFetch = Promise.withResolvers<null>();
     mockFetchAll.mockImplementationOnce(() => {
       mockLoading.value = true;
-      mockP95Loading.value = true;
       return kpiFetch.promise as never;
     });
     const wrapper = mountDashboard();
@@ -903,9 +906,10 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     expect(vm.loading).toBe(true);
 
     mockLoading.value = false;
+    mockTaskDurationLoading.value = true;
     expect(vm.loading).toBe(true);
 
-    mockP95Loading.value = false;
+    mockTaskDurationLoading.value = false;
     kpiFetch.resolve(null);
     await pending;
     expect(vm.loading).toBe(false);
@@ -2156,6 +2160,146 @@ describe("LLMInsightsDashboard — traces chart drill", () => {
     expect(drill("top-errors")).toMatchObject({ seriesValue: "timeout", llmSpans: true });
     expect(drill("failing-tools")).toMatchObject({ seriesValue: "timeout", llmSpans: undefined });
   });
+});
+
+describe("LLMInsightsDashboard — latency tiles", () => {
+  async function mountTiles(kpi: Partial<LLMKPI> = {}) {
+    mockKpi.value = { ...mockKpi.value, requestCount: 10, traceCount: 5, ...kpi };
+    mockKpiView.value = SHOWN;
+    const wrapper = mountDashboard();
+    await (wrapper.vm as any).refresh(undefined, undefined, false);
+    await flushPromises();
+    const read = (id: string) => {
+      const tile = wrapper.find(`[data-test="llm-insights-kpi-${id}"]`);
+      const text = (name: string) =>
+        tile.find(`[data-test="${name}"]`).exists()
+          ? tile.find(`[data-test="${name}"]`).text()
+          : "";
+      return {
+        value: text("llm-insights-kpi-value"),
+        p95: text(`llm-insights-kpi-${id}-p95`),
+        why: text(`llm-insights-kpi-${id}-no-value`),
+      };
+    };
+    return { wrapper, read };
+  }
+
+  it("shows the median with its P95 under it", async () => {
+    const { read } = await mountTiles({
+      ttft: { p50: 250_000, p95: 1_500_000 },
+      taskDuration: { p50: 3_000_000, p95: 90_000_000, of: "runs" },
+    });
+    expect(read("ttft")).toMatchObject({ value: expect.stringMatching(/^250\s*ms$/), why: "" });
+    expect(read("ttft").p95).toContain("p95SubValue");
+    expect(read("task-duration").value).toMatch(/^3(\.0+)?\s*s$/);
+    expect(read("task-duration").p95).toContain("p95SubValue");
+  });
+
+  it.each([
+    { of: "runs" as const, told: "taskDurationRunsTooltip" },
+    { of: "traces" as const, told: "taskDurationTracesTooltip" },
+  ])("says what the task duration measures: $of", async ({ of, told }) => {
+    const { wrapper } = await mountTiles({ taskDuration: { p50: 1, p95: 2, of } });
+    const tips = wrapper
+      .findAllComponents({ name: "OTooltip" })
+      .map((tip) => String(tip.props("content")))
+      .filter((content) => /taskDuration/.test(content));
+    expect(tips).toEqual([expect.stringContaining(told)]);
+  });
+
+  it("describes the tile's button by what the tile measures, and shows that on keyboard focus", async () => {
+    const { wrapper } = await mountTiles({ taskDuration: { p50: 1, p95: 2, of: "traces" } });
+    const button = wrapper.find('[data-test="llm-insights-kpi-task-duration-open"]');
+    const told = wrapper.find(`#${button.attributes("aria-describedby")}`);
+    expect(told.text()).toContain("taskDurationTracesTooltip");
+    const openTips = () =>
+      wrapper
+        .findAllComponents({ name: "OTooltip" })
+        .filter((tip) => tip.props("open"))
+        .map((tip) => String(tip.props("content")));
+    expect(openTips()).toEqual([]);
+    const keyboard = vi.spyOn(button.element, "matches").mockReturnValue(true);
+    await button.trigger("focus");
+    expect(openTips()).toEqual([expect.stringContaining("taskDurationTracesTooltip")]);
+    await button.trigger("blur");
+    expect(openTips()).toEqual([]);
+    await button.trigger("focus");
+    await flushPromises();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flushPromises();
+    expect(openTips()).toEqual([]);
+    // A click focuses the button too, but the pointer already has the hover.
+    keyboard.mockReturnValue(false);
+    await button.trigger("focus");
+    expect(openTips()).toEqual([]);
+    const plain = wrapper.find('[data-test="llm-insights-kpi-traces-open"]');
+    expect(plain.attributes("aria-describedby")).toBeUndefined();
+  });
+
+  it.each([
+    { name: "a whole answer", partial: null, why: "timeToFirstTokenNoData" },
+    { name: "a partial answer", partial: [], why: "latencyPartial" },
+  ])("says why there is no time to first token: $name", async ({ partial, why }) => {
+    mockPartialReasons.value = partial;
+    const { read } = await mountTiles({ ttft: null });
+    expect(read("ttft").value).toMatch(/^—/);
+    expect(read("ttft").why).toContain(why);
+    expect(read("ttft").p95).toBe("");
+  });
+
+  it("says that the task duration was not loaded only when it is missing", async () => {
+    expect((await mountTiles({ taskDuration: null })).read("task-duration").why).toBe("");
+    mockTaskDurationGap.value = "notLoaded";
+    const { wrapper, read } = await mountTiles({ taskDuration: null });
+    expect(read("task-duration").why).toContain("taskDurationNotLoaded");
+    // Nobody knows then what it would measure, so the tile does not claim one of the two.
+    const button = wrapper.find('[data-test="llm-insights-kpi-task-duration-open"]');
+    expect(button.attributes("aria-describedby")).toBeUndefined();
+  });
+
+  it("holds only the task duration's place while the traces are timed", async () => {
+    mockTaskDurationLoading.value = true;
+    mockTaskDurationGap.value = "notLoaded";
+    const { read } = await mountTiles({ ttft: { p50: 250_000, p95: 1_500_000 } });
+    expect(read("task-duration")).toEqual({ value: "", p95: "", why: "" });
+    expect(read("ttft").value).toContain("250");
+    expect(read("traces").value).toContain("5");
+  });
+
+  it.each([
+    { schema: ["gen_ai_root_agent_name"], latency: { ttft: false, rootAgent: false } },
+    {
+      schema: [
+        "gen_ai_response_time_to_first_chunk",
+        "gen_ai_root_agent_name",
+        "gen_ai_agent_name",
+      ],
+      latency: { ttft: true, rootAgent: true },
+    },
+  ])("asks only for the latency columns in the schema: $schema", async ({ schema, latency }) => {
+    mockGetStream.mockResolvedValue({ schema: schema.map((name) => ({ name })) });
+    await mountTiles();
+    expect(mockFetchAll.mock.lastCall![6]).toMatchObject({ latency });
+  });
+
+  it.each([
+    { name: "failed", answer: () => Promise.reject(new Error("schema")) },
+    { name: "came without a list of columns", answer: async () => ({}) },
+    { name: "came with an empty list", answer: async () => ({ schema: [] }) },
+    { name: "came with something else than a list", answer: async () => ({ schema: { a: 1 } }) },
+  ])(
+    "lets the query find out about the column when the schema $name, and keeps no cache of that",
+    async ({ answer }) => {
+      mockGetStream.mockImplementation(answer);
+      const { wrapper } = await mountTiles();
+      expect(mockFetchAll.mock.lastCall![6]).toMatchObject({
+        latency: { ttft: true, rootAgent: undefined },
+      });
+      mockFetchAll.mockClear();
+      await (wrapper.vm as any).loadInsights();
+      expect(mockFetchAll).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe("LLMInsightsDashboard — Total Cost tile", () => {

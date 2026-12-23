@@ -216,3 +216,42 @@ describe("KpiSparkline — preserveAspectRatio", () => {
     expect(wrapper.find("svg").attributes("preserveAspectRatio")).toBe("none");
   });
 });
+
+describe("KpiSparkline — null gaps", () => {
+  it("breaks line and area paths across null buckets without dropping to zero", () => {
+    const wrapper = mount(KpiSparkline, {
+      props: { data: [10, 20, null, 30, 40], height: 100 },
+    });
+    const [areaPathEl, linePathEl] = wrapper.findAll("path");
+    const lineD = linePathEl.attributes("d") || "";
+    const areaD = areaPathEl.attributes("d") || "";
+
+    expect(lineD.match(/M/g)?.length).toBe(2);
+    expect(lineD).not.toContain("NaN");
+    const xs = [...lineD.matchAll(/[ML](-?\d+\.?\d*),/g)].map((m) => parseFloat(m[1]));
+    expect(xs).toEqual([0, 50, 150, 200]);
+
+    const ys = [...lineD.matchAll(/,(-?\d+\.?\d*)/g)].map((m) => parseFloat(m[1]));
+    expect(ys[0]).toBeCloseTo(98, 0);
+    expect(ys[3]).toBeCloseTo(2, 0);
+
+    expect(areaD.match(/Z/g)?.length).toBe(2);
+  });
+
+  it("renders the placeholder div when fewer than 2 non-null values exist", () => {
+    const wrapper = mount(KpiSparkline, {
+      props: { data: [null, 42, null] },
+    });
+    expect(wrapper.find("svg").exists()).toBe(false);
+    expect(wrapper.find("div").exists()).toBe(true);
+  });
+
+  it("skips null buckets in bar mode while keeping bar positions", () => {
+    const wrapper = mount(KpiSparkline, {
+      props: { data: [10, null, 20], type: "bar" },
+    });
+    const rects = wrapper.findAll("rect");
+    expect(rects).toHaveLength(2);
+    expect(parseFloat(rects[1].attributes("x") || "0")).toBeGreaterThan(100);
+  });
+});

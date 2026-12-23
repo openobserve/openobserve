@@ -25,14 +25,15 @@ vi.mock("vuex", async (importOriginal) => ({
   ...((await importOriginal()) as any),
   useStore: () => ({ state: { selectedOrganization: { identifier: "test-org" } } }),
 }));
-vi.mock("./composables/useLLMInsights", () => ({
+vi.mock("./composables/useLLMInsights", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./composables/useLLMInsights")>()),
   useLLMInsights: () => ({
     kpi: ref({}),
     sparklines: ref({}),
     loading: ref(false),
-    p95Loading: ref(false),
+    taskDurationLoading: ref(false),
     view: ref(null),
-    p95Unavailable: ref(false),
+    taskDurationGap: ref(null),
     partialReasons: ref(null),
     error: ref(null),
     lastRunAt: ref(null),
