@@ -18,6 +18,7 @@ import llmDatasetsService from "./llm-datasets.service";
 import type { LlmDataset } from "./llm-datasets.service";
 import { llmDatasetKeys } from "./llm-datasets.service.querykeys";
 import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
+import { invalidateAfterWrite } from "@/composables/query/invalidateAfterWrite";
 
 export const llmDatasetsQuery = (org: string) =>
   queryOptions({
@@ -34,7 +35,8 @@ export const addDatasetTelemetryItemMutation = (org: string) =>
     mutationFn: (vars: { datasetId: string; payload: any }) =>
       llmDatasetsService.addTelemetryItem(org, vars.datasetId, vars.payload),
     // The drawer renders its own success and failure toasts.
-    meta: { invalidates: [llmDatasetKeys.all(org)], silentError: true },
+    onSuccess: () => invalidateAfterWrite(llmDatasetKeys.all(org)),
+    meta: { silentError: true },
   });
 
 /** Add or edit one item, chosen by the caller. */
@@ -46,19 +48,22 @@ export const saveDatasetItemMutation = (org: string, itemId: () => string | null
         ? llmDatasetsService.updateItem(org, vars.datasetId, id, vars.payload)
         : llmDatasetsService.addItem(org, vars.datasetId, vars.payload);
     },
-    meta: { invalidates: [llmDatasetKeys.all(org)], silentError: true },
+    onSuccess: () => invalidateAfterWrite(llmDatasetKeys.all(org)),
+    meta: { silentError: true },
   });
 
 export const removeDatasetItemMutation = (org: string) =>
   mutationOptions({
     mutationFn: (vars: { datasetId: string; itemId: string }) =>
       llmDatasetsService.removeItem(org, vars.datasetId, vars.itemId),
-    meta: { invalidates: [llmDatasetKeys.all(org)], silentError: true },
+    onSuccess: () => invalidateAfterWrite(llmDatasetKeys.all(org)),
+    meta: { silentError: true },
   });
 
 export const importDatasetItemsMutation = (org: string) =>
   mutationOptions({
     mutationFn: (vars: { datasetId: string; file: File }) =>
       llmDatasetsService.importItems(org, vars.datasetId, vars.file),
-    meta: { invalidates: [llmDatasetKeys.all(org)], silentError: true },
+    onSuccess: () => invalidateAfterWrite(llmDatasetKeys.all(org)),
+    meta: { silentError: true },
   });
