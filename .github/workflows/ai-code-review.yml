@@ -150,6 +150,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ai-review
+            .agents/rules
             .agents/skills/ui-architect
             .agents/skills/eslint-error-handling
 
@@ -273,6 +274,10 @@ jobs:
           if [ ! -f "$files" ] && [ -f "$GITHUB_WORKSPACE/engine/CLAUDE.md" ]; then
             files="$GITHUB_WORKSPACE/engine/CLAUDE.md"
           fi
+          # AGENTS.md keeps only the common rules and points to these; the reviewers still enforce them.
+          for f in "$GITHUB_WORKSPACE"/engine/.agents/rules/*.md; do
+            if [ -f "$f" ]; then files="$files"$'\n'"$f"; fi
+          done
           fetched=""
           for name in AGENTS.md CLAUDE.md; do
             if gh api "repos/$REPO/contents/web/$name?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw" > "$rules/web.$name.txt" 2>/dev/null; then

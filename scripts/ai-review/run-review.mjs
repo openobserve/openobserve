@@ -1,6 +1,6 @@
 import { execSync } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { readFileSync, existsSync, writeFileSync, unlinkSync, mkdirSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, writeFileSync, unlinkSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -400,9 +400,11 @@ function pairedPrContext() {
   }
 }
 
-// Trusted repo rules (base-branch AGENTS.md files, or CLAUDE.md where there is no AGENTS.md) that sanitize removed from the PR tree; opencode used to attach them itself.
+// Trusted repo rules (base-branch AGENTS.md files, or CLAUDE.md where there is no AGENTS.md, and .agents/rules) that sanitize removed from the PR tree; opencode used to attach them itself.
 function readRepoRules() {
-  const files = (process.env.REVIEW_RULES_FILES ?? resolve(ENGINE_DIR, "AGENTS.md")).split("\n").map(f => f.trim()).filter(Boolean);
+  const rulesDir = resolve(ENGINE_DIR, ".agents/rules");
+  const ruleFiles = existsSync(rulesDir) ? readdirSync(rulesDir).filter(f => f.endsWith(".md")).sort().map(f => resolve(rulesDir, f)) : [];
+  const files = (process.env.REVIEW_RULES_FILES ?? [resolve(ENGINE_DIR, "AGENTS.md"), ...ruleFiles].join("\n")).split("\n").map(f => f.trim()).filter(Boolean);
   const sections = resolveRulesFiles(files).map(f => readFileSync(f, "utf-8").trim()).filter(Boolean);
   if (sections.length === 0) return "";
   return `## Repository rules (from the base branch)\n\nThese are the repository's contributor rules. Flag changed code that breaks them.\n\n${sections.join("\n\n---\n\n")}`;
