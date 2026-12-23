@@ -76,9 +76,8 @@ pub(crate) async fn collect_multi(
     Ok(multi)
 }
 
-/// Whether a failed query fails the whole multi search; any other leaves it partial. The first
-/// query always does, and so does a permission outage, so missing rows never pass as a partial
-/// answer.
+/// The first query's failure fails the whole multi search, any other leaves it partial. A
+/// permission outage always fails it, so missing rows never pass as a partial answer.
 fn fails_request(failure: &QueryError) -> bool {
     let outage = matches!(
         failure.error,
