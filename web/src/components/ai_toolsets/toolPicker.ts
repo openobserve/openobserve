@@ -44,7 +44,7 @@ export function mayWrite(tool: DiscoveredTool): boolean {
 }
 
 // The agent matches the names opencode gives tools, so both sides get its replacement of characters.
-const toolKey = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, "_");
+export const toolKey = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, "_");
 const globKey = (glob: string) => glob.replace(/[^a-zA-Z0-9_*-]/g, "_");
 
 /** The tool lists' glob: `*` is any run of characters, everything else literal, whole name. */

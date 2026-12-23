@@ -553,7 +553,7 @@ import {
   usesSharedApp,
 } from "@/components/ai_toolsets/toolsetAuth";
 import type { ToolsetUpdateRequest } from "@/services/ai_toolsets";
-import type { ToolLists } from "@/components/ai_toolsets/toolPicker";
+import { toolKey, type ToolLists } from "@/components/ai_toolsets/toolPicker";
 
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
 import { useAssistantLeaveGuard, type LeaveGuard } from "@/composables/assistant";
@@ -1441,6 +1441,7 @@ function savedData(values: ToolsetFormValues) {
     allowed_tools: lists.allowed,
     blocked_tools: lists.blocked,
     write_tools: lists.write,
+    destructive_tools: destructiveTools(lists.write, values.mcp.destructive_tools),
   };
   const data: Record<string, unknown> = toolsetDataOf(
     { ...values, mcp },
@@ -1450,6 +1451,25 @@ function savedData(values: ToolsetFormValues) {
   const at = tools.verifiedAt(values.mcp) ?? keptVerifiedAt(values.mcp);
   if (at) data.tools_verified_at = at;
   return data;
+}
+
+/** Every saved write entry, less the exact tools a current discovery marks `destructiveHint: false`;
+ *  no write list leaves none, so every write stays destructive. */
+function destructiveTools(write: string[] | null, stored: string[] | null): string[] | null {
+  if (write === null) return null;
+  if (!tools.current.value) {
+    if (stored === null) return null;
+    // Without a discovery nothing vouches for a write entry added since load, so it is destructive.
+    const loadedWrite = new Set(loaded.value?.mcp.write_tools ?? []);
+    return [...new Set([...stored, ...write.filter((entry) => !loadedWrite.has(entry))])];
+  }
+  const harmless = new Set(
+    (tools.tools.value ?? [])
+      .filter((tool) => tool.destructive_hint === false)
+      .map((tool) => toolKey(tool.name)),
+  );
+  // A glob is kept whole, so every tool it matches stays destructive.
+  return write.filter((entry) => !harmless.has(entry));
 }
 
 /** The stored mark still holds while the endpoint and its credentials are the ones loaded. */
