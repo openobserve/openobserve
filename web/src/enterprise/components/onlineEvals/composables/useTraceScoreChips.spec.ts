@@ -19,7 +19,8 @@
 const mockRows = vi.fn();
 const mockSearch = vi.fn();
 const cancelled = new Set<string>();
-// As the real one: metadata before the rows, one ending per search, and silence after a cancel.
+const ended = new Set<string>();
+// As the real one: metadata before the rows, one ending per search, silence after a cancel, and no cancel after the end.
 vi.mock("@/composables/useStreamingSearch", () => ({
   default: () => ({
     fetchQueryDataWithHttpStream: async (request: any, on: any) => {
@@ -40,9 +41,10 @@ vi.mock("@/composables/useStreamingSearch", () => ({
       } catch (content) {
         send("error", { type: "error", content });
       }
+      ended.add(request.traceId);
     },
     cancelStreamQueryBasedOnRequestId: ({ trace_id }: { trace_id: string }) =>
-      cancelled.add(trace_id),
+      ended.has(trace_id) || cancelled.add(trace_id),
   }),
 }));
 
@@ -76,6 +78,7 @@ beforeEach(() => {
   mockRows.mockReset();
   mockSearch.mockReset();
   cancelled.clear();
+  ended.clear();
   mockSearch.mockImplementation(async ({ queryReq: { query } }) => ({
     hits: await mockRows(query.sql, query.start_time, query.end_time),
   }));
@@ -339,6 +342,19 @@ describe("useTraceScoreChips lookup", () => {
     expect(header.failed.value).toBe(false);
   });
 
+  it.each([
+    [0, -1],
+    [-1, 0],
+  ])("sends one lookup when the readers start %s and %s µs apart", async (first, second) => {
+    const traceStart = START_US + 500_000;
+    const readers = [first, second].map((offset) =>
+      reader().load("trace", "a", traceStart + offset),
+    );
+    await Promise.all(readers);
+    expect(lookups()).toBe(1);
+    expect(mockRows.mock.calls[0][1]).toBeLessThan(traceStart - 1);
+  });
+
   it("answers the header and the step panel of one trace with one lookup", async () => {
     const header = reader();
     const step = reader();
@@ -519,7 +535,8 @@ describe("useTraceScoreChips lookup", () => {
 
   // Answers both steps from one ledger by their real bounds, `[start, end)`; each search takes `tookMs`.
   function serveLedger(ledger: Record<string, unknown>[], tookMs = 100) {
-    let nowMs = START_US / 1000 + 1_000;
+    // Two days on, so only the two steps run.
+    let nowMs = START_US / 1000 + 2 * 86_400_000;
     vi.spyOn(Date, "now").mockImplementation(() => nowMs);
     const write = (key: string, value: number, version = 1) =>
       ledger.push(
@@ -585,13 +602,13 @@ describe("useTraceScoreChips lookup", () => {
 
   it("finds a score just before the first reader's start for a reader that starts there", async () => {
     mockSearch.mockImplementation(async ({ queryReq: { query } }) =>
-      complete(query.start_time < 1_100 ? [score("ka", { _timestamp: 1_100 })] : []),
+      complete(query.start_time < 1_100_000 ? [score("ka", { _timestamp: 1_100_000 })] : []),
     );
     const step = reader();
-    await step.load("trace", "a", 1_500);
+    await step.load("trace", "a", 3_500_000);
     expect(shown(step)).toEqual([]);
     const header = reader();
-    await header.load("trace", "a", 1_000);
+    await header.load("trace", "a", 1_000_000);
     expect(shown(header)).toEqual([["ka", "1.00"]]);
     expect(shown(step)).toEqual([["ka", "1.00"]]);
   });
@@ -756,6 +773,110 @@ describe("useTraceScoreChips lookup", () => {
     );
     await header.load("trace", "a", START_US, true);
     expect([header.failed.value, header.rangeLimited.value]).toEqual([true, false]);
+  });
+
+  describe("of a trace from the last day", () => {
+    const DAY_US = 86_400_000_000;
+    const kindOf = ({ queryReq: { query } }: any) =>
+      isKeysSql(query.sql)
+        ? "keys"
+        : query.sql.includes("evaluation_key AS VARCHAR) IN (")
+          ? "listed"
+          : "all";
+    type Kind = "keys" | "listed" | "all";
+    /** Each search waits for its answer, so a spec decides the order; `startUs` is a trace that is `ageUs` old. */
+    function open(ageUs = DAY_US) {
+      vi.spyOn(Date, "now").mockReturnValue(START_US / 1000);
+      const answers = {} as Record<Kind, PromiseWithResolvers<unknown>>;
+      const traceIds = {} as Record<Kind, string>;
+      mockSearch.mockImplementation((request) => {
+        const kind = kindOf(request);
+        traceIds[kind] = request.traceId;
+        return (answers[kind] = Promise.withResolvers<unknown>()).promise;
+      });
+      const header = reader();
+      const loaded = header.load("trace", "a", START_US - ageUs);
+      const sent = (kinds: Kind[]) =>
+        vi.waitFor(() => expect(requests().map(kindOf).sort()).toEqual([...kinds].sort()));
+      const chipKeys = () => header.chips.value.map((c) => c.key);
+      return { header, answers, traceIds, loaded, sent, chipKeys };
+    }
+
+    it("shows the ranking of every score without waiting for a second request", async () => {
+      const { answers, traceIds, loaded, sent, chipKeys } = open();
+      await sent(["all", "keys"]);
+      const [all] = requests().filter((request) => kindOf(request) === "all");
+      expect(all.queryReq).toMatchObject({
+        use_index: false,
+        query: { start_time: START_US - DAY_US - 1, end_time: START_US },
+      });
+
+      answers.keys.resolve(complete([score("ka")]));
+      await sent(["all", "keys", "listed"]);
+      answers.all.resolve(complete([score("ka")]));
+      await loaded;
+      expect(chipKeys()).toEqual(["ka"]);
+      expect(cancelled).toContain(traceIds.listed);
+    });
+
+    it("ends with an empty key list, and stops the ranking", async () => {
+      const { header, answers, traceIds, loaded, sent } = open();
+      await sent(["all", "keys"]);
+      answers.keys.resolve(complete([]));
+      await loaded;
+      expect([header.loading.value, header.failed.value]).toEqual([false, false]);
+      expect(cancelled).toContain(traceIds.all);
+      expect(mockSearch).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows the listed ranking when that one is first", async () => {
+      const { answers, traceIds, loaded, sent, chipKeys } = open();
+      await sent(["all", "keys"]);
+      answers.keys.resolve(complete([score("ka")]));
+      await sent(["all", "keys", "listed"]);
+      answers.listed.resolve(complete([score("ka")]));
+      await loaded;
+      expect(chipKeys()).toEqual(["ka"]);
+      expect(cancelled).toContain(traceIds.all);
+    });
+
+    it("fails only when both ways failed", async () => {
+      const cut = { ...complete([score("ka")]), new_start_time: 1, new_end_time: 2 };
+      for (const [keys, all, want] of [
+        [{}, complete([score("ka")]), [false, false]],
+        [complete([]), cut, [false, false]],
+        [cut, cut, [true, true]],
+        [{}, {}, [true, false]],
+      ] as const) {
+        queryClient.clear();
+        mockSearch.mockClear();
+        const { header, answers, loaded, sent } = open();
+        await sent(["all", "keys"]);
+        answers.keys.resolve(keys);
+        answers.all.resolve(all);
+        await loaded;
+        expect([header.failed.value, header.rangeLimited.value]).toEqual(want);
+        header.close();
+      }
+    });
+
+    it("ranks every score once when there are too many keys to list", async () => {
+      const { answers, loaded, sent, chipKeys } = open();
+      await sent(["all", "keys"]);
+      const keys = Array.from({ length: MAX_LISTED_KEYS + 1 }, (_, i) => score(`k${i}`));
+      answers.keys.resolve(complete(keys));
+      await new Promise((resolve) => setTimeout(resolve));
+      answers.all.resolve(complete([score("k0")]));
+      await loaded;
+      expect(chipKeys()).toEqual(["k0"]);
+      expect(mockSearch).toHaveBeenCalledTimes(2);
+    });
+
+    it("asks for the key list first when the trace is older", async () => {
+      const { header, sent } = open(DAY_US + 1);
+      await sent(["keys"]);
+      header.close();
+    });
   });
 
   it("encodes the SQL of both steps where the server asks for it", async () => {

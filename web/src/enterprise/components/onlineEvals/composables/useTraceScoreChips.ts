@@ -48,6 +48,8 @@ import {
 } from "../utils/traceScoreSql";
 import { scoreHealthy, thresholdForConfig } from "../utils/scoreThreshold";
 
+const RECENT_TARGET_US = 24 * 3600 * 1_000_000;
+
 export interface TraceScoreChip {
   key: string;
   label: string;
@@ -320,34 +322,56 @@ export function useTraceScoreChips() {
     signal: AbortSignal,
   ): Promise<TargetScores> {
     const start_time = Math.max(0, Math.floor(since) - 1);
-    const keysEnd = Date.now() * 1000;
-    const keyRows = await readAll(
-      orgId,
-      {
-        sql: buildTargetScoreKeysSql(scope, targetId),
-        start_time,
-        end_time: keysEnd,
-        size: TRACE_SCORES_LIMIT,
-      },
-      signal,
-    );
-    if (!keyRows.length) return { startTimeUs: since, rows: [] };
+    const startedAt = Date.now() * 1000;
+    const stop = new AbortController();
+    const abort = () => stop.abort(signal.reason);
+    signal.throwIfAborted();
+    signal.addEventListener("abort", abort, { once: true });
 
-    const candidates = scoreCandidatesSql(keyRows);
-    const rows = await readAll(
-      orgId,
-      {
-        sql: buildTargetScoresSql(scope, targetId, candidates),
-        start_time,
-        // Read again, so a version written since is ranked; never earlier, or a clock set back would drop a listed one.
-        end_time: Math.max(keysEnd, Date.now() * 1000),
-        size: targetScoresLimit(scope),
-      },
-      signal,
-      // Without a key list the index would drop other traces' newer versions before the ranking.
-      candidates !== null,
-    );
-    return { startTimeUs: since, rows };
+    const rank = (candidates: string | null) =>
+      readAll(
+        orgId,
+        {
+          sql: buildTargetScoresSql(scope, targetId, candidates),
+          start_time,
+          // Read again, so a version written since is ranked; never earlier, or a clock set back would drop a listed one.
+          end_time: Math.max(startedAt, Date.now() * 1000),
+          size: targetScoresLimit(scope),
+        },
+        stop.signal,
+        // Without a key list the index would drop other traces' newer versions before the ranking.
+        candidates !== null,
+      );
+    // Few scores are newer than a recent target, so ranking them all is often faster than a second request.
+    const rankedAll = startedAt - since <= RECENT_TARGET_US ? rank(null) : null;
+    const rankedListed = async () => {
+      const keyRows = await readAll(
+        orgId,
+        {
+          sql: buildTargetScoreKeysSql(scope, targetId),
+          start_time,
+          end_time: startedAt,
+          size: TRACE_SCORES_LIMIT,
+        },
+        stop.signal,
+      );
+      if (!keyRows.length) return [];
+      const candidates = scoreCandidatesSql(keyRows);
+      return candidates === null && rankedAll ? rankedAll : rank(candidates);
+    };
+
+    try {
+      // Either answer is whole on its own, so the first one shows and the lookup fails only when both did.
+      const rows = await (rankedAll
+        ? Promise.any([rankedListed(), rankedAll]).catch((e: AggregateError) => {
+            throw e.errors[0];
+          })
+        : rankedListed());
+      return { startTimeUs: since, rows };
+    } finally {
+      signal.removeEventListener("abort", abort);
+      stop.abort();
+    }
   }
 
   /** Resolves once the target's lookup settled; `force` starts a new one for every reader, as after an annotation. */
@@ -364,11 +388,13 @@ export function useTraceScoreChips() {
       return;
     }
 
+    // Two readers of one trace can start a microsecond apart; a whole second lets them share, and starting earlier loses nothing.
+    const since = Math.floor(startTimeUs / 1_000_000) * 1_000_000;
     // vue-query's `queryOptions()` result is a ref-friendly superset that `QueryObserver` does not accept as is.
-    const lookup = targetScoresQuery(orgId, scope, targetId, startTimeUs, (signal) =>
-      fetchScores(scope, targetId, earliestStart(lookup, startTimeUs), orgId, signal),
+    const lookup = targetScoresQuery(orgId, scope, targetId, since, (signal) =>
+      fetchScores(scope, targetId, earliestStart(lookup, since), orgId, signal),
     ) as unknown as ScoreLookup;
-    windowStartUs.value = startTimeUs;
+    windowStartUs.value = since;
     const mineHeld = hold(lookup, orgId)!;
     if (force) {
       // A search already on its way may predate the score that asked for this refresh.
