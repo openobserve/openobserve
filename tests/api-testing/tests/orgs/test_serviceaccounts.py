@@ -163,6 +163,7 @@ def test_create_service_account_with_invalid_email_returns_400(
 # ----- create / remove access -----
 
 SA_LOCKOUT_POLL_TIMEOUT_S = 10
+SA_LIST_POLL_TIMEOUT_S = 10
 
 
 def _enc(email: str) -> str:
@@ -200,6 +201,26 @@ def _listed(client: OpenObserveClient, email: str) -> dict | None:
     return next((a for a in data if a["email"] == email), None)
 
 
+def _wait_until_listed(client: OpenObserveClient, email: str) -> dict:
+    """The list is served from a cache that a watcher fills just after the create returns."""
+    deadline = time.monotonic() + SA_LIST_POLL_TIMEOUT_S
+    account = _listed(client, email)
+    while account is None and time.monotonic() < deadline:
+        time.sleep(0.5)
+        account = _listed(client, email)
+    assert account is not None, f"{email} still missing from list after {SA_LIST_POLL_TIMEOUT_S}s"
+    return account
+
+
+def _wait_until_not_listed(client: OpenObserveClient, email: str) -> None:
+    deadline = time.monotonic() + SA_LIST_POLL_TIMEOUT_S
+    account = _listed(client, email)
+    while account is not None and time.monotonic() < deadline:
+        time.sleep(0.5)
+        account = _listed(client, email)
+    assert account is None, f"{email} still listed {SA_LIST_POLL_TIMEOUT_S}s after delete: {account}"
+
+
 def _wait_until_unauthorized(sa: OpenObserveClient, path: str) -> int:
     deadline = time.monotonic() + SA_LOCKOUT_POLL_TIMEOUT_S
     status = sa.get(path).status_code
@@ -219,15 +240,14 @@ def test_created_service_account_appears_in_list_with_service_account_role(
     """A new account is listed and carries the service_account role."""
     email, token = sa_factory()
     assert _as(client, email, token).get("users").status_code == HTTPStatus.OK
-    listed = _listed(client, email)
-    assert listed is not None, f"{email} missing from list"
+    listed = _wait_until_listed(client, email)
     assert listed["role"] == "service_account", listed
 
 
 def test_create_ignores_role_in_body(client: OpenObserveClient, sa_factory):
     """A role field in the create body cannot elevate the account."""
     email, token = sa_factory(role="admin")
-    assert _listed(client, email)["role"] == "service_account"
+    assert _wait_until_listed(client, email)["role"] == "service_account"
     resp = _as(client, email, token).post(
         "service_accounts", json=_sa_payload(unique_email("sa"))
     )
@@ -245,10 +265,11 @@ def test_create_duplicate_email_returns_400(client: OpenObserveClient, sa_factor
 def test_delete_service_account_removes_it_from_list(client: OpenObserveClient, sa_factory):
     """DELETE returns 200 and the account disappears from the list."""
     email, _ = sa_factory()
+    _wait_until_listed(client, email)
     resp = client.delete(f"service_accounts/{_enc(email)}")
     assert resp.status_code == HTTPStatus.OK, resp.text
     assert resp.json()["message"] == "User removed from organization"
-    assert _listed(client, email) is None
+    _wait_until_not_listed(client, email)
 
 
 def test_deleted_service_account_credentials_are_rejected(client: OpenObserveClient, sa_factory):
@@ -277,10 +298,10 @@ def test_delete_already_removed_service_account_returns_404(client: OpenObserveC
 def test_service_account_email_with_plus_and_dot_roundtrips(client: OpenObserveClient, sa_factory):
     """An email containing + and . can be created and deleted (+ is URL-encoded)."""
     email, _ = sa_factory(f"a+b.{unique_email('x').split('@')[0]}@sa.internal")
-    assert _listed(client, email) is not None
+    _wait_until_listed(client, email)
     resp = client.delete(f"service_accounts/{_enc(email)}")
     assert resp.status_code == HTTPStatus.OK, resp.text
-    assert _listed(client, email) is None
+    _wait_until_not_listed(client, email)
 
 
 def test_service_account_cannot_create_or_delete_service_accounts(
@@ -293,7 +314,7 @@ def test_service_account_cannot_create_or_delete_service_accounts(
         assert resp.status_code == HTTPStatus.FORBIDDEN, f"create: {resp.status_code} {resp.text}"
         resp = service_account_client.delete(f"service_accounts/{_enc(victim)}")
         assert resp.status_code == HTTPStatus.FORBIDDEN, f"delete: {resp.status_code} {resp.text}"
-    assert _listed(client, victim) is not None
+    _wait_until_listed(client, victim)
 
 
 def test_service_account_cannot_rotate_another_accounts_token(
@@ -335,7 +356,6 @@ def test_create_with_names_omitted_is_accepted(client: OpenObserveClient, sa_fac
     """Omitted names are accepted (200) and stored as empty strings."""
     body = build(unique_email("sa"))
     email, _ = sa_factory(body["email"], body=body)
-    listed = _listed(client, email)
-    assert listed is not None, f"{email} missing from list"
+    listed = _wait_until_listed(client, email)
     assert listed["first_name"] == body.get("first_name", ""), listed["first_name"][:50]
     assert listed["last_name"] == body.get("last_name", ""), listed["last_name"][:50]
