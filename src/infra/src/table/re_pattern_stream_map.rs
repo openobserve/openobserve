@@ -340,20 +340,14 @@ pub async fn batch_process(
     Ok(())
 }
 
-pub async fn get_by_pattern_id(
+pub async fn get_by_pattern_id_primary(
     pattern_id: &str,
 ) -> Result<Vec<PatternAssociationEntry>, errors::Error> {
-    let client = get_orm_client_rw().await;
-    let res = Entity::find()
+    let rows = Entity::find()
         .filter(Column::PatternId.eq(pattern_id))
-        .into_model::<Model>()
-        .all(client)
+        .all(get_orm_client_rw().await)
         .await?;
-    let ret = res
-        .into_iter()
-        .map(<Model as Into<PatternAssociationEntry>>::into)
-        .collect::<Vec<_>>();
-    Ok(ret)
+    Ok(rows.into_iter().map(Into::into).collect())
 }
 
 pub async fn list_all() -> Result<Vec<PatternAssociationEntry>, errors::Error> {
@@ -370,8 +364,22 @@ pub async fn list_all() -> Result<Vec<PatternAssociationEntry>, errors::Error> {
     Ok(records)
 }
 
+pub async fn list_by_stream_primary(
+    org: &str,
+    ty: StreamType,
+    stream: &str,
+) -> Result<Vec<PatternAssociationEntry>, errors::Error> {
+    let records = Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::StreamType.eq(ty.to_string()))
+        .filter(Column::Stream.eq(stream))
+        .all(get_orm_client_rw().await)
+        .await?;
+    Ok(records.into_iter().map(Into::into).collect())
+}
+
 pub async fn list_by_org(org: &str) -> Result<Vec<PatternAssociationEntry>, errors::Error> {
-    let client = get_orm_client_rw().await;
+    let client = get_orm_client_ro().await;
     let records = Entity::find()
         .filter(Column::Org.eq(org))
         .into_model::<Model>()

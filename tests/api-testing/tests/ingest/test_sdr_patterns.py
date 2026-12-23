@@ -64,9 +64,9 @@ def _pattern_id(session, base_url, name):
     return None
 
 
-def _associate(session, base_url, stream, field, pattern_id, pattern, name, policy="Redact"):
+def _associate(session, base_url, stream, field, pattern_id, pattern, name, policy="Redact", org=ORG_ID):
     return session.put(
-        f"{base_url}api/{ORG_ID}/streams/{stream}/settings?type=logs",
+        f"{base_url}api/{org}/streams/{stream}/settings?type=logs",
         json={
             "pattern_associations": {
                 "add": [
@@ -129,13 +129,18 @@ def _poll_search(session, base_url, sql, predicate, timeout=45, what="condition"
 
 
 @pytest.fixture(scope="module")
-def reader_session(create_session, base_url):
+def reader_email():
+    return f"sdr_auto_reader_{_suffix()}@example.com"
+
+
+@pytest.fixture(scope="module")
+def reader_session(create_session, base_url, reader_email):
     """A non-root admin without the `logs_unredacted` grant: it must see redacted values.
 
     Root reads protected streams raw (search-time redaction phase 2), so every assertion
     that a raw value never comes back runs as this user.
     """
-    email = f"sdr_auto_reader_{_suffix()}@example.com"
+    email = reader_email
     password = "SdrReaderPass#12345"
     resp = create_session.post(
         f"{base_url}api/{ORG_ID}/users",
@@ -639,3 +644,87 @@ def test_sdr_11_bulk_delete_is_all_or_nothing_when_one_id_is_in_use(
     ids = {p["id"] for p in _list_patterns(create_session, base_url)}
     assert free_id in ids, "the free pattern was deleted despite the batch being refused"
     assert redacted_stream["id"] in ids, "the associated pattern was deleted"
+
+
+def test_sdr_16_settings_and_regex_writes(
+    create_session, base_url, reader_session, reader_email, redacted_stream
+):
+    api = f"{base_url}api/{ORG_ID}"
+    stream, name, pid = (redacted_stream[k] for k in ("stream", "name", "id"))
+    original = "[0-9]{16}"
+
+    def edit(session, regex):
+        return session.put(
+            f"{api}/re_patterns/{pid}",
+            json={"name": name, "description": "sdr auto test", "pattern": regex},
+        )
+
+    def change(session, policy):
+        association = {
+            "field": "body", "pattern_name": name, "description": "sdr auto test",
+            "pattern": original, "pattern_id": pid, "policy": policy, "apply_at": "Both",
+        }
+        previous = "Redact" if policy == "Hash" else "Hash"
+        return session.put(
+            f"{api}/streams/{stream}/settings?type=logs",
+            json={"pattern_associations": {
+                "remove": [dict(association, policy=previous)], "add": [association],
+            }},
+        )
+
+    def verify_writes(session):
+        try:
+            assert edit(session, "[0-9]{17}").status_code == 200
+            assert change(session, "Hash").status_code == 200
+        finally:
+            assert edit(create_session, original).status_code == 200
+            assert change(create_session, "Redact").status_code == 200
+
+    verify_writes(create_session)
+    if not create_session.get(f"{api}/config").json()["rbac_enabled"]:
+        verify_writes(reader_session)
+        return
+
+    for response in (edit(reader_session, "[0-9]{17}"), change(reader_session, "Hash")):
+        assert response.status_code == 403, response.text
+        assert response.json()["error_code"] == "logs_unredacted_required"
+    assert next(p for p in _list_patterns(create_session, base_url) if p["id"] == pid)["pattern"] == original
+    schema = create_session.get(f"{api}/streams/{stream}/schema?type=logs").json()
+    assert any(
+        a["pattern_id"] == pid and a["field"] == "body" and a["policy"] == "Redact"
+        for a in schema["pattern_associations"]
+    )
+
+    role = f"sdr_auto_grant_{_suffix()}"
+    assert create_session.post(f"{api}/roles", json={"role": role}).status_code in (200, 201)
+    try:
+        grant = create_session.put(
+            f"{api}/roles/{role}",
+            json={
+                "add": [{"object": f"logs_unredacted:{stream}", "permission": "AllowGet"}],
+                "remove": [], "add_users": [reader_email], "remove_users": [],
+            },
+        )
+        assert grant.status_code == 200, grant.text
+        verify_writes(reader_session)
+    finally:
+        create_session.delete(f"{api}/roles/{role}")
+
+
+def test_sdr_17_foreign_pattern_cannot_be_added(create_session, base_url, redacted_stream, other_org):
+    stream = f"sdr_auto_foreign_{_suffix()}"
+    api = f"{base_url}api/{other_org}"
+    created = create_session.post(f"{api}/{stream}/_json", json=[{"body": "example"}])
+    assert created.status_code == 200, created.text
+    try:
+        response = _associate(
+            create_session, base_url, stream, "body", redacted_stream["id"],
+            "[0-9]{16}", redacted_stream["name"], org=other_org,
+        )
+        assert response.status_code == 400, response.text
+        assert "not found" in response.text
+        schema = create_session.get(f"{api}/streams/{stream}/schema?type=logs")
+        assert schema.status_code == 200
+        assert not schema.json().get("pattern_associations")
+    finally:
+        create_session.delete(f"{api}/streams/{stream}?type=logs")

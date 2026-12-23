@@ -248,7 +248,7 @@ pub async fn create(
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
-        (status = 403, description = "The change removes or weakens redaction on a stream the caller may not read unredacted (code `logs_unredacted_required`)", content_type = "application/json", body = ()),
+        (status = 403, description = "The caller cannot weaken redaction on this stream (code `logs_unredacted_required`)", content_type = "application/json", body = ()),
         (status = 404, description = "NotFound", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
@@ -780,8 +780,7 @@ fn indexes_all_values(
     requested.or(admits.then_some(true))
 }
 
-/// Refuses a save that removes or weakens a stored association unless the caller may read the
-/// stream unredacted; runs before any write.
+/// Check stored policies before any setting is persisted, including unrelated settings.
 #[cfg(feature = "enterprise")]
 async fn guard_unredacting(
     org_id: &str,
@@ -790,25 +789,24 @@ async fn guard_unredacting(
     stream_name: &str,
     settings: &UpdateStreamSettings,
 ) -> Result<(), Response> {
-    use openobserve_core::authz::unredact::{
-        UnredactChecker, refuse_unredacting, weakened_by_settings,
-    };
+    use openobserve_core::authz::unredact::{refuse_unredacting, weakened_by_settings};
 
     let changes = &settings.pattern_associations;
     if changes.add.is_empty() && changes.remove.is_empty() {
         return Ok(());
     }
-    let stored: Vec<_> = infra::table::re_pattern_stream_map::list_by_org(org_id)
-        .await
-        .map_err(MetaHttpResponse::internal_error)?
-        .into_iter()
-        .filter(|row| row.stream_type == stream_type && row.stream == stream_name)
-        .collect();
+    let stored = infra::table::re_pattern_stream_map::list_by_stream_primary(
+        org_id,
+        stream_type,
+        stream_name,
+    )
+    .await
+    .map_err(MetaHttpResponse::internal_error)?;
     if !weakened_by_settings(&stored, changes) {
         return Ok(());
     }
     let stream = [(stream_type, stream_name.to_string())];
-    refuse_unredacting(&UnredactChecker, org_id, user_id, &stream)
+    refuse_unredacting(org_id, user_id, &stream)
         .await
         .map_err(IntoResponse::into_response)
 }

@@ -468,7 +468,7 @@ pub async fn delete_bulk(
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(MetaHttpResponse)),
         (status = 400, description = "Invalid request", content_type = "application/json"),
-        (status = 403, description = "The pattern redacts a stream the caller may not read unredacted", content_type = "application/json")
+        (status = 403, description = "The caller cannot change redaction on every associated stream", content_type = "application/json")
     ),
     tag = "RePattern",
     extensions(
@@ -659,7 +659,7 @@ fn bulk_delete_response(
     ))
 }
 
-/// Refuses a regex change on a pattern that redacts a stream the caller may not read unredacted.
+/// A regex change affects every stream using the pattern, including legacy foreign associations.
 async fn guard_pattern_edit(
     org_id: &str,
     user_id: &str,
@@ -668,21 +668,22 @@ async fn guard_pattern_edit(
 ) -> Result<(), Response> {
     use axum::response::IntoResponse;
     use infra::table::{re_pattern, re_pattern_stream_map};
-    use openobserve_core::authz::unredact::{
-        UnredactChecker, refuse_unredacting, streams_hidden_by_pattern,
-    };
+    use openobserve_core::authz::unredact::{refuse_unredacting, streams_hidden_by_pattern};
 
-    let stored = re_pattern::get(id)
+    if db::user::is_root_user(user_id) {
+        return Ok(());
+    }
+    let stored = re_pattern::get_primary(id)
         .await
         .map_err(MetaHttpResponse::internal_error)?;
     if stored.is_none_or(|stored| stored.pattern == new_regex) {
         return Ok(());
     }
-    let rows = re_pattern_stream_map::get_by_pattern_id(id)
+    let rows = re_pattern_stream_map::get_by_pattern_id_primary(id)
         .await
         .map_err(MetaHttpResponse::internal_error)?;
-    let streams = streams_hidden_by_pattern(org_id, &rows);
-    refuse_unredacting(&UnredactChecker, org_id, user_id, &streams)
+    let streams = streams_hidden_by_pattern(org_id, &rows).map_err(IntoResponse::into_response)?;
+    refuse_unredacting(org_id, user_id, &streams)
         .await
         .map_err(IntoResponse::into_response)
 }
