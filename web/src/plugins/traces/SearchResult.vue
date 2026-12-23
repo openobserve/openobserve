@@ -1090,7 +1090,6 @@ export default defineComponent({
     return {
       t,
       store,
-      resultTotal,
       isMobile,
       searchObj,
       updatedLocalLogFilterField,
