@@ -42,7 +42,7 @@ import {
 import { GLOBAL_SCOPE } from "./keys";
 
 /** Bump when a persisted response shape changes; a bump re-runs every dashboard panel's search on next read. */
-export const IDB_BUSTER = "1";
+export const IDB_BUSTER = "2";
 
 export const IDB_PREFIX = "o2q-heavy";
 

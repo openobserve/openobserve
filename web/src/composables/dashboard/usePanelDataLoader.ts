@@ -384,6 +384,8 @@ export const usePanelDataLoader = (
   };
 
   const cancelQueryAbort = () => {
+    // Before the restore below, which may put the cached result back over the streamed rows.
+    flushHitsBuffer();
     const keptRestoredResult = refreshAfterRestore.release(true);
     // Only set isPartialData to true if the panel was still loading
     if (state.loading && !keptRestoredResult) {
@@ -741,6 +743,7 @@ export const usePanelDataLoader = (
     handleSearchReset,
     handleSearchError,
     clearHitsBuffer,
+    flushHitsBuffer,
   } = usePanelSearchHandlers({
     state,
     processApiError,
