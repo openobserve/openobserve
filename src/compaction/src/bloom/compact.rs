@@ -87,6 +87,12 @@ pub(crate) async fn build_for_stream(
         return Ok(false);
     }
 
+    // Both cleanup and builds need the provider list to select the right bucket.
+    #[cfg(feature = "enterprise")]
+    if !infra::table::org_storage_providers::routes_loaded() {
+        return Ok(false);
+    }
+
     // a day-wide job retires files of other hours, whose `.bf`s live under those hours
     for (date, bloom_vers) in retired_blooms {
         if let Err(e) =
@@ -98,12 +104,6 @@ pub(crate) async fn build_for_stream(
 
     // don't build bloom for incremental round
     if is_incremental {
-        return Ok(false);
-    }
-
-    // Before the first provider list, an empty route could put a bloom in the wrong bucket.
-    #[cfg(feature = "enterprise")]
-    if !infra::table::org_storage_providers::routes_loaded() {
         return Ok(false);
     }
 

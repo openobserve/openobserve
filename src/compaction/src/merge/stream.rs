@@ -71,6 +71,17 @@ pub async fn merge_by_stream(
         return Ok(());
     }
 
+    // Retiring these files loses the only cleanup candidates for their blooms.
+    // Re-arm the job before committing the merge until deletes can resolve the right account.
+    #[cfg(feature = "enterprise")]
+    if !infra::table::org_storage_providers::routes_loaded()
+        && config::get_config().common.bloom_filter_enabled
+        && files.iter().any(|file| file.meta.bloom_ver > 0)
+    {
+        infra_file_list::set_job_pending(&[job_id], 0, None).await?;
+        return Ok(());
+    }
+
     let scan_schema = Arc::new(schema.with_metadata(Metadata::default()));
     let outcome = merge_partitions(worker_tx, &policy, scan_schema, files).await?;
     let needs_another_round = outcome.needs_another_round;
