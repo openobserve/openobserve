@@ -34137,6 +34137,15 @@
       "removed": "Es wird nichts gepostet: Die Slack-App wurde aus {workspace} entfernt, daher wurde der heutige Digest nicht gesendet. Ihre Auswahl bleibt erhalten. Installieren Sie die App unter Allgemein neu, um fortzufahren.",
       "removedWithCounts": "Es wird nichts gepostet: Die Slack-App wurde aus {workspace} entfernt, daher wurde der heutige Digest ({counts}) nicht gesendet. Ihre Auswahl bleibt erhalten. Installieren Sie die App unter Allgemein neu, um fortzufahren.",
       "goToReinstall": "Zur Neuinstallation",
+      "failing": {
+        "since": "Beiträge in {channel} schlagen seit {when} fehl.",
+        "now": "Beiträge in {channel} schlagen fehl.",
+        "tokenRevoked": "Slack hat der App den Zugriff auf {workspace} entzogen. Installieren Sie die App unter Allgemein neu, um fortzufahren.",
+        "appGone": "Die Slack-App, mit der dieser Kanal gespeichert wurde, ist nicht mehr verbunden. Wählen Sie den Kanal erneut aus, um fortzufahren.",
+        "notInChannel": "OpenObserve ist nicht in {channel}. Geben Sie in Slack in {channel} /invite {'@'}OpenObserve ein, oder wählen Sie einen anderen Kanal.",
+        "channelGone": "Der Kanal wurde archiviert oder gelöscht. Wählen Sie einen anderen Kanal aus, um fortzufahren.",
+        "other": "OpenObserve konnte dort nicht posten. Wenn der Fehler weiterhin auftritt, installieren Sie die App unter Allgemein neu."
+      },
       "digestTime": "Zeit für den täglichen Digest",
       "digestHelp": "Einmal täglich, nur wenn etwas offen ist. Ein Tag ohne offene Punkte postet nichts. Die Zeit behält ihre Zeitzone; eine neue Einstellung startet in der Zeitzone Ihres Browsers.",
       "digestHelpShort": "Einmal täglich, nur wenn etwas offen ist.",

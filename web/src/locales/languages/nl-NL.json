@@ -34137,6 +34137,15 @@
       "removed": "Er wordt niets geplaatst: de Slack-app is verwijderd uit {workspace}, dus de samenvatting van vandaag is niet verzonden. Je keuzes blijven bewaard. Installeer de app opnieuw in Algemeen om te hervatten.",
       "removedWithCounts": "Er wordt niets geplaatst: de Slack-app is verwijderd uit {workspace}, dus de samenvatting van vandaag ({counts}) is niet verzonden. Je keuzes blijven bewaard. Installeer de app opnieuw in Algemeen om te hervatten.",
       "goToReinstall": "Ga naar Opnieuw installeren",
+      "failing": {
+        "since": "Berichten naar {channel} mislukken sinds {when}.",
+        "now": "Berichten naar {channel} mislukken.",
+        "tokenRevoked": "Slack heeft de toegang van de app tot {workspace} ingetrokken. Installeer de app opnieuw in Algemeen om te hervatten.",
+        "appGone": "De Slack-app waarmee dit kanaal is opgeslagen, is niet meer verbonden. Kies het kanaal opnieuw om te hervatten.",
+        "notInChannel": "OpenObserve is niet in {channel}. Typ in Slack /invite {'@'}OpenObserve in {channel}, of kies een ander kanaal.",
+        "channelGone": "Het kanaal is gearchiveerd of verwijderd. Kies een ander kanaal om te hervatten.",
+        "other": "OpenObserve kon daar niet posten. Als het blijft mislukken, installeer de app dan opnieuw in Algemeen."
+      },
       "digestTime": "Tijdstip van de dagelijkse samenvatting",
       "digestHelp": "Eén keer per dag, alleen als er iets openstaat. Een dag waarop niets openstaat, plaatst niets. Het tijdstip behoudt zijn tijdzone; een nieuwe instelling begint in de zone van je browser.",
       "digestHelpShort": "Eén keer per dag, alleen als er iets openstaat.",
