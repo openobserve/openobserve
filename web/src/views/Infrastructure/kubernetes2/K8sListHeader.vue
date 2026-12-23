@@ -23,6 +23,7 @@ import OTag from "@/lib/core/Badge/OTag.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
@@ -40,6 +41,8 @@ const props = withDefaults(
     filtered?: boolean;
     capped?: boolean;
     chip?: I18nText;
+    source?: I18nText;
+    sourceTip?: I18nText;
     namespaced?: boolean;
     namespaceOptions?: string[];
     namespaces?: string[];
@@ -56,6 +59,8 @@ const props = withDefaults(
     filtered: false,
     capped: false,
     chip: undefined,
+    source: undefined,
+    sourceTip: undefined,
     namespaced: false,
     namespaceOptions: () => [],
     namespaces: () => [],
@@ -135,6 +140,21 @@ const onNamespaces = (value: unknown) =>
         data-test="k8s2-list-chip"
         >{{ chip }}</OTag
       >
+      <OTag
+        v-if="source"
+        size="sm"
+        variant="default-soft"
+        class="shrink-0"
+        data-test="k8s2-list-source"
+      >
+        <OTruncatedText class="max-w-60" :tooltip="false">{{ source }}</OTruncatedText>
+        <OTooltip
+          v-if="sourceTip"
+          :content="sourceTip"
+          max-width="32rem"
+          data-test="k8s2-list-source-tip"
+        />
+      </OTag>
     </div>
     <OToggleGroup
       v-if="statusChips.length"

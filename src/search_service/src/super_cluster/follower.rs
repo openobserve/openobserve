@@ -13,16 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use config::{
     cluster::LOCAL_NODE,
-    meta::{
-        cluster::{IntoArcVec, RoleGroup},
-        search::{ScanStats, SearchEventType},
-        sql::TableReferenceExt,
-        stream::StreamType,
-    },
+    meta::{cluster::IntoArcVec, search::ScanStats, sql::TableReferenceExt, stream::StreamType},
 };
 use datafusion::{
     common::{TableReference, tree_node::TreeNode},
@@ -40,6 +38,7 @@ use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use crate::{
     QueryTracker,
+    admission::Admission,
     cluster::flight::{get_online_querier_nodes, partition_file_list},
     datafusion::{
         distributed::{
@@ -52,10 +51,9 @@ use crate::{
         exec::{DataFusionContextBuilder, register_udf},
         physical_optimizer::remote_scan::wrap_partial_reduce_for_aggregate,
         physical_plan::{aggregate_topk_exec::AggregateTopkExec, empty_exec::NewEmptyExecVisitor},
-        request::{FlightSearchRequest, Request},
+        request::{FlightSearchRequest, PartitionRequest},
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    work_group::DeferredLock,
 };
 
 /// in cluster search function only single stream take part in
@@ -69,16 +67,11 @@ use crate::{
 pub async fn search(
     query_tracker: &QueryTracker,
     flight_request: &FlightSearchRequest,
-) -> Result<(
-    SessionContext,
-    Arc<dyn ExecutionPlan>,
-    DeferredLock,
-    ScanStats,
-)> {
-    let mut took_watch = config::utils::took_watcher::TookWatcher::new();
+) -> Result<(SessionContext, Arc<dyn ExecutionPlan>, Admission, ScanStats)> {
+    let start = Instant::now();
 
     let cfg = config::get_config();
-    let mut req: Request = (*flight_request).clone().into();
+    let mut req: PartitionRequest = (*flight_request).clone().into();
     let trace_id = query_tracker.trace_id().to_string();
 
     // create datafusion context, just used for decode plan, the params can use default
@@ -127,7 +120,7 @@ pub async fn search(
     let file_id_list_vec = file_id_list.iter().collect::<Vec<_>>();
     let file_id_list_num = file_id_list_vec.len();
 
-    let file_id_list_took = took_watch.record_split("get_file_list").as_millis() as usize;
+    let file_id_list_took = start.elapsed().as_millis() as usize;
     log::info!(
         "{}",
         search_inspector_fields(
@@ -155,11 +148,7 @@ pub async fn search(
 
     // get nodes
     let get_node_start = std::time::Instant::now();
-    let role_group = req
-        .search_event_type
-        .as_ref()
-        .map(|v| v.parse::<SearchEventType>().ok().map(RoleGroup::from))
-        .unwrap_or(Some(RoleGroup::Interactive));
+    let role_group = req.role_group();
     let mut nodes =
         get_online_querier_nodes(&trace_id, &req.org_id, &stream_key, role_group).await?;
 
@@ -205,25 +194,10 @@ pub async fn search(
         )
     );
 
-    // check work group
-    let _lock = crate::work_group::acquire_work_group_lock(
-        query_tracker,
-        &req,
-        &mut took_watch,
-        "super_cluster_follower",
-        &nodes,
-        &file_id_list_vec,
-    )
-    .await?;
-
-    let took_wait = _lock.took_wait;
-    let work_group_str = _lock.work_group_str.clone();
-
-    // add work_group
-    req.add_work_group(Some(work_group_str.clone()));
-    log::info!(
-        "[trace_id {trace_id}] flight->follower_leader: add work_group: {work_group_str}, took: {took_wait} ms"
-    );
+    // wait in the work group queue
+    let deadline = start + Duration::from_secs(req.timeout as u64);
+    let admission =
+        Admission::follower(query_tracker, &mut req, deadline, &nodes, &file_id_list_vec).await?;
 
     // partition file list
     let partition_file_lists = partition_file_list(file_id_list, &nodes, role_group).await?;
@@ -285,11 +259,11 @@ pub async fn search(
     // we only want to get the scan stats from the remote scan exec
     let scan_stats = ScanStats {
         file_list_took: file_id_list_took as i64,
-        wait_in_queue: took_wait as i64,
+        wait_in_queue: admission.waited as i64,
         ..Default::default()
     };
 
-    Ok((ctx, physical_plan, _lock, scan_stats))
+    Ok((ctx, physical_plan, admission, scan_stats))
 }
 
 fn add_region_remote_scan_partial_reduce(

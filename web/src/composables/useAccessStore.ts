@@ -587,9 +587,15 @@ const ROUTE_OVERRIDES: RouteOverride[] = [
     permissions: ITEM_PERMISSIONS,
   },
   {
-    path: /^\/[^/]+\/synthetics\/(agent-setup|agent-tokens(\/.*)?)$/,
+    path: /^\/[^/]+\/synthetics\/agent-setup$/,
     resource: "synthetic_folder",
-    permissions: { GET: "update", POST: "update", PATCH: "update" },
+    permissions: { GET: "update" },
+  },
+  // The server also requires an org admin here, which no role permission grants.
+  {
+    path: /^\/[^/]+\/synthetics\/agent-tokens(\/.*)?$/,
+    resource: null,
+    permissions: { GET: "list", POST: "create", PATCH: "update" },
   },
   {
     path: /^\/[^/]+\/synthetics(\/locations)?$/,

@@ -27,7 +27,7 @@ use hashbrown::HashSet;
 use crate::{
     datafusion::{
         context::{SearchContextBuilder, register_table},
-        request::Request,
+        request::PartitionRequest,
     },
     sql::{Sql, histogram::handle_histogram},
 };
@@ -496,7 +496,7 @@ pub async fn get_result_schema(
 
     let sql_arc = Arc::new(sql.clone());
     let ctx = SearchContextBuilder::new()
-        .build(&Request::default(), &sql_arc)
+        .build(&PartitionRequest::default(), &sql_arc)
         .await?;
     register_table(&ctx, &sql_arc).await?;
     let plan = ctx.state().create_logical_plan(&sql_arc.sql).await?;
@@ -714,17 +714,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_sql_limit_overrides_request_size() {
+    async fn test_only_a_top_level_limit_is_the_sql_limit() {
+        let limit = |sql: Sql| sql.limit_clause;
         assert_eq!(
-            get_sql(r#"SELECT * FROM "default" LIMIT 1000"#).await.limit,
-            1000
+            limit(get_sql(r#"SELECT * FROM "default" LIMIT 1000"#).await),
+            Some(1000)
         );
         assert_eq!(
-            get_sql(r#"SELECT * FROM "default" LIMIT 0"#).await.limit,
-            100
+            limit(get_sql(r#"SELECT * FROM "default" LIMIT 0"#).await),
+            Some(0)
         );
         let cte = r#"WITH a AS (SELECT * FROM "default" LIMIT 10) SELECT * FROM a"#;
-        assert_eq!(get_sql(cte).await.limit, 100);
+        assert_eq!(limit(get_sql(cte).await), None);
     }
 
     #[tokio::test]

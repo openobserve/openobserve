@@ -147,7 +147,6 @@ const uidOf = (i: Indicator) => uids.get(i) ?? "";
 function clearInventory() {
   tables.value = [];
   indicators.value = [];
-  tableColumns.value = {};
   unreadTables.value = [];
   incompleteTables.value = [];
   truncated.value = [];
@@ -191,9 +190,6 @@ async function loadIndicators(): Promise<boolean> {
       });
     });
     indicators.value = all;
-    tableColumns.value = Object.fromEntries(
-      list.map((tb, i) => [tb.name, reads[i]?.columns ?? []]),
-    );
     // Keep an open drawer on the same indicator's fresh object (or close it if gone).
     if (selected.value) {
       const id = uidOf(selected.value);
@@ -225,9 +221,6 @@ async function loadIndicators(): Promise<boolean> {
   }
   return true;
 }
-
-/** Stored columns of each list, so appends match the table's schema. */
-const tableColumns = ref<Record<string, string[]>>({});
 
 /** Indicator keys already in each list, so adds and imports skip them. */
 const existingKeys = computed(() => {
@@ -865,19 +858,21 @@ const canRemove = computed(
   () => !!selectedTable.value && !selectedTable.value.feed && !selectedTable.value.feedUnknown,
 );
 
-/** Enrichment tables have no row delete, so the whole list is rewritten without the indicator. */
 async function removeIndicator() {
   const i = selected.value;
-  if (!i || !canRemove.value || !canAdmin.value) return;
+  // Pinned before the confirmation, so a removal confirmed after an org switch writes nowhere.
+  const org = orgId.value;
+  if (!i || !org || !canRemove.value || !canAdmin.value) return;
   const ok = await confirm({
     title: t("siem.intel.remove.title"),
     message: t("siem.intel.remove.message", { indicator: i.indicator, table: i.table }),
     confirmLabel: t("siem.intel.remove.confirm"),
   });
+  if (!ok || disposed || orgId.value !== org) return;
   // A refresh during the confirmation can lose or demote the list.
-  if (!ok || !canRemove.value) return;
+  if (!canRemove.value) return;
   try {
-    const { removed } = await threatIntel.removeIndicator(orgId.value, i);
+    const { removed } = await threatIntel.removeIndicator(org, i);
     toast({
       variant: "success",
       message: t("siem.intel.remove.done", { indicator: i.indicator }, removed),
@@ -887,11 +882,7 @@ async function removeIndicator() {
   } catch (e: any) {
     const message =
       e instanceof RemoveRefused
-        ? e.reason === "partial"
-          ? t("siem.intel.remove.tooLarge", { table: i.table, n: formatEventCount(e.rowCount) })
-          : e.reason === "unverified"
-            ? t("siem.intel.remove.unverified", { table: i.table })
-            : t("siem.intel.remove.notFound", { indicator: i.indicator, table: i.table })
+        ? t("siem.intel.remove.notFound", { indicator: i.indicator, table: i.table })
         : (e?.response?.data?.message ?? e?.message ?? t("siem.intel.remove.failed"));
     toast({ variant: "error", message });
   }
@@ -1607,7 +1598,6 @@ async function onSaved() {
       v-model:open="showAdd"
       :tables="tables"
       :existing-keys="existingKeys"
-      :table-columns="tableColumns"
       :unwritable-tables="unwritableTables"
       :ready="inventoryReady"
       @saved="onSaved"
@@ -1618,7 +1608,6 @@ async function onSaved() {
       :mode="importMode"
       :tables="tables"
       :existing-keys="existingKeys"
-      :table-columns="tableColumns"
       :unwritable-tables="unwritableTables"
       :ready="inventoryReady"
       @update:open="(v: boolean) => !v && (importMode = null)"

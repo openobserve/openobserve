@@ -426,6 +426,28 @@ describe("useEditorDraft", () => {
       expect(draft.hasUnsavedChanges()).toBe(true);
     });
 
+    it("stores the save revision with the draft and hands it back on Continue", async () => {
+      overrides = { revision: () => '"r1"' };
+      await startHost();
+      userInput();
+      await edit({ name: "edited" });
+      flushAutosave();
+      expect(readEditorDraft(editScope)?.revision).toBe('"r1"');
+      wrapper?.unmount();
+      wrapper = null;
+
+      overrides = { revision: () => '"r2"' };
+      const draft = await mountHost();
+      const started = draft.start();
+      await flushPromises();
+      byTest("editor-draft-continue")?.click();
+      await started;
+      expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ name: "edited" }), {
+        notKeptPaths: [],
+        revision: '"r1"',
+      });
+    });
+
     it("keeps a stored draft without asking when started with keepStored", async () => {
       seed(editScope, { name: "draft name" });
       const draft = await mountHost();
@@ -684,6 +706,54 @@ describe("useEditorDraft", () => {
 
       expect(draft.state.changedOnServer).toBe(true);
       expect(byTest("editor-draft-changed-on-server")).not.toBeNull();
+      draft.chooseRestore("dismiss");
+      await started;
+    });
+
+    it("says the save will be refused when the changed draft carries a revision", async () => {
+      seed(
+        editScope,
+        { name: "draft" },
+        { baseHash: hashDraftValue({ old: true }), revision: '"r1"' },
+      );
+      const draft = await mountHost();
+      const started = draft.start();
+      await flushPromises();
+
+      expect(draft.state.changedOnServer).toBe("refused");
+      const text = byTest("editor-draft-changed-on-server")?.textContent ?? "";
+      expect(text).toContain("will be refused");
+      expect(text).not.toContain("will replace");
+      draft.chooseRestore("dismiss");
+      await started;
+    });
+
+    it("says refused when only the server revision moved, as a rotated redacted value does", async () => {
+      overrides = { revision: () => '"r2"' };
+      seed(editScope, { name: "draft" }, { baseHash: hashDraftValue(server), revision: '"r1"' });
+      const draft = await mountHost();
+      const started = draft.start();
+      await flushPromises();
+
+      expect(draft.state.changedOnServer).toBe("refused");
+      expect(byTest("editor-draft-changed-on-server")).not.toBeNull();
+      draft.chooseRestore("dismiss");
+      await started;
+    });
+
+    it("does not warn when the server revision is the draft's, whatever the base hash", async () => {
+      overrides = { revision: () => '"r1"' };
+      seed(
+        editScope,
+        { name: "draft" },
+        { baseHash: hashDraftValue({ old: true }), revision: '"r1"' },
+      );
+      const draft = await mountHost();
+      const started = draft.start();
+      await flushPromises();
+
+      expect(draft.state.changedOnServer).toBe(false);
+      expect(byTest("editor-draft-changed-on-server")).toBeNull();
       draft.chooseRestore("dismiss");
       await started;
     });
@@ -1709,6 +1779,17 @@ describe("useEditorDraft", () => {
       await edit({ name: "after save" });
       flushAutosave();
       expect(readEditorDraft({ ...editScope, entityId: "fn9" })).not.toBeNull();
+    });
+
+    it("markSaved after the editor unmounted keeps the draft left behind", async () => {
+      const draft = await startHost();
+      userInput();
+      await edit({ name: "kept" });
+      flushAutosave();
+      wrapper!.unmount();
+      wrapper = null;
+      draft.markSaved();
+      expect(readEditorDraft<Form>(editScope)?.data.name).toBe("kept");
     });
 
     it("discard drops the session draft and the unsaved state", async () => {

@@ -29,51 +29,51 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OText variant="meta" as="p" class="min-h-8.5 min-w-0 flex-1 content-center">{{
           t("telemetryAdvisor.period.values")
         }}</OText>
-        <OButton
+        <ORefreshButton
+          layout="inline"
           variant="outline"
-          size="icon-sm"
-          icon-left="refresh"
+          :last-run-at="ranAt"
           :disabled="!selected"
           :loading="live.state.value === 'running'"
-          :aria-label="t('telemetryAdvisor.refresh')"
           data-test="telemetry-advisor-values-refresh"
           @click="pick(selected)"
-        >
-          <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
-        </OButton>
-        <AdvisorAboutButton
-          :label="t('telemetryAdvisor.values.about')"
-          data-test="telemetry-advisor-values-about"
-        >
-          <OText variant="meta" as="p">{{ t("telemetryAdvisor.values.fieldsLine") }}</OText>
-        </AdvisorAboutButton>
+        />
       </div>
-      <div class="px-page-edge flex min-h-0 flex-1 gap-4 overflow-y-auto py-3 max-md:flex-col">
-        <div class="flex w-72 shrink-0 flex-col gap-2 max-md:w-full">
-          <OTable
-            :data="valueFields"
-            :columns="fieldColumns"
-            row-key="field"
-            pagination="none"
-            :fill-height="false"
-            :show-global-filter="false"
+      <div class="flex min-h-0 flex-1 max-md:flex-col">
+        <div
+          class="border-border-default bg-surface-panel flex h-full w-72 shrink-0 flex-col border-e pt-2.5 [--spacing-page-edge:0.5rem] max-md:h-auto max-md:max-h-60 max-md:w-full max-md:border-e-0 max-md:border-b"
+        >
+          <OFieldList
+            v-model:search="search"
+            :fields="fields"
+            :search-placeholder="t('telemetryAdvisor.fields.search')"
             :loading="sampleLoading"
-            :row-class="
-              (row: FieldStats) => (row.field === selected ? 'bg-table-row-selected-bg' : '')
-            "
-            data-test="telemetry-advisor-value-fields"
-            @row-click="(row: FieldStats) => pick(row.field)"
+            :show-pagination="false"
+            keyboard
+            @row-click="(row: FieldItem) => pick(row.name)"
           >
+            <template #field-row="{ row }">
+              <OFieldRow :highlight="row.name === selected">
+                <OFieldLabel :field="row" show-type-icon />
+              </OFieldRow>
+            </template>
             <template #empty>
               <OEmptyState
                 size="inline"
-                icon="info"
-                :title="t('telemetryAdvisor.values.noFields')"
+                :icon="search ? undefined : 'info'"
+                :title="
+                  search
+                    ? t('telemetryAdvisor.fields.empty')
+                    : t('telemetryAdvisor.values.noFields')
+                "
+                :filtered="!!search"
+                :action-label="search ? t('emptyState.filtered.action') : undefined"
+                @action="search = ''"
               />
             </template>
-          </OTable>
+          </OFieldList>
         </div>
-        <div class="flex min-w-0 flex-1 flex-col gap-2">
+        <div class="flex min-w-0 flex-1 flex-col overflow-y-auto">
           <OBanner
             v-if="live.partial.value"
             variant="warning"
@@ -83,21 +83,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("telemetryAdvisor.live.partial") }}
           </OBanner>
           <OTable
-            :data="live.groups.value"
+            :data="rankedGroups"
             :columns="valueColumns"
             row-key="key"
             pagination="none"
             :fill-height="false"
             :show-global-filter="false"
-            :loading="live.state.value === 'running' && !live.groups.value.length"
+            :frame="false"
+            sorting="client"
+            :loading="
+              sampleLoading || (live.state.value === 'running' && !live.groups.value.length)
+            "
             :error="live.state.value === 'error' ? live.error.value : null"
             data-test="telemetry-advisor-values-table"
           >
             <template #cell-value="{ row }">
-              <span v-if="row.other" class="text-text-secondary">{{
-                t("telemetryAdvisor.values.other")
-              }}</span>
-              <span v-else-if="row.key === null" class="text-text-secondary">{{
+              <span v-if="row.key === null" class="text-text-secondary">{{
                 t("telemetryAdvisor.values.empty")
               }}</span>
               <OText v-else variant="mono" truncate>{{ row.key }}</OText>
@@ -107,7 +108,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </template>
             <template #cell-actions="{ row }">
               <OButton
-                v-if="!row.other"
                 variant="ghost"
                 size="icon-sm"
                 icon-left="block"
@@ -117,7 +117,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <OTooltip side="left" :content="t('telemetryAdvisor.actions.drop')" />
               </OButton>
               <OButton
-                v-if="!row.other"
                 variant="ghost"
                 size="icon-sm"
                 icon-left="search"
@@ -126,6 +125,31 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
                 <OTooltip side="left" :content="t('telemetryAdvisor.values.viewRecords')" />
               </OButton>
+            </template>
+            <template v-if="otherCount" #body-end>
+              <tr data-test="telemetry-advisor-values-other">
+                <td
+                  v-for="col in valueColumns"
+                  :key="col.id"
+                  :data-test="`telemetry-advisor-values-other-${col.id}`"
+                  class="text-text-body border-table-row-divider px-2 py-2 align-middle first:ps-3.5"
+                  :class="col.id === 'rows' || col.id === 'pct' ? 'text-end' : ''"
+                >
+                  <span v-if="col.id === 'value'" class="text-text-secondary">{{
+                    t("telemetryAdvisor.values.other")
+                  }}</span>
+                  <OProgressBar
+                    v-else-if="col.id === 'share'"
+                    :value="share(otherCount)"
+                    size="sm"
+                    class="w-full"
+                  />
+                  <template v-else-if="col.id === 'rows'">{{ formatCount(otherCount) }}</template>
+                  <template v-else-if="col.id === 'pct'">{{
+                    formatShare(share(otherCount))
+                  }}</template>
+                </td>
+              </tr>
             </template>
             <template #empty>
               <OEmptyState
@@ -141,6 +165,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OEmptyState
                 preset="load-error"
                 size="inline"
+                :action-label="t('telemetryAdvisor.retry')"
                 :description="raw(message)"
                 @action="pick(selected)"
               />
@@ -161,19 +186,24 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
+import OFieldList from "@/lib/lists/FieldList/OFieldList.vue";
+import OFieldRow from "@/lib/lists/FieldList/OFieldRow.vue";
+import OFieldLabel from "@/lib/lists/FieldList/OFieldLabel.vue";
+import type { FieldItem } from "@/lib/lists/FieldList/OFieldList.types";
 import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { formatCount } from "@/utils/formatters";
-import { type AdvisorStreamType, type FieldStats } from "@/services/telemetry_advisor";
+import type { AdvisorStreamType } from "@/services/telemetry_advisor";
 import { useStreamSample } from "@/composables/telemetryAdvisor/useStreamSample";
 import {
   useAdvisorLiveSearch,
   valuesSearch,
+  VALUES_DAYS,
   type LiveGroup,
 } from "@/composables/telemetryAdvisor/useAdvisorLiveSearch";
-import AdvisorAboutButton from "./AdvisorAboutButton.vue";
 import AdvisorNotAnalysed from "./AdvisorNotAnalysed.vue";
 import { openDrop, valueTarget } from "./advisorRule";
 import { formatShare, groupTotal } from "./advisorFormat";
@@ -192,8 +222,16 @@ const {
   () => props.streamType,
   () => props.stream,
 );
-const valueFields = computed(() => sampleQuery.data.value?.fields ?? []);
+const search = ref("");
+// The sample keeps only low-cardinality string fields, so the values query stays small.
+const fields = computed<FieldItem[]>(() =>
+  (sampleQuery.data.value?.fields ?? []).map((f) => ({ name: f.field, type: f.field_type })),
+);
 const live = useAdvisorLiveSearch(() => orgId.value);
+const ranAt = ref<number | null>(null);
+watch(live.state, (state) => {
+  if (state === "done") ranAt.value = Date.now();
+});
 const selected = ref("");
 
 const pick = (field: string) => {
@@ -201,37 +239,34 @@ const pick = (field: string) => {
   live.run(valuesSearch(props.stream, field));
 };
 watch(
-  valueFields,
-  (fields) => {
-    if (!selected.value && fields.length) pick(fields[0].field);
+  fields,
+  (list) => {
+    if (!selected.value && list.length) pick(list[0].name);
   },
   { immediate: true },
 );
 
+// "Other values" sits below the table, so no sort can move it off the last line.
+const rankedGroups = computed(() => live.groups.value.filter((g) => !g.other));
+const otherCount = computed(() => live.groups.value.find((g) => g.other)?.count ?? 0);
 const total = computed(() => groupTotal(live.groups.value));
 const share = (n: number) => (total.value ? n / total.value : 0);
 
-const fieldColumns = computed<OTableColumnDef<FieldStats>[]>(() => [
-  { id: "field", header: t("telemetryAdvisor.columns.field"), accessorKey: "field", size: 180 },
-  {
-    id: "distinct",
-    header: t("telemetryAdvisor.columns.values"),
-    accessorFn: (r) => formatCount(r.distinct_in_sample),
-    size: 80,
-    meta: { align: "right", headerTooltip: t("telemetryAdvisor.columns.valuesHelp") },
-  },
-]);
 const valueColumns = computed<OTableColumnDef<LiveGroup>[]>(() => [
   {
     id: "value",
     header: t("telemetryAdvisor.columns.valueOf", { field: raw(selected.value) }),
+    accessorFn: (r) => r.key ?? "",
+    sortable: true,
     size: 260,
   },
   { id: "share", header: raw(""), size: 160 },
   {
     id: "rows",
-    header: t("telemetryAdvisor.columns.rows24h"),
+    header: t("telemetryAdvisor.columns.rows7d"),
     accessorFn: (r) => formatCount(r.count),
+    sortable: true,
+    sortingFn: (a, b) => a.count - b.count,
     size: 110,
     meta: { align: "right" },
   },
@@ -242,9 +277,11 @@ const valueColumns = computed<OTableColumnDef<LiveGroup>[]>(() => [
     size: 80,
     meta: { align: "right" },
   },
-  { id: "actions", header: raw(""), isAction: true, meta: { actionCount: 2 } },
+  { id: "actions", header: t("common.actions"), isAction: true, meta: { actionCount: 2 } },
 ]);
 
 const openLogs = (value: string | null) =>
-  router.push(logsLocation(orgId.value, props.stream, valueWhere(selected.value, value)));
+  router.push(
+    logsLocation(orgId.value, props.stream, valueWhere(selected.value, value), VALUES_DAYS),
+  );
 </script>

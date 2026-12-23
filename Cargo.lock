@@ -2684,6 +2684,7 @@ dependencies = [
  "parquet",
  "pin-project-lite",
  "prometheus",
+ "promql-parser",
  "prost 0.14.4",
  "proto",
  "rand 0.10.4",
@@ -4605,7 +4606,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "transform",
- "usage_reporting",
  "vrl",
 ]
 
@@ -5952,6 +5952,7 @@ name = "infra"
 version = "0.1.0"
 dependencies = [
  "aes-siv",
+ "aho-corasick",
  "anyhow",
  "arc-swap",
  "arrow",
@@ -5961,6 +5962,7 @@ dependencies = [
  "aws-config",
  "aws-credential-types",
  "aws-sdk-sts",
+ "aws-smithy-http-client",
  "aws-smithy-types",
  "base64 0.22.1",
  "bytes",
@@ -8447,6 +8449,7 @@ dependencies = [
  "search_service",
  "serde",
  "serde_json",
+ "serde_yaml",
  "sha2 0.10.9",
  "sketches-ddsketch",
  "snap",

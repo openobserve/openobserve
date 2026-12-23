@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "Lưu {entity}, giữ các thay đổi của bạn trong trình duyệt này, hoặc hủy bỏ chúng.",
       "retentionInBrowser": "Các thay đổi được giữ trong trình duyệt này trong {days} ngày, hoặc cho đến khi bạn đăng xuất. Chỉ {max} bản mới nhất của mỗi loại được giữ lại.",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "{entity} này đã bị thay đổi sau khi bản nháp của bạn được lưu, nên việc lưu bản nháp sẽ bị từ chối. Chọn \"Bắt đầu mới\" để chỉnh sửa phiên bản mới nhất.",
+      "changedOnServerRefusedInBrowser": "{entity} này đã bị thay đổi sau khi các thay đổi của bạn được giữ trong trình duyệt này, nên việc lưu chúng sẽ bị từ chối. Chọn \"Bắt đầu mới\" để chỉnh sửa phiên bản mới nhất."
     },
     "justNow": "vừa xong"
   },
@@ -9344,7 +9346,7 @@
     "scatterSizeMax": "Kích thước điểm tối đa",
     "yAxisHardMin": "Giá trị tối thiểu cố định trục Y",
     "yAxisHardMax": "Giá trị tối đa cố định trục Y",
-    "yAxisHardRangeTooltip": "Trục dừng đúng tại giá trị này; các giá trị vượt quá sẽ bị cắt. Được ưu tiên hơn giá trị tối thiểu và tối đa mềm.",
+    "yAxisHardRangeTooltip": "Trục dừng chính xác tại giá trị này; các giá trị vượt quá sẽ bị cắt. Ghi đè giá trị tối thiểu và tối đa mềm. Các chuỗi dữ liệu trên trục y bên phải giữ phạm vi riêng của chúng.",
     "yAxisScale": "Thang đo trục Y",
     "yAxisScaleLinear": "Tuyến tính",
     "yAxisScaleLog": "Logarit",
@@ -9527,6 +9529,8 @@
     "seriesFormattingLegendSeries": "Chuỗi trong chú giải",
     "seriesFormattingAllAdded": "Đã thêm tất cả chuỗi",
     "seriesFormattingNoSeries": "Chưa có chuỗi nào. Hãy chạy truy vấn trước.",
+    "seriesFormattingQueryNoSeries": "Truy vấn không trả về chuỗi dữ liệu nào.",
+    "seriesFormattingRuleHasError": "Quy tắc này có lỗi cần sửa trước khi lưu",
     "seriesFormattingNoMatchingSeries": "Không có chuỗi phù hợp",
     "seriesFormattingBadgeName": "Tên",
     "seriesFormattingBadgeRegex": "Regex",
@@ -9566,7 +9570,9 @@
     "seriesStyleLineDashed": "Nét đứt",
     "seriesStyleLineDotted": "Nét chấm",
     "seriesStyleLineWidth": "Độ rộng",
+    "seriesStyleLineWidthRange": "Độ rộng phải nằm trong khoảng từ 0 đến {max}",
     "seriesStyleFillOpacity": "Độ đậm vùng tô (%)",
+    "seriesStyleFillOpacityRange": "Độ mờ của phần tô phải nằm trong khoảng từ 0 đến 100",
     "seriesStyleShowPoints": "Điểm",
     "seriesStylePointsDefault": "Điểm: mặc định của panel",
     "seriesStylePointsShow": "Hiện điểm",
@@ -14182,8 +14188,17 @@
             "managed_db": "Cơ sở dữ liệu được quản lý",
             "pod": "Pod",
             "workload": "Workload",
-            "k8s_node": "Node Kubernetes"
+            "k8s_node": "Node Kubernetes",
+            "net_device": "Thiết bị mạng"
           },
+          "reason": {
+            "seenDownBy": "Bị {count} láng giềng ghi nhận ngừng hoạt động | Bị {count} láng giềng ghi nhận ngừng hoạt động",
+            "isolated": "Bị cô lập"
+          },
+          "cableDown": "{down} trong {cables} liên kết ngừng hoạt động | {down} trong {cables} liên kết ngừng hoạt động",
+          "chassisId": "ID khung máy: {value}",
+          "address": "Địa chỉ: {value}",
+          "moreNetwork": "Còn {count} láng giềng hoặc máy chủ gắn kèm không khỏe mạnh khác không được hiển thị | Còn {count} láng giềng hoặc máy chủ gắn kèm không khỏe mạnh khác không được hiển thị",
           "cluster": "Cluster: {value}",
           "namespace": "Namespace: {value}",
           "controller": "Controller: {kind}",
@@ -14223,7 +14238,9 @@
           "related": "Có thể liên quan"
         },
         "evidence": {
-          "errors": "Các cuộc gọi từ {client} đến {server} đang lỗi từ {time}."
+          "errors": "Các cuộc gọi từ {client} đến {server} đang lỗi từ {time}.",
+          "ports_down": "Liên kết giữa {client} và {server} đã ngừng hoạt động từ {time}.",
+          "cut_off": "{server} bị ngắt khỏi mạng từ {time}."
         },
         "viewOnMap": "Xem trên Bản đồ sự cố",
         "serviceMapTab": "Bản đồ dịch vụ",
@@ -14852,6 +14869,8 @@
       "alertUpdatedNoDestination": "Đã cập nhật cảnh báo mà không có đích.",
       "editConflict": "Cảnh báo này đã bị thay đổi kể từ khi bạn mở nó. Tải lại để xem phiên bản mới nhất; các chỉnh sửa chưa lưu của bạn ở đây sẽ bị mất.",
       "reloadAlert": "Tải lại",
+      "saveFailedNoResponse": "Không thể lưu cảnh báo. Kiểm tra kết nối của bạn và thử lại.",
+      "saveFailedWithStatus": "Không thể lưu cảnh báo (HTTP {status}). Hãy thử lại.",
       "alertSaved": "Cảnh báo đã được lưu thành công.",
       "alertSavedNoDestination": "Đã lưu cảnh báo mà không có đích.",
       "cloneAnomalyFailed": "Không thể sao chép phát hiện bất thường",
@@ -16592,7 +16611,7 @@
     "countOncallPolicy": "{count} chính sách leo thang | {count} chính sách leo thang",
     "countOncallTeamChannel": "{count} kênh nhóm | {count} kênh nhóm",
     "countAnomalyDetection": "{count} bộ phát hiện bất thường | {count} bộ phát hiện bất thường",
-    "countIncidentIntegration": "{count} tích hợp sự cố | {count} tích hợp sự cố",
+    "countIncidentIntegration": "{count} nguồn cảnh báo | {count} nguồn cảnh báo",
     "sectionOtherConsumers": "Cũng được sử dụng bởi",
     "countDowntime": "{count} thời gian bảo trì | {count} thời gian bảo trì"
   },
@@ -17366,6 +17385,7 @@
     "destinationsLoadError": "Lỗi khi tải các đích"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "Chọn loại đích",
     "chooseTypeTitle": "Chọn Loại",
     "selectDestinationType": "Chọn Loại Đích",
     "connectionStepTitle": "Kết nối",
@@ -17441,7 +17461,8 @@
     "preview": "Xem trước",
     "test": "Kiểm tra",
     "saved": "Đã lưu đích thành công",
-    "staleSave": "Có người đã lưu đích này sau khi bạn mở nó, vì vậy các thay đổi của bạn chưa được lưu. Đích đã lưu hiện đã được tải; hãy thực hiện lại các thay đổi.",
+    "staleSave": "Chưa lưu: đã bị người khác thay đổi. Đã tải lại; hãy làm lại các thay đổi của bạn.",
+    "readOnlySave": "Bạn có thể xem đích này nhưng không thể thay đổi.",
     "customWebhook": "Tùy chỉnh (Webhook)",
     "customEmail": "Tùy chỉnh (Email)",
     "custom": "Tùy chỉnh",
@@ -17811,6 +17832,7 @@
       "noMatchHint": "Hãy thử xóa bộ lọc nhãn, xóa lựa chọn tiền tố/hậu tố, hoặc chuyển từ “Có dữ liệu” sang “Tất cả”.",
       "noMatchHintFavorites": "Thử loại bỏ bộ lọc nhãn hoặc chuyển từ “Có dữ liệu” sang “Tất cả”.",
       "noMatchYet": "Chưa tìm thấy chỉ số nào có dữ liệu",
+      "scanning": "Đang kiểm tra chỉ số để tìm dữ liệu…",
       "noMatchYetHint": "Các chỉ số đã kiểm tra đến giờ không trả về dữ liệu. Hiển thị thêm để tiếp tục tìm.",
       "clearAllFilters": "Xóa tất cả bộ lọc",
       "emptyActions": {
@@ -19558,7 +19580,8 @@
         "managed_db": "Cơ sở dữ liệu được quản lý",
         "pod": "Pod",
         "workload": "Workload",
-        "k8s_node": "Node Kubernetes"
+        "k8s_node": "Node Kubernetes",
+        "net_device": "Thiết bị mạng"
       },
       "loading": "Đang tải biểu đồ dịch vụ...",
       "retry": "Thử lại",
@@ -25441,7 +25464,8 @@
           "ne": "không bằng",
           "not_contains": "không chứa"
         },
-        "title": "Yêu cầu HTTP"
+        "title": "Yêu cầu HTTP",
+        "followRedirectsRefHint": "Secret chỉ được gửi khi không theo chuyển hướng. Hãy tắt tùy chọn này để dùng chúng."
       },
       "port": "Cổng",
       "ssh": {
@@ -28528,31 +28552,71 @@
     "hosts": {
       "emptyHeadline": "Chưa có dữ liệu telemetry máy chủ nào hiển thị với bạn",
       "emptyRbacHint": "Nếu nhóm của bạn đã thu thập chỉ số máy chủ, có thể bạn không có quyền truy cập các stream chỉ số system_* — hãy hỏi quản trị viên.",
-      "fleetCount": "{total} máy chủ, {active} đang hoạt động | {total} máy chủ, {active} đang hoạt động",
       "livenessBanner": "Không thể xác định máy chủ nào đang báo cáo — trạng thái hiển thị là Không xác định.",
       "lastSeenBanner": "Máy chủ không hoạt động và thông tin lần cuối xuất hiện hiện không khả dụng.",
       "retry": "Thử lại",
       "pageError": "Không thể tải danh sách máy chủ.",
-      "rangeNote": "Khoảng thời gian quyết định những máy chủ nào được liệt kê — hãy mở rộng khoảng đó để thấy các máy chủ cũ hơn. CPU, bộ nhớ, đĩa và tải mỗi chỉ số là mẫu mới nhất tại cuối khoảng đó, không phải giá trị trung bình hay đỉnh trong suốt khoảng đó.",
       "statusActive": "Đang hoạt động",
       "statusInactive": "Không hoạt động",
       "statusUnknown": "Không xác định",
-      "statusFacet": "Trạng thái",
-      "osFacet": "Hệ điều hành",
-      "filterPlaceholder": "Lọc theo tên máy chủ...",
       "refresh": "Làm mới",
       "columnHost": "Máy chủ",
       "columnOs": "Hệ điều hành",
       "columnStatus": "Trạng thái",
-      "columnCpu": "CPU % (hiện tại)",
-      "columnMemory": "Bộ nhớ (hiện tại)",
-      "columnDisk": "Đĩa % (hiện tại)",
-      "columnLoad": "Tải 15m (hiện tại)",
-      "columnCores": "Nhân",
       "columnLastSeen": "Lần cuối xuất hiện",
       "memoryAbsolute": "{used} / {total}",
-      "loadPerCore": "({value}/nhân)",
+      "perCore": "{value}/lõi",
       "windowsLivenessNote": "Host Windows chỉ xuất hiện trong danh sách này khi agent báo cáo chỉ số tải (system_cpu_load_average_15m) — nếu các agent Windows của bạn đang chạy nhưng không có ở đây, hãy bật load scraper trong cấu hình collector hoặc cập nhật agent.",
+      "fleetSize": "{count} máy chủ | {count} máy chủ",
+      "aboutList": "Giới thiệu danh sách này",
+      "rangeInfo": "Khoảng thời gian quyết định các máy chủ được liệt kê. Giá trị là mẫu mới nhất ở cuối khoảng thời gian. Đang hoạt động nghĩa là máy chủ đã gửi dữ liệu trong 10 phút cuối của khoảng thời gian.",
+      "cappedBanner": "Khoảng thời gian này đã chạm giới hạn 10.000 dòng, nên có thể thiếu một số máy chủ. Chọn khoảng thời gian ngắn hơn để xem tất cả.",
+      "partialBanner": "Máy chủ chỉ đọc được một phần của khoảng thời gian này, nên có thể thiếu một số máy chủ không hoạt động. Hãy thử khoảng thời gian ngắn hơn.",
+      "searchPlaceholder": "Tìm tên node hoặc pod",
+      "statusAll": "Tất cả",
+      "kind": "Loại",
+      "anyKind": "Mọi loại",
+      "anyOs": "Mọi hệ điều hành",
+      "clearFilters": "Xóa bộ lọc",
+      "filters": "Bộ lọc",
+      "matches": "{count} máy chủ khớp | {count} máy chủ khớp",
+      "kindKubernetes": "Node Kubernetes",
+      "kindOther": "Máy chủ khác",
+      "noMatchTitle": "Không có máy chủ nào khớp",
+      "noMatchDescription": "Hãy thử tìm kiếm khác, hoặc xóa bộ lọc để xem mọi máy chủ.",
+      "noHostsTitle": "Không có máy chủ trong khoảng thời gian này",
+      "noHostsDescription": "Chọn khoảng thời gian dài hơn để xem các máy chủ cũ hơn.",
+      "columnCpuUsage": "CPU",
+      "columnMemoryUsage": "Bộ nhớ",
+      "columnDiskUsage": "Đĩa",
+      "columnLoadTrend": "Xu hướng tải",
+      "statusSince": "{status} · {age} trước",
+      "inactiveTip": "Lần cuối xuất hiện {date}. Máy chủ có thể đã ngừng hoạt động hoặc bị xóa.",
+      "lastSeenAtTip": "Lần cuối xuất hiện {date}",
+      "coresInUse": "{used} / {total} lõi | {used} / {total} lõi",
+      "diskMount": "{mount} trên {device}",
+      "betweenSamples": "Không có mẫu nào trong 5 phút qua. Máy chủ được tính là đang hoạt động cho đến khi im lặng 10 phút.",
+      "trendTitle": "Tải trên mỗi lõi, 15 phút qua",
+      "trendTitleRaw": "Tải 1 phút, 15 phút qua",
+      "trendPeak": "Đỉnh {peak} lúc {time} · hiện tại {latest}",
+      "trendWindow": "Mỗi phút một cột, {from} – {to}",
+      "trendScale": "1.0 nghĩa là lượng công việc bằng số lõi của máy chủ. Màu cam từ 1.0.",
+      "trendCut": "Các cột bị cắt ở 2.0.",
+      "trendSort": "Cột này sắp xếp theo Tải 15 phút, nên các hàng giữ nguyên trong khi các cột được tải.",
+      "trendSortPerCore": "Cột này sắp xếp theo Tải 15 phút trên mỗi lõi, nên các hàng giữ nguyên trong khi các cột được tải.",
+      "trendUnavailable": "Không có xu hướng. Con số là Tải 15 phút.",
+      "loadUnavailable": "Không thể tải Tải 15 phút. Làm mới trang để thử lại.",
+      "collectorPod": "Pod thu thập",
+      "cluster": "Cụm",
+      "lastSeenAt": "{age} trước ({date})",
+      "newerPodNote": "Các biểu đồ này hiển thị pod thu thập trong liên kết. Một pod mới hơn, {pod}, đã báo cáo cho máy chủ này sau đó.",
+      "missingPodNote": "Pod thu thập trong liên kết, {pod}, không có dữ liệu trong khoảng thời gian này. Các biểu đồ này hiển thị pod mới nhất của máy chủ.",
+      "sharedPodNote": "Một pod thu thập cùng tên cũng đã chạy trên máy khác, nên các biểu đồ này có thể bao gồm dữ liệu của máy đó.",
+      "hostUnlistedNote": "Máy chủ này không có trong danh sách cho khoảng thời gian này. Nếu các biểu đồ trống, hãy chọn khoảng thời gian dài hơn ở đây.",
+      "hostUncheckedNote": "Không thể kiểm tra xem máy chủ này có trong danh sách hay không, nên trạng thái của nó chưa rõ. Làm mới trang để thử lại.",
+      "podUncheckedNote": "Không thể kiểm tra xem pod thu thập trong liên kết có dữ liệu trong khoảng thời gian này hay không, nên trạng thái của nó chưa rõ.",
+      "podStartNote": "Mẫu đầu tiên của pod thu thập này trong khoảng thời gian là lúc {time}. Biểu đồ bắt đầu từ đó. Dữ liệu trước đó thuộc về pod trước.",
+      "hostNotFound": "Máy chủ này không gửi dữ liệu nào trong khoảng thời gian này hoặc trong 24 giờ trước khi khoảng thời gian kết thúc. Hãy đóng panel này và chọn khoảng thời gian có bao gồm máy chủ đó.",
       "viewTable": "Bảng",
       "viewDependencies": "Phụ thuộc",
       "depsCaption": "Số byte/giây xấp xỉ, trung bình trong {window} đến cuối khoảng thời gian",
@@ -29116,6 +29180,14 @@
       "drawerRequests": "Yêu cầu",
       "drawerLimits": "Giới hạn",
       "eventsUnscoped": "Tất cả cụm — sự kiện không được gắn nhãn cụm",
+      "eventsSource": "Nguồn: {stream}",
+      "eventsSourceTip": "Sự kiện cho {cluster} được đọc từ {stream}.",
+      "eventsEmptyTitle": "Không có sự kiện nào cho {cluster} trong {stream}",
+      "eventsEmptyHint": "Hãy thử khoảng thời gian rộng hơn, hoặc kiểm tra xem bộ thu thập có gửi sự kiện đến {stream} không.",
+      "eventsOpenInLogs": "Mở trong Nhật ký",
+      "eventsNoStreamTitle": "Không tìm thấy stream sự kiện",
+      "eventsNoStreamHint": "Không có stream có thể đọc nào tên là {default} hoặc {pattern}. Hãy gửi sự kiện Kubernetes từ bộ thu thập đến một trong số đó, hoặc yêu cầu quản trị viên cấp quyền truy cập.",
+      "eventsStreamCandidates": "{default} hoặc {pattern}",
       "drawerAddresses": "Địa chỉ",
       "drawerOs": "HĐH",
       "drawerOsImage": "Image HĐH",
@@ -29284,6 +29356,7 @@
       "drawerEvents": "Sự kiện",
       "drawerEventsUnscoped": "Sự kiện không được gắn nhãn cụm",
       "drawerEventsEmpty": "Không tìm thấy sự kiện nào trong khoảng thời gian này",
+      "drawerEventsEmptyIn": "Không tìm thấy sự kiện nào trong {stream} cho khoảng thời gian này",
       "drawerReason": "Lý do",
       "drawerSource": "Nguồn",
       "drawerCount": "Số lượng",
@@ -29312,8 +29385,8 @@
       "mapLabelsHeaderNodes": "Nhãn (thấy trên {k} trong {n} node)",
       "mapLabelsNoneSeenPods": "Không thấy nhãn pod nào trong 24 giờ qua",
       "mapLabelsNoneSeenNodes": "Không thấy nhãn node nào trong 24 giờ qua",
-      "mapLabelsNoStream": "Nhãn cần các đối tượng Kubernetes trong k8s_events",
-      "mapLabelsUnscoped": "Nhãn không khả dụng: k8s_events không có nhãn cụm",
+      "mapLabelsNoStream": "Không tìm thấy stream sự kiện",
+      "mapLabelsUnscoped": "{stream} không có nhãn cụm",
       "mapLabelsNoData": "Nhãn không khả dụng: không có dữ liệu bản đồ",
       "mapLabelsLoading": "Đang tải nhãn…",
       "mapLabelsFailed": "Không thể tải nhãn (truy vấn thất bại)",
@@ -34193,6 +34266,8 @@
       "saveFailed": "Không thể lưu đích.",
       "switched": "{name} hiện đăng qua ứng dụng {product}",
       "switchedBack": "{name} lại đăng qua webhook của nó",
+      "switchBackTitle": "Chuyển lại sang webhook?",
+      "switchBackMessage": "{name} quay trở lại webhook đã lưu của nó. Các tin nhắn của nó sẽ mất nút Xác nhận, Tắt thông báo và Điều tra.",
       "switchFailed": "Không thể chuyển {name}: {reason}",
       "switchedAll": "{count} đích đã được chuyển | {count} đích đã được chuyển",
       "switchThisDetail": "Chuyển đích này sang ứng dụng {product} để có nút Tiếp nhận, Tạm tắt và Điều tra. Tên, mẫu và cảnh báo của đích không thay đổi; Chuyển lại sẽ khôi phục webhook."
@@ -37064,7 +37139,8 @@
           "requests": "Yêu cầu ({window})"
         },
         "more": "+{count} mục nữa",
-        "eventsNoStream": "Không có stream k8s_events nào đọc được chứa sự kiện pod.",
+        "eventsNoStream": "Không có stream {stream} nào có thể đọc được mang sự kiện pod.",
+        "eventsManyStreams": "Sự kiện pod được phân tách trên nhiều stream. Mở Nhật ký và chọn stream cho cụm này.",
         "logsNoStream": "Không có stream nhật ký nào chứa các trường tên và namespace của pod này.",
         "logsNoClusterField": "Stream nhật ký này không có trường cluster; nhật ký từ các pod cùng tên ở cluster khác có thể bị bao gồm",
         "linkFailed": "Không thể mở liên kết pod. Hãy thử lại.",
@@ -41596,8 +41672,6 @@
   },
   "telemetryAdvisor": {
     "title": "Telemetry Advisor",
-    "updatedAt": "Cập nhật {time}",
-    "refresh": "Làm mới",
     "retry": "Thử lại",
     "noEditRight": "Bạn có thể xem các cài đặt này nhưng không thể thay đổi: muốn thay đổi cần quyền cập nhật trên Telemetry Advisor.",
     "noPostRight": "Cần quyền tạo trên Telemetry Advisor",
@@ -41649,7 +41723,8 @@
       "shortenRetention": "Rút ngắn thời gian lưu trữ",
       "streamSettings": "Cài đặt stream",
       "openLogs": "Mở trong Nhật ký",
-      "drop": "Loại bỏ…"
+      "drop": "Loại bỏ…",
+      "dropField": "Loại bỏ trường"
     },
     "off": {
       "title": "Xem khối lượng telemetry của bạn phân bổ ở đâu",
@@ -41665,9 +41740,32 @@
     },
     "overview": {
       "all": "Tất cả",
-      "chip": "{label} {count}",
       "empty": "Không có đề xuất nào đang mở",
-      "emptyHelp": "Bảng xếp hạng và phân bố nằm trong các tab Nhật ký, Chỉ số và Trace."
+      "emptyHelp": "Bảng xếp hạng và phân bố nằm trong các tab Nhật ký, Chỉ số và Trace.",
+      "unusedReason": "Không có tìm kiếm và không có đối tượng đã lưu nào được kiểm tra trong {days} ngày | Không có tìm kiếm và không có đối tượng đã lưu nào được kiểm tra trong {days} ngày",
+      "more": "+{count} mục khác",
+      "capped": "Danh sách hiển thị {count} phát hiện đầu tiên",
+      "count": {
+        "sensitive_field": "{count} trường nhạy cảm | {count} trường nhạy cảm",
+        "unused_field": "{count} trường không dùng | {count} trường không dùng",
+        "index_remove": "{count} chỉ mục cần xóa | {count} chỉ mục cần xóa"
+      },
+      "evidence": {
+        "sensitive": "{fields} chứa dữ liệu cá nhân",
+        "unusedFields": "{fields} không được dùng",
+        "indexRemove": "Chỉ mục trên {fields} không được dùng",
+        "unusedStream": "Không được tìm kiếm hay sử dụng trong {days} ngày | Không được tìm kiếm hay sử dụng trong {days} ngày",
+        "perDay": "{size}/ngày"
+      },
+      "findings": {
+        "wholeStream": "Toàn bộ luồng",
+        "label": "Phát hiện trong {stream}"
+      },
+      "child": {
+        "hits": "{hits} trên {sampled} hàng được lấy mẫu | {hits} trên {sampled} hàng được lấy mẫu",
+        "redact": "Che trường này",
+        "ignore": "Bỏ qua phát hiện này"
+      }
     },
     "columns": {
       "kind": "Loại",
@@ -41694,8 +41792,6 @@
       "empty": "Trống",
       "avgValue": "Giá trị TB",
       "index": "Chỉ mục",
-      "filterRefs": "Số lần dùng trong bộ lọc",
-      "filterRefsHelp": "Số lần các truy vấn trong khoảng thời gian dùng trường này làm điều kiện. Truy vấn có match_all() được tính cho mọi trường full-text, nên một truy vấn có thể được đếm hai lần; đây không phải số lần tìm kiếm.",
       "grouped": "Nhóm theo",
       "groupedHelp": "Các truy vấn trong khoảng thời gian nhóm, tổng hợp hoặc sắp xếp theo trường này",
       "selected": "Chọn bởi",
@@ -41708,17 +41804,22 @@
       "fieldsNamed": "Các trường được nêu tên",
       "advice": "Khuyến nghị",
       "effect": "Tác động",
-      "values": "Giá trị",
-      "valuesHelp": "Các giá trị khác nhau trong các dòng được lấy mẫu",
       "valueOf": "Giá trị của {field}",
-      "rows24h": "Số dòng, 24 giờ",
+      "rows7d": "Số dòng, 7 ngày",
       "service": "Dịch vụ",
       "spans24h": "Số span, 24 giờ",
       "errors": "Lỗi",
       "template": "Khuôn",
       "sampleShare": "Tỷ lệ trong mẫu lấy",
       "estRows7d": "Số hàng ước tính, 7 ngày",
-      "estRows7dHelp": "Tỷ lệ trong mẫu lấy nhân với số hàng của luồng trong 7 ngày qua"
+      "estRows7dHelp": "Tỷ lệ trong mẫu lấy nhân với số hàng của luồng trong 7 ngày qua",
+      "filters": "Bộ lọc",
+      "filtersHelp": "Lượt tham chiếu bộ lọc: số lần các truy vấn trong khoảng thời gian dùng trường làm điều kiện. Một truy vấn có match_all() được tính cho mọi trường toàn văn, nên một truy vấn có thể được tính hai lần; đây không phải số lần tìm kiếm.",
+      "shareOfSpans": "Tỷ lệ span",
+      "samplesPerDay": "Mẫu / ngày",
+      "queriesPlain": "Truy vấn",
+      "problems": "Vấn đề",
+      "problem": "Vấn đề"
     },
     "streams": {
       "all": "Tất cả",
@@ -41726,19 +41827,26 @@
       "search": "Tìm stream",
       "searchMetric": "Tìm kiếm chỉ số",
       "notQueried": "Chưa được truy vấn",
-      "openCount": "{count} đang mở | {count} đang mở",
       "openLine": "{kind}: {count} · tab {tab}",
-      "empty": "Không có stream nào khớp"
+      "none": "Chưa có stream nào được phân tích",
+      "noneHelp": "Các stream xuất hiện ở đây sau khi một lần chạy phân tích chúng."
     },
     "detail": {
       "ignoredLine": "Bị bỏ qua bởi {by}, {time}. {reason}",
-      "gateAge": "Chưa được xét là không dùng: stream chưa đủ cửa sổ {window} ngày."
+      "gateAge": "Chưa được xét là không dùng: stream chưa đủ cửa sổ {window} ngày.",
+      "dropTracked": "Đã theo dõi việc loại bỏ",
+      "viewApplied": "Xem trong Đã áp dụng",
+      "type": {
+        "logs": "Stream log",
+        "metrics": "Chỉ số",
+        "traces": "Stream trace"
+      }
     },
     "period": {
       "patternCoverage": "Đã phân tích mẫu văn bản cho {covered} trong {days} ngày qua",
       "queries": "Truy vấn: {days} ngày qua",
       "sizes": "{queries} · Kích thước: {files} tệp được lấy mẫu từ 7 ngày qua, {time}",
-      "values": "Số dòng: 24 giờ qua, được truy vấn khi bạn mở một trường",
+      "values": "Giá trị trong 7 ngày qua",
       "spans": "Span: 24 giờ qua, được truy vấn khi bạn mở tab này"
     },
     "fields": {
@@ -41768,11 +41876,9 @@
       "patternsReason": "Các mẫu log được khai thác từ một mẫu các hàng, mà luồng này chưa có."
     },
     "values": {
-      "about": "Về các trường này",
-      "fieldsLine": "Các trường có tối đa 50 giá trị phân biệt trong mẫu",
       "noFields": "Không có trường nào có ít giá trị trong mẫu",
       "pick": "Chọn một trường",
-      "noRows": "Không có dòng nào trong 24 giờ qua",
+      "noRows": "Không có dòng nào trong 7 ngày qua",
       "other": "Giá trị khác",
       "empty": "(rỗng)",
       "viewRecords": "Xem các bản ghi khớp trong Nhật ký"
@@ -41786,13 +41892,16 @@
       "addEffect": "Truy vấn nhanh hơn; không tính là tiết kiệm",
       "fullTextEffect": "Cho phép tìm kiếm toàn văn trên trường",
       "strMatchEffect": "Giữ nguyên phân biệt chữ hoa chữ thường của tìm kiếm chuỗi con",
-      "matchAllEffect": "Tìm kiếm trên trường toàn văn duy nhất của stream"
+      "matchAllEffect": "Tìm kiếm trên trường toàn văn duy nhất của stream",
+      "openSettings": "Chỉnh sửa trong cài đặt stream"
     },
     "services": {
       "about": "Về khối lượng trace",
       "note": "Khối lượng trace được giảm ngay trong dịch vụ (loại trừ các route nhiễu, giảm tỷ lệ lấy mẫu) hoặc bằng tail sampling tại collector cổng vào. Advisor không đưa ra khuyến nghị cho trace.",
       "other": "Dịch vụ khác",
-      "empty": "Không có span nào trong 24 giờ qua"
+      "empty": "Không có span nào trong 24 giờ qua",
+      "search": "Tìm tên dịch vụ",
+      "noMatch": "Không có dịch vụ nào khớp"
     },
     "usage": {
       "perDay": "Số truy vấn mỗi ngày",
@@ -41805,24 +41914,27 @@
       "noObjects": "Không có đối tượng đã lưu nào được kiểm tra đọc stream này.",
       "hidden": "{count} đối tượng đã lưu khác đọc stream này; bạn không có quyền mở chúng. | {count} đối tượng đã lưu khác đọc stream này; bạn không có quyền mở chúng.",
       "blindSpots": "Không thấy: các công cụ bỏ qua OpenObserve, các trường được đọc trong VRL hoặc từ kết quả SELECT *, và các loại đối tượng đã lưu sau đây không được kiểm tra: {kinds}.",
-      "about": "Về những gì được thấy"
+      "about": "Về những gì được thấy",
+      "noQueries": "0 truy vấn trong {days} ngày qua | 0 truy vấn trong {days} ngày qua"
     },
     "sensitive": {
       "about": "Về các kết quả này",
-      "caveat": "Được tìm thấy bằng cách đối chiếu các mẫu với tập mẫu tối đa 28.000 hàng mỗi stream trong 7 ngày qua. Công cụ tìm các trường thường chứa giá trị nhạy cảm, không phải các rò rỉ thỉnh thoảng; danh sách trống không chứng minh là không có. Các trường lồng nhau không được quét và không có giá trị nào được lưu.",
       "coverage": "{count} stream nhật ký được lấy mẫu trong 7 ngày qua | {count} stream nhật ký được lấy mẫu trong 7 ngày qua",
       "sampleLine": "Mẫu: các hàng từ các tệp được lấy mẫu trong 7 ngày qua",
       "empty": "Không tìm thấy gì trong mẫu",
       "emptyHelp": "Chỉ các stream được lấy mẫu mới được quét; stream không được lấy mẫu sẽ cho biết điều đó trên tab Nhạy cảm của nó.",
       "note": "Trường đã được gắn với một mẫu che thông tin sẽ không còn được báo cáo.",
       "viewRecords": "Xem các bản ghi khớp",
-      "configureRedaction": "Cấu hình che thông tin"
+      "notProof": "Danh sách trống không chứng minh rằng không có dữ liệu cá nhân.",
+      "method": "Được tìm thấy bằng cách đối chiếu các mẫu với một mẫu tối đa 28.000 dòng cho mỗi stream trong 7 ngày qua. Cách này tìm các trường thường chứa giá trị nhạy cảm, không tìm các rò rỉ thỉnh thoảng. Các trường lồng nhau không được quét và không có giá trị nào được lưu.",
+      "redactionSet": "Đã đặt che thông tin"
     },
     "ignored": {
       "empty": "Không có gì bị bỏ qua",
-      "count": "{count} đề xuất bị bỏ qua | {count} đề xuất bị bỏ qua",
       "restored": "Đã khôi phục. Mục này trở lại danh sách.",
-      "restoreFailed": "Không thể khôi phục: {message}"
+      "restoreFailed": "Không thể khôi phục: {message}",
+      "search": "Tìm đề xuất đã bỏ qua",
+      "emptyStart": "Khi bạn bỏ qua một đề xuất, nó chuyển sang đây và bạn có thể khôi phục."
     },
     "ignore": {
       "title": "Bỏ qua đề xuất",
@@ -41842,15 +41954,10 @@
       "pattern": "Mẫu",
       "regex": "Biểu thức chính quy",
       "createsPattern": "Mẫu này đến từ danh sách riêng của Advisor. Mẫu này được thêm vào danh sách mẫu của tổ chức bạn trước.",
-      "policy": "Khi một giá trị khớp",
-      "applyAt": "Áp dụng",
-      "atSearch": "Khi tìm kiếm",
-      "atIngestion": "Khi tiếp nhận dữ liệu",
-      "both": "Cả hai",
-      "note": "Được lưu trong cài đặt của stream theo quyền riêng của nó. Khi tiếp nhận dữ liệu sẽ thay đổi dữ liệu được lưu từ thời điểm này trở đi.",
-      "confirm": "Lưu",
+      "note": "Được lưu trong cài đặt của stream. Thay đổi tiếp nhận dữ liệu chỉ áp dụng cho dữ liệu được lưu từ bây giờ.",
       "done": "Đã lưu cấu hình che thông tin. Trường này sẽ không còn trong các phát hiện ở lần chạy tiếp theo.",
-      "failed": "Không thể lưu cấu hình che thông tin: {message}"
+      "failed": "Không thể lưu cấu hình che thông tin: {message}",
+      "redact": "Che thông tin"
     },
     "settings": {
       "open": "Cài đặt",
@@ -41862,18 +41969,15 @@
       "frequency": "Tần suất chạy",
       "frequencyHelp": "Tần suất làm mới phân tích.",
       "window": "Khoảng thời gian phân tích",
-      "windowHelp": "Khoảng thời gian truy vấn và khối lượng được tính; không sử dụng nghĩa là không có gì dùng nó trong khoảng thời gian này. Kích thước và các phát hiện nhạy cảm đến từ một mẫu của 7 ngày qua, còn phân bố giá trị hiển thị 24 giờ qua.",
+      "windowHelp": "Khoảng thời gian truy vấn và khối lượng được tính; không được sử dụng nghĩa là không có gì dùng nó trong giai đoạn này. Kích thước và các phát hiện nhạy cảm đến từ một mẫu của 7 ngày qua, và phân bố giá trị hiển thị 7 ngày qua.",
       "hours": "{count} giờ | {count} giờ",
       "days": "{count} ngày | {count} ngày",
-      "discard": "Hủy",
       "save": "Lưu",
       "lastSaved": "Lưu lần cuối {time}",
       "saved": "Đã lưu cài đặt",
       "savedOff": "Đã lưu. Không có phân tích nào được lên lịch cho tổ chức này.",
       "savedFirstRun": "Đã lưu. Lần chạy đầu tiên đến hạn ngay.",
       "saveFailed": "Không thể lưu cài đặt: {message}",
-      "runNowHeading": "Chạy ngay",
-      "runNowHint": "Yêu cầu chạy ngay thay vì chờ lần chạy tiếp theo. Nếu có lần chạy đang đến hạn hoặc đang diễn ra, lần chạy đó sẽ đáp ứng yêu cầu.",
       "runNow": "Chạy ngay",
       "runNeedsEnabled": "Bật Advisor trước",
       "run_queued": "Đã yêu cầu chạy. Các trang vẫn giữ kết quả trước đó cho đến khi hoàn tất.",
@@ -41886,7 +41990,9 @@
       "rulesHeading": "Cách xác định các phát hiện",
       "patternRuleLabel": "Mẫu nhật ký",
       "patternRule": "Nhật ký. 20 nhóm lớn nhất trong trường tìm kiếm toàn văn được lấy mẫu chứa nhiều văn bản nhất. Được liệt kê khi điều kiện của nó khớp với tất cả các hàng được lấy mẫu của chính nó, và các hàng khác chiếm tối đa 5% các kết quả khớp của nó",
-      "rulesNote": "Các quy tắc này giống nhau cho mọi tổ chức. Nếu một phát hiện không phù hợp với trường hợp của bạn, hãy bỏ qua phát hiện đó."
+      "rulesNote": "Các quy tắc này giống nhau cho mọi tổ chức. Nếu một phát hiện không phù hợp với trường hợp của bạn, hãy bỏ qua phát hiện đó.",
+      "scheduleHelp": "Khi nào phân tích chạy và nhìn lại bao xa.",
+      "lastRunLabel": "Lần chạy cuối"
     },
     "rule": {
       "where": "Trong đó",
@@ -41894,8 +42000,6 @@
       "field": "Trường",
       "value": "Giá trị",
       "listValue": "Các giá trị, phân tách bằng dấu phẩy",
-      "removeTerm": "Xóa điều kiện này",
-      "addTerm": "Thêm một điều kiện",
       "operators": {
         "in": "là một trong",
         "not_in": "không là bất kỳ giá trị nào trong",
@@ -41911,7 +42015,8 @@
       "title": {
         "rows": "Loại bỏ các dòng",
         "field": "Loại bỏ một trường",
-        "stream": "Loại bỏ một chỉ số"
+        "stream": "Loại bỏ một chỉ số",
+        "aggregation": "Gộp nhãn"
       },
       "condition": "Điều kiện",
       "runAgain": "Xem trước lại",
@@ -41921,23 +42026,31 @@
       "runsColumn": "Số lần chạy",
       "applied": "Tôi đã áp dụng",
       "existing": "Quy tắc này đã được theo dõi: {by} đã đăng ký lúc {time}.",
-      "openApplied": "Mở Đã áp dụng",
       "volume": "Những gì bị loại bỏ",
       "countLine": "{matched} trên {total} dòng trong 7 ngày qua khớp ({share}): khoảng {perDay} dòng và {bytes} mỗi ngày.",
       "countLineNoBytes": "{matched} trên {total} dòng trong 7 ngày qua khớp ({share}): khoảng {perDay} dòng mỗi ngày.",
       "countLinePartial": "{matched} trên {total} dòng đã đọc khớp. Việc đếm bị cắt ngang nên không hiển thị số liệu theo ngày.",
-      "streamLine": "{bytes} và {rows} dòng mỗi ngày. | {bytes} và {rows} dòng mỗi ngày.",
       "fieldLine": "Khoảng {bytes} mỗi ngày, chiếm {share} số byte đã lưu của stream; trống ở {empty} số dòng.",
       "fieldNoSize": "Mẫu mới nhất không có kích thước cho trường này.",
       "periodCount": "Được đếm ngay bây giờ trong {days} ngày qua, theo quyền của bạn. Số byte dùng kích thước dòng trung bình của stream.",
       "periodSample": "Kích thước trường được ước tính từ mẫu lúc {time}.",
       "periodVolume": "Khối lượng stream tính đến lần chạy lúc {time}.",
-      "dependencies": "Những gì sẽ thấy ít dữ liệu hơn ({days} ngày qua)",
-      "dependenciesWarning": "Các đối tượng đã lưu hoặc truy vấn đang đọc dữ liệu mà quy tắc này loại bỏ. Chúng sẽ thấy ít dữ liệu hơn khi quy tắc được áp dụng.",
-      "dependenciesNone": "Không có mục nào đã kiểm tra đọc dữ liệu mà quy tắc này loại bỏ.",
-      "checked": "Đã kiểm tra: bảng điều khiển, cảnh báo, pipeline và truy vấn trong {days} ngày qua.",
-      "checkedObjects": "Đã kiểm tra: bảng điều khiển, cảnh báo và pipeline.",
-      "why": "Lý do",
+      "dependencies": {
+        "stream": "Có gì đang dùng chỉ số này không?",
+        "field": "Có gì đang dùng trường này không?",
+        "rows": "Có gì đang dùng các dòng này không?"
+      },
+      "dependenciesWarning": {
+        "one": "Có. Một số dashboard, cảnh báo hoặc tìm kiếm sẽ nhận ít dữ liệu hơn sau khi bạn loại bỏ.",
+        "rows": "Có. Một số dashboard, cảnh báo hoặc tìm kiếm sẽ nhận ít dữ liệu hơn sau khi bạn loại bỏ."
+      },
+      "dependenciesNone": {
+        "one": "Không. Chúng tôi không thấy gì đang dùng mục này.",
+        "rows": "Không. Chúng tôi không thấy gì đang dùng các mục này."
+      },
+      "checked": "Chúng tôi đã kiểm tra: bảng điều khiển, cảnh báo, pipeline và tìm kiếm trong {days} ngày qua",
+      "checkedObjects": "Chúng tôi đã kiểm tra: bảng điều khiển, cảnh báo và pipeline",
+      "why": "Lý do đề xuất: {reason}",
       "reason": {
         "names_field": "Dùng một trường của quy tắc",
         "reads_stream": "Đọc stream này",
@@ -41960,40 +42073,71 @@
           "select": "{count} truy vấn đã chọn trường | {count} truy vấn đã chọn trường"
         }
       },
-      "notChecked": "Chưa kiểm tra: {kinds}",
+      "notChecked": {
+        "one": "Chúng tôi không thể kiểm tra: {list}. Hãy tự kiểm tra trước khi loại bỏ.",
+        "rows": "Chúng tôi không thể kiểm tra: {list}. Hãy tự kiểm tra trước khi loại bỏ."
+      },
       "queriesTruncated": "Chỉ kiểm tra các truy vấn tìm kiếm thường gặp nhất; các truy vấn hiếm hơn thì không.",
       "queryTextsMissing": "Chưa kiểm tra các truy vấn tìm kiếm: dữ liệu sử dụng không có văn bản truy vấn.",
       "pathTitle": "Nơi loại bỏ",
       "atSender": "Tại bên gửi",
       "inPipeline": "Trong một pipeline",
-      "senderNote": "Tiết kiệm băng thông truyền và lượng ingest bị tính phí. Thêm khối này vào bên gửi, sau đó quay lại và nhấp Tôi đã áp dụng.",
-      "keys": "Tên tại bên gửi",
-      "keysHelp": "Đoạn mã và thay đổi Fleet dùng các tên ở bên phải. Tên đã lưu có thể khác với tên mà bên gửi của bạn dùng; nếu vậy, hãy sửa lại.",
-      "storedName": "Tên đã lưu",
-      "senderName": "Tên tại bên gửi",
-      "pipelineNote": "Thêm một nút điều kiện vào pipeline thời gian thực của stream để giữ lại bản ghi khi bất kỳ thuật ngữ nào trong số này là đúng, sau đó nhấp vào Tôi đã áp dụng. Việc tiếp nhận dữ liệu vẫn được tính phí.",
+      "senderNote": "Thêm khối này vào trình gửi của bạn, sau đó nhấp vào Tôi đã áp dụng.",
+      "pipelineNote": "Thêm một nút điều kiện vào pipeline thời gian thực của stream để giữ lại bản ghi khi bất kỳ điều kiện nào sau đây đúng, sau đó nhấp vào Tôi đã áp dụng. Tiếp nhận dữ liệu vẫn được tính phí.",
       "vrlNote": "Thêm hàm này vào pipeline thời gian thực của stream, rồi nhấp Tôi đã áp dụng. Ingest vẫn bị tính phí.",
       "tracked": "Quy tắc được theo dõi trong Đã áp dụng",
       "trackFailed": "Không thể đăng ký quy tắc: {message}",
       "saveDraft": "Lưu thành bản nháp Fleet",
-      "createPipeline": "Tạo pipeline",
-      "extendPipeline": "Thêm vào pipeline",
       "otherSenders": "Với bộ gửi mà Fleet không quản lý, hãy thêm cùng khối này theo cách thủ công.",
-      "pipelineCreate": "Advisor tạo pipeline thời gian thực {name} trên stream này để loại bỏ các hàng này. Nó chiếm suất pipeline duy nhất của stream.",
-      "pipelineExtend": "Advisor thêm quy tắc này vào pipeline {name} của nó, pipeline này sẽ loại bỏ các hàng này.",
-      "pipelineAutoNote": "Advisor tự viết điều kiện này: nó giữ lại bản ghi khi bất kỳ thuật ngữ nào trong số này là đúng. Việc tiếp nhận dữ liệu vẫn được tính phí.",
-      "pipelineCreateField": "Advisor lưu hàm {function}, hàm này xóa trường này, sau đó tạo pipeline thời gian thực {name} trên stream này để chạy nó. Nó chiếm vị trí pipeline duy nhất của stream.",
-      "pipelineExtendField": "Advisor xóa trường này trong hàm {function} của nó, được chạy bởi pipeline {name} của nó.",
-      "pipelineAutoNoteField": "Advisor tự viết hàm này: hàm sẽ xóa trường khỏi mọi bản ghi. Việc tiếp nhận dữ liệu vẫn được tính phí.",
+      "pipelineCreate": "Advisor tạo pipeline {name} để loại bỏ các hàng này. Nó chiếm vị trí pipeline duy nhất của stream. Tiếp nhận dữ liệu vẫn được tính phí.",
+      "pipelineExtend": "Advisor thêm quy tắc này vào pipeline {name} của nó. Tiếp nhận dữ liệu vẫn được tính phí.",
+      "pipelineCreateField": "Advisor tạo pipeline {name} để loại bỏ trường này. Nó chiếm vị trí pipeline duy nhất của stream. Tiếp nhận dữ liệu vẫn được tính phí.",
+      "pipelineExtendField": "Advisor loại bỏ trường này trong pipeline {name} của nó. Tiếp nhận dữ liệu vẫn được tính phí.",
       "draftSaved": "Đã lưu thành bản nháp Fleet và được theo dõi trong Đã áp dụng. Hãy xuất bản và triển khai trong Fleet.",
-      "pipelineSaved": "Đã lưu pipeline và quy tắc được theo dõi trong Đã áp dụng"
+      "pipelineSaved": "Đã lưu pipeline và quy tắc được theo dõi trong Đã áp dụng",
+      "outdated": "Đã lỗi thời",
+      "enterValue": "Nhập một giá trị",
+      "regexInvalid": "Biểu thức chính quy này không hợp lệ: {detail}",
+      "usePipeline": "Dùng pipeline",
+      "openRule": "Mở quy tắc",
+      "newDataOnly": "Chỉ áp dụng cho dữ liệu mới. Dữ liệu bị loại bỏ không được lưu và không thể khôi phục.",
+      "newDataOnlyField": "Chỉ áp dụng cho dữ liệu mới. Không thể khôi phục trường đã loại bỏ, trừ khi stream lưu dữ liệu gốc.",
+      "blocked": {
+        "incomplete": "Chọn một trường và nhập giá trị cho mọi điều kiện để tiếp tục.",
+        "regex": "Sửa biểu thức chính quy để tiếp tục.",
+        "previewFailed": "Xem trước không thành công. Hãy thử lại để tiếp tục.",
+        "checking": "Đang kiểm tra quy tắc này loại bỏ gì…",
+        "countFailed": "Việc đếm chưa hoàn tất. Hãy thử lại để tiếp tục.",
+        "noRows": "Stream không có dòng nào trong {days} ngày qua, nên không thể kiểm tra quy tắc."
+      },
+      "drop": "Loại bỏ",
+      "metricLine": "Dữ liệu mới của chỉ số này sẽ không còn được lưu trữ. Điều này tiết kiệm {bytes} ({samples} mẫu) mỗi ngày. | Dữ liệu mới của chỉ số này sẽ không còn được lưu trữ. Điều này tiết kiệm {bytes} ({samples} mẫu) mỗi ngày.",
+      "senderNameMetric": "Tên chỉ số ở bên gửi",
+      "senderNameField": "Tên của {field} ở bên gửi",
+      "senderNameHelp": "Hãy đổi tên này nếu bên gửi của bạn dùng tên khác, ví dụ tên có dấu chấm.",
+      "senderNoteCollector": "Sau đó thêm {processor} vào mỗi pipeline chỉ số xuất sang OpenObserve.",
+      "senderNotePrometheus": "Thêm quy tắc relabel vào remote_write đang gửi dữ liệu đến đây.",
+      "rows": {
+        "dropped": "Các dòng bị loại bỏ",
+        "kept": "Các dòng được giữ lại",
+        "newest": "{count} dòng mới nhất | {count} dòng mới nhất",
+        "noneDropped": "Không có dòng nào khớp điều kiện này trong {days} ngày qua.",
+        "noneKept": "Điều kiện này loại bỏ mọi dòng trong {days} ngày qua."
+      },
+      "addCondition": "Thêm điều kiện",
+      "removeCondition": "Xóa điều kiện này",
+      "showDetails": "Hiện chi tiết",
+      "hideDetails": "Ẩn chi tiết",
+      "howUsed": "Cách sử dụng",
+      "aboutFigures": "Về các số liệu này",
+      "senderRefused": "Trình gửi không thể áp dụng điều kiện này. Hãy loại bỏ các hàng này trong một pipeline."
     },
     "applied": {
-      "count": "{count} quy tắc được theo dõi | {count} quy tắc được theo dõi",
       "kind": {
         "rows": "Dòng",
         "field": "Trường",
-        "stream": "Chỉ số"
+        "stream": "Chỉ số",
+        "aggregation": "Nhãn đã gộp"
       },
       "wholeStream": "Toàn bộ stream",
       "path": {
@@ -42007,15 +42151,39 @@
       "registeredBy": "Đăng ký bởi",
       "registeredAt": "Đăng ký lúc",
       "empty": "Không có quy tắc nào được theo dõi",
-      "emptyHelp": "Một quy tắc xuất hiện ở đây sau khi bạn áp dụng và nhấp Tôi đã áp dụng.",
       "effect": "Hiệu quả",
-      "stop": "Ngừng theo dõi",
-      "stopTitle": "Ngừng theo dõi quy tắc này?",
-      "stopMessage": "Advisor sẽ quên quy tắc. Thay đổi ở bên gửi hoặc trong pipeline vẫn giữ nguyên; hãy hoàn tác ở đó.",
-      "stopped": "Đã ngừng theo dõi quy tắc",
-      "stopFailed": "Không thể ngừng theo dõi: {message}",
+      "stop": "Xóa khỏi danh sách",
+      "stopTitle": "Xóa quy tắc này khỏi danh sách?",
+      "stopMessage": {
+        "collector_manual": "Việc này không tắt việc loại bỏ. Dữ liệu vẫn sẽ bị loại bỏ. Để tắt, hãy xóa khối khỏi cấu hình của bên gửi.",
+        "pipeline_manual": "Việc này không tắt việc loại bỏ. Dữ liệu vẫn sẽ bị loại bỏ. Để tắt, hãy xóa điều kiện hoặc hàm khỏi pipeline của luồng."
+      },
+      "stopped": "Đã xóa quy tắc khỏi danh sách",
+      "stopFailed": "Không thể xóa quy tắc khỏi danh sách: {message}",
+      "turnOff": "Tắt",
+      "turnOffTitle": "Tắt quy tắc này?",
+      "turnOffMessage": {
+        "pipeline": "Advisor sẽ xóa quy tắc này khỏi pipeline của mình, nên dữ liệu mới không còn bị loại bỏ. Dữ liệu đã bị loại bỏ không thể khôi phục.",
+        "fleet": "Advisor sẽ xóa quy tắc này khỏi cấu hình Fleet và xuất bản một phiên bản mới. Việc loại bỏ sẽ dừng khi bạn triển khai phiên bản đó trong Fleet. Nếu quy tắc chỉ nằm trong bản nháp của bạn, chỉ bản nháp thay đổi. Dữ liệu đã bị loại bỏ không thể khôi phục."
+      },
+      "turnedOff": {
+        "pipeline_changed": "Đã tắt quy tắc; dữ liệu mới không còn bị loại bỏ",
+        "draft_changed": "Đã xóa quy tắc khỏi bản nháp Fleet của bạn",
+        "version_published": "Đã xuất bản phiên bản {version} không có quy tắc. Hãy triển khai trong Fleet để dừng việc loại bỏ.",
+        "record_only": "Quy tắc đã không còn ở đó nên chỉ được xóa khỏi danh sách",
+        "fleet_record_only": "Cấu hình Fleet không còn quy tắc này nên nó chỉ được xóa khỏi danh sách. Nếu các collector vẫn chạy phiên bản cũ, hãy triển khai phiên bản mới nhất."
+      },
+      "turnOffFailed": "Không thể tắt quy tắc: {message}",
       "pending": "Đang chờ",
-      "streamDeleted": "Đã xóa stream"
+      "streamDeleted": "Đã xóa stream",
+      "emptyStart": "Bắt đầu bằng Loại bỏ trên một đề xuất trong Tổng quan. Mỗi quy tắc bạn áp dụng sẽ xuất hiện ở đây.",
+      "goToOverview": "Đến Tổng quan",
+      "search": "Tìm quy tắc",
+      "merge": {
+        "turnOff": "Advisor xóa quy tắc này khỏi cấu hình Fleet và phát hành phiên bản mới. Dữ liệu mới sẽ giữ lại các nhãn khi bạn triển khai phiên bản đó trong Fleet. Nếu quy tắc chỉ có trong bản nháp của bạn, chỉ bản nháp thay đổi. Không thể khôi phục các nhãn đã bị xóa.",
+        "stop": "Thao tác này không hoàn tác việc gộp: các nhãn vẫn bị xóa. Để hoàn tác, hãy xóa khối này khỏi cấu hình của collector.",
+        "versionPublished": "Đã phát hành phiên bản {version} không có quy tắc. Hãy triển khai trong Fleet để giữ lại các nhãn."
+      }
     },
     "effect": {
       "titleRows": "Đã loại bỏ: {rule}",
@@ -42025,12 +42193,14 @@
       "chart": {
         "rows": "Số dòng khớp điều kiện mỗi ngày",
         "field": "Số dòng có {field} mỗi ngày",
-        "stream": "Số dòng nhận được mỗi ngày"
+        "stream": "Số dòng nhận được mỗi ngày",
+        "aggregation": "Số dòng nhận được mỗi ngày"
       },
       "dayValue": {
         "rows": "{count} dòng khớp | {count} dòng khớp",
         "field": "{count} dòng chứa trường | {count} dòng chứa trường",
-        "stream": "{count} dòng | {count} dòng"
+        "stream": "{count} dòng | {count} dòng",
+        "aggregation": "{count} dòng | {count} dòng"
       },
       "markRegistered": "Đường nét đứt đánh dấu thời điểm quy tắc được đăng ký, {time}.",
       "markRollout": "Đường nét đứt đánh dấu thời điểm bắt đầu triển khai, {time}.",
@@ -42048,7 +42218,8 @@
         "notApplicable": "Không áp dụng",
         "othersNote": {
           "field": "Quy tắc trường không thay đổi số dòng.",
-          "stream": "Toàn bộ chỉ số được loại bỏ có chủ ý."
+          "stream": "Toàn bộ chỉ số được loại bỏ có chủ ý.",
+          "aggregation": "Chỉ các chuỗi của chỉ số này được gộp."
         },
         "othersLater": "Được kiểm tra khi quy tắc có hiệu lực",
         "othersFell": "Các dòng khác đã giảm",
@@ -42056,12 +42227,12 @@
       },
       "openFleet": "Mở trong Fleet",
       "openPipeline": "Mở pipeline",
-      "streamDeleted": "Stream {stream} đã bị xóa nên không có gì để đo. Hãy ngừng theo dõi quy tắc khi bạn không còn cần đến nó.",
+      "streamDeleted": "Stream {stream} đã bị xóa nên không còn gì để đo.",
       "leftBehind": {
         "collector_manual": "Khối vẫn nằm trong cấu hình của bên gửi; hãy xóa ở đó nếu không còn bên gửi nào ghi vào stream này.",
         "pipeline_manual": "Điều kiện hoặc hàm vẫn nằm trong pipeline, và sẽ hoạt động lại nếu một stream có tên này được tạo; hãy xóa ở đó nếu bạn không còn cần đến.",
-        "fleet": "Thay đổi vẫn nằm trong cấu hình Fleet; hãy xuất bản một phiên bản không có thay đổi này nếu bạn không còn cần đến.",
-        "pipeline": "Pipeline của Advisor không bị xóa cùng stream và sẽ hoạt động lại nếu một stream có tên này được tạo; hãy xóa nó trong Pipeline nếu bạn không còn cần đến."
+        "fleet": "Thay đổi vẫn nằm trong cấu hình Fleet. Tắt quy tắc để phát hành phiên bản không có nó.",
+        "pipeline": "Pipeline của Advisor không bị xóa cùng stream và sẽ hoạt động trở lại nếu một stream cùng tên được tạo. Tắt quy tắc để xóa nó khỏi pipeline."
       },
       "state": {
         "in_effect": "Đang có hiệu lực",
@@ -42083,7 +42254,8 @@
       "quantity": {
         "rows": "Số dòng khớp mỗi ngày: {before} trước, {after} kể từ đó",
         "field": "Số dòng chứa trường mỗi ngày: {before} trước, {after} kể từ đó",
-        "stream": "Số dòng mỗi ngày: {before} trước, {after} kể từ đó"
+        "stream": "Số dòng mỗi ngày: {before} trước, {after} kể từ đó",
+        "aggregation": "Số dòng mỗi ngày: {before} trước, {after} kể từ đó"
       },
       "others": "Số dòng khác mỗi ngày: {before} trước, {after} kể từ đó",
       "collateral": "Số dòng không khớp quy tắc đã giảm hơn một nửa. Hãy kiểm tra thay đổi chỉ loại bỏ đúng những gì cần loại bỏ.",
@@ -42091,12 +42263,13 @@
       "undo": {
         "collector_manual": "Để hoàn tác, hãy xóa khối khỏi cấu hình của bên gửi.",
         "pipeline_manual": "Để hoàn tác, hãy xóa điều kiện hoặc hàm khỏi pipeline của stream.",
-        "fleet": "Để hoàn tác, hãy xuất bản phiên bản trước của cấu hình trong Fleet.",
-        "pipeline": "Để hoàn tác, hãy xóa điều kiện khỏi pipeline của Advisor, hoặc tắt pipeline."
+        "fleet": "Để hoàn tác, hãy tắt quy tắc: Advisor phát hành một phiên bản không có nó, sau đó bạn triển khai phiên bản đó trong Fleet.",
+        "pipeline": "Để hoàn tác, hãy tắt quy tắc: Advisor xóa nó khỏi pipeline của mình."
       },
       "fleet": {
         "draft_in_fleet": "Bản nháp trong Fleet",
         "draft_discarded": "Đã hủy bản nháp",
+        "incomplete": "Chưa đầy đủ",
         "published_not_rolled_out": "Đã xuất bản, chưa triển khai",
         "rolling_out": "Đang triển khai",
         "rolled_out": "Đã triển khai",
@@ -42104,13 +42277,46 @@
         "explain": {
           "draft_in_fleet": "Thay đổi nằm trong bản nháp của cấu hình. Hãy xuất bản trong Fleet.",
           "draft_discarded": "Cả bản nháp lẫn phiên bản sau đó đều không có thay đổi; nó đã bị hủy hoặc gỡ bỏ.",
+          "incomplete": "Cấu hình chỉ có một phần của thay đổi này, nên chỉ số có thể bị mất hoặc được lưu hai lần. Hãy tắt quy tắc này, rồi gộp lại các nhãn.",
           "published_not_rolled_out": "Phiên bản {version} có thay đổi; chưa có fleet nào chạy nó.",
           "rolling_out": "Phiên bản {version} đang được triển khai từ {time}.",
           "rolled_out": "Phiên bản {version} chạy trên một fleet từ {time}."
         }
       },
       "tooEarlyRollout": "Quá trình triển khai bắt đầu chưa đến một giờ. Hãy mở lại sau.",
-      "periodRollout": "Trước: 7 ngày tới {registered}, khi bắt đầu triển khai. Từ đó: từ {since}."
+      "periodRollout": "Trước: 7 ngày tới {registered}, khi bắt đầu triển khai. Từ đó: từ {since}.",
+      "titleAggregation": "Nhãn đã gộp: {labels}",
+      "explainMerge": {
+        "in_effect": "Các nhãn đã gộp không còn đến nữa.",
+        "not_in_effect": "Các nhãn đã gộp vẫn đang đến. Hãy kiểm tra thay đổi đã đến Collector chưa và mọi bên gửi có đi qua Collector không."
+      },
+      "drops": {
+        "title": "Các điểm Collector đã loại bỏ",
+        "card": "Điểm bị loại bỏ",
+        "counted": "{dropped} trên {total}",
+        "since": "Được Collector đếm từ {time}.",
+        "notMeasured": "Chưa được đo",
+        "notMeasuredNote": "Điều này không giống với việc không có điểm bị loại bỏ.",
+        "none": "Collector báo cáo không có điểm nào bị loại bỏ.",
+        "lost": "Collector đã mất số đếm. Một điểm bị loại bỏ của chuỗi đã gộp là cả một cửa sổ của chuỗi đó, với mọi nguồn gửi đều được tính trong đó.",
+        "reason": {
+          "late": "{count} đến quá muộn: một cửa sổ mới hơn của chuỗi đó đã được ghi. | {count} đến quá muộn: một cửa sổ mới hơn của chuỗi của chúng đã được ghi.",
+          "olderStart": "{count} bắt đầu trước bộ đếm đã gộp: giá trị đọc trước đó của một nguồn gửi cũ hơn cửa sổ đầu tiên của bộ đếm. | {count} bắt đầu trước bộ đếm đã gộp: giá trị đọc trước đó của một nguồn gửi cũ hơn cửa sổ đầu tiên của bộ đếm.",
+          "other": "{count} với lỗi {error}."
+        },
+        "scope": "Số đếm bao gồm mọi bộ xử lý deltatocumulative của Collector: lần gộp nhãn này, và bất kỳ lần gộp nào bạn tự thêm. Nó không cho biết bộ xử lý nào đã loại bỏ một điểm. | Số đếm bao gồm mọi bộ xử lý deltatocumulative của Collector: {count} lần gộp nhãn, và bất kỳ lần gộp nào bạn tự thêm. Nó không cho biết bộ xử lý nào đã loại bỏ một điểm.",
+        "restarts": "Collector đã khởi động lại hoặc tải cấu hình mới một lần, vào lúc {time}. Bộ đếm đã gộp bắt đầu lại từ 0, mà rate và increase coi đó là một lần đặt lại bộ đếm. | Collector đã khởi động lại hoặc tải cấu hình mới {count} lần, lần cuối vào lúc {time}. Mỗi lần, bộ đếm đã gộp lại bắt đầu từ 0, mà rate và increase coi đó là một lần đặt lại bộ đếm.",
+        "seen": "Báo cáo gần nhất: {time}.",
+        "noPoints": "Collector chạy lần gộp này có báo cáo về tổ chức này, nhưng chưa đếm được điểm đã gộp nào.",
+        "collectors": "{count} Collector đã chạy lần gộp này cùng lúc. Mỗi cái ghi phần của riêng nó vào cùng một chuỗi, nên bộ đếm đã gộp bị sai. Hãy định tuyến mọi nguồn gửi qua một Collector duy nhất.",
+        "cutShort": "Việc đếm đã bị cắt ngang, nên không thể xác định các điểm bị loại bỏ. Hãy mở lại sau.",
+        "failed": "Việc đếm thất bại: {error}",
+        "notReadable": "Bạn cần quyền đọc đối với {streams} để xem những gì Collector đã loại bỏ.",
+        "notSent": {
+          "fleet": "Không có Collector nào chạy lần gộp này báo cáo chỉ số của chính nó về tổ chức này kể từ sau thay đổi. Các collector của Fleet báo cáo mỗi phút.",
+          "collector_manual": "Không có Collector nào chạy lần gộp này báo cáo chỉ số của chính nó về tổ chức này, nên không thể xem các điểm bị loại bỏ. Hãy thêm đoạn này vào cấu hình của Collector:"
+        }
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42131,7 +42337,8 @@
       "alert": "cảnh báo",
       "pipeline": "pipeline",
       "anomaly_detection": "phát hiện bất thường",
-      "saved_views": "chế độ xem đã lưu"
+      "saved_views": "chế độ xem đã lưu",
+      "slo": "SLO"
     },
     "patterns": {
       "about": "Về các mẫu này",
@@ -42154,7 +42361,6 @@
     "merge": {
       "open": "Phân tích việc gộp",
       "title": "Gộp nhãn",
-      "subTitle": "Xem trước việc gộp {count} nhãn; không có gì bị thay đổi. | Xem trước việc gộp {count} nhãn; không có gì bị thay đổi.",
       "saves": "Việc gộp tiết kiệm được gì",
       "period": "Số chuỗi đang hoạt động ước tính trong {minutes} phút gần nhất: {range}. | Số chuỗi đang hoạt động ước tính trong {minutes} phút gần nhất: {range}.",
       "notCounted": "Chưa được đếm.",
@@ -42194,11 +42400,16 @@
         "objectsNotScanned": "Chưa có lần chạy nào hoàn tất đã quét các đối tượng đã lưu.",
         "runErrors": "Lần chạy gần nhất kết thúc với lỗi nên có thể thiếu một số dữ liệu: {error}",
         "objectsNotChecked": "Các loại đối tượng đã lưu này không được kiểm tra: {kinds}.",
-        "labelLookups": "Các tra cứu nhãn và chuỗi qua Prometheus API không được ghi lại.",
-        "attributeMapping": "Chưa xác nhận mỗi nhãn đến từ thuộc tính collector nào.",
-        "notACounter": "Chỉ các bộ đếm tích lũy được tổng hợp; chỉ số này là {type}."
-      }
-    }
+        "labelLookups": "Các tra cứu nhãn và chuỗi qua Prometheus API không được ghi lại."
+      },
+      "config": "Cấu hình Collector được đề xuất",
+      "configIntro": "Cấu hình này bỏ {labels} tại Collector. Tên chỉ số được giữ nguyên.",
+      "configExisting": "Đã có quy tắc gộp {labels} của chỉ số này. Để gộp các nhãn khác, trước tiên hãy bỏ quy tắc đó khỏi danh sách đã áp dụng.",
+      "configByHand": "Thêm phần này vào Collector, sau đó quay lại và nhấp Tôi đã áp dụng.",
+      "checking": "Đang chuẩn bị cấu hình…"
+    },
+    "subtitle": "Tìm và xử lý telemetry không dùng, quá lớn và nhạy cảm",
+    "lastRun": "Lần chạy cuối: {date}, {time}"
   },
   "secrets": {
     "title": "Bí mật",
@@ -42212,35 +42423,34 @@
     "storeDisabledDesc": "Giấy phép của bạn không bao gồm kho bí mật hoặc cụm này không thể chạy nó. Hãy liên hệ quản trị viên.",
     "emptyTitle": "Chưa có bí mật nào",
     "emptyDesc": "Lưu một giá trị một lần, sau đó tham chiếu nó theo tên. Các giá trị chỉ ghi: không ai có thể đọc lại chúng.",
-    "emptyActionDesc": "Lưu một giá trị hoặc trỏ đến trình quản lý bí mật trên đám mây",
+    "emptyActionDesc": "Lưu một giá trị trong OpenObserve, hoặc liên kết một giá trị từ kho bên ngoài",
     "search": "Tìm kiếm bí mật",
     "colName": "Tên",
     "colDescription": "Mô tả",
-    "colSource": "Nguồn",
+    "colSource": "Được lưu trong",
     "colUsedBy": "Được sử dụng bởi",
     "colUpdated": "Cập nhật",
-    "sourceLocal": "Cục bộ",
-    "sourceCloud": "Bí mật đám mây",
+    "sourceExternal": "Kho bí mật bên ngoài",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time} bởi {user}",
     "saved": "Đã lưu bí mật {name}",
     "drawer": {
       "addTitle": "Bí mật mới",
       "editTitle": "Chỉnh sửa bí mật",
+      "viewTitle": "Bí mật",
       "name": "Tên",
       "nameHelp": "Chữ cái, chữ số và _, bắt đầu bằng một chữ cái hoặc _. Không thể thay đổi sau này.",
       "namePlaceholder": "vd. {example}",
       "readOnlyHelp": "Không thể thay đổi.",
       "description": "Mô tả",
       "descriptionPlaceholder": "Giá trị này dùng để làm gì",
-      "source": "Nguồn",
-      "sourceLocal": "Giá trị cục bộ",
-      "sourceCloud": "Bí mật đám mây",
+      "source": "Được lưu trong",
+      "sourceExternal": "Kho bí mật bên ngoài",
       "sourceHelp": "Không thể thay đổi sau này.",
-      "sourceCloudHelp": "Được đọc từ kho bí mật bên ngoài khi sử dụng. Không thể thay đổi sau này.",
-      "sourceNoManageHelp": "Bí mật đám mây cần quyền quản lý kho bí mật bên ngoài. Không thể thay đổi sau này.",
+      "sourceExternalHelp": "Được đọc từ kho bí mật bên ngoài mỗi lần sử dụng. Không thể thay đổi sau này.",
+      "sourceNoManageHelp": "Bí mật từ kho bên ngoài cần quyền quản lý kho bên ngoài. Không thể thay đổi sau.",
       "value": "Giá trị",
-      "valueHelp": "Chỉ ghi. Ít nhất 4 ký tự.",
+      "valueHelp": "Chỉ ghi. Các giá trị ngắn hơn 4 byte không được che trong phản hồi hoặc nhật ký.",
       "valuePlaceholder": "Nhập giá trị",
       "showValue": "Hiện giá trị",
       "hideValue": "Ẩn giá trị",
@@ -42262,14 +42472,15 @@
       "versionHelpAzure": "ID phiên bản.",
       "jsonKey": "Khóa JSON",
       "jsonKeyHelp": "Đối với secret JSON: một trường cấp cao nhất.",
-      "pointerReadonly": "Việc thay đổi nơi đọc secret này cần quyền quản lý kho lưu trữ bên ngoài."
+      "pointerReadonly": "Việc thay đổi nơi đọc secret này cần quyền quản lý kho lưu trữ bên ngoài.",
+      "shortValueWarning": "{name} ngắn hơn 4 byte nên không được che trong phản hồi hoặc nhật ký."
     },
     "errors": {
       "nameInvalid": "Dùng chữ cái, chữ số và _, bắt đầu bằng chữ cái hoặc _.",
       "nameTaken": "Đã tồn tại secret với tên này.",
       "nameReferenced": "Đã có đối tượng tham chiếu đến tên này. Hãy chọn tên khác.",
-      "valueTooShort": "Dùng ít nhất 4 ký tự.",
       "backendRequired": "Chọn một kho lưu trữ ngoài.",
+      "locatorRequired": "Nhập vị trí lưu bí mật trong kho.",
       "notFound": "Secret hoặc kho lưu trữ ngoài này không còn tồn tại.",
       "forbiddenLead": "Bạn không có quyền thay đổi secret này.",
       "forbiddenDetail": "Liên hệ quản trị viên nếu bạn cho rằng mình cần có quyền truy cập.",
@@ -42286,7 +42497,7 @@
     },
     "backends": {
       "emptyTitle": "Chưa có kho lưu trữ ngoài nào",
-      "emptyDesc": "Kho lưu trữ ngoài là một tài khoản đám mây mà OpenObserve đọc secret từ đó. Nó chỉ đọc, không bao giờ ghi vào đó.",
+      "emptyDesc": "Kho bên ngoài là một tài khoản trình quản lý bí mật mà OpenObserve đọc bí mật từ đó. Nó chỉ đọc; nó không bao giờ ghi vào đó.",
       "emptyActionDesc": "{first}, {second} hoặc {third}",
       "search": "Tìm kiếm kho lưu trữ ngoài",
       "forbiddenDesc": "Quản lý kho lưu trữ ngoài cần quyền riêng. Liên hệ quản trị viên nếu bạn cho rằng mình cần có quyền truy cập.",
@@ -42382,6 +42593,8 @@
       "createPersists": "Secret được tạo ngay bây giờ, kể cả khi bạn rời biểu mẫu này mà không lưu.",
       "valueHelp": "Chỉ ghi. Không ai có thể đọc lại.",
       "uses": "Được dùng bởi {names}.",
+      "usesNoRedirect": "Dùng {names}. Không theo chuyển hướng.",
+      "noRedirect": "Không theo chuyển hướng.",
       "row": {
         "noUse": "Bạn không thể sử dụng secret này",
         "insecure": "Chỉ được gửi qua https"
@@ -42400,7 +42613,13 @@
         "insecureTransport": "Secret chỉ được gửi qua https.",
         "refTypo": "Viết tham chiếu dưới dạng {example}, không có dấu cách.",
         "storeDisabled": "Secret không khả dụng ở đây.",
-        "fieldRefused": "Trường này không thể chứa secret."
+        "fieldRefused": "Trường này không thể chứa secret.",
+        "followsRedirects": "Secret chỉ được gửi bởi kiểm tra không theo chuyển hướng. Hãy tắt \"Theo chuyển hướng\".",
+        "nameAmbiguous": "Hai bí mật khớp với tham chiếu này vì tên chỉ khác nhau ở chữ hoa chữ thường. Hãy đổi tên một trong hai.",
+        "authzUnavailable": "Không thể kiểm tra quyền. Hãy thử lại sau vài phút.",
+        "fetchUnavailable": "Không thể kết nối kho bí mật bên ngoài. Hãy thử lại sau vài phút.",
+        "fetchFailed": "Không thể đọc bí mật được tham chiếu từ kho bí mật bên ngoài.",
+        "slackRefNotAllowed": "Chỉ client secret mới có thể lấy từ kho bí mật."
       }
     },
     "platform": {

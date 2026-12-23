@@ -47,8 +47,15 @@ export interface Selection {
   end: number;
 }
 
+// The Slack settings API sends only this text, with the code after it, for a refused ref.
+const REFUSED_PREFIX = "Secret ref refused: ";
 // The server grammar (`secret_refs.rs` STORE_REF); a near miss is the server's to refuse.
 const REF = /\{\{secrets\.([A-Za-z_][A-Za-z0-9_]{0,127})\}\}/g;
+// Rust's `trim` whitespace (Unicode White_Space): unlike JS `\s`, it has U+0085 and not U+FEFF.
+const WS =
+  "[\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
+const GAP = new RegExp(`^${WS}*$`);
+const LEAD_GAP = new RegExp(`^${WS}*([A-Za-z]+${WS}+)?$`);
 
 /** The ref text for a secret; names match without case, so the ref is written upper-cased. */
 export const secretRef = (name: string): string => `{{secrets.${foldSecretName(name)}}}`;
@@ -70,6 +77,19 @@ export function splitRefs(text: string): RefSegment[] {
 export const refNames = (text: string): string[] => [...text.matchAll(REF)].map((m) => m[1]);
 
 export const hasRef = (text: string): boolean => refNames(text).length > 0;
+
+/**
+ * Whether `text` is only refs, whitespace and at most a leading scheme word set off by
+ * whitespace (`Bearer {{secrets.X}}`, not `LITERAL{{secrets.X}}`). [pure]
+ */
+export function holdsOnlyRefs(text: string): boolean {
+  const parts = splitRefs(text);
+  if (!parts.some((p) => p.ref)) return false;
+  return parts.every((p, i) => {
+    if (p.ref) return true;
+    return i === 0 ? LEAD_GAP.test(p.text) : GAP.test(p.text);
+  });
+}
 
 const firstOf = (text: string, from: number, stops: string): number => {
   for (let i = from; i < text.length; i++) if (stops.includes(text[i])) return i;
@@ -181,6 +201,19 @@ export function usesText(
   return t("secrets.ref.uses", { names: raw(names.join(", ")) });
 }
 
+/** The help under a URL holding refs; no destination follows redirects, so the user learns why one fails. */
+export function urlRefHelp(
+  t: TranslateFn,
+  value: string,
+  known: ReadonlySet<string> | null,
+): I18nText | undefined {
+  if (!hasRef(value)) return undefined;
+  const names = [...new Set(refNames(value).map(foldSecretName))];
+  return known && names.every((n) => known.has(n))
+    ? t("secrets.ref.usesNoRedirect", { names: raw(names.join(", ")) })
+    : t("secrets.ref.noRedirect");
+}
+
 /** The copy key for a field the server never resolves refs in, for callers holding a plain `t`. */
 export const REFUSED_FIELD_KEY = "secrets.ref.error.fieldRefused";
 
@@ -206,9 +239,35 @@ export function refErrorText(t: TranslateFn, code: string | undefined): I18nText
       return t("secrets.ref.error.refTypo", { example: raw(secretRef("NAME")) });
     case "store_disabled":
       return t("secrets.ref.error.storeDisabled");
+    case "ref_follows_redirects":
+      return t("secrets.ref.error.followsRedirects");
+    case "secret_name_ambiguous":
+      return t("secrets.ref.error.nameAmbiguous");
+    case "authz_unavailable":
+      return t("secrets.ref.error.authzUnavailable");
+    case "fetch_failed:unavailable":
+    case "fetch_failed:throttled":
+      return t("secrets.ref.error.fetchUnavailable");
+    case "fetch_failed:denied":
+    case "fetch_failed:missing":
+    case "fetch_failed:invalid":
+      return t("secrets.ref.error.fetchFailed");
     default:
       return null;
   }
+}
+
+/** Copy for a Slack settings save refused as "Secret ref refused: <code>"; null for any other message. */
+export function refusedMessageText(
+  t: TranslateFn,
+  message: string | null | undefined,
+): I18nText | null {
+  if (!message?.startsWith(REFUSED_PREFIX)) return null;
+  const code = message.slice(REFUSED_PREFIX.length).trim();
+  // Slack refuses a ref in any field but the client secret, so the destination URL copy does not fit.
+  return code === "ref_not_allowed"
+    ? t("secrets.ref.error.slackRefNotAllowed")
+    : refErrorText(t, code);
 }
 
 /** `value` with `[start, end)` replaced by `text`, and the caret after the inserted text. [pure] */

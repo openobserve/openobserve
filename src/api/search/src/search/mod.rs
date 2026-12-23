@@ -143,6 +143,7 @@ pub mod utils;
             "scan_size": 28943
         })),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 403, description = "A stream is unreadable to the caller, or is a Security source and the caller lacks the Security read permission", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -412,6 +413,7 @@ pub async fn around_v2(
             ]
         })),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 403, description = "A stream is unreadable to the caller, or is a Security source and the caller lacks the Security read permission", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -633,6 +635,18 @@ pub(crate) async fn prepare_values(
 ) -> Result<(Vec<(SearchInput, String)>, usize), Refusal> {
     if let Some(refusal) = protected_values_refusal(&values_req.stream_name, &ctx.trace_id) {
         return Err(refusal);
+    }
+
+    // Ahead of the schema's filter check, whose errors would reveal which fields exist.
+    #[cfg(feature = "enterprise")]
+    if let Some(res) = openobserve_core::authz::check_security_gate(
+        &ctx.org_id,
+        &ctx.user_id,
+        &[(values_req.stream_name.as_str(), ctx.stream_type)],
+    )
+    .await
+    {
+        return Err(Refusal::refused(res, "Unauthorized Access"));
     }
 
     // The URL's `use_cache` wins over the body's; `clear_cache` comes from the body.
@@ -980,7 +994,7 @@ fn calibration_refusal(
     trace_id: &str,
 ) -> Option<context::Refusal> {
     let names = streams.iter().map(|(stream, _)| stream.as_str());
-    match search::sql::protected_stream_refusal(names, None) {
+    match search::sql::check_streams(names, None) {
         // The chat stream keeps answering "not found" from the search itself.
         Some(code @ infra::errors::ErrorCodes::SearchStreamProtected(_)) => Some(
             context::Refusal::error(infra::errors::Error::ErrorCode(code), trace_id),
@@ -991,7 +1005,7 @@ fn calibration_refusal(
 
 /// Refused before the schema drops unknown fields, so the answer never tells which fields exist.
 fn protected_values_refusal(stream_name: &str, trace_id: &str) -> Option<context::Refusal> {
-    search::sql::protected_stream_refusal([stream_name], None)
+    search::sql::check_streams([stream_name], None)
         .map(|code| context::Refusal::error(infra::errors::Error::ErrorCode(code), trace_id))
 }
 

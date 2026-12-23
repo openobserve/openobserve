@@ -24,29 +24,20 @@ static CACHE: Lazy<RwLock<HashMap<String, Option<OrgStorageProvider>>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
 
 pub async fn add(entry: OrgStorageProvider) -> Result<(), anyhow::Error> {
-    match infra::table::org_storage_providers::add(entry.clone()).await {
-        Ok(_) => {}
-        Err(e) => {
-            log::info!(
-                "error while saving storage provider for org {} to db : {e}",
-                entry.org_id
-            );
-            return Err(anyhow::anyhow!(e));
-        }
-    }
+    add_with(
+        entry,
+        infra::table::org_storage_providers::add,
+        |entry| async move { publish(&entry).await },
+    )
+    .await
+}
 
-    {
-        let mut cache = CACHE.write().await;
-        cache.insert(entry.org_id.clone(), Some(entry.clone()));
+/// Tells the other nodes of a committed row; a failure is only logged, since each node's storage
+/// check installs a row newer than its own.
+pub async fn announce(entry: &OrgStorageProvider) {
+    if let Err(e) = publish(entry).await {
+        unannounced(&entry.org_id, &e);
     }
-
-    // trigger watch event by putting value to cluster coordinator
-    let cluster_coordinator = get_coordinator().await;
-    cluster_coordinator
-        .put(OSP_PREFIX, serde_json::to_vec(&entry)?.into(), true, None)
-        .await?;
-    // no need for SC, as org storage is cluster scoped
-    Ok(())
 }
 
 pub async fn get_for_org(org_id: &str) -> Result<Option<OrgStorageProvider>, anyhow::Error> {
@@ -73,6 +64,7 @@ pub async fn get_for_org(org_id: &str) -> Result<Option<OrgStorageProvider>, any
 }
 
 pub async fn remove_cached_entry(org_id: &str) {
+    crate::forget(org_id).await;
     CACHE.write().await.remove(org_id);
 }
 
@@ -80,4 +72,84 @@ pub async fn update_cached_entry(entry: OrgStorageProvider) {
     let org_id = entry.org_id.clone();
     infra::table::org_storage_providers::update_cache(&org_id, entry.clone());
     CACHE.write().await.insert(org_id, Some(entry));
+}
+
+async fn add_with<S, SF, A, AF>(
+    entry: OrgStorageProvider,
+    save: S,
+    announce: A,
+) -> Result<(), anyhow::Error>
+where
+    S: FnOnce(OrgStorageProvider) -> SF,
+    SF: Future<Output = Result<(), infra::errors::Error>>,
+    A: FnOnce(OrgStorageProvider) -> AF,
+    AF: Future<Output = Result<(), anyhow::Error>>,
+{
+    if let Err(e) = save(entry.clone()).await {
+        log::info!(
+            "error while saving storage provider for org {} to db : {e}",
+            entry.org_id
+        );
+        return Err(anyhow::anyhow!(e));
+    }
+
+    {
+        let mut cache = CACHE.write().await;
+        cache.insert(entry.org_id.clone(), Some(entry.clone()));
+    }
+
+    // no need for SC, as org storage is cluster scoped
+    let org_id = entry.org_id.clone();
+    if let Err(e) = announce(entry).await {
+        unannounced(&org_id, &e);
+    }
+    Ok(())
+}
+
+async fn publish(entry: &OrgStorageProvider) -> Result<(), anyhow::Error> {
+    get_coordinator()
+        .await
+        .put(OSP_PREFIX, serde_json::to_vec(entry)?.into(), true, None)
+        .await?;
+    Ok(())
+}
+
+fn unannounced(org_id: &str, e: &anyhow::Error) {
+    log::error!(
+        "[org_storage] org {org_id}: the saved provider was not announced, other nodes install it at their next storage check: {e}"
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::ready;
+
+    use infra::table::org_storage_providers::ProviderType;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_failed_announce_after_the_commit_still_saves() {
+        let entry = OrgStorageProvider {
+            org_id: format!("osp_announce_{}", config::ider::ksuid()),
+            provider_type: ProviderType::AwsCredentials,
+            created_at: 1,
+            updated_at: 1,
+            data: String::new(),
+        };
+
+        let failed = add_with(
+            entry.clone(),
+            |_| ready(Ok(())),
+            |_| ready(Err(anyhow::anyhow!("coordinator down"))),
+        )
+        .await;
+        let saved = add_with(entry, |_| ready(Ok(())), |_| ready(Ok(()))).await;
+
+        assert!(
+            failed.is_ok(),
+            "the row is committed, so the save succeeded"
+        );
+        assert!(saved.is_ok());
+    }
 }

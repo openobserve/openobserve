@@ -13,13 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// Hosts-list query constants (design 4.8). Liveness and last-seen ride
-// system_cpu_load_average_15m — exactly ONE series per host — never
-// system_cpu_time, whose per-state × per-CPU fan-out explodes the row count.
+// Liveness, last-seen and the link lookup ride system_cpu_load_average_15m, ONE series per collector pod;
+// system_cpu_time has one per state and CPU, which explodes the row count.
+
+import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 
 export const HOSTS_DEVICE_EXCLUSION = "/dev/loop.*|tmpfs|nsfs|squashfs|overlay";
 
-// A ~10MB /boot/efi runs high on a healthy host, so `max` reports it over the real root volume.
+// A ~10MB /boot/efi runs high on a healthy host, so topk would pick it over the real root volume.
 export const HOSTS_MOUNTPOINT_EXCLUSION = "/boot.*|/efi.*";
 
 // Prospective: language SDKs write these same stream names, so exclude them before one ever emits the load stream.
@@ -37,14 +38,40 @@ export const HOSTS_DEFAULT_RELATIVE_PERIOD = "3h";
 export const HOSTS_DEFAULT_WINDOW_US = 3 * 60 * 60 * 1000 * 1000;
 
 // k8s_node_name rides liveness because host_name is the collector's hostname — a pod name on a DaemonSet.
-export const HOSTS_LIVENESS_QUERY = `count by (host_name, os_type, k8s_node_name) (last_over_time(system_cpu_load_average_15m{${HOSTS_PRODUCER_GUARD}}[10m]))`;
+// k8s_node_uid is the machine: a node name is reused, and a pod name can appear on two machines.
+export const HOSTS_LIVENESS_QUERY = `count by (host_name, os_type, k8s_node_name, k8s_node_uid, k8s_cluster, k8s_cluster_name) (last_over_time(system_cpu_load_average_15m{${HOSTS_PRODUCER_GUARD}}[10m]))`;
+
+export const LOAD_15M_STREAM = "system_cpu_load_average_15m";
+
+// Naming a column the stream lacks fails the whole query, and a stream from Linux hosts alone has none of these.
+export const HOSTS_OPTIONAL_COLUMNS = [
+  "k8s_node_name",
+  "k8s_node_uid",
+  "k8s_cluster",
+  "k8s_cluster_name",
+  "os_type",
+] as const;
+
+// The search stops here without an error, so an answer this long may be cut.
+export const HOSTS_LAST_SEEN_LIMIT = 10_000;
+
+// A stream without the column has no such producer, so every row passes and the guard is left out.
+const lastSeenWhere = (columns: ReadonlySet<string>, ...conditions: string[]) => {
+  if (columns.has("instrumentation_library_name")) conditions.push(HOSTS_PRODUCER_GUARD_SQL);
+  return conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
+};
 
 // SQL because timestamp(last_over_time(...)) re-stamps at eval time in this engine.
-// k8s_node_name is grouped too because liveness carries it only for ACTIVE hosts, leaving dead ones pod-named. Only
-// `withNode`: a stream from Linux hosts alone has no such column, and naming it fails the whole query.
-export const hostsLastSeenSql = (withNode: boolean) => {
-  const keys = withNode ? "host_name, k8s_node_name" : "host_name";
-  return `SELECT ${keys}, max(_timestamp) AS last_seen FROM "system_cpu_load_average_15m" WHERE ${HOSTS_PRODUCER_GUARD_SQL} GROUP BY ${keys}`;
+// first_seen is only the first sample INSIDE the window, so it proves a start only next to an earlier pod.
+export const hostsLastSeenSql = (columns: ReadonlySet<string>) => {
+  const keys = ["host_name", ...HOSTS_OPTIONAL_COLUMNS.filter((c) => columns.has(c))].join(", ");
+  return `SELECT ${keys}, min(_timestamp) AS first_seen, max(_timestamp) AS last_seen FROM "${LOAD_15M_STREAM}"${lastSeenWhere(columns)} GROUP BY ${keys}`;
+};
+
+/** No row means no sample; the GROUP BY matters, as a bare max() answers one empty row instead. */
+export const hostSeenSql = (hostName: string, columns: ReadonlySet<string>) => {
+  const keys = columns.has("k8s_node_uid") ? "host_name, k8s_node_uid" : "host_name";
+  return `SELECT ${keys}, max(_timestamp) AS last_seen FROM "${LOAD_15M_STREAM}"${lastSeenWhere(columns, `host_name = ${sqlLiteral(hostName)}`)} GROUP BY ${keys}`;
 };
 
 // A ratio, not 1 - avg(idle): collectors >= 0.157 drop the cpu label and sum idle across cores.
@@ -66,9 +93,16 @@ export const HOSTS_MEMORY_UTILIZATION_QUERY = `system_memory_utilization{${HOSTS
 // system.memory.utilization is opt-in upstream, so on a stock collector this is the only memory metric emitted.
 export const HOSTS_MEMORY_USAGE_QUERY = `system_memory_usage{${HOSTS_PRODUCER_GUARD}}`;
 
-export const HOSTS_DISK_QUERY = `100 * max by (host_name)(sum by (host_name, mountpoint)(system_filesystem_usage{state="used",device!~"${HOSTS_DEVICE_EXCLUSION}",mountpoint!~"${HOSTS_MOUNTPOINT_EXCLUSION}",${HOSTS_PRODUCER_GUARD}}) / sum by (host_name, mountpoint)(system_filesystem_usage{device!~"${HOSTS_DEVICE_EXCLUSION}",mountpoint!~"${HOSTS_MOUNTPOINT_EXCLUSION}",${HOSTS_PRODUCER_GUARD}}))`;
+const FILESYSTEMS = `device!~"${HOSTS_DEVICE_EXCLUSION}",mountpoint!~"${HOSTS_MOUNTPOINT_EXCLUSION}",${HOSTS_PRODUCER_GUARD}`;
+
+export const HOSTS_DISK_USED_QUERY = `sum by (host_name, device, mountpoint)(system_filesystem_usage{state="used",${FILESYSTEMS}})`;
+
+export const HOSTS_DISK_TOTAL_QUERY = `sum by (host_name, device, mountpoint)(system_filesystem_usage{${FILESYSTEMS}})`;
 
 export const HOSTS_LOAD_QUERY = `avg by (host_name)(system_cpu_load_average_15m{${HOSTS_PRODUCER_GUARD}})`;
+
+// last_over_time stops the engine repeating a dead host's last sample for 5 minutes; 90s allows one missed minute.
+export const HOSTS_LOAD_TREND_QUERY = `avg by (host_name)(last_over_time(system_cpu_load_average_1m{${HOSTS_PRODUCER_GUARD}}[90s]))`;
 
 // system_cpu_logical_count is opt-in; without the opt-in cpu label, all states together accrue one second per second per core.
 export const HOSTS_CORES_QUERY = `count by (host_name)(count by (host_name, cpu)(system_cpu_time{state="idle",cpu!="",${HOSTS_PRODUCER_GUARD}})) or round(sum by (host_name)(rate(system_cpu_time{${HOSTS_PRODUCER_GUARD}}[5m])))`;

@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Telemetry Advisor drop rules: what a rule drops, in the pipeline condition format.
+//! Telemetry Advisor rules: what a rule drops, in the pipeline condition format, or merges.
 
 use std::collections::BTreeMap;
 
@@ -26,6 +26,7 @@ use super::{
         ConditionGroup, ConditionItem, ConditionItemCondition, LogicalOperator, Operator,
         condition_ops::validate_condition_value,
     },
+    promql::{METRICS_STRUCTURAL_LABELS, is_metrics_hash_excluded_label},
     stream::StreamType,
     telemetry_advisor::{ANALYSED_STREAM_TYPES, is_product_owned_stream},
 };
@@ -36,13 +37,23 @@ pub const MAX_TERMS: usize = 10;
 /// 1a registers a rule only after the user applied it, so it is never pending.
 pub const STATE_REGISTERED: &str = "registered";
 const MAX_FIELD_CHARS: usize = 512;
+/// Bounds of the time between two points of a merged series.
+pub const MERGE_WINDOW_SECS: std::ops::RangeInclusive<i64> = 10..=3600;
+/// Series labels ingest writes from the OTLP envelope; no collector attribute carries them.
+const INGEST_LABELS: [&str; 3] = [
+    "aggregation_temporality",
+    "instrumentation_library_name",
+    "instrumentation_library_version",
+];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RuleKind {
     Rows,
     Field,
     Stream,
+    /// Merges labels of a metric at the collector, under the metric's own name.
+    Aggregation,
 }
 
 impl RuleKind {
@@ -51,6 +62,7 @@ impl RuleKind {
             Self::Rows => "rows",
             Self::Field => "field",
             Self::Stream => "stream",
+            Self::Aggregation => "aggregation",
         }
     }
 }
@@ -63,13 +75,14 @@ impl std::str::FromStr for RuleKind {
             "rows" => Ok(Self::Rows),
             "field" => Ok(Self::Field),
             "stream" => Ok(Self::Stream),
+            "aggregation" => Ok(Self::Aggregation),
             other => Err(format!("unknown rule kind {other}")),
         }
     }
 }
 
 /// Where the change lives: written by the Advisor, or applied by hand and reported.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RulePath {
     Fleet,
@@ -94,8 +107,23 @@ impl RulePath {
     }
 }
 
-/// What a rule drops: `condition` for `rows`, `field` for `field`, neither for `stream`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+impl std::str::FromStr for RulePath {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "fleet" => Ok(Self::Fleet),
+            "collector_manual" => Ok(Self::CollectorManual),
+            "pipeline" => Ok(Self::Pipeline),
+            "pipeline_manual" => Ok(Self::PipelineManual),
+            other => Err(format!("unknown rule path {other}")),
+        }
+    }
+}
+
+/// What a rule changes: `condition` for `rows`, `field` for `field`, `labels` for `aggregation`,
+/// none for `stream`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuleTarget {
     pub kind: RuleKind,
@@ -105,10 +133,42 @@ pub struct RuleTarget {
     pub condition: Option<ConditionGroup>,
     #[serde(default)]
     pub field: Option<String>,
+    /// The labels an `aggregation` rule merges away.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+    /// Seconds between two points of a merged series; the preview measures and sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_secs: Option<i64>,
+}
+
+impl RuleTarget {
+    /// The stored rule's `field`: the dropped field, or the merged labels joined by commas.
+    pub fn stored_field(&self) -> Option<String> {
+        match self.kind {
+            RuleKind::Aggregation => Some(self.labels.join(",")),
+            _ => self.field.clone(),
+        }
+    }
+
+    /// A stored `field` as the dropped field and the merged labels.
+    pub fn read_field(kind: RuleKind, stored: Option<&str>) -> (Option<String>, Vec<String>) {
+        match kind {
+            RuleKind::Aggregation => (
+                None,
+                stored
+                    .unwrap_or_default()
+                    .split(',')
+                    .filter(|label| !label.is_empty())
+                    .map(String::from)
+                    .collect(),
+            ),
+            _ => (stored.map(String::from), Vec::new()),
+        }
+    }
 }
 
 /// `keys` maps a stored field to the collector key the user corrected it to.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PreviewRequest {
     pub target: RuleTarget,
@@ -117,7 +177,7 @@ pub struct PreviewRequest {
 }
 
 /// "I've applied it": `id` is the one the preview named the collector processor after.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrackRequest {
     pub id: String,
@@ -126,7 +186,7 @@ pub struct TrackRequest {
 }
 
 /// One collector pipeline of one Fleet configuration.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FleetChoice {
     pub config_id: String,
@@ -137,14 +197,14 @@ pub struct FleetChoice {
 }
 
 /// What a Fleet edit was made on; the save is refused when either moved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DraftToken {
     pub latest_version: i64,
     pub draft_at: Option<i64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FleetDiffRequest {
     pub id: String,
@@ -155,7 +215,7 @@ pub struct FleetDiffRequest {
 }
 
 /// The Advisor writes the change: a Fleet draft, or its own pipeline.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApplyRequest {
     pub id: String,
@@ -196,12 +256,13 @@ impl ValidTarget {
             .unwrap_or_default()
     }
 
-    /// The fields the rule reads: the condition's columns, or the dropped field.
+    /// The fields the rule reads: the condition's columns, the dropped field or the merged labels.
     pub fn fields(&self) -> Vec<String> {
         let mut fields: Vec<String> = match self.target.kind {
             RuleKind::Rows => self.terms().iter().map(|c| c.column.clone()).collect(),
             RuleKind::Field => self.target.field.iter().cloned().collect(),
             RuleKind::Stream => Vec::new(),
+            RuleKind::Aggregation => self.target.labels.clone(),
         };
         fields.dedup();
         fields
@@ -217,7 +278,9 @@ pub fn validate_target(org: &str, target: &RuleTarget) -> Result<ValidTarget, St
     if !ANALYSED_STREAM_TYPES.contains(&target.stream_type) {
         return Err(format!("no rule for {} streams", target.stream_type));
     }
-    if target.kind != RuleKind::Stream && target.stream_type != StreamType::Logs {
+    if matches!(target.kind, RuleKind::Rows | RuleKind::Field)
+        && target.stream_type != StreamType::Logs
+    {
         return Err("rows and field rules are for log streams".to_string());
     }
     // A log or trace stream has no sender-side filter on its name; a metric is filtered by name.
@@ -226,9 +289,18 @@ pub fn validate_target(org: &str, target: &RuleTarget) -> Result<ValidTarget, St
             "a stream rule is for metrics; shorten the retention of other streams".to_string(),
         );
     }
+    if target.kind == RuleKind::Aggregation && target.stream_type != StreamType::Metrics {
+        return Err("an aggregation rule is for metrics".to_string());
+    }
+    if target.kind != RuleKind::Aggregation
+        && !(target.labels.is_empty() && target.window_secs.is_none())
+    {
+        return Err("only an aggregation rule takes labels and a window".to_string());
+    }
     let mut canonical = RuleTarget {
         condition: None,
         field: None,
+        labels: Vec::new(),
         ..target.clone()
     };
     match target.kind {
@@ -254,6 +326,18 @@ pub fn validate_target(org: &str, target: &RuleTarget) -> Result<ValidTarget, St
             if target.condition.is_some() || target.field.is_some() {
                 return Err("a stream rule takes neither a condition nor a field".to_string());
             }
+        }
+        RuleKind::Aggregation => {
+            if target.condition.is_some() || target.field.is_some() {
+                return Err("an aggregation rule takes labels only".to_string());
+            }
+            if target
+                .window_secs
+                .is_some_and(|window| !MERGE_WINDOW_SECS.contains(&window))
+            {
+                return Err("the window is 10 to 3600 seconds".to_string());
+            }
+            canonical.labels = canonical_labels(&target.labels)?;
         }
     }
     let target_hash = target_hash(&canonical);
@@ -282,6 +366,8 @@ pub fn pattern_target(stream: &str, field: &str, regex: &str) -> RuleTarget {
             })],
         }),
         field: None,
+        labels: Vec::new(),
+        window_secs: None,
     }
 }
 
@@ -324,7 +410,9 @@ pub fn kept_condition(valid: &ValidTarget) -> Option<ConditionGroup> {
 pub fn processor_id(kind: RuleKind, rule_id: &str) -> String {
     match kind {
         RuleKind::Field => format!("transform/o2_advisor_{rule_id}"),
-        RuleKind::Rows | RuleKind::Stream => format!("filter/o2_advisor_{rule_id}"),
+        RuleKind::Rows | RuleKind::Stream | RuleKind::Aggregation => {
+            format!("filter/o2_advisor_{rule_id}")
+        }
     }
 }
 
@@ -340,8 +428,7 @@ pub fn advisor_pipeline_condition(
         conditions: kept.conditions,
     };
     let mut rules = existing.map(|g| g.conditions.clone()).unwrap_or_default();
-    // Stop tracking leaves the group in the pipeline, so applying the rule again must not repeat
-    // it.
+    // A rule once taken off the list without being turned off left its group here.
     if !rules.contains(&rule) {
         rules.push(rule);
     }
@@ -470,6 +557,35 @@ fn canonical_term(
     })
 }
 
+/// False for labels that give a series its meaning, and for those only ingest writes.
+pub fn is_mergeable_label(label: &str) -> bool {
+    !METRICS_STRUCTURAL_LABELS.contains(&label) && !INGEST_LABELS.contains(&label)
+}
+
+/// The labels to merge, sorted and once each; a label that must stay is refused by name.
+fn canonical_labels(labels: &[String]) -> Result<Vec<String>, String> {
+    let mut labels = labels.to_vec();
+    labels.sort_unstable();
+    labels.dedup();
+    if labels.is_empty() {
+        return Err("choose at least one label to merge".to_string());
+    }
+    for label in &labels {
+        check_column(label)?;
+        if !is_mergeable_label(label) || is_metrics_hash_excluded_label(label) {
+            return Err(format!("{label} cannot be merged"));
+        }
+        // They are stored as one comma-separated value, which ingest's label names cannot hold.
+        if label.contains(',') {
+            return Err(format!("{label} is not a label of this metric"));
+        }
+    }
+    if labels.join(",").chars().count() > MAX_FIELD_CHARS {
+        return Err("too many labels for one rule; choose fewer".to_string());
+    }
+    Ok(labels)
+}
+
 fn check_column(field: &str) -> Result<(), String> {
     if field.is_empty() || field.chars().count() > MAX_FIELD_CHARS {
         return Err("a field name is 1 to 512 characters".to_string());
@@ -480,6 +596,7 @@ fn check_column(field: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Labels and window stay out of the hash, so a metric has one aggregation rule at a time.
 fn target_hash(target: &RuleTarget) -> String {
     let condition = target
         .condition
@@ -607,6 +724,19 @@ mod tests {
                 conditions,
             }),
             field: None,
+            labels: Vec::new(),
+            window_secs: None,
+        }
+    }
+
+    fn merge(labels: &[&str]) -> RuleTarget {
+        RuleTarget {
+            kind: RuleKind::Aggregation,
+            stream_type: StreamType::Metrics,
+            stream_name: "http_requests_total".into(),
+            condition: None,
+            labels: labels.iter().map(|l| l.to_string()).collect(),
+            ..rows(vec![])
         }
     }
 
@@ -709,6 +839,82 @@ mod tests {
             ..rows(vec![])
         };
         assert!(validate_target("acme", &metric).is_ok());
+    }
+
+    #[test]
+    fn a_metric_has_one_aggregation_rule_whatever_its_labels_and_window() {
+        let one = validate_target("acme", &merge(&["pod", "node", "pod"])).unwrap();
+        assert_eq!(one.fields(), vec!["node".to_string(), "pod".to_string()]);
+        let mut windowed = merge(&["zone"]);
+        windowed.window_secs = Some(60);
+        let two = validate_target("acme", &windowed).unwrap();
+        assert_eq!(two.target.window_secs, Some(60));
+        assert_eq!(one.target_hash, two.target_hash);
+        let drop = RuleTarget {
+            kind: RuleKind::Stream,
+            labels: Vec::new(),
+            ..merge(&[])
+        };
+        assert_ne!(
+            one.target_hash,
+            validate_target("acme", &drop).unwrap().target_hash
+        );
+    }
+
+    #[test]
+    fn stored_labels_read_back_and_a_stored_field_stays_a_field() {
+        let valid = validate_target("acme", &merge(&["pod", "node"])).unwrap();
+        let stored = valid.target.stored_field();
+        assert_eq!(stored.as_deref(), Some("node,pod"));
+        assert_eq!(
+            RuleTarget::read_field(RuleKind::Aggregation, stored.as_deref()),
+            (None, valid.target.labels)
+        );
+        assert_eq!(
+            RuleTarget::read_field(RuleKind::Field, Some("a,b")),
+            (Some("a,b".to_string()), Vec::new())
+        );
+    }
+
+    #[test]
+    fn an_aggregation_rule_refuses_labels_that_stay_and_windows_out_of_range() {
+        let wide: Vec<String> = (0..40)
+            .map(|i| format!("a_rather_long_label_{i}"))
+            .collect();
+        let wide: Vec<&str> = wide.iter().map(String::as_str).collect();
+        for labels in [
+            &[][..],
+            &["le"],
+            &["quantile"],
+            &["__name__"],
+            &["start_time"],
+            &["aggregation_temporality"],
+            &["instrumentation_library_name"],
+            &["pod,node"],
+            &wide,
+        ] {
+            assert!(
+                validate_target("acme", &merge(labels)).is_err(),
+                "{labels:?}"
+            );
+        }
+        for window in [0, 9, 3601] {
+            let mut target = merge(&["pod"]);
+            target.window_secs = Some(window);
+            assert!(validate_target("acme", &target).is_err(), "{window}");
+        }
+        let logs = RuleTarget {
+            stream_type: StreamType::Logs,
+            ..merge(&["pod"])
+        };
+        assert!(validate_target("acme", &logs).is_err());
+        let field = RuleTarget {
+            kind: RuleKind::Field,
+            stream_type: StreamType::Logs,
+            field: Some("payload".into()),
+            ..merge(&["pod"])
+        };
+        assert!(validate_target("acme", &field).is_err());
     }
 
     #[test]

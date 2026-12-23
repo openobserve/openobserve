@@ -192,7 +192,7 @@ async fn check_jira_conversion(
 /// Writes the row in one transaction with the check of its refs, so a refused ref leaves the
 /// stored row as it was; the cluster hears of it only after the commit.
 async fn put_checked(
-    destination: Destination,
+    mut destination: Destination,
     by: &str,
     if_match: Option<&str>,
 ) -> Result<Destination, DestinationError> {
@@ -201,9 +201,15 @@ async fn put_checked(
         .begin()
         .await
         .map_err(infra::errors::Error::from)?;
-    if let Some(expected) = if_match.map(etag_value).filter(|tag| !tag.is_empty()) {
-        check_revision_locked(&txn, &destination, expected).await?;
+    let locked = stored_locked(&txn, &destination).await?;
+    if let Some(expected) = if_match.map(etag_value) {
+        let stored = locked.as_ref().ok_or(DestinationError::NotFound)?;
+        if !revision_matches(expected, &stored.revision()) {
+            return Err(DestinationError::Stale);
+        }
     }
+    // The token merges from the locked row, so a save that landed after our read is not undone.
+    super::notifications::jira::keep_saved_token(&mut destination, locked.as_ref())?;
     #[cfg(feature = "enterprise")]
     o2_enterprise::enterprise::alerts::destination_refs::validate_saved(
         &txn,
@@ -221,30 +227,39 @@ async fn put_checked(
     Ok(saved)
 }
 
-/// Refuses the save unless the stored row still has the `expected` revision; the lock holds
-/// until the write commits, so another save cannot land between the check and the write.
-async fn check_revision_locked<C: sea_orm::ConnectionTrait>(
+/// The stored row, locked until the write commits so no other save lands between this read, the
+/// revision check and the write; `None` when there is no row yet.
+async fn stored_locked<C: sea_orm::ConnectionTrait>(
     txn: &C,
     destination: &Destination,
-    expected: &str,
-) -> Result<(), DestinationError> {
+) -> Result<Option<Destination>, DestinationError> {
     let (org_id, name) = (&destination.org_id, &destination.name);
-    infra::table::destinations::get_for_update_on(txn, org_id, name)
-        .await?
-        .ok_or(DestinationError::NotFound)?;
-    let stored = infra::table::destinations::get_on(txn, org_id, name)
-        .await?
-        .ok_or(DestinationError::NotFound)?;
-    if expected != "*" && stored.revision() != expected {
-        return Err(DestinationError::Stale);
-    }
-    Ok(())
+    Ok(infra::table::destinations::get_for_update_on(txn, org_id, name).await?)
+}
+
+/// Whether an `If-Match` tag names the stored revision; `*` names any, and an empty tag none,
+/// since a revision is never empty. [pure]
+fn revision_matches(expected: &str, stored: &str) -> bool {
+    expected == "*" || expected == stored
 }
 
 /// The tag of an `If-Match` value: quotes and a weak prefix dropped. [pure]
 fn etag_value(header: &str) -> &str {
     let tag = header.trim();
     tag.strip_prefix("W/").unwrap_or(tag).trim_matches('"')
+}
+
+/// A ref the URL slot refuses is named before the URL guard, which would only see bad text.
+fn check_url_refs(url: &str) -> Result<(), DestinationError> {
+    use config::meta::secret_refs::{UrlRefError, mentions_secrets, parse_url_template};
+    if !mentions_secrets(url) {
+        return Ok(());
+    }
+    match parse_url_template(url) {
+        Err(UrlRefError::RefTypo) => Err(DestinationError::SecretRef("ref_typo")),
+        Err(UrlRefError::RefNotAllowed) => Err(DestinationError::SecretRef("ref_not_allowed")),
+        Ok(_) | Err(UrlRefError::Invalid) => Ok(()),
+    }
 }
 
 pub async fn save(
@@ -327,6 +342,7 @@ pub async fn save_in(
                 if config::meta::secret_refs::has_encoded_ref(&endpoint.url) {
                     return Err(DestinationError::SecretRef("ref_typo"));
                 }
+                check_url_refs(&endpoint.url)?;
                 // Validate the URL (incl. DNS) before saving, so a fire never reaches an
                 // internal service through a destination saved with a malicious URL.
                 if let Err(e) =
@@ -354,6 +370,7 @@ pub async fn save_in(
             if config::meta::secret_refs::has_encoded_ref(&endpoint.url) {
                 return Err(DestinationError::SecretRef("ref_typo"));
             }
+            check_url_refs(&endpoint.url)?;
             if let Err(e) =
                 common::utils::ssrf_guard::SsrfGuard::validate_destination_url_with_config_async(
                     &endpoint.url,
@@ -384,7 +401,8 @@ pub async fn save_in(
     if let Some(target) = super::slack_destination::slack_app_target(&destination) {
         super::slack_destination::check_save(env, &destination, target, previous.as_ref()).await?;
     }
-    super::notifications::jira::keep_saved_token(&mut destination, previous.as_ref())?;
+    // Refuses early only; the token itself is merged from the locked row in `put_checked`.
+    super::notifications::jira::keep_saved_token(&mut destination.clone(), previous.as_ref())?;
     check_jira_conversion(&destination, previous.as_ref()).await?;
 
     // For prebuilt destinations, ensure template exists before saving destination
@@ -610,6 +628,13 @@ pub async fn delete(org_id: &str, name: &str) -> Result<(), DestinationError> {
     }
 
     db::alerts::destinations::delete(org_id, name).await?;
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::secret_store::forget_deleted(
+        org_id,
+        o2_enterprise::enterprise::secret_store::Consumer::Destination,
+        name,
+    )
+    .await;
     remove_ownership(org_id, "destinations", Authz::new(name)).await;
     Ok(())
 }
@@ -1673,5 +1698,164 @@ mod tests {
         assert_eq!(etag_value(" W/\"abc\" "), "abc");
         assert_eq!(etag_value("abc"), "abc");
         assert_eq!(etag_value("\"\""), "");
+    }
+
+    #[test]
+    fn an_if_match_header_is_checked_as_sent_and_an_empty_tag_matches_nothing() {
+        let stored = "0123abcd";
+        let matches = |header: &str| revision_matches(etag_value(header), stored);
+        assert!(matches("\"0123abcd\""), "quoted tag");
+        assert!(matches("W/\"0123abcd\""), "weak tag");
+        assert!(matches("*"), "wildcard");
+        assert!(!matches("\"other\""), "another revision");
+        for empty in ["\"\"", "W/\"\"", "", "   "] {
+            assert!(!matches(empty), "empty tag {empty:?} must answer 412");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_ref_in_the_scheme_or_host_is_refused_by_name_before_the_url_guard() {
+        for url in [
+            "{{secrets.X}}://h/",
+            "https://{{secrets.X}}/hook",
+            "https://h/hook?{{secrets.X}}=1",
+        ] {
+            let err = save("", http_destination("o", "d", url), true)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, DestinationError::SecretRef("ref_not_allowed")),
+                "{url}: {err:?}"
+            );
+        }
+        let typo = save(
+            "",
+            http_destination("o", "d", "https://h/{{secrets.}}"),
+            true,
+        )
+        .await;
+        assert!(
+            matches!(typo, Err(DestinationError::SecretRef("ref_typo"))),
+            "{typo:?}"
+        );
+        assert!(check_url_refs("https://h/hook/{{secrets.X}}?k={{secrets.Y}}").is_ok());
+        assert!(check_url_refs("not a url").is_ok());
+    }
+
+    #[test]
+    fn an_empty_if_match_is_stale_and_an_absent_one_saves() {
+        crate::ssrf_test_support::isolated(
+            concat!(
+                module_path!(),
+                "::an_empty_if_match_is_stale_and_an_absent_one_saves"
+            ),
+            &[("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32")],
+            || async {
+                meta_store().await;
+                let (org_id, name) = ("test_org_if_match_empty", "if_match_empty");
+                let _ = db::alerts::destinations::delete(org_id, name).await;
+                save("", http_destination(org_id, name, PLAIN_URL), true)
+                    .await
+                    .expect("create");
+                let edited = || http_destination(org_id, "", "http://127.0.0.1:9/edited");
+                let err = update_if_match(name, edited(), "u", Some("\"\""))
+                    .await
+                    .unwrap_err();
+                assert!(matches!(err, DestinationError::Stale), "{err:?}");
+                assert_eq!(stored_url(&stored(org_id, name).await), PLAIN_URL);
+                update_if_match(name, edited(), "u", Some("*"))
+                    .await
+                    .expect("a wildcard saves");
+                update_if_match(name, http_destination(org_id, "", PLAIN_URL), "u", None)
+                    .await
+                    .expect("an absent header saves");
+                assert_eq!(stored_url(&stored(org_id, name).await), PLAIN_URL);
+                let _ = db::alerts::destinations::delete(org_id, name).await;
+            },
+        );
+    }
+
+    fn jira_destination(org_id: &str, name: &str, authorization: Option<&str>) -> Destination {
+        let headers = authorization
+            .map(|token| ("Authorization".to_string(), token.to_string()))
+            .into_iter()
+            .collect();
+        let metadata = [
+            ("jira_deployment", "cloud"),
+            ("jira_email", "ops@example.com"),
+            ("jira_project_key", "OPS"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        Destination {
+            id: None,
+            org_id: org_id.to_string(),
+            name: name.to_string(),
+            module: Module::Alert {
+                template: None,
+                destination_type: DestinationType::Http(Endpoint {
+                    url: "http://127.0.0.1:9/jira".to_string(),
+                    method: HTTPType::POST,
+                    headers: Some(headers),
+                    destination_type: Some(
+                        config::meta::destinations::JIRA_DESTINATION_TYPE.to_string(),
+                    ),
+                    metadata,
+                    ..Default::default()
+                }),
+            },
+        }
+    }
+
+    fn stored_authorization(destination: &Destination) -> Option<String> {
+        match &destination.module {
+            Module::Alert {
+                destination_type: DestinationType::Http(endpoint),
+                ..
+            } => endpoint
+                .headers
+                .iter()
+                .flatten()
+                .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+                .map(|(_, v)| v.clone()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_jira_save_without_a_token_keeps_the_token_of_the_locked_row() {
+        crate::ssrf_test_support::isolated(
+            concat!(
+                module_path!(),
+                "::a_jira_save_without_a_token_keeps_the_token_of_the_locked_row"
+            ),
+            &[("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32")],
+            || async {
+                meta_store().await;
+                let (org_id, name) = ("test_org_jira_token", "jira_token");
+                let _ = db::alerts::destinations::delete(org_id, name).await;
+                let old = jira_destination(org_id, name, Some("Basic old-token"));
+                save("", old, true).await.expect("create");
+                let stale = stored(org_id, name).await;
+                infra::table::destinations::put(jira_destination(
+                    org_id,
+                    name,
+                    Some("Basic new-token"),
+                ))
+                .await
+                .expect("another save");
+                common::infra::config::DESTINATIONS.insert(format!("{org_id}/{name}"), stale);
+
+                update_if_match(name, jira_destination(org_id, "", None), "u", None)
+                    .await
+                    .expect("a token-less save keeps the stored token");
+                assert_eq!(
+                    stored_authorization(&stored(org_id, name).await).as_deref(),
+                    Some("Basic new-token")
+                );
+                let _ = db::alerts::destinations::delete(org_id, name).await;
+            },
+        );
     }
 }

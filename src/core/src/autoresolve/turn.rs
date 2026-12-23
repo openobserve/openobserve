@@ -566,6 +566,29 @@ async fn load_listed(
     tools_of(org, keys, chosen, permitted).await
 }
 
+/// The start's tools whose toolset the turn's grants still permit, so a restricted identity's
+/// first turn needs no second fetch; `keys` maps toolset id to the entry's name.
+fn permitted_loaded(
+    org: &str,
+    keys: &HashMap<String, String>,
+    loaded: Vec<McpEntry>,
+    permitted: &[String],
+) -> Result<Vec<McpEntry>, AutoResolveError> {
+    let mcps: Vec<McpEntry> = loaded
+        .into_iter()
+        .filter(|entry| {
+            keys.iter().any(|(id, key)| {
+                *key == entry.name
+                    && crate::ai_chat::grants::is_toolset_permitted(org, id, Some(permitted))
+            })
+        })
+        .collect();
+    if mcps.is_empty() {
+        return Err(AutoResolveError::NoConnections);
+    }
+    Ok(mcps)
+}
+
 /// The run's tools and the context extras, read once per turn; a planning turn also records
 /// which corrections it read, for the run page.
 async fn turn_inputs(
@@ -578,18 +601,10 @@ async fn turn_inputs(
     let keys = connection_keys(&run.org, listed.iter().map(|(id, ..)| id)).await?;
     // Each turn rechecks the run identity's GET, so a revoked grant drops its connection.
     let grants = crate::ai_chat::grants::turn_grants(&run.org, &run.turn_identity).await;
-    let mcps = match loaded {
-        Some(mcps) if grants.toolsets.is_none() => mcps,
-        _ => {
-            load_listed(
-                &run.org,
-                &listed,
-                &keys,
-                &run_ids,
-                grants.toolsets.as_deref(),
-            )
-            .await?
-        }
+    let mcps = match (loaded, grants.toolsets.as_deref()) {
+        (Some(mcps), None) => mcps,
+        (Some(mcps), Some(permitted)) => permitted_loaded(&run.org, &keys, mcps, permitted)?,
+        (None, permitted) => load_listed(&run.org, &listed, &keys, &run_ids, permitted).await?,
     };
     let permitted = planner_listable(run).await;
     let this_run = autoresolve_corrections::for_run(&run.org, &run.id).await?;
@@ -1764,6 +1779,35 @@ mod tests {
         let (inputs, audits) = test_utils::licensed(inputs).await;
         assert_eq!(inputs.unwrap().0[0].headers["X-Key"], "read-1234");
         assert!(audits.is_empty(), "the planning turn fetches nothing again");
+    }
+
+    #[test]
+    fn a_restricted_first_turn_keeps_only_the_permitted_loaded_tools() {
+        use crate::ai_chat::grants::TOOLSET_OBJECT_TYPE;
+        let keys = HashMap::from([
+            ("t-read".to_string(), "code-host".to_string()),
+            ("t-other".to_string(), "tickets".to_string()),
+        ]);
+        let entry = |name: &str| McpEntry {
+            name: name.to_string(),
+            ..Default::default()
+        };
+        let loaded = || vec![entry("code-host"), entry("tickets")];
+
+        let permitted = vec![format!("{TOOLSET_OBJECT_TYPE}:t-read")];
+        let kept = permitted_loaded(ORG, &keys, loaded(), &permitted).unwrap();
+        let names: Vec<&str> = kept.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["code-host"]);
+
+        let all = vec![format!("{TOOLSET_OBJECT_TYPE}:_all_{ORG}")];
+        assert_eq!(
+            permitted_loaded(ORG, &keys, loaded(), &all).unwrap().len(),
+            2
+        );
+
+        let none = vec![format!("{TOOLSET_OBJECT_TYPE}:t-gone")];
+        let got = permitted_loaded(ORG, &keys, loaded(), &none);
+        assert!(matches!(got, Err(AutoResolveError::NoConnections)));
     }
 
     #[tokio::test]

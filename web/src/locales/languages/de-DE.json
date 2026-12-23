@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "Speichern Sie {entity}, behalten Sie Ihre Änderungen in diesem Browser oder verwerfen Sie sie.",
       "retentionInBrowser": "Änderungen werden in diesem Browser {days} Tage lang aufbewahrt oder bis Sie sich abmelden. Nur die {max} neuesten jeder Art werden behalten.",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "Nach dem Speichern Ihres Entwurfs gab es Änderungen an {entity}, daher wird das Speichern des Entwurfs abgelehnt. Wählen Sie „Neu beginnen“, um die neueste Version zu bearbeiten.",
+      "changedOnServerRefusedInBrowser": "Nachdem Ihre Änderungen in diesem Browser gespeichert wurden, gab es Änderungen an {entity}, daher wird das Speichern abgelehnt. Wählen Sie „Neu beginnen“, um die neueste Version zu bearbeiten."
     },
     "justNow": "gerade eben"
   },
@@ -9344,7 +9346,7 @@
     "scatterSizeMax": "Max. Punktgröße",
     "yAxisHardMin": "Y-Achse festes Min.",
     "yAxisHardMax": "Y-Achse festes Max.",
-    "yAxisHardRangeTooltip": "Die Achse endet genau bei diesem Wert; Werte darüber hinaus werden abgeschnitten. Hat Vorrang vor dem weichen Min. und Max.",
+    "yAxisHardRangeTooltip": "Die Achse endet genau bei diesem Wert; Werte darüber werden abgeschnitten. Überschreibt das weiche Minimum und Maximum. Reihen an der rechten y-Achse behalten ihren eigenen Bereich.",
     "yAxisScale": "Y-Achsen-Skala",
     "yAxisScaleLinear": "Linear",
     "yAxisScaleLog": "Logarithmisch",
@@ -9527,6 +9529,8 @@
     "seriesFormattingLegendSeries": "Serien in der Legende",
     "seriesFormattingAllAdded": "Alle Serien hinzugefügt",
     "seriesFormattingNoSeries": "Noch keine Serien. Führen Sie zuerst die Abfrage aus.",
+    "seriesFormattingQueryNoSeries": "Die Abfrage hat keine Reihen zurückgegeben.",
+    "seriesFormattingRuleHasError": "Diese Regel hat einen Fehler, der vor dem Speichern behoben werden muss",
     "seriesFormattingNoMatchingSeries": "Keine passenden Serien",
     "seriesFormattingBadgeName": "Name",
     "seriesFormattingBadgeRegex": "Regex",
@@ -9566,7 +9570,9 @@
     "seriesStyleLineDashed": "Gestrichelt",
     "seriesStyleLineDotted": "Gepunktet",
     "seriesStyleLineWidth": "Breite",
+    "seriesStyleLineWidthRange": "Die Breite muss zwischen 0 und {max} liegen",
     "seriesStyleFillOpacity": "Fülldeckkraft (%)",
+    "seriesStyleFillOpacityRange": "Die Fülldeckkraft muss zwischen 0 und 100 liegen",
     "seriesStyleShowPoints": "Punkte",
     "seriesStylePointsDefault": "Punkte: Panel-Standard",
     "seriesStylePointsShow": "Punkte anzeigen",
@@ -14182,8 +14188,17 @@
             "managed_db": "Verwaltete Datenbank",
             "pod": "Pod",
             "workload": "Workload",
-            "k8s_node": "Kubernetes-Knoten"
+            "k8s_node": "Kubernetes-Knoten",
+            "net_device": "Netzwerkgerät"
           },
+          "reason": {
+            "seenDownBy": "Von {count} Nachbar als ausgefallen erkannt | Von {count} Nachbarn als ausgefallen erkannt",
+            "isolated": "Isoliert"
+          },
+          "cableDown": "{down} von {cables} Link ausgefallen | {down} von {cables} Links ausgefallen",
+          "chassisId": "Chassis-ID: {value}",
+          "address": "Adresse: {value}",
+          "moreNetwork": "{count} weiterer fehlerhafter Nachbar oder angeschlossener Host nicht angezeigt | {count} weitere fehlerhafte Nachbarn oder angeschlossene Hosts nicht angezeigt",
           "cluster": "Cluster: {value}",
           "namespace": "Namespace: {value}",
           "controller": "Controller: {kind}",
@@ -14223,7 +14238,9 @@
           "related": "Möglicherweise zusammenhängend"
         },
         "evidence": {
-          "errors": "Aufrufe von {client} an {server} schlagen seit {time} fehl."
+          "errors": "Aufrufe von {client} an {server} schlagen seit {time} fehl.",
+          "ports_down": "Links zwischen {client} und {server} seit {time} ausgefallen.",
+          "cut_off": "{server} seit {time} vom Netzwerk getrennt."
         },
         "viewOnMap": "Auf der Vorfall-Karte anzeigen",
         "serviceMapTab": "Service-Map",
@@ -14852,6 +14869,8 @@
       "alertUpdatedNoDestination": "Alarm ohne Ziel aktualisiert.",
       "editConflict": "Dieser Alarm wurde geändert, seit Sie ihn geöffnet haben. Laden Sie neu, um die neueste Version zu sehen; Ihre hier nicht gespeicherten Änderungen gehen verloren.",
       "reloadAlert": "Neu laden",
+      "saveFailedNoResponse": "Der Alarm konnte nicht gespeichert werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+      "saveFailedWithStatus": "Der Alarm konnte nicht gespeichert werden (HTTP {status}). Versuchen Sie es erneut.",
       "alertSaved": "Benachrichtigung erfolgreich gespeichert.",
       "alertSavedNoDestination": "Alarm ohne Ziel gespeichert.",
       "cloneAnomalyFailed": "Fehler beim Klonen der Anomalieerkennung",
@@ -16592,7 +16611,7 @@
     "countOncallPolicy": "{count} Eskalationsrichtlinie | {count} Eskalationsrichtlinien",
     "countOncallTeamChannel": "{count} Team-Kanal | {count} Team-Kanäle",
     "countAnomalyDetection": "{count} Anomalie-Detektor | {count} Anomalie-Detektoren",
-    "countIncidentIntegration": "{count} Vorfall-Integration | {count} Vorfall-Integrationen",
+    "countIncidentIntegration": "{count} Alarmquelle | {count} Alarmquellen",
     "sectionOtherConsumers": "Wird auch verwendet von",
     "countDowntime": "{count} Wartungsfenster | {count} Wartungsfenster"
   },
@@ -17366,6 +17385,7 @@
     "destinationsLoadError": "Fehler beim Laden der Ziele"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "Zieltyp auswählen",
     "chooseTypeTitle": "Typ auswählen",
     "selectDestinationType": "Zieltyp",
     "connectionStepTitle": "Verbindung",
@@ -17441,7 +17461,8 @@
     "preview": "Vorschau",
     "test": "Testen",
     "saved": "Ziel erfolgreich gespeichert",
-    "staleSave": "Jemand hat dieses Ziel gespeichert, nachdem Sie es geöffnet haben, daher wurden Ihre Änderungen nicht gespeichert. Das gespeicherte Ziel ist jetzt geladen; nehmen Sie Ihre Änderungen erneut vor.",
+    "staleSave": "Nicht gespeichert: Von jemand anderem geändert. Neu geladen; bitte nehmen Sie Ihre Änderungen erneut vor.",
+    "readOnlySave": "Sie können dieses Ziel ansehen, aber nicht ändern.",
     "customWebhook": "Benutzerdefiniert (Webhook)",
     "customEmail": "Benutzerdefiniert (E-Mail)",
     "custom": "Benutzerdefiniert",
@@ -17811,6 +17832,7 @@
       "noMatchHint": "Versuchen Sie, einen Label-Filter zu entfernen, die Präfix-/Suffix-Auswahlen zu löschen oder von „Mit Daten“ auf „Alle“ umzuschalten.",
       "noMatchHintFavorites": "Versuchen Sie, einen Label-Filter zu entfernen oder von „Mit Daten“ zu „Alle“ zu wechseln.",
       "noMatchYet": "Noch keine Metriken mit Daten gefunden",
+      "scanning": "Metriken werden auf Daten geprüft…",
       "noMatchYetHint": "Die bisher geprüften Metriken lieferten keine Daten. Zeigen Sie mehr an, um weiter zu suchen.",
       "clearAllFilters": "Alle Filter löschen",
       "emptyActions": {
@@ -19558,7 +19580,8 @@
         "managed_db": "Verwaltete Datenbanken",
         "pod": "Pods",
         "workload": "Workloads",
-        "k8s_node": "Kubernetes-Knoten"
+        "k8s_node": "Kubernetes-Knoten",
+        "net_device": "Netzwerkgeräte"
       },
       "loading": "Lade Service-Graph...",
       "retry": "Wiederholen",
@@ -25441,7 +25464,8 @@
           "ne": "ungleich",
           "not_contains": "enthält nicht"
         },
-        "title": "HTTP-Anfrage"
+        "title": "HTTP-Anfrage",
+        "followRedirectsRefHint": "Secrets werden nur gesendet, wenn Weiterleitungen nicht gefolgt wird. Schalten Sie dies aus, um sie zu verwenden."
       },
       "port": "Port",
       "ssh": {
@@ -28528,31 +28552,71 @@
     "hosts": {
       "emptyHeadline": "Bisher keine Host-Telemetrie für Sie sichtbar",
       "emptyRbacHint": "Wenn Ihr Team bereits Host-Metriken erfasst, haben Sie möglicherweise keinen Zugriff auf die system_*-Metrik-Streams — fragen Sie Ihren Administrator.",
-      "fleetCount": "{total} Host, {active} aktiv | {total} Hosts, {active} aktiv",
       "livenessBanner": "Es konnte nicht ermittelt werden, welche Hosts aktuell melden — Status wird als Unbekannt angezeigt.",
       "lastSeenBanner": "Inaktive Hosts und Zuletzt-gesehen sind derzeit nicht verfügbar.",
       "retry": "Erneut versuchen",
       "pageError": "Die Hosts-Liste konnte nicht geladen werden.",
-      "rangeNote": "Der Zeitbereich bestimmt, welche Hosts aufgelistet werden — erweitern Sie ihn, um ältere Hosts zu sehen. CPU, Speicher, Festplatte und Last sind jeweils die letzte Stichprobe am Ende dieses Bereichs, nicht ein Durchschnitt oder Spitzenwert über den Bereich.",
       "statusActive": "Aktiv",
       "statusInactive": "Inaktiv",
       "statusUnknown": "Unbekannt",
-      "statusFacet": "Status",
-      "osFacet": "Betriebssystem",
-      "filterPlaceholder": "Nach Hostnamen filtern...",
       "refresh": "Aktualisieren",
       "columnHost": "Host",
       "columnOs": "Betriebssystem",
       "columnStatus": "Status",
-      "columnCpu": "CPU % (aktuell)",
-      "columnMemory": "Speicher (aktuell)",
-      "columnDisk": "Festplatte % (aktuell)",
-      "columnLoad": "Last 15m (aktuell)",
-      "columnCores": "Kerne",
       "columnLastSeen": "Zuletzt gesehen",
       "memoryAbsolute": "{used} / {total}",
-      "loadPerCore": "({value}/Kern)",
+      "perCore": "{value}/Kern",
       "windowsLivenessNote": "Windows-Hosts erscheinen in dieser Liste nur, wenn der Agent die Lastmetrik (system_cpu_load_average_15m) meldet – wenn Ihre Windows-Agenten laufen, hier aber fehlen, aktivieren Sie den Load-Scraper in der Collector-Konfiguration oder aktualisieren Sie den Agent.",
+      "fleetSize": "{count} Host | {count} Hosts",
+      "aboutList": "Über diese Liste",
+      "rangeInfo": "Der Zeitraum bestimmt, welche Hosts aufgelistet werden. Die Werte sind der letzte Messwert am Ende des Zeitraums. Aktiv bedeutet, dass der Host in den letzten 10 Minuten des Zeitraums Daten gesendet hat.",
+      "cappedBanner": "Dieser Zeitraum hat das Limit von 10.000 Zeilen erreicht, daher fehlen möglicherweise einige Hosts. Wählen Sie einen kürzeren Zeitraum, um alle zu sehen.",
+      "partialBanner": "Der Server hat nur einen Teil dieses Zeitraums gelesen, daher fehlen möglicherweise einige inaktive Hosts. Versuchen Sie es mit einem kürzeren Zeitraum.",
+      "searchPlaceholder": "Node- oder Pod-Namen suchen",
+      "statusAll": "Alle",
+      "kind": "Art",
+      "anyKind": "Jede Art",
+      "anyOs": "Jedes OS",
+      "clearFilters": "Filter löschen",
+      "filters": "Filter",
+      "matches": "{count} passender Host | {count} passende Hosts",
+      "kindKubernetes": "Kubernetes-Knoten",
+      "kindOther": "Anderer Host",
+      "noMatchTitle": "Keine passenden Hosts",
+      "noMatchDescription": "Versuchen Sie es mit einer anderen Suche oder löschen Sie die Filter, um alle Hosts zu sehen.",
+      "noHostsTitle": "Keine Hosts in diesem Zeitraum",
+      "noHostsDescription": "Wählen Sie einen längeren Zeitraum, um ältere Hosts zu sehen.",
+      "columnCpuUsage": "CPU",
+      "columnMemoryUsage": "Speicher",
+      "columnDiskUsage": "Festplatte",
+      "columnLoadTrend": "Lasttrend",
+      "statusSince": "{status} · vor {age}",
+      "inactiveTip": "Zuletzt gesehen {date}. Der Host ist möglicherweise ausgefallen oder wurde entfernt.",
+      "lastSeenAtTip": "Zuletzt gesehen {date}",
+      "coresInUse": "{used} / {total} Kern | {used} / {total} Kerne",
+      "diskMount": "{mount} auf {device}",
+      "betweenSamples": "Kein Messwert in den letzten 5 Minuten. Ein Host gilt als aktiv, bis er 10 Minuten lang keine Daten mehr sendet.",
+      "trendTitle": "Last pro Kern, letzte 15 Minuten",
+      "trendTitleRaw": "Last 1m, letzte 15 Minuten",
+      "trendPeak": "Spitze {peak} um {time} · aktuell {latest}",
+      "trendWindow": "Ein Balken pro Minute, {from} – {to}",
+      "trendScale": "1.0 bedeutet so viel Arbeit, wie der Host Kerne hat. Ab 1.0 orange.",
+      "trendCut": "Balken werden bei 2.0 abgeschnitten.",
+      "trendSort": "Diese Spalte sortiert nach Last 15m, daher bleiben die Zeilen stabil, während die Balken geladen werden.",
+      "trendSortPerCore": "Diese Spalte sortiert nach Last 15m pro Kern, daher bleiben die Zeilen stabil, während die Balken geladen werden.",
+      "trendUnavailable": "Trend nicht verfügbar. Die Zahl ist Last 15m.",
+      "loadUnavailable": "Last 15m konnte nicht geladen werden. Aktualisieren Sie die Seite, um es erneut zu versuchen.",
+      "collectorPod": "Collector-Pod",
+      "cluster": "Cluster",
+      "lastSeenAt": "vor {age} ({date})",
+      "newerPodNote": "Diese Diagramme zeigen den Collector-Pod aus dem Link. Ein neuerer Pod, {pod}, hat danach für diesen Host Daten gemeldet.",
+      "missingPodNote": "Der Collector-Pod aus dem Link, {pod}, hat in diesem Zeitraum keine Daten. Diese Diagramme zeigen den neuesten Pod des Hosts.",
+      "sharedPodNote": "Ein Collector-Pod mit diesem Namen lief auch auf einer anderen Maschine, daher können diese Diagramme Daten dieser Maschine enthalten.",
+      "hostUnlistedNote": "Dieser Host ist in diesem Zeitraum nicht in der Liste. Wenn die Diagramme leer sind, wählen Sie hier einen längeren Zeitraum.",
+      "hostUncheckedNote": "Es konnte nicht geprüft werden, ob dieser Host in der Liste ist, daher ist sein Status unbekannt. Aktualisieren Sie die Seite, um es erneut zu versuchen.",
+      "podUncheckedNote": "Es konnte nicht geprüft werden, ob der Collector-Pod aus dem Link in diesem Zeitraum Daten hat, daher ist sein Status unbekannt.",
+      "podStartNote": "Der erste Messwert dieses Collector-Pods im Zeitraum ist bei {time}. Die Diagramme beginnen dort. Frühere Daten gehören zum vorherigen Pod.",
+      "hostNotFound": "Dieser Host hat in diesem Zeitraum oder in den 24 Stunden vor dessen Ende keine Daten gesendet. Schließen Sie dieses Panel und wählen Sie einen Zeitraum, der den Host einschließt.",
       "viewTable": "Tabelle",
       "viewDependencies": "Abhängigkeiten",
       "depsCaption": "Ungefähre Bytes pro Sekunde, gemittelt über {window} bis zum Ende des Zeitbereichs",
@@ -29116,6 +29180,14 @@
       "drawerRequests": "Requests",
       "drawerLimits": "Limits",
       "eventsUnscoped": "Alle Cluster — Ereignisse sind nicht mit einem Cluster-Label versehen",
+      "eventsSource": "Quelle: {stream}",
+      "eventsSourceTip": "Ereignisse für {cluster} werden aus {stream} gelesen.",
+      "eventsEmptyTitle": "Keine Ereignisse für {cluster} in {stream}",
+      "eventsEmptyHint": "Versuchen Sie einen größeren Zeitraum oder prüfen Sie, ob der Collector Ereignisse an {stream} sendet.",
+      "eventsOpenInLogs": "In Logs öffnen",
+      "eventsNoStreamTitle": "Kein Ereignis-Stream gefunden",
+      "eventsNoStreamHint": "Kein lesbarer Stream heißt {default} oder {pattern}. Senden Sie Kubernetes-Ereignisse vom Collector an einen davon oder bitten Sie einen Administrator um Zugriff.",
+      "eventsStreamCandidates": "{default} oder {pattern}",
       "drawerAddresses": "Adressen",
       "drawerOs": "OS",
       "drawerOsImage": "OS-Image",
@@ -29284,6 +29356,7 @@
       "drawerEvents": "Ereignisse",
       "drawerEventsUnscoped": "Ereignisse sind nicht mit Cluster-Labels versehen",
       "drawerEventsEmpty": "Keine Ereignisse in diesem Zeitraum gefunden",
+      "drawerEventsEmptyIn": "Keine Ereignisse in {stream} für diesen Zeitraum gefunden",
       "drawerReason": "Grund",
       "drawerSource": "Quelle",
       "drawerCount": "Anzahl",
@@ -29312,8 +29385,8 @@
       "mapLabelsHeaderNodes": "Labels (auf {k} von {n} Nodes gesehen)",
       "mapLabelsNoneSeenPods": "In den letzten 24 Stunden keine Pod-Labels gesehen",
       "mapLabelsNoneSeenNodes": "In den letzten 24 Stunden keine Node-Labels gesehen",
-      "mapLabelsNoStream": "Labels erfordern Kubernetes-Objekte in k8s_events",
-      "mapLabelsUnscoped": "Labels nicht verfügbar: k8s_events hat kein Cluster-Label",
+      "mapLabelsNoStream": "Kein Ereignis-Stream gefunden",
+      "mapLabelsUnscoped": "{stream} hat kein Cluster-Label",
       "mapLabelsNoData": "Labels nicht verfügbar: keine Kartendaten",
       "mapLabelsLoading": "Labels werden geladen…",
       "mapLabelsFailed": "Labels konnten nicht geladen werden (Abfrage fehlgeschlagen)",
@@ -34193,6 +34266,8 @@
       "saveFailed": "Das Ziel konnte nicht gespeichert werden.",
       "switched": "{name} postet jetzt über die {product}-App",
       "switchedBack": "{name} postet wieder über seinen Webhook",
+      "switchBackTitle": "Zurück zum Webhook wechseln?",
+      "switchBackMessage": "{name} wechselt zurück zu seinem gespeicherten Webhook. Seine Nachrichten verlieren die Schaltflächen „Bestätigen“, „Stummschalten“ und „Untersuchen“.",
       "switchFailed": "{name} konnte nicht gewechselt werden: {reason}",
       "switchedAll": "{count} Ziel gewechselt | {count} Ziele gewechselt",
       "switchThisDetail": "Wechseln Sie es zur {product}-App, um Schaltflächen zum Bestätigen, Stummschalten und Untersuchen zu erhalten. Name, Vorlage und Alarme bleiben gleich; Zurückwechseln stellt den Webhook wieder her."
@@ -37064,7 +37139,8 @@
           "requests": "Anfragen ({window})"
         },
         "more": "+{count} weitere",
-        "eventsNoStream": "Kein lesbarer k8s_events-Stream enthält Pod-Ereignisse.",
+        "eventsNoStream": "Kein lesbarer {stream}-Stream enthält Pod-Ereignisse.",
+        "eventsManyStreams": "Pod-Ereignisse sind auf mehrere Streams verteilt. Öffnen Sie Logs und wählen Sie den Stream für dieses Cluster.",
         "logsNoStream": "Kein Log-Stream enthält die Felder für Name und Namespace dieses Pods.",
         "logsNoClusterField": "Dieser Log-Stream hat kein Cluster-Feld; Logs von gleichnamigen Pods in anderen Clustern können einbezogen werden",
         "linkFailed": "Der Pod-Link konnte nicht geöffnet werden. Versuchen Sie es erneut.",
@@ -41596,8 +41672,6 @@
   },
   "telemetryAdvisor": {
     "title": "Telemetry Advisor",
-    "updatedAt": "Aktualisiert {time}",
-    "refresh": "Aktualisieren",
     "retry": "Wiederholen",
     "noEditRight": "Sie können diese Einstellungen ansehen, aber nicht ändern: Änderungen erfordern die Berechtigung zum Aktualisieren von Telemetry Advisor.",
     "noPostRight": "Erfordert die Berechtigung zum Erstellen von Telemetry Advisor",
@@ -41649,7 +41723,8 @@
       "shortenRetention": "Aufbewahrung verkürzen",
       "streamSettings": "Stream-Einstellungen",
       "openLogs": "In Logs öffnen",
-      "drop": "Verwerfen…"
+      "drop": "Verwerfen…",
+      "dropField": "Feld verwerfen"
     },
     "off": {
       "title": "Sehen Sie, wohin Ihr Telemetrievolumen fließt",
@@ -41665,9 +41740,32 @@
     },
     "overview": {
       "all": "Alle",
-      "chip": "{label} {count}",
       "empty": "Keine offenen Empfehlungen",
-      "emptyHelp": "Ranglisten und Verteilungen finden Sie in den Tabs Logs, Metriken und Traces."
+      "emptyHelp": "Ranglisten und Verteilungen finden Sie in den Tabs Logs, Metriken und Traces.",
+      "unusedReason": "Keine Suche und kein geprüftes gespeichertes Objekt in {days} Tag | Keine Suche und kein geprüftes gespeichertes Objekt in {days} Tagen",
+      "more": "+{count} weitere",
+      "capped": "Die Liste zeigt die ersten {count} Befunde",
+      "count": {
+        "sensitive_field": "{count} sensibles Feld | {count} sensible Felder",
+        "unused_field": "{count} ungenutztes Feld | {count} ungenutzte Felder",
+        "index_remove": "{count} Index zum Entfernen | {count} Indizes zum Entfernen"
+      },
+      "evidence": {
+        "sensitive": "{fields} enthalten personenbezogene Daten",
+        "unusedFields": "{fields} nicht verwendet",
+        "indexRemove": "Index auf {fields} nicht verwendet",
+        "unusedStream": "In {days} Tag nicht gesucht oder genutzt | In {days} Tagen nicht gesucht oder genutzt",
+        "perDay": "{size}/Tag"
+      },
+      "findings": {
+        "wholeStream": "Gesamter Stream",
+        "label": "Befunde in {stream}"
+      },
+      "child": {
+        "hits": "{hits} von {sampled} Zeile in der Stichprobe | {hits} von {sampled} Zeilen in der Stichprobe",
+        "redact": "Dieses Feld schwärzen",
+        "ignore": "Diesen Befund ignorieren"
+      }
     },
     "columns": {
       "kind": "Art",
@@ -41694,8 +41792,6 @@
       "empty": "Leer",
       "avgValue": "Durchschn. Wert",
       "index": "Index",
-      "filterRefs": "Filterreferenzen",
-      "filterRefsHelp": "Wie oft Abfragen im Zeitfenster das Feld als Bedingung nutzten. Eine Abfrage mit match_all() zählt für jedes Volltextfeld, sodass eine Abfrage doppelt zählen kann; dies ist keine Anzahl an Suchvorgängen.",
       "grouped": "Gruppiert nach",
       "groupedHelp": "Abfragen im Zeitfenster, die nach dem Feld gruppieren, aggregieren oder sortieren",
       "selected": "Ausgewählt von",
@@ -41708,17 +41804,22 @@
       "fieldsNamed": "Genannte Felder",
       "advice": "Empfehlung",
       "effect": "Auswirkung",
-      "values": "Werte",
-      "valuesHelp": "Eindeutige Werte in den beprobten Zeilen",
       "valueOf": "Wert von {field}",
-      "rows24h": "Zeilen, 24 h",
+      "rows7d": "Zeilen, 7 Tage",
       "service": "Service",
       "spans24h": "Spans, 24 h",
       "errors": "Fehler",
       "template": "Vorlage",
       "sampleShare": "Stichprobenanteil",
       "estRows7d": "Gesch. Zeilen, 7 T",
-      "estRows7dHelp": "Stichprobenanteil mal die Zeilen des Streams der letzten 7 Tage"
+      "estRows7dHelp": "Stichprobenanteil mal die Zeilen des Streams der letzten 7 Tage",
+      "filters": "Filter",
+      "filtersHelp": "Filterverweise: wie oft Abfragen im Zeitfenster das Feld als Bedingung verwendet haben. Eine Abfrage mit match_all() zählt für jedes Volltextfeld, sodass eine Abfrage doppelt zählen kann; das ist keine Anzahl von Suchen.",
+      "shareOfSpans": "Anteil der Spans",
+      "samplesPerDay": "Samples / Tag",
+      "queriesPlain": "Abfragen",
+      "problems": "Probleme",
+      "problem": "Problem"
     },
     "streams": {
       "all": "Alle",
@@ -41726,19 +41827,26 @@
       "search": "Stream suchen",
       "searchMetric": "Metrik suchen",
       "notQueried": "Nicht abgefragt",
-      "openCount": "{count} offen | {count} offen",
       "openLine": "{kind}: {count} · Tab {tab}",
-      "empty": "Keine passenden Streams"
+      "none": "Keine analysierten Streams",
+      "noneHelp": "Streams erscheinen hier, nachdem ein Lauf sie analysiert hat."
     },
     "detail": {
       "ignoredLine": "Ignoriert von {by}, {time}. {reason}",
-      "gateAge": "Noch nicht als ungenutzt eingestuft: Der Stream ist jünger als das {window}-Tage-Fenster."
+      "gateAge": "Noch nicht als ungenutzt eingestuft: Der Stream ist jünger als das {window}-Tage-Fenster.",
+      "dropTracked": "Verwerfen verfolgt",
+      "viewApplied": "In „Angewendet“ ansehen",
+      "type": {
+        "logs": "Log-Stream",
+        "metrics": "Metrik",
+        "traces": "Trace-Stream"
+      }
     },
     "period": {
       "patternCoverage": "Textmuster decken {covered} der letzten {days} Tage ab",
       "queries": "Abfragen: letzte {days} Tage",
       "sizes": "{queries} · Größen: {files} Dateien aus den letzten 7 Tagen beprobt, {time}",
-      "values": "Zeilen: letzte 24 Stunden, abgefragt beim Öffnen eines Felds",
+      "values": "Werte aus den letzten 7 Tagen",
       "spans": "Spans: letzte 24 Stunden, abgefragt beim Öffnen dieses Tabs"
     },
     "fields": {
@@ -41768,11 +41876,9 @@
       "patternsReason": "Logmuster werden aus einer Stichprobe von Zeilen gewonnen, die dieser Stream noch nicht hat."
     },
     "values": {
-      "about": "Über diese Felder",
-      "fieldsLine": "Felder mit höchstens 50 unterschiedlichen Werten in der Stichprobe",
       "noFields": "Kein Feld mit wenigen Werten in der Stichprobe",
       "pick": "Feld auswählen",
-      "noRows": "Keine Zeilen in den letzten 24 Stunden",
+      "noRows": "Keine Zeilen in den letzten 7 Tagen",
       "other": "Andere Werte",
       "empty": "(leer)",
       "viewRecords": "Passende Datensätze in Logs anzeigen"
@@ -41786,13 +41892,16 @@
       "addEffect": "Schnellere Abfragen; wird nicht als Einsparung gezählt",
       "fullTextEffect": "Aktiviert Volltextsuchen für das Feld",
       "strMatchEffect": "Erhält die Groß-/Kleinschreibung der Teilstringsuche",
-      "matchAllEffect": "Durchsucht das einzige Volltextfeld des Streams"
+      "matchAllEffect": "Durchsucht das einzige Volltextfeld des Streams",
+      "openSettings": "In den Stream-Einstellungen bearbeiten"
     },
     "services": {
       "about": "Über das Trace-Volumen",
       "note": "Das Trace-Volumen wird im Service selbst reduziert (laute Routen ausschließen, Sampling-Rate senken) oder mit Tail-Sampling in einem Gateway-Collector. Der Advisor gibt keine Empfehlung für Traces.",
       "other": "Andere Services",
-      "empty": "Keine Spans in den letzten 24 Stunden"
+      "empty": "Keine Spans in den letzten 24 Stunden",
+      "search": "Servicenamen suchen",
+      "noMatch": "Kein Service passt"
     },
     "usage": {
       "perDay": "Abfragen pro Tag",
@@ -41805,24 +41914,27 @@
       "noObjects": "Kein geprüftes gespeichertes Objekt liest diesen Stream.",
       "hidden": "{count} weiteres gespeichertes Objekt liest diesen Stream; Sie haben keine Berechtigung, es zu öffnen. | {count} weitere gespeicherte Objekte lesen diesen Stream; Sie haben keine Berechtigung, sie zu öffnen.",
       "blindSpots": "Nicht erfasst: Tools, die OpenObserve umgehen, Felder, die in VRL oder aus einem SELECT *-Ergebnis gelesen werden, sowie diese Arten gespeicherter Objekte, die nicht geprüft werden: {kinds}.",
-      "about": "Zu dem, was erfasst wird"
+      "about": "Zu dem, was erfasst wird",
+      "noQueries": "0 Abfragen in den letzten {days} Tag | 0 Abfragen in den letzten {days} Tagen"
     },
     "sensitive": {
       "about": "Zu diesen Ergebnissen",
-      "caveat": "Ermittelt durch Abgleich von Mustern gegen eine Stichprobe von bis zu 28.000 Zeilen pro Stream aus den letzten 7 Tagen. Gefunden werden Felder, die üblicherweise sensible Werte enthalten, nicht gelegentliche Leaks; eine leere Liste ist kein Beweis für Abwesenheit. Verschachtelte Felder werden nicht gescannt und es werden keine Werte gespeichert.",
       "coverage": "Umfasst {count} in den letzten 7 Tagen gesampelten Log-Stream | Umfasst {count} in den letzten 7 Tagen gesampelte Log-Streams",
       "sampleLine": "Stichprobe: Zeilen aus den in den letzten 7 Tagen gesampelten Dateien",
       "empty": "In der Stichprobe nichts gefunden",
       "emptyHelp": "Nur gesampelte Streams werden gescannt; ein nicht gesampelter Stream weist auf seinem Tab für sensible Daten darauf hin.",
       "note": "Ein Feld, das bereits an ein Maskierungsmuster gebunden ist, wird nicht mehr gemeldet.",
       "viewRecords": "Passende Datensätze anzeigen",
-      "configureRedaction": "Maskierung konfigurieren"
+      "notProof": "Eine leere Liste ist kein Beweis dafür, dass keine personenbezogenen Daten existieren.",
+      "method": "Gefunden durch den Abgleich von Mustern mit einer Stichprobe von bis zu 28.000 Zeilen pro Stream aus den letzten 7 Tagen. Es findet Felder, die meist sensible Werte enthalten, keine gelegentlichen Lecks. Verschachtelte Felder werden nicht gescannt und es werden keine Werte gespeichert.",
+      "redactionSet": "Maskierung festgelegt"
     },
     "ignored": {
       "empty": "Nichts ignoriert",
-      "count": "{count} ignorierte Empfehlung | {count} ignorierte Empfehlungen",
       "restored": "Wiederhergestellt. Sie erscheint wieder in den Listen.",
-      "restoreFailed": "Wiederherstellen fehlgeschlagen: {message}"
+      "restoreFailed": "Wiederherstellen fehlgeschlagen: {message}",
+      "search": "Ignorierte Empfehlungen suchen",
+      "emptyStart": "Wenn Sie eine Empfehlung ignorieren, wird sie hierher verschoben und Sie können sie wiederherstellen."
     },
     "ignore": {
       "title": "Empfehlung ignorieren",
@@ -41842,15 +41954,10 @@
       "pattern": "Muster",
       "regex": "Regulärer Ausdruck",
       "createsPattern": "Dieses Muster stammt aus der eigenen Liste des Advisor. Es wird zuerst zu den Mustern Ihrer Organisation hinzugefügt.",
-      "policy": "Wenn ein Wert übereinstimmt",
-      "applyAt": "Anwenden",
-      "atSearch": "Bei der Suche",
-      "atIngestion": "Bei der Datenerfassung",
-      "both": "Beides",
-      "note": "Wird in den Einstellungen des Streams unter einer eigenen Berechtigung gespeichert. „Bei der Datenerfassung“ ändert die ab jetzt gespeicherten Daten.",
-      "confirm": "Speichern",
+      "note": "In den Einstellungen des Streams gespeichert. Änderungen an der Datenerfassung betreffen nur Daten, die ab jetzt gespeichert werden.",
       "done": "Maskierung gespeichert. Das Feld verschwindet beim nächsten Lauf aus den Befunden.",
-      "failed": "Maskierung konnte nicht gespeichert werden: {message}"
+      "failed": "Maskierung konnte nicht gespeichert werden: {message}",
+      "redact": "Maskieren"
     },
     "settings": {
       "open": "Einstellungen",
@@ -41862,18 +41969,15 @@
       "frequency": "Ausführungshäufigkeit",
       "frequencyHelp": "Wie oft die Analyse aktualisiert wird.",
       "window": "Analysezeitraum",
-      "windowHelp": "Wie weit zurück Abfragen und Volumen gezählt werden; ungenutzt bedeutet, dass nichts es in diesem Zeitraum verwendet hat. Größen und sensible Befunde stammen aus einer Stichprobe der letzten 7 Tage, und die Werteverteilung zeigt die letzten 24 Stunden.",
+      "windowHelp": "Wie weit zurück Abfragen und Volumen gezählt werden; unbenutzt bedeutet, dass es in diesem Zeitraum nicht verwendet wurde. Größen und sensible Befunde stammen aus einer Stichprobe der letzten 7 Tage, und die Wertverteilung zeigt die letzten 7 Tage.",
       "hours": "{count} Stunde | {count} Stunden",
       "days": "{count} Tag | {count} Tage",
-      "discard": "Verwerfen",
       "save": "Speichern",
       "lastSaved": "Zuletzt gespeichert {time}",
       "saved": "Einstellungen gespeichert",
       "savedOff": "Gespeichert. Für diese Organisation ist keine Analyse geplant.",
       "savedFirstRun": "Gespeichert. Der erste Lauf ist jetzt fällig.",
       "saveFailed": "Einstellungen konnten nicht gespeichert werden: {message}",
-      "runNowHeading": "Jetzt ausführen",
-      "runNowHint": "Fordern Sie jetzt einen Lauf an, statt auf den nächsten zu warten. Wenn ein Lauf fällig ist oder gerade läuft, beantwortet dieser Lauf die Anfrage.",
       "runNow": "Jetzt ausführen",
       "runNeedsEnabled": "Aktivieren Sie zuerst den Advisor",
       "run_queued": "Lauf angefordert. Die Seiten zeigen die vorherigen Ergebnisse, bis er abgeschlossen ist.",
@@ -41886,7 +41990,9 @@
       "rulesHeading": "Wie Befunde entschieden werden",
       "patternRuleLabel": "Log-Muster",
       "patternRule": "Logs. Die 20 größten Gruppen im abgetasteten Volltextsuchfeld mit dem meisten Text. Wird aufgeführt, wenn seine Bedingung auf alle seiner abgetasteten Zeilen zutrifft und andere Zeilen höchstens 5 % seiner Treffer ausmachen",
-      "rulesNote": "Diese Regeln sind für jede Organisation gleich. Wenn ein Befund nicht zu Ihrem Fall passt, ignorieren Sie diesen Befund."
+      "rulesNote": "Diese Regeln sind für jede Organisation gleich. Wenn ein Befund nicht zu Ihrem Fall passt, ignorieren Sie diesen Befund.",
+      "scheduleHelp": "Wann die Analyse läuft und wie weit sie zurückblickt.",
+      "lastRunLabel": "Letzter Lauf"
     },
     "rule": {
       "where": "Wo",
@@ -41894,8 +42000,6 @@
       "field": "Feld",
       "value": "Wert",
       "listValue": "Werte, durch Kommas getrennt",
-      "removeTerm": "Diesen Term entfernen",
-      "addTerm": "Term hinzufügen",
       "operators": {
         "in": "ist einer von",
         "not_in": "ist keiner von",
@@ -41911,7 +42015,8 @@
       "title": {
         "rows": "Zeilen verwerfen",
         "field": "Ein Feld verwerfen",
-        "stream": "Eine Metrik verwerfen"
+        "stream": "Eine Metrik verwerfen",
+        "aggregation": "Labels zusammenführen"
       },
       "condition": "Bedingung",
       "runAgain": "Erneut in der Vorschau ansehen",
@@ -41921,23 +42026,31 @@
       "runsColumn": "Ausführungen",
       "applied": "Ich habe es angewendet",
       "existing": "Diese Regel wird bereits verfolgt: {by} hat sie am {time} registriert.",
-      "openApplied": "Angewendet öffnen",
       "volume": "Was verworfen wird",
       "countLine": "{matched} von {total} Zeilen der letzten 7 Tage stimmen überein ({share}): etwa {perDay} Zeilen und {bytes} pro Tag.",
       "countLineNoBytes": "{matched} von {total} Zeilen der letzten 7 Tage stimmen überein ({share}): etwa {perDay} Zeilen pro Tag.",
       "countLinePartial": "{matched} von {total} bisher gelesenen Zeilen passen. Die Zählung wurde abgebrochen, daher wird kein Tageswert angezeigt.",
-      "streamLine": "{bytes} und {rows} Zeile pro Tag. | {bytes} und {rows} Zeilen pro Tag.",
       "fieldLine": "Etwa {bytes} pro Tag, {share} der gespeicherten Bytes des Streams; in {empty} der Zeilen leer.",
       "fieldNoSize": "Die neueste Stichprobe enthält keine Größe für dieses Feld.",
       "periodCount": "Jetzt gezählt über die letzten {days} Tage, mit Ihren Berechtigungen. Die Bytes basieren auf der durchschnittlichen Zeilengröße des Streams.",
       "periodSample": "Feldgröße geschätzt aus der Stichprobe von {time}.",
       "periodVolume": "Stream-Volumen zum Stand des Laufs von {time}.",
-      "dependencies": "Was weniger Daten sehen würde (letzte {days} Tage)",
-      "dependenciesWarning": "Gespeicherte Objekte oder Abfragen lesen, was diese Regel verwirft. Sie sehen weniger Daten, sobald sie angewendet ist.",
-      "dependenciesNone": "Nichts Geprüftes liest, was diese Regel verwirft.",
-      "checked": "Geprüft: Dashboards, Alarme, Pipelines und Abfragen der letzten {days} Tage.",
-      "checkedObjects": "Geprüft: Dashboards, Alarme und Pipelines.",
-      "why": "Warum",
+      "dependencies": {
+        "stream": "Nutzt etwas diese Metrik?",
+        "field": "Nutzt etwas dieses Feld?",
+        "rows": "Nutzt etwas diese Zeilen?"
+      },
+      "dependenciesWarning": {
+        "one": "Ja. Einige Dashboards, Alerts oder Suchen sehen nach dem Verwerfen weniger Daten.",
+        "rows": "Ja. Einige Dashboards, Alerts oder Suchen sehen nach dem Verwerfen weniger Daten."
+      },
+      "dependenciesNone": {
+        "one": "Nein. Wir haben nichts gefunden, das dies nutzt.",
+        "rows": "Nein. Wir haben nichts gefunden, das sie nutzt."
+      },
+      "checked": "Wir haben geprüft: Dashboards, Alarme, Pipelines und Suchanfragen der letzten {days} Tage",
+      "checkedObjects": "Wir haben geprüft: Dashboards, Alarme und Pipelines",
+      "why": "Warum dies empfohlen wird: {reason}",
       "reason": {
         "names_field": "Verwendet ein Feld der Regel",
         "reads_stream": "Liest diesen Stream",
@@ -41960,40 +42073,71 @@
           "select": "{count} Abfrage hat das Feld ausgewählt | {count} Abfragen haben das Feld ausgewählt"
         }
       },
-      "notChecked": "Nicht geprüft: {kinds}",
+      "notChecked": {
+        "one": "Nicht prüfbar: {list}. Prüfen Sie dies selbst, bevor Sie es verwerfen.",
+        "rows": "Nicht prüfbar: {list}. Prüfen Sie dies selbst, bevor Sie sie verwerfen."
+      },
       "queriesTruncated": "Nur die häufigsten Suchen wurden geprüft, seltenere nicht.",
       "queryTextsMissing": "Suchen wurden nicht geprüft: Die Nutzungsdaten enthalten keinen Suchtext.",
       "pathTitle": "Wo verwerfen",
       "atSender": "Beim Sender",
       "inPipeline": "In einer Pipeline",
-      "senderNote": "Spart Übertragung und abgerechnete Ingestion. Fügen Sie den Block beim Sender hinzu, kommen Sie dann zurück und klicken Sie auf Ich habe es angewendet.",
-      "keys": "Namen beim Sender",
-      "keysHelp": "Das Snippet und die Fleet-Änderung verwenden die Namen rechts. Ein gespeicherter Name kann von dem abweichen, den Ihr Sender verwendet; korrigieren Sie ihn in diesem Fall.",
-      "storedName": "Gespeicherter Name",
-      "senderName": "Name beim Sender",
-      "pipelineNote": "Fügen Sie der Echtzeit-Pipeline des Streams einen Bedingungsknoten hinzu, der einen Datensatz behält, wenn einer dieser Begriffe zutrifft, und klicken Sie dann auf „Ich habe es angewendet“. Die Datenerfassung wird weiterhin abgerechnet.",
+      "senderNote": "Fügen Sie diesen Block zu Ihrem Sender hinzu und klicken Sie dann auf „Ich habe es angewendet“.",
+      "pipelineNote": "Fügen Sie der Echtzeit-Pipeline des Streams einen Bedingungsknoten hinzu, der einen Datensatz behält, wenn eine dieser Bedingungen zutrifft, und klicken Sie dann auf „Ich habe es angewendet“. Die Datenerfassung wird weiterhin abgerechnet.",
       "vrlNote": "Fügen Sie diese Funktion der Realtime-Pipeline des Streams hinzu und klicken Sie dann auf Ich habe es angewendet. Die Ingestion wird weiterhin abgerechnet.",
       "tracked": "Die Regel wird unter Angewendet verfolgt",
       "trackFailed": "Regel konnte nicht registriert werden: {message}",
       "saveDraft": "Als Fleet-Entwurf speichern",
-      "createPipeline": "Pipeline erstellen",
-      "extendPipeline": "Zur Pipeline hinzufügen",
       "otherSenders": "Für einen Sender, den Fleet nicht verwaltet, fügen Sie denselben Block von Hand hinzu.",
-      "pipelineCreate": "Der Advisor erstellt die Echtzeit-Pipeline {name} auf diesem Stream, um diese Zeilen zu verwerfen. Sie belegt den einzigen Pipeline-Slot des Streams.",
-      "pipelineExtend": "Der Advisor fügt diese Regel seiner Pipeline {name} hinzu, die diese Zeilen verwirft.",
-      "pipelineAutoNote": "Der Advisor schreibt diese Bedingung selbst: Sie behält einen Datensatz, wenn einer dieser Begriffe zutrifft. Die Datenerfassung wird weiterhin abgerechnet.",
-      "pipelineCreateField": "Der Advisor speichert die Funktion {function}, die dieses Feld löscht, und erstellt danach die Echtzeit-Pipeline {name} für diesen Stream, um sie auszuführen. Sie belegt den einzigen Pipeline-Slot des Streams.",
-      "pipelineExtendField": "Der Advisor löscht dieses Feld in seiner Funktion {function}, die von seiner Pipeline {name} ausgeführt wird.",
-      "pipelineAutoNoteField": "Der Advisor schreibt diese Funktion selbst: Sie löscht das Feld aus jedem Datensatz. Die Datenerfassung wird weiterhin abgerechnet.",
+      "pipelineCreate": "Der Advisor erstellt die Pipeline {name}, um diese Zeilen zu verwerfen. Sie belegt den einzigen Pipeline-Slot des Streams. Die Datenerfassung wird weiterhin abgerechnet.",
+      "pipelineExtend": "Der Advisor fügt diese Regel zu seiner Pipeline {name} hinzu. Die Datenerfassung wird weiterhin abgerechnet.",
+      "pipelineCreateField": "Der Advisor erstellt die Pipeline {name}, um dieses Feld zu verwerfen. Sie belegt den einzigen Pipeline-Slot des Streams. Die Datenerfassung wird weiterhin abgerechnet.",
+      "pipelineExtendField": "Der Advisor verwirft dieses Feld in seiner Pipeline {name}. Die Datenerfassung wird weiterhin abgerechnet.",
       "draftSaved": "Als Fleet-Entwurf gespeichert und unter Angewendet verfolgt. In Fleet veröffentlichen und ausrollen.",
-      "pipelineSaved": "Die Pipeline ist gespeichert und die Regel wird unter Angewendet verfolgt"
+      "pipelineSaved": "Die Pipeline ist gespeichert und die Regel wird unter Angewendet verfolgt",
+      "outdated": "Veraltet",
+      "enterValue": "Wert eingeben",
+      "regexInvalid": "Dieser reguläre Ausdruck ist ungültig: {detail}",
+      "usePipeline": "Pipeline verwenden",
+      "openRule": "Regel öffnen",
+      "newDataOnly": "Gilt nur für neue Daten. Verworfene Daten werden nicht gespeichert und können nicht wiederhergestellt werden.",
+      "newDataOnlyField": "Gilt nur für neue Daten. Das verworfene Feld kann nicht wiederhergestellt werden, es sei denn, der Stream speichert die Originaldaten.",
+      "blocked": {
+        "incomplete": "Wählen Sie ein Feld und geben Sie in jeder Bedingung einen Wert ein, um fortzufahren.",
+        "regex": "Korrigieren Sie den regulären Ausdruck, um fortzufahren.",
+        "previewFailed": "Die Vorschau ist fehlgeschlagen. Wiederholen Sie sie, um fortzufahren.",
+        "checking": "Es wird geprüft, was diese Regel verwirft …",
+        "countFailed": "Die Zählung wurde nicht abgeschlossen. Wiederholen Sie sie, um fortzufahren.",
+        "noRows": "Der Stream hat in den letzten {days} Tagen keine Zeilen, daher kann die Regel nicht geprüft werden."
+      },
+      "drop": "Verwerfen",
+      "metricLine": "Neue Daten für diese Metrik werden nicht mehr gespeichert. Das spart {bytes} ({samples} Messwert) pro Tag. | Neue Daten für diese Metrik werden nicht mehr gespeichert. Das spart {bytes} ({samples} Messwerte) pro Tag.",
+      "senderNameMetric": "Name der Metrik beim Sender",
+      "senderNameField": "Name von {field} beim Sender",
+      "senderNameHelp": "Ändern Sie dies, wenn Ihr Sender einen anderen Namen verwendet, zum Beispiel einen mit Punkten.",
+      "senderNoteCollector": "Fügen Sie dann {processor} jeder Metrik-Pipeline hinzu, die an OpenObserve exportiert.",
+      "senderNotePrometheus": "Fügen Sie die Relabel-Regel zum remote_write hinzu, das hierher sendet.",
+      "rows": {
+        "dropped": "Verworfene Zeilen",
+        "kept": "Behaltene Zeilen",
+        "newest": "{count} neueste Zeile | {count} neueste Zeilen",
+        "noneDropped": "Keine Zeile erfüllt diese Bedingung in den letzten {days} Tagen.",
+        "noneKept": "Diese Bedingung verwirft jede Zeile der letzten {days} Tage."
+      },
+      "addCondition": "Bedingung hinzufügen",
+      "removeCondition": "Diese Bedingung entfernen",
+      "showDetails": "Details anzeigen",
+      "hideDetails": "Details ausblenden",
+      "howUsed": "Wie es verwendet wird",
+      "aboutFigures": "Zu diesen Zahlen",
+      "senderRefused": "Der Sender kann diese Bedingung nicht anwenden. Verwerfen Sie diese Zeilen stattdessen in einer Pipeline."
     },
     "applied": {
-      "count": "{count} verfolgte Regel | {count} verfolgte Regeln",
       "kind": {
         "rows": "Zeilen",
         "field": "Feld",
-        "stream": "Metrik"
+        "stream": "Metrik",
+        "aggregation": "Zusammengeführte Labels"
       },
       "wholeStream": "Der ganze Stream",
       "path": {
@@ -42007,15 +42151,39 @@
       "registeredBy": "Registriert von",
       "registeredAt": "Registriert am",
       "empty": "Keine verfolgten Regeln",
-      "emptyHelp": "Eine Regel erscheint hier, nachdem Sie sie angewendet und auf Ich habe es angewendet geklickt haben.",
       "effect": "Wirkung",
-      "stop": "Nicht mehr verfolgen",
-      "stopTitle": "Diese Regel nicht mehr verfolgen?",
-      "stopMessage": "Der Advisor vergisst die Regel. Die Änderung beim Sender oder in der Pipeline bleibt bestehen; machen Sie sie dort rückgängig.",
-      "stopped": "Die Regel wird nicht mehr verfolgt",
-      "stopFailed": "Verfolgung konnte nicht beendet werden: {message}",
+      "stop": "Aus der Liste entfernen",
+      "stopTitle": "Diese Regel aus der Liste entfernen?",
+      "stopMessage": {
+        "collector_manual": "Dadurch wird das Verwerfen nicht beendet. Die Daten werden weiterhin verworfen. Um es zu beenden, entfernen Sie den Block aus der Konfiguration des Senders.",
+        "pipeline_manual": "Dadurch wird das Verwerfen nicht beendet. Die Daten werden weiterhin verworfen. Um es zu beenden, entfernen Sie die Bedingung oder Funktion aus der Pipeline des Streams."
+      },
+      "stopped": "Die Regel wurde aus der Liste entfernt",
+      "stopFailed": "Die Regel konnte nicht aus der Liste entfernt werden: {message}",
+      "turnOff": "Deaktivieren",
+      "turnOffTitle": "Diese Regel deaktivieren?",
+      "turnOffMessage": {
+        "pipeline": "Der Advisor entfernt diese Regel aus seiner Pipeline, sodass neue Daten nicht mehr verworfen werden. Bereits verworfene Daten können nicht wiederhergestellt werden.",
+        "fleet": "Der Advisor entfernt diese Regel aus der Fleet-Konfiguration und veröffentlicht eine neue Version. Das Verwerfen endet, sobald Sie diese Version in Fleet ausrollen. Steht die Regel nur in Ihrem Entwurf, wird nur der Entwurf geändert. Bereits verworfene Daten können nicht wiederhergestellt werden."
+      },
+      "turnedOff": {
+        "pipeline_changed": "Regel deaktiviert; neue Daten werden nicht mehr verworfen",
+        "draft_changed": "Regel aus Ihrem Fleet-Entwurf entfernt",
+        "version_published": "Version {version} ohne die Regel veröffentlicht. Rollen Sie sie in Fleet aus, um das Verwerfen zu beenden.",
+        "record_only": "Die Regel war bereits entfernt und wurde nur aus der Liste genommen",
+        "fleet_record_only": "Die Fleet-Konfiguration enthält die Regel nicht mehr, daher wurde sie nur aus der Liste genommen. Falls Collectors noch eine ältere Version ausführen, rollen Sie die neueste aus."
+      },
+      "turnOffFailed": "Die Regel konnte nicht deaktiviert werden: {message}",
       "pending": "Ausstehend",
-      "streamDeleted": "Stream gelöscht"
+      "streamDeleted": "Stream gelöscht",
+      "emptyStart": "Beginnen Sie mit „Verwerfen“ bei einer Empfehlung in der Übersicht. Jede Regel, die Sie anwenden, erscheint dann hier.",
+      "goToOverview": "Zur Übersicht",
+      "search": "Regeln suchen",
+      "merge": {
+        "turnOff": "Der Advisor entfernt diese Regel aus der Fleet-Konfiguration und veröffentlicht eine neue Version. Neue Daten behalten die Labels, sobald Sie diese Version in Fleet ausrollen. Ist die Regel nur in Ihrem Entwurf, ändert sich nur der Entwurf. Bereits entfernte Labels können nicht wiederhergestellt werden.",
+        "stop": "Das macht die Zusammenführung nicht rückgängig: Die Labels werden weiterhin entfernt. Entfernen Sie dazu den Block aus der Konfiguration des Collectors.",
+        "versionPublished": "Version {version} ohne die Regel veröffentlicht. Rollen Sie sie in Fleet aus, um die Labels wieder zu behalten."
+      }
     },
     "effect": {
       "titleRows": "Verworfen: {rule}",
@@ -42025,12 +42193,14 @@
       "chart": {
         "rows": "Zeilen, die der Bedingung entsprechen, pro Tag",
         "field": "Zeilen, in denen {field} vorhanden ist, pro Tag",
-        "stream": "Empfangene Zeilen pro Tag"
+        "stream": "Empfangene Zeilen pro Tag",
+        "aggregation": "Empfangene Zeilen pro Tag"
       },
       "dayValue": {
         "rows": "{count} passende Zeile | {count} passende Zeilen",
         "field": "{count} Zeile mit dem Feld | {count} Zeilen mit dem Feld",
-        "stream": "{count} Zeile | {count} Zeilen"
+        "stream": "{count} Zeile | {count} Zeilen",
+        "aggregation": "{count} Zeile | {count} Zeilen"
       },
       "markRegistered": "Die gestrichelte Linie markiert, wann die Regel registriert wurde: {time}.",
       "markRollout": "Die gestrichelte Linie markiert, wann der Rollout begann: {time}.",
@@ -42048,7 +42218,8 @@
         "notApplicable": "Nicht zutreffend",
         "othersNote": {
           "field": "Eine Feldregel ändert die Zeilenzahl nicht.",
-          "stream": "Die gesamte Metrik wird absichtlich entfernt."
+          "stream": "Die gesamte Metrik wird absichtlich entfernt.",
+          "aggregation": "Nur die Zeitreihen dieser Metrik werden zusammengeführt."
         },
         "othersLater": "Wird geprüft, sobald die Regel wirksam ist",
         "othersFell": "Andere Zeilen sind gesunken",
@@ -42056,12 +42227,12 @@
       },
       "openFleet": "In Fleet öffnen",
       "openPipeline": "Pipeline öffnen",
-      "streamDeleted": "Der Stream {stream} wurde gelöscht, daher gibt es nichts zu messen. Verfolgen Sie die Regel nicht mehr, sobald Sie sie nicht mehr benötigen.",
+      "streamDeleted": "Der Stream {stream} wurde gelöscht, daher gibt es nichts zu messen.",
       "leftBehind": {
         "collector_manual": "Der Block bleibt in der Konfiguration des Senders; entfernen Sie ihn dort, wenn kein Sender mehr in diesen Stream schreibt.",
         "pipeline_manual": "Die Bedingung oder Funktion bleibt in der Pipeline, die wieder greift, wenn ein Stream mit diesem Namen angelegt wird; entfernen Sie sie dort, wenn Sie sie nicht mehr benötigen.",
-        "fleet": "Die Änderung bleibt in der Fleet-Konfiguration; veröffentlichen Sie eine Version ohne sie, wenn Sie sie nicht mehr benötigen.",
-        "pipeline": "Die Pipeline des Advisors wurde nicht mit dem Stream gelöscht und greift wieder, wenn ein Stream mit diesem Namen angelegt wird; löschen Sie sie unter Pipelines, wenn Sie sie nicht mehr benötigen."
+        "fleet": "Die Änderung bleibt in der Fleet-Konfiguration. Schalten Sie die Regel aus, um eine Version ohne sie zu veröffentlichen.",
+        "pipeline": "Die Pipeline des Advisors wurde nicht mit dem Stream gelöscht und wird erneut wirksam, wenn ein Stream mit diesem Namen erstellt wird. Schalten Sie die Regel aus, um sie aus der Pipeline zu entfernen."
       },
       "state": {
         "in_effect": "Wirksam",
@@ -42083,7 +42254,8 @@
       "quantity": {
         "rows": "Passende Zeilen pro Tag: {before} vorher, {after} seitdem",
         "field": "Zeilen mit dem Feld pro Tag: {before} vorher, {after} seitdem",
-        "stream": "Zeilen pro Tag: {before} vorher, {after} seitdem"
+        "stream": "Zeilen pro Tag: {before} vorher, {after} seitdem",
+        "aggregation": "Zeilen pro Tag: {before} vorher, {after} seitdem"
       },
       "others": "Andere Zeilen pro Tag: {before} vorher, {after} seitdem",
       "collateral": "Zeilen, die nicht zur Regel passen, sind um mehr als die Hälfte gesunken. Prüfen Sie, ob die Änderung nur verwirft, was sie soll.",
@@ -42091,12 +42263,13 @@
       "undo": {
         "collector_manual": "Entfernen Sie zum Rückgängigmachen den Block aus der Konfiguration des Senders.",
         "pipeline_manual": "Entfernen Sie zum Rückgängigmachen die Bedingung oder Funktion aus der Pipeline des Streams.",
-        "fleet": "Zum Rückgängigmachen die vorherige Version der Konfiguration in Fleet veröffentlichen.",
-        "pipeline": "Zum Rückgängigmachen die Bedingung aus der Pipeline des Advisors entfernen oder die Pipeline deaktivieren."
+        "fleet": "Zum Rückgängigmachen schalten Sie die Regel aus: Der Advisor veröffentlicht eine Version ohne sie, die Sie dann in Fleet ausrollen.",
+        "pipeline": "Zum Rückgängigmachen schalten Sie die Regel aus: Der Advisor entfernt sie aus seiner Pipeline."
       },
       "fleet": {
         "draft_in_fleet": "Entwurf in Fleet",
         "draft_discarded": "Entwurf verworfen",
+        "incomplete": "Unvollständig",
         "published_not_rolled_out": "Veröffentlicht, nicht ausgerollt",
         "rolling_out": "Wird ausgerollt",
         "rolled_out": "Ausgerollt",
@@ -42104,13 +42277,46 @@
         "explain": {
           "draft_in_fleet": "Die Änderung steht im Entwurf der Konfiguration. Veröffentlichen Sie sie in Fleet.",
           "draft_discarded": "Weder der Entwurf noch eine spätere Version enthält die Änderung; sie wurde verworfen oder entfernt.",
+          "incomplete": "Die Konfiguration enthält nur einen Teil dieser Änderung, daher kann die Metrik verloren gehen oder doppelt gespeichert werden. Schalten Sie diese Regel aus und führen Sie die Labels dann erneut zusammen.",
           "published_not_rolled_out": "Version {version} enthält die Änderung; noch kein Fleet führt sie aus.",
           "rolling_out": "Version {version} wird seit {time} ausgerollt.",
           "rolled_out": "Version {version} läuft seit {time} auf einem Fleet."
         }
       },
       "tooEarlyRollout": "Der Rollout hat vor weniger als einer Stunde begonnen. Öffnen Sie ihn später erneut.",
-      "periodRollout": "Vorher: die 7 Tage bis {registered}, als der Rollout begann. Seitdem: ab {since}."
+      "periodRollout": "Vorher: die 7 Tage bis {registered}, als der Rollout begann. Seitdem: ab {since}.",
+      "titleAggregation": "Zusammengeführte Labels: {labels}",
+      "explainMerge": {
+        "in_effect": "Die zusammengeführten Labels kommen nicht mehr an.",
+        "not_in_effect": "Die zusammengeführten Labels kommen weiterhin an. Prüfen Sie, ob die Änderung den Collector erreicht hat und ob jeder Sender über ihn läuft."
+      },
+      "drops": {
+        "title": "Vom Collector verworfene Punkte",
+        "card": "Verworfene Punkte",
+        "counted": "{dropped} von {total}",
+        "since": "Vom Collector gezählt seit {time}.",
+        "notMeasured": "Nicht gemessen",
+        "notMeasuredNote": "Das bedeutet nicht, dass nichts verworfen wurde.",
+        "none": "Der Collector meldet keine verworfenen Punkte.",
+        "lost": "Der Collector hat Zählungen verloren. Ein verworfener Punkt einer zusammengeführten Serie ist ein ganzes Fenster dieser Serie, in dem jeder Sender mitgezählt wird.",
+        "reason": {
+          "late": "{count} kam zu spät: Ein neueres Fenster seiner Serie wurde bereits geschrieben. | {count} kamen zu spät: Ein neueres Fenster ihrer Serie wurde bereits geschrieben.",
+          "olderStart": "{count} begann vor dem zusammengeführten Zähler: Der vorherige Messwert eines Senders war älter als das erste Fenster des Zählers. | {count} begannen vor dem zusammengeführten Zähler: Der vorherige Messwert eines Senders war älter als das erste Fenster des Zählers.",
+          "other": "{count} mit dem Fehler {error}."
+        },
+        "scope": "Die Zählung umfasst jeden deltatocumulative-Prozessor des Collectors: diese Label-Zusammenführung und alle, die Sie selbst hinzugefügt haben. Sie sagt nicht, welcher einen Punkt verworfen hat. | Die Zählung umfasst jeden deltatocumulative-Prozessor des Collectors: {count} Label-Zusammenführungen und alle, die Sie selbst hinzugefügt haben. Sie sagt nicht, welcher einen Punkt verworfen hat.",
+        "restarts": "The Collector restarted or loaded a new configuration once, at {time}. The merged counter started again from 0, which rate and increase treat as a counter reset. | The Collector restarted or loaded a new configuration {count} times, last at {time}. Each time the merged counter started again from 0, which rate and increase treat as a counter reset.",
+        "seen": "Letzte Meldung: {time}.",
+        "noPoints": "Der Collector, der diese Zusammenführung ausführt, meldet an diese Organisation, hat aber noch keinen zusammengeführten Punkt gezählt.",
+        "collectors": "{count} Collectors haben diese Zusammenführung gleichzeitig ausgeführt. Jeder schreibt seinen eigenen Teil der Gesamtsumme in dieselbe Serie, daher ist der zusammengeführte Zähler falsch. Leiten Sie jeden Sender durch einen einzigen Collector.",
+        "cutShort": "Die Zählung wurde abgebrochen, daher lassen sich verworfene Punkte nicht ermitteln. Öffnen Sie sie später erneut.",
+        "failed": "Die Zählung ist fehlgeschlagen: {error}",
+        "notReadable": "Sie benötigen Lesezugriff auf {streams}, um zu sehen, was der Collector verworfen hat.",
+        "notSent": {
+          "fleet": "Kein Collector, der diese Zusammenführung ausführt, hat seit der Änderung seine eigenen Metriken an diese Organisation gemeldet. Fleet-Collectors melden jede Minute.",
+          "collector_manual": "Kein Collector, der diese Zusammenführung ausführt, hat seine eigenen Metriken an diese Organisation gemeldet, daher sind verworfene Punkte nicht sichtbar. Fügen Sie dies zur Konfiguration des Collectors hinzu:"
+        }
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42131,7 +42337,8 @@
       "alert": "Alarm",
       "pipeline": "Pipeline",
       "anomaly_detection": "Anomalieerkennung",
-      "saved_views": "gespeicherte Ansichten"
+      "saved_views": "gespeicherte Ansichten",
+      "slo": "SLO"
     },
     "patterns": {
       "about": "Über diese Muster",
@@ -42154,7 +42361,6 @@
     "merge": {
       "open": "Zusammenführung analysieren",
       "title": "Labels zusammenführen",
-      "subTitle": "Vorschau für das Zusammenführen von {count} Label; nichts wird geändert. | Vorschau für das Zusammenführen von {count} Labels; nichts wird geändert.",
       "saves": "Was das Zusammenführen einspart",
       "period": "Ungefähre aktive Zeitreihen in der letzten {minutes} Minute: {range}. | Ungefähre aktive Zeitreihen in den letzten {minutes} Minuten: {range}.",
       "notCounted": "Nicht gezählt.",
@@ -42194,11 +42400,16 @@
         "objectsNotScanned": "Noch kein abgeschlossener Lauf hat die gespeicherten Objekte gescannt.",
         "runErrors": "Der letzte Lauf endete mit Fehlern, daher fehlen möglicherweise einige Angaben: {error}",
         "objectsNotChecked": "Diese Arten gespeicherter Objekte werden nicht geprüft: {kinds}.",
-        "labelLookups": "Label- und Zeitreihenabfragen über die Prometheus API werden nicht aufgezeichnet.",
-        "attributeMapping": "Aus welchem Collector-Attribut jedes Label stammt, ist nicht bestätigt.",
-        "notACounter": "Nur kumulative Zähler werden aggregiert; diese Metrik ist ein {type}."
-      }
-    }
+        "labelLookups": "Label- und Zeitreihenabfragen über die Prometheus API werden nicht aufgezeichnet."
+      },
+      "config": "Empfohlene Collector-Konfiguration",
+      "configIntro": "Sie entfernt {labels} am Collector. Die Metrik behält ihren Namen.",
+      "configExisting": "Eine Regel führt bereits {labels} dieser Metrik zusammen. Um andere Labels zusammenzuführen, nehmen Sie diese Regel zuerst aus der Liste der angewendeten Regeln.",
+      "configByHand": "Fügen Sie dies dem Collector hinzu, kommen Sie dann zurück und klicken Sie auf Ich habe es angewendet.",
+      "checking": "Konfiguration wird vorbereitet…"
+    },
+    "subtitle": "Ungenutzte, überdimensionierte und sensible Telemetrie finden und darauf reagieren",
+    "lastRun": "Letzter Lauf: {date}, {time}"
   },
   "secrets": {
     "title": "Secrets",
@@ -42212,35 +42423,34 @@
     "storeDisabledDesc": "Ihre Lizenz enthält nicht den Secret-Speicher, oder dieser Cluster kann ihn nicht betreiben. Wenden Sie sich an Ihren Administrator.",
     "emptyTitle": "Noch keine Secrets",
     "emptyDesc": "Speichern Sie einen Wert einmal und referenzieren Sie ihn dann per Namen. Werte sind nur schreibbar: Niemand kann sie zurücklesen.",
-    "emptyActionDesc": "Speichern Sie einen Wert oder verweisen Sie auf einen Cloud-Secret-Manager",
+    "emptyActionDesc": "Einen Wert in OpenObserve speichern oder einen aus einem externen Vault verknüpfen",
     "search": "Secrets durchsuchen",
     "colName": "Name",
     "colDescription": "Beschreibung",
-    "colSource": "Quelle",
+    "colSource": "Gespeichert in",
     "colUsedBy": "Verwendet von",
     "colUpdated": "Aktualisiert",
-    "sourceLocal": "Lokal",
-    "sourceCloud": "Cloud-Secret",
+    "sourceExternal": "Externer Vault",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time} von {user}",
     "saved": "Secret {name} gespeichert",
     "drawer": {
       "addTitle": "Neues Secret",
       "editTitle": "Secret bearbeiten",
+      "viewTitle": "Secret",
       "name": "Name",
       "nameHelp": "Buchstaben, Ziffern und _, beginnend mit einem Buchstaben oder _. Kann später nicht geändert werden.",
       "namePlaceholder": "z. B. {example}",
       "readOnlyHelp": "Kann nicht geändert werden.",
       "description": "Beschreibung",
       "descriptionPlaceholder": "Wofür dieser Wert verwendet wird",
-      "source": "Quelle",
-      "sourceLocal": "Lokaler Wert",
-      "sourceCloud": "Cloud-Secret",
+      "source": "Gespeichert in",
+      "sourceExternal": "Externer Vault",
       "sourceHelp": "Kann später nicht geändert werden.",
-      "sourceCloudHelp": "Wird bei Verwendung aus einem externen Vault gelesen. Kann später nicht geändert werden.",
-      "sourceNoManageHelp": "Cloud-Secret erfordert die Berechtigung zur Verwaltung externer Vaults. Kann später nicht geändert werden.",
+      "sourceExternalHelp": "Wird bei jeder Verwendung aus dem externen Vault gelesen. Kann später nicht geändert werden.",
+      "sourceNoManageHelp": "Geheimnisse aus externen Vaults erfordern die Berechtigung zur externen Vault-Verwaltung. Kann später nicht geändert werden.",
       "value": "Wert",
-      "valueHelp": "Nur Schreibzugriff. Mindestens 4 Zeichen.",
+      "valueHelp": "Nur schreibbar. Werte kürzer als 4 Bytes werden in Antworten oder Logs nicht maskiert.",
       "valuePlaceholder": "Wert eingeben",
       "showValue": "Wert anzeigen",
       "hideValue": "Wert ausblenden",
@@ -42262,14 +42472,15 @@
       "versionHelpAzure": "Versions-ID.",
       "jsonKey": "JSON-Schlüssel",
       "jsonKeyHelp": "Für ein JSON-Secret: ein Feld auf oberster Ebene.",
-      "pointerReadonly": "Um zu ändern, woher dieses Secret gelesen wird, ist die Berechtigung zur Verwaltung externer Vaults erforderlich."
+      "pointerReadonly": "Um zu ändern, woher dieses Secret gelesen wird, ist die Berechtigung zur Verwaltung externer Vaults erforderlich.",
+      "shortValueWarning": "{name} ist kürzer als 4 Byte und wird daher in Antworten und Logs nicht maskiert."
     },
     "errors": {
       "nameInvalid": "Buchstaben, Ziffern und _ verwenden, beginnend mit einem Buchstaben oder _.",
       "nameTaken": "Ein Secret mit diesem Namen existiert bereits.",
       "nameReferenced": "Etwas verweist bereits auf diesen Namen. Anderen Namen wählen.",
-      "valueTooShort": "Mindestens 4 Zeichen verwenden.",
       "backendRequired": "Externen Vault auswählen.",
+      "locatorRequired": "Geben Sie an, wo das Secret im Tresor gespeichert ist.",
       "notFound": "Dieses Secret oder dieser externe Vault existiert nicht mehr.",
       "forbiddenLead": "Sie haben keine Berechtigung, dieses Secret zu ändern.",
       "forbiddenDetail": "Wenden Sie sich an Ihren Administrator, wenn Sie glauben, Zugriff haben zu sollen.",
@@ -42286,7 +42497,7 @@
     },
     "backends": {
       "emptyTitle": "Noch keine externen Vaults",
-      "emptyDesc": "Ein externer Vault ist ein Cloud-Konto, aus dem OpenObserve Secrets liest. Es wird nur gelesen, nie geschrieben.",
+      "emptyDesc": "Ein externer Vault ist ein Secret-Manager-Konto, aus dem OpenObserve Geheimnisse liest. Es wird nur gelesen; OpenObserve schreibt niemals dorthin.",
       "emptyActionDesc": "{first}, {second} oder {third}",
       "search": "Externe Vaults durchsuchen",
       "forbiddenDesc": "Die Verwaltung externer Vaults erfordert eine eigene Berechtigung. Wenden Sie sich an Ihren Administrator, wenn Sie glauben, Zugriff haben zu sollen.",
@@ -42382,6 +42593,8 @@
       "createPersists": "Das Secret wird jetzt erstellt, auch wenn Sie dieses Formular ohne Speichern verlassen.",
       "valueHelp": "Nur schreibbar. Niemand kann es zurücklesen.",
       "uses": "Wird von {names} verwendet.",
+      "usesNoRedirect": "Verwendet {names}. Weiterleitungen werden nicht befolgt.",
+      "noRedirect": "Weiterleitungen werden nicht befolgt.",
       "row": {
         "noUse": "Sie können dieses Secret nicht verwenden",
         "insecure": "Wird nur über https gesendet"
@@ -42400,7 +42613,13 @@
         "insecureTransport": "Ein Secret wird nur über https gesendet.",
         "refTypo": "Schreiben Sie eine Referenz als {example}, ohne Leerzeichen.",
         "storeDisabled": "Secrets sind hier nicht verfügbar.",
-        "fieldRefused": "Dieses Feld kann kein Secret enthalten."
+        "fieldRefused": "Dieses Feld kann kein Secret enthalten.",
+        "followsRedirects": "Ein Secret wird nur von einer Prüfung gesendet, die Weiterleitungen nicht folgt. Schalten Sie „Weiterleitungen folgen“ aus.",
+        "nameAmbiguous": "Zwei Secrets passen zu dieser Referenz, da sich ihre Namen nur in der Groß-/Kleinschreibung unterscheiden. Benennen Sie eines um.",
+        "authzUnavailable": "Berechtigungen konnten nicht geprüft werden. Versuchen Sie es in ein paar Minuten erneut.",
+        "fetchUnavailable": "Der externe Vault ist nicht erreichbar. Versuchen Sie es in ein paar Minuten erneut.",
+        "fetchFailed": "Ein referenziertes Secret konnte nicht aus seinem externen Vault gelesen werden.",
+        "slackRefNotAllowed": "Nur das Client-Secret kann aus dem Secret-Speicher kommen."
       }
     },
     "platform": {

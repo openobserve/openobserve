@@ -1124,6 +1124,10 @@
       "notifyFailingHint": "此規則已觸發，但其最近一次通知未能送達。請在「歷程記錄」中檢查其通知目標。",
       "correlationWindow": "由關聯規則的時間跨度決定",
       "createForbidden": "建立偵測需要安全權限",
+      "columnsForbidden": "新增此規則讀取的欄位需要對你可讀取的安全資料來源擁有安全作者權限",
+      "columnsFailed": "無法新增此規則讀取的欄位",
+      "columnsRefused": "無法新增此規則讀取的欄位：{reason}",
+      "unseenNotSource": "{stream} 不是安全資料來源，因此無法新增此規則讀取的欄位（{fields}）。請先將該串流納入安全資料來源。",
       "preview": {
         "run": "以歷史資料預覽",
         "hint": "依排程器的方式在所選範圍內執行規則，並說明會觸發哪些項目",
@@ -1771,12 +1775,10 @@
       "remove": {
         "action": "移除",
         "title": "移除指標",
-        "message": "要從 {table} 移除 {indicator} 嗎？系統會讀取清單後在缺少該項的情況下寫回，其餘每一列都保持原樣。此操作並非原子性：執行期間其他人新增至 {table} 的指標將會遺失。",
+        "message": "要從 {table} 移除 {indicator} 嗎？伺服器會移除含有該項目的每一列，並保留其他所有列與欄。對 {table} 的編輯會逐一執行，若移除失敗會還原清單。",
         "confirm": "移除",
         "done": "已移除 {indicator} | 已移除 {n} 列含 {indicator} 的資料",
         "failed": "無法移除該指標",
-        "tooLarge": "{table} 有 {n} 列，超過此頁面可讀取的數量，因此無法安全地重寫。請在「擴充資料表」頁面編輯。",
-        "unverified": "{table} 無法完整讀取，因此無法安全地重寫。請再試一次，或至「擴充資料表」頁面編輯。",
         "feedHint": "此清單會從情報來源更新；請在情報來源端移除該指標。",
         "feedUnknown": "無法檢查此清單是否由 URL 提供。請重新載入頁面以移除指標。",
         "notFound": "{indicator} 已不在 {table} 中；可能已被移除。"
@@ -1829,7 +1831,6 @@
         "allPresent": "所有入侵指標都已在 {table} 中",
         "addedSkippedDupes": "已將 {n} 個入侵指標新增至 {table}；{dupes} 個已存在 | 已將 {n} 個入侵指標新增至 {table}；{dupes} 個已存在",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} 沒有 indicator、ioc 或 value 欄位，因此無法將入侵指標新增至其中。請選擇其他清單。",
         "replaceTitle": "取代清單",
         "replaceMessage": "關閉附加後匯入會完全取代 {table}：所有現有資料列、其欄位與設定都會被移除，只保留此檔案的入侵指標。",
         "replaceConfirm": "取代",

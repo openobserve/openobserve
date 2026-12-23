@@ -64,6 +64,15 @@ The PAT used by the engine report jobs for cross-repo PR-URL lookups is the exis
 `shards[]` (`{name, conclusion, duration_sec}` per matrix shard),
 `tests_total`, `tests_passed`, `tests_failed`, `tests_flaky`, `tests_skipped`.
 
+### `ci_test_results`
+One row per test that did not simply pass. `status` is one of:
+- `flaky`: failed, then passed on the in-shard retry.
+- `failed`: failed every try of this attempt.
+- `recovered_on_rerun`: failed in an earlier attempt of the same run, then passed first try in this one
+  (UI tests in `playwright.yml` only). The earlier attempt's `failed` row stays.
+
+To count flaky tests, use `status IN ('flaky', 'recovered_on_rerun')`. A test gets at most one of these per attempt.
+
 ### `ci_docgen`
 `source_repo`, `pr_number`, `dry_run`, `mode` (dryrun/full),
 `outcome` (`gated_out`|`triaged`|`no_docs_needed`|`docs_pr_opened`|`failed`),

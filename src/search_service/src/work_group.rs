@@ -13,543 +13,317 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::{get_config, meta::cluster::Node, metrics, utils::took_watcher::TookWatcher};
+use std::time::Instant;
+
+use config::{
+    get_config,
+    meta::{cluster::Node, search::SearchEventType},
+    metrics,
+};
 use infra::{
+    dist_lock,
     errors::{Error, Result},
     file_list::FileId,
 };
 #[cfg(feature = "enterprise")]
 use {
     crate::QueryPhase,
-    config::meta::search::SearchEventType,
-    infra::{dist_lock, errors::ErrorCodes},
-    o2_enterprise::enterprise::search::{WorkGroup, work_group::ConcurrencyStatus},
+    infra::errors::ErrorCodes,
+    o2_enterprise::enterprise::search::{
+        WorkGroup,
+        work_group::{ConcurrencyStatus, predict},
+    },
+    std::time::Duration,
     tokio::sync::oneshot,
 };
 
 use super::{QueryTracker, utils::AsyncDefer};
-use crate::datafusion::request::Request;
 
-/// Guard that automatically releases work group lock when dropped
-pub struct DeferredLock {
-    pub took_wait: usize,
-    #[cfg(feature = "enterprise")]
-    pub work_group: Option<WorkGroup>,
-    pub work_group_str: String,
-    _guard: AsyncDefer,
+/// A search that asks for a place in its work group's queue.
+pub struct QueuedSearch<'a> {
+    pub query_tracker: &'a QueryTracker,
+    pub org_id: &'a str,
+    pub user_id: Option<&'a str>,
+    pub search_type: Option<SearchEventType>,
+    pub deadline: Instant,
+    /// Names the search in logs and errors.
+    pub caller: &'a str,
 }
 
-/// The shared state one admission touches: the NATS admission lock and the search queue.
-#[cfg(feature = "enterprise")]
-struct QueueAdmission<'a> {
-    trace_id: &'a str,
-    locker_key: &'a str,
-    work_group: &'a WorkGroup,
-    org_id: &'a str,
-    user_id: Option<&'a str>,
-    search_type: Option<SearchEventType>,
-}
-
-#[cfg(feature = "enterprise")]
-impl QueueAdmission<'_> {
-    /// Whether the search waits holding the admission lock, so it admits in arrival order.
-    fn in_order(&self) -> bool {
-        self.search_type != Some(SearchEventType::PublicDashboard)
+impl QueuedSearch<'_> {
+    /// OSS runs every search in one group.
+    #[cfg(not(feature = "enterprise"))]
+    pub fn pick_work_group(&self, _nodes: &[Node], _files: Option<&[&FileId]>) -> String {
+        "global".to_string()
     }
 
-    async fn lock(&self, secs: u64) -> Result<Option<dist_lock::Locker>> {
-        let cfg = get_config();
-        if cfg.common.local_mode || !cfg.common.feature_query_queue_enabled {
+    /// Predicts the group from the files to scan; a search without a file list (PromQL) is short.
+    #[cfg(feature = "enterprise")]
+    pub fn pick_work_group(&self, nodes: &[Node], files: Option<&[&FileId]>) -> WorkGroup {
+        let Some(files) = files else {
+            return WorkGroup::Short;
+        };
+
+        let is_background = self.search_type.is_some_and(|st| st.is_background());
+        let work_group = predict(nodes, files, is_background);
+        self.query_tracker.set_work_group(work_group.clone());
+        work_group
+    }
+
+    /// Waits for the queue lock, which the search holds until the returned place is dropped.
+    #[cfg(not(feature = "enterprise"))]
+    #[tracing::instrument(
+        name = "service:search:work_group:check",
+        skip_all,
+        fields(caller = self.caller)
+    )]
+    pub async fn enter_queue(&self, work_group: &str) -> Result<AsyncDefer> {
+        let lock = self.lock(work_group).await?;
+
+        let trace_id = self.query_tracker.trace_id().to_string();
+        let caller = self.caller.to_string();
+        Ok(AsyncDefer::new(async move {
+            if let Err(e) = dist_lock::unlock_with_trace_id(&trace_id, &lock).await {
+                log::error!("[trace_id {trace_id}] {caller}->search: failed to unlock: {e:?}");
+            }
+        }))
+    }
+
+    /// Waits until the global, org and user limits of the group have room, then adds the search's
+    /// queue row, which goes away when the returned place is dropped.
+    #[cfg(feature = "enterprise")]
+    #[tracing::instrument(
+        name = "service:search:work_group:check",
+        skip_all,
+        fields(caller = self.caller, user_id = self.user_id, work_group = ?work_group)
+    )]
+    pub async fn enter_queue(&self, work_group: &WorkGroup) -> Result<AsyncDefer> {
+        let abort = self
+            .query_tracker
+            .abort_receiver(QueryPhase::Queued)
+            .map_err(|e| {
+                self.canceled(&format!(
+                    "request canceled, missing work-group registration: {e}"
+                ))
+            })?;
+
+        // Boxed: the nested admission future otherwise overflows the layout depth of its callers.
+        Box::pin(self.admit(work_group, abort)).await
+    }
+
+    #[cfg(feature = "enterprise")]
+    async fn admit(
+        &self,
+        work_group: &WorkGroup,
+        mut abort: oneshot::Receiver<()>,
+    ) -> Result<AsyncDefer> {
+        // A public build waits outside the lock, so its full per-type cap does not block the group.
+        let in_order = self.search_type != Some(SearchEventType::PublicDashboard);
+
+        let place = loop {
+            if !in_order {
+                self.wait_for_room(work_group, &mut abort).await?;
+            }
+            if let Some(place) = self.admit_locked(work_group, in_order, &mut abort).await? {
+                break place;
+            }
+        };
+
+        // A cancel during the attempt would otherwise run the search; returning drops `place`.
+        self.check_canceled(&mut abort)?;
+        Ok(place)
+    }
+
+    /// Admits under the queue lock. In order, it waits for room holding the lock, so searches
+    /// queued on it keep their order; otherwise a group that filled up again gives `None`.
+    #[cfg(feature = "enterprise")]
+    async fn admit_locked(
+        &self,
+        work_group: &WorkGroup,
+        in_order: bool,
+        abort: &mut oneshot::Receiver<()>,
+    ) -> Result<Option<AsyncDefer>> {
+        let trace_id = self.query_tracker.trace_id();
+        let lock = self.lock(&work_group.to_string()).await?;
+
+        let admitted = self.admit_with_room(work_group, in_order, abort).await;
+
+        match dist_lock::unlock_with_trace_id(trace_id, &lock).await {
+            Ok(()) => admitted,
+            // Dropping the admitted place frees it.
+            Err(e) if matches!(admitted, Ok(Some(_))) => Err(e),
+            Err(e) => {
+                log::warn!(
+                    "[trace_id {trace_id}] search: unlock failed after a refused attempt: {e}"
+                );
+                admitted
+            }
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    async fn admit_with_room(
+        &self,
+        work_group: &WorkGroup,
+        in_order: bool,
+        abort: &mut oneshot::Receiver<()>,
+    ) -> Result<Option<AsyncDefer>> {
+        if in_order {
+            self.wait_for_room(work_group, abort).await?;
+        } else if self.need_wait(work_group).await?.0 {
             return Ok(None);
         }
-        dist_lock::lock_with_trace_id(self.trace_id, self.locker_key, secs)
-            .await
-            .map_err(|e| Error::Message(e.to_string()))
+
+        self.check_canceled(abort)?;
+        self.insert(work_group).await.map(Some)
     }
 
-    async fn unlock(&self, lock: Option<dist_lock::Locker>) -> Result<()> {
-        dist_lock::unlock_with_trace_id(self.trace_id, &lock).await
+    /// Polls the group's limits until they have room for the search.
+    #[cfg(feature = "enterprise")]
+    async fn wait_for_room(
+        &self,
+        work_group: &WorkGroup,
+        abort: &mut oneshot::Receiver<()>,
+    ) -> Result<()> {
+        let (trace_id, caller) = (self.query_tracker.trace_id(), self.caller);
+        let mut waited = false;
+        loop {
+            // A cancel may have come while the search waited for the queue lock.
+            self.check_canceled(abort)?;
+            if Instant::now() >= self.deadline {
+                return Err(self.timed_out());
+            }
+
+            let (wait, status) = self.need_wait(work_group).await?;
+            if !wait {
+                if waited {
+                    log::info!(
+                        "[trace_id {trace_id}] {caller}: approved in work_group: {status:?}"
+                    );
+                }
+                return Ok(());
+            }
+            if !waited {
+                log::info!("[trace_id {trace_id}] {caller}: waiting in work_group: {status:?}");
+                waited = true;
+            }
+
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+                _ = &mut *abort => return Err(self.canceled("waiting in queue was canceled")),
+            }
+        }
     }
 
-    async fn need_wait(&self) -> Result<(bool, ConcurrencyStatus)> {
-        self.work_group
+    #[cfg(feature = "enterprise")]
+    async fn need_wait(&self, work_group: &WorkGroup) -> Result<(bool, ConcurrencyStatus)> {
+        work_group
             .need_wait(Some(self.org_id), self.user_id, self.search_type)
             .await
             .map_err(|e| Error::Message(e.to_string()))
     }
 
-    async fn process(&self) -> Result<()> {
-        self.work_group
-            .process(
-                self.trace_id,
-                Some(self.org_id),
-                self.user_id,
-                self.search_type,
-            )
-            .await
-            .map_err(|e| Error::Message(e.to_string()))
-    }
-
-    /// Deletes this search's queue row; owned so a drop guard can run it.
-    fn release(&self) -> impl Future<Output = Result<()>> + Send + 'static {
-        let (work_group, trace_id) = (self.work_group.clone(), self.trace_id.to_string());
-        let (org_id, user_id) = (self.org_id.to_string(), self.user_id.map(str::to_string));
-        async move {
-            work_group
-                .done(&trace_id, Some(&org_id), user_id.as_deref())
-                .await
-                .map_err(|e| Error::Message(e.to_string()))
-        }
-    }
-}
-
-/// OSS version: Uses distributed lock for concurrency control
-#[cfg(not(feature = "enterprise"))]
-#[tracing::instrument(
-    name = "service:search:work_group:check",
-    skip_all,
-    fields(caller = caller)
-)]
-pub async fn check_work_group(
-    query_tracker: &QueryTracker,
-    org_id: &str,
-    timeout: u64,
-    stop_watch: &mut TookWatcher,
-    caller: &str,
-) -> Result<DeferredLock> {
-    let trace_id = query_tracker.trace_id();
-    let cfg = get_config();
-    let work_group_str = "global".to_string();
-
-    let locker_key = format!("/search/cluster_queue/{work_group_str}");
-    let locker = if cfg.common.local_mode || !cfg.common.feature_query_queue_enabled {
-        None
-    } else {
-        infra::dist_lock::lock_with_trace_id(trace_id, &locker_key, timeout)
-            .await
-            .map_err(|e| {
-                metrics::QUERY_PENDING_NUMS
-                    .with_label_values(&[org_id])
-                    .dec();
-                Error::Message(e.to_string())
-            })?
-    };
-
-    let took_wait = stop_watch.record_split("queue_wait").as_millis() as usize;
-    log::info!("[trace_id {trace_id}] {caller}->search: wait in queue took: {took_wait} ms");
-
-    // Create cleanup guard
-    let trace_id_owned = trace_id.to_string();
-    let caller_owned = caller.to_string();
-    let guard = AsyncDefer::new(async move {
-        if let Err(e) = infra::dist_lock::unlock_with_trace_id(&trace_id_owned, &locker).await {
-            log::error!(
-                "[trace_id {trace_id_owned}] {caller_owned}->search: failed to unlock: {e:?}"
-            );
-        }
-    });
-
-    Ok(DeferredLock {
-        took_wait,
-        work_group_str,
-        _guard: guard,
-    })
-}
-
-/// Enterprise version: Uses workgroup concurrency control with waiting
-#[cfg(feature = "enterprise")]
-#[allow(clippy::too_many_arguments)]
-#[tracing::instrument(
-    name = "service:search:work_group:check",
-    skip_all,
-    fields(caller = caller, work_group = ?work_group)
-)]
-pub async fn check_work_group(
-    query_tracker: &QueryTracker,
-    org_id: &str,
-    user_id: Option<&str>,
-    search_type: Option<SearchEventType>,
-    timeout: u64,
-    work_group: WorkGroup,
-    stop_watch: &mut TookWatcher,
-    caller: &str,
-) -> Result<DeferredLock> {
-    let trace_id = query_tracker.trace_id();
-    let work_group_str = work_group.to_string();
-    let locker_key = format!("/search/cluster_queue/{work_group_str}");
-
-    // Check all three concurrency levels (global, org, user) and add to the workgroup queue
-    let slot = work_group_checking(
-        query_tracker,
-        stop_watch,
-        org_id,
-        timeout,
-        &locker_key,
-        &work_group,
-        user_id,
-        search_type,
-        caller,
-    )
-    .await?;
-
-    let took_wait = stop_watch.record_split("queue_wait").as_millis() as usize;
-    log::info!("[trace_id {trace_id}] {caller}->search: wait in queue took: {took_wait} ms");
-
-    let org_id_owned = org_id.to_string();
-    let guard = AsyncDefer::new(async move {
-        // Dropping the slot deletes this search's queue row.
-        drop(slot);
-        metrics::QUERY_RUNNING_NUMS
-            .with_label_values(&[&org_id_owned])
-            .dec();
-    });
-
-    Ok(DeferredLock {
-        took_wait,
-        work_group: Some(work_group),
-        work_group_str,
-        _guard: guard,
-    })
-}
-
-/// Waits for a slot and admits the search: in arrival order under the admission lock, or for a
-/// public build by polling outside it so a full per-type cap does not block the group.
-#[cfg(feature = "enterprise")]
-#[allow(clippy::too_many_arguments)]
-#[tracing::instrument(name = "service:search:work_group:checking", skip_all, fields(user_id = user_id))]
-pub async fn work_group_checking(
-    query_tracker: &QueryTracker,
-    stop_watch: &mut TookWatcher,
-    org_id: &str,
-    timeout: u64,
-    locker_key: &str,
-    work_group: &WorkGroup,
-    user_id: Option<&str>,
-    search_type: Option<SearchEventType>,
-    caller: &str,
-) -> Result<AsyncDefer> {
-    let trace_id = query_tracker.trace_id();
-    let abort_receiver = match query_tracker.abort_receiver(QueryPhase::Queued) {
-        Ok(receiver) => receiver,
-        Err(err) => {
-            metrics::QUERY_PENDING_NUMS
-                .with_label_values(&[org_id])
-                .dec();
-            log::warn!(
-                "[trace_id {trace_id}] search->cluster: request canceled, missing work-group registration: {err}"
-            );
-            return Err(Error::ErrorCode(ErrorCodes::SearchCancelQuery(format!(
-                "[trace_id {trace_id}] search->cluster: request canceled, missing work-group registration: {err}"
-            ))));
-        }
-    };
-    let admission = QueueAdmission {
-        trace_id,
-        locker_key,
-        work_group,
-        org_id,
-        user_id,
-        search_type,
-    };
-    // Boxed: the nested admission future otherwise overflows the layout depth of its callers.
-    let res = Box::pin(admit(
-        &admission,
-        trace_id,
-        org_id,
-        stop_watch,
-        timeout,
-        abort_receiver,
-        caller,
-    ))
-    .await;
-    if res.is_err() {
-        metrics::QUERY_PENDING_NUMS
-            .with_label_values(&[org_id])
-            .dec();
-    }
-    res
-}
-
-/// Acquire work group lock with automatic work group prediction (enterprise)
-/// or simple distributed lock (OSS)
-///
-/// This is a high-level helper that encapsulates:
-/// - Determining if request is a background task
-/// - Predicting appropriate work group
-/// - Adding work group to search server
-/// - Acquiring the work group lock
-#[cfg(not(feature = "enterprise"))]
-pub async fn acquire_work_group_lock(
-    query_tracker: &QueryTracker,
-    req: &Request,
-    stop_watch: &mut TookWatcher,
-    caller: &str,
-    _nodes: &[Node],
-    _file_id_list_vec: &[&FileId],
-) -> Result<DeferredLock> {
-    check_work_group(
-        query_tracker,
-        &req.org_id,
-        req.timeout as u64,
-        stop_watch,
-        caller,
-    )
-    .await
-}
-
-#[cfg(feature = "enterprise")]
-pub async fn acquire_work_group_lock(
-    query_tracker: &QueryTracker,
-    req: &Request,
-    stop_watch: &mut TookWatcher,
-    caller: &str,
-    nodes: &[Node],
-    file_id_list_vec: &[&FileId],
-) -> Result<DeferredLock> {
-    let search_type = req
-        .search_event_type
-        .as_ref()
-        .and_then(|st| st.parse::<SearchEventType>().ok());
-    let is_background_task = search_type.is_some_and(|st| st.is_background());
-
-    let work_group = o2_enterprise::enterprise::search::work_group::predict(
-        nodes,
-        file_id_list_vec,
-        is_background_task,
-    );
-
-    query_tracker.set_work_group(work_group.clone());
-
-    let user_id = req.user_id.as_deref();
-
-    check_work_group(
-        query_tracker,
-        &req.org_id,
-        user_id,
-        search_type,
-        req.timeout as u64,
-        work_group,
-        stop_watch,
-        caller,
-    )
-    .await
-}
-
-/// Admits the search and returns its slot, which deletes the queue row when dropped.
-#[cfg(feature = "enterprise")]
-async fn admit(
-    adm: &QueueAdmission<'_>,
-    trace_id: &str,
-    org_id: &str,
-    stop_watch: &TookWatcher,
-    timeout: u64,
-    mut abort: oneshot::Receiver<()>,
-    caller: &str,
-) -> Result<AsyncDefer> {
-    let deadline_ms = timeout * 1000;
-    let slot = if adm.in_order() {
-        admit_in_order(
-            adm,
-            trace_id,
-            org_id,
-            stop_watch,
-            deadline_ms,
-            &mut abort,
-            caller,
-        )
-        .await?
-    } else {
-        admit_polling(
-            adm,
-            trace_id,
-            org_id,
-            stop_watch,
-            deadline_ms,
-            &mut abort,
-            caller,
-        )
-        .await?
-    };
-    // A cancel during the attempt would otherwise run the search; returning drops `slot`.
-    if !matches!(abort.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
-        return Err(canceled_in_queue(trace_id));
-    }
-    Ok(slot)
-}
-
-/// Holds the admission lock across the wait, as on main, so searches queued on it admit in order.
-#[cfg(feature = "enterprise")]
-async fn admit_in_order(
-    adm: &QueueAdmission<'_>,
-    trace_id: &str,
-    org_id: &str,
-    stop_watch: &TookWatcher,
-    deadline_ms: u64,
-    abort: &mut oneshot::Receiver<()>,
-    caller: &str,
-) -> Result<AsyncDefer> {
-    let elapsed = stop_watch.total_millis();
-    if elapsed >= deadline_ms {
-        return Err(queue_timeout(trace_id, org_id, caller));
-    }
-    let lock = match adm.lock((deadline_ms - elapsed).div_ceil(1000)).await {
-        Ok(lock) => lock,
-        Err(_) if stop_watch.total_millis() >= deadline_ms => {
-            return Err(queue_timeout(trace_id, org_id, caller));
-        }
-        Err(e) => return Err(e),
-    };
-    let mut waited = false;
-    let admitted = loop {
-        if stop_watch.total_millis() >= deadline_ms {
-            break Err(queue_timeout(trace_id, org_id, caller));
-        }
-        match adm.need_wait().await {
-            Ok((false, status)) => {
-                if waited {
-                    log::info!(
-                        "[trace_id {trace_id}] {caller}: approved in work_group: {status:?}"
+    /// Inserts the queue row with its release guard armed first, so a search dropped after the
+    /// insert still frees its place.
+    #[cfg(feature = "enterprise")]
+    async fn insert(&self, work_group: &WorkGroup) -> Result<AsyncDefer> {
+        let trace_id = self.query_tracker.trace_id();
+        let place = AsyncDefer::new({
+            let (work_group, trace_id) = (work_group.clone(), trace_id.to_string());
+            let (org_id, user_id) = (self.org_id.to_string(), self.user_id.map(str::to_string));
+            let caller = self.caller.to_string();
+            async move {
+                let done = work_group.done(&trace_id, Some(&org_id), user_id.as_deref());
+                if let Err(e) = done.await {
+                    log::error!(
+                        "[trace_id {trace_id}] {caller}->search: failed to release the work group slot: {e:?}"
                     );
                 }
-                break insert(adm, trace_id, caller).await;
             }
-            Ok((true, status)) if !waited => {
-                log::info!("[trace_id {trace_id}] {caller}: waiting in work_group: {status:?}");
-                waited = true;
-            }
-            Ok((true, _)) => {}
-            Err(e) => break Err(e),
-        }
-        tokio::select! {
-            _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {}
-            _ = &mut *abort => break Err(canceled_in_queue(trace_id)),
-        }
-    };
-    match adm.unlock(lock).await {
-        Ok(()) => admitted,
-        // Dropping the admitted slot frees it.
-        Err(e) if admitted.is_ok() => Err(e),
-        Err(e) => {
-            log::warn!("[trace_id {trace_id}] search: unlock failed after a refused attempt: {e}");
-            admitted
-        }
-    }
-}
+        });
 
-/// Polls the caps without the lock until a slot looks free, then admits through `try_admit`.
-#[cfg(feature = "enterprise")]
-async fn admit_polling(
-    adm: &QueueAdmission<'_>,
-    trace_id: &str,
-    org_id: &str,
-    stop_watch: &TookWatcher,
-    deadline_ms: u64,
-    abort: &mut oneshot::Receiver<()>,
-    caller: &str,
-) -> Result<AsyncDefer> {
-    let mut waited = false;
-    loop {
-        let elapsed = stop_watch.total_millis();
-        if elapsed >= deadline_ms {
-            return Err(queue_timeout(trace_id, org_id, caller));
+        work_group
+            .process(trace_id, Some(self.org_id), self.user_id, self.search_type)
+            .await
+            .map_err(|e| Error::Message(e.to_string()))?;
+        Ok(place)
+    }
+
+    /// Takes the queue lock of `work_group` before the deadline; `None` when the queue is off.
+    async fn lock(&self, work_group: &str) -> Result<Option<dist_lock::Locker>> {
+        let cfg = get_config();
+        if cfg.common.local_mode || !cfg.common.feature_query_queue_enabled {
+            return Ok(None);
         }
-        let (wait, status) = adm.need_wait().await?;
-        if !wait {
-            let lock_secs = (deadline_ms - elapsed).div_ceil(1000);
-            if let Some(slot) = try_admit(
-                adm,
-                lock_secs,
-                trace_id,
-                org_id,
-                stop_watch,
-                deadline_ms,
-                caller,
-            )
-            .await?
+
+        let Some(secs) = secs_left(self.deadline) else {
+            return Err(self.timed_out());
+        };
+        let key = format!("/search/cluster_queue/{work_group}");
+        let trace_id = self.query_tracker.trace_id();
+        let lock = dist_lock::lock_with_trace_id(trace_id, &key, secs).await;
+
+        // The lock waits whole seconds, so it can also succeed after the deadline.
+        if Instant::now() >= self.deadline {
+            if let Ok(lock) = &lock
+                && let Err(e) = dist_lock::unlock_with_trace_id(trace_id, lock).await
             {
-                if waited {
-                    log::info!(
-                        "[trace_id {trace_id}] {caller}: approved in work_group: {status:?}"
-                    );
-                }
-                return Ok(slot);
+                log::warn!("[trace_id {trace_id}] search: unlock failed after the deadline: {e}");
             }
-        } else if !waited {
-            log::info!("[trace_id {trace_id}] {caller}: waiting in work_group: {status:?}");
-            waited = true;
+            return Err(self.timed_out());
         }
-        tokio::select! {
-            _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {}
-            _ = &mut *abort => return Err(canceled_in_queue(trace_id)),
+
+        lock.map_err(|e| Error::Message(e.to_string()))
+    }
+
+    fn timed_out(&self) -> Error {
+        metrics::QUERY_TIMEOUT_NUMS
+            .with_label_values(&[self.org_id])
+            .inc();
+        Error::Message(format!(
+            "[trace_id {}] {}->search: request timeout in queue",
+            self.query_tracker.trace_id(),
+            self.caller
+        ))
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn check_canceled(&self, abort: &mut oneshot::Receiver<()>) -> Result<()> {
+        match abort.try_recv() {
+            Err(oneshot::error::TryRecvError::Empty) => Ok(()),
+            _ => Err(self.canceled("waiting in queue was canceled")),
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn canceled(&self, reason: &str) -> Error {
+        let message = format!(
+            "[trace_id {}] search->cluster: {reason}",
+            self.query_tracker.trace_id()
+        );
+        log::warn!("{message}");
+        Error::ErrorCode(ErrorCodes::SearchCancelQuery(message))
     }
 }
 
-/// Takes the admission lock, rechecks every cap, inserts when still free and releases the lock.
-#[cfg(feature = "enterprise")]
-#[allow(clippy::too_many_arguments)]
-async fn try_admit(
-    adm: &QueueAdmission<'_>,
-    lock_secs: u64,
-    trace_id: &str,
-    org_id: &str,
-    stop_watch: &TookWatcher,
-    deadline_ms: u64,
-    caller: &str,
-) -> Result<Option<AsyncDefer>> {
-    let lock = match adm.lock(lock_secs).await {
-        Ok(lock) => lock,
-        Err(_) if stop_watch.total_millis() >= deadline_ms => {
-            return Err(queue_timeout(trace_id, org_id, caller));
-        }
-        Err(e) => return Err(e),
-    };
-    let admitted = match adm.need_wait().await {
-        Ok((false, _)) => insert(adm, trace_id, caller).await.map(Some),
-        Ok((true, _)) => Ok(None),
-        Err(e) => Err(e),
-    };
-    match adm.unlock(lock).await {
-        Ok(()) => admitted,
-        // Dropping the admitted slot frees it.
-        Err(e) if matches!(admitted, Ok(Some(_))) => Err(e),
-        Err(e) => {
-            log::warn!("[trace_id {trace_id}] search: unlock failed after a refused attempt: {e}");
-            admitted
-        }
+/// Whole seconds left before `deadline`, rounded up; `None` once it has passed.
+fn secs_left(deadline: Instant) -> Option<u64> {
+    let left = deadline.checked_duration_since(Instant::now())?;
+    (!left.is_zero()).then(|| (left.as_millis().max(1) as u64).div_ceil(1000))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn secs_left_rounds_up_and_ends_at_the_deadline() {
+        let now = Instant::now();
+        assert_eq!(secs_left(now + Duration::from_millis(1500)), Some(2));
+        assert_eq!(secs_left(now + Duration::from_secs(30)), Some(30));
+        assert_eq!(secs_left(now), None);
+        assert_eq!(secs_left(now - Duration::from_secs(1)), None);
     }
-}
-
-/// Inserts the queue row with its release guard armed first, so a search dropped after the insert
-/// still frees its slot.
-#[cfg(feature = "enterprise")]
-async fn insert(adm: &QueueAdmission<'_>, trace_id: &str, caller: &str) -> Result<AsyncDefer> {
-    let (release, trace_id, caller) = (adm.release(), trace_id.to_string(), caller.to_string());
-    let slot = AsyncDefer::new(async move {
-        if let Err(e) = release.await {
-            log::error!(
-                "[trace_id {trace_id}] {caller}->search: failed to release the work group slot: {e:?}"
-            );
-        }
-    });
-    adm.process().await?;
-    Ok(slot)
-}
-
-#[cfg(feature = "enterprise")]
-fn queue_timeout(trace_id: &str, org_id: &str, caller: &str) -> Error {
-    metrics::QUERY_TIMEOUT_NUMS
-        .with_label_values(&[org_id])
-        .inc();
-    Error::Message(format!(
-        "[trace_id {trace_id}] {caller}->search: request timeout in queue"
-    ))
-}
-
-#[cfg(feature = "enterprise")]
-fn canceled_in_queue(trace_id: &str) -> Error {
-    log::warn!("[trace_id {trace_id}] search->cluster: waiting in queue was canceled");
-    Error::ErrorCode(ErrorCodes::SearchCancelQuery(format!(
-        "[trace_id {trace_id}] search->cluster: waiting in queue was canceled"
-    )))
 }

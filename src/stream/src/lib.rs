@@ -284,6 +284,12 @@ pub async fn create_stream(
             "stream already exists",
         ));
     }
+    if db::compact::retention::is_deleting_stream(org_id, stream_type, stream_name, None) {
+        return Ok(MetaHttpResponse::error_with_header(
+            http::StatusCode::BAD_REQUEST,
+            format!("stream [{stream_name}] is being deleted"),
+        ));
+    }
 
     // create the stream
     let mut fields = Vec::with_capacity(stream.fields.len() + 1);
@@ -840,7 +846,8 @@ async fn search_pattern_conflict(
     added_partition_keys: &[String],
     update: &UpdateSettingsWrapper<PatternAssociation>,
 ) -> Option<String> {
-    if added_partition_keys.is_empty() && update.add.is_empty() {
+    let unchanged = added_partition_keys.is_empty() && update.add.is_empty();
+    if unchanged || !stream_type.support_sdr() {
         return None;
     }
     let schema = infra::schema::get(org_id, stream_name, stream_type)
@@ -2573,5 +2580,54 @@ mod tests {
         .await;
         evict_settings_test_stream(name).await;
         assert_eq!(settings_test_stream(name).await.security, None);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_pattern_blocks_a_partition_key_change_only_where_it_has_an_effect() {
+        use config::meta::stream::ALL_STREAM_TYPES;
+        use o2_enterprise::enterprise::re_patterns::PatternManager;
+
+        const ORG: &str = "sdr_partition_key_org";
+        if PATTERN_MANAGER.get().is_none() {
+            let _ = PATTERN_MANAGER.set(PatternManager::empty());
+        }
+        let manager = PATTERN_MANAGER.get().unwrap();
+        manager.insert_pattern(infra::table::re_pattern::PatternEntry {
+            id: "partition_secret".to_string(),
+            org: ORG.to_string(),
+            name: "partition_secret".to_string(),
+            description: String::new(),
+            created_by: String::new(),
+            created_at: 0,
+            updated_at: 0,
+            pattern: r"SECRETVAL\d+".to_string(),
+        });
+        let association = PatternAssociation {
+            field: "host".to_string(),
+            pattern_id: "partition_secret".to_string(),
+            policy: "Redact".to_string(),
+            apply_at: "AtSearch".to_string(),
+            ..Default::default()
+        };
+        for stream_type in ALL_STREAM_TYPES {
+            manager
+                .update_associations(ORG, stream_type, "s", vec![], vec![association.clone()])
+                .unwrap();
+            let conflict = search_pattern_conflict(
+                ORG,
+                "s",
+                stream_type,
+                &StreamSettings::default(),
+                &["host".to_string()],
+                &UpdateSettingsWrapper::default(),
+            )
+            .await;
+            assert_eq!(
+                conflict.is_some(),
+                stream_type.support_sdr(),
+                "{stream_type}: {conflict:?}"
+            );
+        }
     }
 }

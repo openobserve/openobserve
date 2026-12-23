@@ -55,6 +55,11 @@ describe("tier rules", () => {
     expect(tierAvailable("rowTemplate", ctx(ALL_ON))).toBe(true);
   });
 
+  it("a real-time alert offers no Create incident", () => {
+    expect(tierAvailable("createsIncident", ctx({ kind: "realtime", ...ALL_ON }))).toBe(false);
+    expect(tierAvailable("createsIncident", ctx(ALL_ON))).toBe(true);
+  });
+
   it("a set or revealed setting shows", () => {
     for (const over of [
       { isSet: (id: AlertSettingId) => id === "holdFor" },

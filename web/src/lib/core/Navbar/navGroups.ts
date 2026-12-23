@@ -74,8 +74,8 @@ export const GATE_PREDICATES: Record<string, (c: NavGateContext) => boolean> = {
   telemetryAdvisor: (c) => c.isEnterprise && c.telemetryAdvisorEnabled,
   // `autoresolve_enabled` already folds in the licence and the deployment flag, so a locked licence hides it.
   autoresolve: (c) => c.isEnterprise && c.autoresolveEnabled,
-  // Only enterprise builds register the map's route (cloud builds may not); the map is licensed with Traces.
-  incidentMap: (c) => c.isEnterprise && featureState(c.features, "traces") !== "locked",
+  // Only enterprise builds register the map's route (cloud builds may not); it needs no traces.
+  incidentMap: (c) => c.isEnterprise,
 };
 
 /**
@@ -467,6 +467,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
         requires: "streams",
         gate: "telemetryAdvisor",
         activeOnRoutes: ["telemetryAdvisorSettings"],
+        beta: true,
       },
       // Lit on the config editor too, which is its own route rather than a tab of /fleet.
       {

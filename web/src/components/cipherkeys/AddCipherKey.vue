@@ -140,6 +140,7 @@ import AddEncryptionMechanism from "@/components/cipherkeys/AddEncryptionMechani
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
 import { useEditorDraft } from "@/composables/useEditorDraft";
 import CipherKeysService from "@/services/cipher_keys";
+import { refErrorText } from "@/components/secrets/secretRefs";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm, type FormFieldPath } from "@/lib/forms/Form/useOForm";
@@ -409,6 +410,13 @@ const onFormSubmit = async (value: AddCipherKeyForm) => {
   }
 };
 
+// The access boundary reports a plain 403; it skips a refused secret ref, so that one is shown here.
+const toastSaveFailure = (error: any) => {
+  const refRefusal = refErrorText(t, error?.response?.data?.secret_error);
+  if (!refRefusal && error?.status === 403) return;
+  toast({ variant: "error", message: refRefusal ?? error?.response?.data?.message });
+};
+
 const createCipherKey = async (value: AddCipherKeyForm) => {
   const dismiss = toast({
     variant: "loading",
@@ -434,9 +442,7 @@ const createCipherKey = async (value: AddCipherKeyForm) => {
     finishSave();
   } catch (error: any) {
     dismiss();
-    if (error.status != 403) {
-      toast({ variant: "error", message: error.response?.data?.message });
-    }
+    toastSaveFailure(error);
   }
 };
 
@@ -468,9 +474,7 @@ const updateCipherKey = async (value: AddCipherKeyForm) => {
     finishSave();
   } catch (error: any) {
     dismiss();
-    if (error.status != 403) {
-      toast({ variant: "error", message: error.response?.data?.message });
-    }
+    toastSaveFailure(error);
   }
 };
 

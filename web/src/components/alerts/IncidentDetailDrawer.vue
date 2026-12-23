@@ -628,21 +628,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                     </li>
                                   </ul>
                                 </OPopover>
-                                <OTooltip
+                                <OButton
                                   v-if="mapBuilt"
-                                  :content="tracesLockedReason"
-                                  :disabled="!tracesLocked"
+                                  variant="ghost-primary"
+                                  size="xs"
+                                  data-test="incident-overview-service-graph"
+                                  @click="openServiceGraph"
+                                  >{{ t("alerts.incidents.overview.serviceGraph") }}</OButton
                                 >
-                                  <OButton
-                                    variant="ghost-primary"
-                                    size="xs"
-                                    :icon-left="tracesLocked ? 'lock' : undefined"
-                                    :aria-disabled="tracesLocked || undefined"
-                                    data-test="incident-overview-service-graph"
-                                    @click="openServiceGraph"
-                                    >{{ t("alerts.incidents.overview.serviceGraph") }}</OButton
-                                  >
-                                </OTooltip>
                               </span>
                             </dd>
                           </template>
@@ -1884,11 +1877,9 @@ export default defineComponent({
 
     // Metrics and Traces stay empty for a finding, so only incidents with alerts show them.
     const { openMap, mapBuilt } = useMapIncidentNav();
-    const { locked: tracesLocked, lockedReason: tracesLockedReason } = useLicenseLock("traces");
-    // The Service map reads the service graph, which is licensed with Traces.
-    const serviceMapShown = computed(() => mapBuilt && !tracesLocked.value);
+    const { locked: tracesLocked } = useLicenseLock("traces");
     const shownTabs = computed<IncidentTab[]>(() => {
-      const tabs = serviceMapShown.value
+      const tabs = mapBuilt
         ? tabOrder.value
         : tabOrder.value.filter((tab) => tab !== "serviceGraph");
       return isFinding.value
@@ -1959,7 +1950,7 @@ export default defineComponent({
     };
     const openServiceGraph = () => {
       const [first] = services.value;
-      if (tracesLocked.value || !first) return;
+      if (!first) return;
       void openMap(incidentDetails.value ?? undefined);
     };
     // The service dimension is the Services affected row, so it is not listed twice.
@@ -3060,7 +3051,6 @@ export default defineComponent({
       shownServices,
       moreServices,
       tracesLocked,
-      tracesLockedReason,
       serviceRoute,
       mapBuilt,
       openServiceGraph,
