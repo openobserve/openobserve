@@ -252,8 +252,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         :key="draftFormKey"
         class="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto"
-        :inert="isLoadingPrefill || undefined"
-        :aria-busy="isLoadingPrefill ? 'true' : undefined"
+        :inert="isFormLocked || undefined"
+        :aria-busy="isFormLocked ? 'true' : undefined"
         data-test="add-alert-form-body"
       >
         <div
@@ -1207,7 +1207,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="primary"
           size="sm-action"
           :loading="
-            isSubmitting || saveAwaitsCheck || isLoadingPrefill || (isAnomalyMode && anomalySaving)
+            isSubmitting || saveAwaitsCheck || isFormLocked || (isAnomalyMode && anomalySaving)
           "
           :disabled="silentAutoObserveDraft"
           class="min-w-28"
@@ -1727,7 +1727,11 @@ export default defineComponent({
     };
     // The handoff waits for the restore choice, so a draft decides before any patch lands.
     onMounted(async () => {
-      await alertEditorDraft.start({ keepStored: props.draftKept });
+      try {
+        await alertEditorDraft.start({ keepStored: props.draftKept });
+      } finally {
+        isLoadingAnomaly.value = false;
+      }
       // Its patch is an unsaved change, so the values before it are what Discard goes back to.
       await calibrationHandoff.run(() => {
         if (!unsaved.baseline.value) unsaved.takeBaseline();
@@ -2111,8 +2115,12 @@ export default defineComponent({
       visitedSections.value = new Set([...visitedSections.value, left, ...passed.map((x) => x.id)]);
     });
 
+    // Unlike a prefill, a saved anomaly replaces its name and folder too, so it reads as an edit from first paint.
+    const isLoadingAnomaly = ref(!!alertForm.router.currentRoute.value.params?.anomaly_id);
+    const isFormLocked = computed(() => alertForm.isLoadingPrefill.value || isLoadingAnomaly.value);
     const isEditing = computed(
-      () => alertForm.beingUpdated.value || alertForm.anomalyEditMode.value,
+      () =>
+        alertForm.beingUpdated.value || alertForm.anomalyEditMode.value || isLoadingAnomaly.value,
     );
 
     // Filled by template refs after mount; until then every step renders its slices inline.
@@ -2714,7 +2722,7 @@ export default defineComponent({
 
     // Saving a nameless alert names it from what it watches instead of stopping on the name.
     const saveAlert = async () => {
-      if (alertForm.isLoadingPrefill.value) return;
+      if (isFormLocked.value) return;
       nameDue.value = true;
       await nextTick();
       if (!String(alertForm.form.state.values.name ?? "").trim()) alertAutoName.resetToAuto();
@@ -3344,6 +3352,7 @@ export default defineComponent({
       sectionScrollRef,
       activeSection,
       isEditing,
+      isFormLocked,
       sectionLockedText,
       watchRows,
       showSql,
