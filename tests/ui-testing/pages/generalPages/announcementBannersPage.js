@@ -210,6 +210,8 @@ export class AnnouncementBannersPage {
     async restrictToTestOrg() {
         await this.audienceSome.click();
         await this.orgsSelect.click();
+        // The list is virtualised, so on envs with many orgs the test org is not rendered until filtered.
+        await this.page.locator('[data-test="announcement-editor-orgs-search"]').fill(this.org);
         await this.page.getByRole('option', { name: new RegExp(`\\b${this.org}\\b`) }).click();
         await this.page.keyboard.press('Escape');
     }

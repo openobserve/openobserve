@@ -55,8 +55,8 @@ const view = {
 const write = { id: "r1", target: {}, path: "fleet", fleet: null };
 const at = (name: string) => `[data-test="telemetry-advisor-merge-${name}"]`;
 
-async function mountDrawer(step?: MergeStep) {
-  labelMerge.mockResolvedValue(view);
+async function mountDrawer(step?: MergeStep, answer: Partial<typeof view> = {}) {
+  labelMerge.mockResolvedValue({ ...view, ...answer });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = shallowMount(AdvisorLabelMergeDrawer, {
     props: { open: true, stream: "requests_total", labels: ["pod"] },
@@ -65,6 +65,7 @@ async function mountDrawer(step?: MergeStep) {
       stubs: {
         ODrawer: { template: '<div><slot /><slot name="footer" /></div>' },
         OButton: { template: "<button><slot /></button>" },
+        OText: { template: "<p><slot /></p>" },
         OTruncatedText: { template: "<p><slot /></p>" },
       },
     },
@@ -110,6 +111,24 @@ describe("AdvisorLabelMergeDrawer footer", () => {
   it("offers no save for a metric that cannot be merged", async () => {
     const wrapper = await mountDrawer({ state: "refused" });
     expect(wrapper.find(at("save")).exists()).toBe(false);
+    wrapper.unmount();
+  });
+});
+
+describe("AdvisorLabelMergeDrawer changes", () => {
+  afterEach(() => vi.clearAllMocks());
+
+  it("says once that nothing depends on the labels, and what the merge takes away", async () => {
+    const wrapper = await mountDrawer();
+    expect(wrapper.find(at("loses")).text()).toContain("cannot filter or group new data by pod");
+    expect(wrapper.find(at("changes")).text()).toContain("depends on pod");
+    expect(wrapper.find(at("searches")).find("li").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("lists the saved objects that keep their result", async () => {
+    const wrapper = await mountDrawer(undefined, { unaffected_objects: 2 });
+    expect(wrapper.find(at("impact-unaffected")).text()).toContain("2 other saved objects");
     wrapper.unmount();
   });
 });
