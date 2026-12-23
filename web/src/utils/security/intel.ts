@@ -246,14 +246,6 @@ export function expiresSoon(
   return Number.isFinite(at) && at > nowMs && at - nowMs <= days * 86_400_000;
 }
 
-/** Column a stored row keeps its indicator in; `ioc` and `value` are accepted too. */
-export function indicatorColumnOf(row: Record<string, unknown>): string | null {
-  for (const col of ["indicator", "ioc", "value"]) {
-    if (String(row[col] ?? "").trim()) return col;
-  }
-  return null;
-}
-
 /** A row the backend stores for a header-only upload: every value empty. */
 export function isBlankRow(row: Record<string, unknown>): boolean {
   return Object.entries(row).every(([k, v]) => k === "_timestamp" || v === "" || v == null);
@@ -267,68 +259,4 @@ export function rowColumns(rows: Record<string, unknown>[]): string[] {
       if (key !== "_timestamp" && !cols.includes(key)) cols.push(key);
   }
   return cols;
-}
-
-/** Rows as CSV with exactly the given columns, values written as stored. */
-export function rowsToCsv(columns: string[], rows: Record<string, unknown>[]): string {
-  const lines = [columns.map(csvCell).join(",")];
-  for (const row of rows) lines.push(columns.map((c) => csvCell(row[c])).join(","));
-  return `${lines.join("\n")}\n`;
-}
-
-/** The cell each stored row is matched on when one indicator is removed; "" for blank rows. */
-export const removalCells = (rows: Record<string, unknown>[]) =>
-  rows.map((row) => {
-    if (isBlankRow(row)) return "";
-    const col = indicatorColumnOf(row);
-    return col ? String(row[col]) : "";
-  });
-
-/** Removes one indicator and keeps everything else byte-for-byte; `classified` reads `removalCells(rows)`. */
-export function rowsWithout(
-  rows: Record<string, unknown>[],
-  target: Pick<Indicator, "type" | "indicator">,
-  classified: (Pick<ClassifiedValue, "indicator" | "type"> | null)[],
-): { kept: Record<string, unknown>[]; removed: number } {
-  const kept: Record<string, unknown>[] = [];
-  let removed = 0;
-  rows.forEach((row, index) => {
-    if (isBlankRow(row)) return;
-    const found = classified[index];
-    if (found && found.type === target.type && found.indicator === target.indicator) {
-      removed += 1;
-      return;
-    }
-    const { _timestamp: _ts, ...rest } = row;
-    kept.push(rest);
-  });
-  return { kept, removed };
-}
-
-/** Matches the table's own column set, as the backend refuses a different one on append. */
-export function indicatorToRow(
-  i: Omit<Indicator, "table">,
-  columns: string[],
-): Record<string, string> | null {
-  const byColumn: Record<string, string> = {
-    indicator: i.indicator,
-    ioc: i.indicator,
-    value: i.indicator,
-    type: i.type,
-    severity: i.severity,
-    confidence: String(i.confidence),
-    source: i.source,
-    description: i.description,
-    added_at: i.addedAt,
-    expires_at: i.expiresAt,
-  };
-  const target = ["indicator", "ioc", "value"].find((c) => columns.includes(c));
-  if (!target) return null;
-  const row: Record<string, string> = {};
-  for (const col of columns) {
-    // Only one column receives the indicator; the others of the three stay empty.
-    row[col] =
-      ["indicator", "ioc", "value"].includes(col) && col !== target ? "" : (byColumn[col] ?? "");
-  }
-  return row;
 }

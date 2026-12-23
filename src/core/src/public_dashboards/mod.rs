@@ -2637,20 +2637,25 @@ async fn streams_allowed<'a>(
     streams: impl Iterator<Item = &'a (StreamType, String)>,
 ) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
     use crate::authz::{StreamPermissionResourceType, try_check_stream_permissions};
-    for (stream_type, stream) in streams {
-        let allowed = try_check_stream_permissions(
-            stream,
-            org,
-            user_id,
-            stream_type,
-            StreamPermissionResourceType::Search,
-        )
-        .await?;
-        if !allowed {
-            return Ok(false);
+    let streams: Vec<(StreamType, String)> = streams.cloned().collect();
+    let (org, user_id) = (org.to_string(), user_id.to_string());
+    crate::security::with_security_reads(async move {
+        for (stream_type, stream) in &streams {
+            let allowed = try_check_stream_permissions(
+                stream,
+                &org,
+                &user_id,
+                stream_type,
+                StreamPermissionResourceType::Search,
+            )
+            .await?;
+            if !allowed {
+                return Ok(false);
+            }
         }
-    }
-    Ok(true)
+        Ok(true)
+    })
+    .await
 }
 
 /// Whether `user` may read every cipher key a SQL query names; one that does not parse is denied.
