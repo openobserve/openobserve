@@ -53,6 +53,9 @@ async function applyQueryButton(pm) {
         testLogger.warn('Search response wait timed out, continuing test');
         await pm.page.waitForLoadState('networkidle').catch(() => {});
     }
+    // A streamed search answers 200 at its start; switching tabs before it ends cancels it.
+    await pm.logsPage.waitForRunQueryButton();
+    await pm.logsPage.expectLogsTableVisible();
 }
 
 async function setupQueryAndSwitchToBuild(pm, page, query) {
