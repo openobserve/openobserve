@@ -646,6 +646,7 @@ import {
   releaseVersionsCache,
   selectionKey,
 } from "./llmInsightsCache";
+import { dropFolderPanelCache } from "@/composables/dashboard/usePanelCache";
 import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 import { quantizeRange, queryClient } from "@/composables/query/queryClient";
 import { genAiAgentKeys } from "@/services/gen-ai-agent-mapping.querykeys";
@@ -723,6 +724,8 @@ const localRefreshGen = ref(0);
 let lastPageRefreshKey = props.refreshKey ?? 0;
 const effectiveRefreshKey = computed(() => (props.refreshKey ?? 0) + localRefreshGen.value);
 let disposed = false;
+// True while the latest loadInsights runs, from the stream list and agents through P95.
+const loadInFlight = ref(false);
 const pageLoad = provideInsightsLoad(
   () => [
     store.state.selectedOrganization?.identifier ?? "",
@@ -834,8 +837,6 @@ const agentsLoaded = ref(false);
 // gap. We show the full skeleton instead so the switch feels immediate.
 const switching = ref(false);
 const kpiPending = ref(false);
-// True while the latest loadInsights runs, from the stream list and agents through P95.
-const loadInFlight = ref(false);
 
 // Filter mode: "stream" = view a whole stream; "agent" = view a single agent,
 // whose source stream + trace filter both come from the agents API.
@@ -1100,9 +1101,16 @@ function viewOf(startTime: number, endTime: number): InsightsView {
   };
 }
 // What the panels are asked for. What they show carries the view it was asked for itself.
-const view = computed<InsightsView>((prev) =>
-  sameView(viewOf(props.startTime, props.endTime), prev),
-);
+let viewLoad = pageLoad.signal();
+const view = computed<InsightsView>((prev) => {
+  // Nothing asks between a Cancel and the next load, and the window may change shortly before that load begins.
+  if (prev && pageLoad.isStopped()) return prev;
+  const next = viewOf(props.startTime, props.endTime);
+  // After a Cancel the same view is a new one, so a panel whose query it stopped asks again.
+  const isSameLoad = viewLoad === pageLoad.signal();
+  viewLoad = pageLoad.signal();
+  return isSameLoad ? sameView(next, prev) : next;
+});
 
 const scopeBarRef = ref<{ openAgentPicker: () => void } | null>(null);
 const searchBarRef = ref<{ focus: () => void } | null>(null);
@@ -1329,7 +1337,7 @@ function exitCompareMode() {
 function leaveCompareMode() {
   exitCompareMode();
   if (cancelView?.cancelled.value || loadInFlight.value) return;
-  if (!kpiFits.value) void loadInsights();
+  if (!kpiFits.value || pageLoad.isStopped()) void loadInsights();
 }
 
 async function onCompareRun(payload: {
@@ -2002,6 +2010,8 @@ async function loadInsights(
       inFlightReleaseVersions.clear();
       const orgId = store.state.selectedOrganization?.identifier;
       if (orgId) {
+        // The charts keep their answers there, and one that mounts after this refresh must not restore an older one.
+        void dropFolderPanelCache(orgId, PANEL_CACHE_FOLDER);
         await queryClient.invalidateQueries({
           queryKey: genAiAgentKeys.all(orgId),
           refetchType: "none",

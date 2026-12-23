@@ -327,14 +327,13 @@ async function streamColumns(stream: string): Promise<Set<string>> {
 // Fetched once per stream and awaited by every load, so none runs on another stream's columns.
 let schema: { stream: string; columns: Promise<Set<string>> } | null = null;
 
-function ask() {
+function ask(isPicked = false) {
   const view: AttributionView = { ...props.view, dim: dim.value };
   const { stream, scope } = view;
   const column = FILTER_COLUMNS[view.dim];
-  if (schema?.stream !== stream) schema = { stream, columns: streamColumns(stream) };
-  const { columns } = schema;
-  void load(view, `${view.dim}::${view.cacheKey}`, async (run) => {
-    const known = await columns;
+  const read = async (run: (sql: string) => Promise<any[]>) => {
+    if (schema?.stream !== stream) schema = { stream, columns: streamColumns(stream) };
+    const known = await schema.columns;
     if (!known.has(column)) return { hits: [], columnPresent: false };
     const cols = { hasCostStatus: known.has("gen_ai_usage_cost_status") };
     const sql =
@@ -342,14 +341,19 @@ function ask() {
         ? costByModelSql(stream, scope, cols)
         : costByDimensionSql(stream, column, scope, cols);
     return { hits: await run(sql), columnPresent: true };
-  });
+  };
+  void load(view, `${view.dim}::${view.cacheKey}`, read, isPicked);
 }
 
 function pickDim(next: FilterDim) {
   if (next === dim.value) return;
   dim.value = next;
-  ask();
+  ask(true);
 }
 
-watch(() => props.view, ask, { immediate: true });
+watch(
+  () => props.view,
+  () => ask(),
+  { immediate: true },
+);
 </script>

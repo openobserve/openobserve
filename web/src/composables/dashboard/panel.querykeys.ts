@@ -27,6 +27,7 @@ import { orgKey } from "@/composables/query/keys";
  */
 export const panelKeys = {
   all: (org: string) => orgKey(org, "panels"),
+  folder: (org: string, folderId: string) => orgKey(org, "panels", folderId),
   dashboard: (org: string, folderId: string, dashboardId: string) =>
     orgKey(org, "panels", folderId, dashboardId),
   result: (org: string, folderId: string, dashboardId: string, panelId: string) =>

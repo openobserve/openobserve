@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { inject, onBeforeUnmount, provide, type InjectionKey } from "vue";
+import { inject, onBeforeUnmount, provide, ref, watch, type InjectionKey } from "vue";
 import { useAiCancelViewState, useAiViewKey } from "@/enterprise/composables/useAiCancelView";
 
 /** What a result was asked for. It travels with the result: drills, restores and Cancel read it from there. */
@@ -43,6 +43,8 @@ export interface InsightsLoad {
   fits: (view: Pick<InsightsView, "key"> | null | undefined) => boolean;
   /** The page loads, so a panel with nothing that fits is waiting for it. */
   isLoading: () => boolean;
+  /** The last load was ended and none began since: a panel that mounts now would ask outside of any load. */
+  isStopped: () => boolean;
   /** Runs when the load ends, to stop requests and settle what is shown. */
   onEnd: (handler: () => void) => void;
 }
@@ -56,8 +58,11 @@ export function provideInsightsLoad(selection: () => unknown, isLoading: () => b
   const handlers = new Set<() => void>();
   let controller = new AbortController();
   let closed = false;
+  const stopped = ref(false);
+  watch(isLoading, (loading) => loading && (stopped.value = false), { flush: "sync" });
 
   function end() {
+    stopped.value = true;
     controller.abort();
     if (!closed) controller = new AbortController();
     handlers.forEach((handler) => handler());
@@ -69,6 +74,7 @@ export function provideInsightsLoad(selection: () => unknown, isLoading: () => b
     viewKey,
     fits: (view) => view?.key === viewKey(),
     isLoading,
+    isStopped: () => stopped.value,
     onEnd: (handler) => {
       handlers.add(handler);
       onBeforeUnmount(() => handlers.delete(handler));
@@ -91,6 +97,7 @@ export function useInsightsLoad(): InsightsLoad {
       viewKey: () => "",
       fits: (view) => !!view,
       isLoading: () => false,
+      isStopped: () => false,
       onEnd: () => {},
     }),
     true,

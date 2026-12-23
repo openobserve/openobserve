@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { markRaw, reactive } from "vue";
-import { usePanelCache } from "./usePanelCache";
+import { dropFolderPanelCache, dropPanelCache, usePanelCache } from "./usePanelCache";
 import { queryClient, purgeOrgQueries } from "@/composables/query/queryClient";
 import { idbPersister } from "@/composables/query/persisters";
 // Import the module to ensure window functions are defined
@@ -560,4 +560,42 @@ describe("usePanelCache", () => {
   // Note: Global window functions are covered via integration tests
 
   // Note: Database upgrade path is covered via mocked scenarios in existing tests
+
+  describe("drops", () => {
+    const save = async (dashboard: string) => {
+      const cache = usePanelCache("folder1", dashboard, "panel1", "org1");
+      await cache.savePanelCache({ of: dashboard }, { data: [dashboard] }, {});
+      return cache;
+    };
+
+    it("drops every entry under one folder and no other", async () => {
+      const [a, b] = [await save("d1"), await save("d2")];
+      const other = usePanelCache("folder10", "d1", "panel1", "org1");
+      await other.savePanelCache({}, { data: ["other"] }, {});
+      await dropFolderPanelCache("org1", "folder1");
+      expect([await a.getPanelCache(), await b.getPanelCache()]).toEqual([null, null]);
+      expect((await other.getPanelCache())?.value).toEqual({ data: ["other"] });
+    });
+
+    it.each([
+      ["its folder", () => dropFolderPanelCache("org1", "folder1")],
+      ["the panel", () => dropPanelCache("org1", "folder1", "d1", "panel1")],
+    ])(
+      "a read from disk under way does not put back what a drop of %s removed",
+      async (_, drop) => {
+        let land: (entry: unknown) => void = () => {};
+        const read = vi
+          .spyOn(idbPersister, "retrieveQuery")
+          .mockReturnValueOnce(new Promise((resolve) => (land = resolve)) as any)
+          .mockResolvedValue(undefined as any);
+        const cache = usePanelCache("folder1", "d1", "panel1", "org1");
+        const reading = cache.getPanelCache();
+        await drop();
+        land({ key: {}, value: { data: ["old"] }, cacheTimeRange: {}, timestamp: 1 });
+        expect(await reading).toBeNull();
+        expect(await cache.getPanelCache()).toBeNull();
+        read.mockRestore();
+      },
+    );
+  });
 });

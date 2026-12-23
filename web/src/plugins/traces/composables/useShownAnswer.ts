@@ -53,11 +53,15 @@ export function useShownAnswer<V extends InsightsView, A>(
     asking.value = false;
   }
 
-  /** Shows the answer for `view`; `ask` runs only when it is not cached or the page was refreshed. */
+  /**
+   * Shows the answer for `view`; `ask` runs only when it is not cached or the page was refreshed. A panel that
+   * mounts after a Cancel asks nothing, as the header could not stop it, unless the user picks on it (`isPicked`).
+   */
   async function load(
     view: V,
     cacheKey: string,
     ask: (run: (sql: string) => Promise<any[]>) => Promise<A>,
+    isPicked = false,
   ) {
     const forced = lastRefreshKey !== undefined && view.refreshKey !== lastRefreshKey;
     lastRefreshKey = view.refreshKey;
@@ -68,6 +72,7 @@ export function useShownAnswer<V extends InsightsView, A>(
       last.value = { view: { ...view, startTime, endTime }, answer, partialReasons: null };
       return;
     }
+    if (page.isStopped() && !isPicked) return;
     const mine = seq;
     const signal = page.signal();
     const isLate = () => signal.aborted || mine !== seq;

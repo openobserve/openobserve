@@ -84,7 +84,6 @@ import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import PanelSchemaRenderer from "@/components/dashboards/PanelSchemaRenderer.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
-import { dropPanelCache } from "@/composables/dashboard/usePanelCache";
 import LLMPanelCard from "./LLMPanelCard.vue";
 import { type LLMPanelDef, renderPanelSql } from "./config/llmInsightsPanels";
 import { buildLLMPanelSchema } from "./llmPanelSchema";
@@ -126,6 +125,8 @@ const shownView = shallowRef<InsightsView | null>(null);
 function onRead(chart: { queries?: { startTime: number; endTime: number }[] } | null) {
   const { startTime, endTime } = chart?.queries?.[0] ?? askedView;
   shownView.value = { ...askedView, startTime, endTime };
+  // A run that replaces another starts with `loading` still set, so its first sign is the metadata it clears.
+  if (answer === "asked") answer = "reading";
 }
 
 let answer: "asked" | "reading" | "landed" = "asked";
@@ -135,8 +136,9 @@ function onLoading(isLoading: boolean) {
   else if (answer === "reading") answer = "landed";
 }
 
-// Set by the page's Cancel. It unmounts the renderer, which stops its search or its wait to become visible.
-const isStopped = ref(false);
+// Unmounts the renderer, which stops its search or its wait to become visible. Set from the start for a chart
+// that mounts after a Cancel, whose search the header could not stop.
+const isStopped = ref(page.isStopped());
 watch(
   () => props.view,
   () => {
@@ -147,10 +149,6 @@ watch(
 page.onEnd(() => {
   if (answer === "landed") return;
   isStopped.value = true;
-  // The chart mounts again with the next load, which must not restore what this one was to replace.
-  const org = store.state.selectedOrganization?.identifier ?? "";
-  if (props.folderId && props.dashboardId && chartData.value)
-    void dropPanelCache(org, props.folderId, props.dashboardId, chartData.value.id);
 });
 
 // Chart times are shifted into the viewer's timezone.

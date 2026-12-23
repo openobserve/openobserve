@@ -200,6 +200,8 @@ const partialReasons = computed(() => held.value?.partialReasons ?? null);
 const muted = ref(false);
 let seq = 0;
 let lastRefreshKey = props.refreshKey;
+// The last load wanted a comparison that has not landed.
+let isOwed = false;
 
 const muteKey = () =>
   pair.value
@@ -244,7 +246,7 @@ function unmute() {
   } catch {
     // Storage unavailable: nothing was stored.
   }
-  if (measures.value === null) void load();
+  if (measures.value === null) void load(true);
 }
 
 /** Drops the running comparison; the last one stays. */
@@ -259,9 +261,11 @@ const windowOf = (v: GenAiAgentListItem) => {
   return { start, end: Math.min(start + WATCH_WINDOW_US, Date.now() * 1000) };
 };
 
-async function load() {
+/** `isPicked`: the user asks on the card; after a Cancel nothing else may, as the header could not stop it. */
+async function load(isPicked = false) {
   if (seq > 0) cancelAll();
   const mine = ++seq;
+  isOwed = false;
   const forced = props.refreshKey !== lastRefreshKey;
   lastRefreshKey = props.refreshKey;
   const p = pair.value;
@@ -309,6 +313,8 @@ async function load() {
     last.value = { ...cached, pair: asked, nextUncertain: false, partialReasons: null };
     return;
   }
+  isOwed = true;
+  if (page.isStopped() && !isPicked) return;
   const cacheGen = releaseWatchCache.getGeneration();
   const schema = await getStream(props.stream, "traces", true).catch(() => null);
   if (mine !== seq) return;
@@ -345,6 +351,7 @@ async function load() {
     run(versionFailuresSql(props.stream, p.next, hasMsg), wn),
   ]);
   if (mine !== seq) return;
+  isOwed = false;
   const measuresOf = (answer: { rows: any[] | null }) =>
     answer.rows ? toMeasures(answer.rows[0]) : null;
   const [prevMeasures, newMeasures] = [measuresOf(prevRow), measuresOf(nextRow)];
@@ -402,5 +409,9 @@ function pairKey() {
 }
 
 // Keyed by both variants' identity and first_seen so a rollout update or env switch reloads cleanly.
-watch([pairKey, () => props.refreshKey], load, { immediate: true });
+watch([pairKey, () => props.refreshKey], () => load(), { immediate: true });
+// The next load asks for what a Cancel stopped or kept from starting.
+watch(page.isStopped, (isStopped) => {
+  if (!isStopped && isOwed) void load();
+});
 </script>

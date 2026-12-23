@@ -88,9 +88,7 @@ vi.mock("@/composables/dashboard/usePanelCache", () => ({
       },
     };
   },
-  dropPanelCache: async (_org: string, folder: string, dashboard: string, panel: string) => {
-    net.panelCache.delete(`${folder}/${dashboard}/${panel}`);
-  },
+  dropFolderPanelCache: async () => net.panelCache.clear(),
 }));
 vi.mock("@/composables/dashboard/useAnnotations", () => ({
   useAnnotations: () => ({ refreshAnnotations: async () => [] }),

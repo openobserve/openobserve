@@ -195,6 +195,9 @@ window._o2_getDashboardCache = async (): Promise<any> => {
   }
 };
 
+// Counts the drops, so a read from disk that was under way does not put a dropped entry back.
+let drops = 0;
+
 /**
  * Use Panel Cache Data on a per dashboard basis in combination with folderid, dashboard id and panel id
  */
@@ -273,8 +276,10 @@ export const usePanelCache = (
         // Two things this call does not do what its name suggests: it keys
         // storage by the query HASH rather than the key array, and it returns
         // the stored `state.data` already unwrapped — not the PersistedQuery.
+        const dropsBefore = drops;
         entry = (await idbPersister.retrieveQuery?.(hashKey(queryKey))) as
           PanelCacheEntry | undefined;
+        if (drops !== dropsBefore) return null;
         if (entry) {
           // Hydrate, so the next remount is a memory hit and the org purge can
           // see this entry without reading IndexedDB.
@@ -303,26 +308,31 @@ export const usePanelCache = (
   };
 };
 
+const dropEntriesUnder = async (keyPrefix: readonly unknown[]): Promise<void> => {
+  drops++;
+  try {
+    queryClient.removeQueries({ queryKey: keyPrefix });
+    await cacheRemoveByPrefix(`${IDB_PREFIX}-${hashKey(keyPrefix).replace(/\]$/, ",")}`);
+  } catch (error) {
+    console.error("Error dropping panel cache:", error);
+  }
+};
+
+/** Drop the results of a page that keeps its charts under a folder id of its own, when it is refreshed. */
+export const dropFolderPanelCache = (org: string, folderId: string): Promise<void> =>
+  dropEntriesUnder(panelKeys.folder(org, folderId));
+
 /**
  * Drop every cached panel result under one dashboard, in memory and on disk.
  * Called when the dashboard itself is deleted — panel-level pruning never runs
  * for panels that go down with their dashboard, so without this their payloads
  * sit orphaned in IndexedDB until the 24 h TTL reclaims them.
  */
-export const dropDashboardPanelCache = async (
+export const dropDashboardPanelCache = (
   org: string,
   folderId: string,
   dashboardId: string,
-): Promise<void> => {
-  try {
-    const dashboardPrefix = panelKeys.dashboard(org, folderId, dashboardId);
-    queryClient.removeQueries({ queryKey: dashboardPrefix });
-    const hashPrefix = hashKey(dashboardPrefix).replace(/\]$/, ",");
-    await cacheRemoveByPrefix(`${IDB_PREFIX}-${hashPrefix}`);
-  } catch (error) {
-    console.error("Error dropping dashboard panel cache:", error);
-  }
-};
+): Promise<void> => dropEntriesUnder(panelKeys.dashboard(org, folderId, dashboardId));
 
 /**
  * Drop one panel's cached result, in memory and on disk. Called when the panel
@@ -335,6 +345,7 @@ export const dropPanelCache = async (
   dashboardId: string,
   panelId: string,
 ): Promise<void> => {
+  drops++;
   try {
     const queryKey = panelKeys.result(org, folderId, dashboardId, panelId);
     queryClient.removeQueries({ queryKey, exact: true });

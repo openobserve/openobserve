@@ -463,9 +463,8 @@ async function checkNewest() {
   const newest = net.asked.findLast((a) => a.agent === picked.agent && a.filter === picked.filter)!;
   expect(newest.round).toBe(net.round);
   expect(isLoading()).toBe(false);
-  // A chart that mounts again reads its cache: over a fixed hour that may be an answer from before the refresh.
-  const cached = net.landed.chart?.findLast((a) => isPicked(a) && a.start === newest.start);
-  await checkPage(everyRegion((region) => (region === "chart" ? cached : newest)));
+  if (watched()) expect(["watch", watched()!.round]).toEqual(["watch", net.round]);
+  await checkPage(everyRegion(() => newest));
 }
 
 /** The health check is asked per agent and window; a page filter does not narrow it. */
@@ -998,6 +997,74 @@ describe("LLMInsightsPage — Cancel", () => {
     seen.forEach((show) => show(true));
     await settle();
     await checkNewest();
+  });
+
+  it.each(["agent", "filter", "hour"] as const)(
+    "asks nothing for the panels a second Cancel brings back on the way back from another %s",
+    async (kind) => {
+      net.hold.add("everything");
+      await TRIPS[kind].B();
+      await press();
+      net.held = [];
+      // The panels are gone, so they mount again; nothing of the first view is left in their caches.
+      clearInsightsCaches();
+      queryClient.clear();
+      await TRIPS[kind].A();
+      expect(isLoading()).toBe(true);
+      const sent = [...net.requests];
+      await press();
+      expect(net.requests).toEqual(sent);
+      checkFits();
+      await release();
+      expect(net.requests).toEqual(sent);
+      expect(REGIONS.strip()).toBeDefined();
+      checkFits();
+
+      await refresh();
+      await checkNewest();
+    },
+  );
+
+  it("keeps a chart that landed after its refresh replaced one still running", async () => {
+    await pickHour(0);
+    // The totals land, so the page can be refreshed while the charts still run.
+    net.hold.add("chart");
+    await refresh();
+    expect(isLoading()).toBe(false);
+    net.hold.clear();
+    net.hold.add("strip");
+    await refresh();
+    await press();
+    await release();
+    expect(net.sent.chart.at(-1).round).toBe(net.round);
+    await checkRegion("chart", net.sent.chart.at(-1));
+    expect(page.findAll('[data-test="llm-panel-cancelled"]')).toHaveLength(0);
+  });
+
+  it("asks for the charts of another agent again after a refresh, as for its totals", async () => {
+    await pickHour(0);
+    await pickAgent("beta");
+    await refresh();
+    await pickAgent("alpha");
+    await checkNewest();
+    expect(net.landed.chart.at(-1)).toMatchObject({ agent: "alpha", round: net.round });
+  });
+
+  it("asks for a chart that is first seen after a refresh, instead of restoring its answer from before", async () => {
+    await pickHour(0);
+    await pickAgent("beta");
+    const seen: (() => void)[] = [];
+    global.IntersectionObserver = vi.fn(function (this: any, callback: any) {
+      seen.push(() => callback([{ isIntersecting: true }]));
+      this.observe = () => callback([{ isIntersecting: false }]);
+      this.disconnect = vi.fn();
+    }) as any;
+    await pickAgent("alpha");
+    await refresh();
+    seen.forEach((show) => show());
+    await settle();
+    await checkNewest();
+    expect(net.landed.chart.at(-1)).toMatchObject({ agent: "alpha", round: net.round });
   });
 
   it("asks a stopped chart again over the same hour, instead of its answer from before", async () => {
