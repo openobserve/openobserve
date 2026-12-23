@@ -781,7 +781,7 @@ describe("DateTime validity gate", () => {
       expect(ticks()).toBe(1);
     });
 
-    it("stops the gate clock while its view is kept alive and resumes it on return", async () => {
+    it("stops the gate clock when its view goes away, and keeps the closed menu's clock off on return", async () => {
       const setSpy = vi.spyOn(globalThis, "setInterval");
       const clearSpy = vi.spyOn(globalThis, "clearInterval");
       const liveTicks = () => {
@@ -818,7 +818,8 @@ describe("DateTime validity gate", () => {
 
       shown.value = true;
       await flushPromises();
-      expect(liveTicks()).toBe(1);
+      expect(vm.menuOpen).toBe(false);
+      expect(liveTicks()).toBe(0);
       host.unmount();
     });
 

@@ -6,7 +6,7 @@ import {
   ContextMenuPortal,
   ContextMenuContent,
 } from "reka-ui";
-import { onBeforeUnmount, ref, watch } from "vue";
+import { onBeforeUnmount, onDeactivated, ref, watch } from "vue";
 import { setActiveOverlay, clearActiveOverlay } from "../Dropdown/ODropdown.context";
 
 const props = withDefaults(defineProps<ContextMenuProps>(), {
@@ -45,6 +45,8 @@ watch(isOpen, (open) => {
 });
 
 onBeforeUnmount(() => clearActiveOverlay(closeSelf));
+// The menu is portalled to body, so a page kept alive behind another route would leave it on screen.
+onDeactivated(closeSelf);
 
 // The menu is anchored to a fixed pointer coordinate, so any scroll leaves it
 // stranded away from the content it describes. Close instead. Scrolls that

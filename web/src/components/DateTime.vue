@@ -46,6 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :collision-padding="POPOVER_COLLISION_PADDING"
       :hide-when-detached="false"
       content-class="border-border-default! overflow-hidden p-0 shadow-lg!"
+      @leave="leavingView = true"
       @update:open="onMenuOpenChange"
       @open-auto-focus="onPopoverOpenAutoFocus"
     >
@@ -2631,6 +2632,8 @@ export default defineComponent({
     );
     onBeforeUnmount(stopGateTick);
 
+    // Leaving the page is not a choice: what was picked but not applied is dropped, as on an unmount.
+    const leavingView = ref(false);
     const onMenuOpenChange = (open: boolean) => {
       if (open) {
         selectionSeq++;
@@ -2651,9 +2654,14 @@ export default defineComponent({
         rangeInputBlocksApply.value = false;
         rangeInputValid.value = false;
         selectionSeq++;
-        if (gateReason.value !== null) {
+        const dropped = leavingView.value;
+        leavingView.value = false;
+        if (dropped || gateReason.value !== null) {
           pendingDay.value = null;
           restoreAppliedSelection();
+          // A typed amount commits when its row loses focus, which the closing panel does last.
+          customEdited.value = false;
+          customDraft.value = relativeValue.value;
           onBeforeHide();
           onHide();
           return;
@@ -2839,6 +2847,7 @@ export default defineComponent({
       POPOVER_COLLISION_PADDING,
       menuOpen,
       onMenuOpenChange,
+      leavingView,
       onPopoverOpenAutoFocus,
       datetimeBtn,
       getImageURL,

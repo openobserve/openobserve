@@ -31,7 +31,16 @@ import {
   DropdownMenuPortal,
   DropdownMenuContent,
 } from "reka-ui";
-import { computed, inject, onBeforeUnmount, provide, ref, watch, type Ref } from "vue";
+import {
+  computed,
+  inject,
+  onBeforeUnmount,
+  onDeactivated,
+  provide,
+  ref,
+  watch,
+  type Ref,
+} from "vue";
 import { useOverlayScope } from "@/lib/overlay/overlayScope";
 import useBreakpoint from "@/composables/useBreakpoint";
 import {
@@ -144,6 +153,10 @@ onBeforeUnmount(() => {
 // a dropdown nested inside another open ODropdown must not close its ancestor.
 // Stable identity so set/clearActiveOverlay match across calls.
 const closeSelf = () => handleOpenChange(false);
+// The menu is portalled to body, so a page kept alive behind another route would leave it on screen.
+onDeactivated(() => {
+  if (internalOpen.value) closeSelf();
+});
 if (!parentDropdownRegistry) {
   watch(internalOpen, (open) => {
     if (open) setActiveOverlay(closeSelf);

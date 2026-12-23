@@ -46,6 +46,7 @@ import {
   inject,
   nextTick,
   onBeforeUnmount,
+  onDeactivated,
   onMounted,
   provide,
   ref,
@@ -1116,6 +1117,8 @@ const closeSelf = () => {
   popoverOpen.value = false;
   selectOpen.value = false;
 };
+// The list is portalled to body, so a page kept alive behind another route would leave it on screen.
+onDeactivated(closeSelf);
 if (!parentDropdownRegistry) {
   watch(isOpen, (open) => {
     if (open) setActiveOverlay(closeSelf);
