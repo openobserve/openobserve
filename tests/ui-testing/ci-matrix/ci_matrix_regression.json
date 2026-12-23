@@ -423,5 +423,14 @@
     ],
     "disabled": [],
     "_comment": "Infrastructure bug-fix regressions (Kubernetes explorer, Database Monitoring). The Kubernetes specs seed k8s_events or a team-named *_k8s_events stream in their own org, because the stream name is fixed per org; the Database Monitoring spec serves its db_totals rows through page.route, because real rows appear only after the 15-minute rollup."
+  },
+  {
+    "testfolder": "IAM-Regression",
+    "actual_folder": "RegressionSet/IAM",
+    "browser": "chrome",
+    "run_files": [
+      "iam-18394-users-load-error.spec.js"
+    ],
+    "disabled": []
   }
 ]
