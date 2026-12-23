@@ -288,6 +288,70 @@ mod tests {
         assert!(plain.hidden_rows.is_empty());
     }
 
+    #[tokio::test]
+    async fn a_cte_over_triggers_is_hidden_and_plans_end_to_end() {
+        let org = "siem_rows_cte";
+        let stored = Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("marker", DataType::Utf8, true),
+            Field::new("siem", DataType::Boolean, true),
+            Field::new("severity", DataType::Utf8, true),
+        ]);
+        infra::db_init().await.unwrap();
+        infra::schema::merge(org, TRIGGERS_STREAM, StreamType::Logs, &stored, Some(1))
+            .await
+            .unwrap();
+        let query = proto::cluster_rpc::SearchQuery {
+            sql: r#"WITH t AS (SELECT _timestamp, marker FROM "triggers") SELECT marker FROM t"#
+                .to_string(),
+            start_time: 1,
+            end_time: 2_000_000_000_000_000,
+            size: 100,
+            ..Default::default()
+        };
+        let mut sql = Sql::new(&query, org, StreamType::Logs, None).await.unwrap();
+        hide_rows_with(Some(hides), org, Some("u"), &mut sql, Ok(stored))
+            .await
+            .unwrap();
+        assert_eq!(sql.hidden_rows.len(), 1);
+        let sql = Arc::new(sql);
+        let req = crate::datafusion::request::PartitionRequest {
+            limit: 100,
+            ..Default::default()
+        };
+        let ctx = crate::datafusion::context::SearchContextBuilder::new()
+            .build(&req, &sql)
+            .await
+            .unwrap();
+        crate::datafusion::context::register_table(&ctx, &sql)
+            .await
+            .unwrap();
+        let plan = crate::datafusion::optimizer::create_physical_plan(&ctx, &sql.sql, false)
+            .await
+            .unwrap();
+        let plan = datafusion::physical_plan::displayable(plan.as_ref())
+            .indent(false)
+            .to_string();
+        assert!(plan.contains("NOT") && plan.contains("siem"), "{plan}");
+    }
+
+    #[test]
+    fn the_row_filter_does_not_grow_the_search_future() {
+        // 10 240 bytes in debug with and without the row filter; debug polls copy futures by value.
+        const SEARCH_FUTURE_MAX: usize = 12 * 1024;
+        let input =
+            crate::input::SearchInput::new("t", "acme", StreamType::Logs, Default::default());
+        let search = crate::search(input);
+        assert!(
+            std::mem::size_of_val(&search) <= SEARCH_FUTURE_MAX,
+            "search future is {} bytes",
+            std::mem::size_of_val(&search)
+        );
+        let mut sql = sql(&[("triggers", &["key"])]);
+        let hide = hide_rows("acme", Some("u"), &mut sql);
+        assert!(std::mem::size_of_val(&hide) <= 1024);
+    }
+
     #[test]
     fn a_filtered_search_has_its_own_cache_digest() {
         let mut filtered = sql(&[("triggers", &["key", "severity"])]);
