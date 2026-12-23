@@ -77,6 +77,8 @@ import type {
 import { copyToClipboard } from "@/utils/clipboard";
 import { buildSlackManifestUrlFrom } from "@/utils/slackManifest";
 import { isSlackUrl, serverMessageOf, statusOf } from "@/utils/slackLink";
+import { refusedMessageText } from "@/components/secrets/secretRefs";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import { installerDomainDefault } from "@/utils/slackSettings";
 import SlackCheckList, { type SlackCheckItem } from "./SlackCheckList.vue";
 import SlackPrerequisites from "./SlackPrerequisites.vue";
@@ -131,7 +133,7 @@ const refusalOf = (error: unknown): WizardRefusal | null => {
   if (!message) return null;
   const body = (error as { response?: { data?: Partial<SlackApiError> } }).response?.data;
   return {
-    message,
+    message: refusedMessageText(t, message) ?? message,
     unreachable: false,
     instanceTeam: body?.error_detail === INSTANCE_TEAM_DETAIL,
     contact: body?.hint?.trim() || null,
@@ -322,9 +324,10 @@ const installUrl = useMutation(() => installUrlMutation(org.value));
 const installExchange = useMutation(() => installExchangeMutation(org.value));
 const uninstall = useMutation(() => uninstallInstallationMutation(org.value));
 const connectInstallation = useMutation(() => connectInstallationMutation(org.value));
-const updateCredentials = useMutation(() =>
-  updateCredentialsMutation(org.value, installationId.value),
-);
+const updateCredentials = useMutation(() => {
+  const options = updateCredentialsMutation(org.value, installationId.value);
+  return { ...options, meta: { ...options.meta, silentError: true } };
+});
 // A same-team refusal is shown in place; any other failure keeps the popup's toast.
 const exchangeInstall = async (code: string, state: string) => {
   installRefusal.value = null;
@@ -369,7 +372,18 @@ const needsAppToken = computed(
 const installBlocked = computed(() => installedTeam.value === null || needsAppToken.value);
 const appTokenSchema = makeAppTokenSchema(t);
 const saveAppToken = async (value: AppTokenForm): Promise<void> => {
-  await updateCredentials.mutateAsync({ app_token: value.app_token });
+  try {
+    await updateCredentials.mutateAsync({ app_token: value.app_token });
+  } catch (error) {
+    // 403s are toasted by the shared http interceptor.
+    if (statusOf(error) === 403) return;
+    const message = serverMessageOf(error);
+    toast({
+      variant: "error",
+      message: refusedMessageText(t, message) || raw(message) || t("common.unknownError"),
+    });
+    return;
+  }
   appTokenSaved.value = true;
 };
 const startOver = async (): Promise<void> => {

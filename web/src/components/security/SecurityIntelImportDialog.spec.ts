@@ -69,7 +69,6 @@ const mountDialog = (
       mode,
       tables,
       existingKeys: {},
-      tableColumns: {},
       unwritableTables,
       ready,
     },
@@ -82,7 +81,7 @@ const turnAppendOff = async (w: VueWrapper) => {
   await w.find('[data-test="security-intel-import-append"] button').trigger("click");
 };
 
-const importFile = async (opts: Parameters<typeof mountDialog>[1] = {}) => {
+const importFile = async (opts: Parameters<typeof mountDialog>[1] = {}, append = false) => {
   const w = mountDialog("file", { tables: [], ...opts });
   const input = w.find('[data-test="security-intel-import-file"] input[type="file"]');
   const csv = "indicator\n185.220.101.47\n";
@@ -91,7 +90,7 @@ const importFile = async (opts: Parameters<typeof mountDialog>[1] = {}) => {
   Object.defineProperty(file, "text", { value: async () => csv });
   Object.defineProperty(input.element, "files", { value: [file] });
   await input.trigger("change");
-  await turnAppendOff(w);
+  if (!append) await turnAppendOff(w);
   await w.find("form").trigger("submit");
   await flushPromises();
 };
@@ -153,7 +152,7 @@ describe("SecurityIntelImportDialog", () => {
       await importFile();
       await vi.waitFor(() => expect(confirmMock).toHaveBeenCalled());
       expect(threatIntel.tableExists).toHaveBeenCalledWith(expect.any(String), "ioc_imported");
-      expect(threatIntel.upload).not.toHaveBeenCalled();
+      expect(threatIntel.replaceList).not.toHaveBeenCalled();
     });
 
     it("writes nothing when it cannot check whether the list exists", async () => {
@@ -163,16 +162,58 @@ describe("SecurityIntelImportDialog", () => {
         expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" })),
       );
       expect(confirmMock).not.toHaveBeenCalled();
-      expect(threatIntel.upload).not.toHaveBeenCalled();
+      expect(threatIntel.replaceList).not.toHaveBeenCalled();
     });
 
     it("creates a new list without asking once the server confirms it does not exist", async () => {
       vi.mocked(threatIntel.tableExists).mockResolvedValue(false);
-      vi.mocked(threatIntel.upload).mockResolvedValue({ data: {} } as never);
+      vi.mocked(threatIntel.replaceList).mockResolvedValue({ data: {} } as never);
       await importFile();
-      await vi.waitFor(() => expect(threatIntel.upload).toHaveBeenCalled());
+      await vi.waitFor(() => expect(threatIntel.replaceList).toHaveBeenCalled());
       expect(confirmMock).not.toHaveBeenCalled();
-      expect(vi.mocked(threatIntel.upload).mock.calls[0][3]).toBe(false);
+      expect(threatIntel.addIndicators).not.toHaveBeenCalled();
+    });
+
+    it("replaces nothing when the org changes while the replace is confirmed", async () => {
+      const home = store.state.selectedOrganization;
+      vi.mocked(threatIntel.tableExists).mockResolvedValue(true);
+      let answer!: (ok: boolean) => void;
+      confirmMock.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      try {
+        await importFile();
+        await vi.waitFor(() => expect(confirmMock).toHaveBeenCalled());
+        store.state.selectedOrganization = { ...home, identifier: "other_org" };
+        answer(true);
+        await flushPromises();
+        expect(threatIntel.replaceList).not.toHaveBeenCalled();
+      } finally {
+        store.state.selectedOrganization = home;
+      }
+    });
+
+    it("reports the server's count when an appended indicator was already added", async () => {
+      vi.mocked(threatIntel.addIndicators).mockResolvedValue({
+        added: 0,
+        duplicates: 1,
+      } as never);
+      await importFile({}, true);
+      await vi.waitFor(() => expect(threatIntel.addIndicators).toHaveBeenCalled());
+      await flushPromises();
+      expect(toastMock).toHaveBeenCalledWith(
+        expect.objectContaining({ variant: "info", message: expect.stringContaining("already") }),
+      );
+      expect(toastMock).not.toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringContaining("Added 1") }),
+      );
+    });
+
+    it("appends a file through the server-side add, never a rewrite", async () => {
+      vi.mocked(threatIntel.addIndicators).mockResolvedValue({ added: 1 } as never);
+      await importFile({}, true);
+      await vi.waitFor(() => expect(threatIntel.addIndicators).toHaveBeenCalled());
+      expect(vi.mocked(threatIntel.addIndicators).mock.calls[0][1]).toBe("ioc_imported");
+      expect(threatIntel.replaceList).not.toHaveBeenCalled();
+      expect(confirmMock).not.toHaveBeenCalled();
     });
 
     it("asks before a feed replaces a list the server has", async () => {
@@ -195,7 +236,7 @@ describe("SecurityIntelImportDialog", () => {
         expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" })),
       );
       expect(threatIntel.tableExists).not.toHaveBeenCalled();
-      expect(threatIntel.upload).not.toHaveBeenCalled();
+      expect(threatIntel.replaceList).not.toHaveBeenCalled();
     });
   });
 });

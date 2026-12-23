@@ -377,20 +377,28 @@ pub async fn get_settings(
     stream_name: &str,
     stream_type: StreamType,
 ) -> Option<Arc<StreamSettings>> {
+    try_get_settings(org_id, stream_name, stream_type)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// [`get_settings`], with a failed schema read as `Err` instead of a stream without settings.
+pub async fn try_get_settings(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+) -> Result<Option<Arc<StreamSettings>>> {
     let key = format!("{org_id}/{stream_type}/{stream_name}");
 
     // Try to get from the lock-free snapshot first
     if let Some(settings) = get_stream_settings_atomic(&key) {
-        return Some(settings);
+        return Ok(Some(settings));
     }
 
     // Get from DB without holding any locks
-    let settings = get(org_id, stream_name, stream_type)
-        .await
-        .ok()
-        .as_ref()
-        .and_then(unwrap_stream_settings)
-        .map(Arc::new);
+    let settings =
+        unwrap_stream_settings(&get(org_id, stream_name, stream_type).await?).map(Arc::new);
 
     // Only acquire write lock if we have settings to update
     if let Some(ref s) = settings {
@@ -403,7 +411,7 @@ pub async fn get_settings(
         drop(w);
     }
 
-    settings
+    Ok(settings)
 }
 
 pub async fn get_flatten_level(org_id: &str, stream_name: &str, stream_type: StreamType) -> u32 {
@@ -813,6 +821,71 @@ pub async fn merge_with_change(
     rx.await.map_err(|e| Error::Message(e.to_string()))
 }
 
+/// Appends to the stored latest schema only the fields it lacks, under the schema row's update
+/// lock, so a field another writer created meanwhile keeps its type.
+/// `refuse` judges the locked schema first, so a settings change made meanwhile is honoured.
+pub async fn add_missing_fields<R: Send + 'static>(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    fields: Vec<Field>,
+    refuse: impl FnOnce(&Schema) -> Option<R> + Send + 'static,
+) -> Result<FieldsAdded<R>> {
+    let key = mk_key(org_id, stream_type, stream_name);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let db = infra_db::get_db().await;
+    db.get_for_update(
+        &key.clone(),
+        infra_db::NEED_WATCH,
+        None,
+        Box::new(move |value| {
+            let Some(value) = value else {
+                return Err(Error::Message(format!("no schema for {key}")));
+            };
+            let mut schemas: Vec<Schema> = json::from_slice(&value)?;
+            let Some(latest) = schemas.last_mut() else {
+                return Err(Error::Message(format!(
+                    "Error parsing latest schema for schema: {key}"
+                )));
+            };
+            if let Some(refusal) = refuse(latest) {
+                let _ = tx.send(FieldsAdded::Refused(refusal));
+                return Ok(None);
+            }
+            let added = missing_fields(latest, &fields);
+            let write = (!added.is_empty()).then(|| {
+                let mut merged: Vec<Field> =
+                    latest.fields().iter().map(|f| f.as_ref().clone()).collect();
+                merged.extend(added.iter().cloned());
+                merged.sort_by(|a, b| a.name().cmp(b.name()));
+                Schema::new(merged).with_metadata(latest.metadata().clone())
+            });
+            let stored_schema = write.as_ref().unwrap_or(latest);
+            let stored = fields
+                .iter()
+                .filter_map(|f| stored_schema.field_with_name(f.name()).ok().cloned())
+                .collect();
+            let _ = tx.send(FieldsAdded::Done { added, stored });
+            Ok(write.map(|schema| (Some(json::to_vec(&vec![schema]).unwrap().into()), None)))
+        }),
+    )
+    .await?;
+    rx.await.map_err(|e| Error::Message(e.to_string()))
+}
+
+/// The fields `schema` does not have yet, the first spelling of each name winning.
+pub fn missing_fields(schema: &Schema, fields: &[Field]) -> Vec<Field> {
+    let mut out: Vec<Field> = Vec::new();
+    for field in fields {
+        if schema.field_with_name(field.name()).is_err()
+            && !out.iter().any(|f| f.name() == field.name())
+        {
+            out.push(field.clone());
+        }
+    }
+    out
+}
+
 pub async fn update_setting(
     org_id: &str,
     stream_name: &str,
@@ -1025,6 +1098,18 @@ pub fn get_merge_schema_changes(
         merged_fields.sort_by(|a, b| a.name().cmp(b.name()));
         (true, field_datatype_delta, merged_fields)
     }
+}
+
+/// The outcome of [add_missing_fields].
+#[derive(Debug, PartialEq)]
+pub enum FieldsAdded<R> {
+    /// The locked schema's own check turned the request down; nothing was written.
+    Refused(R),
+    /// `added` were appended; `stored` is every requested field as the schema now holds it.
+    Done {
+        added: Vec<Field>,
+        stored: Vec<Field>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1245,6 +1330,18 @@ fn user_data_org(key: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_missing_fields_never_retypes_an_existing_field() {
+        let schema = Schema::new(vec![Field::new("event_id", DataType::Int64, true)]);
+        let wanted = vec![
+            Field::new("event_id", DataType::Utf8, true),
+            Field::new("eventtype", DataType::Utf8, true),
+            Field::new("eventtype", DataType::Int64, true),
+        ];
+        let added = missing_fields(&schema, &wanted);
+        assert_eq!(added, vec![Field::new("eventtype", DataType::Utf8, true)]);
+    }
 
     #[tokio::test]
     async fn test_count_cached_versions_since_skips_creation_and_includes_boundary() {

@@ -176,7 +176,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <slot name="sidebar" />
       </aside>
-      <OContent as="section" :bleed="bleed" :y="padY" class="h-full min-w-0 flex-1 overflow-hidden">
+      <OContent
+        as="section"
+        :bleed="bleed"
+        :y="padY"
+        class="flex h-full min-w-0 flex-1 flex-col overflow-hidden"
+      >
         <OPageLockedBody :replace="showsOwnBody"><slot /></OPageLockedBody>
       </OContent>
     </div>

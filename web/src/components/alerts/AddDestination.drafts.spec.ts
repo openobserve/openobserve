@@ -432,6 +432,73 @@ describe("AddDestination drafts", () => {
     expect(editor.revisionToSend()).toBe('"r0"');
   });
 
+  it("after a 412 reload, leaving with no further edit keeps no draft and does not ask", async () => {
+    const hook = {
+      name: "ops_hook",
+      type: "http",
+      url: "https://example.com/hook-v1",
+      method: "post",
+      template: "plain_http",
+      headers: {},
+    };
+    await mountEditor({ destination: { ...hook } });
+    vi.mocked(destinationService.getWithRevision).mockResolvedValue({
+      destination: { ...hook, url: "https://example.com/hook-v2" },
+      revision: '"r1"',
+    });
+    vi.mocked(destinationService.update).mockRejectedValueOnce({
+      response: { status: 412, data: { code: 412, message: "changed" } },
+    });
+    await edit({ method: "put" });
+    await form().handleSubmit();
+    await vi.waitFor(() => expect(form().state.values.url).toBe("https://example.com/hook-v2"));
+    await flushPromises();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(readEditorDraft({ ...newScope, entityId: "ops_hook" })).toBeNull();
+
+    await wrapper!.get('[data-test="add-destination-cancel-btn"]').trigger("click");
+    await flushPromises();
+    expect(byTest("editor-draft-leave-dialog")).toBeNull();
+    expect(emitted.cancel).toBe(1);
+  });
+
+  it("a draft's revision does not make a read-only copy saveable", async () => {
+    await mountEditor({ destination: { ...serviceNow } });
+    await edit({ apiHeaders: [{ key: "X-Region", value: "us-east" }] });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(readEditorDraft(editScope)?.revision).toBe('"r0"');
+
+    await remount({ destination: { ...serviceNow } }, "");
+    const editor = wrapper!.findComponent(AddDestination).vm as unknown as {
+      revisionToSend: () => string | undefined;
+    };
+    click("editor-draft-continue");
+    await flushPromises();
+    expect(editor.revisionToSend()).toBeUndefined();
+    expect(byTest("add-destination-submit-btn")?.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("keeps a header value that only names secrets, and still blanks a literal one", async () => {
+    await mountEditor();
+    await fillCustomWebhook();
+    await edit({
+      url: "https://hooks.example.com/notify/v2",
+      apiHeaders: [
+        { key: "Authorization", value: "Bearer {{secrets.API_TOKEN}}" },
+        { key: "X-Routing-Key", value: "Bearer abc" },
+      ],
+    });
+    window.dispatchEvent(new Event("pagehide"));
+
+    const draft = readEditorDraft<{ apiHeaders: { value: string }[] }>(newScope);
+    expect(draft?.data.apiHeaders.map((h) => h.value)).toEqual([
+      "Bearer {{secrets.API_TOKEN}}",
+      "",
+    ]);
+    expect(draft?.redactedPaths).not.toContain("/apiHeaders/0/value");
+    expect(draft?.redactedPaths).toContain("/apiHeaders/1/value");
+  });
+
   it("drafts a name filled with no key or pointer event, and Cancel asks", async () => {
     await mountEditor();
     form().setFieldValue("destination_type", "custom");

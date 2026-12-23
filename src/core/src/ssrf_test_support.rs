@@ -147,7 +147,7 @@ pub(crate) async fn capture_server() -> (String, std::sync::Arc<std::sync::Mutex
     (format!("http://127.0.0.1:{port}"), heads)
 }
 
-#[cfg(feature = "enterprise")]
+#[cfg(all(feature = "enterprise", target_os = "linux"))]
 pub(crate) async fn tls_body_echo_server(
     cert_file: &std::path::Path,
 ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {

@@ -1624,6 +1624,94 @@ describe("ChartRenderer", () => {
       });
     });
 
+    const mountWithSeries = async (series: any[]) => {
+      const echarts = await import("echarts/core");
+      wrapper.unmount();
+      vi.clearAllMocks();
+      wrapper = mount(ChartRenderer, {
+        props: {
+          data: { ...mockChartData, options: { ...mockChartData.options, series } },
+          renderType: "canvas",
+          height: "100%",
+        },
+        global: {
+          plugins: [i18n],
+          provide: { store, hoveredSeriesState: mockHoveredSeriesState },
+        },
+      });
+      await flushPromises();
+      const chart = (echarts.init as any).mock.results.at(-1).value;
+      const onLegend = chart.on.mock.calls.find(
+        ([event]: any[]) => event === "legendselectchanged",
+      )[1];
+      chart.getOption.mockReturnValue({ legend: [{}] });
+      const click = (name: string, selected: Record<string, boolean>) => {
+        onLegend({ name, selected });
+        return chart.setOption.mock.calls.findLast(([option]: any[]) => option?.legend);
+      };
+      return click;
+    };
+
+    it("hides a series left out of the legend while another is isolated, and shows it with all", async () => {
+      const click = await mountWithSeries([
+        { name: "api", type: "line", data: [] },
+        { name: "web", type: "line", data: [] },
+        { name: "db", type: "line", data: [], _hiddenFromLegend: true },
+      ]);
+
+      expect(click("api", { api: false, web: true })[0].legend[0].selected).toEqual({
+        api: true,
+        web: false,
+        db: false,
+      });
+      expect(click("api", { api: false, web: false })[0].legend[0].selected).toEqual({
+        api: true,
+        web: true,
+        db: true,
+      });
+    });
+
+    it("a series hidden from the chart and the legend stays hidden when all are shown", async () => {
+      const click = await mountWithSeries([
+        { name: "api", type: "line", data: [] },
+        { name: "db", type: "line", data: [], _hiddenFromLegend: true, _hiddenFromChart: true },
+      ]);
+
+      expect(click("api", { api: false })[0].legend[0].selected).toEqual({ api: true, db: false });
+    });
+
+    it("hides a series hidden from the chart again once its isolation is undone", async () => {
+      const click = await mountWithSeries([
+        { name: "api", type: "line", data: [] },
+        { name: "web", type: "line", data: [], _hiddenFromChart: true },
+      ]);
+
+      expect(click("web", { api: true, web: true })[0].legend[0].selected).toEqual({
+        api: false,
+        web: true,
+      });
+      expect(click("web", { api: false, web: false })[0].legend[0].selected).toEqual({
+        api: true,
+        web: false,
+      });
+    });
+
+    it("applies the selection at once when a series is hidden from the chart, lazily otherwise", async () => {
+      const hidden = await mountWithSeries([
+        { name: "api", type: "line", data: [] },
+        { name: "web", type: "line", data: [], _hiddenFromChart: true },
+      ]);
+      const [option, settings] = hidden("web", { api: true, web: true });
+      expect(option.legend[0].selected).toEqual({ api: false, web: true });
+      expect(settings).toEqual({ lazyUpdate: false });
+
+      const plain = await mountWithSeries([
+        { name: "api", type: "line", data: [] },
+        { name: "web", type: "line", data: [] },
+      ]);
+      expect(plain("api", { api: false, web: true })[1]).toEqual({ lazyUpdate: true });
+    });
+
     it("keeps the legend selection when the pointer leaves the panel", async () => {
       const echarts = await import("echarts/core");
       const chart = (echarts.init as any).mock.results.at(-1).value;
@@ -2116,18 +2204,10 @@ describe("ChartRenderer motion", () => {
     wrapper.unmount();
   });
 
-  it("zeroes a tree's own entrance and keeps a 1 ms update, as on the service graph", async () => {
-    const { convertServiceGraphToTree } = await import("@/utils/traces/convertTraceData");
-    const { options } = convertServiceGraphToTree(
-      {
-        nodes: [
-          { id: "a", label: "a", requests: 1, errors: 0, errorRate: 0 },
-          { id: "b", label: "b", requests: 1, errors: 0, errorRate: 0 },
-        ],
-        edges: [{ from: "a", to: "b", total_requests: 1, failed_requests: 0 }],
-      } as any,
-      "horizontal",
-    );
+  it("zeroes a tree's own entrance and keeps a 1 ms update", async () => {
+    const options = {
+      series: [{ type: "tree", data: [{ name: "a", children: [{ name: "b" }] }] }],
+    };
     const wrapper = mountKept(ref({ chartType: "tree", options, extras: {} }), ref(true));
     await flushPromises();
     const drawnOptions = await drawn();

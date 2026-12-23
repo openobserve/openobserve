@@ -227,6 +227,7 @@ pub struct Query {
     // Unix microseconds; `Default` leaves both ends at 0, so always set the range.
     pub start_time: i64,
     pub end_time: i64,
+    // Like `size`, ignored when the outermost SQL query has its own LIMIT or OFFSET.
     #[serde(default)]
     pub from: i64,
     // `QUERY_WITH_NO_LIMIT`: no cap; other `<= 0`: `query_default_limit`; `Default`: 10.

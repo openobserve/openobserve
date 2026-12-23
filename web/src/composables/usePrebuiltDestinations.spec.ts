@@ -475,6 +475,22 @@ describe("usePrebuiltDestinations", () => {
       expect(result.success).toBe(false);
     });
 
+    it("sends the saved destination's name and names a refused secret ref", async () => {
+      mockGetSystemTemplates.mockResolvedValue({ data: [] });
+      mockDestTest.mockResolvedValue({ data: { success: true, statusCode: 200 } });
+      const { testDestination } = usePrebuiltDestinations();
+
+      await testDestination("slack", makeSlackCredentials(), undefined, "ops_slack");
+      expect(mockDestTest.mock.calls[0][0].data.name).toBe("ops_slack");
+
+      mockDestTest.mockRejectedValue({
+        response: { status: 400, data: { message: "refused", secret_error: "secret_not_found" } },
+      });
+      const result = await testDestination("slack", makeSlackCredentials());
+      expect(mockDestTest.mock.calls[1][0].data).not.toHaveProperty("name");
+      expect(result.error).toBe("A referenced secret doesn't exist.");
+    });
+
     it("returns failure and sets lastTestResult when test service throws", async () => {
       mockGetSystemTemplates.mockResolvedValue({ data: [] });
       mockDestTest.mockRejectedValue(new Error("connection refused"));
@@ -488,8 +504,8 @@ describe("usePrebuiltDestinations", () => {
 
     it.each([
       ["insecure_transport", "A secret is sent only over https."],
-      [undefined, "Request failed with status code 400"],
-      ["some_new_code", "Request failed with status code 400"],
+      [undefined, "server text"],
+      ["some_new_code", "server text"],
     ])("a Test refused with secret_error %s shows %s", async (secret_error, text) => {
       mockGetSystemTemplates.mockResolvedValue({ data: [] });
       mockDestTest.mockRejectedValue(
@@ -1527,6 +1543,26 @@ describe("usePrebuiltDestinations", () => {
       expect(result).not.toHaveProperty("responseBody");
       expect(lastTestResult.value).toEqual(result);
       expect(isTestInProgress.value).toBe(false);
+    });
+
+    it("sends the saved destination's name only when one is given", async () => {
+      mockDestTest.mockResolvedValue({ data: { success: true, statusCode: 200 } });
+      const { testCustomDestination } = usePrebuiltDestinations();
+
+      await testCustomDestination(customInput({ name: "ops_hook" }));
+      expect(mockDestTest.mock.calls[0][0].data.name).toBe("ops_hook");
+      await testCustomDestination(customInput());
+      expect(mockDestTest.mock.calls[1][0].data).not.toHaveProperty("name");
+    });
+
+    it("names a refused secret ref instead of the bare server text", async () => {
+      mockDestTest.mockRejectedValue({
+        response: { status: 400, data: { message: "refused", secret_error: "use_denied" } },
+      });
+      const { testCustomDestination } = usePrebuiltDestinations();
+
+      const result = await testCustomDestination(customInput());
+      expect(result.error).toContain("permission to use a referenced secret");
     });
 
     it("keeps a user content-type header in any case without adding a second", async () => {

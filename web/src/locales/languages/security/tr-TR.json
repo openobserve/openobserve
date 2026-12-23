@@ -1124,6 +1124,10 @@
       "notifyFailingHint": "Bu kural tetiklendi ancak son bildirimi iletilemedi. Hedeflerini Geçmiş sekmesinden kontrol edin.",
       "correlationWindow": "Korelasyonun zaman aralığına göre belirlenir",
       "createForbidden": "Algılama oluşturmak için Güvenlik izni gerekir",
+      "columnsForbidden": "Bu kuralın okuduğu sütunları eklemek, okuyabildiğiniz bir Güvenlik kaynağında Güvenlik yazar izni gerektirir",
+      "columnsFailed": "Bu kuralın okuduğu sütunlar eklenemedi",
+      "columnsRefused": "Bu kuralın okuduğu sütunlar eklenemedi: {reason}",
+      "unseenNotSource": "{stream} bir Güvenlik kaynağı değil, bu nedenle bu kuralın okuduğu sütunlar ({fields}) eklenemez. Önce akışı Güvenlik kaynaklarına ekleyin.",
       "preview": {
         "run": "Geçmişte önizle",
         "hint": "Kuralı, zamanlayıcının yaptığı gibi seçilen aralıkta çalıştırır ve neyin tetikleneceğini söyler",
@@ -1771,12 +1775,10 @@
       "remove": {
         "action": "Kaldır",
         "title": "Göstergeyi kaldır",
-        "message": "{indicator} öğesi {table} içinden kaldırılsın mı? Liste, bu olmadan okunur ve geri yazılır; diğer tüm satırlar saklandığı gibi kalır. Bu atomik değildir: bu işlem çalışırken başka biri tarafından {table} tablosuna eklenen göstergeler kaybolur.",
+        "message": "{indicator} öğesi {table} tablosundan kaldırılsın mı? Sunucu, bu öğeyi içeren tüm satırları kaldırır ve diğer tüm satır ve sütunları korur. {table} üzerindeki düzenlemeler tek tek çalıştırılır ve başarısız bir kaldırma işlemi listeyi eski haline getirir.",
         "confirm": "Kaldır",
         "done": "{indicator} kaldırıldı | {indicator} içeren {n} satır kaldırıldı",
         "failed": "Gösterge kaldırılamadı",
-        "tooLarge": "{table} {n} satır içeriyor; bu, bu sayfanın okuyabileceğinden daha fazla olduğundan güvenli şekilde yeniden yazılamaz. Zenginleştirme Tabloları sayfasında düzenleyin.",
-        "unverified": "{table} tamamen okunamadı, bu nedenle güvenli bir şekilde yeniden yazılamıyor. Tekrar deneyin veya Zenginleştirme Tabloları sayfasında düzenleyin.",
         "feedHint": "Bu liste bir beslemeden yenilenir; göstergeyi besleme tarafında kaldırın.",
         "feedUnknown": "Bu listenin bir URL'den beslenip beslenmediği denetlenemedi. Göstergeleri kaldırmak için sayfayı yeniden yükleyin.",
         "notFound": "{indicator} artık {table} içinde değil; daha önce kaldırılmış olabilir."
@@ -1829,7 +1831,6 @@
         "allPresent": "Tüm göstergeler zaten {table} içinde",
         "addedSkippedDupes": "{table} içine {n} gösterge eklendi; {dupes} tanesi zaten vardı | {table} içine {n} gösterge eklendi; {dupes} tanesi zaten vardı",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} içinde indicator, ioc veya value sütunu yok, bu nedenle gösterge eklenemez. Başka bir liste seçin.",
         "replaceTitle": "Listeyi değiştir",
         "replaceMessage": "Ekleme kapalıyken içe aktarma {table} tablosunu tamamen değiştirir: mevcut tüm satırlar, sütunları ve ayarları kaldırılır ve yalnızca bu dosyanın göstergeleri kalır.",
         "replaceConfirm": "Değiştir",

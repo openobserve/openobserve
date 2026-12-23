@@ -455,6 +455,20 @@ describe("MetricsExplorer wiring", () => {
       }
     });
 
+    it("shows the scanning cue, not no-match-yet, while the look-ahead walk runs", () => {
+      grid.cards.value = many(3621, "m");
+      grid.pagedCards.value = [];
+      grid.hasMore.value = true;
+      grid.showingMore.value = true;
+      try {
+        const wrapper = mountExplorer();
+        expect(wrapper.find('[data-test="metrics-explorer-scanning"]').exists()).toBe(true);
+        expect(wrapper.find('[data-test="metrics-explorer-no-match-yet"]').exists()).toBe(false);
+      } finally {
+        grid.showingMore.value = false;
+      }
+    });
+
     it("shows the final no-match once nothing is left to check", () => {
       grid.cards.value = many(3621, "m");
       grid.pagedCards.value = [];

@@ -188,6 +188,7 @@
                 class="h-full"
                 :class="{ invisible: !filteredGraphData.nodes.length }"
                 @click="handleNodeClick"
+                @painted="bindGraphRoam"
               />
 
               <!-- Laid over the chart: the hover handlers are bound to its instance. -->
@@ -203,6 +204,7 @@
 
               <ChartZoomControls
                 v-if="filteredGraphData.nodes.length"
+                ref="zoomControlsRef"
                 data-test-prefix="service-graph"
                 @zoom-in="zoomIn"
                 @zoom-out="zoomOut"
@@ -211,6 +213,7 @@
 
               <div
                 v-if="filteredGraphData.nodes.length"
+                ref="legendRef"
                 data-test="service-graph-legend"
                 class="rounded-default border-border-default bg-surface-panel text-text-secondary pointer-events-none absolute start-3 bottom-3 z-10 flex flex-col gap-1 border px-2 py-1.5 text-xs"
               >
@@ -221,7 +224,7 @@
                   <span>{{ t("traces.serviceGraph.dashedRingInferred") }}</span>
                 </div>
                 <div
-                  v-if="incidentOverlay && resolvedVizType === 'graph'"
+                  v-if="incidentOverlay"
                   class="flex items-center gap-1.5"
                   data-test="sg-legend-linked-incidents"
                 >
@@ -297,6 +300,7 @@ import {
   nextTick,
   shallowRef,
   markRaw,
+  type ComponentPublicInstance,
   type PropType,
 } from "vue";
 import { useStore } from "vuex";
@@ -307,10 +311,11 @@ import serviceGraphService from "@/services/service_graph";
 import ChartRenderer from "@/components/dashboards/panels/ChartRenderer.vue";
 import ServiceGraphSidePanel from "./ServiceGraphNodeSidePanel.vue";
 import {
-  convertServiceGraphToTree,
+  cableLinksText,
   convertServiceGraphToNetwork,
-  restingEdgeOpacity,
+  type TreeLayout,
 } from "@/utils/traces/convertTraceData";
+import { TREE_EDGE_SERIES_ID, type TreeEdgeDatum } from "@/utils/traces/treeEdgeSeries";
 import {
   applyGraphCollapse,
   GROUP_PREFIX,
@@ -318,11 +323,8 @@ import {
   type GNode,
 } from "@/utils/traces/applyGraphCollapse";
 import {
-  pointToBezierDistance,
-  generateNodeTooltipContent,
   generateEdgeTooltipContent,
   findIncomingEdgeForNode,
-  isHiddenTreeEdge,
 } from "@/utils/traces/treeTooltipHelpers";
 import useStreams from "@/composables/useStreams";
 import useTraces from "@/composables/useTraces";
@@ -368,7 +370,12 @@ import { useServicePanelRoute } from "./composables/useServicePanelRoute";
 import {
   createHoverScheduler,
   dedupeHoverEdges,
+  drawnLineStyles,
   hoverLinks,
+  hoverPath,
+  hoverTreeEdges,
+  hoverTreeNodes,
+  treeBackEdges,
 } from "./composables/useGraphEdgeHover";
 
 export default defineComponent({
@@ -530,9 +537,12 @@ export default defineComponent({
     const resolvedVizType = computed<"tree" | "graph">(
       () => props.vizType ?? searchObj.meta.serviceGraphVisualizationType,
     );
-    const resolvedLayoutType = computed<string>(
-      () => props.layoutType ?? searchObj.meta.serviceGraphLayoutType,
-    );
+    // A tree orientation stored apart from its view can pair Tree View with force, which it cannot draw.
+    const resolvedLayoutType = computed<string>(() => {
+      const layout = props.layoutType ?? searchObj.meta.serviceGraphLayoutType;
+      const orientation = layout === "vertical" || layout === "horizontal";
+      return resolvedVizType.value === "tree" && !orientation ? "horizontal" : layout;
+    });
 
     const loading = ref(false);
     // Stamped when a graph load settles — lets a parent page show a
@@ -559,21 +569,46 @@ export default defineComponent({
     const graphContainerRef = ref<HTMLElement | null>(null);
     // clientWidth is not reactive, so the layout tracks the container through an observer; whole pixels stop sub-pixel rebuilds.
     const containerWidth = ref(0);
+    // The legend and zoom controls sit over the canvas bottom; Tree View keeps its nodes above them.
+    const legendRef = ref<HTMLElement | null>(null);
+    const zoomControlsRef = ref<ComponentPublicInstance | null>(null);
+    // A horizontal tree stops its labels short of the zoom controls, so only the legend lifts its rows.
+    const legendInset = ref(0);
+    const overlayInset = ref(0);
+    const zoomCorner = ref<{ left: number; top: number } | null>(null);
     let containerObserver: ResizeObserver | null = null;
+    const overlays = () =>
+      [legendRef.value, zoomControlsRef.value?.$el].filter(
+        (el): el is HTMLElement => el instanceof HTMLElement,
+      );
     const measureContainer = (el: HTMLElement) => {
       const width = Math.round(el.clientWidth);
       if (width !== containerWidth.value) containerWidth.value = width;
+      const reach = (tops: number[]) =>
+        tops.length ? Math.max(0, Math.round(el.clientHeight - Math.min(...tops))) : 0;
+      const inset = reach(overlays().map((overlay) => overlay.offsetTop));
+      const legend = reach(legendRef.value ? [legendRef.value.offsetTop] : []);
+      if (inset !== overlayInset.value) overlayInset.value = inset;
+      if (legend !== legendInset.value) legendInset.value = legend;
+      // Controls not laid out have no box, so they reserve nothing.
+      const zoomEl = zoomControlsRef.value?.$el;
+      const corner =
+        zoomEl instanceof HTMLElement && zoomEl.offsetWidth > 0
+          ? { left: zoomEl.offsetLeft, top: zoomEl.offsetTop }
+          : null;
+      if (corner?.left !== zoomCorner.value?.left || corner?.top !== zoomCorner.value?.top)
+        zoomCorner.value = corner;
     };
     watch(
-      graphContainerRef,
-      (el) => {
+      [graphContainerRef, legendRef, zoomControlsRef],
+      ([el]) => {
         containerObserver?.disconnect();
         containerObserver = null;
         if (!el) return;
         measureContainer(el);
         if (typeof ResizeObserver === "undefined") return;
         containerObserver = new ResizeObserver(() => measureContainer(el));
-        containerObserver.observe(el);
+        [el, ...overlays()].forEach((observed) => containerObserver!.observe(observed));
       },
       { immediate: true, flush: "post" },
     );
@@ -862,6 +897,12 @@ export default defineComponent({
               count: kindCounts.value.managed_db,
               toggleable: true,
             },
+            {
+              key: "net_device",
+              label: t("traces.serviceGraph.kind.net_device"),
+              count: kindCounts.value.net_device,
+              toggleable: true,
+            },
           ]
         : []),
     ]);
@@ -922,9 +963,8 @@ export default defineComponent({
       { immediate: true, flush: "post" },
     );
 
-    // Non-reactive memo to prevent unnecessary recreation for graph view.
-    // Kept as a plain variable so writes are not reactive side effects.
-    let lastChartOptions: { key: number; canvas: string; data: any } | null = null;
+    // A plain variable, so writing the memo inside chartData is no reactive side effect.
+    let lastChartOptions: { key: number; view: string; data: any } | null = null;
 
     // A focus view opens its side panel, so the graph is laid out in the width beside it and drawn
     // there at full size; a redraw keeps it there with no pan or zoom.
@@ -953,81 +993,69 @@ export default defineComponent({
 
       const hasActiveFilters = searchFilter.value?.trim() || healthFilters.value.length > 0;
       const canvas = networkCanvas();
-      const canvasKey = `${canvas.width}x${canvas.height}/${canvas.chartWidth}`;
+      // Read only for Tree View, so an overlay resize never redraws Graph View.
+      const inset =
+        vizType !== "tree" ? 0 : layoutType === "vertical" ? overlayInset.value : legendInset.value;
+      const zoomControls =
+        vizType === "tree" && layoutType !== "vertical"
+          ? (zoomCorner.value ?? undefined)
+          : undefined;
+      const zoomKey = zoomControls ? `${zoomControls.left},${zoomControls.top}` : "";
+      const viewKey = `${isDark.value ? "dark" : "light"}/${vizType}/${layoutType}/${canvas.width}x${canvas.height}/${canvas.chartWidth}/${inset}/${zoomKey}`;
 
       // Use cached options if chartKey hasn't changed (prevents double rendering)
       // BUT only if no filters are active and no new baselines have arrived
       if (
-        vizType === "graph" &&
         lastChartOptions &&
         chartKey.value === lastChartOptions.key &&
-        lastChartOptions.canvas === canvasKey &&
+        lastChartOptions.view === viewKey &&
         !hasActiveFilters
       ) {
         return {
           options: lastChartOptions.data.options,
-          // Full-replace even on a cache hit: graph uses fixed node positions,
-          // so replacing re-renders at the same coordinates (no jump) while
-          // never leaving a stale wrong-type series behind. Consistent with the
-          // fresh-compute path below.
           notMerge: true,
           lazyUpdate: true,
           silent: true,
         };
       }
 
-      const newOptions =
+      // A node can have many callers, so Tree View is the layered graph rather than a strict tree.
+      const tree: TreeLayout | undefined =
         vizType === "tree"
-          ? convertServiceGraphToTree(
-              filteredGraphData.value,
-              layoutType,
-              isDark.value,
-              // Pass the live panel height so the tree can auto-shrink its
-              // label font + node size to the fit-to-view compression, keeping
-              // labels from overlapping on tall (many-leaf) graphs.
-              graphContainerRef.value?.clientHeight || 700,
-              // Agent highlighting (tint/size/ping) only on the Agent Graph page.
-              props.agentHighlight,
-              canvas.chartWidth,
-            )
-          : convertServiceGraphToNetwork(
-              filteredGraphData.value,
-              // Graph view defaults to the layered directional layout (deps as
-              // terminal leaves); honor an explicit 'force' choice from the user.
-              layoutType === "force" ? "force" : "layered",
-              new Map(),
-              isDark.value,
-              undefined,
-              canvas.width,
-              canvas.height,
-              // Agent highlighting (tint/size/ping) only on the Agent Graph page.
-              props.agentHighlight,
-              {
-                badges: overlayDraw.value?.badges,
-                incidentLinks: overlayDraw.value?.links,
-              },
-              canvas.chartWidth,
-            );
+          ? {
+              orientation: layoutType === "vertical" ? "vertical" : "horizontal",
+              bottomInset: inset,
+              zoomControls,
+            }
+          : undefined;
+      const newOptions = convertServiceGraphToNetwork(
+        filteredGraphData.value,
+        layoutType === "force" ? "force" : "layered",
+        new Map(),
+        isDark.value,
+        undefined,
+        canvas.width,
+        canvas.height,
+        // Agent highlighting (tint/size/ping) only on the Agent Graph page.
+        props.agentHighlight,
+        {
+          badges: overlayDraw.value?.badges,
+          incidentLinks: overlayDraw.value?.links,
+        },
+        canvas.chartWidth,
+        tree,
+      );
 
-      // Cache the options for graph view
-      // BUT only if no filters are active (to avoid caching filtered states)
-      if (vizType === "graph" && !hasActiveFilters) {
-        lastChartOptions = { key: chartKey.value, canvas: canvasKey, data: newOptions };
-      } else if (hasActiveFilters) {
-        // Clear cache when filtering to ensure fresh render on filter removal
-        lastChartOptions = null;
-      }
+      // Cache the options, but not filtered states, so removing a filter renders fresh.
+      lastChartOptions = hasActiveFilters
+        ? null
+        : { key: chartKey.value, view: viewKey, data: newOptions };
 
       // ChartRenderer deep-watches the options; a raw tree skips that walk, a new wrapper still triggers it.
       if (newOptions.options) markRaw(newOptions.options);
       return {
         ...newOptions,
-        // Always full-replace. ECharts cannot swap a series TYPE via a merge, so
-        // a merge leaves the previous `tree` series in place and Graph View
-        // renders blank after a tree→graph switch. Both views use fixed node
-        // positions (tree: computeTreeLayout; graph: layered layout with explicit
-        // x/y), so a replace re-renders at the same coordinates — no zoom/pan
-        // jump — while guaranteeing the series swaps.
+        // Fixed node positions let a full replace redraw at the same coordinates, with no zoom or pan jump.
         notMerge: true,
         lazyUpdate: true, // Prevent viewport reset when only styles change
         silent: true, // Disable animations during update to prevent position jumps
@@ -1095,7 +1123,7 @@ export default defineComponent({
       },
     );
 
-    // --- Graph view: flowing edge animation on node hover ---
+    // --- Flowing edge animation on node hover ---
     //
     // ECharts' emphasis.lineStyle only fires on direct edge hover, NOT when a
     // connected node is hovered. We handle it explicitly: on node mouseover we
@@ -1114,33 +1142,35 @@ export default defineComponent({
       return hoverEdges;
     };
 
-    // A merge replaces each link's style, so an infra edge keeps the bend it was drawn with.
-    const drawnBends = computed(() => {
-      const bends = new Map<string, number>();
-      if (!overlayDraw.value) return bends;
-      for (const link of chartData.value.options?.series?.[0]?.links ?? []) {
-        const bend = link.lineStyle?.curveness;
-        if (bend && !link.is_incident_link) bends.set(`${link.source}|||${link.target}`, bend);
-      }
-      return bends;
-    });
+    // Read once per drawn option, so a hover restyles without walking the drawn links.
+    let drawnStyles: ReturnType<typeof drawnLineStyles> = new Map();
+    // Tree View draws its calls in their own series and fades its nodes itself, along a hover's path.
+    let drawnTreeEdges: TreeEdgeDatum[] | null = null;
+    let drawnTreeBack = new Set<string>();
+    let drawnTreeNodes: any[] = [];
 
     const applyEdgeStylesForHover = (hoveredNodeId: string | null) => {
       const chart = chartRendererRef.value?.chart;
       if (!chart) return false;
 
-      // Tree view: emphasis.focus:'relative' in the series config handles dimming natively.
-      // No manual dispatch needed — ECharts triggers it on mouseover automatically.
-      if (resolvedVizType.value !== "graph") return false;
-
-      const badges = overlayDraw.value?.badges;
-      const bends = drawnBends.value;
-      const links: unknown[] = hoverLinks(
-        dedupedHoverEdges(),
-        hoveredNodeId,
-        (edge) => restingEdgeOpacity(badges, edge.from, edge.to),
-        (edge) => bends.get(`${edge.from}|||${edge.to}`) ?? 0,
-      );
+      if (drawnTreeEdges) {
+        const path =
+          hoveredNodeId === null
+            ? null
+            : hoverPath(dedupedHoverEdges(), hoveredNodeId, drawnTreeBack);
+        const curves = hoverTreeEdges(drawnTreeEdges, hoveredNodeId, path ?? undefined);
+        chart.setOption(
+          {
+            series: [
+              { data: hoverTreeNodes(drawnTreeNodes, path) },
+              { id: TREE_EDGE_SERIES_ID, data: curves },
+            ],
+          },
+          { notMerge: false, lazyUpdate: false },
+        );
+        return true;
+      }
+      const links: unknown[] = hoverLinks(dedupedHoverEdges(), hoveredNodeId, drawnStyles);
       // A merge replaces the whole links array, so the incident arrows must ride along.
       if (overlayDraw.value?.links.length) {
         const drawn = chartData.value.options?.series?.[0]?.links ?? [];
@@ -1155,19 +1185,42 @@ export default defineComponent({
     const updateEdgeStylesForHover = (hoveredNodeId: string | null) =>
       edgeHover.request(hoveredNodeId);
     // A new option or a new chart instance redraws the original links.
-    watch([chartData, chartKey, () => chartRendererRef.value?.chart], () => edgeHover.reset());
+    watch([chartData, chartKey, () => chartRendererRef.value?.chart], () => {
+      const series = chartData.value.options?.series;
+      drawnStyles = drawnLineStyles(series?.[0]?.links ?? []);
+      drawnTreeEdges = series?.[1]?.id === TREE_EDGE_SERIES_ID ? series[1].data : null;
+      drawnTreeNodes = drawnTreeEdges ? series[0].data : [];
+      drawnTreeBack = treeBackEdges(drawnTreeEdges ?? []);
+      edgeHover.reset();
+    });
 
-    // --- Tree edge tooltip: show node tooltip when hovering edge lines ---
+    // A pan or zoom moves only the graph series, so Tree View's curves are redrawn to follow it,
+    // once a frame however many roam events the frame brings.
+    let roamFrame = 0;
+    const redrawTreeEdges = () => {
+      roamFrame = 0;
+      if (!drawnTreeEdges) return;
+      chartRendererRef.value?.chart?.setOption({ series: [{ id: TREE_EDGE_SERIES_ID }] });
+    };
+    const onGraphRoam = () => {
+      if (drawnTreeEdges && !roamFrame) roamFrame = requestAnimationFrame(redrawTreeEdges);
+    };
+    // Bound on every paint, so a pan straight after a redraw or on a new instance still moves the curves.
+    const bindGraphRoam = () => {
+      const chart = chartRendererRef.value?.chart;
+      chart?.off("graphroam", onGraphRoam);
+      chart?.on("graphroam", onGraphRoam);
+    };
+
+    // --- Edge tooltip: the call's numbers on hovering an edge ---
     let edgeTooltipCleanup: (() => void) | null = null;
     let pendingTooltipSetup: ReturnType<typeof setTimeout> | null = null;
 
-    const setupTreeEdgeTooltips = (chart: any) => {
+    const setupEdgeTooltips = (chart: any) => {
       const zr = chart.getZr();
-      // Graph series store [x, y] layouts and draw no bezier curves, so the hit tests below never match there.
-      const isTreeView = resolvedVizType.value === "tree";
       let hideTimer: ReturnType<typeof setTimeout> | null = null;
 
-      // Custom tooltip element — node tooltips use innerHTML, edge tooltips use an ECharts mini chart
+      // Node tooltips are ECharts' own; an edge's call numbers need this element.
       const tooltipEl = document.createElement("div");
       const isDarkInit = isDark.value;
       /* eslint-disable local/no-hardcoded-px -- raw cssText string for the ECharts tooltip chrome: backdrop blur, hairline border and drop shadow are optical effects, not text-relative lengths */
@@ -1206,193 +1259,6 @@ export default defineComponent({
         }
       });
 
-      // Cached edge data: bezier shapes + parent/child names
-      let edgesGroupEl: any = null;
-      let bezierEdges: Array<{
-        shape: any;
-        childName: string;
-        parentName: string;
-      }> = [];
-      let nodePositions: Array<{
-        idx: number;
-        x: number;
-        y: number;
-        name: string;
-        value: number;
-      }> = [];
-
-      // Robust child access — handles children(), _children, or childAt/childCount
-      const getChildren = (group: any): any[] => {
-        if (typeof group.children === "function") return group.children();
-        if (Array.isArray(group._children)) return group._children;
-        const count = typeof group.childCount === "function" ? group.childCount() : 0;
-        const result: any[] = [];
-        for (let i = 0; i < count; i++) {
-          const c = group.childAt?.(i);
-          if (c) result.push(c);
-        }
-        return result;
-      };
-
-      // Check if a group contains bezier-curve children
-      const hasBezierChildren = (group: any): boolean => {
-        const kids = getChildren(group);
-        return kids.some((c: any) => c.type === "bezier-curve");
-      };
-
-      // Recursively search for a group containing bezier-curve elements
-      const findBezierGroup = (el: any, depth = 0): any => {
-        if (!el || depth > 6) return null;
-        if (el.type === "group" && hasBezierChildren(el)) return el;
-        for (const child of getChildren(el)) {
-          const found = findBezierGroup(child, depth + 1);
-          if (found) return found;
-        }
-        return null;
-      };
-
-      // Build into local vars, then atomic-swap so onMouseMove never sees partial state
-      const buildEdgeData = () => {
-        const newBezierEdges: typeof bezierEdges = [];
-        let foundCurve = false;
-        const newNodePositions: typeof nodePositions = [];
-        let newEdgesGroupEl: any = null;
-
-        try {
-          const series = chart.getModel()?.getSeriesByIndex(0);
-          if (!series) return;
-          const data = series.getData();
-          const count = data.count();
-
-          if (!isTreeView) {
-            for (let i = 0; i < count; i++) {
-              const nodeEl = data.getItemGraphicEl(i);
-              if (nodeEl) {
-                edgesGroupEl = nodeEl.parent;
-                bezierEdges = [];
-                nodePositions = [];
-                return;
-              }
-            }
-            return;
-          }
-
-          // Collect node layout positions + names + direction-aware value
-          for (let i = 0; i < count; i++) {
-            const layout = data.getItemLayout(i);
-            if (layout) {
-              newNodePositions.push({
-                idx: i,
-                x: layout.x,
-                y: layout.y,
-                name: data.getName(i),
-                value: data.get("value", i) as number,
-              });
-            }
-          }
-
-          // Find first node with a graphic element (node 0 may be invisible virtual root)
-          let firstNodeEl = null;
-          for (let i = 0; i < count; i++) {
-            firstNodeEl = data.getItemGraphicEl(i);
-            if (firstNodeEl) break;
-          }
-          if (!firstNodeEl) return;
-
-          // Walk up from node, search siblings at each level for bezier-curve group
-          let current = firstNodeEl;
-          while (current?.parent && !newEdgesGroupEl) {
-            const parent = current.parent;
-            for (const sibling of getChildren(parent)) {
-              if (sibling === current) continue;
-              if (sibling.type === "group" && hasBezierChildren(sibling)) {
-                newEdgesGroupEl = sibling;
-                break;
-              }
-            }
-            current = parent;
-          }
-
-          // Fallback: recursive search from ZRender root
-          if (!newEdgesGroupEl) {
-            const zrStorage = zr.storage;
-            const roots = zrStorage?.getRoots?.() || zrStorage?._roots || [];
-            for (const root of roots) {
-              newEdgesGroupEl = findBezierGroup(root);
-              if (newEdgesGroupEl) break;
-            }
-          }
-
-          if (!newEdgesGroupEl) {
-            // A tree with no lines must not keep the previous tree's lines; nodes share the parent's coordinates.
-            edgesGroupEl = firstNodeEl.parent;
-            bezierEdges = [];
-            nodePositions = newNodePositions;
-            return;
-          }
-
-          // Collect bezier shapes + match endpoints to node names
-          for (const bezier of getChildren(newEdgesGroupEl)) {
-            if (bezier.type !== "bezier-curve" || !bezier.shape) continue;
-            foundCurve = true;
-            if (isHiddenTreeEdge(bezier)) continue;
-            const { x1, y1, x2, y2 } = bezier.shape;
-
-            let parentName = "";
-            let pDist = Infinity;
-            let childName = "";
-            let cDist = Infinity;
-            for (const np of newNodePositions) {
-              const dp = Math.hypot(np.x - x1, np.y - y1);
-              if (dp < pDist) {
-                pDist = dp;
-                parentName = np.name;
-              }
-              const dc = Math.hypot(np.x - x2, np.y - y2);
-              if (dc < cDist) {
-                cDist = dc;
-                childName = np.name;
-              }
-            }
-            newBezierEdges.push({
-              shape: { ...bezier.shape },
-              childName,
-              parentName,
-            });
-          }
-        } catch {
-          return; // Keep previous good data on error
-        }
-
-        // Skip a frame with no curves yet; an empty list is still valid when every curve is a hidden wrapper line.
-        if (newEdgesGroupEl && foundCurve) {
-          edgesGroupEl = newEdgesGroupEl;
-          bezierEdges = newBezierEdges;
-          nodePositions = newNodePositions;
-        }
-      };
-
-      // Debounce: only rebuild 200ms after the last `finished` event
-      // (avoids rebuilding during animation frames where shapes are intermediate)
-      let buildTimer: ReturnType<typeof setTimeout> | null = null;
-      const debouncedBuild = () => {
-        if (buildTimer) clearTimeout(buildTimer);
-        buildTimer = setTimeout(buildEdgeData, 200);
-      };
-      chart.on("finished", debouncedBuild);
-      // Also try immediately (works if chart already rendered)
-      buildEdgeData();
-
-      // NOTE: the agent "radar ping" halo is NOT drawn here. It is baked into
-      // each agent node's own symbol SVG (see getServiceIconDataUrl) as native
-      // SMIL <animate> rings — the graph renders in SVG mode, so they animate.
-      // Doing it in the symbol (rather than an ECharts `graphic` overlay) keeps
-      // the halo perfectly centred on the node and moving/zooming with it; the
-      // overlay approach drifted because `graphic` lives outside the roam
-      // (pan/zoom) transform applied to the series group.
-
-      // Use imported helper functions for testability
-
       // Position and show the tooltip at mouse coords
       const positionTooltip = (mouseX: number, mouseY: number) => {
         const cw = chartDom.clientWidth;
@@ -1419,31 +1285,6 @@ export default defineComponent({
         tooltipEl.style.color = isDark.value ? "rgba(255,255,255,0.88)" : "rgba(0,0,0,0.82)";
       };
 
-      const showNodeTooltip = (
-        mouseX: number,
-        mouseY: number,
-        nodeName: string,
-        requestsOverride?: number,
-      ) => {
-        resetToTextTooltip();
-
-        // Always use node-level data for the tooltip — same source as border color
-        const node = nodeByName().get(nodeName);
-        if (!node) {
-          tooltipEl.style.display = "none";
-          return;
-        }
-
-        // Use direction-aware value from tree node when available (matches the
-        // label), else fall back to the backend's node-level aggregate.
-        const requests = requestsOverride !== undefined ? requestsOverride : node.requests || 0;
-        const errors = node.errors || 0;
-        const errRate =
-          node.error_rate ?? (node.requests > 0 ? (node.errors / node.requests) * 100 : 0);
-        tooltipEl.innerHTML = generateNodeTooltipContent(nodeName, requests, errors, errRate);
-        positionTooltip(mouseX, mouseY);
-      };
-
       const showStatsTooltip = (
         mouseX: number,
         mouseY: number,
@@ -1459,6 +1300,12 @@ export default defineComponent({
               )
             : undefined;
         const edge = drawnEdge ?? findIncomingEdgeForNode(childName, parentName, edges);
+        if (edge?.edge_kind === "cabled" && edge.cables != null) {
+          resetToTextTooltip();
+          tooltipEl.textContent = cableLinksText(t, edge.cables, edge.down ?? 0);
+          positionTooltip(mouseX, mouseY);
+          return;
+        }
         // An entity edge carries no calls, so it has no numbers to show.
         if (!edge || edge.edge_kind) {
           tooltipEl.style.display = "none";
@@ -1497,51 +1344,12 @@ export default defineComponent({
         showStatsTooltip(mouseX, mouseY, parentName, childName);
       };
 
-      // The tooltip's content only depends on these, so an unchanged target just moves it.
-      let rendered: { key: string; data: unknown; dark: boolean; shown: boolean } | null = null;
       const hideTooltip = () => {
-        rendered = null;
         tooltipEl.style.display = "none";
         tooltipEl.style.pointerEvents = "none";
       };
 
-      let nodesFor: unknown = null;
-      let nodesByName = new Map<string, any>();
-      // First node per name wins, as the linear search it replaces did.
-      const nodeByName = () => {
-        if (nodesFor !== graphData.value) {
-          nodesFor = graphData.value;
-          nodesByName = new Map();
-          for (const n of graphData.value?.nodes || []) {
-            const name = n.label || n.id;
-            if (!nodesByName.has(name)) nodesByName.set(name, n);
-          }
-        }
-        return nodesByName;
-      };
-
-      const showTarget = (key: string, mouseX: number, mouseY: number, render: () => void) => {
-        if (
-          rendered &&
-          rendered.key === key &&
-          rendered.data === graphData.value &&
-          rendered.dark === isDark.value
-        ) {
-          if (rendered.shown) positionTooltip(mouseX, mouseY);
-          return;
-        }
-        render();
-        rendered = {
-          key,
-          data: graphData.value,
-          dark: isDark.value,
-          shown: tooltipEl.style.display === "block",
-        };
-      };
-
       let activeKey: string | null = null; // tracks current tooltip target
-      const HIT_PIXELS = 12; // edge hit area in screen pixels
-
       const scheduleHide = () => {
         if (!hideTimer) {
           hideTimer = setTimeout(() => {
@@ -1552,95 +1360,12 @@ export default defineComponent({
         }
       };
 
-      const hitTest = (e: any) => {
-        if (!edgesGroupEl?.transformCoordToLocal) return;
-        if (!isTreeView) {
-          if (activeKey) scheduleHide();
-          return;
-        }
-
-        // Convert mouse pixel coords → edges group local coords
-        const [mx, my] = edgesGroupEl.transformCoordToLocal(e.offsetX, e.offsetY);
-
-        // Compute pixel-to-layout scale so hit area is consistent across zoom levels
-        const [ox] = edgesGroupEl.transformCoordToLocal(0, 0);
-        const [ox1] = edgesGroupEl.transformCoordToLocal(1, 0);
-        const pxToLayout = Math.abs(ox1 - ox) || 1;
-        const hitThreshold = HIT_PIXELS * pxToLayout;
-        const nodeRadius = 42 * pxToLayout; // half of max symbolSize=80 + small margin
-
-        // Check if mouse is near a node center
-        let nearestNode: (typeof nodePositions)[0] | null = null;
-        let nearestNodeDist = Infinity;
-        for (const np of nodePositions) {
-          const d = Math.hypot(np.x - mx, np.y - my);
-          if (d < nodeRadius && d < nearestNodeDist) {
-            nearestNodeDist = d;
-            nearestNode = np;
-          }
-        }
-
-        if (nearestNode) {
-          // Show node tooltip
-          if (hideTimer) {
-            clearTimeout(hideTimer);
-            hideTimer = null;
-          }
-          const key = `node:${nearestNode.name}`;
-          activeKey = key;
-          const { name, value } = nearestNode;
-          showTarget(`${key}:${value}`, e.offsetX, e.offsetY, () =>
-            showNodeTooltip(e.offsetX, e.offsetY, name, value),
-          );
-          return;
-        }
-
-        // Find nearest bezier edge
-        let bestDist = Infinity;
-        let bestIdx = -1;
-        for (let i = 0; i < bezierEdges.length; i++) {
-          const d = pointToBezierDistance(mx, my, bezierEdges[i].shape);
-          if (d < bestDist) {
-            bestDist = d;
-            bestIdx = i;
-          }
-        }
-
-        if (bestIdx >= 0 && bestDist < hitThreshold) {
-          if (hideTimer) {
-            clearTimeout(hideTimer);
-            hideTimer = null;
-          }
-          const edge = bezierEdges[bestIdx];
-          const key = `edge:${edge.parentName}->${edge.childName}`;
-          activeKey = key;
-          showTarget(key, e.offsetX, e.offsetY, () =>
-            showEdgeTooltip(e.offsetX, e.offsetY, edge.parentName, edge.childName),
-          );
-        } else if (activeKey) {
-          scheduleHide();
-        }
-      };
-
-      // At most one hit test per frame: the first move runs at once, the latest of the rest on the next frame.
-      let moveFrame = 0;
-      let queuedMove: any = null;
-      const onMouseMove = (e: any) => {
-        if (moveFrame) {
-          queuedMove = e;
-          return;
-        }
-        hitTest(e);
-        moveFrame = requestAnimationFrame(() => {
-          moveFrame = 0;
-          const next = queuedMove;
-          queuedMove = null;
-          if (next) onMouseMove(next);
-        });
+      // The tooltip opens where the pointer met the edge, so it closes once the pointer moves on.
+      const onMouseMove = () => {
+        if (activeKey) scheduleHide();
       };
 
       const onGlobalOut = () => {
-        queuedMove = null;
         if (hideTimer) {
           clearTimeout(hideTimer);
           hideTimer = null;
@@ -1652,11 +1377,13 @@ export default defineComponent({
       zr.on("mousemove", onMouseMove);
       zr.on("globalout", onGlobalOut);
 
-      // Graph mode: ECharts fires mouseover/mouseout for graph series edges.
-      // These share the same showEdgeTooltip/hideTooltip as tree mode.
+      // An incident link is no call edge; the stats lookup would fall back to an unrelated one.
+      const isCallEdge = (params: any) =>
+        (params.dataType === "edge" && !params.data?.is_incident_link) ||
+        params.seriesId === TREE_EDGE_SERIES_ID;
+
       const onEChartsEdgeMouseover = (params: any) => {
-        // An incident link is no call edge; the stats lookup would fall back to an unrelated one.
-        if (params.dataType !== "edge" || params.data?.is_incident_link) return;
+        if (!isCallEdge(params)) return;
         const parentName = params.data?.source ?? "";
         const childName = params.data?.target ?? "";
         if (!parentName || !childName) return;
@@ -1672,7 +1399,7 @@ export default defineComponent({
       };
 
       const onEChartsEdgeMouseout = (params: any) => {
-        if (params.dataType !== "edge" || params.data?.is_incident_link) return;
+        if (!isCallEdge(params)) return;
         if (!hideTimer) {
           hideTimer = setTimeout(() => {
             hideTimer = null;
@@ -1704,15 +1431,12 @@ export default defineComponent({
         chart.off("mouseout", onEChartsEdgeMouseout);
         chart.off("mouseover", onNodeMouseover);
         chart.off("mouseout", onNodeMouseout);
-        chart.off("finished", debouncedBuild);
-        if (moveFrame) cancelAnimationFrame(moveFrame);
-        if (buildTimer) clearTimeout(buildTimer);
         if (hideTimer) clearTimeout(hideTimer);
         tooltipEl.remove();
       };
     };
 
-    // Set up edge tooltips whenever chart is (re)created for tree view
+    // Set up edge tooltips whenever the chart is (re)created
     watch(
       chartKey,
       async () => {
@@ -1731,7 +1455,7 @@ export default defineComponent({
           pendingTooltipSetup = null;
           const chart = chartRendererRef.value?.chart;
           if (chart) {
-            edgeTooltipCleanup = setupTreeEdgeTooltips(chart);
+            edgeTooltipCleanup = setupEdgeTooltips(chart);
           }
         }, 300);
       },
@@ -1762,36 +1486,10 @@ export default defineComponent({
             pendingTooltipSetup = null;
             const chart = chartRendererRef.value?.chart;
             if (chart) {
-              edgeTooltipCleanup = setupTreeEdgeTooltips(chart);
+              edgeTooltipCleanup = setupEdgeTooltips(chart);
             }
           }, 500);
         }
-      },
-    );
-
-    // When visualization type changes (tree↔graph), the chart component is reused
-    // but the series type swaps via setOption. Re-register tooltip handlers so both
-    // ZRender (tree) and ECharts edge events (graph) work correctly after the swap.
-    watch(
-      () => resolvedVizType.value,
-      async () => {
-        if (edgeTooltipCleanup) {
-          edgeTooltipCleanup();
-          edgeTooltipCleanup = null;
-        }
-        // Cancel any pending setup to avoid duplicates
-        if (pendingTooltipSetup) {
-          clearTimeout(pendingTooltipSetup);
-          pendingTooltipSetup = null;
-        }
-        await nextTick();
-        pendingTooltipSetup = setTimeout(() => {
-          pendingTooltipSetup = null;
-          const chart = chartRendererRef.value?.chart;
-          if (chart) {
-            edgeTooltipCleanup = setupTreeEdgeTooltips(chart);
-          }
-        }, 300);
       },
     );
 
@@ -1809,6 +1507,7 @@ export default defineComponent({
       containerObserver = null;
       cancel();
       edgeHover.dispose();
+      if (roamFrame) cancelAnimationFrame(roamFrame);
       // Clear any pending tooltip setup
       if (pendingTooltipSetup) {
         clearTimeout(pendingTooltipSetup);
@@ -2032,20 +1731,6 @@ export default defineComponent({
       applyFilters();
     });
 
-    // Watch resolved viz/layout state changes (SearchBar toolbar for the Traces
-    // Service Graph tab, or the Agent Graph page's own selector via props).
-    watch(
-      () => resolvedVizType.value,
-      () => {
-        // Only clear the cache — do NOT bump chartKey (that would recreate the
-        // ChartRenderer and replay the tree expand animation). The clean series
-        // swap comes from chartData rendering with notMerge:true (full replace),
-        // which lets a `type:"tree"` series be replaced by a `type:"graph"` one
-        // (and vice-versa) — a merge cannot swap series types.
-        lastChartOptions = null;
-      },
-    );
-
     watch(
       () => resolvedLayoutType.value,
       () => {
@@ -2146,50 +1831,23 @@ export default defineComponent({
         if (clickedId) toggleGroupExpansion(clickedId);
         return;
       }
-      // Check if it's a node click (for graph visualization)
-      if (params.dataType === "node" && params.data) {
-        // Check if clicking the same node - if so, close the panel
-        if (selectedNode.value && selectedNode.value.id === params.data.id) {
-          if (panelRoute.state.value.open) void panelRoute.close();
-          showSidePanel.value = false;
-          selectedNode.value = null;
-        } else {
-          selectedNode.value = params.data;
-          showSidePanel.value = true;
-          void panelRoute.open(
-            params.data.name || params.data.label || params.data.id,
-            params.data.where_key || "",
-            "operations",
-            params.data.service_type || "",
-          );
-        }
-      }
-      // For tree visualization, check if it's a tree node
-      else if (params.componentType === "series" && params.data && params.data.name) {
-        // Find the actual node data from graphData
-        const nodeData = graphData.value.nodes.find(
-          (n: any) => n.label === params.data.name || n.id === params.data.name,
+      if (params.dataType !== "node" || !params.data) return;
+      // The drawn node lacks the API fields the side panel reads (where_key, service_names).
+      const nodeData =
+        graphData.value.nodes.find((n: any) => n.id === params.data.id) ?? params.data;
+      if (selectedNode.value && selectedNode.value.id === nodeData.id) {
+        if (panelRoute.state.value.open) void panelRoute.close();
+        showSidePanel.value = false;
+        selectedNode.value = null;
+      } else {
+        selectedNode.value = nodeData;
+        showSidePanel.value = true;
+        void panelRoute.open(
+          nodeData.name || nodeData.label || nodeData.id,
+          nodeData.where_key || "",
+          "operations",
+          nodeData.service_type || "",
         );
-
-        if (nodeData) {
-          // Check if clicking the same node - if so, close the panel
-          if (selectedNode.value && selectedNode.value.id === nodeData.id) {
-            if (panelRoute.state.value.open) void panelRoute.close();
-            showSidePanel.value = false;
-            selectedNode.value = null;
-          } else {
-            selectedNode.value = nodeData;
-            showSidePanel.value = true;
-            void panelRoute.open(
-              nodeData.name || nodeData.label || nodeData.id,
-              nodeData.where_key || "",
-              "operations",
-              nodeData.service_type || "",
-            );
-          }
-        } else {
-          console.warn("[ServiceGraph] Could not find node data for:", params.data.name);
-        }
       }
     };
 
@@ -2254,7 +1912,10 @@ export default defineComponent({
       chartData,
       chartKey,
       chartRendererRef,
+      bindGraphRoam,
       graphContainerRef,
+      legendRef,
+      zoomControlsRef,
       searchObj,
       resolvedVizType,
       loadServiceGraph,

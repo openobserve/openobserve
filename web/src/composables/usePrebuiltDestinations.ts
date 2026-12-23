@@ -457,13 +457,19 @@ export function usePrebuiltDestinations() {
     return filled;
   }
 
-  /**
-   * Test a prebuilt destination by sending a sample notification; only ServiceNow sends `customHeaders`
-   */
+  /** A refused secret ref names its reason; any other failure shows the server's own text. */
+  const testFailureText = (error: unknown): I18nText =>
+    refErrorText(
+      t,
+      (error as { response?: { data?: { secret_error?: string } } })?.response?.data?.secret_error,
+    ) ?? requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError"));
+
+  /** `name` is the saved destination whose refs are checked; only ServiceNow sends `customHeaders`. */
   async function testDestination(
     type: string,
     credentials: Record<string, any>,
     template?: string,
+    name?: string,
     customHeaders: Record<string, string> = {},
   ): Promise<TestResult> {
     const requestVersion = ++testRequestVersion;
@@ -577,6 +583,7 @@ export function usePrebuiltDestinations() {
           headers: signed.headers,
           body: testBody,
           metadata: signed.metadata,
+          ...(name ? { name } : {}),
         },
       });
 
@@ -594,15 +601,10 @@ export function usePrebuiltDestinations() {
         result.explained = true;
       }
       return publishTestResult(requestVersion, result);
-    } catch (error: any) {
-      const refRefusal = refErrorText(t, error?.response?.data?.secret_error);
+    } catch (error: unknown) {
       const result: TestResult = {
         success: false,
-        error:
-          refRefusal ??
-          (error instanceof Error && error.message
-            ? error.message
-            : t("alerts.prebuilt.testFailedUnknownError")),
+        error: testFailureText(error),
         timestamp: Date.now(),
       };
 
@@ -656,6 +658,8 @@ export function usePrebuiltDestinations() {
     headers: Record<string, string>;
     skipTlsVerify: boolean;
     template?: string;
+    /** The saved destination under edit, so its refs are checked as that destination's. */
+    name?: string;
   }): Promise<TestResult> {
     const requestVersion = ++testRequestVersion;
     const missingField = (field: I18nText): TestResult =>
@@ -688,6 +692,7 @@ export function usePrebuiltDestinations() {
           headers,
           body,
           skipTlsVerify: input.skipTlsVerify,
+          ...(input.name ? { name: input.name } : {}),
         },
       });
 
@@ -701,7 +706,7 @@ export function usePrebuiltDestinations() {
     } catch (error: unknown) {
       const result: TestResult = {
         success: false,
-        error: requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
+        error: testFailureText(error),
         timestamp: Date.now(),
       };
 

@@ -179,7 +179,7 @@ pub async fn search(
 
     // 4. wait in the work group queue and for node slots
     let admission =
-        Admission::acquire(query_tracker, &mut req, deadline, &nodes, &file_id_list_vec).await?;
+        Admission::leader(query_tracker, &mut req, deadline, &nodes, &file_id_list_vec).await?;
 
     // 5. partition file list
     let partitioned_file_lists = partition_file_lists(file_id_list, &nodes, role_group).await?;
@@ -278,7 +278,10 @@ pub async fn search(
 
     res.scan_stats.file_list_took += file_id_list_took as i64;
     res.scan_stats.wait_in_queue = admission.waited as i64;
-    res.work_group = admission.work_group;
+    #[cfg(feature = "enterprise")]
+    {
+        res.work_group = Some(admission.work_group);
+    }
     Ok(res)
 }
 

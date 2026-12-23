@@ -243,6 +243,62 @@ describe("mapTopologyResponse", () => {
       });
     });
 
+    it("draws a network device with its chassis id, address, edge flag and left-out count", () => {
+      const fabric = overlay({
+        infra: {
+          nodes: [
+            infraNode({
+              id: "net:leaf-3",
+              kind: "net_device",
+              label: "leaf-3",
+              chassis_id: "aa:bb",
+              address: "10.0.0.3",
+              edge: true,
+              more: 2,
+              state: "failing",
+              reasons: ["isolated"],
+            }),
+          ],
+          edges: [],
+          named: {},
+        },
+      });
+
+      const { nodes } = mapTopologyResponse({ ...graph, incidents: fabric });
+
+      expect(nodes.find((n) => n.id === "net:leaf-3")).toMatchObject({
+        service_type: "net_device",
+        entity: { chassis_id: "aa:bb", address: "10.0.0.3", edge: true, more: 2 },
+      });
+    });
+
+    it("keeps a cable's cable and down counts, and gives no other edge any", () => {
+      const fabric = overlay({
+        infra: {
+          nodes: [
+            infraNode({ id: "net:leaf-3", kind: "net_device", label: "leaf-3" }),
+            infraNode({ id: "net:spine-1", kind: "net_device", label: "spine-1" }),
+            infraNode({ id: "host:srv-1", kind: "host", label: "srv-1" }),
+          ],
+          edges: [
+            { from: "net:leaf-3", to: "net:spine-1", kind: "cabled", cables: 4, down: 2 },
+            { from: "net:leaf-3", to: "host:srv-1", kind: "cabled", cables: 1, down: 0 },
+            { from: "orders", to: "host:srv-1", kind: "runs_on" },
+          ],
+          named: {},
+        },
+      });
+
+      const { edges } = mapTopologyResponse({ ...graph, incidents: fabric });
+      const edgeTo = (to: string) => edges.find((e) => e.to === to && e.edge_kind);
+
+      expect(edgeTo("net:spine-1")).toMatchObject({ edge_kind: "cabled", cables: 4, down: 2 });
+      expect(edgeTo("host:srv-1")).toMatchObject({ edge_kind: "cabled", cables: 1, down: 0 });
+      const runsOn = edges.find((e) => e.edge_kind === "runs_on")!;
+      expect(runsOn).not.toHaveProperty("cables");
+      expect(runsOn).not.toHaveProperty("down");
+    });
+
     it("leaves the kinds the map does not draw out, with the edges that touch them", () => {
       const { nodes, edges } = mapTopologyResponse({ ...graph, incidents });
 

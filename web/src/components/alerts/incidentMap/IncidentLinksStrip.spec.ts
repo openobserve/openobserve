@@ -97,10 +97,10 @@ describe("IncidentLinksStrip", () => {
     });
   });
 
-  it("hides View on Incident Map while Traces is locked, but still lists the links", () => {
+  it("shows View on Incident Map while Traces is locked, since the map needs no traces", () => {
     const wrapper = mountStrip({ traces: "locked" });
 
-    expect(wrapper.find('[data-test="incident-links-strip-open-map"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="incident-links-strip-open-map"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="incident-link-list-item-other"]').exists()).toBe(true);
   });
 

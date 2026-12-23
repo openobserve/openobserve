@@ -1124,6 +1124,10 @@
       "notifyFailingHint": "Questa regola è scattata ma l'ultima notifica non ha potuto essere consegnata. Controlla le sue destinazioni in Cronologia.",
       "correlationWindow": "Definito dall'intervallo di tempo della correlazione",
       "createForbidden": "Creare un rilevamento richiede il permesso Sicurezza",
+      "columnsForbidden": "Aggiungere le colonne lette da questa regola richiede il permesso di autore Sicurezza, su una sorgente Sicurezza che puoi leggere",
+      "columnsFailed": "Impossibile aggiungere le colonne lette da questa regola",
+      "columnsRefused": "Impossibile aggiungere le colonne lette da questa regola: {reason}",
+      "unseenNotSource": "{stream} non è una sorgente Sicurezza, quindi le colonne lette da questa regola ({fields}) non possono essere aggiunte. Includi prima lo stream nelle sorgenti Sicurezza.",
       "preview": {
         "run": "Esegui l'anteprima sullo storico",
         "hint": "Esegue la regola sull'intervallo scelto come farebbe lo scheduler e indica cosa sarebbe scattato",
@@ -1771,12 +1775,10 @@
       "remove": {
         "action": "Rimuovi",
         "title": "Rimuovi indicatore",
-        "message": "Rimuovere {indicator} da {table}? L'elenco viene letto e riscritto senza di esso, mantenendo ogni altra riga come memorizzata. L'operazione non è atomica: gli indicatori aggiunti a {table} da altri durante l'esecuzione andrebbero persi.",
+        "message": "Rimuovere {indicator} da {table}? Il server rimuove tutte le righe che lo contengono e mantiene tutte le altre righe e colonne. Le modifiche a {table} vengono eseguite una alla volta e una rimozione non riuscita ripristina l'elenco.",
         "confirm": "Rimuovi",
         "done": "Rimosso {indicator} | Rimosse {n} righe contenenti {indicator}",
         "failed": "Impossibile rimuovere l'indicatore",
-        "tooLarge": "{table} ha {n} righe, più di quante questa pagina possa leggere, quindi non può essere riscritta in modo sicuro. Modificala nella pagina Tabelle di arricchimento.",
-        "unverified": "{table} non è stato letto completamente, quindi non può essere riscritto in sicurezza. Riprova oppure modificalo nella pagina Tabelle di arricchimento.",
         "feedHint": "Questo elenco viene aggiornato da un feed; rimuovi l'indicatore dal feed.",
         "feedUnknown": "Impossibile verificare se questa lista è alimentata da un URL. Ricarica la pagina per rimuovere gli indicatori.",
         "notFound": "{indicator} non è più in {table}; potrebbe essere già stato rimosso."
@@ -1829,7 +1831,6 @@
         "allPresent": "Tutti gli indicatori sono già in {table}",
         "addedSkippedDupes": "Aggiunto {n} indicatore a {table}; {dupes} già presenti | Aggiunti {n} indicatori a {table}; {dupes} già presenti",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} non ha una colonna indicator, ioc o value, quindi non è possibile aggiungervi indicatori. Scegli un altro elenco.",
         "replaceTitle": "Sostituisci l'elenco",
         "replaceMessage": "L'importazione con l'aggiunta disattivata sostituisce interamente {table}: ogni riga esistente, le sue colonne e le impostazioni vengono rimosse e restano solo gli indicatori di questo file.",
         "replaceConfirm": "Sostituisci",

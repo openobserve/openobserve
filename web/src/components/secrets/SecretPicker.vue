@@ -239,7 +239,8 @@ const create = useMutation(() => createSecretMutation(orgId.value));
 
 const dest = computed(() => urlDestination(props.destinationUrl));
 const storeDisabled = computed(() => isStoreDisabled(list.error.value));
-const canCreate = computed(() => !storeDisabled.value && list.data.value?.canCreate !== false);
+// Hidden until the list answers, so a caller who may not create never sees it while it loads.
+const canCreate = computed(() => !storeDisabled.value && list.data.value?.canCreate === true);
 const listFailure = computed<I18nText | null>(() => {
   const err = list.error.value;
   if (!err) return null;

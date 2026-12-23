@@ -681,7 +681,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="metrics-workspace-empty-grid"
           />
 
-          <!-- Every card checked so far is empty but candidates remain: not a verdict, so no remedies, just Show more below. -->
+          <div
+            v-else-if="!gridItems.length && grid.hasMore.value && grid.showingMore.value"
+            class="flex h-3/5 flex-col items-center justify-center gap-2.5 opacity-80"
+            data-test="metrics-explorer-scanning"
+          >
+            <OSpinner size="lg" />
+            <span>{{ t("metrics.explorer.scanning") }}</span>
+          </div>
+
+          <!-- Every card checked so far is empty but candidates remain and no look-ahead walk is running: not a verdict, so no remedies, just Show more below. -->
           <OEmptyState
             v-else-if="!gridItems.length && grid.hasMore.value"
             size="block"
