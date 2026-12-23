@@ -16,27 +16,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <!-- State of the browser spans that arrive after the trace is on screen. -->
 <template>
-  <OTag
-    v-if="waiting"
-    type="logsResultChip"
-    value="neutral"
-    :size="dense ? 'sm' : undefined"
-    clickable
-    :class="{ 'py-1!': dense }"
-    data-test="trace-details-browser-data-show"
-    @click="emit('show')"
-  >
-    {{ t("traces.traceDetails.showBrowserData") }}
-    <OTooltip :content="t('traces.traceDetails.showBrowserDataHint')" />
-  </OTag>
-  <span
-    v-else
-    class="text-text-secondary inline-flex items-center gap-1.5 text-xs whitespace-nowrap"
-    role="status"
-    data-test="trace-details-browser-data-loading"
-  >
-    <OSpinner size="xs" instant />
-    {{ t("traces.traceDetails.loadingBrowserData") }}
+  <!-- One live region for both states, so a screen reader hears that the data is ready. -->
+  <span class="inline-flex items-center" role="status">
+    <OTag
+      v-if="waiting"
+      type="logsResultChip"
+      value="neutral"
+      :size="dense ? 'sm' : undefined"
+      clickable
+      :class="{ 'py-1!': dense }"
+      data-test="trace-details-browser-data-show"
+      @click="emit('show')"
+    >
+      {{ t("traces.traceDetails.showBrowserData") }}
+      <OTooltip :content="t('traces.traceDetails.showBrowserDataHint')" />
+    </OTag>
+    <span
+      v-else
+      class="text-text-secondary inline-flex items-center gap-1.5 text-xs whitespace-nowrap"
+      data-test="trace-details-browser-data-loading"
+    >
+      <OSpinner size="xs" instant />
+      {{ t("traces.traceDetails.loadingBrowserData") }}
+    </span>
   </span>
 </template>
 

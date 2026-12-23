@@ -40,6 +40,7 @@ vi.mock("@/composables/rum/useRumSpanBuilder", async (importOriginal) => {
   return {
     ...actual,
     BROWSER_DATA_WAIT_MS: 50,
+    BROWSER_DATA_LIMIT_MS: 400,
     default: () => ({
       fetchRumEventsForTrace: mocks.fetchRum,
       formatRumEventsAsSpans: mocks.formatRum,
@@ -173,10 +174,10 @@ const spanIds = (wrapper: any) => wrapper.vm.spanList.map((s: any) => s.span_id)
 describe("TraceDetails - keyset paging", () => {
   let wrapper: any;
 
-  async function mountDetails() {
+  async function mountDetails(props: Record<string, unknown> = { traceId: "trace-a" }) {
     wrapper = mount(TraceDetails, {
       attachTo: "#app",
-      props: { traceId: "trace-a" },
+      props,
       global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
     });
     await flushPromises();
@@ -490,11 +491,13 @@ describe("TraceDetails - keyset paging", () => {
     expect(wrapper.vm.traceTree[0].spanId).toBe("a");
     const firstSignal = mocks.getTraceDetails.mock.calls[0][0].signal;
     expect(firstSignal.aborted).toBe(false);
-    expect(mocks.fetchRum.mock.calls[0][2]).toBe(firstSignal);
+    const lookupSignal = mocks.fetchRum.mock.calls[0][2] as AbortSignal;
+    expect(lookupSignal.aborted).toBe(false);
 
     await wrapper.setProps({ streamNameProp: "second" });
     await flushPromises();
     expect(firstSignal.aborted).toBe(true);
+    expect(lookupSignal.aborted).toBe(true);
     expect(mocks.getTraceDetails).toHaveBeenCalledTimes(2);
     const second = mocks.getTraceDetails.mock.calls[1][0];
     expect(second.stream_name).toBe("second");
@@ -606,7 +609,8 @@ describe("TraceDetails - keyset paging", () => {
       const besideShareButton = (selector: string) =>
         !!wrapper
           .find(selector)
-          .element.parentElement!.querySelector('[data-test="trace-details-share-link-btn"]');
+          .element.closest('[role="status"]')!
+          .parentElement!.querySelector('[data-test="trace-details-share-link-btn"]');
       expect(wrapper.findAll(BROWSER_LOADING)).toHaveLength(1);
       expect(besideShareButton(BROWSER_LOADING)).toBe(true);
 
@@ -617,6 +621,106 @@ describe("TraceDetails - keyset paging", () => {
     } finally {
       narrow.value = false;
     }
+  });
+
+  it.each([
+    ["session replay", { hideSessionReplayButton: true }],
+    [
+      "the dashboard trace explorer",
+      { ownStreamName: true, ignoreSavedTab: true, openLinksInNewTab: true },
+    ],
+  ])("offers late browser data beside the tabs without a header, as in %s", async (_, host) => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 1000)], false));
+    await mountDetails({
+      mode: "embedded",
+      showHeader: false,
+      traceIdProp: "trace-a",
+      streamNameProp: "test-stream",
+      spanListProp: [],
+      startTimeProp: 1755853740000000,
+      endTimeProp: 1755853750000000,
+      showTimeline: true,
+      initialTimelineExpanded: false,
+      ...host,
+    });
+    expect(wrapper.find(`.trace-details-view-tabs ${BROWSER_LOADING}`).exists()).toBe(true);
+
+    rum.resolve({});
+    await flushPromises();
+    expect(rowIds()).toEqual(["a"]);
+    await wrapper.find(`.trace-details-view-tabs ${BROWSER_SHOW}`).trigger("click");
+    expect(rowIds()).toEqual(["browser", "a"]);
+    expect(wrapper.find(BROWSER_SHOW).exists()).toBe(false);
+  });
+
+  it("keeps the space of the hint beside the tabs when the lookup finds nothing", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 1000)], false));
+    await mountDetails({
+      mode: "embedded",
+      showHeader: false,
+      traceIdProp: "trace-a",
+      streamNameProp: "test-stream",
+      spanListProp: [],
+      startTimeProp: 1755853740000000,
+      endTimeProp: 1755853750000000,
+    });
+    const slot = () => wrapper.find('.trace-details-view-tabs [role="status"]');
+    expect(slot().classes()).not.toContain("invisible");
+    rum.resolve({});
+    await flushPromises();
+    expect(slot().classes()).toContain("invisible");
+  });
+
+  it("announces waiting browser data in the live region that said it was loading", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 1000)], false));
+    await mountDetails();
+    const region = wrapper.find(BROWSER_LOADING).element.closest('[role="status"]');
+    rum.resolve({});
+    await flushPromises();
+    expect(region!.isConnected).toBe(true);
+    expect(region!.textContent).toContain("Show browser data");
+  });
+
+  it("scrolls the open span back into view when browser data is added above it", async () => {
+    const scrollToSpan = STUBS["trace-tree"].methods.scrollToSpan;
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 1000)], false));
+    await mountDetails();
+    wrapper.vm.updateSelectedSpan("a");
+    rum.resolve({});
+    await flushPromises();
+    scrollToSpan.mockClear();
+    await wrapper.find(BROWSER_SHOW).trigger("click");
+    await flushPromises();
+    expect(scrollToSpan).toHaveBeenCalledExactlyOnceWith("a");
+  });
+
+  it("stops a browser data lookup that never answers, and ignores a later answer", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValue([span("browser", "", 0, "Frontend")]);
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 1000)], false));
+    await mountDetails();
+    const signal = mocks.fetchRum.mock.calls[0][2] as AbortSignal;
+    expect(wrapper.find(BROWSER_LOADING).exists()).toBe(true);
+    expect(signal.aborted).toBe(false);
+
+    await vi.waitFor(() => expect(wrapper.find(BROWSER_LOADING).exists()).toBe(false));
+    expect(signal.aborted).toBe(true);
+    rum.resolve({});
+    await flushPromises();
+    expect(rowIds()).toEqual(["a"]);
+    expect(wrapper.find(BROWSER_SHOW).exists()).toBe(false);
   });
 
   it("removes the browser data hint when a late lookup finds nothing", async () => {
