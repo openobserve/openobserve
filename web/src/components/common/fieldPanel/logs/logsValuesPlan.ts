@@ -256,7 +256,7 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
       const sent = withoutOwnCondition(statement, name);
       comparable.push(sent.comparable);
       if (query.sqlModeColumns) {
-        const written = statement.replace("*", () => query.sqlModeColumns ?? "*");
+        const written = statement.replace(/^SELECT \*/, () => `SELECT ${query.sqlModeColumns}`);
         sqlModeComparable = JSON.stringify([withoutOwnCondition(written, name).comparable]);
       }
       wholeStream ||= sent.wholeStream || (perStreamDropsWhere && !!perStreamQueries[stream]);
