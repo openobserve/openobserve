@@ -35,7 +35,7 @@ use svix_ksuid::Ksuid;
 use super::managed;
 use crate::alerts::alert::{self, AlertError};
 
-/// What the stored alerts were last put at: `{revision}\n{destination}`.
+/// What the stored alerts were last put at: `{revision}\n{definitions digest}\n{destination}`.
 const APPLIED_KEY: &str = "_o2_ao/health_alerts";
 const FOLDER_DESCRIPTION: &str = "Alerts on AutoObserve's own health";
 const CHANGE_REASON: &str = "AutoObserve self-health alert";
@@ -84,7 +84,11 @@ async fn ensure_in(
     destination: Option<String>,
 ) -> anyhow::Result<Ensured> {
     let destination = existing(org, destination).await?;
-    let applied = format!("{revision}\n{}", destination.as_deref().unwrap_or_default());
+    let digest = config::utils::hash::sum64(&format!("{defs:?}"));
+    let applied = format!(
+        "{revision}\n{digest:x}\n{}",
+        destination.as_deref().unwrap_or_default()
+    );
     let stored = kv_store::get_primary(org, APPLIED_KEY)
         .await?
         .map(|row| row.value);
@@ -394,6 +398,17 @@ mod tests {
             written(&org, a.id).await,
             before,
             "a second pass writes nothing"
+        );
+        let mut resized = defs.clone();
+        resized[0].sql.push_str(" WHERE message IS NOT NULL");
+        assert_eq!(
+            ensure_in(&org, &resized, 1, None).await.unwrap(),
+            Ensured::Done
+        );
+        assert_eq!(
+            stored(&org, "s_a", "ao_a").await.query_condition.sql,
+            Some(resized[0].sql.clone()),
+            "a changed definition is put under the same revision"
         );
 
         let changed = [def("ao_a", "s_a", "A2"), def("ao_b", "s_b", "B")];
