@@ -346,7 +346,7 @@
     },
     "noIncidents": {
       "title": "Brak aktywnych incydentów",
-      "description": "Incydenty są tworzone, gdy alert się uruchomi — żaden jeszcze nie wystąpił. Gdy masz już alerty, wszelkie uruchomione incydenty pojawią się tutaj."
+      "description": "Incydent otwiera się, gdy alert zostanie wyzwolony lub gdy ktoś go utworzy. Żaden nie jest jeszcze otwarty."
     },
     "noLLMInsights": {
       "title": "Brak aktywności LLM",
@@ -13420,6 +13420,26 @@
       "severityHigh": "P2 · Wysoki",
       "severityMedium": "P3 · Średni",
       "severityLow": "P4 · Niski",
+      "new": {
+        "button": "Nowy incydent",
+        "title": "Nowy incydent",
+        "titleLabel": "Tytuł",
+        "titleRequired": "Wprowadź tytuł",
+        "severityLabel": "Ważność",
+        "serviceLabel": "Usługa",
+        "servicePlaceholder": "Wybierz lub wpisz usługę",
+        "serviceRequired": "Wybierz lub wpisz usługę",
+        "placeLabel": "Miejsce",
+        "placePlaceholder": "Wybierz lub wpisz miejsce",
+        "placeRequired": "Wybierz lub wpisz miejsce",
+        "aboutPlaceHint": "Miejsce to lokalizacja, w której działa usługa. Jeśli incydent otwarty tutaj dla tej usługi i tego miejsca nadal jest otwarty, zostanie ponownie użyty.",
+        "summaryLabel": "Podsumowanie",
+        "linkLabel": "Link",
+        "linkInvalid": "Wprowadź prawidłowy adres URL http lub https",
+        "created": "Incydent utworzony",
+        "joined": "Dodano do otwartego incydentu dla tej usługi i tego miejsca",
+        "createFailed": "Nie udało się utworzyć incydentu"
+      },
       "moreDimensions": "+{count} więcej",
       "moreAlertGroups": "+{count} więcej",
       "alertGroupTooltip": "{name}: wyzwolono {count} raz | {name}: wyzwolono {count} razy",

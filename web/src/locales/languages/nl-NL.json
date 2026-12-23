@@ -346,7 +346,7 @@
     },
     "noIncidents": {
       "title": "Geen actieve incidenten",
-      "description": "Incidenten worden aangemaakt wanneer een alarm afgaat — er is er nog geen afgegaan. Zodra u alarmen hebt ingesteld, verschijnen alle geactiveerde incidenten hier."
+      "description": "Een incident wordt geopend wanneer een alarm afgaat of wanneer iemand er een aanmaakt. Er zijn er nog geen geopend."
     },
     "noLLMInsights": {
       "title": "Nog geen LLM-activiteit",
@@ -13420,6 +13420,26 @@
       "severityHigh": "P2 · Hoog",
       "severityMedium": "P3 · Medium",
       "severityLow": "P4 · Laag",
+      "new": {
+        "button": "Nieuw incident",
+        "title": "Nieuw incident",
+        "titleLabel": "Titel",
+        "titleRequired": "Voer een titel in",
+        "severityLabel": "Ernst",
+        "serviceLabel": "Service",
+        "servicePlaceholder": "Selecteer of typ een service",
+        "serviceRequired": "Selecteer of typ een service",
+        "placeLabel": "Plaats",
+        "placePlaceholder": "Selecteer of typ een plaats",
+        "placeRequired": "Selecteer of typ een plaats",
+        "aboutPlaceHint": "De plaats is waar de service draait. Als er voor deze service en plaats al een incident is geopend dat nog open is, wordt dat hergebruikt.",
+        "summaryLabel": "Samenvatting",
+        "linkLabel": "Link",
+        "linkInvalid": "Voer een geldige http- of https-URL in",
+        "created": "Incident aangemaakt",
+        "joined": "Toegevoegd aan het open incident voor deze service en plaats",
+        "createFailed": "Kan het incident niet aanmaken"
+      },
       "moreDimensions": "+{count} meer",
       "moreAlertGroups": "+{count} meer",
       "alertGroupTooltip": "{name}: {count} keer afgegaan | {name}: {count} keer afgegaan",

@@ -346,7 +346,7 @@
     },
     "noIncidents": {
       "title": "No active incidents",
-      "description": "Incidents are created when an alert triggers — none have fired yet. Once you have alerts in place, any triggered incidents will appear here."
+      "description": "เหตุการณ์ขัดข้องจะเปิดขึ้นเมื่อการแจ้งเตือนทำงานหรือเมื่อมีผู้สร้างขึ้นมา ยังไม่มีรายการใดที่เปิดอยู่"
     },
     "noLLMInsights": {
       "title": "No LLM activity yet",
@@ -13418,6 +13418,26 @@
       "severityHigh": "P2 · High",
       "severityMedium": "P3 · Medium",
       "severityLow": "P4 · Low",
+      "new": {
+        "button": "เหตุการณ์ขัดข้องใหม่",
+        "title": "เหตุการณ์ขัดข้องใหม่",
+        "titleLabel": "หัวข้อ",
+        "titleRequired": "ป้อนหัวข้อ",
+        "severityLabel": "ความรุนแรง",
+        "serviceLabel": "บริการ",
+        "servicePlaceholder": "เลือกหรือพิมพ์ชื่อบริการ",
+        "serviceRequired": "เลือกหรือพิมพ์ชื่อบริการ",
+        "placeLabel": "สถานที่",
+        "placePlaceholder": "เลือกหรือพิมพ์สถานที่",
+        "placeRequired": "เลือกหรือพิมพ์สถานที่",
+        "aboutPlaceHint": "สถานที่คือที่ที่บริการทำงานอยู่ หากมีเหตุการณ์ขัดข้องที่เปิดไว้ที่นี่สำหรับบริการและสถานที่นี้และยังเปิดอยู่ ระบบจะนำมาใช้ซ้ำ",
+        "summaryLabel": "สรุป",
+        "linkLabel": "ลิงก์",
+        "linkInvalid": "ป้อน URL http หรือ https ที่ถูกต้อง",
+        "created": "สร้างเหตุการณ์ขัดข้องแล้ว",
+        "joined": "เพิ่มลงในเหตุการณ์ขัดข้องที่เปิดอยู่สำหรับบริการและสถานที่นี้แล้ว",
+        "createFailed": "ไม่สามารถสร้างเหตุการณ์ขัดข้องได้"
+      },
       "moreDimensions": "+{count} more",
       "moreAlertGroups": "+{count} more",
       "alertGroupTooltip": "{name}: fired {count} time | {name}: fired {count} times",

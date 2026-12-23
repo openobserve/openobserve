@@ -346,7 +346,7 @@
     },
     "noIncidents": {
       "title": "Keine aktiven Vorfälle",
-      "description": "Vorfälle entstehen, wenn ein Alarm ausgelöst wird — bisher wurde noch keiner ausgelöst. Sobald Sie Alarme eingerichtet haben, werden alle ausgelösten Vorfälle hier angezeigt."
+      "description": "Ein Vorfall wird geöffnet, wenn ein Alarm ausgelöst wird oder jemand einen erstellt. Noch ist keiner offen."
     },
     "noLLMInsights": {
       "title": "Noch keine LLM-Aktivität",
@@ -13420,6 +13420,26 @@
       "severityHigh": "P2 · Hoch",
       "severityMedium": "P3 · Mittel",
       "severityLow": "P4 · Niedrig",
+      "new": {
+        "button": "Neuer Vorfall",
+        "title": "Neuer Vorfall",
+        "titleLabel": "Titel",
+        "titleRequired": "Titel eingeben",
+        "severityLabel": "Schweregrad",
+        "serviceLabel": "Service",
+        "servicePlaceholder": "Service auswählen oder eingeben",
+        "serviceRequired": "Service auswählen oder eingeben",
+        "placeLabel": "Ort",
+        "placePlaceholder": "Ort auswählen oder eingeben",
+        "placeRequired": "Ort auswählen oder eingeben",
+        "aboutPlaceHint": "Der Ort ist der Ort, an dem der Service läuft. Wenn für diesen Service und diesen Ort ein Vorfall geöffnet wurde und noch offen ist, wird er wiederverwendet.",
+        "summaryLabel": "Zusammenfassung",
+        "linkLabel": "Link",
+        "linkInvalid": "Gültige http- oder https-URL eingeben",
+        "created": "Vorfall erstellt",
+        "joined": "Zum offenen Vorfall für diesen Service und diesen Ort hinzugefügt",
+        "createFailed": "Vorfall konnte nicht erstellt werden"
+      },
       "moreDimensions": "+{count} weitere",
       "moreAlertGroups": "+{count} weitere",
       "alertGroupTooltip": "{name}: {count} Mal ausgelöst | {name}: {count} Mal ausgelöst",

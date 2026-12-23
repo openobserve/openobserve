@@ -346,7 +346,7 @@
     },
     "noIncidents": {
       "title": "Aucun incident actif",
-      "description": "Les incidents sont créés lorsqu'une alerte se déclenche ; aucun ne s'est déclenché pour le moment. Une fois que vous avez mis en place des alertes, tous les incidents déclenchés apparaîtront ici."
+      "description": "Un incident s'ouvre lorsqu'une alerte se déclenche ou lorsque quelqu'un en crée un. Aucun n'est ouvert pour l'instant."
     },
     "noLLMInsights": {
       "title": "Aucune activité LLM pour le moment",
@@ -13420,6 +13420,26 @@
       "severityHigh": "P2 · Élevée",
       "severityMedium": "P3 · Moyenne",
       "severityLow": "P4 · Faible",
+      "new": {
+        "button": "Nouvel incident",
+        "title": "Nouvel incident",
+        "titleLabel": "Titre",
+        "titleRequired": "Saisissez un titre",
+        "severityLabel": "Sévérité",
+        "serviceLabel": "Service",
+        "servicePlaceholder": "Sélectionnez ou saisissez un service",
+        "serviceRequired": "Sélectionnez ou saisissez un service",
+        "placeLabel": "Lieu",
+        "placePlaceholder": "Sélectionnez ou saisissez un lieu",
+        "placeRequired": "Sélectionnez ou saisissez un lieu",
+        "aboutPlaceHint": "Le lieu correspond à l'endroit où le service s'exécute. Si un incident ouvert ici pour ce service et ce lieu est toujours en cours, il est réutilisé.",
+        "summaryLabel": "Résumé",
+        "linkLabel": "Lien",
+        "linkInvalid": "Saisissez une URL http ou https valide",
+        "created": "Incident créé",
+        "joined": "Ajouté à l'incident ouvert pour ce service et ce lieu",
+        "createFailed": "Échec de la création de l'incident"
+      },
       "moreDimensions": "+{count} autres",
       "moreAlertGroups": "+{count} autres",
       "alertGroupTooltip": "{name} : déclenchée {count} fois | {name} : déclenchée {count} fois",

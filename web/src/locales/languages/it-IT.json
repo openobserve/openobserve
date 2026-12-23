@@ -346,7 +346,7 @@
     },
     "noIncidents": {
       "title": "Nessun incidente attivo",
-      "description": "Gli incidenti vengono creati quando si attiva un avviso: nessuno è ancora stato attivato. Una volta inseriti gli avvisi, tutti gli incidenti attivati verranno visualizzati qui."
+      "description": "Un incidente viene aperto quando un avviso si attiva o quando qualcuno ne crea uno. Nessuno è ancora aperto."
     },
     "noLLMInsights": {
       "title": "Nessuna attività LLM ancora",
@@ -13420,6 +13420,26 @@
       "severityHigh": "P2 · Alto",
       "severityMedium": "P3 · Medio",
       "severityLow": "P4 · Basso",
+      "new": {
+        "button": "Nuovo incidente",
+        "title": "Nuovo incidente",
+        "titleLabel": "Titolo",
+        "titleRequired": "Inserisci un titolo",
+        "severityLabel": "Gravità",
+        "serviceLabel": "Servizio",
+        "servicePlaceholder": "Seleziona o digita un servizio",
+        "serviceRequired": "Seleziona o digita un servizio",
+        "placeLabel": "Luogo",
+        "placePlaceholder": "Seleziona o digita un luogo",
+        "placeRequired": "Seleziona o digita un luogo",
+        "aboutPlaceHint": "Il luogo è dove viene eseguito il servizio. Se qui è stato aperto un incidente per questo servizio e questo luogo è ancora aperto, viene riutilizzato.",
+        "summaryLabel": "Riepilogo",
+        "linkLabel": "Link",
+        "linkInvalid": "Inserisci un URL http o https valido",
+        "created": "Incidente creato",
+        "joined": "Aggiunto all'incidente aperto per questo servizio e luogo",
+        "createFailed": "Impossibile creare l'incidente"
+      },
       "moreDimensions": "+{count} altri",
       "moreAlertGroups": "+{count} altri",
       "alertGroupTooltip": "{name}: attivato {count} volta | {name}: attivato {count} volte",
