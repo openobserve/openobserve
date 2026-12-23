@@ -116,7 +116,7 @@ impl ScanRedaction {
 #[cfg(all(test, feature = "enterprise"))]
 mod tests {
     use arrow_schema::{DataType, Field};
-    use config::meta::stream::PatternAssociation;
+    use config::meta::stream::{ALL_STREAM_TYPES, PatternAssociation};
     use infra::table::re_pattern::PatternEntry;
     use o2_enterprise::enterprise::re_patterns::{PATTERN_MANAGER, PatternManager};
 
@@ -175,14 +175,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_association_on_a_metrics_stream_does_not_redact_its_scan() {
-        protect_msg(StreamType::Metrics);
+    async fn an_association_on_an_unsupported_stream_type_does_not_redact_its_scan() {
         let schema = Schema::new(vec![Field::new("msg", DataType::Utf8, true)]);
 
-        let metrics = ScanRedaction::load(ORG, StreamType::Metrics, "app", &schema, false)
-            .await
-            .unwrap();
-        assert!(!metrics.is_protected());
-        assert!(metrics.udfs().is_empty());
+        for stream_type in ALL_STREAM_TYPES {
+            protect_msg(stream_type);
+            let scan = ScanRedaction::load(ORG, stream_type, "app", &schema, false)
+                .await
+                .unwrap();
+            assert_eq!(
+                scan.is_protected(),
+                stream_type.support_sdr(),
+                "{stream_type}"
+            );
+            assert_eq!(
+                scan.udfs().is_empty(),
+                !stream_type.support_sdr(),
+                "{stream_type}"
+            );
+        }
     }
 }

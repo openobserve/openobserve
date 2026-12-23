@@ -5558,7 +5558,7 @@
     "addPattern": "Aggiungi pattern",
     "sdrNonStringFieldWarning": "I pattern in fase di ricerca si applicano solo ai campi di testo, quindi questo non viene applicato. Usa invece un pattern in fase di ingestione.",
     "sdrPartitionKeyWarning": "Una chiave di partizione riporta il valore grezzo nel percorso del file, quindi il suo pattern in fase di ricerca non viene applicato. Rimuovi il pattern o la chiave di partizione.",
-    "sdrMetricsWarning": "I pattern non hanno effetto sugli stream di metriche. Rimuovi questo ed elimina o sottoponi a hash le etichette sensibili prima di inviarle.",
+    "sdrUnsupportedStreamWarning": "I pattern funzionano solo sugli stream di log e trace. Rimuovi questo ed elimina o sottoponi a hash i campi sensibili prima di inviarli.",
     "editStream": "Modifica stream",
     "createNewStream": "Crea nuovo stream",
     "errorWhileDeletingStreams": "Errore durante l'eliminazione degli stream.",

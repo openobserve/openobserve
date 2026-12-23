@@ -314,7 +314,7 @@ pub async fn remove_stream_associations_after_deletion(
     Ok(())
 }
 
-/// Saved associations that cannot work: any on a metrics stream, and a search-time one on a
+/// Saved associations that cannot work: any beyond logs and traces, and a search-time one on a
 /// non-string field, which the scan skips, or on a partition key, whose raw value is in the path.
 pub async fn warn_unenforceable_associations() {
     let entries = match re_pattern_stream_map::list_all().await {
@@ -485,7 +485,7 @@ fn validate_associations_to_add(
     if !add.is_empty() && !stype.support_sdr() {
         return Err(errors::Error::ErrorCode(errors::ErrorCodes::InvalidParams(
             format!(
-                "sensitive data redaction is not available on {stype} streams; drop or hash sensitive labels before sending them"
+                "sensitive data redaction is only available on logs and traces streams, not {stype}; drop or hash sensitive fields before sending them"
             ),
         )));
     }
@@ -553,19 +553,20 @@ pub fn degrade_unsupported_policies(
 fn no_effect_warning(entry: &PatternAssociationEntry) -> Option<String> {
     (!entry.stream_type.support_sdr()).then(|| {
         format!(
-            "[SDR] pattern {} on field {} of {}/{}/{} has no effect: SDR does not apply to {} streams; drop or hash sensitive labels before sending them",
+            "[SDR] pattern {} on field {} of {}/{}/{} has no effect: SDR only applies to logs and traces streams; drop or hash sensitive fields before sending them",
             entry.pattern_id,
             entry.field,
             entry.org,
             entry.stream_type,
-            entry.stream,
-            entry.stream_type
+            entry.stream
         )
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use config::meta::stream::ALL_STREAM_TYPES;
+
     use super::*;
 
     #[test]
@@ -622,33 +623,38 @@ mod tests {
     }
 
     #[test]
-    fn adding_any_association_to_a_metrics_stream_is_refused() {
+    fn adding_any_association_to_an_unsupported_stream_type_is_refused() {
         for policy in ["DropField", "Redact", "Hash", "Detect"] {
             for apply_at in ["AtIngestion", "AtSearch", "Both"] {
                 let add = [association(policy, apply_at)];
-                let err = validate_associations_to_add("org", "cpu", StreamType::Metrics, &add)
-                    .unwrap_err();
-                let errors::Error::ErrorCode(errors::ErrorCodes::InvalidParams(msg)) = err else {
-                    panic!("{policy} {apply_at}: only InvalidParams becomes a 400, got {err:?}");
-                };
-                assert!(
-                    msg.contains("metrics streams"),
-                    "{policy} {apply_at}: {msg}"
-                );
+                for stype in ALL_STREAM_TYPES.into_iter().filter(|t| !t.support_sdr()) {
+                    let result = validate_associations_to_add("org", "cpu", stype, &add);
+                    let Err(errors::Error::ErrorCode(errors::ErrorCodes::InvalidParams(msg))) =
+                        result
+                    else {
+                        panic!("{stype} {policy} {apply_at}: only InvalidParams becomes a 400");
+                    };
+                    assert!(
+                        msg.contains("only available on logs and traces streams"),
+                        "{msg}"
+                    );
+                }
             }
         }
         let add = [association("Redact", "Both")];
-        assert!(validate_associations_to_add("org", "app", StreamType::Logs, &add).is_ok());
+        for stype in [StreamType::Logs, StreamType::Traces] {
+            assert!(validate_associations_to_add("org", "app", stype, &add).is_ok());
+        }
     }
 
     #[test]
-    fn an_association_can_still_be_removed_from_a_metrics_stream() {
+    fn an_association_can_still_be_removed_from_an_unsupported_stream_type() {
         // a remove-only update reaches validation with an empty add list
         assert!(validate_associations_to_add("org", "cpu", StreamType::Metrics, &[]).is_ok());
     }
 
     #[test]
-    fn startup_warns_about_every_association_on_a_metrics_stream() {
+    fn startup_warns_about_every_association_that_has_no_effect() {
         let entry = |stream_type, apply_at| PatternAssociationEntry {
             id: 0,
             org: "org".to_string(),
@@ -665,11 +671,15 @@ mod tests {
             ApplyPolicy::AtSearch,
             ApplyPolicy::Both,
         ] {
-            let warning = no_effect_warning(&entry(StreamType::Metrics, apply_at)).unwrap();
-            assert!(warning.contains("org/metrics/cpu"), "{warning}");
-            assert!(warning.contains("has no effect"), "{warning}");
-            assert!(warning.contains("drop or hash"), "{warning}");
-            assert_eq!(no_effect_warning(&entry(StreamType::Logs, apply_at)), None);
+            for stype in ALL_STREAM_TYPES {
+                let warning = no_effect_warning(&entry(stype, apply_at));
+                assert_eq!(warning.is_none(), stype.support_sdr(), "{stype}");
+                if let Some(warning) = warning {
+                    assert!(warning.contains(&format!("org/{stype}/cpu")), "{warning}");
+                    assert!(warning.contains("has no effect"), "{warning}");
+                    assert!(warning.contains("drop or hash"), "{warning}");
+                }
+            }
         }
     }
 }

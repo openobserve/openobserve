@@ -5558,7 +5558,7 @@
     "addPattern": "添加模式",
     "sdrNonStringFieldWarning": "搜索时模式仅适用于字符串字段，因此此模式不会生效。请改用摄取时模式。",
     "sdrPartitionKeyWarning": "分区键会在文件路径中携带原始值，因此其搜索时模式不会生效。请移除该模式或分区键。",
-    "sdrMetricsWarning": "模式对指标流不起作用。请移除该模式，并在发送前删除敏感标签或对其做哈希处理。",
+    "sdrUnsupportedStreamWarning": "模式仅对日志流和追踪流有效。请移除该模式，并在发送前删除敏感字段或对其做哈希处理。",
     "editStream": "编辑流",
     "createNewStream": "创建新流",
     "errorWhileDeletingStreams": "删除流时出错。",

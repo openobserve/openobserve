@@ -5558,7 +5558,7 @@
     "addPattern": "Adicionar padrão",
     "sdrNonStringFieldWarning": "Os padrões no momento da pesquisa aplicam-se apenas a campos de texto, por isso este não é aplicado. Use um padrão no momento da ingestão.",
     "sdrPartitionKeyWarning": "Uma chave de partição guarda o seu valor bruto no caminho do ficheiro, por isso o seu padrão no momento da pesquisa não é aplicado. Remova o padrão ou a chave de partição.",
-    "sdrMetricsWarning": "Os padrões não têm efeito em streams de métricas. Remova este e elimine ou aplique hash às etiquetas sensíveis antes de as enviar.",
+    "sdrUnsupportedStreamWarning": "Os padrões só funcionam em streams de logs e traces. Remova este e elimine ou aplique hash aos campos sensíveis antes de os enviar.",
     "editStream": "Editar stream",
     "createNewStream": "Criar novo stream",
     "errorWhileDeletingStreams": "Erro ao eliminar streams.",

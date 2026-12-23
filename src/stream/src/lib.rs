@@ -2585,6 +2585,7 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn a_pattern_blocks_a_partition_key_change_only_where_it_has_an_effect() {
+        use config::meta::stream::ALL_STREAM_TYPES;
         use o2_enterprise::enterprise::re_patterns::PatternManager;
 
         const ORG: &str = "sdr_partition_key_org";
@@ -2609,7 +2610,7 @@ mod tests {
             apply_at: "AtSearch".to_string(),
             ..Default::default()
         };
-        for (stream_type, blocked) in [(StreamType::Logs, true), (StreamType::Metrics, false)] {
+        for stream_type in ALL_STREAM_TYPES {
             manager
                 .update_associations(ORG, stream_type, "s", vec![], vec![association.clone()])
                 .unwrap();
@@ -2622,7 +2623,11 @@ mod tests {
                 &UpdateSettingsWrapper::default(),
             )
             .await;
-            assert_eq!(conflict.is_some(), blocked, "{stream_type}: {conflict:?}");
+            assert_eq!(
+                conflict.is_some(),
+                stream_type.support_sdr(),
+                "{stream_type}: {conflict:?}"
+            );
         }
     }
 }

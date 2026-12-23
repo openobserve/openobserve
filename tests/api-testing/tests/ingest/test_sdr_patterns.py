@@ -444,31 +444,31 @@ def test_sdr_06_detect_policy_needs_the_node_to_opt_in(create_session, base_url,
     assert "detect" in resp.text.lower(), f"unexpected rejection reason: {resp.text}"
 
 
-def test_sdr_16_metrics_streams_refuse_patterns(
-    request, create_session, base_url, redacted_stream
+@pytest.mark.parametrize("stream_type", ["metrics", "profiles"])
+def test_sdr_16_only_logs_and_traces_accept_patterns(
+    request, create_session, base_url, redacted_stream, stream_type
 ):
-    """Labels identify a series, so redaction is not available on metrics streams."""
-    metric = f"sdr_auto_metric_{_suffix()}"
-    stream_url = f"{base_url}api/{ORG_ID}/streams/{metric}"
+    """Redaction is available on logs and traces streams only."""
+    name = f"sdr_auto_unsupported_{_suffix()}"
+    stream_url = f"{base_url}api/{ORG_ID}/streams/{name}?type={stream_type}"
     resp = create_session.post(
-        f"{base_url}api/{ORG_ID}/ingest/metrics/_json",
-        json=[{"__name__": metric, "__type__": "gauge", "card": CARD, "value": 1}],
+        stream_url, json={"fields": [{"name": "card", "type": "Utf8"}], "settings": {}}
     )
-    request.addfinalizer(lambda: create_session.delete(f"{stream_url}?type=metrics"))
-    assert resp.status_code == 200, f"ingest failed: {resp.status_code} {resp.text}"
+    request.addfinalizer(lambda: create_session.delete(stream_url))
+    assert resp.status_code == 200, f"create failed: {resp.status_code} {resp.text}"
 
     resp = _associate(
         create_session,
         base_url,
-        metric,
+        name,
         "card",
         redacted_stream["id"],
         "[0-9]{16}",
         redacted_stream["name"],
-        stream_type="metrics",
+        stream_type=stream_type,
     )
     assert resp.status_code == 400, f"expected 400, got {resp.status_code} {resp.text}"
-    assert "metrics streams" in resp.text, f"unexpected rejection reason: {resp.text}"
+    assert "logs and traces streams" in resp.text, f"unexpected rejection reason: {resp.text}"
 
 
 # ---------------------------------------------------------------------------

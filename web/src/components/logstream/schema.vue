@@ -1044,8 +1044,10 @@ export default defineComponent({
     const sdrAccess = computed(() =>
       checkFeatureAccess("regexPatterns", buildFeatureGateContext(store.state.zoConfig)),
     );
-    // Redacted labels would merge different series, so the server refuses patterns on metrics.
-    const sdrSupported = computed(() => modelValue.stream_type !== "metrics");
+    // The server refuses patterns on every other stream type.
+    const sdrSupported = computed(
+      () => modelValue.stream_type === "logs" || modelValue.stream_type === "traces",
+    );
     const hasSavedPatterns = ref(false);
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
     // Timezone used for the stream-stats time range: the user's selected
@@ -2486,7 +2488,7 @@ export default defineComponent({
     // The scan only redacts strings, and a partition key holds its raw value in the file path.
     const sdrConflict = (row: SchemaField) => {
       const patterns = patternAssociations.value[row.name] ?? [];
-      if (!sdrSupported.value && patterns.length) return t("logStream.sdrMetricsWarning");
+      if (!sdrSupported.value && patterns.length) return t("logStream.sdrUnsupportedStreamWarning");
       const rewritesAtSearch = patterns.some(
         (p: PatternAssociation) =>
           (p.apply_at === "AtSearch" || p.apply_at === "Both") && p.policy !== "Detect",

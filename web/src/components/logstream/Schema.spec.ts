@@ -477,7 +477,7 @@ describe("Schema Component Tests", () => {
       expect(wrapper.vm.isStringFieldType("LargeUtf8")).toBe(true);
     });
 
-    describe("SDR on a metrics stream", () => {
+    describe("SDR by stream type", () => {
       const savedPattern = {
         field: "host",
         pattern_name: "card",
@@ -508,15 +508,20 @@ describe("Schema Component Tests", () => {
       const action = (w: any, field: string) =>
         w.find(`[data-test="schema-field-${field}-pattern-action"]`);
 
-      it("offers no SDR when the stream has no patterns", async () => {
-        const metrics = await mountStream("metrics", []);
-        expect(hasSdrColumn(metrics)).toBe(false);
-        metrics.unmount();
+      it.each(["metrics", "profiles", "enrichment_tables"])(
+        "offers no SDR on %s",
+        async (streamType) => {
+          const w = await mountStream(streamType, []);
+          expect(hasSdrColumn(w)).toBe(false);
+          w.unmount();
+        },
+      );
 
-        const logs = await mountStream("logs", []);
-        expect(hasSdrColumn(logs)).toBe(true);
-        expect(action(logs, "region").exists()).toBe(true);
-        logs.unmount();
+      it.each(["logs", "traces"])("offers SDR on %s", async (streamType) => {
+        const w = await mountStream(streamType, []);
+        expect(hasSdrColumn(w)).toBe(true);
+        expect(action(w, "region").exists()).toBe(true);
+        w.unmount();
       });
 
       it("shows saved patterns for removal only, with the reason they have no effect", async () => {
@@ -525,7 +530,7 @@ describe("Schema Component Tests", () => {
         expect(action(metrics, "host").text()).toContain("View 1 Pattern");
         expect(action(metrics, "region").exists()).toBe(false);
         expect(metrics.vm.sdrConflict({ name: "host", type: "Utf8" })).toBe(
-          i18n.global.t("logStream.sdrMetricsWarning"),
+          i18n.global.t("logStream.sdrUnsupportedStreamWarning"),
         );
 
         await action(metrics, "host").trigger("click");

@@ -5558,7 +5558,7 @@
     "addPattern": "Add Pattern",
     "sdrNonStringFieldWarning": "รูปแบบขณะค้นหาใช้กับฟิลด์ข้อความเท่านั้น จึงไม่มีผลกับฟิลด์นี้ ให้ใช้รูปแบบขณะนำเข้าข้อมูลแทน",
     "sdrPartitionKeyWarning": "คีย์พาร์ทิชันเก็บค่าดิบไว้ในเส้นทางไฟล์ รูปแบบขณะค้นหาจึงไม่มีผล ให้ลบรูปแบบหรือคีย์พาร์ทิชันออก",
-    "sdrMetricsWarning": "รูปแบบไม่มีผลกับสตรีมเมตริก ให้ลบรูปแบบนี้ และลบหรือแฮชป้ายกำกับที่ละเอียดอ่อนก่อนส่ง",
+    "sdrUnsupportedStreamWarning": "รูปแบบใช้ได้กับสตรีมบันทึกและสตรีมเทรซเท่านั้น ให้ลบรูปแบบนี้ และลบหรือแฮชฟิลด์ที่ละเอียดอ่อนก่อนส่ง",
     "editStream": "Edit Stream",
     "createNewStream": "Create new Stream",
     "errorWhileDeletingStreams": "Error while deleting streams.",
