@@ -16,6 +16,7 @@
 //! The engine's fold sink: a streaming search run inside the caller's future and folded into
 //! one `Response`, so dropping that future stops the search.
 
+use common::utils::http::get_work_group;
 use config::{
     TIMESTAMP_COL_NAME,
     meta::search::{PARTIAL_ERROR_RESPONSE_MESSAGE, Response, StreamResponses},
@@ -137,6 +138,7 @@ pub(super) fn merge_chunk(merged: &mut Option<Response>, chunk: Response, stream
     }
     acc.total = acc.hits.len();
     add_cost(&mut acc, &other);
+    acc.work_group = get_work_group(vec![acc.work_group.take(), other.work_group.take()]);
     acc.is_partial |= other.is_partial;
     merge_function_errors(&mut acc.function_error, other.function_error);
 
@@ -387,6 +389,7 @@ mod tests {
         let mut second = chunk(vec![json!({"a": 2}), json!({"a": 3})], 50);
         second.function_error = vec!["range clamped".to_string()];
         second.is_partial = true;
+        second.work_group = Some("short".to_string());
         merge_chunk(&mut merged, second.clone(), false);
         merge_chunk(&mut merged, second, false);
         let res = merged.unwrap();
@@ -394,6 +397,7 @@ mod tests {
             (res.hits.len(), res.total, res.scan_size, res.took),
             (5, 5, 200, 30)
         );
+        assert_eq!(res.work_group.as_deref(), Some("short"));
         assert!(res.is_partial);
         assert_eq!(res.function_error, vec!["range clamped"]);
 
