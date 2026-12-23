@@ -428,10 +428,36 @@ const stateFigures = (value: Effect): Pick<Card, "value" | "note"> => {
   };
 };
 
+const savedFigures = (value: Effect): Pick<Card, "value" | "note"> => {
+  if (value.savedBytesPerDay != null) {
+    return {
+      value: t("telemetryAdvisor.effect.cards.savedValue", {
+        bytes: raw(formatBytes(value.savedBytesPerDay)),
+      }),
+      note: t("telemetryAdvisor.effect.cards.savedFrom"),
+    };
+  }
+  if (value.state !== "in_effect") {
+    return {
+      value: t("telemetryAdvisor.effect.cards.nothingSaved"),
+      note: t("telemetryAdvisor.effect.cards.savedLater"),
+    };
+  }
+  // In effect without a figure: either no fewer rows arrive, or a row's size is not known.
+  return value.afterPerDay >= value.beforePerDay
+    ? {
+        value: t("telemetryAdvisor.effect.cards.savedNone"),
+        note: t("telemetryAdvisor.effect.cards.savedNoneWhy"),
+      }
+    : {
+        value: t("telemetryAdvisor.effect.cards.savedUnknown"),
+        note: t("telemetryAdvisor.effect.cards.savedUnknownWhy"),
+      };
+};
+
 const cards = computed<Card[]>(() => {
   const value = effect.value;
   if (!value) return [];
-  const saved = value.savedBytesPerDay;
   return [
     {
       key: "state",
@@ -442,15 +468,8 @@ const cards = computed<Card[]>(() => {
     {
       key: "saved",
       label: t("telemetryAdvisor.effect.cards.saved"),
-      value:
-        saved == null
-          ? t("telemetryAdvisor.effect.cards.nothingSaved")
-          : t("telemetryAdvisor.effect.cards.savedValue", { bytes: raw(formatBytes(saved)) }),
-      note:
-        saved == null
-          ? t("telemetryAdvisor.effect.cards.savedLater")
-          : t("telemetryAdvisor.effect.cards.savedFrom"),
-      tone: saved == null ? "default-soft" : "success-soft",
+      ...savedFigures(value),
+      tone: value.savedBytesPerDay == null ? "default-soft" : "success-soft",
     },
     mergeDrops.value ? dropsCard(mergeDrops.value) : othersCard(value),
   ];
