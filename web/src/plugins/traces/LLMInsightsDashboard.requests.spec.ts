@@ -36,6 +36,12 @@ const net = vi.hoisted(() => ({
   /** Queries this matches answer as cut short. */
   partial: null as RegExp | null,
   hits: [] as unknown[],
+  columns: [] as string[],
+  schemaFails: false,
+  /** Rows by query, for an answer that depends on what was asked. */
+  rowsOf: null as ((sql: string) => unknown[] | undefined) | null,
+  /** Queries `sql` matches fail with `message`. */
+  fail: null as { sql: RegExp; message: string } | null,
   /** Queries this matches wait in `held` until the test answers them. */
   hold: null as RegExp | null,
   held: [] as Array<(hits?: unknown[], results?: Record<string, unknown>) => void>,
@@ -57,7 +63,8 @@ vi.mock("@/composables/useStreamingSearch", () => ({
       const statements: string[] = Array.isArray(query.sql) ? query.sql : [query.sql];
       net.sql.push(...statements.map((s: any) => (typeof s === "string" ? s : s.sql)));
       const cutShort = statements.some((s: any) => net.partial?.test(s?.sql ?? s));
-      const answer = (hits: unknown[] = net.hits, results: Record<string, unknown> = {}) => {
+      const rows = net.rowsOf?.(statements.map((s: any) => s?.sql ?? s).join()) ?? net.hits;
+      const answer = (hits: unknown[] = rows, results: Record<string, unknown> = {}) => {
         handlers.data(payload, {
           type: "search_response_hits",
           content: { results: { hits, ...results } },
@@ -67,7 +74,10 @@ vi.mock("@/composables/useStreamingSearch", () => ({
         handlers.data(payload, { type: "end" });
         handlers.complete(payload, { type: "end" });
       };
-      if (net.hold && statements.some((s: any) => net.hold?.test(s?.sql ?? s))) {
+      if (statements.some((s: any) => net.fail?.sql.test(s?.sql ?? s))) {
+        const content = { message: net.fail!.message };
+        queueMicrotask(() => handlers.error(payload, { content, type: "error" }));
+      } else if (net.hold && statements.some((s: any) => net.hold?.test(s?.sql ?? s))) {
         net.held.push(answer);
       } else {
         queueMicrotask(answer);
@@ -138,9 +148,10 @@ vi.mock("@/services/http", () => ({
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({
     getStreams: async () => ({ list: [{ name: "default", settings: { is_llm_stream: true } }] }),
-    getStream: async () => ({
-      schema: ["gen_ai_response_model", "trace_id"].map((name) => ({ name })),
-    }),
+    getStream: async () => {
+      if (net.schemaFails) throw new Error("schema");
+      return { schema: net.columns.map((name) => ({ name })) };
+    },
   }),
 }));
 
@@ -266,7 +277,13 @@ describe("LLMInsightsDashboard — requests to the server", () => {
     net.partial = null;
     net.hold = null;
     net.held = [];
-    net.hits = [{ ts: "2026-10-12T09:50:00", request_count: 1, trace_count: 37 }];
+    net.hits = [
+      { ts: "2026-10-12T09:50:00", request_count: 1, trace_count: 37, run_p50: 1, run_p95: 2 },
+    ];
+    net.columns = ["gen_ai_response_model", "trace_id", "gen_ai_response_time_to_first_chunk"];
+    net.fail = null;
+    net.schemaFails = false;
+    net.rowsOf = null;
     net.sql.length = 0;
     net.hold = null;
     net.held = [];
@@ -313,6 +330,127 @@ describe("LLMInsightsDashboard — requests to the server", () => {
       refreshRelative: { searches: 10, agents: 1, versions: 1, health: 1 },
       // Two more: one checks the filter's syntax, one resolves its trace ids for every query below.
       search: { searches: 12, agents: 0, versions: 0, health: 0 },
+    });
+  });
+
+  describe("for the latency tiles", () => {
+    const TTFT = /gen_ai_response_time_to_first_chunk/;
+    const noColumn = `Search field not found: No field named ${TTFT.source}. Valid fields are a, b.`;
+    const tile = (id: string) => page.find(`[data-test="llm-insights-kpi-${id}"]`).text();
+    const timed = { trace_p50: 3_000_000, trace_p95: 9_000_000 };
+    const noRuns = [{ ts: "2026-10-12T09:50:00", request_count: 1, trace_count: 37 }];
+
+    it("adds one search per load only in a window without agent runs, and none on a return", async () => {
+      net.hits = noRuns;
+      net.rowsOf = (sql) => (/as trace_p50/.test(sql) ? [timed] : undefined);
+      const counts = {
+        firstLoad: (await requestsOf(open)).searches,
+        switchAgent: (await requestsOf(pick("beta"))).searches,
+      };
+      expect(counts).toEqual({ firstLoad: 11, switchAgent: 11 });
+      expect(net.sql.filter((sql) => /as trace_p50/.test(sql))).toHaveLength(2);
+
+      expect((await requestsOf(pick("alpha"))).searches).toBe(0);
+    });
+
+    it("calls the duration unknown when only the counts were cut short, and asks nothing for it", async () => {
+      net.hits = noRuns;
+      net.partial = /^SELECT approx_distinct/;
+      expect((await requestsOf(open)).searches).toBe(10);
+      expect(tile("task-duration")).toContain("latencyPartial");
+      expect(tile("traces")).toContain("37");
+    });
+
+    it.each([/as request_count/, /as agent_tokens/])(
+      "times the traces when the whole counts have no agent run and only %s was cut short",
+      async (partial) => {
+        net.rowsOf = (sql) => (/as trace_p50/.test(sql) ? [timed] : undefined);
+        net.hits = noRuns;
+        net.partial = partial;
+        expect((await requestsOf(open)).searches).toBe(11);
+        expect(tile("task-duration")).toMatch(/3(\.0+)?\s*s/);
+      },
+    );
+
+    it("shows no duration of nested runs as one of tasks when the schema did not load", async () => {
+      // One run of 10 s with three subagents of 100 ms: only the main agent's name tells them apart.
+      net.hits = noRuns;
+      const micros = (sql: string) => (/gen_ai_root_agent_name/.test(sql) ? 10_000_000 : 100_000);
+      net.rowsOf = (sql) =>
+        /as run_p50/.test(sql)
+          ? [{ trace_count: 1, run_p50: micros(sql), run_p95: micros(sql) }]
+          : undefined;
+      net.columns = ["gen_ai_agent_name", "gen_ai_root_agent_name"];
+      net.schemaFails = true;
+      await requestsOf(open);
+      expect(tile("task-duration")).not.toMatch(/100\s*ms/);
+      expect(tile("task-duration")).toContain("taskDurationNotLoaded");
+
+      net.schemaFails = false;
+      void (page.vm as any).refresh();
+      await settle();
+      expect(tile("task-duration")).toMatch(/10(\.0+)?\s*s/);
+    });
+
+    it("says why there is no duration when no trace has a usable one, and asks again on a return", async () => {
+      net.hits = noRuns;
+      await requestsOf(open);
+      expect(tile("task-duration")).toContain("taskDurationNoData");
+      await requestsOf(pick("beta"));
+      expect((await requestsOf(pick("alpha"))).searches).toBe(1 + 3);
+    });
+
+    it("asks nothing more for a window without traces", async () => {
+      net.hits = [];
+      await requestsOf(open);
+      expect(net.sql.some((sql) => /as trace_p50/.test(sql))).toBe(false);
+    });
+
+    it("asks for the traces again on a return when their query failed", async () => {
+      net.hits = noRuns;
+      net.fail = { sql: /as trace_p50/, message: "timeout" };
+      await requestsOf(open);
+      expect(tile("task-duration")).toContain("taskDurationNotLoaded");
+      expect(tile("traces")).toContain("37");
+      net.fail = null;
+      await requestsOf(pick("beta"));
+      const from = net.sql.length;
+      await requestsOf(pick("alpha"));
+      expect(net.sql.slice(from).filter((sql) => /as trace_p50/.test(sql))).toHaveLength(1);
+    });
+
+    it("never names the time to first token when the schema lacks its column", async () => {
+      net.columns = ["gen_ai_response_model", "trace_id"];
+      expect((await requestsOf(open)).searches).toBe(10);
+      expect(net.sql.some((sql) => TTFT.test(sql))).toBe(false);
+      expect(tile("ttft")).toContain("timeToFirstTokenNoData");
+    });
+
+    it("asks both totals once more when only the server knows that the column is missing", async () => {
+      net.fail = { sql: TTFT, message: noColumn };
+      expect((await requestsOf(open)).searches).toBe(12);
+      expect(tile("traces")).toContain("37");
+      expect(tile("ttft")).toContain("timeToFirstTokenNoData");
+    });
+
+    it.each(["Search query timed out", "Too many requests", "No field named other. Valid: x"])(
+      "asks nothing again after another failure, and says it failed: %s",
+      async (message) => {
+        net.fail = { sql: TTFT, message };
+        open();
+        await settle();
+        expect(kpiQueries(0)).toBe(1);
+        expect(net.sql.filter((sql) => /^SELECT approx_distinct/.test(sql))).toHaveLength(1);
+        expect(page.find('[data-test="llm-insights-empty-error"]').text()).toContain(message);
+        expect(page.find('[data-test="llm-insights-kpi-ttft"]').exists()).toBe(false);
+      },
+    );
+
+    it("calls an answer cut short partial, not without a time to first token", async () => {
+      net.partial = /^SELECT approx_distinct/;
+      expect((await requestsOf(open)).searches).toBe(10);
+      expect(tile("ttft")).toContain("latencyPartial");
+      expect(tile("ttft")).not.toContain("timeToFirstTokenNoData");
     });
   });
 

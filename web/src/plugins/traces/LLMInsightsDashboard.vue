@@ -322,7 +322,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <div v-else-if="largeStreamBytes !== null" class="px-page-edge flex-1 overflow-y-auto pb-3">
-        <KpiCardRow :columns="5" class="mt-2.5 mb-2.5">
+        <KpiCardRow :columns="6" class="mt-2.5 mb-2.5 lg:max-xl:grid-cols-3!">
           <div
             v-for="card in kpiCards"
             :key="card.id"
@@ -399,7 +399,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <div v-if="kpiPartialReasons" class="mt-2.5 flex justify-end">
             <LLMPartialChip :reasons="kpiPartialReasons" />
           </div>
-          <KpiCardRow :columns="5" class="mt-2.5 mb-2.5">
+          <KpiCardRow :columns="6" class="mt-2.5 mb-2.5 lg:max-xl:grid-cols-3!">
             <div
               v-for="card in kpiCards"
               :key="card.id"
@@ -412,11 +412,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 type="button"
                 class="rounded-default focus-visible:outline-focus-ring-accent absolute inset-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid"
                 :aria-labelledby="`llm-kpi-${card.id}-label llm-kpi-${card.id}-value`"
+                :aria-describedby="card.tooltip ? `llm-kpi-${card.id}-about` : undefined"
                 :data-test="`llm-insights-kpi-${card.id}-open`"
+                @focus="onTileFocus(card.id, $event)"
+                @blur="focusedTile = null"
               />
+              <span v-if="card.tooltip" :id="`llm-kpi-${card.id}-about`" hidden>{{
+                card.tooltip
+              }}</span>
               <template v-if="card.loading">
                 <span :id="`llm-kpi-${card.id}-label`" class="sr-only">{{ card.label }}</span>
-                <div class="relative mb-1 flex items-center justify-between gap-2">
+                <div
+                  class="relative mb-1 flex min-h-7 items-center justify-between gap-2 max-lg:min-h-0"
+                >
                   <OSkeleton type="text" class="h-3 w-[60%]" />
                   <OSkeleton type="text" class="h-6 w-6 shrink-0" />
                 </div>
@@ -428,12 +436,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <div class="relative flex flex-col gap-1 max-lg:gap-0.5">
                   <div
                     :id="`llm-kpi-${card.id}-label`"
-                    class="mb-1 flex items-center justify-between gap-2 max-lg:mb-0"
+                    class="mb-1 flex min-h-7 items-center justify-between gap-2 max-lg:mb-0 max-lg:min-h-0"
                   >
-                    <OTooltip :content="card.tooltip" :disabled="!card.tooltip">
+                    <OTooltip
+                      :content="card.tooltip ?? undefined"
+                      :disabled="!card.tooltip"
+                      :open="focusedTile === card.id || undefined"
+                      @update:open="!$event && (focusedTile = null)"
+                    >
                       <OTruncatedText
                         as="div"
-                        class="text-2xs text-text-secondary leading-normal font-semibold"
+                        :lines="2"
+                        class="text-2xs text-text-secondary leading-tight font-semibold"
                       >
                         {{ card.label }}
                       </OTruncatedText>
@@ -454,7 +468,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="text-text-secondary text-lg leading-none font-bold max-lg:text-base"
                       >{{ card.prefix }}</span
                     >
+                    <OTooltip
+                      v-if="card.valueTooltip"
+                      :content="card.valueTooltip"
+                      side="bottom"
+                      :open="focusedTile === card.id || undefined"
+                      @update:open="!$event && (focusedTile = null)"
+                    >
+                      <span
+                        class="text-text-muted inline-flex items-center gap-1.5 text-2xl leading-none font-bold max-lg:text-lg"
+                        :data-test="`llm-insights-kpi-${card.id}-no-value`"
+                      >
+                        {{ card.value }}
+                        <OIcon name="info" size="xs" />
+                        <span class="sr-only">{{ card.valueTooltip }}</span>
+                      </span>
+                    </OTooltip>
                     <span
+                      v-else
                       class="text-text-secondary text-2xl leading-none font-bold max-lg:text-lg"
                     >
                       {{ card.value }}
@@ -582,8 +613,14 @@ import type { AcceptableValue } from "reka-ui";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { isLeavingRoute, trackPendingNavigation } from "@/utils/pendingNavigation";
-import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { useLLMInsights } from "./composables/useLLMInsights";
+import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
+import {
+  type LatencyKPI,
+  type TaskDurationGap,
+  ROOT_AGENT_COLUMN,
+  TTFT_COLUMN,
+  useLLMInsights,
+} from "./composables/useLLMInsights";
 import { splitDuration, splitCost } from "./llmInsightsDashboard.utils";
 import KpiSparkline from "./KpiSparkline.vue";
 import KpiCardRow from "@/components/common/KpiCardRow.vue";
@@ -736,8 +773,8 @@ const {
   kpi,
   sparklines,
   loading: kpiLoading,
-  p95Loading,
-  p95Unavailable,
+  taskDurationLoading,
+  taskDurationGap,
   partialReasons: kpiPartialReasons,
   view: kpiView,
   lastRunAt,
@@ -1901,12 +1938,14 @@ function onEmptyAction(id?: string) {
 }
 
 interface KpiCard {
-  id: "traces" | "errors" | "p95" | "cost" | "tokens";
+  id: "traces" | "errors" | "ttft" | "task-duration" | "cost" | "tokens";
   label: I18nText;
   /** Material-symbol icon name (OIcon) shown in the card's corner tile. */
   icon: string;
   value: string;
   unit?: string;
+  /** Why there is no value. */
+  valueTooltip?: I18nText;
   /** Shown before the value, e.g. "≥" when the cost is a lower bound. */
   prefix?: string;
   /** Line under the value; a button when `onNote` is set (unpriced tokens → Model Pricing). */
@@ -1916,12 +1955,35 @@ interface KpiCard {
   noteTestId?: string;
   onNote?: () => void;
   /** Shown on hover of the label: what the number measures. */
-  tooltip?: I18nText;
-  sparkData?: number[];
+  tooltip?: I18nText | null;
+  sparkData?: Array<number | null>;
   sparkColor?: string;
-  // True while this card's own value is still loading (P95 only — it rides a
-  // separate query). The histogram-backed cards are ready when the strip is.
+  // True while this card's own value still loads; the other cards are ready when the strip is.
   loading?: boolean;
+}
+
+const TASK_DURATION_GAPS: Record<TaskDurationGap, I18nKey> = {
+  notLoaded: "traces.lLMInsightsDashboard.taskDurationNotLoaded",
+  partial: "traces.lLMInsightsDashboard.latencyPartial",
+  noData: "traces.lLMInsightsDashboard.taskDurationNoData",
+};
+
+// The tile reached by keyboard: it shows what the pointer gets on hover.
+const focusedTile = ref<string | null>(null);
+function onTileFocus(id: string, event: FocusEvent) {
+  if ((event.target as Element).matches(":focus-visible")) focusedTile.value = id;
+}
+
+/** The median as the value and the P95 under it. */
+function latencyCard(id: "ttft" | "task-duration", of?: LatencyKPI | null) {
+  if (!of) return { id, value: "—" };
+  const p95 = splitDuration(of.p95);
+  return {
+    id,
+    ...splitDuration(of.p50),
+    note: t("traces.lLMInsightsDashboard.p95SubValue", { value: `${p95.value} ${p95.unit}` }),
+    noteTestId: `llm-insights-kpi-${id}-p95`,
+  };
 }
 
 // Which ranking tables have no rows; one empty beside a filled one would leave a short card by a tall one.
@@ -1942,7 +2004,7 @@ function openKpiTraces(card: KpiCard) {
 }
 
 const kpiCards = computed<KpiCard[]>(() => {
-  const p95 = splitDuration(kpi.value.p95DurationMicros);
+  const { ttft, taskDuration } = kpi.value;
   const noTraces = !(kpi.value.traceCount > 0);
   // Traces with at least one span whose status is ERROR, over all traces.
   const errorRate =
@@ -2034,14 +2096,33 @@ const kpiCards = computed<KpiCard[]>(() => {
       sparkColor: "#ef4444",
     },
     {
-      id: "p95",
-      label: t("traces.lLMInsightsDashboard.p95Latency"),
-      icon: "schedule",
-      value: p95Unavailable.value || noTraces ? "—" : p95.value,
-      unit: p95Unavailable.value || noTraces ? "" : p95.unit,
-      sparkData: sparklines.value.p95Micros,
+      ...latencyCard("ttft", ttft),
+      label: t("traces.lLMInsightsDashboard.timeToFirstToken"),
+      tooltip: t("traces.lLMInsightsDashboard.timeToFirstTokenTooltip"),
+      icon: "bolt",
+      // Part of an answer does not prove that no span has one.
+      valueTooltip: ttft
+        ? undefined
+        : kpiPartialReasons.value
+          ? t("traces.lLMInsightsDashboard.latencyPartial")
+          : t("traces.lLMInsightsDashboard.timeToFirstTokenNoData"),
+      sparkData: sparklines.value.ttftMicros,
       sparkColor: "#f97316",
-      loading: p95Loading.value,
+    },
+    {
+      ...latencyCard("task-duration", taskDuration),
+      label: t("traces.lLMInsightsDashboard.taskDuration"),
+      // Which of the two it measures is known only with a value.
+      tooltip:
+        taskDuration &&
+        (taskDuration.of === "traces"
+          ? t("traces.lLMInsightsDashboard.taskDurationTracesTooltip")
+          : t("traces.lLMInsightsDashboard.taskDurationRunsTooltip")),
+      icon: "schedule",
+      valueTooltip: taskDurationGap.value
+        ? t(TASK_DURATION_GAPS[taskDurationGap.value])
+        : undefined,
+      loading: taskDurationLoading.value,
     },
     costCard,
     {
@@ -2214,9 +2295,10 @@ async function loadInsights(
     switching.value = false;
     const schema = await getStream(stream, "traces", true).catch(() => null);
     if (isLate()) return;
-    const costStatusTracked = (schema?.schema ?? []).some(
-      (f: { name: string }) => f.name === "gen_ai_usage_cost_status",
-    );
+    const fields: { name: string }[] = Array.isArray(schema?.schema) ? schema.schema : [];
+    const columns = new Set(fields.map((f) => f.name));
+    // Every stream has columns, so an answer without any is a schema that did not load.
+    const schemaKnown = columns.size > 0;
     kpiPending.value = false;
     const result = await fetchAll(
       stream,
@@ -2224,14 +2306,24 @@ async function loadInsights(
       end,
       effectiveAgent.value,
       joinClauses(envFilterClause.value, filterSql),
-      costStatusTracked,
-      { view: asked, onAgentOnlyUsage: (found) => !isLate() && settleUsage(found) },
+      columns.has("gen_ai_usage_cost_status"),
+      {
+        view: asked,
+        onAgentOnlyUsage: (found) => !isLate() && settleUsage(found),
+        latency: {
+          // Without the schema the query itself tells whether the column is there.
+          ttft: !schemaKnown || columns.has(TTFT_COLUMN),
+          rootAgent: schemaKnown
+            ? columns.has(ROOT_AGENT_COLUMN) && columns.has("gen_ai_agent_name")
+            : undefined,
+        },
+      },
     );
     if (isLate()) return;
     if (error.value) void checkFailedFilter();
     // Snapshot this call's result so returning to this selection skips the network.
-    // A failed P95 or a partial answer is not cached, so a return to this selection asks for it again.
-    if (result && !result.p95Unavailable && !result.partialReasons) {
+    // A missing task duration, a partial answer or one built without the schema is not cached, so a return asks again.
+    if (result && schemaKnown && !result.taskDurationGap && !result.partialReasons) {
       kpiCache.set(asked.cacheKey, { ...result, view: asked }, kpiGen);
     }
   } finally {

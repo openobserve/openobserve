@@ -25,10 +25,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OSkeleton type="text" class="h-8.5 w-44" />
     </div>
 
-    <!-- Row 1: 5 KPI cards -->
-    <div class="grid grid-cols-5 gap-2.5">
+    <!-- Row 1: 6 KPI cards -->
+    <div class="grid grid-cols-6 gap-2.5 max-lg:grid-cols-2 max-lg:gap-1.5 lg:max-xl:grid-cols-3">
       <div
-        v-for="n in 5"
+        v-for="n in 6"
         :key="n"
         class="rounded-default tile-content flex flex-col gap-1 border border-(--tile-border) bg-(--tile-bg) px-3.5 py-2.5 text-(--text-primary)"
       >

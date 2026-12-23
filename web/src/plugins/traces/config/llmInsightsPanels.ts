@@ -146,7 +146,7 @@ export function llmCallUsageSum(column: string): string {
   return `SUM(CASE WHEN ${predicate} THEN ${column} ELSE 0 END)`;
 }
 
-const AGENT_SPAN = `${OBSERVATION_TYPE_FIELD} = 'invoke_agent'`;
+export const AGENT_SPAN = `${OBSERVATION_TYPE_FIELD} = 'invoke_agent'`;
 
 /** Usage of every agent span; stands in when a trace's LLM calls report none. */
 export const agentUsageSum = (column: string) => `SUM(CASE WHEN ${AGENT_SPAN} THEN ${column} END)`;
