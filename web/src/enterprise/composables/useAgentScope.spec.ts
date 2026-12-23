@@ -379,6 +379,37 @@ describe("useAgentScope — Shape 1 (allAgents:true, Sessions/LLM)", () => {
     expect(scope.agents.value).toEqual([agentB]);
   });
 
+  it("leaves another page's agent request alone when this page cancels", async () => {
+    const shared = {
+      agents: ref<GenAiAgentListItem[]>([]),
+      agentsLoaded: ref(false),
+      agentsWindow: ref(""),
+    };
+    const scopeFor = (start: number) =>
+      useAgentScope({
+        filterMode: ref("agent"),
+        activeStream: ref(""),
+        orgId: () => "cancel-on-another-page",
+        getWindow: () => ({ start, end: start + 60_000_000 }),
+        allAgents: true,
+        ...shared,
+        t,
+      });
+    const answer = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    listAgents.mockReturnValueOnce(new Promise(() => {})).mockReturnValueOnce(answer.promise);
+    const left = scopeFor(60_000_000);
+    void left.loadAgents();
+    const shown = scopeFor(180_000_000);
+    const load = shown.loadAgents();
+    await vi.waitFor(() => expect(listAgents).toHaveBeenCalledTimes(2));
+
+    left.cancelAgents();
+    answer.resolve({ agents: [agentB] });
+    await load;
+    expect(shared.agents.value).toEqual([agentB]);
+    expect(shown.agentsLoadedFor(180_000_000, 240_000_000)).toBe(true);
+  });
+
   it("starts no request once its page is gone", async () => {
     let scope!: ReturnType<typeof useAgentScope>;
     const wrapper = mount({
