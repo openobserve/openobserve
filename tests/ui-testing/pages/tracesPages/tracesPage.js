@@ -519,6 +519,23 @@ export class TracesPage {
     await expect(this.page.locator(`[data-test="trace-tree-span-operation-name-${spanId}"]`)).toHaveText(operationName, { timeout: 30000 });
   }
 
+  async expectSpanTokens(spanId, text) {
+    await expect(this.page.locator(`[data-test="trace-tree-span-tokens-${spanId}"]`)).toContainText(text, { timeout: 30000 });
+  }
+
+  /** The currency sign is an icon, so the cell's text is just the amount, e.g. "0.0060". */
+  async expectSpanCostShown(spanId) {
+    await expect(this.page.locator(`[data-test="trace-tree-span-cost-${spanId}"]`)).toHaveText(/^\s*\d*\.?\d*[1-9]\d*\s*$/, { timeout: 30000 });
+  }
+
+  /** A span without usage of its own shows no amount: the tree leaves its usage cells empty or does not draw them. */
+  async expectSpanNoUsage(spanId) {
+    for (const cell of [`trace-tree-span-tokens-${spanId}`, `trace-tree-span-cost-${spanId}`]) {
+      const texts = await this.page.locator(`[data-test="${cell}"]`).allInnerTexts();
+      expect(texts.join('').trim(), `${cell} must show no amount`).toBe('');
+    }
+  }
+
   async expectSessionReplayButtonVisible() {
     await expect(this.page.locator(this.traceDetailsViewSessionReplayButton)).toBeVisible({ timeout: 15000 });
   }

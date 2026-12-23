@@ -208,8 +208,8 @@ export function operationsPerServicePayload(services, operations, scopeName) {
 
 const hex = (n, len) => n.toString(16).padStart(len, "0");
 
-/** `traces` GenAI traces of `app`: an invoke_agent root span with an execute_tool and a chat child each. */
-export function aiAgentTracesPayload({ rid, app, agent, tool, model, traces }) {
+/** `traces` GenAI traces of `app`: an invoke_agent root span with an execute_tool and a chat child each; `usage` puts token counts on the chat span only. */
+export function aiAgentTracesPayload({ rid, app, agent, tool, model, traces, usage }) {
   const nowNs = BigInt(Date.now()) * 1_000_000n;
   const seed = parseInt(rid, 36);
   const spans = [];
@@ -241,6 +241,12 @@ export function aiAgentTracesPayload({ rid, app, agent, tool, model, traces }) {
         stringAttr("gen_ai.operation.name", "chat"),
         stringAttr("gen_ai.request.model", model),
         stringAttr("gen_ai.response.model", model),
+        ...(usage
+          ? [
+              intAttr("gen_ai.usage.input_tokens", usage.input),
+              intAttr("gen_ai.usage.output_tokens", usage.output),
+            ]
+          : []),
       ]),
     );
   }

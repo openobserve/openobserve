@@ -216,7 +216,8 @@
       "traces-16661-llm-angle-bracket-placeholders.spec.js",
       "traces-17343-llm-json-editors-on-scroll.spec.js",
       "traces-17326-sql-mode-guards.spec.js",
-      "traces-17365-sql-mode-duration-alias.spec.js"
+      "traces-17365-sql-mode-duration-alias.spec.js",
+      "traces-17724-agent-span-usage.spec.js"
     ],
     "disabled": []
   },
