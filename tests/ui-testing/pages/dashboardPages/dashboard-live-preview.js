@@ -192,6 +192,11 @@ export default class DashboardLivePreview {
     await expect(this.queryEditor).toContainText(`"${stream}"`, { timeout: 30000 });
   }
 
+  // A chart type picked before the builder seeds its default fields leaves the builder empty.
+  async expectBuilderQueryWritten() {
+    await expect(this.queryEditor).toContainText('FROM "', { timeout: 30000 });
+  }
+
   async expectChartRendered() {
     await expect(this.chartRenderer.first()).toBeVisible({ timeout: 30000 });
   }
