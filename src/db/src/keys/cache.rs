@@ -72,6 +72,20 @@ pub(super) fn install(name: String, built: Result<Key, CipherError>, login_ref: 
     }
 }
 
+pub(super) async fn apply_put(org: &str, name: &str, item: &str) {
+    let kname = format!("{org}:{name}");
+    let cd: CipherData = match serde_json::from_str(item) {
+        Ok(cd) => cd,
+        Err(e) => {
+            log::error!("cipher key {kname} is corrupt: {e}");
+            forget(&kname);
+            return;
+        }
+    };
+    let built = cd.build_key(org, name).await;
+    install_changed(kname, built, holds_ref(&cd));
+}
+
 /// [`install`] for a watched put: an outage keeps the old build, and the rebuild retries the key,
 /// for at most 15 minutes.
 pub(super) fn install_changed(name: String, built: Result<Key, CipherError>, login_ref: bool) {
@@ -91,6 +105,7 @@ pub(super) fn install_changed(name: String, built: Result<Key, CipherError>, log
 pub(super) fn forget(name: &str) {
     changed(name);
     LAST_GOOD.lock().unwrap().remove(name);
+    REGISTRY.write().remove_key(name);
 }
 
 /// Called before the registry changes for a watched put or delete of `name`.
@@ -273,6 +288,29 @@ mod tests {
         let registry = REGISTRY.read();
         assert!(registry.get_key("first_load_org:kept_key").is_some());
         assert!(registry.get_key("first_load_org:deleted_key").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_malformed_put_prevents_a_stale_rebuild_from_restoring_the_key() {
+        let _pass = PASS.lock().await;
+        let name = "corrupt_org:watched_key";
+        let row = local_entry("corrupt_org", "watched_key");
+        apply_put(&row.org, &row.name, &row.data).await;
+        assert!(REGISTRY.read().get_key(name).is_some());
+        LAST_GOOD
+            .lock()
+            .unwrap()
+            .insert(name.to_owned(), Instant::now());
+
+        start_rebuild();
+        let data: CipherData = serde_json::from_str(&row.data).unwrap();
+        let built = data.build_key(&row.org, &row.name).await.unwrap();
+        apply_put(&row.org, &row.name, "{").await;
+        assert!(REGISTRY.read().get_key(name).is_none());
+        install_rebuilt(name.to_owned(), Ok(built), true);
+
+        assert!(REGISTRY.read().get_key(name).is_none());
+        assert!(!is_tracked(name));
     }
 
     #[test]
