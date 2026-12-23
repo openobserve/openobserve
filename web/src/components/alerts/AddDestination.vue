@@ -68,8 +68,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OForm :form="form" id="add-destination-form" class="mt-2 mb-1 flex flex-col gap-2 px-3">
             <!-- Destination Type Selection for Alerts (only show in create mode, not edit) -->
             <div v-if="isAlerts && !destination" class="w-full pb-3">
-              <div class="mb-2 text-sm font-medium">
-                {{ t("alert_destinations.destination_type") }}
+              <div class="mb-2 text-sm font-medium" data-test="destination-type-label">
+                {{ t("alert_destinations.destination_type")
+                }}<span aria-hidden="true" class="select-none">*</span>
               </div>
               <PrebuiltDestinationSelector
                 :model-value="dtVal"
@@ -300,7 +301,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
             <!-- Name + Template row for custom alert destinations -->
             <div v-if="isAlerts && dtVal === 'custom'" class="flex w-full gap-3">
-              <div class="w-1/2 py-1">
+              <div v-if="!destination" class="w-1/2 py-1">
                 <OFormInput
                   data-test="add-destination-name-input"
                   name="name"
@@ -545,7 +546,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <div class="flex flex-wrap items-center justify-end gap-2">
             <OButton
               data-test="add-destination-cancel-btn"
-              v-close-popup="true"
               variant="outline"
               size="sm-action"
               @click="closeEditor"
@@ -562,7 +562,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :focusable-unavailable="readOnly"
               @click="onSaveClick"
               >{{ t("alerts.save") }}
-              <OTooltip v-if="readOnly" :content="t('alert_destinations.readOnlySave')" />
+              <OTooltip
+                v-if="readOnly"
+                align="end"
+                :content="t('alert_destinations.readOnlySave')"
+              />
               <template v-if="readOnly" #unavailable-reason>{{
                 t("alert_destinations.readOnlySave")
               }}</template></OButton
@@ -663,7 +667,7 @@ import { urlCarriesCredential } from "@/utils/drafts/urlCredentials";
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
 import SecretRefFormInput from "@/components/secrets/SecretRefFormInput.vue";
 import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
-import { refErrorText } from "@/components/secrets/secretRefs";
+import { holdsOnlyRefs, refErrorText } from "@/components/secrets/secretRefs";
 
 const props = defineProps({
   templates: {
@@ -814,6 +818,8 @@ const readsSavedCopy = computed(
 const savedRead = useQuery(() =>
   Object.assign(destinationRevisionQuery(orgId.value, props.destination?.name ?? ""), {
     enabled: readsSavedCopy.value,
+    // The form keeps the copy it loaded, so a focus refetch would only cost a read.
+    refetchOnWindowFocus: false,
   }),
 );
 const loaded = ref<{ name: string; revision: string; destination: DestinationPayload } | null>(
@@ -872,6 +878,8 @@ async function onStaleSave() {
     return;
   }
   adoptRead(read.data, true);
+  // The reloaded copy is the new baseline; the save click took one from the replaced edits.
+  if (draftsActive) destinationDraft.markSaved();
 }
 
 const slackSetupMethod = form.useStore(
@@ -1096,12 +1104,12 @@ watch(
 // When no destination-type card is chosen yet, `destination_type` is empty so the
 // schema rejects on name/url — but those fields aren't mounted until a card is
 // picked, so the errors have nowhere to render and the click looks dead. Toast a
-// fill-required message to cover that no-type-selected state.
+// choose-a-type message to cover that no-type-selected state.
 const onSaveClick = () => {
   if (props.isAlerts && !props.destination && !dtVal.value) {
     toast({
       variant: "error",
-      message: t("common.fillRequiredFields"),
+      message: t("alert_destinations.chooseTypeRequired"),
       timeout: 1500,
     });
   }
@@ -1481,13 +1489,19 @@ const handleTestDestination = async () => {
       headers: headersFromRows(apiHeaders.value),
       skipTlsVerify: skipTlsVerifyVal.value,
       template: templateVal.value,
+      name: props.destination?.name,
     });
     return;
   }
   if (!isPrebuiltDestination.value) return;
 
   try {
-    await testDestination(dtVal.value, prebuiltCredentials.value, pickedPrebuiltTemplate.value);
+    await testDestination(
+      dtVal.value,
+      prebuiltCredentials.value,
+      pickedPrebuiltTemplate.value,
+      props.destination?.name,
+    );
   } catch {
     // testDestination owns user-facing sanitized error state.
   }
@@ -1612,7 +1626,7 @@ async function handlePrebuiltSave(value: AddDestinationForm) {
   } catch (err: any) {
     // The composable presents a sanitized error toast and rethrows so submission
     // state settles without exposing credential-bearing request details.
-    if (err?.response?.status === 412) onStaleSave();
+    if (err?.response?.status === 412) await onStaleSave();
   }
 }
 
@@ -1703,7 +1717,7 @@ function saveCustomDestination(value: AddDestinationForm) {
         message: t("alert_destinations.saved"),
       });
     })
-    .catch((err: any) => {
+    .catch(async (err: any) => {
       dismiss();
       const refRefusal = refErrorText(t, err.response?.data?.secret_error);
       if (refRefusal) {
@@ -1712,7 +1726,7 @@ function saveCustomDestination(value: AddDestinationForm) {
       }
       if (err.response?.status === 403 || isAuthzOutageError(err)) return;
       if (updating && err.response?.status === 412) {
-        onStaleSave();
+        await onStaleSave();
         return;
       }
       toast({
@@ -1748,11 +1762,13 @@ const urlCarriesSecret = (url: string, destinationType: string): boolean =>
   SECRET_URL_TYPES.has(destinationType) || urlCarriesCredential(url);
 
 // Header values carry auth, and a URL that can hold a token is one, so neither is drafted.
+// A value of only secret refs names secrets without holding one, so it is kept.
 const redactDestinationDraft = (data: AddDestinationForm) => {
   const copy = JSON.parse(JSON.stringify(data)) as AddDestinationForm;
   const paths: string[] = [];
   const blank = (holder: Record<string, unknown>, key: string, path: string) => {
-    if (typeof holder[key] !== "string" || holder[key] === "") return;
+    const value = holder[key];
+    if (typeof value !== "string" || value === "" || holdsOnlyRefs(value)) return;
     holder[key] = "";
     paths.push(path);
   };
@@ -1839,7 +1855,7 @@ const destinationDraft = useEditorDraft<AddDestinationForm>({
   snapshot: () => ({ ...formValues.value }),
   apply: async (data, { notKeptPaths, revision }) => {
     form.reset({ ...data, name: props.destination ? form.state.values.name : data.name });
-    if (revision && loaded.value) loaded.value = { ...loaded.value, revision };
+    if (revision && loaded.value?.revision) loaded.value = { ...loaded.value, revision };
     notKeptHeaderKeys = new Map(
       notKeptPaths.flatMap((path) => {
         const header = /^\/apiHeaders\/(\d+)\/value$/.exec(path);
@@ -1860,8 +1876,13 @@ const destinationDraft = useEditorDraft<AddDestinationForm>({
     const saved = base as NonNullable<ReturnType<typeof serverDestination>>;
     return {
       ...saved,
-      url: urlCarriesSecret(saved.url, "") ? "" : saved.url,
-      headers: Object.fromEntries(Object.keys(saved.headers).map((key) => [key, ""])),
+      url: urlCarriesSecret(saved.url, "") && !holdsOnlyRefs(saved.url) ? "" : saved.url,
+      headers: Object.fromEntries(
+        Object.entries(saved.headers).map(([key, value]) => [
+          key,
+          holdsOnlyRefs(String(value ?? "")) ? value : "",
+        ]),
+      ),
     };
   },
   save: async () => {

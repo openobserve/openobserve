@@ -70,6 +70,7 @@ export class HomePage {
         this.homePageIndicator = page.locator('[data-test="home-page"]').first();
         this.homeOverviewPanel = page.locator('[data-test="home-overview-panel"]').first();
         this.pinnedDashboardRefreshBtn = page.locator('[data-test="pinned-dashboard-refresh-btn"]');
+        this.pinnedDashboardDatePicker = page.locator('[data-test="pinned-dashboard-date-time-picker"]');
         this.homeRefreshButton = page.locator('[data-test="home-page"] [data-test="refresh-button"]');
 
         // ===== FAVICON SELECTOR (Bug #9217) =====

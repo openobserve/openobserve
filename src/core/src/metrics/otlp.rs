@@ -642,12 +642,11 @@ pub async fn handle_otlp_request(
         #[cfg(feature = "enterprise")]
         let json_data = {
             let mut json_data = json_data;
-            ingest::apply_redaction(org_id, &local_metric_name, &mut json_data).await;
-            // Every row, or one batch carries two hash formulas and splits a series in two.
+            // A pipeline, UDS trimming or flattening changed labels after the first hash. Every
+            // row, or one batch carries two hash formulas and splits a series in two.
             for (record, _) in json_data.iter_mut() {
-                let redacted =
-                    super::signature_without_labels(record, METRICS_HASH_EXCLUDED_LABELS);
-                record.insert(HASH_LABEL.to_string(), json::Value::Number(redacted.into()));
+                let hash = super::signature_without_labels(record, METRICS_HASH_EXCLUDED_LABELS);
+                record.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
             }
             json_data
         };

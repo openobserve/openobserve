@@ -143,6 +143,7 @@ pub mod utils;
             "scan_size": 28943
         })),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 403, description = "A stream is unreadable to the caller, or is a Security source and the caller lacks the Security read permission", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -412,6 +413,7 @@ pub async fn around_v2(
             ]
         })),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 403, description = "A stream is unreadable to the caller, or is a Security source and the caller lacks the Security read permission", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -633,6 +635,18 @@ pub(crate) async fn prepare_values(
 ) -> Result<(Vec<(SearchInput, String)>, usize), Refusal> {
     if let Some(refusal) = protected_values_refusal(&values_req.stream_name, &ctx.trace_id) {
         return Err(refusal);
+    }
+
+    // Ahead of the schema's filter check, whose errors would reveal which fields exist.
+    #[cfg(feature = "enterprise")]
+    if let Some(res) = openobserve_core::authz::check_security_gate(
+        &ctx.org_id,
+        &ctx.user_id,
+        &[(values_req.stream_name.as_str(), ctx.stream_type)],
+    )
+    .await
+    {
+        return Err(Refusal::refused(res, "Unauthorized Access"));
     }
 
     // The URL's `use_cache` wins over the body's; `clear_cache` comes from the body.
@@ -1619,11 +1633,6 @@ mod tests {
             ),
             (
                 include_str!("multi_streams.rs"),
-                "pub async fn search_multi(",
-                "prepare_multi(",
-            ),
-            (
-                include_str!("multi_streams.rs"),
                 "pub async fn search_multi_stream(",
                 "prepare_multi(",
             ),
@@ -1836,7 +1845,7 @@ mod tests {
     #[cfg(feature = "enterprise")]
     mod query_fn_access {
         use axum::{Json, body::to_bytes, extract::Path};
-        use config::meta::search::{MultiStreamRequest, Request};
+        use config::meta::search::Request;
         use openobserve_core::authz::fake_checker;
         use transform::enrichment::{ENRICHMENT_TABLES, StreamTable};
 
@@ -2048,16 +2057,6 @@ mod tests {
             ] {
                 let shape = format!("{query_fn} per_query_response={per_query_response}");
                 let body = multi_body(&query_fn, per_query_response);
-                let req: MultiStreamRequest = serde_json::from_value(body.clone()).unwrap();
-                let resp = multi_streams::search_multi(
-                    Path(ORG.to_string()),
-                    Query(HashMap::new()),
-                    user(&email),
-                    HeaderMap::new(),
-                    Json(req),
-                )
-                .await;
-                assert_refused(resp, &format!("_search_multi {shape}")).await;
                 let resp = multi_streams::search_multi_stream(
                     Path(ORG.to_string()),
                     Query(HashMap::new()),

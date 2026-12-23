@@ -44,6 +44,8 @@ mod alert_lease_sweep;
 #[cfg(feature = "enterprise")]
 mod alert_transitions_reaper;
 #[cfg(feature = "enterprise")]
+mod autoobserve_self_alerts;
+#[cfg(feature = "enterprise")]
 mod autoresolve_sweep;
 #[cfg(feature = "cloud")]
 mod cloud;
@@ -1110,7 +1112,12 @@ pub async fn init() -> Result<(), anyhow::Error> {
         admission::ledger::spawn_ttl_cleanup_task(sweep_ms);
     }
 
-    tokio::task::spawn(files::run());
+    tokio::task::spawn(async {
+        // a flush before the org storage load would write an org's files to the default account
+        #[cfg(feature = "enterprise")]
+        org_storage::loaded().await;
+        files::run().await
+    });
     tokio::task::spawn(stats::run());
     tokio::task::spawn(compactor::run());
     tokio::task::spawn(flatten_compactor::run());
@@ -1506,6 +1513,10 @@ pub async fn init() -> Result<(), anyhow::Error> {
         // Here because create_config does not check the anomaly kill switch itself.
         tokio::task::spawn(red_insights::run());
     }
+    #[cfg(feature = "enterprise")]
+    if LOCAL_NODE.is_scheduler() {
+        tokio::task::spawn(autoobserve_self_alerts::run());
+    }
     // Every node that serves writes publishes them, not only the scheduler.
     openobserve_synthetics::service::start_publish_queue();
     if LOCAL_NODE.is_scheduler() {
@@ -1763,7 +1774,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
         tokio::task::spawn(async move {
             o2_enterprise::enterprise::re_patterns::get_pattern_manager().await
         });
-        tokio::task::spawn(db::re_pattern::warn_unenforceable_search_associations());
+        tokio::task::spawn(db::re_pattern::warn_unenforceable_associations());
     }
 
     // Initialize the remaining cloud tasks. AI quota state and synchronization

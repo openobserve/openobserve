@@ -438,10 +438,19 @@ export function usePrebuiltDestinations() {
   /**
    * Test a prebuilt destination by sending a sample notification
    */
+  /** A refused secret ref names its reason; any other failure shows the server's own text. */
+  const testFailureText = (error: unknown): I18nText =>
+    refErrorText(
+      t,
+      (error as { response?: { data?: { secret_error?: string } } })?.response?.data?.secret_error,
+    ) ?? requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError"));
+
+  /** `name` is the saved destination under edit, so its refs are checked as that destination's. */
   async function testDestination(
     type: string,
     credentials: Record<string, any>,
     template?: string,
+    name?: string,
   ): Promise<TestResult> {
     const requestVersion = ++testRequestVersion;
     try {
@@ -539,6 +548,7 @@ export function usePrebuiltDestinations() {
           headers: testHeaders,
           body: testBody,
           metadata: buildDestinationMetadata(type, credentials),
+          ...(name ? { name } : {}),
         },
       });
 
@@ -553,10 +563,7 @@ export function usePrebuiltDestinations() {
     } catch (error: unknown) {
       const result: TestResult = {
         success: false,
-        error:
-          error instanceof Error && error.message
-            ? error.message
-            : t("alerts.prebuilt.testFailedUnknownError"),
+        error: testFailureText(error),
         timestamp: Date.now(),
       };
 
@@ -610,6 +617,8 @@ export function usePrebuiltDestinations() {
     headers: Record<string, string>;
     skipTlsVerify: boolean;
     template?: string;
+    /** The saved destination under edit, so its refs are checked as that destination's. */
+    name?: string;
   }): Promise<TestResult> {
     const requestVersion = ++testRequestVersion;
     const missingField = (field: I18nText): TestResult =>
@@ -642,6 +651,7 @@ export function usePrebuiltDestinations() {
           headers,
           body,
           skipTlsVerify: input.skipTlsVerify,
+          ...(input.name ? { name: input.name } : {}),
         },
       });
 
@@ -655,7 +665,7 @@ export function usePrebuiltDestinations() {
     } catch (error: unknown) {
       const result: TestResult = {
         success: false,
-        error: requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
+        error: testFailureText(error),
         timestamp: Date.now(),
       };
 

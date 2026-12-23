@@ -27,8 +27,6 @@ use serde_json::Value;
 
 use super::read::{LabelMergeParams, ReadError};
 
-/// The metric type the first stage can aggregate: a cumulative counter.
-pub const AGGREGATABLE_TYPE: &str = "counter";
 /// Series are counted over this recent window, so the cost follows minutes of rows, not an hour.
 pub const ESTIMATE_MINUTES: i64 = 10;
 

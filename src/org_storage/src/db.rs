@@ -27,19 +27,17 @@ pub async fn add(entry: OrgStorageProvider) -> Result<(), anyhow::Error> {
     add_with(
         entry,
         infra::table::org_storage_providers::add,
-        |entry| async move { announce(&entry).await },
+        |entry| async move { publish(&entry).await },
     )
     .await
 }
 
-/// Tells the other nodes of a committed row; they hold no reconcile loop, so a failure is the
-/// caller's error.
-pub async fn announce(entry: &OrgStorageProvider) -> Result<(), anyhow::Error> {
-    get_coordinator()
-        .await
-        .put(OSP_PREFIX, serde_json::to_vec(entry)?.into(), true, None)
-        .await?;
-    Ok(())
+/// Tells the other nodes of a committed row; a failure is only logged, since each node's storage
+/// check installs a row newer than its own.
+pub async fn announce(entry: &OrgStorageProvider) {
+    if let Err(e) = publish(entry).await {
+        unannounced(&entry.org_id, &e);
+    }
 }
 
 pub async fn get_for_org(org_id: &str) -> Result<Option<OrgStorageProvider>, anyhow::Error> {
@@ -66,6 +64,7 @@ pub async fn get_for_org(org_id: &str) -> Result<Option<OrgStorageProvider>, any
 }
 
 pub async fn remove_cached_entry(org_id: &str) {
+    crate::forget(org_id).await;
     CACHE.write().await.remove(org_id);
 }
 
@@ -100,7 +99,25 @@ where
     }
 
     // no need for SC, as org storage is cluster scoped
-    announce(entry).await
+    let org_id = entry.org_id.clone();
+    if let Err(e) = announce(entry).await {
+        unannounced(&org_id, &e);
+    }
+    Ok(())
+}
+
+async fn publish(entry: &OrgStorageProvider) -> Result<(), anyhow::Error> {
+    get_coordinator()
+        .await
+        .put(OSP_PREFIX, serde_json::to_vec(entry)?.into(), true, None)
+        .await?;
+    Ok(())
+}
+
+fn unannounced(org_id: &str, e: &anyhow::Error) {
+    log::error!(
+        "[org_storage] org {org_id}: the saved provider was not announced, other nodes install it at their next storage check: {e}"
+    );
 }
 
 #[cfg(test)]
@@ -112,7 +129,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn a_failed_announce_fails_the_save_so_no_node_stays_silently_stale() {
+    async fn a_failed_announce_after_the_commit_still_saves() {
         let entry = OrgStorageProvider {
             org_id: format!("osp_announce_{}", config::ider::ksuid()),
             provider_type: ProviderType::AwsCredentials,
@@ -129,7 +146,10 @@ mod tests {
         .await;
         let saved = add_with(entry, |_| ready(Ok(())), |_| ready(Ok(()))).await;
 
-        assert!(failed.is_err());
+        assert!(
+            failed.is_ok(),
+            "the row is committed, so the save succeeded"
+        );
         assert!(saved.is_ok());
     }
 }

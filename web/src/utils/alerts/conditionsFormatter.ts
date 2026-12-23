@@ -39,6 +39,8 @@ export interface FormatOptions {
   streamFieldsMap?: StreamFieldsMap;
   // Quotes the column identifier in the output; omitted by callers that want alerts' existing output unchanged.
   quoteColumn?: (_column: string) => string;
+  // Writes numbers unquoted on every numeric column and never drops a text operator on one; omitted by callers that want alerts' existing output unchanged.
+  numericLiterals?: boolean;
 }
 
 // Keys tolerate the backend's serde aliases ("IsNull", ...) alongside the
@@ -200,17 +202,22 @@ const displayList = (value: unknown) =>
 function formatLeaf(
   item: any,
   column: string,
-  options: { sqlMode: boolean; formatValues: boolean; streamFieldsMap?: StreamFieldsMap },
+  options: Pick<FormatOptions, "streamFieldsMap" | "numericLiterals"> & {
+    sqlMode: boolean;
+    formatValues: boolean;
+  },
 ): string {
-  const { sqlMode, formatValues, streamFieldsMap } = options;
+  const { sqlMode, formatValues, streamFieldsMap, numericLiterals = false } = options;
   const columnType = streamFieldsMap?.[item.column]?.type;
   const extended = extendedOperator(item.operator);
   if (extended) {
     // Like the backend, the operators added with case_insensitive ignore the legacy ignore_case flag.
     const folds = item.case_insensitive === true;
-    if (sqlMode) return extendedSql(column, extended, item.value, folds, columnType);
-    const shown =
-      extended === "in" || extended === "not_in" ? displayList(item.value) : sqlLiteral(item.value);
+    const isList = extended === "in" || extended === "not_in";
+    // Untyped, a text operator is written for the server to refuse, instead of silently matching every row.
+    const extendedType = numericLiterals && !isList ? undefined : columnType;
+    if (sqlMode) return extendedSql(column, extended, item.value, folds, extendedType);
+    const shown = isList ? displayList(item.value) : sqlLiteral(item.value);
     return `${column} ${item.operator} ${shown}`;
   }
   if (sqlMode && item.case_insensitive === true && caseFolds(true, columnType)) {
@@ -218,7 +225,7 @@ function formatLeaf(
     if (folded) return folded;
   }
   const formattedValue = formatValues
-    ? formatValue(item.column, item.operator, item.value, streamFieldsMap)
+    ? formatValue(item.column, item.operator, item.value, streamFieldsMap, numericLiterals)
     : sqlLiteral(item.value);
   return getFormattedCondition(column, item.operator, formattedValue, sqlMode, columnType);
 }
@@ -243,21 +250,21 @@ function formatValue(
   operator: string,
   value: any,
   streamFieldsMap?: StreamFieldsMap,
+  numericLiterals: boolean = false,
 ): string {
   // If no formatting requested, return as-is with quotes
   if (!streamFieldsMap) {
     return sqlLiteral(value);
   }
 
-  // Check if column is Int64 or operator is contains/not_contains - don't add quotes
-  const shouldNotQuote =
-    streamFieldsMap[column]?.type === "Int64" || // Numeric types don't need quotes in SQL
-    operator === "contains" || // LIKE operator handles quoting
-    operator === "not_contains" ||
-    operator === "Contains" ||
-    operator === "NotContains";
+  const isContains = ["contains", "not_contains", "Contains", "NotContains"].includes(operator);
+  const columnType = streamFieldsMap[column]?.type;
+  if (numericLiterals && !isContains) {
+    return listLiteral(value, isNumericColumn(columnType), false);
+  }
 
-  return shouldNotQuote ? value : sqlLiteral(value);
+  // Numeric types don't need quotes in SQL, and the LIKE operator handles its own quoting.
+  return columnType === "Int64" || isContains ? value : sqlLiteral(value);
 }
 
 /**
@@ -353,9 +360,10 @@ export function buildConditionsString(group: any, options: FormatOptions = {}): 
     formatValues = false,
     streamFieldsMap,
     quoteColumn,
+    numericLiterals = false,
   } = options;
   const outputColumn = (column: string): string => (quoteColumn ? quoteColumn(column) : column);
-  const leafOptions = { sqlMode, formatValues, streamFieldsMap };
+  const leafOptions = { sqlMode, formatValues, streamFieldsMap, numericLiterals };
 
   // Recursive function to parse group/condition nodes
   const parseNode = (node: any): string => {

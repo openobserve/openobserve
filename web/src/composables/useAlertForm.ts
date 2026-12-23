@@ -762,6 +762,11 @@ export function useAlertForm(
   /** Write a single (possibly nested, dot/bracket-path) field into the ONE form. */
   const setF = (path: string, value: any): void => form.setFieldValue(path as any, value);
 
+  // The page sets this for a name the user typed, so a prefill can tell it from the auto-namer's.
+  const nameTyped = ref(false);
+  // A prefill name that landed under a typed one; the header takes it if the user backs out of typing.
+  const heldPrefillName = ref("");
+
   /** Reset the whole form (edit-prefill / post-save reset) to a complete alert
    *  object, re-seeding the form-only extras (logGroupBy / _meta). */
   const resetForm = (obj: any): void => form.reset(withFormExtras(obj));
@@ -953,7 +958,14 @@ export function useAlertForm(
   );
   const reachGap = computed(() => incidentReachGap(store.state.zoConfig));
   const destinationRequired = computed(
-    () => autoObserveDraft.value && !(formData.value?.creates_incident && reachGap.value === null),
+    () =>
+      autoObserveDraft.value &&
+      !(
+        formData.value?.creates_incident &&
+        // A real-time alert opens no incident, whatever a hidden creates_incident still holds.
+        String(formData.value?.is_real_time) !== "true" &&
+        reachGap.value === null
+      ),
   );
   const silentAutoObserveDraft = computed(
     () =>
@@ -2254,20 +2266,11 @@ export function useAlertForm(
 
     isLoadingPrefill.value = true;
     try {
-      // Mutate a LOCAL working copy, then seed the ONE form with a single
-      // resetForm (Rule ③ — `formData` is a readonly read-view).
-      const data: any = cloneDeep(formData.value);
-
-      if (prefill.name) data.name = prefill.name;
-
-      data.stream_type = prefill.streamType || data.stream_type;
-      data.stream_name = prefill.streamName;
-
       if (prefill.streamName) {
         // Seed the form's stream fields first so updateStreams fetches the right
         // schema (it reads them off the form); resetForm below re-seeds anyway.
-        setF("stream_type", data.stream_type);
-        setF("stream_name", data.stream_name);
+        if (prefill.streamType) setF("stream_type", prefill.streamType);
+        setF("stream_name", prefill.streamName);
         // A stream this org has not ingested yet has no schema; the rest of the prefill still applies.
         await Promise.resolve(updateStreams(false)).catch(() => undefined);
       }
@@ -2287,10 +2290,17 @@ export function useAlertForm(
           parser,
         );
       }
+      // The form stays editable during the waits above, so it is copied only now to keep those edits.
+      const data: any = cloneDeep(form.state.values);
+      const typedName = nameTyped.value ? data.name : "";
       const seeded = seedFormFromPrefill(data, prefill, {
         sql,
         floorMinutes: Math.max(1, Math.ceil(minAutoRefreshInterval() / 60)),
       });
+      // Realtime runs the builder only, and the user can pick it during the waits above.
+      if (data.is_real_time === "true") data.query_condition.type = "custom";
+      if (typedName?.trim()) data.name = typedName;
+      heldPrefillName.value = nameTyped.value ? (prefill.name ?? "") : "";
       if (seeded.aggregation) isAggregationEnabled.value = true;
       if (seeded.vrl) showVrlFunction.value = true;
 
@@ -3653,6 +3663,8 @@ export function useAlertForm(
     form,
     visibleFieldMeta,
     setF,
+    nameTyped,
+    heldPrefillName,
     resetForm,
 
     // Methods

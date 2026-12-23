@@ -73,3 +73,36 @@ describe("buildPanelNotices on a host map with unmapped text", () => {
     expect(buildPanelNotices({ hostmapNotice: null }, gt)).toEqual([]);
   });
 });
+
+describe("buildPanelNotices on a heatmap", () => {
+  it("titles a cut and duplicate rows as themselves, never as a series limit", () => {
+    const notices = buildPanelNotices(
+      { heatmapNotice: { limits: ["Showing 1 of 2 rows"], duplicateRows: 2300 }, canEdit: true },
+      gt,
+    );
+    expect(notices.map((notice) => notice.id)).toEqual(["heatmap-limit", "duplicate-rows"]);
+    for (const notice of notices) {
+      expect(`${notice.title} ${notice.chipLabel}`).not.toContain("Series");
+      expect(notice.action).toBeUndefined();
+    }
+    expect(notices.map((notice) => String(notice.title))).toEqual([
+      "Display limit reached",
+      "Duplicate rows",
+    ]);
+    expect(String(notices[0].body)).toBe("Showing 1 of 2 rows");
+    expect(String(notices[1].body)).toBe(
+      "Duplicate (x, y) rows found: 2,300; each affected cell shows the first row's value",
+    );
+  });
+
+  it("keeps the series limit beside it when a query also passed the series cap", () => {
+    const notices = buildPanelNotices(
+      {
+        seriesLimit: { shown: 100, total: 200, cap: 100 },
+        heatmapNotice: { limits: ["cut"], duplicateRows: 0 },
+      },
+      gt,
+    );
+    expect(notices.map((notice) => notice.id)).toEqual(["series-cap", "heatmap-limit"]);
+  });
+});

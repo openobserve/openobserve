@@ -114,7 +114,8 @@ function columnOfCsv(text, column) {
 // least `minRows` searchable. Search-based (not stats-based), so it does not wait
 // on the periodic stats-calculation job (ZO_CALCULATE_STATS_INTERVAL) the way
 // waitForStats does; the WAL -> index lag is typically a few seconds.
-async function waitForSearchable(request, org, stream, minRows = 1, timeoutMs = 120000, type = 'logs') {
+// `sinceUs` widens the window back to the oldest ingested row when it predates the last hour.
+async function waitForSearchable(request, org, stream, minRows = 1, timeoutMs = 120000, type = 'logs', { sinceUs } = {}) {
   const headers = { ...getAuthHeaders(), 'Content-Type': 'application/json' };
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -124,7 +125,7 @@ async function waitForSearchable(request, org, stream, minRows = 1, timeoutMs = 
       data: {
         query: {
           sql: `SELECT * FROM "${stream}"`,
-          start_time: now - 3600e6,
+          start_time: Math.min(now - 3600e6, sinceUs ?? Infinity),
           end_time: now,
           from: 0,
           size: 0,

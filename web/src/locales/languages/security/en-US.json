@@ -1124,6 +1124,10 @@
       "notifyFailingHint": "This rule fired but its last notification could not be delivered. Check its destinations in History.",
       "correlationWindow": "Set by the correlation's timespan",
       "createForbidden": "Creating a detection needs the Security permission",
+      "columnsForbidden": "Adding the columns this rule reads needs the Security author permission, on a Security source you can read",
+      "columnsFailed": "Could not add the columns this rule reads",
+      "columnsRefused": "Could not add the columns this rule reads: {reason}",
+      "unseenNotSource": "{stream} is not a Security source, so the columns this rule reads ({fields}) cannot be added. Include the stream in Security sources first.",
       "preview": {
         "run": "Preview on history",
         "hint": "Runs the rule over the chosen range the way the scheduler does and says what would have fired",
@@ -1771,12 +1775,10 @@
       "remove": {
         "action": "Remove",
         "title": "Remove indicator",
-        "message": "Remove {indicator} from {table}? The list is read and written back without it, keeping every other row as stored. This is not atomic: indicators added to {table} by anyone else while this runs would be lost.",
+        "message": "Remove {indicator} from {table}? The server removes every row holding it and keeps every other row and column. Edits to {table} run one at a time, and a failed removal puts the list back.",
         "confirm": "Remove",
         "done": "Removed {indicator} | Removed {n} rows holding {indicator}",
         "failed": "Could not remove the indicator",
-        "tooLarge": "{table} has {n} rows, more than this page can read, so it cannot be rewritten safely. Edit it on the Enrichment Tables page.",
-        "unverified": "{table} could not be read completely, so it cannot be rewritten safely. Try again, or edit it on the Enrichment Tables page.",
         "feedHint": "This list is refreshed from a feed; remove the indicator at the feed.",
         "feedUnknown": "Could not check whether this list is fed from a URL. Reload the page to remove indicators.",
         "notFound": "{indicator} is no longer in {table}; it may have been removed already."
@@ -1829,7 +1831,6 @@
         "allPresent": "Every indicator is already in {table}",
         "addedSkippedDupes": "Added {n} indicator to {table}; {dupes} already there | Added {n} indicators to {table}; {dupes} already there",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} has no indicator, ioc or value column, so indicators cannot be added to it. Pick another list.",
         "replaceTitle": "Replace the list",
         "replaceMessage": "Importing with append off replaces {table} entirely: every existing row, its columns and settings are removed and only this file's indicators remain.",
         "replaceConfirm": "Replace",

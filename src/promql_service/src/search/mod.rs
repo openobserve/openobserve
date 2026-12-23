@@ -52,13 +52,10 @@ use promql::{
 };
 use promql_parser::parser;
 use proto::cluster_rpc;
-use search_service::{LeaderInfo, SEARCH_SERVER, work_group::check_work_group};
-use tracing::{Instrument, info_span};
 #[cfg(feature = "enterprise")]
-use {
-    o2_enterprise::enterprise::common::config::get_config as get_o2_config,
-    o2_enterprise::enterprise::search::WorkGroup, search_service::QueryPhase,
-};
+use search_service::QueryPhase;
+use search_service::{LeaderInfo, SEARCH_SERVER, admission::Admission, work_group::QueuedSearch};
+use tracing::{Instrument, info_span};
 
 use crate::MetricsQueryRequest;
 
@@ -188,59 +185,17 @@ pub async fn search_with(
         nodes.len(),
     );
 
-    // Check work group (OSS uses dist_lock, Enterprise uses WorkGroup::Short)
-    #[cfg(not(feature = "enterprise"))]
-    let _lock = check_work_group(query_tracker, &req.org_id, deadline, "metrics")
+    let search = QueuedSearch {
+        query_tracker,
+        org_id: &req.org_id,
+        user_id: Some(user_email),
+        search_type: req.search_event_type.parse().ok(),
+        deadline,
+        caller: "metrics",
+    };
+    let _admission = Admission::promql(search, &nodes)
         .await
         .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?;
-
-    // Enterprise: Always use Short workgroup for metrics queries
-    #[cfg(feature = "enterprise")]
-    let _lock = check_work_group(
-        query_tracker,
-        &req.org_id,
-        Some(user_email),
-        req.search_event_type.parse::<SearchEventType>().ok(),
-        deadline,
-        WorkGroup::Short,
-        "metrics",
-    )
-    .await
-    .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?;
-
-    let mut _took_wait = _lock.took_wait;
-
-    // Node-level slot admission for PromQL (enterprise)
-    // Placed here alongside the work_group check so both admission stages are co-located.
-    // The guard is held for the duration of search_in_cluster via the select! below.
-    // PromQL always runs as "short". Nodes are cached so the extra call is cheap.
-    #[cfg(feature = "enterprise")]
-    let _node_slot_guard = {
-        let wg = &get_o2_config().work_group;
-        if wg.max_nodes_per_query > 0 {
-            let start_time = std::time::Instant::now();
-            let remaining_ms = deadline.saturating_duration_since(start_time).as_millis() as u64;
-            let guard = Some(
-                o2_enterprise::enterprise::search::admission::acquire_node_slots(
-                    trace_id,
-                    &nodes,
-                    &WorkGroup::Short,
-                    remaining_ms,
-                )
-                .await
-                .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?,
-            );
-            let took_wait = start_time.elapsed().as_millis() as usize;
-            _took_wait += took_wait;
-            log::info!(
-                "[trace_id {trace_id}] promql->search: wait in node slot queue took: {took_wait} ms"
-            );
-            guard
-        } else {
-            None
-        }
-    };
-    log::info!("[trace_id {trace_id}] promql->search: total wait in queue took: {_took_wait} ms");
 
     #[cfg(feature = "enterprise")]
     let Ok(abort_receiver) = query_tracker.abort_receiver(QueryPhase::Running) else {
@@ -286,9 +241,6 @@ pub async fn search_with(
             Err(Error::ErrorCode(ErrorCodes::SearchCancelQuery("promql->search: search canceled".to_string())))
         }
     };
-
-    // release lock
-    drop(_lock);
 
     match task {
         Ok(Ok(ret)) => Ok(ret),

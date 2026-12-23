@@ -217,6 +217,110 @@ const isGap = (datum: unknown): boolean => {
   return y === null || y === undefined || y === "" || !Number.isFinite(Number(y));
 };
 
+// A name missing from a legend selection is shown.
+const sameLegendSelection = (a: Record<string, boolean>, b: Record<string, boolean> = {}) =>
+  [...Object.keys(a), ...Object.keys(b)].every(
+    (name) => (a[name] !== false) === (b[name] !== false),
+  );
+
+// Equal conversion inputs rebuild the same formatters, so functions compare by source.
+const optionJson = (value: unknown) =>
+  JSON.stringify(value, (_key, v) => (typeof v === "function" ? String(v) : v));
+
+// Overlaid refresh data keeps the old points' times as ISO strings and gives new points Dates.
+const sameDatum = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (a instanceof Date || b instanceof Date) {
+    return new Date(a as Date).getTime() === new Date(b as Date).getTime();
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((value, index) => sameDatum(value, b[index]));
+  }
+  if (typeof a === "number" && typeof b === "number") return Number.isNaN(a) && Number.isNaN(b);
+  return (
+    !!a && !!b && typeof a === "object" && typeof b === "object" && optionJson(a) === optionJson(b)
+  );
+};
+
+// What a full draw shows besides the points, taken then: nested objects may be changed in place later.
+interface DrawnOptions {
+  source: any;
+  options: any;
+  inputs: string;
+  settings: string;
+  graphic: string;
+}
+
+// Formatters capture values their source does not show, so only options signed with their inputs get a record.
+const recordDrawn = (source: any, options: any, inputs: unknown): DrawnOptions | null => {
+  if (typeof inputs !== "string" || !Array.isArray(options?.series)) return null;
+  try {
+    const settings = optionJson({
+      ...options,
+      series: options.series.map((series: any) => ({ ...series, data: undefined })),
+      graphic: undefined,
+    });
+    return { source, options, inputs, settings, graphic: optionJson(options.graphic ?? null) };
+  } catch {
+    return null;
+  }
+};
+
+// Points in a shared array may have been changed in place since the draw, so only new arrays compare.
+const sameSeriesData = (next: any[], drawn: any[]) =>
+  next.length === drawn.length &&
+  next.every(
+    (series, index) =>
+      Array.isArray(series?.data) &&
+      series.data !== drawn[index]?.data &&
+      sameDatum(series.data, drawn[index]?.data),
+  );
+
+// Interactive state that lives only in the ECharts instance, kept while an off-screen chart is released.
+interface ReleasedChartState {
+  legend: (Record<string, boolean> | undefined)[];
+  dataZoom: { index: number; start: number; end: number }[];
+  visualMap: { index: number; selected: unknown }[];
+}
+
+// Re-creating a released chart costs an init and a full draw, so a scroll back pays one per frame.
+const recreateQueue = new Map<() => void, Element>();
+let recreateFrame = 0;
+// A long jump queues panels it only passed as well, so the ones on screen are picked first.
+const nearestRecreate = () => {
+  let nearest: (() => void) | undefined;
+  let nearestGap = Infinity;
+  for (const [task, box] of recreateQueue) {
+    const { top, bottom } = box.getBoundingClientRect();
+    const gap = Math.max(0, top - window.innerHeight, -bottom);
+    if (gap < nearestGap) [nearest, nearestGap] = [task, gap];
+  }
+  return nearest;
+};
+const runNextRecreate = () => {
+  recreateFrame = 0;
+  const next = nearestRecreate();
+  if (!next) return;
+  recreateQueue.delete(next);
+  next();
+  if (recreateQueue.size) recreateFrame = requestAnimationFrame(runNextRecreate);
+};
+const queueRecreate = (task: () => void, box: Element) => {
+  recreateQueue.set(task, box);
+  if (!recreateFrame) recreateFrame = requestAnimationFrame(runNextRecreate);
+};
+
+// Print waits for no frame, and a chart that never finishes (a moving layout) must not hold it up.
+const PRINT_DRAW_LIMIT_MS = 1000;
+
+// The dashboard scrolls inside an element, and an IntersectionObserver margin only widens its root.
+const scrollRootOf = (el: Element): Element | null => {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    if (/(auto|scroll|overlay)/.test(getComputedStyle(node).overflowY)) return node;
+  }
+  return null;
+};
+
 export default defineComponent({
   name: "ChartRenderer",
   emits: [
@@ -271,6 +375,11 @@ export default defineComponent({
     const chartRef: any = ref(null);
     const chartId = `chart-${useId()}`;
     let chart: any;
+    // A hover reset restores only a chart the hover sync drew on; a restore restarts its paint.
+    let hoverSyncDrawn = false;
+    // The options the watcher last drew, and whether only their graphic was merged since a full draw.
+    let drawn: DrawnOptions | null = null;
+    let graphicMerged = false;
     const store = useStore();
     const { isDark } = useTheme();
 
@@ -295,14 +404,15 @@ export default defineComponent({
       }
 
       chart = null;
+      hoverSyncDrawn = false;
+      drawn = null;
+      graphicMerged = false;
     };
 
-    // Editors fire window resizes on every change and a large node graph is slow to redraw.
+    // ECharts redraws the whole chart on resize even at the same size, and every new option resizes first.
     const resizeToBox = () => {
       const box = chartRef.value;
-      const graph = props.data?.extras?.nodeGraph;
       if (
-        graph &&
         box &&
         chart?.getWidth?.() === box.clientWidth &&
         chart?.getHeight?.() === box.clientHeight
@@ -397,8 +507,9 @@ export default defineComponent({
     };
 
     const legendSelectChangedFn = (params: any) => {
+      const showsAll = Object.values(params.selected).every((value: any) => value === false);
       // check if all series are selected (all will be false)
-      if (Object.values(params.selected).every((value: any) => value === false)) {
+      if (showsAll) {
         // set all series to true
         Object.keys(params.selected).forEach((name: any) => {
           params.selected[name] = true;
@@ -412,14 +523,18 @@ export default defineComponent({
         });
       }
 
+      const series = props.data?.options?.series ?? [];
       // A series left out of the legend has no entry to toggle, so it follows the series it overlays.
-      for (const series of props.data?.options?.series ?? []) {
-        if (series?._legendFollows !== undefined) {
-          params.selected[series.name] = params.selected[series._legendFollows] !== false;
+      for (const entry of series) {
+        if (entry?._legendFollows !== undefined) {
+          params.selected[entry.name] = params.selected[entry._legendFollows] !== false;
+        } else if (entry?._hiddenFromLegend) {
+          // ECharts leaves it out of the selection map, so without this it stays drawn beside an isolated series.
+          params.selected[entry.name] = showsAll;
         }
-        // A series an override hides from the chart shows only while it is the one clicked.
-        if (series?._hiddenFromChart && params.name !== series.name) {
-          params.selected[series.name] = false;
+        // A series an override hides from the chart shows only while it is the one isolated.
+        if (entry?._hiddenFromChart && (showsAll || params.name !== entry.name)) {
+          params.selected[entry.name] = false;
         }
       }
 
@@ -432,20 +547,34 @@ export default defineComponent({
         // set selected array
         legendOption.selected = params.selected;
 
-        // set options with selected object
-        chart?.setOption({ legend: [legendOption] }, { lazyUpdate: true });
+        // A series hidden since the first render has marker data ECharts never built; a lazy update
+        // lets the click's own highlight blur it and throw, which leaves the chart deaf to clicks.
+        const lazyUpdate = !series.some((entry: any) => entry?._hiddenFromChart);
+        chart?.setOption({ legend: [legendOption] }, { lazyUpdate });
       }
     };
 
     // restore chart and select datazoom button
+    const legendSelection = (): Record<string, boolean> | undefined =>
+      chart?.getOption()?.legend?.[0]?.selected;
+
     const restoreChart = () => {
+      // A released chart has nothing to restore, and the pie sync below would wipe its kept selection.
+      if (!chart) return;
+      hoverSyncDrawn = false;
       // Restore rebuilds from the last full option, which lacks the legend clicks merged in since.
-      const selected = chart?.getOption()?.legend?.[0]?.selected;
+      const selected = legendSelection();
       chart?.dispatchAction({
         type: "restore",
       });
-      if (selected) chart?.setOption({ legend: [{ selected }] }, { lazyUpdate: true });
-      syncPieLegendSelection({ ...(chart?.getOption()?.legend?.[0]?.selected ?? {}) });
+      // A restore rebuilds from the last full option, so a graphic merged since is put back too.
+      if (graphicMerged) {
+        chart?.setOption({ graphic: drawn?.options.graphic ?? [] }, { replaceMerge: ["graphic"] });
+      }
+      const restored = legendSelection();
+      const reapply = !!selected && !sameLegendSelection(selected, restored);
+      if (reapply) chart?.setOption({ legend: [{ selected }] }, { lazyUpdate: true });
+      syncPieLegendSelection({ ...((reapply ? selected : restored) ?? {}) });
       // we need that toolbox datazoom button initially selected
       chart?.dispatchAction({
         type: "takeGlobalCursor",
@@ -1038,6 +1167,10 @@ export default defineComponent({
         hoveredSeriesState?.value?.panelId,
       ],
       () => {
+        const hoveredPanelId = hoveredSeriesState?.value?.panelId;
+        if (hoveredPanelId != -1 && hoveredPanelId == props?.data?.extras?.panelId) {
+          hoverSyncDrawn = true;
+        }
         // if hovered series is not same as currently hovered series
         // and hovered series is not -1
         // and chart is time series
@@ -1047,6 +1180,7 @@ export default defineComponent({
           props?.data?.extras?.panelId != hoveredSeriesState?.value?.panelId &&
           hoveredSeriesState?.value?.panelId != -1 &&
           props?.data?.extras?.isTimeSeries === true;
+        if (followsHoveredPanel) hoverSyncDrawn = true;
         if (followsHoveredPanel && props.data.extras.heatmapTimeAxis) {
           chart?.dispatchAction(
             heatmapSyncPointer(
@@ -1099,7 +1233,7 @@ export default defineComponent({
           // A restore would also reset the scrolled rows, so only the crosshair is cleared.
           if (props.data.extras?.crosshairSeriesIndex != null) {
             chart?.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
-          } else if (!pressedNode) {
+          } else if (!pressedNode && hoverSyncDrawn) {
             // A node dragged past the panel's edge leaves the chart mid-drag; a restore would drop it back.
             restoreChart();
             if (props.data?.extras?.heatmapTimeAxis) {
@@ -1113,12 +1247,34 @@ export default defineComponent({
     watch(
       () => hoveredSeriesState?.value?.hoveredSeriesName,
       () => {
+        if (hoveredSeriesState?.value?.hoveredSeriesName) hoverSyncDrawn = true;
         chart?.dispatchAction({
           type: "highlight",
           seriesName: hoveredSeriesState?.value?.hoveredSeriesName,
         });
       },
     );
+
+    // Dashboard grid panels stay mounted once seen, so far off-screen their chart is disposed and re-created.
+    const panelsLoadingState: any = inject("variablesAndPanelsDataLoadingState", null);
+    let releasePanelId: string | null = null;
+    let released = false;
+    let farFromViewport = false;
+    let optionsChangedWhileReleased = false;
+    let releasedState: ReleasedChartState | null = null;
+    let drawnForPrint = false;
+    let releaseObserver: IntersectionObserver | null = null;
+    let recreateObserver: IntersectionObserver | null = null;
+
+    const themedTooltip = (tooltip: any) => ({
+      ...tooltip,
+      ...(tooltip.textStyle && {
+        textStyle: { ...tooltip.textStyle, color: chartColor("--color-tooltip-text") },
+      }),
+      backgroundColor: chartColor("--color-tooltip-bg"),
+      borderColor: chartColor("--color-tooltip-border"),
+      borderWidth: 1,
+    });
 
     // ECharts fixes the theme at init, so a theme change needs a fresh instance.
     const rebuildChart = (theme: "dark" | "light") => {
@@ -1130,16 +1286,7 @@ export default defineComponent({
       syncPixelRatio();
       trackPointer();
       const options = props.data.options || {};
-
-      // change color and background color of tooltip
-      options.tooltip &&
-        options.tooltip.textStyle &&
-        (options.tooltip.textStyle.color = chartColor("--color-tooltip-text"));
-      if (options.tooltip) {
-        options.tooltip.backgroundColor = chartColor("--color-tooltip-bg");
-        options.tooltip.borderColor = chartColor("--color-tooltip-border");
-        options.tooltip.borderWidth = 1;
-      }
+      if (options.tooltip) options.tooltip = themedTooltip(options.tooltip);
       options.animation = false;
       try {
         // Use notMerge flag from data prop if available, otherwise default to true
@@ -1160,7 +1307,11 @@ export default defineComponent({
 
     watch(
       () => store.state.theme,
-      (newTheme) => rebuildChart(newTheme === "dark" ? "dark" : "light"),
+      (newTheme) => {
+        // A released chart takes the current theme when it is re-created.
+        if (released) return;
+        rebuildChart(newTheme === "dark" ? "dark" : "light");
+      },
     );
 
     const { pixelated: fractionalPixelRatio, sync: syncPixelRatio } = useChartPixelRatio(
@@ -1322,15 +1473,222 @@ export default defineComponent({
         // observe chart
         isChartVisibleObserver.observe(chartRef.value);
       }
+      observeRelease();
     });
 
     onUnmounted(() => {
       // Never guard on chartRef: Vue nulls template refs before unmounted hooks run.
       isChartVisibleObserver?.disconnect();
       isChartVisibleObserver = null;
+      releaseObserver?.disconnect();
+      recreateObserver?.disconnect();
+      recreateQueue.delete(recreateReleasedChart);
+      window.removeEventListener("beforeprint", drawForPrint);
+      window.removeEventListener("afterprint", releaseAfterPrint);
 
       cleanupChart();
     });
+
+    // Retheming paints a copy: a change to the options would drop the state a re-created chart restores.
+    const createChart = (retheme = false) => {
+      released = false;
+      const theme = isDark.value ? "dark" : "light";
+      if (chartRef.value) {
+        cleanupChart();
+        chart = echarts.init(chartRef.value, theme, {
+          renderer: props.renderType,
+          devicePixelRatio: currentDevicePixelRatio(),
+        });
+        syncPixelRatio();
+        trackPointer();
+      }
+      const options = props?.data?.options || {};
+      chart?.setOption(
+        chartOptions(
+          retheme && options.tooltip
+            ? { ...options, tooltip: themedTooltip(options.tooltip) }
+            : options,
+        ),
+        { lazyUpdate: true, notMerge: true },
+      );
+      awaitPaint();
+      chartInitialSetUp();
+      windowResizeEventCallback();
+
+      // we need that toolbox datazoom button initially selected
+      chart?.dispatchAction({
+        type: "takeGlobalCursor",
+        key: "dataZoomSelect",
+        dataZoomSelectActive: true,
+      });
+    };
+
+    // Read from the model: getOption() deep-clones every series' data.
+    const readReleasedState = (): ReleasedChartState => {
+      const state: ReleasedChartState = { legend: [], dataZoom: [], visualMap: [] };
+      const model = chart?.getModel();
+      if (!model) return state;
+      // A pie mirrors its legend clicks into the source options already.
+      const isPie = model.getSeriesByIndex(0)?.subType === "pie";
+      model.eachComponent("legend", (legend: any) => {
+        state.legend.push(isPie ? undefined : legend.option?.selected);
+      });
+      model.eachComponent("dataZoom", (zoom: any, index: number) => {
+        const range = ["slider", "inside"].includes(zoom.subType) && zoom.getPercentRange?.();
+        if (range) state.dataZoom.push({ index, start: range[0], end: range[1] });
+      });
+      model.eachComponent("visualMap", (visualMap: any, index: number) => {
+        const selected =
+          visualMap.subType === "piecewise" ? visualMap.option?.selected : visualMap.option?.range;
+        // An auto range follows the data extent, which the re-created chart computes itself.
+        if (selected && !selected.auto) state.visualMap.push({ index, selected });
+      });
+      return state;
+    };
+
+    const restoreReleasedState = (state: ReleasedChartState) => {
+      const model = chart?.getModel();
+      const legendChanged = state.legend.some(
+        (selected, index) =>
+          selected &&
+          !sameLegendSelection(selected, model?.getComponent("legend", index)?.option?.selected),
+      );
+      if (legendChanged) {
+        chart?.setOption(
+          { legend: state.legend.map((selected) => (selected ? { selected } : {})) },
+          { lazyUpdate: true },
+        );
+      }
+      // Silent, so a restored zoom is not reported as a new user zoom.
+      state.dataZoom.forEach(({ index, start, end }) =>
+        chart?.dispatchAction(
+          { type: "dataZoom", dataZoomIndex: index, start, end },
+          { silent: true },
+        ),
+      );
+      state.visualMap.forEach(({ index, selected }) =>
+        chart?.dispatchAction(
+          { type: "selectDataRange", visualMapIndex: index, selected },
+          { silent: true },
+        ),
+      );
+    };
+
+    // Print draws every panel, and a loading panel's overlay reads the live chart.
+    const canRelease = () =>
+      !!releasePanelId &&
+      !store.state.printMode &&
+      panelsLoadingState?.panels?.[releasePanelId] !== true;
+
+    const releaseIfFar = () => {
+      if (!farFromViewport || released || !chart || !canRelease()) return;
+      releasedState = readReleasedState();
+      optionsChangedWhileReleased = false;
+      cleanupChart();
+      released = true;
+    };
+
+    function recreateReleasedChart() {
+      recreateQueue.delete(recreateReleasedChart);
+      if (!released || !chartRef.value) return;
+      try {
+        createChart(true);
+        // New options reset this state on a live chart too, so it is only put back over the same data.
+        if (releasedState && !optionsChangedWhileReleased) restoreReleasedState(releasedState);
+      } catch (e: any) {
+        emit("error", {
+          message: e,
+          code: "",
+        });
+      }
+      releasedState = null;
+    }
+
+    // A chart draws over several frames, so run them all now, with every animation jumped to its end.
+    const drawAllFrames = () => {
+      let finished = false;
+      const onFinished = () => (finished = true);
+      chart.on("finished", onFinished);
+      const { animation, storage } = chart.getZr();
+      const deadline = performance.now() + PRINT_DRAW_LIMIT_MS;
+      while (!finished && performance.now() < deadline) {
+        animation.update();
+        storage.traverse((element: any) => element.stopAnimation(undefined, true));
+      }
+      chart.off("finished", onFinished);
+    };
+
+    // Chrome prints a canvas drawn during beforeprint as vector commands, whose clear wipes other panels.
+    // Pixelated rendering is what makes it print the bitmap instead.
+    const setPrintBitmap = (on: boolean) =>
+      chartRef.value?.querySelectorAll("canvas").forEach((canvas: HTMLCanvasElement) => {
+        canvas.style.imageRendering = on ? "pixelated" : "";
+      });
+
+    const drawForPrint = () => {
+      // A kept-alive page that is not shown stays mounted outside the document.
+      if (!released || !chartRef.value?.isConnected) return;
+      recreateReleasedChart();
+      if (!chart) return;
+      drawAllFrames();
+      setPrintBitmap(true);
+      drawnForPrint = true;
+    };
+
+    const releaseAfterPrint = () => {
+      if (!drawnForPrint) return;
+      drawnForPrint = false;
+      setPrintBitmap(false);
+      releaseIfFar();
+    };
+
+    // Released beyond about two viewports, re-created within about one, so a scroll jitter never churns.
+    const observeRelease = () => {
+      const box: HTMLElement | null = chartRef.value;
+      // ViewPanel and full screen render in a dialog, outside the grid, so they never release.
+      releasePanelId = box?.closest(".grid-stack-item")?.getAttribute("gs-id") ?? null;
+      if (!box || !releasePanelId) return;
+      const root = scrollRootOf(box.closest(".grid-stack-item")!);
+      releaseObserver = new IntersectionObserver(
+        (entries) => {
+          farFromViewport = !entries[entries.length - 1].isIntersecting;
+          if (!farFromViewport) return;
+          recreateQueue.delete(recreateReleasedChart);
+          releaseIfFar();
+        },
+        { root, rootMargin: "200% 0% 200% 0%" },
+      );
+      recreateObserver = new IntersectionObserver(
+        (entries) => {
+          if (entries[entries.length - 1].isIntersecting && released) {
+            queueRecreate(recreateReleasedChart, box);
+          }
+        },
+        { root, rootMargin: "100% 0% 100% 0%" },
+      );
+      releaseObserver.observe(box);
+      recreateObserver.observe(box);
+      window.addEventListener("beforeprint", drawForPrint);
+      window.addEventListener("afterprint", releaseAfterPrint);
+    };
+
+    // A panel far away when its load ends is released then.
+    watch(
+      () => {
+        const panels = panelsLoadingState?.panels;
+        return !!releasePanelId && panels?.[releasePanelId] === true;
+      },
+      (loading) => {
+        if (!loading) releaseIfFar();
+      },
+    );
+
+    watch(
+      () => store.state.printMode,
+      (printMode) => {
+        if (printMode) recreateReleasedChart();
+      },
+    );
 
     //need to resize chart on activated
     onActivated(async () => {
@@ -1342,30 +1700,7 @@ export default defineComponent({
         await nextTick();
         await nextTick();
         await nextTick();
-        const theme = isDark.value ? "dark" : "light";
-        if (chartRef.value) {
-          cleanupChart();
-          chart = echarts.init(chartRef.value, theme, {
-            renderer: props.renderType,
-            devicePixelRatio: currentDevicePixelRatio(),
-          });
-          syncPixelRatio();
-          trackPointer();
-        }
-        chart?.setOption(chartOptions(props?.data?.options || {}), {
-          lazyUpdate: true,
-          notMerge: true,
-        });
-        awaitPaint();
-        chartInitialSetUp();
-        windowResizeEventCallback();
-
-        // we need that toolbox datazoom button initially selected
-        chart?.dispatchAction({
-          type: "takeGlobalCursor",
-          key: "dataZoomSelect",
-          dataZoomSelectActive: true,
-        });
+        createChart();
       } catch (e: any) {
         emit("error", {
           message: e,
@@ -1411,12 +1746,42 @@ export default defineComponent({
       async () => {
         try {
           await nextTick();
+          // A released chart draws the latest options when it is re-created.
+          if (released) {
+            optionsChangedWhileReleased = true;
+            return;
+          }
           resizeToBox();
           try {
-            chart?.setOption(chartOptions(props?.data?.options || {}), {
-              lazyUpdate: true,
-              notMerge: true,
-            });
+            const options = props?.data?.options || {};
+            const drawable = chartOptions(options);
+            const next = recordDrawn(options, drawable, props?.data?.inputs);
+            // An object changed in place keeps its identity, so only a new object may skip the full draw.
+            if (
+              chart &&
+              next &&
+              drawn &&
+              options !== drawn.source &&
+              next.inputs === drawn.inputs &&
+              next.settings === drawn.settings &&
+              sameSeriesData(next.options.series, drawn.options.series)
+            ) {
+              // A refresh redraws unchanged points to move its fresh-data shading, which is the graphic.
+              if (next.graphic !== drawn.graphic) {
+                chart.setOption(
+                  { graphic: next.options.graphic ?? [] },
+                  { lazyUpdate: true, replaceMerge: ["graphic"] },
+                );
+                graphicMerged = true;
+              }
+            } else {
+              chart?.setOption(drawable, {
+                lazyUpdate: true,
+                notMerge: true,
+              });
+              graphicMerged = false;
+            }
+            drawn = chart ? next : null;
             awaitPaint();
           } catch (error) {
             console.error("Error during setOption", error);

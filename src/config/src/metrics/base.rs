@@ -1802,6 +1802,19 @@ pub static PIPELINE_EXPORTED_BYTES: Lazy<IntCounterVec> = Lazy::new(|| {
     .expect("Metric created")
 });
 
+pub static PIPELINE_EXPORT_DROPPED: Lazy<IntCounterVec> = Lazy::new(|| {
+    IntCounterVec::new(
+        Opts::new(
+            "pipeline_http_export_dropped_batches",
+            "Batches or WAL files dropped after the retry budget",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["organization", "destination", "reason"],
+    )
+    .expect("Metric created")
+});
+
 // Realtime pipeline batch execution time (milliseconds). Observed by ingesters per
 // `process_batch` call so the realtime pipeline's share of ingestion latency is
 // visible. Cardinality is bounded by number of pipelines.
@@ -3878,6 +3891,9 @@ pub(crate) fn register(registry: &Registry) {
         .register(Box::new(PIPELINE_EXPORTED_BYTES.clone()))
         .expect("Metric registered");
     registry
+        .register(Box::new(PIPELINE_EXPORT_DROPPED.clone()))
+        .expect("Metric registered");
+    registry
         .register(Box::new(PIPELINE_EXEC_TIME_MS.clone()))
         .expect("Metric registered");
     registry
@@ -4359,6 +4375,7 @@ mod tests {
         let _ = PIPELINE_WAL_FILES.clone();
         let _ = PIPELINE_WAL_INGESTION_BYTES.clone();
         let _ = PIPELINE_EXPORTED_BYTES.clone();
+        let _ = PIPELINE_EXPORT_DROPPED.clone();
         let _ = PIPELINE_EXEC_TIME_MS.clone();
         let _ = PIPELINE_EXEC_BATCH_SIZE.clone();
     }
