@@ -194,44 +194,49 @@ it("shows nothing of the organization that was left while the new one loads", as
   expect(wrapper.getComponent({ name: "AiPageShell" }).attributes("last-run-at")).toBeUndefined();
 });
 
-it("reads page 1 again for an organization that was left and opened again", async () => {
+it.each([
+  ["was not opened", false],
+  ["was still loading", true],
+])("reads page 1 again after a switch there and back when the other %s", async (_name, opened) => {
   await open();
   await emitFromTable("pagination-change", { page: 2, size: 20 });
   scroller().scrollTop = 120;
   const org = `org-${orgs}`;
   switchOrg(org, "another");
+  if (opened) {
+    list.mockReturnValueOnce(new Promise(() => {}));
+    await open({ org_identifier: "another" });
+    expect(lastRequest()).toMatchObject({ orgId: "another" });
+  }
   switchOrg("another", org);
+  const before = list.mock.calls.length;
   await open();
-  expect(list).toHaveBeenCalledTimes(3);
-  expect(lastRequest()).toMatchObject({ page: 0 });
+  expect(list).toHaveBeenCalledTimes(before + 1);
+  expect(lastRequest()).toMatchObject({ orgId: org, page: 0 });
   expect(showsRow()).toBe(true);
   expect(scroller().scrollTop).toBe(0);
 });
 
+const LEFT = "that names the last organization";
+const BARE = "that names no organization";
 it.each([
-  ["before the URL leaves the last organization", true],
-  ["after the URL names the new organization", false],
-])("does not ask with the filter of the last organization when built %s", async (_name, early) => {
+  [LEFT, "before", {}],
+  [LEFT, "after", {}],
+  [BARE, "before", { org_identifier: undefined }],
+  [BARE, "after", { org_identifier: undefined }],
+])("does not ask with a filter %s when built %s the URL changes", async (_link, built, org) => {
   const filter = "service_name = 'api'";
-  await open({ filter });
+  await open();
+  await go("aiSessionDetails");
+  await go("aiSessions", { filter, ...org });
   expect(lastRequest()).toMatchObject({ filter });
   const from = `org-${orgs}`;
   switchOrg(from, `org-${++orgs}`);
-  const query = { org_identifier: `org-${orgs}` };
-  if (!early) await router.push({ name: "aiSessions", query });
+  const next = { name: "aiSessions", query: { org_identifier: `org-${orgs}` } };
+  if (built === "after") await router.push(next);
   await mountPage();
-  if (early) await router.push({ name: "aiSessions", query });
+  if (built === "before") await router.push(next);
   await settle();
-  expect(list).toHaveBeenCalledTimes(2);
+  expect(list).toHaveBeenCalledTimes(3);
   expect(lastRequest()).toMatchObject({ orgId: `org-${orgs}`, filter: "" });
-});
-
-it.each([
-  ["names it", {}],
-  ["names no organization", { org_identifier: undefined }],
-])("keeps the filter of a link that follows an organization switch and %s", async (_name, org) => {
-  await open();
-  switchOrg(`org-${orgs}`, `org-${++orgs}`);
-  await open({ filter: "service_name = 'api'", ...org });
-  expect(lastRequest()).toMatchObject({ filter: "service_name = 'api'" });
 });

@@ -392,7 +392,6 @@ describe("useSessions — organization switch", () => {
     for (const state of [
       s.error,
       s.lastRunAt,
-      s.loadedOrg,
       s.loadedStartTime,
       s.loadedEndTime,
       s.loadedRangeKey,
@@ -400,6 +399,8 @@ describe("useSessions — organization switch", () => {
       s.loadedAgentFilter,
     ])
       expect(state.value).toBeNull();
+    // The list compares it to drop the filter of that organization.
+    expect(s.loadedOrg.value).toBe("test-org");
   });
 
   it("drops an answer that lands after the switch", async () => {

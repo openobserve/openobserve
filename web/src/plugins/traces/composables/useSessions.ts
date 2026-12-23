@@ -250,7 +250,8 @@ function takeScroll(): number {
   return top;
 }
 // After an organization switch the list is built again: rows, page, error and refresh time of the last one would show
-// until the first answer, or for good when the new organization has nothing to read.
+// until the first answer, or for good when the new organization has nothing to read. `loadedOrg` stays: SessionsList
+// compares it to drop the filter of the last organization.
 onQueryPurge(() => {
   activePage?.abort();
   leftAt = null;
@@ -260,7 +261,6 @@ onQueryPurge(() => {
   hasLoadedOnce.value = false;
   error.value = null;
   lastRunAt.value = null;
-  loadedOrg.value = null;
   loadedStartTime.value = null;
   loadedEndTime.value = null;
   loadedRangeKey.value = null;

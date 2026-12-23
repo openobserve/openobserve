@@ -440,12 +440,7 @@ const {
 const isAiMode = computed(() => props.detailRouteName === "aiSessionDetails");
 
 const urlScope = readUrlScope(route.query);
-// After an organization switch the page can be built before the URL leaves the last organization, whose filter it holds.
-const urlOrg = route.query.org_identifier;
-const rawUrlFilter =
-  typeof route.query.filter === "string" && (!urlOrg || urlOrg === currentOrg())
-    ? route.query.filter.trim()
-    : "";
+const rawUrlFilter = typeof route.query.filter === "string" ? route.query.filter.trim() : "";
 const urlFilter = parseSqlFilter(rawUrlFilter) ? rawUrlFilter : "";
 
 // A followed filter link must not reuse a cached list from another scope.
