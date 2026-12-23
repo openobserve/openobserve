@@ -48,6 +48,7 @@ vi.mock("@/utils/zincutils", () => ({
 // ---------------------------------------------------------------------------
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { purgeOrgQueries } from "@/composables/query/queryClient";
 import {
   useSessions,
   chunkTurnsBySpans,
@@ -371,6 +372,45 @@ describe("useSessions — fetchPage: filters", () => {
     await s.fetchPage("stream", 1000, 2000, 0, 25);
     expect(s.error.value).toBeNull();
     expect(s.loading.value).toBe(false);
+  });
+});
+
+describe("useSessions — organization switch", () => {
+  const switchOrg = () => purgeOrgQueries("test-org", "other");
+
+  it("keeps nothing of the organization that is left", async () => {
+    mockSessionsList.mockResolvedValue({
+      data: { hits: [{ session_id: "s" }], total: 40, has_more: true },
+    });
+    const s = useSessions();
+    s.currentPage.value = 2;
+    await s.fetchPage("stream", 1000, 2000, 1, 20, "a = 1");
+    s.error.value = "old error";
+    switchOrg();
+    expect([s.sessions.value, s.total.value, s.hasMore.value]).toEqual([[], 0, false]);
+    expect([s.hasLoadedOnce.value, s.currentPage.value]).toEqual([false, 1]);
+    for (const state of [
+      s.error,
+      s.lastRunAt,
+      s.loadedOrg,
+      s.loadedStartTime,
+      s.loadedEndTime,
+      s.loadedRangeKey,
+      s.loadedStream,
+      s.loadedAgentFilter,
+    ])
+      expect(state.value).toBeNull();
+  });
+
+  it("drops an answer that lands after the switch", async () => {
+    const answer = Promise.withResolvers<object>();
+    mockSessionsList.mockReturnValue(answer.promise);
+    const s = useSessions();
+    const load = s.fetchPage("stream", 1000, 2000, 0, 20);
+    switchOrg();
+    answer.resolve({ data: { hits: [{ session_id: "s" }], total: 1, has_more: false } });
+    await load;
+    expect([s.sessions.value, s.lastRunAt.value, s.loading.value]).toEqual([[], null, false]);
   });
 });
 

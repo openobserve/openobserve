@@ -19111,6 +19111,10 @@
       "turns": "turns",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "ดูเทรซ",
+      "prevSession": "เซสชันก่อนหน้า",
+      "nextSession": "เซสชันถัดไป",
+      "positionOfTotal": "{current} จาก {total}",
+      "stepFailed": "โหลดเซสชันเพิ่มเติมในรายการไม่สำเร็จ โปรดลองอีกครั้ง",
       "filters": {
         "status": "สถานะ",
         "model": "Model",

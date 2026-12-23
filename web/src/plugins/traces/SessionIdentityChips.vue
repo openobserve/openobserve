@@ -36,7 +36,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="session-detail-user-id"
   >
     <OIcon name="person" size="xs" class="text-text-secondary flex-shrink-0" />
-    <OTruncatedText class="max-w-64 text-sm">{{ userId }}</OTruncatedText>
+    <OTruncatedText class="max-w-64 text-sm max-xl:max-w-44">{{ userId }}</OTruncatedText>
   </span>
 </template>
 

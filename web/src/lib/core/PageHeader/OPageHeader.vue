@@ -214,12 +214,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="flex shrink-0 items-center gap-2 max-lg:ms-auto max-md:max-w-full max-md:shrink max-md:flex-wrap max-md:justify-end @max-4xl/page:ms-auto @max-4xl/page:max-w-full @max-4xl/page:shrink @max-4xl/page:flex-wrap @max-4xl/page:justify-end max-md:[&_.date-time-label]:hidden"
         :class="wrapBelowXl ? 'max-xl:ms-auto' : ''"
       >
-        <slot v-if="hasActionsOverflow() && !isMobile && overflowFirst" name="actions-overflow" />
+        <slot
+          v-if="hasActionsOverflow() && !overflowCollapsed && overflowFirst"
+          name="actions-overflow"
+        />
         <slot name="actions" />
 
         <template v-if="hasActionsOverflow()">
-          <slot v-if="!isMobile && !overflowFirst" name="actions-overflow" />
-          <ODropdown v-else-if="isMobile" side="bottom" align="end">
+          <slot v-if="!overflowCollapsed && !overflowFirst" name="actions-overflow" />
+          <ODropdown v-else-if="overflowCollapsed" side="bottom" align="end">
             <template #trigger>
               <OButton
                 variant="outline"
@@ -254,6 +257,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   Comment,
+  Fragment,
   Text,
   computed,
   inject,
@@ -263,6 +267,7 @@ import {
   onMounted,
   ref,
   useSlots,
+  type VNode,
 } from "vue";
 import { useRouter } from "vue-router";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -313,6 +318,8 @@ const props = withDefaults(
     titleOverflow?: "truncate" | "visible";
     /** Render #actions-overflow BEFORE #actions on desktop, so a trailing primary CTA stays last. */
     overflowFirst?: boolean;
+    /** Breakpoint below which #actions-overflow collapses behind the more-vert dropdown. */
+    overflowBreakpoint?: "md" | "lg";
     /** Keep the title at least 10rem wide at every width, for a #title-trail that competes for the row; "content" keeps a short fixed title whole so the trail shrinks instead. */
     titleMinWidth?: boolean | "content";
     /** In a wrapping row, give the title and its #title-trail 24rem, so the actions wrap below instead of squeezing the trail. */
@@ -329,6 +336,7 @@ const props = withDefaults(
     subtitle: raw(""),
     titleOverflow: "truncate",
     overflowFirst: false,
+    overflowBreakpoint: "md",
     titleMinWidth: false,
     trailMinWidth: false,
     wrapBelowXl: false,
@@ -360,6 +368,9 @@ const slots = useSlots();
 const { t } = useI18nTyped();
 const { featureName } = useFeatureNames();
 const { isMobile, lgUp } = useBreakpoint();
+const overflowCollapsed = computed(() =>
+  props.overflowBreakpoint === "lg" ? !lgUp.value : isMobile.value,
+);
 const { locked, feature: lockedFeature } = useFeatureLock();
 const lockedLabel = computed(() =>
   t("featureLock.headerLocked", {
@@ -418,14 +429,19 @@ const rowWraps = computed(() => !lgUp.value || pageNarrow.value);
 // yields a comment placeholder node — so checking `$slots.x` is truthy even
 // when there's nothing to show. Detect *real* content instead, so we never
 // render an empty subtitle band / tabs strip / actions group.
+const vnodeHasContent = (node: VNode): boolean => {
+  if (node.type === Comment) return false;
+  if (node.type === Text) return typeof node.children === "string" && node.children.trim() !== "";
+  if (node.type === Fragment) {
+    return Array.isArray(node.children) ? (node.children as VNode[]).some(vnodeHasContent) : false;
+  }
+  return true;
+};
+
 const slotHasContent = (name: string): boolean => {
   const fn = slots[name];
   if (!fn) return false;
-  return fn().some((node) => {
-    if (node.type === Comment) return false;
-    if (node.type === Text) return typeof node.children === "string" && node.children.trim() !== "";
-    return true;
-  });
+  return fn().some(vnodeHasContent);
 };
 
 // Plain functions, not computed: a slot's content can start absent and

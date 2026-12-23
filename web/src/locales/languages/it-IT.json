@@ -19113,6 +19113,10 @@
       "turns": "turni",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "Visualizza traccia",
+      "prevSession": "Sessione precedente",
+      "nextSession": "Sessione successiva",
+      "positionOfTotal": "{current} di {total}",
+      "stepFailed": "Impossibile caricare altre sessioni dell'elenco. Riprova.",
       "filters": {
         "status": "Stato",
         "model": "Modello",

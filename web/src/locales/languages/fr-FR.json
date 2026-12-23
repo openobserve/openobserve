@@ -19113,6 +19113,10 @@
       "turns": "tours",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "Voir la trace",
+      "prevSession": "Session précédente",
+      "nextSession": "Session suivante",
+      "positionOfTotal": "{current} sur {total}",
+      "stepFailed": "Impossible de charger la suite de la liste des sessions. Réessayez.",
       "filters": {
         "status": "Statut",
         "model": "Modèle",

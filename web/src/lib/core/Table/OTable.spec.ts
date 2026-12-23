@@ -3301,6 +3301,19 @@ describe("OTable", () => {
       });
       expect(wrapper.find('[data-test="o2-table-root"]').exists()).toBe(true);
     });
+
+    it.each([false, true])("reads and sets the scroll offset (host's element: %s)", (hosted) => {
+      const host = document.createElement("div");
+      wrapper = mount(OTable, {
+        props: { data: makeRows(5), columns: makeColumns(), ...(hosted ? { scrollEl: host } : {}) },
+      });
+      const el = hosted ? host : wrapper.find('[data-test="o2-table-scroll-container"]').element;
+      wrapper.vm.setScrollTop(120);
+      expect(el.scrollTop).toBe(120);
+      expect(wrapper.vm.getScrollTop()).toBe(120);
+      wrapper.vm.setScrollTop(-5);
+      expect(el.scrollTop).toBe(0);
+    });
   });
 
   // ── update:columnSizes ─────────────────────────────────────

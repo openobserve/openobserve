@@ -1940,6 +1940,14 @@ describe("TraceDetails", () => {
       expect(embeddedWrapper.vm.effectiveTraceId).toBe("new-trace-id");
     });
 
+    it("restores the requested span when retrying an embedded trace", async () => {
+      const spanId = tracesMockData.tracesDetails.traceSpans.hits[1].span_id;
+      await embeddedWrapper.setProps({ spanIdProp: spanId });
+      embeddedWrapper.vm.retryEmbeddedLoad();
+      await flushPromises();
+      expect(embeddedWrapper.vm.selectedSpanId).toBe(spanId);
+    });
+
     it("selects a new spanIdProp within the same trace", async () => {
       const [first, second] = tracesMockData.tracesDetails.traceSpans.hits;
       await embeddedWrapper.setProps({ spanIdProp: first.span_id });

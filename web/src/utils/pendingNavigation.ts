@@ -49,6 +49,11 @@ export function isLeavingRoute(routeName: string): boolean {
   return !!pendingNavigation && pendingNavigation.name !== routeName;
 }
 
+/** Where a navigation that has not settled goes, also one that waits for its page's code. */
+export function pendingRoute(): RouteLocationNormalized | null {
+  return pendingNavigation;
+}
+
 export function resetPendingNavigationForTests(): void {
   pendingNavigation = null;
 }

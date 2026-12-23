@@ -19113,6 +19113,10 @@
       "turns": "Runden",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "Trace anzeigen",
+      "prevSession": "Vorherige Sitzung",
+      "nextSession": "Nächste Sitzung",
+      "positionOfTotal": "{current} von {total}",
+      "stepFailed": "Weitere Sitzungen konnten nicht geladen werden. Versuchen Sie es erneut.",
       "filters": {
         "status": "Status",
         "model": "Modell",

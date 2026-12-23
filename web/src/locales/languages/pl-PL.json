@@ -19113,6 +19113,10 @@
       "turns": "tury",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "Zobacz trace",
+      "prevSession": "Poprzednia sesja",
+      "nextSession": "Następna sesja",
+      "positionOfTotal": "{current} z {total}",
+      "stepFailed": "Nie udało się wczytać kolejnych sesji z listy. Spróbuj ponownie.",
       "filters": {
         "status": "Status",
         "model": "Model",

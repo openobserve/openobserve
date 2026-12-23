@@ -71,6 +71,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :tabs-below="tabsBelow"
           :title-overflow="titleOverflow"
           :overflow-first="overflowFirst"
+          :overflow-breakpoint="overflowBreakpoint"
           :title-min-width="titleMinWidth"
           :trail-min-width="trailMinWidth"
           :heading-tag="ownHeadingTag"
@@ -260,6 +261,8 @@ const props = withDefaults(
     titleOverflow?: "truncate" | "visible";
     /** Forwarded to OPageHeader: desktop renders #actions-overflow before #actions. */
     overflowFirst?: boolean;
+    /** Forwarded to OPageHeader: breakpoint below which #actions-overflow collapses into a dropdown. */
+    overflowBreakpoint?: "md" | "lg";
     /** Forwarded to OPageHeader: the title keeps a 10rem floor at every width, or its whole text with "content". */
     titleMinWidth?: boolean | "content";
     /** Forwarded to OPageHeader: in a wrapping row the title and its trail keep 24rem. */
@@ -286,6 +289,7 @@ const props = withDefaults(
   {
     tabsBelow: false,
     overflowFirst: false,
+    overflowBreakpoint: "md",
     titleMinWidth: false,
     trailMinWidth: false,
     bleed: false,
@@ -352,6 +356,7 @@ const hasHeader = computed(
     !!slots.title ||
     !!slots.subtitle ||
     !!slots.actions ||
+    !!slots["actions-overflow"] ||
     !!slots["header-tabs"],
 );
 

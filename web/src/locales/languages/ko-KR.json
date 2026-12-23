@@ -19113,6 +19113,10 @@
       "turns": "턴",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "트레이스 보기",
+      "prevSession": "이전 세션",
+      "nextSession": "다음 세션",
+      "positionOfTotal": "{current} / {total}",
+      "stepFailed": "목록의 세션을 더 불러오지 못했습니다. 다시 시도하세요.",
       "filters": {
         "status": "상태",
         "model": "모델",

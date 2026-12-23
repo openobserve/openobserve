@@ -849,6 +849,39 @@ describe("TraceDetails - keyset paging", () => {
     expect(mocks.notifyError).not.toHaveBeenCalled();
   });
 
+  it("shows an embedded trace as loading, then as failed, then loads it on Retry", async () => {
+    const answer = deferred<unknown>();
+    mocks.getTraceDetails
+      .mockImplementationOnce(() => answer.promise.then(() => Promise.reject(new Error("down"))))
+      .mockResolvedValue(page([span("r", "", 0)], false));
+    wrapper = mount(TraceDetails, {
+      attachTo: "#app",
+      props: {
+        mode: "embedded",
+        traceIdProp: "trace-a",
+        streamNameProp: "test-stream",
+        startTimeProp: 1755853740000000,
+        endTimeProp: 1755853750000000,
+      },
+      global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
+    });
+    await flushPromises();
+    const loading = () => wrapper.find('[data-test="trace-details-embedded-skeleton"]').exists();
+    const failed = () => wrapper.find('[data-test="trace-details-embedded-error"]');
+    expect([loading(), failed().exists()]).toEqual([true, false]);
+    answer.resolve(null);
+    await vi.waitFor(() => expect(failed().exists()).toBe(true));
+    expect(loading()).toBe(false);
+    await failed().find("button").trigger("click");
+    await vi.waitFor(() => expect(spanIds(wrapper)).toEqual(["r"]));
+    await flushPromises();
+    expect([loading(), failed().exists(), wrapper.vm.embeddedLoadError]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+
   it("enriches with RUM once, after the page that first brings a dangling parent", async () => {
     mocks.getTraceDetails
       .mockResolvedValueOnce(page([span("r", "", 0), span("a", "r", 10)], true))

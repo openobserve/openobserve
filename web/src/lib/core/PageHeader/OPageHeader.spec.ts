@@ -330,3 +330,36 @@ describe("OPageHeader phone sidebar triggers", () => {
     w.unmount();
   });
 });
+
+describe("OPageHeader overflowBreakpoint", () => {
+  afterEach(() => {
+    lgUp.value = true;
+    mobile.value = false;
+  });
+
+  it("keeps #actions-overflow inline at >= lg with no more-vert button and collapses below lg when overflowBreakpoint='lg'", async () => {
+    lgUp.value = true;
+    mobile.value = false;
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/", component: { render: () => null } }],
+    });
+    const w = mount(OPageHeader, {
+      props: { title: raw("Session detail"), overflowBreakpoint: "lg" },
+      slots: {
+        actions: '<button data-test="primary-act">Step</button>',
+        "actions-overflow": '<button data-test="overflow-act">Annotate</button>',
+      },
+      global: { plugins: [i18n, router] },
+    });
+    await flushPromises();
+
+    expect(w.find('[data-test="overflow-act"]').exists()).toBe(true);
+    expect(w.find('[data-test="app-page-header-more-btn"]').exists()).toBe(false);
+
+    lgUp.value = false;
+    await flushPromises();
+    expect(w.find('[data-test="app-page-header-more-btn"]').exists()).toBe(true);
+    w.unmount();
+  });
+});

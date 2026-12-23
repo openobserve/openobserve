@@ -19113,6 +19113,10 @@
       "turns": "витков",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "Открыть трейс",
+      "prevSession": "Предыдущая сессия",
+      "nextSession": "Следующая сессия",
+      "positionOfTotal": "{current} из {total}",
+      "stepFailed": "Не удалось загрузить другие сессии из списка. Повторите попытку.",
       "filters": {
         "status": "Статус",
         "model": "Модель",

@@ -19169,6 +19169,10 @@
       "turns": "turns",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "View trace",
+      "prevSession": "Previous session",
+      "nextSession": "Next session",
+      "positionOfTotal": "{current} of {total}",
+      "stepFailed": "Could not read more of the session list. Try again.",
       "filters": {
         "status": "Status",
         "model": "Model",

@@ -19113,6 +19113,10 @@
       "turns": "ターン",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "トレースを表示",
+      "prevSession": "前のセッション",
+      "nextSession": "次のセッション",
+      "positionOfTotal": "{current} / {total}",
+      "stepFailed": "一覧の続きのセッションを読み込めませんでした。もう一度お試しください。",
       "filters": {
         "status": "ステータス",
         "model": "モデル",

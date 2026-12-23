@@ -873,6 +873,8 @@ export interface OTableExposed<TData = any> {
   resetPersistedColumns: () => void;
   /** Scroll to top */
   scrollToTop: () => void;
+  getScrollTop: () => number;
+  setScrollTop: (top: number) => void;
   /** Get all currently visible rows as plain objects */
   getRows: () => TData[];
   /** Apply the active column filters to rows the table does not hold */

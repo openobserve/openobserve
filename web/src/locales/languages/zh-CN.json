@@ -19113,6 +19113,10 @@
       "turns": "转弯",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "查看追踪",
+      "prevSession": "上一个会话",
+      "nextSession": "下一个会话",
+      "positionOfTotal": "{current} / {total}",
+      "stepFailed": "无法加载列表中的更多会话。请重试。",
       "filters": {
         "status": "状态",
         "model": "模型",
