@@ -34,8 +34,10 @@ jobs:
       # vite (v8 swaps esbuild for rolldown), jsdom (v30 needs a newer Node),
       # gridstack (13.1+ reorders widget DOM nodes that Vue's v-for owns), vue-router (v5), marked (v18), msw (v3),
       # js-beautify (v2), cypress (v16), @cypress/vue (v7), happy-dom (v21), c8 (v12), @types/node (v26), sass-loader (v17): unverified majors.
+      # Kept in step with another package, bump both together: axios (must equal "overrides" in package.json),
+      # @eslint/js (with eslint), @tanstack/table-core (with @tanstack/vue-table), @vueuse/core (with @vue-flow/core), buffer (v6: unverified major).
       # vue-tsc (3.3.10+ crashes type-check:app with RangeError: Map maximum size exceeded).
-      NCU_ARGS: --target latest --peer --reject typescript,monaco-editor,@tanstack/vue-table,eslint,js-yaml,vite,jsdom,@types/jsdom,@eslint/css,eslint-plugin-cypress,vite-plugin-istanbul,unplugin-icons,vue-tsc,gridstack,vue-router,marked,msw,js-beautify,cypress,@cypress/vue,happy-dom,c8,@types/node,sass-loader
+      NCU_ARGS: --target latest --peer --reject typescript,monaco-editor,@tanstack/vue-table,eslint,js-yaml,vite,jsdom,@types/jsdom,@eslint/css,eslint-plugin-cypress,vite-plugin-istanbul,unplugin-icons,vue-tsc,gridstack,vue-router,marked,msw,js-beautify,cypress,@cypress/vue,happy-dom,c8,@types/node,sass-loader,axios,@eslint/js,@tanstack/table-core,@vueuse/core,buffer
 
     steps:
       - name: Clone the current repo
