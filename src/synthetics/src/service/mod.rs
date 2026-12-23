@@ -250,40 +250,55 @@ mod tests {
         );
     }
 
+    /// `source` up to its test module, so test fixtures don't count as calls.
+    fn production_code(source: &str) -> &str {
+        const TEST_ONLY: &str = "\n#[cfg(test)]\n";
+        // The attribute also marks single test-only items, which don't end the code.
+        let end = source
+            .match_indices(TEST_ONLY)
+            .map(|(at, _)| at)
+            .find(|at| {
+                let item = source[at + TEST_ONLY.len()..].lines().next();
+                item.is_some_and(|line| line.contains("mod "))
+            })
+            .unwrap_or(source.len());
+        &source[..end]
+    }
+
     /// A folder row written without its OpenFGA tuples is never registered
     /// afterwards, because every later create finds the row and skips them. So
-    /// the raw table write lives only in `create_default_synthetics_folder`.
+    /// within this service, the raw table write lives only in
+    /// `create_default_synthetics_folder`.
     #[test]
     fn folders_are_only_created_where_they_are_registered_in_openfga() {
-        // Assembled at runtime, or this line would count as a call itself.
-        let raw_create = ["folders::", "get_or_create("].concat();
-        let module = include_str!("mod.rs");
+        const RAW_CREATE: &str = "folders::get_or_create(";
 
-        let calls: usize = [
-            module,
-            include_str!("checks.rs"),
-            include_str!("composition.rs"),
-            include_str!("composition_lock.rs"),
-            include_str!("crypto.rs"),
-            include_str!("locations.rs"),
-            include_str!("runs.rs"),
-            include_str!("tokens.rs"),
-            include_str!("variables.rs"),
-        ]
-        .iter()
-        .map(|source| source.matches(&raw_create).count())
-        .sum();
+        // Reads the directory, so a new service file is covered without being listed here.
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/service");
+        let callers: Vec<String> = std::fs::read_dir(dir)
+            .expect("service directory")
+            .map(|entry| entry.expect("service file").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+            .flat_map(|path| {
+                let source = std::fs::read_to_string(&path).expect("service source");
+                let calls = production_code(&source).matches(RAW_CREATE).count();
+                vec![path.file_name().unwrap().to_string_lossy().into_owned(); calls]
+            })
+            .collect();
         assert_eq!(
-            calls, 1,
+            callers,
+            ["mod.rs"],
             "create folders through create_default_synthetics_folder"
         );
 
+        let module = production_code(include_str!("mod.rs"));
         let start = module
             .find("pub async fn create_default_synthetics_folder")
             .expect("create_default_synthetics_folder moved");
         let end = start + module[start..].find("\n}\n").expect("function end");
+        let body = &module[start..end];
         assert!(
-            module[start..end].contains(&raw_create),
+            body.contains(RAW_CREATE) && body.contains("set_ownership("),
             "the one raw folder write must be the registering one"
         );
     }
