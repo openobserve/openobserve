@@ -18,7 +18,7 @@ import analytics from "@/services/product_analytics";
 import { createSuggestTracker } from "@/utils/query/editorSuggestStats";
 import { useSearchStream } from "@/composables/useLogs/useSearchStream";
 
-const { searchObj, connection, query, rowCountComplete } = vi.hoisted(() => ({
+const { searchObj, connection, query, rowCountComplete, histogram } = vi.hoisted(() => ({
   searchObj: {
     loading: true,
     loadingProgressPercentage: 50,
@@ -35,13 +35,16 @@ const { searchObj, connection, query, rowCountComplete } = vi.hoisted(() => ({
   },
   query: { req: { query: {} } as unknown },
   rowCountComplete: vi.fn(),
+  histogram: { processHistogramRequest: vi.fn(), shouldShowHistogram: vi.fn(() => false) },
 }));
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 vi.mock("@/composables/useLogs/searchState", () => ({
   searchState: () => ({ searchObj, resetQueryData: vi.fn() }),
 }));
-vi.mock("@/composables/useLogs/logsUtils", () => ({ logsUtils: () => ({ addTraceId: vi.fn() }) }));
+vi.mock("@/composables/useLogs/logsUtils", () => ({
+  logsUtils: () => ({ addTraceId: vi.fn(), fnParsedSQL: vi.fn() }),
+}));
 vi.mock("@/composables/useNotifications", () => ({
   default: () => ({ showErrorNotification: vi.fn() }),
 }));
@@ -53,7 +56,7 @@ vi.mock("@/composables/useLogs/useSearchResponseHandler", () => ({
   default: () => ({ handleRowCountComplete: rowCountComplete }),
 }));
 vi.mock("@/composables/useLogs/useSearchHistogramManager", () => ({
-  default: () => ({ processHistogramRequest: vi.fn() }),
+  default: () => histogram,
 }));
 vi.mock("@/composables/useLogs/useSearchPagination", () => ({ default: () => ({}) }));
 
@@ -162,6 +165,14 @@ describe("useSearchStream — page crossing signals (4a §3.2.2)", () => {
     expect(rowCountComplete).toHaveBeenCalledTimes(2);
     completeSearch({ type: "pageCount", traceId: "cut" }, { partial: true });
     expect(rowCountComplete).toHaveBeenCalledTimes(2);
+
+    // A histogram turned on while the count ran is requested once the count ends.
+    histogram.processHistogramRequest.mockClear();
+    completeSearch({ type: "pageCount", traceId: "c2" });
+    expect(histogram.processHistogramRequest).not.toHaveBeenCalled();
+    histogram.shouldShowHistogram.mockReturnValueOnce(true);
+    completeSearch({ type: "pageCount", traceId: "c3" });
+    expect(histogram.processHistogramRequest).toHaveBeenCalledTimes(1);
   });
 
   it("a pagination query that builds to null fails the pending crossing at once (AC2.12)", () => {

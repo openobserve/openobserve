@@ -23,6 +23,7 @@
  */
 
 import { searchState } from "@/composables/useLogs/searchState";
+import { logsUtils } from "@/composables/useLogs/logsUtils";
 import useNotifications from "@/composables/useNotifications";
 
 // Split composables
@@ -58,6 +59,7 @@ export const useSearchStream = (t: TranslateFn) => {
   const paginationManager = useSearchPagination(t);
 
   const { searchObj, resetQueryData } = searchState();
+  const { fnParsedSQL } = logsUtils();
 
   const onData = (payload: any, response: any) => {
     const autoRun = useLogsAutoRun();
@@ -171,6 +173,11 @@ export const useSearchStream = (t: TranslateFn) => {
 
       searchObj.loadingHistogram = false;
       searchObj.loadingHistogramProgressPercentage = 0;
+    }
+
+    // The count runs only without a histogram, so one was turned on while it ran.
+    if (payload.type === "pageCount" && histogramHandler.shouldShowHistogram(fnParsedSQL())) {
+      getHistogramData(payload.queryReq, { generationId: payload.generationId });
     }
 
     if (searchObj.meta.clearCache) {
