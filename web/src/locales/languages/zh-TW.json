@@ -34259,6 +34259,8 @@
       "saveFailed": "無法儲存此目標。",
       "switched": "{name} 現在會透過 {product} 應用程式張貼",
       "switchedBack": "{name} 已改回透過其 Webhook 張貼",
+      "switchBackTitle": "要切換回 Webhook 嗎？",
+      "switchBackMessage": "{name} 將切換回已儲存的 Webhook。其訊息將失去「確認」、「靜音」與「調查」按鈕。",
       "switchFailed": "無法切換 {name}：{reason}",
       "switchedAll": "已切換 {count} 個目標 | 已切換 {count} 個目標",
       "switchThisDetail": "將其切換到 {product} 應用程式，以使用「確認」、「靜音」與「調查」按鈕。其名稱、範本與警示維持不變；切換回來會還原 Webhook。"

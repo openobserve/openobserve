@@ -34264,6 +34264,8 @@
       "saveFailed": "Hedef kaydedilemedi.",
       "switched": "{name} artık {product} uygulaması üzerinden gönderim yapıyor",
       "switchedBack": "{name} yeniden webhook üzerinden gönderim yapıyor",
+      "switchBackTitle": "Webhook'a geri dönülsün mü?",
+      "switchBackMessage": "{name} kaydedilmiş webhook'una geri döner. Mesajları Onayla, Sessize Al ve İncele düğmelerini kaybeder.",
       "switchFailed": "{name} değiştirilemedi: {reason}",
       "switchedAll": "{count} hedef değiştirildi | {count} hedef değiştirildi",
       "switchThisDetail": "Sahiplen, Sustur ve İncele düğmeleri için onu {product} uygulamasına geçirin. Adı, şablonu ve uyarıları aynı kalır; Geri dön işlemi webhook'u geri yükler."

@@ -34264,6 +34264,8 @@
       "saveFailed": "La destination n'a pas pu être enregistrée.",
       "switched": "{name} publie désormais via l'application {product}",
       "switchedBack": "{name} publie à nouveau via son webhook",
+      "switchBackTitle": "Revenir au webhook ?",
+      "switchBackMessage": "{name} revient à son webhook enregistré. Ses messages perdent les boutons Prendre en charge, Mettre en sourdine et Investiguer.",
       "switchFailed": "Impossible de basculer {name} : {reason}",
       "switchedAll": "{count} destination basculée | {count} destinations basculées",
       "switchThisDetail": "Basculez-la vers l'application {product} pour les boutons Acquitter, Mettre en sourdine et Investiguer. Son nom, son modèle et ses alertes restent identiques ; Revenir en arrière restaure le webhook."

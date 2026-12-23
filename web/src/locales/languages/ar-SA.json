@@ -34264,6 +34264,8 @@
       "saveFailed": "تعذّر حفظ الوجهة.",
       "switched": "أصبح النشر عبر {name} الآن باستخدام تطبيق {product}",
       "switchedBack": "يعود النشر عبر {name} إلى Webhook الخاص به",
+      "switchBackTitle": "هل تريد التبديل مرة أخرى إلى Webhook؟",
+      "switchBackMessage": "يعود {name} إلى Webhook المحفوظ الخاص به. تفقد رسائله أزرار الإقرار والكتم والتحقيق.",
       "switchFailed": "تعذّر تبديل {name}: {reason}",
       "switchedAll": "{count} وجهة تم تبديلها | {count} وجهات تم تبديلها",
       "switchThisDetail": "بدّلها إلى تطبيق {product} للحصول على أزرار الإقرار والكتم والتحقيق. يبقى اسمها وقالبها وتنبيهاتها كما هي؛ ويعيد خيار «التبديل مرة أخرى» Webhook."

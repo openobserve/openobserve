@@ -34264,6 +34264,8 @@
       "saveFailed": "无法保存该目标。",
       "switched": "{name} 现在通过 {product} 应用发布",
       "switchedBack": "{name} 已恢复通过其 Webhook 发布",
+      "switchBackTitle": "切换回 Webhook？",
+      "switchBackMessage": "{name} 将恢复使用其已保存的 Webhook。其消息将失去“确认”、“静默”和“调查”按钮。",
       "switchFailed": "无法切换 {name}：{reason}",
       "switchedAll": "{count} 个目标已切换 | {count} 个目标已切换",
       "switchThisDetail": "将其切换到 {product} 应用以获得确认、静音和调查按钮。其名称、模板和告警保持不变；切换回去即可恢复 Webhook。"
