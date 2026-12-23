@@ -157,12 +157,24 @@ export const usePanelDataLoader = (
     folderId: toRaw(folderId?.value),
   });
 
-  const { getPanelCache, savePanelCache } = usePanelCache(
-    folderId?.value,
-    dashboardId?.value,
-    panelSchema.value.id,
-    store.state.selectedOrganization?.identifier ?? "",
-  );
+  // `dashboardId` can change in place, so a run keeps the entry it started with and never fills another's.
+  const currentCacheEntry = () => ({
+    cache: usePanelCache(
+      folderId?.value,
+      dashboardId?.value,
+      panelSchema.value.id,
+      store.state.selectedOrganization?.identifier ?? "",
+    ),
+    key: getCacheKey(),
+  });
+  type PanelCacheEntry = ReturnType<typeof currentCacheEntry>;
+  let lastLoadedDashboardId = dashboardId?.value;
+  let lastLoadedRefreshKey = selectedTimeObj?.value?.refreshKey;
+  const countRun = () => {
+    runCount++;
+    lastLoadedDashboardId = dashboardId?.value;
+    lastLoadedRefreshKey = selectedTimeObj?.value?.refreshKey;
+  };
 
   const state = reactive({
     data: [] as any,
@@ -221,6 +233,8 @@ export const usePanelDataLoader = (
 
   // Until the first load settles the panel has no answer yet, so "No Data" would flash over a cached result.
   const isFirstLoadSettled = ref(false);
+  // Counts the answers taken from the cache: one without rows looks like the emptied buffer of a new run.
+  const restoreCount = ref(0);
   let latestLoadCall = 0;
   // A single-panel refresh ends when its targets settle; until then, every other custom chart skips its re-runs.
   const settleLoad = () => {
@@ -246,9 +260,12 @@ export const usePanelDataLoader = (
   // The shown rows are a run's whole answer. isPartialData cannot tell: the next load resets it while they still show.
   let isShownResultWhole = false;
 
-  const writeStateToCache = async (cacheTimeRange: { start_time: number; end_time: number }) => {
+  const writeStateToCache = async (
+    { cache, key }: PanelCacheEntry,
+    cacheTimeRange: { start_time: number; end_time: number },
+  ) => {
     if (!isShownResultWhole) return;
-    await savePanelCache(getCacheKey(), { ...toRaw(state) }, cacheTimeRange);
+    await cache.savePanelCache(key, { ...toRaw(state) }, cacheTimeRange);
   };
 
   const saveCurrentStateToCache = async () => {
@@ -256,17 +273,22 @@ export const usePanelDataLoader = (
     // Restore rejects an incomplete state, so writing one would only delete the last complete entry.
     if (state.loading || state.isPartialData || state.errorDetail?.message) return;
     isShownResultWhole = true;
-    await writeStateToCache({
-      start_time: selectedTimeObj?.value?.start_time?.getTime(),
-      end_time: selectedTimeObj?.value?.end_time?.getTime(),
-    });
+    if (renderedTimeRange)
+      await writeStateToCache(renderedTimeRange.entry, renderedTimeRange.picked);
   };
 
+  interface RenderedTimeRange {
+    start: number;
+    end: number;
+    entry: PanelCacheEntry;
+    /** The picker's range of that run, which the next open compares. */
+    picked: { start_time: number; end_time: number };
+  }
   // The window the displayed data was produced with — the executed range on a
   // live run, the entry's range on a cache restore. Can differ from the picker.
-  let renderedTimeRange: { start: number; end: number } | null = null;
+  let renderedTimeRange: RenderedTimeRange | null = null;
   // That of the restored rows, while the refresh queued behind them runs.
-  let heldTimeRange: { start: number; end: number } | null = null;
+  let heldTimeRange: RenderedTimeRange | null = null;
 
   // Refetch annotations alone (after an annotation save/delete) — the panel's
   // query result is untouched, so re-running loadData would be wasted work.
@@ -281,7 +303,7 @@ export const usePanelDataLoader = (
       // Write through, or the cached panel entry restores the stale list. Keep
       // the entry's cacheTimeRange as the data's window — the picker may have
       // moved since the displayed result was produced.
-      await writeStateToCache({ start_time: window.start, end_time: window.end });
+      await writeStateToCache(window.entry, { start_time: window.start, end_time: window.end });
     } catch (error) {
       console.error("Failed to refresh annotations:", error);
     }
@@ -534,11 +556,13 @@ export const usePanelDataLoader = (
       // rendered every cached panel on mount, visible or not.
       await waitForThePanelToBecomeVisible(runController.signal);
 
+      const isNewEntry = runCount == 0 || dashboardId?.value !== lastLoadedDashboardId;
+      const isRefresh = selectedTimeObj?.value?.refreshKey !== lastLoadedRefreshKey;
       // if force load is true, skip restoring from cache
-      if (runCount == 0 && forceLoad?.value != true) {
-        log("loadData: panelcache: run count is 0");
+      if (isNewEntry && !isRefresh && forceLoad?.value != true) {
+        log("loadData: panelcache: first run of this dashboardId");
         // restore from the cache and return
-        const isRestoredFromCache = await restoreFromCache();
+        const isRestoredFromCache = await restoreFromCache(runController.signal);
         if (runController.signal.aborted) return;
         log("loadData: panelcache: isRestoredFromCache", isRestoredFromCache);
         if (isRestoredFromCache) {
@@ -546,7 +570,7 @@ export const usePanelDataLoader = (
           state.isOperationCancelled = false;
           log("loadData: panelcache: restored from cache");
           failedRefreshHold.loadRestored();
-          runCount++;
+          countRun();
           shown = true;
           if (!refreshAfterRestore.queueRefresh()) return;
         }
@@ -588,11 +612,19 @@ export const usePanelDataLoader = (
       }
 
       if (refreshAfterRestore.holdIfQueued()) heldTimeRange = renderedTimeRange;
-      renderedTimeRange = { start: startISOTimestamp, end: endISOTimestamp };
+      renderedTimeRange = {
+        start: startISOTimestamp,
+        end: endISOTimestamp,
+        entry: currentCacheEntry(),
+        picked: {
+          start_time: selectedTimeObj?.value?.start_time?.getTime(),
+          end_time: selectedTimeObj?.value?.end_time?.getTime(),
+        },
+      };
 
       log("loadData: panelcache: no cache restored, continue firing, runCount ", runCount);
 
-      runCount++;
+      countRun();
 
       failedRefreshHold.loadStarted();
       fetched = true;
@@ -920,8 +952,10 @@ export const usePanelDataLoader = (
     loadData(); // Loading the data
   });
 
-  const restoreFromCache: () => Promise<boolean> = async () => {
-    const cache = await getPanelCache(getCacheKey());
+  const restoreFromCache = async (signal: AbortSignal): Promise<boolean> => {
+    const entry = currentCacheEntry();
+    const cache = await entry.cache.getPanelCache(entry.key);
+    if (signal.aborted) return false;
 
     if (!cache) {
       log("usePanelDataLoader: panelcache: cache is not there");
@@ -998,11 +1032,14 @@ export const usePanelDataLoader = (
       isShownResultWhole = !state.errorDetail?.message;
       // Same tick as the restored data, so the renderer's first flush already converts it.
       isFirstLoadSettled.value = true;
+      restoreCount.value++;
 
       if (cache?.cacheTimeRange?.start_time && cache?.cacheTimeRange?.end_time) {
         renderedTimeRange = {
           start: cache.cacheTimeRange.start_time,
           end: cache.cacheTimeRange.end_time,
+          entry,
+          picked: cache.cacheTimeRange,
         };
       }
 
@@ -1037,6 +1074,7 @@ export const usePanelDataLoader = (
     panelDiagnostics,
     ...refreshAfterRestore.shownResult,
     isFirstLoadSettled,
+    restoreCount,
     loadData,
     reloadAnnotations,
     fetchExportRows: exportApi.fetchExportRows,

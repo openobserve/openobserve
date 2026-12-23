@@ -37,7 +37,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
 
     <div
-      v-if="!columnPresent || noneAttributed"
+      v-if="!pending && (!columnPresent || noneAttributed)"
       class="flex flex-col items-start gap-2 p-3"
       data-test="llm-cost-attribution-unset"
     >
@@ -71,7 +71,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :data="tableRows"
         :columns="columns"
         row-key="key"
-        :loading="loading"
+        :loading="loading || pending"
         :loading-reset-key="`${viewKey()}${dim}`"
         :show-global-filter="false"
         :fill-height="false"
@@ -148,7 +148,7 @@ import {
   classicColorPaletteLightTheme,
   getDistinctSeriesColors,
 } from "@/utils/dashboard/colorPalette";
-import type { InsightsView } from "./composables/useInsightsLoad";
+import { useInsightsLoad, type InsightsView } from "./composables/useInsightsLoad";
 import { useShownAnswer } from "./composables/useShownAnswer";
 import { costAttributionCache } from "./llmInsightsCache";
 import {
@@ -163,6 +163,8 @@ import { FILTER_COLUMNS, type FilterDim } from "./llmInsightsDrill";
 const props = defineProps<{
   /** What the page asks this panel for. */
   view: InsightsView;
+  /** The page has not decided the next view; the rows shown read as loading until it has. */
+  pending?: boolean;
 }>();
 const emit = defineEmits<{
   (e: "filter", dim: FilterDim, value: string, view: InsightsView): void;
@@ -181,11 +183,13 @@ const store = useStore();
 const org = () => store.state.selectedOrganization?.identifier ?? "";
 const { getStream } = useStreams(t);
 
+const page = useInsightsLoad();
 type AttributionView = InsightsView & { dim: FilterDim };
 const dim = ref<FilterDim>("model");
-const { shown, loading, load, viewKey } = useShownAnswer<AttributionView, AttributionAnswer>(
+const { shown, held, loading, load, viewKey } = useShownAnswer<AttributionView, AttributionAnswer>(
   costAttributionCache,
   (view) => view.dim === dim.value,
+  () => !!props.pending,
 );
 const shownView = computed(() => shown.value?.view ?? { ...props.view, dim: dim.value });
 const hits = computed(() => shown.value?.answer?.hits ?? []);
@@ -327,22 +331,36 @@ async function streamColumns(stream: string): Promise<Set<string>> {
 // Fetched once per stream and awaited by every load, so none runs on another stream's columns.
 let schema: { stream: string; columns: Promise<Set<string>> } | null = null;
 
+// What was asked for last. While the page decides its next view, another dimension can be picked and the
+// page can come back to the view it had, so neither of the two alone tells whether to ask.
+let asked: { of: InsightsView; dim: FilterDim } | null = null;
+
 function ask(isPicked = false) {
-  const view: AttributionView = { ...props.view, dim: dim.value };
+  if (props.pending) return;
+  // After a Cancel on the way back to the rows from before, the page's last view is not theirs.
+  const named = page.fits(props.view) ? props.view : held.value?.view;
+  if (!named) return;
+  asked = { of: props.view, dim: dim.value };
+  const view: AttributionView = { ...named, dim: dim.value };
   const { stream, scope } = view;
   const column = FILTER_COLUMNS[view.dim];
-  const read = async (run: (sql: string) => Promise<any[]>) => {
-    if (schema?.stream !== stream) schema = { stream, columns: streamColumns(stream) };
-    const known = await schema.columns;
-    if (!known.has(column)) return { hits: [], columnPresent: false };
-    const cols = { hasCostStatus: known.has("gen_ai_usage_cost_status") };
-    const sql =
-      view.dim === "model"
-        ? costByModelSql(stream, scope, cols)
-        : costByDimensionSql(stream, column, scope, cols);
-    return { hits: await run(sql), columnPresent: true };
-  };
-  void load(view, `${view.dim}::${view.cacheKey}`, read, isPicked);
+  const includeAgentOnly = view.dim === "model" && !!view.includeAgentOnly;
+  void load(
+    view,
+    `${view.dim}::${includeAgentOnly}::${view.cacheKey}`,
+    async (run) => {
+      if (schema?.stream !== stream) schema = { stream, columns: streamColumns(stream) };
+      const known = await schema.columns;
+      if (!known.has(column)) return { hits: [], columnPresent: false };
+      const cols = { hasCostStatus: known.has("gen_ai_usage_cost_status"), includeAgentOnly };
+      const sql =
+        view.dim === "model"
+          ? costByModelSql(stream, scope, cols)
+          : costByDimensionSql(stream, column, scope, cols);
+      return { hits: await run(sql), columnPresent: true };
+    },
+    isPicked,
+  );
 }
 
 function pickDim(next: FilterDim) {
@@ -352,8 +370,10 @@ function pickDim(next: FilterDim) {
 }
 
 watch(
-  () => props.view,
-  () => ask(),
+  [() => props.view, () => props.pending],
+  () => {
+    if (asked?.of !== props.view || asked.dim !== dim.value) ask();
+  },
   { immediate: true },
 );
 </script>

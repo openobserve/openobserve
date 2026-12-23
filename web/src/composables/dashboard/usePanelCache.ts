@@ -233,6 +233,8 @@ export const usePanelCache = (
     dropsOf(panelKeys.folder(org, folderId)) +
     dropsOf(panelKeys.dashboard(org, folderId, dashboardId)) +
     dropsOf(queryKey);
+  // A run that began before its entry was dropped must not save its answer afterwards.
+  const dropsAtStart = dropsOfEntry();
   // IndexedDB clones the whole result on write, so it gets its own task, which writes the entry the panel
   // holds when it runs: an older save never overwrites a newer one.
   const persistSoon = () => {
@@ -249,6 +251,7 @@ export const usePanelCache = (
   };
 
   const savePanelCache = async (key: any, data: any, cacheTimeRange: any): Promise<void> => {
+    if (dropsOfEntry() !== dropsAtStart) return;
     try {
       const entry = toStorable<PanelCacheEntry>({
         key,

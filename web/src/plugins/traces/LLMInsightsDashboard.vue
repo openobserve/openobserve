@@ -224,12 +224,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          Mounting them earlier meant a mode or agent flip remounted them and
          cancelled their in-flight queries. -->
       <LLMInsightsSkeleton
-        v-if="!streamsLoaded || !scopeReady || switching || checkingFilter"
+        v-if="covered"
         :hide-toolbar="streamsLoaded && scopeReady"
         class="px-page-edge flex-1"
       />
+      <!-- The panels stay mounted under a switch's skeleton, so a refresh meanwhile still reaches them. -->
+      <template v-if="covered && !keepsPanels" />
 
-      <!-- A failed request, even a filter on first load, is a different signal from "no data yet". -->
+      <!-- Show Retry on any non-schema failure (including initial/partial failures), not an infinite skeleton. -->
       <OEmptyState
         v-else-if="showsError"
         size="hero"
@@ -360,7 +362,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </div>
 
-      <div v-else class="px-page-edge flex-1 overflow-y-auto pb-3">
+      <div v-else v-show="!covered" class="px-page-edge flex-1 overflow-y-auto pb-3">
         <!-- AI data health: hidden when every check passes. -->
         <LLMDataHealthStrip
           :health="dataHealth"
@@ -412,10 +414,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :aria-labelledby="`llm-kpi-${card.id}-label llm-kpi-${card.id}-value`"
                 :data-test="`llm-insights-kpi-${card.id}-open`"
               />
-              <!-- P95 rides its own (slower) query — skeleton the WHOLE card while
-               it loads, matching the initial strip skeleton tile (see
-               LLMInsightsSkeleton). Its sparkline comes from the histogram, but
-               showing a chart before the number reads as ready, so we hold both. -->
               <template v-if="card.loading">
                 <span :id="`llm-kpi-${card.id}-label`" class="sr-only">{{ card.label }}</span>
                 <div class="relative mb-1 flex items-center justify-between gap-2">
@@ -502,18 +500,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </KpiCardRow>
         </template>
 
-        <!-- Trend panels (config-driven). The key carries the panel-cache id
-           (stream + agent + window), so changing tab / agent / time range
-           REMOUNTS each panel. That remount is deliberate: PanelSchemaRenderer
-           only consults its IndexedDB cache on mount (runCount === 0), so a
-           remount is what lets it restore an already-fetched result instead of
-           re-querying. Same selection + window → instant cache hit; a new one →
-           a clean miss that fetches. -->
+        <!-- Keyed on panel.id so filter/scope changes update ECharts in place; dashboardId drives cache restore. -->
         <!-- One column below xl: at 1024 px a half-width panel leaves its table too narrow. -->
         <div v-if="hasEligibleStream" class="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
           <div
             v-for="panel in LLM_INSIGHTS_PANELS"
-            :key="`${panel.id}::${panelCacheDashboardId}`"
+            :key="panel.id"
             class="flex min-w-0 flex-col *:flex-1"
             :class="panel.layout.colSpan === 2 || tableSpansRow(panel.id) ? 'xl:col-span-2' : ''"
           >
@@ -524,7 +516,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <LLMTopErrorsTable
               v-if="panel.type === 'error-table'"
               :panel="panel"
-              :view="view"
+              :view="committed"
               @drill="onDrill"
               @empty="(e: boolean) => (emptyTables[panel.id] = e)"
             />
@@ -532,17 +524,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <LLMFailingToolsTable
               v-else-if="panel.type === 'tool-table'"
               :panel="panel"
-              :view="view"
+              :view="committed"
               @drill="onDrill"
               @empty="(e: boolean) => (emptyTables[panel.id] = e)"
             />
             <LLMSchemaPanel
               v-else
               :panel="panel"
-              :view="view"
-              :dashboard-id="panelCacheDashboardId"
+              :view="viewFor(panel)"
+              :dashboard-id="viewFor(panel).dashboardId"
               :folder-id="PANEL_CACHE_FOLDER"
               :alert-agent="effectiveAgent?.name ?? null"
+              :pending="!!panel.query.agentOnlySql && usagePending"
               @drill="onDrill"
             />
           </div>
@@ -551,7 +544,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Below the trends: it breaks the cost trend down. -->
         <LLMCostAttribution
           v-if="hasEligibleStream"
-          :view="view"
+          :view="usage.view"
+          :pending="usagePending"
           class="mt-2.5"
           @filter="openAttributionTraces"
         />
@@ -568,7 +562,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <LLMTraceListDrawer
       v-model:open="traceListOpen"
       :stream="traceListView?.stream ?? effectiveStream"
-      :scope="traceListView?.scope ?? ''"
+      :scope="traceListScope"
       :selection="traceListSelection"
       :title="traceListTitle"
       :subtitle="traceListSubtitle"
@@ -607,6 +601,8 @@ import {
   addSearchClause,
   equalsClause,
   FILTER_COLUMNS,
+  resolvedSearchFilterSql,
+  resolveSearchTraceIds,
   searchFilterSql,
   type FilterDim,
   type LLMPanelDrill,
@@ -639,6 +635,7 @@ import {
   LLM_INSIGHTS_PANELS,
   LLM_SPAN_FILTER,
   autoHistogramBucketMicros,
+  type LLMPanelDef,
 } from "./config/llmInsightsPanels";
 import {
   clearInsightsCaches,
@@ -730,7 +727,7 @@ const pageLoad = provideInsightsLoad(
   () => [
     store.state.selectedOrganization?.identifier ?? "",
     effectiveStream.value,
-    scopeClause.value,
+    rawScopeClause.value,
   ],
   () => loadInFlight.value,
 );
@@ -791,7 +788,11 @@ const unpricedModelNames = computed(() => {
       })
     : names;
 });
-function loadDataHealth(refresh = false, start = props.startTime, end = props.endTime) {
+function loadDataHealth(
+  refresh = false,
+  start = committed.value.startTime,
+  end = committed.value.endTime,
+) {
   const agent = effectiveAgent.value;
   fetchHealth(
     store.state.selectedOrganization?.identifier ?? "",
@@ -867,6 +868,8 @@ const modeExplicit = ref(explicitMode !== null);
 // False until the first loadInsights has settled the mode and the selection;
 // the panels and the scope bar wait for it.
 const scopeReady = ref(false);
+// Cancel took a change's panels away: they come back with the view the next load commits, not the last one.
+const uncommitted = ref(false);
 // Whether an agents list has decided the mode. A failed agents load decides
 // nothing, so the next load after it decides again; so does a window the user
 // picks, whose agents may differ (unless the user chose the mode).
@@ -1076,41 +1079,60 @@ const agentFilterClause = computed(() =>
 // The search bar's WHERE clause over the spans, kept in the URL as `q`.
 const searchQuery = ref(typeof route.query.q === "string" ? route.query.q.trim() : "");
 const hasActiveFilters = computed(() => !!searchQuery.value);
-const filterClause = computed(() =>
-  [envFilterClause.value, searchFilterSql(effectiveStream.value, searchQuery.value)]
-    .filter(Boolean)
-    .join(" AND "),
-);
-// What every panel and the trace list filter on: the agent, then the page filter.
-const scopeClause = computed(() =>
-  [agentFilterClause.value, filterClause.value].filter(Boolean).join(" AND "),
-);
+const searchResolverQuery = useLLMStreamQuery({ cancelOnServer: true });
+let searchResolveController: AbortController | null = null;
 
-function viewOf(startTime: number, endTime: number): InsightsView {
-  const org = store.state.selectedOrganization?.identifier ?? "";
-  const stream = effectiveStream.value;
-  const scope = scopeClause.value;
-  return {
-    key: pageLoad.viewKey(),
-    cacheKey: selectionKey(org, stream, scope, startTime, endTime, props.relativeWindow),
-    stream,
-    scope,
-    startTime,
-    endTime,
-    refreshKey: effectiveRefreshKey.value,
-  };
+function abortSearchResolve() {
+  // Transport cancellation runs only when the shared entry's own AbortController aborts.
+  searchResolveController?.abort();
+  searchResolveController = null;
 }
-// What the panels are asked for. What they show carries the view it was asked for itself.
-let viewLoad = pageLoad.signal();
-const view = computed<InsightsView>((prev) => {
-  // Nothing asks between a Cancel and the next load, and the window may change shortly before that load begins.
-  if (prev && pageLoad.isStopped()) return prev;
-  const next = viewOf(props.startTime, props.endTime);
-  // After a Cancel the same view is a new one, so a panel whose query it stopped asks again.
-  const isSameLoad = viewLoad === pageLoad.signal();
-  viewLoad = pageLoad.signal();
-  return isSameLoad ? sameView(next, prev) : next;
-});
+
+/** The page filter as SQL over its matching traces in this window; null when a newer load took over. */
+async function resolveActiveSearch(
+  stream: string,
+  start: number,
+  end: number,
+  force: boolean,
+): Promise<string | null> {
+  const search = searchQuery.value;
+  abortSearchResolve();
+  if (!search) return "";
+  const controller = new AbortController();
+  searchResolveController = controller;
+  const { signal } = controller;
+  try {
+    const resolved = await resolveSearchTraceIds({
+      org: store.state.selectedOrganization?.identifier ?? "",
+      stream,
+      startTime: start,
+      endTime: end,
+      search,
+      force,
+      signal,
+      run: (sql) =>
+        searchResolverQuery.executeQuery(sql, start, end, "traces", {
+          rejectIncomplete: true,
+          signal,
+        }),
+    });
+    return signal.aborted ? null : resolvedSearchFilterSql(stream, search, resolved);
+  } catch {
+    return signal.aborted ? null : searchFilterSql(stream, search);
+  } finally {
+    if (searchResolveController === controller) searchResolveController = null;
+  }
+}
+
+const joinClauses = (...clauses: string[]) => clauses.filter(Boolean).join(" AND ");
+// What the page names: the agent, then the page filter. A view adds the trace ids the filter matched.
+const rawScopeClause = computed(() =>
+  joinClauses(
+    agentFilterClause.value,
+    envFilterClause.value,
+    searchFilterSql(effectiveStream.value, searchQuery.value),
+  ),
+);
 
 const scopeBarRef = ref<{ openAgentPicker: () => void } | null>(null);
 const searchBarRef = ref<{ focus: () => void } | null>(null);
@@ -1131,12 +1153,16 @@ const largeStreamGate = useLargeStreamGate(
   () => largeStreamThreshold(store.state.zoConfig),
 );
 
-function largeStreamHold(start: number, end: number): number | null {
-  const stream = effectiveStream.value;
+function largeStreamHold(
+  start: number,
+  end: number,
+  query = searchQuery.value,
+  stream = effectiveStream.value,
+): number | null {
   return largeStreamGate.heldBytes({
     mode: filterMode.value,
     agentSelected: !!selectedAgent.value && !awaitingAgentPick.value,
-    searchQuery: searchQuery.value,
+    searchQuery: query,
     stream,
     agentStreams: llmOnlyStreams.value,
     stats: streamStats.value[stream],
@@ -1145,8 +1171,14 @@ function largeStreamHold(start: number, end: number): number | null {
   });
 }
 
+// Judged on the committed view, so the notice stays until the page filter that lifts it is resolved.
 const largeStreamBytes = computed(() =>
-  largeStreamHold(insightsWindow.value.start, insightsWindow.value.end),
+  largeStreamHold(
+    insightsWindow.value.start,
+    insightsWindow.value.end,
+    committed.value.searchQuery,
+    committed.value.stream || effectiveStream.value,
+  ),
 );
 const largeStreamSize = computed(() =>
   raw(largeStreamBytes.value === null ? "" : formatSizeFromMB(largeStreamBytes.value / 1024 ** 2)),
@@ -1338,7 +1370,9 @@ function exitCompareMode() {
 function leaveCompareMode() {
   exitCompareMode();
   if (cancelView?.cancelled.value || loadInFlight.value) return;
-  if (!kpiFits.value || pageLoad.isStopped()) void loadInsights();
+  // Panels kept for another view than the page names now, or mounting after a Cancel, need its load too.
+  if (!kpiFits.value || !pageLoad.fits(committed.value) || pageLoad.isStopped())
+    void loadInsights();
 }
 
 async function onCompareRun(payload: {
@@ -1423,17 +1457,66 @@ function selectionAgentKey(): string {
   const a = effectiveAgent.value;
   return a ? `${a.name}::${a.env ?? ""}::${a.version ?? ""}${f}` : `_none${f}`;
 }
-const panelCacheDashboardId = computed(() => {
-  const agentKey = selectionAgentKey();
-  return selectionKey(
-    store.state.selectedOrganization?.identifier ?? "",
-    effectiveStream.value,
-    agentKey,
-    props.startTime,
-    props.endTime,
-    props.relativeWindow,
-  );
+/** A view of the page's own, which the charts and the size notice read more of. */
+interface PageView extends InsightsView {
+  searchQuery: string;
+  dashboardId: string;
+}
+function viewOf(stream: string, startTime: number, endTime: number, filterSql: string): PageView {
+  const org = store.state.selectedOrganization?.identifier ?? "";
+  const scope = joinClauses(agentFilterClause.value, envFilterClause.value, filterSql);
+  // A filter's trace ids are those of its exact window, so its answers serve no other one.
+  const isRounded = props.relativeWindow && !hasActiveFilters.value;
+  const keyFor = (selection: string) =>
+    selectionKey(org, stream, selection, startTime, endTime, isRounded);
+  return {
+    key: pageLoad.viewKey(),
+    cacheKey: keyFor(scope),
+    stream,
+    scope,
+    rawScope: rawScopeClause.value,
+    startTime,
+    endTime,
+    refreshKey: effectiveRefreshKey.value,
+    searchQuery: searchQuery.value,
+    dashboardId: keyFor(selectionAgentKey()),
+  };
+}
+// What the panels are asked for: each load commits it once the selection and the filter are final.
+// What they show carries the view it was asked for itself.
+const committed = shallowRef<PageView>({ ...viewOf("", 0, 0, ""), key: "", dashboardId: "" });
+let committedIn: AbortSignal | null = null;
+// The cost and token panels pick their SQL by whether only agent spans carry some usage. They take a
+// committed view once its load knows that, and until then read as loading over the one they have.
+const usage = shallowRef<{ of: PageView | null; view: PageView }>({
+  of: null,
+  view: committed.value,
 });
+// From the moment the page names another view, not only from its commit: the filter lookup comes before that.
+const usagePending = computed(
+  () =>
+    loadInFlight.value && (!pageLoad.fits(committed.value) || usage.value.of !== committed.value),
+);
+const viewFor = (panel: LLMPanelDef) =>
+  panel.query.agentOnlySql ? usage.value.view : committed.value;
+
+function commitView(next: PageView) {
+  ensurePanelCacheStub(next.dashboardId);
+  // After a Cancel the same view is a new one, so a panel whose query it stopped asks again.
+  const load = pageLoad.signal();
+  committed.value = load === committedIn ? sameView(next, committed.value) : next;
+  committedIn = load;
+  uncommitted.value = false;
+  return committed.value;
+}
+function settleUsage(includeAgentOnly: boolean) {
+  const of = committed.value;
+  // A new view, even one like the last, so a panel whose query was stopped meanwhile asks again.
+  if (of !== usage.value.of || includeAgentOnly !== usage.value.view.includeAgentOnly) {
+    usage.value = { of, view: { ...of, includeAgentOnly } };
+  }
+}
+
 // PanelSchemaRenderer (via its annotation composable) calls getDashboard() on
 // mount, which hits the network for any dashboardId not already in the Vuex
 // store. Our id is synthetic and never loaded, so without help every panel
@@ -1442,11 +1525,7 @@ const panelCacheDashboardId = computed(() => {
 // Direct assignment (not the setDashboardData action) on purpose: that action
 // REPLACES the whole map and would evict real dashboards. Empty `tabs` means
 // getDashboard's duplicate-panel-id repair can't fire, so it never saves.
-// A *synchronous* watcher seeds the stub the instant the id changes — before
-// any render — so it wins the race against the panel's onMounted even on the
-// Agent tab, whose id settles through several intermediate values during the
-// async agent lookup (each of which would otherwise remount a panel and fire
-// its own getDashboard).
+// Each commit seeds the stub before the panels get the id.
 const MAX_DASHBOARD_STUBS = 60;
 const seededDashboardStubs = new Set<string>();
 
@@ -1471,7 +1550,7 @@ function ensurePanelCacheStub(id: string) {
   }
   if (seededDashboardStubs.size >= MAX_DASHBOARD_STUBS) {
     for (const candidate of seededDashboardStubs) {
-      if (candidate === panelCacheDashboardId.value) continue;
+      if (candidate === committed.value.dashboardId) continue;
       seededDashboardStubs.delete(candidate);
       delete all[candidate];
       break;
@@ -1495,10 +1574,6 @@ watch(
   },
   { flush: "sync" },
 );
-watch(panelCacheDashboardId, (id) => ensurePanelCacheStub(id), {
-  immediate: true,
-  flush: "sync",
-});
 
 // Reflect the current filter in the URL so the view is shareable / survives a
 // reload: `?stream=<name>` or `?agent=<name>&env=<env>&version=<version>`, plus
@@ -1541,6 +1616,12 @@ const traceListSelection = ref<TraceListSelection | null>(null);
 const traceListView = shallowRef<InsightsView | null>(null);
 const traceListTitle = ref<I18nText>(raw(""));
 const traceListSubtitle = ref<I18nText | undefined>(undefined);
+// Inside one bucket the page filter is judged again, so traces matching only elsewhere in the window stay out.
+const traceListScope = computed(() => {
+  const [sel, of] = [traceListSelection.value, traceListView.value];
+  if (!sel || !of) return "";
+  return sel.startTime === of.startTime && sel.endTime === of.endTime ? of.scope : of.rawScope;
+});
 
 function openTraceList(sel: Partial<TraceListSelection>, title: I18nText, of: InsightsView) {
   const selection: TraceListSelection = {
@@ -1609,7 +1690,7 @@ function openTraceListInTraces() {
       ? `${sel.seriesSql} = ${sqlLiteral(sel.seriesValue)}`
       : "";
   const where = [
-    of.scope,
+    of.rawScope,
     series,
     // A span filter cannot say "no errored span in the trace", so an OK bar opens its errored traces too.
     sel.errored ? "span_status = 'ERROR'" : "",
@@ -1737,6 +1818,26 @@ const isEmpty = computed<boolean>(
         // A partial zero does not prove the window is empty.
         !kpiPartialReasons.value &&
         !hasActiveFilters.value)),
+);
+const covered = computed(
+  () =>
+    !streamsLoaded.value ||
+    !scopeReady.value ||
+    uncommitted.value ||
+    switching.value ||
+    checkingFilter.value,
+);
+const keepsPanels = computed(
+  () =>
+    streamsLoaded.value &&
+    scopeReady.value &&
+    !uncommitted.value &&
+    !checkingFilter.value &&
+    !showsError.value &&
+    !agentsLoadFailed.value &&
+    !isEmpty.value &&
+    !agentEmpty.value &&
+    largeStreamBytes.value === null,
 );
 // No LLM data at all here: the filter bar has nothing to narrow.
 const emptyOrg = computed(
@@ -1968,6 +2069,7 @@ let loadSeq = 0;
 /** A load with nothing to ask for: the one it replaces must not land, nor its failure cover this one's notice. */
 function endWithoutQueries() {
   clearNumbers();
+  abortSearchResolve();
   resetDataHealth();
 }
 
@@ -2075,6 +2177,16 @@ async function loadInsights(
       }
     }
     loadedAgentKey = agentIdentityKey(selectedAgent.value);
+    // Stream comes from the agent (Agent tab) or the picker (Stream tab).
+    const stream = effectiveStream.value;
+    const queries = hasEligibleStream.value && largeStreamHold(start, end) === null;
+    const filterSql = queries ? await resolveActiveSearch(stream, start, end, force) : "";
+    if (isLate() || filterSql === null) return;
+    const next = viewOf(stream, start, end, filterSql);
+    const snap = queries && !force ? kpiCache.get(next.cacheKey) : undefined;
+    // Cached totals are up to a minute older and pick the SQL of other panels, so all ask for their window.
+    const { startTime: from, endTime: to } = snap?.view ?? next;
+    const asked = commitView({ ...next, startTime: from, endTime: to });
     // Mode and selection are final: the panels may mount now, exactly once.
     scopeReady.value = true;
 
@@ -2082,27 +2194,17 @@ async function loadInsights(
     // nothing to query, e.g. the Agent tab with no agents).
     syncFilterUrl();
 
-    // Stream comes from the agent (Agent tab) or the picker (Stream tab).
-    const stream = effectiveStream.value;
-    if (!hasEligibleStream.value) {
-      endWithoutQueries();
-      return;
-    }
     // A large non-agent scan waits for "Pick an agent" or "Run anyway"; nothing queries meanwhile.
-    if (largeStreamHold(start, end) !== null) {
+    if (!queries) {
       endWithoutQueries();
       return;
     }
-    loadDataHealth(force, start, end);
+    loadDataHealth(force, from, to);
 
-    const asked = viewOf(start, end);
-    const snap = !force ? kpiCache.get(asked.cacheKey) : undefined;
-    if (snap !== undefined) {
+    if (snap) {
       // Also supersedes an in-flight load for the previous selection, which would otherwise land on these tiles.
-      restore({
-        ...snap,
-        view: { ...asked, startTime: snap.view.startTime, endTime: snap.view.endTime },
-      });
+      restore({ ...snap, view: asked });
+      settleUsage(snap.hasAgentOnlyUsage);
       return;
     }
 
@@ -2121,9 +2223,9 @@ async function loadInsights(
       start,
       end,
       effectiveAgent.value,
-      filterClause.value,
+      joinClauses(envFilterClause.value, filterSql),
       costStatusTracked,
-      { view: asked },
+      { view: asked, onAgentOnlyUsage: (found) => !isLate() && settleUsage(found) },
     );
     if (isLate()) return;
     if (error.value) void checkFailedFilter();
@@ -2134,6 +2236,7 @@ async function loadInsights(
     }
   } finally {
     if (!isLate()) {
+      uncommitted.value = false;
       switching.value = false;
       kpiPending.value = false;
       loadInFlight.value = false;
@@ -2207,8 +2310,10 @@ pageLoad.onEnd(() => {
   inFlightReleaseVersions.clear();
   // The agents request is shared, so it runs on and only its result is dropped.
   dropAgentsLoad();
+  abortSearchResolve();
   loadInFlight.value = false;
   switching.value = false;
+  uncommitted.value = cancelView?.cancelled.value ?? false;
   kpiPending.value = false;
   endNumbers();
   // The cost tile reads the health check, so it must be of the window the totals are of.

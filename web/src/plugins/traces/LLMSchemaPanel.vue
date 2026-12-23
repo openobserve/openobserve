@@ -39,20 +39,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          needs an explicit full size to fill the box — without it the echarts
          canvas collapses to a sliver. -->
     <div class="llm-schema-panel__body relative h-55 w-full">
-      <div
-        v-if="isStopped"
-        class="flex h-full items-center justify-center"
-        data-test="llm-panel-cancelled"
-      >
-        <OEmptyState
-          size="inline"
-          icon="bar-chart"
-          :title="t('emptyState.searchCancelled.title')"
-          :backdrop="false"
-        />
-      </div>
       <PanelSchemaRenderer
-        v-else-if="chartData"
+        v-if="chartData && decided"
+        v-show="!pending"
         class="llm-schema-panel__renderer h-full w-full"
         :panelSchema="chartData"
         :selectedTimeObj="selectedTimeObj"
@@ -63,18 +52,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :allowAnnotationsAPI="false"
         :allowDrilldown="false"
         @chart-click="onChartClick"
-        :class="[
-          panel.drill ? 'cursor-pointer' : '',
-          { invisible: shownView && !page.fits(shownView) },
-        ]"
+        :class="[panel.drill ? 'cursor-pointer' : '', { invisible: isStale }]"
         @last-triggered-at-update="askedView = view"
         @metadata-update="onRead"
         @loading-state-change="onLoading"
         @is-partial-data-update="onPartial"
-        @load-ended-without-fetch="onRestored"
+        @load-ended-without-fetch="(isShown: boolean) => isShown && land()"
+        @series-data-update="onDrawn"
+        @error="onError"
         :width="6"
         :height="6"
       />
+      <div v-if="isWaiting" class="absolute inset-0 p-2" data-test="llm-panel-pending">
+        <OSkeleton type="rect" class="rounded-default h-full w-full" />
+      </div>
+      <div
+        v-else-if="isStale || !decided"
+        class="absolute inset-0 flex items-center justify-center"
+        data-test="llm-panel-cancelled"
+      >
+        <OEmptyState
+          size="inline"
+          icon="bar-chart"
+          :title="t('emptyState.searchCancelled.title')"
+          :backdrop="false"
+        />
+      </div>
     </div>
   </LLMPanelCard>
 </template>
@@ -85,6 +88,7 @@ import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import PanelSchemaRenderer from "@/components/dashboards/PanelSchemaRenderer.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import LLMPanelCard from "./LLMPanelCard.vue";
 import { type LLMPanelDef, renderPanelSql } from "./config/llmInsightsPanels";
 import { buildLLMPanelSchema } from "./llmPanelSchema";
@@ -108,64 +112,115 @@ interface Props {
   folderId?: string;
   /** The agent in scope, for "Create alert" (none = every agent on the stream). */
   alertAgent?: string | null;
+  /** The page has not decided the next view: a chart already drawn stays mounted, none is started. */
+  pending?: boolean;
 }
 
 const props = defineProps<Props>();
 const emit = defineEmits<{ (e: "drill", drill: LLMPanelDrill): void }>();
 
+const page = useInsightsLoad();
+// Until the page first decides, `view` still describes an older selection, whose query must not be sent.
+const decided = ref(false);
+// A chart stopped by a Cancel, or first mounted after one, starts with the view the next load commits.
+const cancelledView = shallowRef(page.isStopped() ? props.view : null);
+const isAsked = () => page.fits(props.view) && props.view !== cancelledView.value;
+watch(
+  () => !props.pending && isAsked(),
+  (isDecided) => {
+    if (isDecided) decided.value = true;
+  },
+  { immediate: true },
+);
+
 const buildAlert = () =>
   buildAiPrefill({ kind: props.panel.alert!, stream: props.view.stream, agent: props.alertAgent });
 const store = useStore();
 
-const page = useInsightsLoad();
 let askedView = props.view;
-// The view of the chart on screen.
-const shownView = shallowRef<InsightsView | null>(null);
+/** Rows the renderer read, with their own range. Whole once their run ended with all of them. */
+interface ReadRows {
+  view: InsightsView;
+  isWhole: boolean;
+}
+// The rows being read: the chart keeps its last result until they are drawn.
+let read: ReadRows = { view: props.view, isWhole: false };
+let isReading = false;
+/** The chart on screen. "mixed": the first rows of one view laid over the chart of another. */
+interface DrawnChart {
+  rows: ReadRows;
+  status: "ok" | "failed" | "mixed";
+}
+const drawn = shallowRef<DrawnChart | null>(null);
+const isStale = computed(
+  () => !!drawn.value && (drawn.value.status === "mixed" || !page.fits(drawn.value.rows.view)),
+);
+// The chart of what the page names is on its way.
+const isWaiting = computed(
+  () => props.pending || ((isStale.value || !decided.value) && (page.isLoading() || isAsked())),
+);
 
-/** The renderer replaces its chart, and names the range of the new one: a cached chart keeps its own. */
+/** The renderer reads other rows, and names their range: a cached chart keeps its own. */
 function onRead(chart: { queries?: { startTime: number; endTime: number }[] } | null) {
   const { startTime, endTime } = chart?.queries?.[0] ?? askedView;
-  shownView.value = { ...askedView, startTime, endTime };
+  read = {
+    view: { ...askedView, startTime, endTime },
+    isWhole: answer === "landed" && read.isWhole,
+  };
   // A run that replaces another starts with `loading` still set, so its first sign is the metadata it clears.
   if (answer === "asked") answer = "reading";
 }
 
-let answer: "asked" | "reading" | "landed" = "asked";
-// The rows are not all of the answer: the run still reads, or its stream ended early.
-let isCutShort = false;
-/** Only a run that started since `view` was asked for can answer it, not the end of the one before. */
-function onLoading(isLoading: boolean) {
-  if (isLoading) answer = "reading";
-  else if (answer === "reading") answer = "landed";
-}
-function onPartial(isPartial: boolean) {
-  isCutShort = isPartial;
-}
-function onRestored(isShown: boolean) {
-  if (isShown) answer = "landed";
+/** The renderer replaced its chart. While it still reads, it lays the new rows over the chart before them. */
+function onDrawn() {
+  const before = drawn.value;
+  const isOver = !!before && (before.status !== "ok" || before.rows.view.key !== read.view.key);
+  drawn.value = { rows: read, status: isReading && isOver ? "mixed" : "ok" };
 }
 
-// Unmounts the renderer, which stops its search or its wait to become visible. Set from the start for a chart
-// that mounts after a Cancel, whose search the header could not stop.
-const isStopped = ref(page.isStopped());
+function onError(error: { message?: string } | null) {
+  const rows = { view: askedView, isWhole: false };
+  if (error?.message) drawn.value = { rows, status: "failed" };
+  // A retry takes the message away and uncovers the chart before it, of whatever view.
+  else if (drawn.value?.status === "failed") drawn.value = { ...drawn.value, status: "mixed" };
+}
+
+let answer: "asked" | "reading" | "landed" = "asked";
+let isPartial = false;
+function land() {
+  answer = "landed";
+  read.isWhole = !isPartial;
+}
+/** A new load clears this while the rows before it still show, so only the end of a run counts for its rows. */
+function onPartial(isPartialNow: boolean) {
+  isPartial = isPartialNow;
+  if (answer === "landed") land();
+}
+/** Only a run that started since `view` was asked for can answer it, not the end of the one before. */
+function onLoading(isLoading: boolean) {
+  isReading = isLoading;
+  if (isLoading) answer = "reading";
+  else if (answer === "reading") land();
+}
+
 watch(
   () => props.view,
-  () => {
-    answer = "asked";
-    isStopped.value = false;
-  },
+  () => (answer = "asked"),
 );
+// The page's Cancel unmounts the renderer, which stops its search or its wait to become visible.
 page.onEnd(() => {
-  if (answer === "landed" && !isCutShort) return;
-  isStopped.value = true;
-  isCutShort = false;
+  if (answer === "landed" && read.isWhole && !props.pending) return;
+  isPartial = false;
+  decided.value = false;
+  drawn.value = null;
+  cancelledView.value = props.view;
 });
 
 // Chart times are shifted into the viewer's timezone.
 function onChartClick(params: any) {
   const { panel } = props;
-  const view = shownView.value;
-  if (!panel.drill || !params || !view) return;
+  if (!panel.drill || !params || drawn.value?.status !== "ok" || !drawn.value.rows.isWhole) return;
+  const { view } = drawn.value.rows;
   if (panel.type === "horizontal-bar") {
     emit("drill", { panel, series: String(params.name ?? ""), atMicros: null, view });
     return;
@@ -194,7 +249,9 @@ const displayTitle = computed(() => t(props.panel.titleKey));
 // (for its client-side zero-fill grid) is redundant and over-constraining here
 // (Decision D8). No `pickInterval` needed.
 const sql = computed(() => {
-  const autoBucketSql = props.panel.query.sql.replace(
+  const { sql: plainSql, agentOnlySql } = props.panel.query;
+  const template = (props.view.includeAgentOnly && agentOnlySql) || plainSql;
+  const autoBucketSql = template.replace(
     /histogram\((_timestamp|first_ts),\s*'\{\{interval\}\}'\)/g,
     "histogram($1)",
   );

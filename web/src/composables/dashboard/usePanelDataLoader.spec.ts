@@ -2,6 +2,8 @@ import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { createApp, onMounted, ref } from "vue";
 import { flushPromises } from "@vue/test-utils";
 import { usePanelDataLoader } from "./usePanelDataLoader";
+import { usePanelCache } from "./usePanelCache";
+import { useAnnotations } from "./useAnnotations";
 import { DASHBOARD_FRESH_PANEL_TIME } from "./dashboardFreshPanelTime";
 import queryService from "../../services/search";
 import config from "@/aws-exports";
@@ -1621,6 +1623,62 @@ describe("usePanelDataLoader", () => {
       const { start_time, end_time } = payloads[0].queryReq.query;
       expect(start_time).toBe(tableStartUs - 1_000_000);
       expect(end_time).toBeGreaterThanOrEqual((Date.now() - 60_000) * 1000);
+    });
+
+    it("saves its answer under the picked range, which the next visit compares", async () => {
+      const tableStartUs = Date.UTC(2020, 0, 1) * 1000;
+      mockGetStream.mockResolvedValue({
+        stats: { doc_time_min: tableStartUs, doc_time_max: tableStartUs },
+      });
+      const requests: any[] = [];
+      streamOverride = (payload, callbacks) => {
+        requests.push(payload);
+        callbacks.data(payload, {
+          type: "search_response",
+          content: { results: { hits: [{ city: "Oslo" }] } },
+        });
+        callbacks.complete(payload, { type: "end" });
+        return "stream";
+      };
+      const picked = { start: Date.now() - 3_600_000, end: Date.now() };
+      const open = () => {
+        allowPanelToBecomeVisible();
+        return usePanelDataLoader(
+          createMockPanelSchema({
+            queryConfig: { fields: { stream: "geo", stream_type: "enrichment_tables" } },
+          }),
+          createMockSelectedTimeObj({
+            start_time: new Date(picked.start),
+            end_time: new Date(picked.end),
+          }),
+          createMockVariablesData(),
+          ref(document.createElement("div")),
+          ref(false),
+          ref("dashboards"),
+          ref("test-dashboard"),
+          ref("test-folder"),
+          ref(null),
+          ref(null),
+          ref(null),
+          ref(null),
+          ref(null),
+          ref(false),
+        );
+      };
+      await open().loadData();
+      await vi.waitFor(() =>
+        expect(mockCacheData?.cacheTimeRange).toEqual({
+          start_time: picked.start,
+          end_time: picked.end,
+        }),
+      );
+      const { length } = requests;
+
+      const again = open();
+      await again.loadData();
+      await vi.waitFor(() => expect(again.data.value[0]).toEqual([{ city: "Oslo" }]));
+      expect(requests).toHaveLength(length);
+      expect(again.isCachedDataDifferWithCurrentTimeRange.value).toBe(false);
     });
   });
 
@@ -4206,6 +4264,407 @@ describe("usePanelDataLoader", () => {
       );
 
       expect(loader).toBeDefined();
+    });
+  });
+
+  describe("in-place dashboardId cache restore (without remounting)", () => {
+    it("re-binds usePanelCache and consults cache when dashboardId changes, but skips cache on refreshKey bump", async () => {
+      allowPanelToBecomeVisible();
+      const start = new Date(Date.now() - 3_600_000);
+      const end = new Date();
+      const panelSchema = ref({
+        id: "llm-cost-trend",
+        title: "",
+        type: "stacked",
+        queryType: "sql",
+        queries: [
+          { query: 'SELECT 1 FROM "default"', fields: { stream_type: "traces" }, config: {} },
+        ],
+      });
+      const selectedTimeObj = ref<{ start_time: Date; end_time: Date; refreshKey?: number }>({
+        start_time: start,
+        end_time: end,
+      });
+      const dashboardId = ref("org::default::agentA::100-200");
+      const folderId = ref("ai-llm-insights");
+      const chartPanelRef = ref(document.createElement("div"));
+
+      const loader = usePanelDataLoader(
+        panelSchema,
+        selectedTimeObj,
+        ref({ values: [] }),
+        chartPanelRef,
+        ref(false),
+        ref("dashboards"),
+        dashboardId,
+        folderId,
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(false),
+      );
+
+      // Initial load: consults cache (miss), then fetches.
+      await loader.loadData();
+      await flushPromises();
+      expect(vi.mocked(usePanelCache)).toHaveBeenLastCalledWith(
+        "ai-llm-insights",
+        "org::default::agentA::100-200",
+        "llm-cost-trend",
+        "test-org",
+      );
+
+      // Switch dashboardId in place (simulates filter/agent switch without remounting).
+      const opsBeforeSwitch = cacheOperationCount;
+      dashboardId.value = "org::default::agentB::100-200";
+      selectedTimeObj.value = { ...selectedTimeObj.value };
+      await vi.waitFor(() => {
+        expect(vi.mocked(usePanelCache)).toHaveBeenLastCalledWith(
+          "ai-llm-insights",
+          "org::default::agentB::100-200",
+          "llm-cost-trend",
+          "test-org",
+        );
+      });
+      expect(cacheOperationCount).toBeGreaterThan(opsBeforeSwitch);
+
+      // Forced refresh bumps refreshKey alongside dashboardId: must bypass cache restore.
+      mockCacheData = {
+        key: {
+          panelSchema: panelSchema.value,
+          variablesData: [],
+          forceLoad: false,
+          dashboardId: "org::default::agentC::100-200",
+          folderId: "ai-llm-insights",
+        },
+        value: {
+          data: [[{ cached: true }]],
+          loading: false,
+          errorDetail: { message: "", code: "" },
+          metadata: { queries: [] },
+          resultMetaData: [],
+          annotations: [],
+          lastTriggeredAt: Date.now(),
+          isPartialData: false,
+          isOperationCancelled: false,
+        },
+        cacheTimeRange: { start_time: start.getTime(), end_time: end.getTime() },
+      };
+      dashboardId.value = "org::default::agentC::100-200";
+      selectedTimeObj.value = { start_time: start, end_time: end, refreshKey: 1 };
+      await flushPromises();
+      await flushPromises();
+      // Cache had `{ cached: true }`; forced refresh must not restore that stale entry.
+      expect(loader.data.value).not.toEqual([[{ cached: true }]]);
+    });
+
+    it("runs one query when the dashboardId, window and SQL change together", async () => {
+      global.AbortController = RealAbortController;
+      allowPanelToBecomeVisible();
+      const schema = (sql: string) => ({
+        id: "llm-cost-trend",
+        title: "",
+        type: "stacked",
+        queryType: "sql",
+        queries: [{ query: sql, fields: { stream_type: "traces" }, config: {} }],
+      });
+      const panelSchema = ref(schema('SELECT 1 FROM "default"'));
+      const end = Date.now();
+      const window = (minutes: number) => ({
+        start_time: new Date(end - minutes * 60_000),
+        end_time: new Date(end),
+      });
+      const selectedTimeObj = ref(window(60));
+      const dashboardId = ref("a");
+      const sqls: string[] = [];
+      streamOverride = (payload) => {
+        sqls.push(payload.queryReq.query.sql);
+        return `stream-${sqls.length}`;
+      };
+      const loader = usePanelDataLoader(
+        panelSchema,
+        selectedTimeObj,
+        ref({ values: [] }),
+        ref(document.createElement("div")),
+        ref(false),
+        ref("dashboards"),
+        dashboardId,
+        ref("folder"),
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(false),
+      );
+      await loader.loadData();
+      await vi.waitFor(() => expect(sqls).toHaveLength(1));
+
+      dashboardId.value = "b";
+      selectedTimeObj.value = window(30);
+      panelSchema.value = schema('SELECT 2 FROM "default"');
+      await vi.waitFor(() => expect(sqls).toHaveLength(2));
+      await new Promise((resolve) => setTimeout(resolve, 150));
+
+      expect(sqls).toHaveLength(2);
+      expect(JSON.stringify(sqls[1])).toContain("SELECT 2");
+    });
+
+    it("never saves an earlier dashboardId's closing stream into a newer dashboardId's cache", async () => {
+      global.AbortController = RealAbortController;
+      allowPanelToBecomeVisible();
+      const start = new Date(Date.now() - 3_600_000);
+      const end = new Date();
+      const panelSchema = ref({
+        id: "llm-cost-trend",
+        title: "",
+        type: "stacked",
+        queryType: "sql",
+        queries: [
+          { query: 'SELECT 1 FROM "default"', fields: { stream_type: "traces" }, config: {} },
+        ],
+      });
+      const selectedTimeObj = ref({ start_time: start, end_time: end });
+      const dashboardId = ref("org::default::agentA::100-200");
+      const folderId = ref("ai-llm-insights");
+      const streams: Array<{ payload: any; callbacks: any }> = [];
+      streamOverride = (payload, callbacks) => {
+        streams.push({ payload, callbacks });
+        return `stream-${streams.length}`;
+      };
+
+      const loader = usePanelDataLoader(
+        panelSchema,
+        selectedTimeObj,
+        ref({ values: [] }),
+        ref(document.createElement("div")),
+        ref(false),
+        ref("dashboards"),
+        dashboardId,
+        folderId,
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(false),
+      );
+
+      await loader.loadData();
+      await vi.waitFor(() => expect(streams).toHaveLength(1));
+
+      dashboardId.value = "org::default::agentB::100-200";
+
+      selectedTimeObj.value = { ...selectedTimeObj.value };
+      await vi.waitFor(() => expect(streams).toHaveLength(2));
+      const handleB = vi.mocked(usePanelCache).mock.results.at(-1)?.value;
+
+      // Late completion on agentA's stream must neither overwrite data nor poison agentB's cache.
+      streams[0].callbacks.data(streams[0].payload, {
+        content: { results: { hits: [{ from: "agentA" }] } },
+        type: "search_response",
+      });
+      streams[0].callbacks.complete(streams[0].payload, { status: "complete" });
+      await flushPromises();
+
+      expect(handleB.savePanelCache).not.toHaveBeenCalled();
+      expect(loader.data.value).not.toEqual([[{ from: "agentA" }]]);
+    });
+
+    /** A loader over held streams; `annotated` turns the annotations API on. */
+    const openPanel = (annotated = false) => {
+      global.AbortController = RealAbortController;
+      allowPanelToBecomeVisible();
+      const end = Date.now();
+      const selectedTimeObj = ref({
+        start_time: new Date(end - 3_600_000),
+        end_time: new Date(end),
+      });
+      const dashboardId = ref("A");
+      const streams: Array<{ payload: any; callbacks: any }> = [];
+      streamOverride = (payload, callbacks) => {
+        streams.push({ payload, callbacks });
+        return `stream-${streams.length}`;
+      };
+      const loader = usePanelDataLoader(
+        ref({
+          id: "p",
+          title: "",
+          type: "stacked",
+          queryType: "sql",
+          queries: [
+            { query: 'SELECT 1 FROM "default"', fields: { stream_type: "traces" }, config: {} },
+          ],
+        }),
+        selectedTimeObj,
+        ref({ values: [] }),
+        ref(document.createElement("div")),
+        ref(false),
+        ref("dashboards"),
+        dashboardId,
+        ref("folder"),
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(false),
+        ref("Dashboard"),
+        ref("Folder"),
+        ref(false),
+        ref(null),
+        ref(annotated),
+      );
+      /** Ends stream `n` as the server does: metadata, hits, then a normal completion. */
+      const answer = async (n: number, hits: unknown[]) => {
+        const { payload, callbacks } = streams[n];
+        const meta = { ...payload, meta: { currentQueryIndex: 0 } };
+        callbacks.data(meta, {
+          type: "search_response_metadata",
+          content: { results: { hits: [] } },
+        });
+        callbacks.data(meta, { type: "search_response_hits", content: { results: { hits } } });
+        callbacks.data(meta, { type: "end" });
+        callbacks.complete(meta, { type: "end" });
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      };
+      /** Results saved to the entry of `id`. */
+      const savesTo = (id: string) => {
+        const { calls, results } = vi.mocked(usePanelCache).mock;
+        return calls.flatMap((call, i) =>
+          call[1] === id ? vi.mocked(results[i].value.savePanelCache).mock.calls : [],
+        );
+      };
+      return { loader, selectedTimeObj, dashboardId, streams, answer, savesTo };
+    };
+
+    it("writes reloaded annotations to the entry of the data they belong to, or to none", async () => {
+      vi.mocked(usePanelCache).mockClear();
+      const { loader, selectedTimeObj, dashboardId, streams, answer, savesTo } = openPanel(true);
+      await loader.loadData();
+      await answer(0, [{ from: "A" }]);
+      const savedA = savesTo("A").length;
+      const refresh = vi.mocked(useAnnotations).mock.results.at(-1)!.value.refreshAnnotations;
+
+      // B is selected but still waits for its cache entry, so the panel shows A.
+      const restores: (() => void)[] = [];
+      heldCacheRestores = restores;
+      dashboardId.value = "B";
+      selectedTimeObj.value = { ...selectedTimeObj.value };
+      await vi.waitFor(() => expect(restores).toHaveLength(1));
+      await loader.reloadAnnotations();
+      expect(savesTo("A")).toHaveLength(savedA + 1);
+      expect(savesTo("B")).toHaveLength(0);
+
+      // B renders while A's annotations are still being read.
+      const slow = Promise.withResolvers<unknown[]>();
+      refresh.mockReturnValueOnce(slow.promise);
+      const reload = loader.reloadAnnotations();
+      mockCacheData = null;
+      restores[0]();
+      await vi.waitFor(() => expect(streams).toHaveLength(2));
+      await answer(1, [{ from: "B" }]);
+      const savedB = savesTo("B").length;
+      slow.resolve([{ title: "A's" }]);
+      await reload;
+      expect(loader.annotations.value).not.toEqual([{ title: "A's" }]);
+      expect(savesTo("A")).toHaveLength(savedA + 1);
+      expect(savesTo("B")).toHaveLength(savedB);
+    });
+
+    it("ignores an aborted slow cache restore and preserves lastLoadedDashboardId for retries", async () => {
+      global.AbortController = RealAbortController;
+      allowPanelToBecomeVisible();
+      const start = new Date(Date.now() - 3_600_000);
+      const end = new Date();
+      const panelSchema = ref({
+        id: "llm-cost-trend",
+        title: "",
+        type: "stacked",
+        queryType: "sql",
+        queries: [
+          { query: 'SELECT 1 FROM "default"', fields: { stream_type: "traces" }, config: {} },
+        ],
+      });
+      const selectedTimeObj = ref<{ start_time: Date; end_time: Date; refreshKey?: number }>({
+        start_time: start,
+        end_time: end,
+      });
+      const dashboardId = ref("org::default::agentA::100-200");
+      const folderId = ref("ai-llm-insights");
+
+      const loader = usePanelDataLoader(
+        panelSchema,
+        selectedTimeObj,
+        ref({ values: [] }),
+        ref(document.createElement("div")),
+        ref(false),
+        ref("dashboards"),
+        dashboardId,
+        folderId,
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(false),
+      );
+
+      // Initial load settles on agentA.
+      await loader.loadData();
+      await vi.waitFor(() => expect(loader.loading.value).toBe(false));
+      await flushPromises();
+
+      // Hold subsequent streams so agentA's re-entry does not overwrite mockCacheData.
+      streamOverride = () => "held-stream";
+      const held: (() => void)[] = [];
+      heldCacheRestores = held;
+      mockCacheData = {
+        key: {
+          panelSchema: panelSchema.value,
+          variablesData: [],
+          forceLoad: false,
+          dashboardId: "org::default::agentB::100-200",
+          folderId: "ai-llm-insights",
+        },
+        value: {
+          data: [[{ staleCached: true }]],
+          loading: false,
+          errorDetail: { message: "", code: "" },
+          metadata: { queries: [] },
+          resultMetaData: [],
+          annotations: [],
+          lastTriggeredAt: Date.now(),
+          isPartialData: false,
+          isOperationCancelled: false,
+        },
+        cacheTimeRange: { start_time: start.getTime(), end_time: end.getTime() },
+      };
+
+      // Switch to agentB; hold its IndexedDB read, then abort it by returning to agentA.
+      dashboardId.value = "org::default::agentB::100-200";
+      selectedTimeObj.value = { ...selectedTimeObj.value };
+      await vi.waitFor(() => expect(held).toHaveLength(1));
+      dashboardId.value = "org::default::agentA::100-200";
+      selectedTimeObj.value = { ...selectedTimeObj.value };
+      await flushPromises();
+
+      // Resolving the aborted restore for agentB must not mutate panel state.
+      held[0]();
+      await flushPromises();
+      expect(loader.data.value).not.toEqual([[{ staleCached: true }]]);
+
+      // Because agentB never committed, revisiting agentB must still consult and restore its cache.
+      heldCacheRestores = null;
+      const opsBeforeRevisit = cacheOperationCount;
+      dashboardId.value = "org::default::agentB::100-200";
+      selectedTimeObj.value = { ...selectedTimeObj.value };
+      await vi.waitFor(() => {
+        expect(loader.data.value).toEqual([[{ staleCached: true }]]);
+      });
+      expect(cacheOperationCount).toBeGreaterThan(opsBeforeRevisit);
     });
   });
 });

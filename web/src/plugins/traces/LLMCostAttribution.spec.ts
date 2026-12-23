@@ -50,7 +50,7 @@ vi.mock("./LLMPanelCard.vue", () => ({
 vi.mock("@/lib/core/Table/OTable.vue", () => ({
   default: {
     name: "OTable",
-    props: ["data", "emptyMessage"],
+    props: ["data", "emptyMessage", "loading"],
     template: `<div><div v-for="row in data" :key="row.key" :data-test="'row-' + row.key">
       <slot name="cell-value" :row="row" /></div></div>`,
   },
@@ -94,6 +94,7 @@ const viewOf = (over: Partial<InsightsView> = {}): InsightsView => {
     key: "",
     stream: "llm",
     scope: "",
+    rawScope: "",
     startTime: 1,
     endTime: 2,
     refreshKey: 0,
@@ -102,9 +103,9 @@ const viewOf = (over: Partial<InsightsView> = {}): InsightsView => {
   return { cacheKey: `${view.scope}@${view.startTime}-${view.endTime}`, ...view };
 };
 
-async function mountPanel() {
+async function mountPanel(view = viewOf(), pending = false) {
   const wrapper = mount(LLMCostAttribution, {
-    props: { view: viewOf() },
+    props: { view, pending },
     global: {
       stubs: {
         OButton: { template: `<button v-bind="$attrs"><slot /></button>`, inheritAttrs: false },
@@ -118,6 +119,34 @@ async function mountPanel() {
 beforeEach(() => {
   vi.clearAllMocks();
   clearInsightsCaches();
+});
+
+describe("LLMCostAttribution while the page decides its query", () => {
+  it("asks nothing for the old selection, a dimension change included, then once for the new one", async () => {
+    respond([hit("acme", 6)]);
+    const wrapper = await mountPanel(viewOf({ scope: "agent = 'old'" }), true);
+    expect(executeQuery).not.toHaveBeenCalled();
+    await wrapper.findComponent(OToggleGroup).vm.$emit("update:modelValue", "user");
+    await flushPromises();
+    expect(executeQuery).not.toHaveBeenCalled();
+
+    await wrapper.setProps({ view: viewOf({ scope: "agent = 'new'" }), pending: false });
+    await flushPromises();
+    expect(executeQuery).toHaveBeenCalledTimes(1);
+    expect(executeQuery.mock.calls[0][0]).toContain("agent = 'new'");
+    expect(executeQuery.mock.calls[0][0]).toContain("user_id");
+  });
+
+  it("asks nothing when Cancel ends the wait, and keeps the rows that were shown", async () => {
+    respond([hit("acme", 6)]);
+    const wrapper = await mountPanel();
+    await wrapper.setProps({ pending: true });
+    expect(wrapper.findComponent({ name: "OTable" }).props("loading")).toBe(true);
+    await wrapper.setProps({ pending: false });
+    await flushPromises();
+    expect(executeQuery).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('[data-test="row-v:acme"]').exists()).toBe(true);
+  });
 });
 
 describe("LLMCostAttribution share bar", () => {
@@ -220,6 +249,8 @@ describe("LLMCostAttribution dimensions", () => {
       "llm-cost-attribution-tab-feature",
     ]);
     expect(executeQuery.mock.calls[0][0]).toContain("gen_ai_response_model AS v");
+    expect(executeQuery.mock.calls[0][0]).not.toContain("UNION ALL");
+    expect(executeQuery.mock.calls[0][0].match(/FROM "llm"/g)).toHaveLength(1);
   });
 
   it("queries the user dimension per trace once its tab is picked", async () => {

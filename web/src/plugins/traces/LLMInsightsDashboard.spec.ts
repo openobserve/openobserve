@@ -75,6 +75,7 @@ const mockSparklines = ref({
 const mockLoading = ref(false);
 const mockP95Loading = ref(false);
 const mockP95Unavailable = ref(false);
+const mockPartialReasons = ref<string[] | null>(null);
 const mockError = ref<string | null>(null);
 const mockLastRunAt = ref<number | null>(null);
 const mockKpiView = ref<InsightsView | null>(null);
@@ -87,7 +88,9 @@ const mockStreamsLoaded = ref(false);
 const mockHealth = ref<DataHealthResponse | null>(null);
 const mockHealthCancel = vi.fn();
 // The panels' own queries (failing tools, cost attribution) and their unmount cancel.
-const mockPanelQuery = vi.fn(async (): Promise<unknown[]> => []);
+const mockPanelQuery = vi.fn<(sql: string, ...args: unknown[]) => Promise<unknown[]>>(
+  async () => [],
+);
 const mockPanelCancelAll = vi.fn();
 const mockCompareLoadingA = ref(false);
 const mockCompareCancel = vi.fn(() => {
@@ -101,7 +104,7 @@ vi.mock("./composables/useLLMInsights", () => ({
     loading: mockLoading,
     p95Loading: mockP95Loading,
     p95Unavailable: mockP95Unavailable,
-    partialReasons: ref(null),
+    partialReasons: mockPartialReasons,
     view: mockKpiView,
     error: mockError,
     lastRunAt: mockLastRunAt,
@@ -211,6 +214,7 @@ import LLMInsightsDashboard from "./LLMInsightsDashboard.vue";
 import AiCancelView from "@/enterprise/components/AIObservability/AiCancelView.vue";
 import { useAiCancelViewState } from "@/enterprise/composables/useAiCancelView";
 import { LLM_INSIGHTS_PANELS } from "./config/llmInsightsPanels";
+import { MAX_INLINE_TRACE_IDS } from "./llmInsightsDrill";
 import config from "@/aws-exports";
 import { b64DecodeUnicode } from "@/utils/zincutils";
 // The KPI cache is a module singleton (survives remounts in the app); clear it
@@ -235,6 +239,7 @@ const SHOWN: InsightsView = {
   cacheKey: "shown",
   stream: "shown-stream",
   scope: "tenant_id = 'globex'",
+  rawScope: "tenant_id = 'globex'",
   startTime: 1_600_000_000_000_000,
   endTime: 1_600_001_000_000_000,
   refreshKey: 0,
@@ -319,6 +324,7 @@ beforeEach(() => {
   clearInsightsCaches();
   queryClient.clear();
   mockP95Unavailable.value = false;
+  mockPartialReasons.value = null;
   mockPanelQuery.mockImplementation(async () => []);
   mockCompareLoadingA.value = false;
   panelMounts = [];
@@ -1562,12 +1568,42 @@ describe("LLMInsightsDashboard — forced refresh", () => {
 });
 
 describe("LLMInsightsDashboard — search filter", () => {
-  it("narrows the strip to the traces the search matches and keeps it in the URL", async () => {
+  it("resolves search trace IDs once, narrows fetchAll with IN list, and keeps q in the URL", async () => {
     const wrapper = mountDashboard();
     await flushPromises();
     mockFetchAll.mockClear();
+    mockPanelQuery.mockImplementation(async (sql: string) =>
+      sql.includes("SELECT DISTINCT trace_id") ? [{ trace_id: "t1" }, { trace_id: "t2" }] : [],
+    );
     const state = (wrapper.vm as any).$.setupState;
-    state.applySearch("gen_ai_response_model = 'm'");
+    await state.applySearch("gen_ai_response_model = 'm'");
+    await flushPromises();
+    expect(mockFetchAll).toHaveBeenLastCalledWith(
+      "default",
+      1_700_000_000_000_000,
+      1_700_001_000_000_000,
+      null,
+      "trace_id IN ('t1','t2')",
+      false,
+      expect.anything(),
+    );
+    expect((mockRouterReplace.mock.calls.at(-1) as any[])[0].query.q).toBe(
+      "gen_ai_response_model = 'm'",
+    );
+  });
+
+  it("falls back to the subquery when matching trace IDs exceed MAX_INLINE_TRACE_IDS", async () => {
+    const wrapper = mountDashboard();
+    await flushPromises();
+    mockFetchAll.mockClear();
+    const overCap = Array.from({ length: MAX_INLINE_TRACE_IDS + 1 }, (_, i) => ({
+      trace_id: `t${i}`,
+    }));
+    mockPanelQuery.mockImplementation(async (sql: string) =>
+      sql.includes("SELECT DISTINCT trace_id") ? overCap : [],
+    );
+    const state = (wrapper.vm as any).$.setupState;
+    await state.applySearch("gen_ai_response_model = 'm'");
     await flushPromises();
     expect(mockFetchAll).toHaveBeenLastCalledWith(
       "default",
@@ -1578,9 +1614,276 @@ describe("LLMInsightsDashboard — search filter", () => {
       false,
       expect.anything(),
     );
-    expect((mockRouterReplace.mock.calls.at(-1) as any[])[0].query.q).toBe(
-      "gen_ai_response_model = 'm'",
+  });
+
+  it("keeps panel instances mounted across filter changes instead of remounting all 6 panels", async () => {
+    const wrapper = await mountAndEnter();
+    expect(panelMounts).toEqual(["default"]);
+    const schemaPanelsBefore = wrapper
+      .findAll('[data-test="llm-schema-panel"]')
+      .map((w) => w.element);
+    expect(schemaPanelsBefore.length).toBeGreaterThan(0);
+
+    mockPanelQuery.mockImplementation(async (sql: string) =>
+      sql.includes("SELECT DISTINCT trace_id") ? [{ trace_id: "t1" }] : [],
     );
+    const state = (wrapper.vm as any).$.setupState;
+    await state.applySearch("user_id = 'u1'");
+    await flushPromises();
+    await state.applySearch("user_id = 'u2'");
+    await flushPromises();
+    await state.applySearch("");
+    await flushPromises();
+
+    expect(panelMounts).toEqual(["default"]);
+    const schemaPanelsAfter = wrapper
+      .findAll('[data-test="llm-schema-panel"]')
+      .map((w) => w.element);
+    expect(schemaPanelsAfter).toEqual(schemaPanelsBefore);
+  });
+
+  it("freezes panel props while q resolves on refresh and commits window, scope, and refreshKey atomically", async () => {
+    mockRouteQuery.q = "user_id = 'u1'";
+    mockPanelQuery.mockImplementation(async (sql: string) =>
+      sql.includes("SELECT DISTINCT trace_id") ? [{ trace_id: "t1" }] : [],
+    );
+    const wrapper = await mountAndEnter();
+    const state = (wrapper.vm as any).$.setupState;
+    expect(state.committed).toMatchObject({
+      startTime: 1_700_000_000_000_000,
+      endTime: 1_700_001_000_000_000,
+      scope: "trace_id IN ('t1')",
+      refreshKey: 0,
+    });
+
+    const nextLookup = Promise.withResolvers<unknown[]>();
+    mockPanelQuery.mockImplementation(async (sql: string) =>
+      sql.includes("SELECT DISTINCT trace_id") ? nextLookup.promise : [],
+    );
+    // Parent may bump props.refreshKey alongside refresh(): it must not leak before resolution settles.
+    await wrapper.setProps({ refreshKey: 1 } as any);
+    const pending = (wrapper.vm as any).refresh(1_700_002_000_000_000, 1_700_003_000_000_000, true);
+    await flushPromises();
+
+    // Panels must stay on the prior committed snapshot until trace_id lookup settles.
+    expect(state.committed).toMatchObject({
+      startTime: 1_700_000_000_000_000,
+      endTime: 1_700_001_000_000_000,
+      scope: "trace_id IN ('t1')",
+      refreshKey: 0,
+    });
+    expect(state.committed.scope).not.toContain("SELECT trace_id");
+
+    nextLookup.resolve([{ trace_id: "t2" }]);
+    await pending;
+    await flushPromises();
+
+    expect(state.committed).toMatchObject({
+      startTime: 1_700_002_000_000_000,
+      endTime: 1_700_003_000_000_000,
+      scope: "trace_id IN ('t2')",
+      refreshKey: 1,
+    });
+  });
+
+  it("runs DISTINCT lookup only once on applySearch even when resolution fails and never leaks intermediate query", async () => {
+    const wrapper = await mountAndEnter();
+    const state = (wrapper.vm as any).$.setupState;
+    const held = Promise.withResolvers<unknown[]>();
+    let distinctCalls = 0;
+    mockPanelQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes("SELECT DISTINCT trace_id")) {
+        distinctCalls++;
+        return held.promise;
+      }
+      return [];
+    });
+
+    await state.applySearch("user_id = 'u9'");
+    await flushPromises();
+    // While DISTINCT lookup is in flight, the committed view still has the prior empty scope.
+    expect(distinctCalls).toBe(1);
+    expect(state.committed.scope).toBe("");
+
+    held.reject(new Error("transient 500"));
+    await flushPromises();
+    expect(distinctCalls).toBe(1);
+    expect(state.committed.scope).toBe(
+      `trace_id IN (SELECT trace_id FROM "default" WHERE (user_id = 'u9'))`,
+    );
+  });
+
+  it("keeps the committed view on cancel during search resolution", async () => {
+    mockRouteQuery.q = "user_id = 'u1'";
+    mockPanelQuery.mockImplementation(async (sql: string) =>
+      sql.includes("SELECT DISTINCT trace_id") ? [{ trace_id: "t1" }] : [],
+    );
+    const wrapper = await mountAndEnter();
+    const state = (wrapper.vm as any).$.setupState;
+
+    const heldLookup = Promise.withResolvers<unknown[]>();
+    mockPanelQuery.mockImplementation(async (sql: string) =>
+      sql.includes("SELECT DISTINCT trace_id") ? heldLookup.promise : [],
+    );
+    const pending = (wrapper.vm as any).refresh(1_700_002_000_000_000, 1_700_003_000_000_000, true);
+    await flushPromises();
+
+    (wrapper.vm as any).cancel();
+    heldLookup.resolve([{ trace_id: "t2" }]);
+    await pending;
+    await flushPromises();
+
+    // A cancelled refresh must not commit the cancelled window.
+    expect(state.committed).toMatchObject({
+      startTime: 1_700_000_000_000_000,
+      endTime: 1_700_001_000_000_000,
+      scope: "trace_id IN ('t1')",
+    });
+  });
+
+  it("does not reuse minute-rounded KPI cache when q is active and window shifts by 1 second", async () => {
+    mockRouteQuery.q = "user_id = 'u1'";
+    mockPanelQuery.mockImplementation(async (sql: string) =>
+      sql.includes("SELECT DISTINCT trace_id") ? [{ trace_id: "t1" }] : [],
+    );
+    const wrapper = await mountAndEnter();
+    mockFetchAll.mockClear();
+    mockRestore.mockClear();
+
+    // Shift by 1 second inside the same 1-minute bucket: must miss filtered KPI cache and refetch.
+    await (wrapper.vm as any).loadInsights(1_700_000_001_000_000, 1_700_001_001_000_000);
+    await flushPromises();
+    expect(mockRestore).not.toHaveBeenCalled();
+    expect(mockFetchAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops the filter lookup on Cancel, and asks it again on the next load", async () => {
+    mockRouteQuery.q = "user_id = 'u1'";
+    const signals: AbortSignal[] = [];
+    mockPanelQuery.mockImplementation((sql: string, ...args: unknown[]) => {
+      if (!sql.includes("SELECT DISTINCT trace_id")) return Promise.resolve([]);
+      const { signal } = args[3] as { signal: AbortSignal };
+      signals.push(signal);
+      return new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(new DOMException("", "AbortError"))),
+      );
+    });
+    const wrapper = mountDashboard();
+    await flushPromises();
+    const load = () =>
+      (wrapper.vm as any).refresh(1_700_000_000_000_000, 1_700_001_000_000_000, false);
+    const pending = load();
+    await flushPromises();
+    (wrapper.vm as any).cancel();
+    await pending;
+    expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+    expect(mockFetchAll).not.toHaveBeenCalled();
+
+    load();
+    await flushPromises();
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
+  });
+
+  it("drills into the shown view's window and raw filter during a pending or cancelled search", async () => {
+    mockRouteQuery.q = "user_id = 'u1'";
+    mockPanelQuery.mockImplementation(async (sql: string) =>
+      sql.includes("SELECT DISTINCT trace_id") ? [{ trace_id: "t1" }] : [],
+    );
+    const wrapper = await mountAndEnter();
+    const state = (wrapper.vm as any).$.setupState;
+
+    const held = Promise.withResolvers<unknown[]>();
+    mockPanelQuery.mockImplementation(async (sql: string) =>
+      sql.includes("SELECT DISTINCT trace_id") ? held.promise : [],
+    );
+    await state.applySearch("user_id = 'u2'");
+    await flushPromises();
+    (wrapper.vm as any).cancel();
+    held.resolve([{ trace_id: "t2" }]);
+    await flushPromises();
+
+    // Narrowed drill and Open in Traces must still reflect the shown u1, not the cancelled u2.
+    const costPanel = LLM_INSIGHTS_PANELS.find((p) => p.id === "cost-trend");
+    state.onDrill({
+      ...{ panel: costPanel, series: "gpt-4o", atMicros: 1_700_000_500_000_000 },
+      view: state.committed,
+    });
+    expect(state.traceListScope).toBe(
+      `trace_id IN (SELECT trace_id FROM "default" WHERE (user_id = 'u1'))`,
+    );
+
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    state.openTraceListInTraces();
+    const query = (mockRouterResolve.mock.calls.at(-1) as any[])[0].query.query;
+    expect(b64DecodeUnicode(query)).toContain("WHERE (user_id = 'u1')");
+    expect(b64DecodeUnicode(query)).not.toContain("user_id = 'u2'");
+    open.mockRestore();
+  });
+
+  it("opens trace details using the trace-list drawer's captured stream and window after a later commit", async () => {
+    const wrapper = await mountAndEnter();
+    const state = (wrapper.vm as any).$.setupState;
+    const errorsPanel = LLM_INSIGHTS_PANELS.find((p) => p.id === "top-errors");
+    state.onDrill({
+      ...{ panel: errorsPanel, series: "timeout", atMicros: null },
+      view: state.committed,
+    });
+
+    // Commit a newer window while the trace-list drawer stays open.
+    await (wrapper.vm as any).refresh(1_700_005_000_000_000, 1_700_006_000_000_000, true);
+    await flushPromises();
+
+    state.openTrace("trace-123", state.traceListView);
+    expect(state.drawerTrace).toEqual({
+      traceId: "trace-123",
+      stream: "default",
+      startTime: 1_700_000_000_000_000,
+      endTime: 1_700_001_000_000_000,
+    });
+  });
+
+  it("opens a bucket's trace over the page's window, which holds the whole trace", async () => {
+    const wrapper = await mountAndEnter();
+    const state = (wrapper.vm as any).$.setupState;
+    const costPanel = LLM_INSIGHTS_PANELS.find((p) => p.id === "cost-trend");
+    state.onDrill({
+      ...{ panel: costPanel, series: "gpt-4o", atMicros: 1_700_000_500_000_000 },
+      view: state.committed,
+    });
+    expect(state.traceListSelection.endTime - state.traceListSelection.startTime).toBeLessThan(
+      1_000_000_000,
+    );
+
+    state.openTrace("trace-123", state.traceListView);
+    expect(state.drawerTrace).toMatchObject({
+      startTime: 1_700_000_000_000_000,
+      endTime: 1_700_001_000_000_000,
+    });
+  });
+
+  it("uses rawScopeClause for narrowed bucket drills and resolved trace_id IN for whole-window drills", async () => {
+    mockRouteQuery.q = "user_id = 'u1'";
+    mockPanelQuery.mockImplementation(async (sql: string) =>
+      sql.includes("SELECT DISTINCT trace_id") ? [{ trace_id: "t1" }] : [],
+    );
+    const wrapper = await mountAndEnter();
+    const state = (wrapper.vm as any).$.setupState;
+
+    const costPanel = LLM_INSIGHTS_PANELS.find((p) => p.id === "cost-trend");
+    state.onDrill({
+      ...{ panel: costPanel, series: "gpt-4o", atMicros: 1_700_000_500_000_000 },
+      view: state.committed,
+    });
+    expect(state.traceListScope).toBe(
+      `trace_id IN (SELECT trace_id FROM "default" WHERE (user_id = 'u1'))`,
+    );
+
+    const errorsPanel = LLM_INSIGHTS_PANELS.find((p) => p.id === "top-errors");
+    state.onDrill({
+      ...{ panel: errorsPanel, series: "timeout", atMicros: null },
+      view: state.committed,
+    });
+    expect(state.traceListScope).toBe("trace_id IN ('t1')");
   });
 
   it("adds a clicked value to the search instead of replacing it", async () => {
@@ -1786,7 +2089,7 @@ describe("LLMInsightsDashboard — search filter", () => {
     await flushPromises();
     const state = (wrapper.vm as any).$.setupState;
     const opened = (selection: Record<string, unknown>) => {
-      state.openTraceList(selection, "Panel", { ...SHOWN, scope: "" });
+      state.openTraceList(selection, "Panel", { ...SHOWN, scope: "", rawScope: "" });
       state.openTraceListInTraces();
       return b64DecodeUnicode((mockRouterResolve.mock.calls.at(-1) as any[])[0].query.query);
     };
@@ -2096,6 +2399,58 @@ describe("LLMInsightsDashboard — large stream notice", () => {
 
     expect(wrapper.find('[data-test="llm-insights-empty-error"]').exists()).toBe(false);
     expect(wrapper.findAll('[data-test="llm-insights-not-run"]').length).toBeGreaterThan(0);
+  });
+
+  it("keeps the large-stream hold active until applySearch finishes resolving trace IDs", async () => {
+    mockGetStreams.mockResolvedValue({ list: [bigStream(300 * 1024)] });
+    const wrapper = mountDashboard({ streamName: "big" });
+    await flushPromises();
+    await (wrapper.vm as any).refresh(START, END, false);
+    await flushPromises();
+
+    const held = Promise.withResolvers<unknown[]>();
+    mockPanelQuery.mockImplementation(async (sql: string) =>
+      sql.includes("SELECT DISTINCT trace_id") ? held.promise : [],
+    );
+    const state = (wrapper.vm as any).$.setupState;
+    await state.applySearch("user_id = 'u1'");
+    await flushPromises();
+
+    // Panels must stay unmounted behind the large-stream hold until DISTINCT resolves.
+    expect(wrapper.find('[data-test="llm-insights-large-stream-notice"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="llm-schema-panel"]').exists()).toBe(false);
+    expect(panelMounts).toEqual([]);
+
+    held.resolve([{ trace_id: "t1" }]);
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="llm-insights-large-stream-notice"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="llm-schema-panel"]').exists()).toBe(true);
+    expect(state.committed.scope).toBe("trace_id IN ('t1')");
+  });
+
+  it("keeps the large-stream hold active when switching to a smaller stream while q is still resolving", async () => {
+    mockGetStreams.mockResolvedValue({
+      list: [bigStream(300 * 1024), { name: "small", stats: { storage_size: 100 } }],
+    });
+    const wrapper = mountDashboard({ streamName: "big" });
+    await flushPromises();
+    await (wrapper.vm as any).refresh(START, END, false);
+    await flushPromises();
+
+    const held = Promise.withResolvers<unknown[]>();
+    mockPanelQuery.mockImplementation(async (sql: string) =>
+      sql.includes("SELECT DISTINCT trace_id") ? held.promise : [],
+    );
+    const state = (wrapper.vm as any).$.setupState;
+    await state.applySearch("user_id = 'u1'");
+    await flushPromises();
+
+    // Switching activeStream to a small stream while big's lookup is still pending must keep hold on big.
+    (wrapper.vm as any).activeStream = "small";
+    await flushPromises();
+    expect(wrapper.find('[data-test="llm-insights-large-stream-notice"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="llm-schema-panel"]').exists()).toBe(false);
   });
 
   it("runs the page and remembers the choice after Run anyway", async () => {
