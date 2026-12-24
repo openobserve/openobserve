@@ -1335,8 +1335,7 @@ export default defineComponent({
     // Identifies a page histogram request, so Drill down only reuses one built from the search it analyses.
     const histogramQueryKey = (): string | null => {
       const query = searchObj.data.histogramQuery?.query;
-      // A VRL function may drop or reshape rows, so its histogram is not Drill down's.
-      if (!query || query.query_fn) return null;
+      if (!query) return null;
       return JSON.stringify([query.sql, query.start_time, query.end_time]);
     };
     const drillDownHistogramKey = ref<string | null>(null);

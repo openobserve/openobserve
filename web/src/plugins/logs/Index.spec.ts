@@ -2545,7 +2545,6 @@ describe("Logs Index", async () => {
       it.each([
         ["the page sent another filter", { pageQuery: "level = 'info'" }],
         ["it covers another range", { query: histogramQuery({ end_time: END + 1 }) }],
-        ["a function reshapes its rows", { query: histogramQuery({ query_fn: "Lg==" }) }],
         ["it failed", { data: histogramData({ errorMsg: "boom" }) }],
       ])("hands nothing over when %s", async (_, options) => {
         await search(options);
