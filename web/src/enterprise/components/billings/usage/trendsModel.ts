@@ -100,17 +100,7 @@ export function cyclePrices(cycles: MeteringDetails[], gross = false): CyclePric
     });
 }
 
-/** A moment takes the price of the latest cycle that started before it; a gap keeps the earlier price. */
-export function priceAt(prices: CyclePrice[], event: string, tsSeconds: number): number {
-  if (!prices.length) return 0;
-  let chosen = prices[0];
-  for (const price of prices) {
-    if (price.start <= tsSeconds) chosen = price;
-  }
-  return chosen.rates[event] ?? 0;
-}
-
-/** The same rule as `priceAt`, written as SQL so the chart query prices each row by its own cycle. */
+/** SQL that lets the chart query price each row by its own cycle. */
 export function priceCaseSql(prices: CyclePrice[], events: string[] = PRICED_EVENTS): string {
   if (!prices.length) return "0";
   const branches = events.flatMap((event) =>

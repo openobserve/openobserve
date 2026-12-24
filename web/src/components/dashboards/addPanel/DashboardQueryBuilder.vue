@@ -698,7 +698,6 @@ import { defineComponent, ref, reactive, watch, computed, inject, nextTick, onMo
 import { useI18nTyped, raw } from "@/types/i18n";
 import useDashboardPanelData from "../../../composables/dashboard/useDashboardPanel";
 import useDragHandle from "@/composables/useDragHandle";
-import { getImageURL } from "../../../utils/zincutils";
 import DashboardGeoMapsQueryBuilder from "./DashboardGeoMapsQueryBuilder.vue";
 import DashboardMapsQueryBuilder from "./DashboardMapsQueryBuilder.vue";
 import DashboardSankeyChartBuilder from "./DashboardSankeyChartBuilder.vue";
@@ -767,9 +766,6 @@ export default defineComponent({
   props: ["dashboardData"],
   emits: ["customChartTemplateSelected"],
   setup() {
-    const showXAxis = ref(true);
-    const panelName = ref("");
-    const panelDesc = ref("");
     const { t } = useI18nTyped();
     const { showErrorNotification } = useNotifications();
     const expansionItems = reactive({
@@ -958,9 +954,6 @@ export default defineComponent({
         label: raw("P99"),
         value: "p99",
       },
-    ];
-    const triggerOperatorsWithHistogram: any = [
-      { label: t("dashboard.histogram"), value: "histogram" },
     ];
 
     watch(
@@ -1182,10 +1175,6 @@ export default defineComponent({
       dashboardPanelData.meta.dragAndDrop.targetDragIndex =
         index != null && index >= 0 ? index : dashboardPanelData.meta.dragAndDrop.targetDragIndex;
       dashboardPanelData.meta.dragAndDrop.currentDragArea = area;
-      e.preventDefault();
-    };
-
-    const onDragStart = (e: any) => {
       e.preventDefault();
     };
 
@@ -1623,30 +1612,19 @@ export default defineComponent({
     return {
       getCustomQueryColumnError,
       shouldShowPromQLQueryType,
-      showXAxis,
       isFlowChart,
       t,
       FIELD_FUNCTION_MENU_WIDTH,
-      panelName,
-      panelDesc,
       dashboardPanelData,
       removeXAxisItemByIndex,
       removeYAxisItemByIndex,
       removeZAxisItemByIndex,
       removeBreakdownItemByIndex,
       triggerOperators,
-      pagination: ref({
-        rowsPerPage: 0,
-      }),
-      model: ref([]),
       tab: ref("General"),
-      getImageURL,
       onDrop,
-      onDragStart,
       onDragOver,
       onDragEnter,
-      expansionItems,
-      triggerOperatorsWithHistogram,
       xAxisHint,
       bAxisHint,
       yAxisHint,
@@ -1667,7 +1645,6 @@ export default defineComponent({
       currentBreakdownLabel,
       labelWidthClass,
       isPivotMode,
-      reorderItems,
       showJoinsAndFilters,
     };
   },

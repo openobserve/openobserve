@@ -42,13 +42,6 @@ export const anomalyFilterRowSchema = z.object({
 
 export type AnomalyFilterRow = z.infer<typeof anomalyFilterRowSchema>;
 
-/** Factory for a blank filter row. */
-export const makeAnomalyFilterRow = (): AnomalyFilterRow => ({
-  field: "",
-  operator: "=",
-  value: "",
-});
-
 /** i18n translator injected by the component: `(key, namedParams?) => string`.
  *  Validation messages resolve through this against the `alerts.validation.*`
  *  (and `alerts.anomaly.sqlRequired`) locale keys. */
@@ -222,12 +215,6 @@ export function anomalyTrainingFact(
 /** The grouping the trainer picks (absence.rs `slot_resolution_for`): weekday/weekend × hour, unless a bucket is coarser than 1h. */
 export const anomalyBandGrouping = (intervalSeconds: number | null): AnomalyBandGrouping =>
   intervalSeconds !== null && intervalSeconds > 3600 ? "global" : "weekend_hour";
-
-/** Pre-training label key: the trainer groups by the data the stream returns, so the label names every outcome. */
-export const anomalyExpectedGroupingKey = (intervalSeconds: number | null): string =>
-  anomalyBandGrouping(intervalSeconds) === "global"
-    ? ANOMALY_BAND_GROUPING_KEYS.global
-    : "alerts.anomaly.bandGroupingWeekendHourIfData";
 
 /** A window narrower than one schedule gap plus one bucket deterministically skips buckets (spec §4.3). */
 export const lookBackWindowFloorSeconds = (

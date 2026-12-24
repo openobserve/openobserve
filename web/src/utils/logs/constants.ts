@@ -26,16 +26,6 @@ import type {
 import type { StoredDrillDownCustom } from "@/utils/logs/drillDownUrl";
 
 /**
- * Maximum number of search retries before giving up
- */
-export const MAX_SEARCH_RETRIES = 2;
-
-/**
- * Delay between search reconnection attempts in milliseconds
- */
-export const SEARCH_RECONNECT_DELAY = 1000; // 1 second
-
-/**
  * Time interval mapping for histogram intervals
  * Values are in microseconds for backend compatibility
  */
@@ -342,7 +332,3 @@ export const BREAKDOWN_EMPTY_LABEL = "(empty)";
 
 // Type definitions for constants
 export type IntervalMapKey = keyof typeof INTERVAL_MAP;
-export type RefreshTimeOption = (typeof REFRESH_TIMES)[number][number];
-export type LogsConfig = typeof DEFAULT_LOGS_CONFIG;
-export type SearchAggData = typeof DEFAULT_SEARCH_AGG_DATA;
-export type SearchDebugData = typeof DEFAULT_SEARCH_DEBUG_DATA;

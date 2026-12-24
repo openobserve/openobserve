@@ -17,7 +17,6 @@ import { ref } from "vue";
 import {
   recordPageLoad,
   recordPageRequest,
-  unbindForRetry,
   type PageLoad,
   type PageLoadReason,
   type PageRequest,
@@ -126,11 +125,6 @@ export function notePageLoad(
 export function notePageCancelled(searchObj: RowNavSearchObj, traceId: string): void {
   if (searchObj.data?.resultGrid?.pageRequest?.requestId !== traceId) return;
   notePageLoad(searchObj, traceId, "cancelled");
-}
-
-export function notePageRetry(searchObj: RowNavSearchObj, previousTraceId: string): void {
-  const navigation = navigationOf(searchObj);
-  if (navigation) unbindForRetry(navigation, previousTraceId);
 }
 
 export function nextJobRequestId(): string {

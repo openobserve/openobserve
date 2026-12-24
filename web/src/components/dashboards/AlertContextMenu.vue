@@ -305,7 +305,6 @@ export default defineComponent({
       t,
       menuRef,
       formattedValue,
-      forecastValue,
       valueText,
       forecastText,
       menuStyle,

@@ -15,7 +15,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  FIELD_TOKEN_REGEX,
   buildSloPreviewQuery,
   buildSloPromqlPreviewRange,
   buildSloTimeSlicePreviewQuery,
@@ -23,7 +22,6 @@ import {
   intervalLiteral,
   promqlCountSeriesPoints,
   promqlSliceStart,
-  replaceTrailingFieldToken,
 } from "./previewQuery";
 
 describe("intervalLiteral", () => {
@@ -334,43 +332,6 @@ describe("buildSloPreviewQuery", () => {
   it("ignores a blank scope rather than emitting an empty WHERE", () => {
     for (const scope of ["", "   ", undefined]) {
       expect(buildSloPreviewQuery("requests", scope, "ok", "good")).not.toContain("WHERE");
-    }
-  });
-});
-
-describe("replaceTrailingFieldToken", () => {
-  it("replaces the identifier being typed", () => {
-    expect(replaceTrailingFieldToken("status_c", "status_code")).toBe("status_code");
-  });
-
-  it("keeps everything before the token", () => {
-    expect(replaceTrailingFieldToken("service = 'x' AND stat", "status_code")).toBe(
-      "service = 'x' AND status_code",
-    );
-  });
-
-  it("appends when the text ends mid-expression rather than mid-token", () => {
-    expect(replaceTrailingFieldToken("status_code < ", "duration_ms")).toBe(
-      "status_code < duration_ms",
-    );
-    expect(replaceTrailingFieldToken("", "duration_ms")).toBe("duration_ms");
-    expect(replaceTrailingFieldToken(undefined, "duration_ms")).toBe("duration_ms");
-  });
-
-  it("treats dotted names as one token", () => {
-    expect(replaceTrailingFieldToken("k8s.po", "k8s.pod.name")).toBe("k8s.pod.name");
-  });
-
-  // The regex and the replacer must agree on what a token is, or the
-  // suggestion filters on one word and the splice replaces another.
-  it("the needle regex and the replacer agree on token shape", () => {
-    const needle = new RegExp(FIELD_TOKEN_REGEX);
-    for (const text of ["abc", "a.b.c", "x = 1 AND foo_b"]) {
-      const m = text.match(needle);
-      expect(m, text).not.toBeNull();
-      const replaced = replaceTrailingFieldToken(text, "FIELD");
-      expect(replaced.endsWith("FIELD"), replaced).toBe(true);
-      expect(replaced).toBe(text.slice(0, text.length - m![1].length) + "FIELD");
     }
   });
 });

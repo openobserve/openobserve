@@ -433,5 +433,3 @@ export function dismissalCopy(t: TranslateFn, locale: string) {
     reopened: () => t("alertCalibration.dismiss.reopened"),
   };
 }
-
-export type DismissalCopy = ReturnType<typeof dismissalCopy>;

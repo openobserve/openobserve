@@ -708,10 +708,10 @@ export function useDbmTabCounts(): DbmTabCountsSource {
    * the best number anyone has. The page keeps computing it; only where it
    * lands changed.
    *
-   * `undefined` means "I have no better number" and is ignored — the same
-   * convention `withOwnCount` uses, so a page can call this unconditionally
-   * from a computed without guarding the not-yet-loaded case. `null` is NOT
-   * that: it is a page asserting it cannot count, and it wins.
+   * `undefined` means "I have no better number" and is ignored, so a page
+   * can call this unconditionally from a computed without guarding the
+   * not-yet-loaded case. `null` is NOT that: it is a page asserting it cannot
+   * count, and it wins.
    */
   const publishOwnCount = (key: DbmTabCountKey, value: BadgeCount | undefined): void => {
     if (value === undefined) return;
@@ -756,31 +756,6 @@ export type BadgeCount = DbmCountClaim | number | null;
 
 /** The seven badge props, as the tab strip takes them. */
 export type DbmTabCountProps = Record<DbmTabCountKey, BadgeCount>;
-
-/**
- * A page's view of the shared snapshot, with its OWN badge overridden.
- *
- * Each page counts its own tab from the rows it actually loaded — Activity from
- * its state breakdown, Databases from its traffic rows, Queries from
- * `rows.length`, Deadlocks from its event total — which is fresher and more
- * specific than the shared fan-out's number and can differ from it legitimately
- * (the page applies its own filters). That behaviour predates this refactor and
- * is preserved exactly: the shell supplies the shared badges, the page
- * supplies its own.
- *
- * `own` is a `BadgeCount` rather than the snapshot's field type because a page
- * may legitimately hold a bare number where the shared read holds a claim —
- * DeadlocksPage does, and has always rendered it without the `+`.
- *
- * `undefined` from `own` means "I have no better number", and the shared one
- * stands. `null` is NOT that — it is a real "unknown" the page is asserting, so
- * it wins and blanks the badge.
- */
-export const withOwnCount = (
-  counts: DbmTabCountProps,
-  key: DbmTabCountKey,
-  own: BadgeCount | undefined,
-): DbmTabCountProps => (own === undefined ? counts : { ...counts, [key]: own });
 
 /** The seven badge props, ready to `v-bind` onto `DbmSectionTabs`. */
 export const tabCountProps = (counts: DbmTabCountProps): DbmTabCountProps => ({

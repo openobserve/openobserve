@@ -7,7 +7,6 @@
 import { describe, it, expect } from "vitest";
 import {
   availableModelsOf,
-  booleanOf,
   dataTypeOf,
   defaultModelOf,
   entityId,
@@ -45,18 +44,6 @@ describe("valueOf", () => {
     expect(valueOf({ fooBar: 0, foo_bar: 99 }, "fooBar", "foo_bar")).toBe(0);
     expect(valueOf({ fooBar: false, foo_bar: true }, "fooBar", "foo_bar")).toBe(false);
     expect(valueOf({ fooBar: "", foo_bar: "x" }, "fooBar", "foo_bar")).toBe("");
-  });
-});
-
-describe("booleanOf", () => {
-  it("coerces truthy values to true", () => {
-    expect(booleanOf({ isDefault: 1 }, "isDefault", "is_default")).toBe(true);
-    expect(booleanOf({ is_default: "yes" }, "isDefault", "is_default")).toBe(true);
-  });
-
-  it("coerces falsy / missing values to false", () => {
-    expect(booleanOf({ isDefault: 0 }, "isDefault", "is_default")).toBe(false);
-    expect(booleanOf({}, "isDefault", "is_default")).toBe(false);
   });
 });
 

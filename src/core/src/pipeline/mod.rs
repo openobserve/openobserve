@@ -746,10 +746,15 @@ pub async fn delete_listed_pipeline(existing_pipeline: Pipeline) -> Result<(), P
     Ok(())
 }
 
+/// Returns the deleted pipeline's name, which a bulk delete writes to its audit rows.
 #[tracing::instrument]
-pub async fn delete_user_pipeline(org_id: &str, pipeline_id: &str) -> Result<(), PipelineError> {
-    get_user_pipeline(org_id, pipeline_id).await?;
-    delete_pipeline(pipeline_id).await
+pub async fn delete_user_pipeline(
+    org_id: &str,
+    pipeline_id: &str,
+) -> Result<String, PipelineError> {
+    let pipeline = get_user_pipeline(org_id, pipeline_id).await?;
+    let name = pipeline.name.clone();
+    delete_listed_pipeline(pipeline).await.map(|()| name)
 }
 
 #[cfg(test)]

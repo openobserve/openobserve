@@ -317,11 +317,3 @@ export function describeWhen(restriction: Restriction): I18nText {
       );
   }
 }
-
-/** The legend line for a layer — its name, then when it holds. */
-export function describeLayer(layer: PresetLayer): I18nText {
-  return gt("oncall.presetLegendEntry", {
-    name: String(layer.label),
-    when: String(describeWhen(layer.restriction)),
-  });
-}

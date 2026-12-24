@@ -19,11 +19,8 @@ import {
   resolvePatternMatchTerms,
   patternFilterBlockedReason,
   escapeForMatchAll,
-  buildPatternSqlQuery,
   buildPatternSetSqlQuery,
   buildPatternLogsSql,
-  buildAlertNameFromPattern,
-  buildPatternAlertData,
   compactCount,
   formatBucketDuration,
   patternSeverityKey,
@@ -117,114 +114,6 @@ describe("escapeForMatchAll", () => {
 
   it("doubles a backslash immediately before a quote without introducing extra backslashes", () => {
     expect(escapeForMatchAll("\\'")).toBe("\\''");
-  });
-});
-
-describe("buildPatternSqlQuery", () => {
-  it("builds a SELECT with WHERE match_all clauses for long segments", () => {
-    const sql = buildPatternSqlQuery(
-      withTerms("User authentication failed for <*> from address <*>"),
-      "my_stream",
-    );
-    expect(sql).toBe(
-      "SELECT * FROM 'my_stream' WHERE match_all('User authentication failed for') AND match_all('from address')",
-    );
-  });
-
-  it("returns SELECT without WHERE when no segments are long enough", () => {
-    const sql = buildPatternSqlQuery(withTerms("GET <*> 200"), "my_stream");
-    expect(sql).toBe("SELECT * FROM 'my_stream'");
-  });
-
-  it("escapes special chars in constants", () => {
-    const sql = buildPatternSqlQuery(withTerms("Error: it's a problem here <*> done"), "my_stream");
-    expect(sql).toContain("match_all('Error: it''s a problem here')");
-  });
-});
-
-describe("buildAlertNameFromPattern", () => {
-  it("prefixes with Alert for normal patterns", () => {
-    const name = buildAlertNameFromPattern("User logged in from <*>", "mystream", false);
-    expect(name).toMatch(/^Alert_/);
-  });
-
-  it("prefixes with Anomaly for anomaly patterns", () => {
-    const name = buildAlertNameFromPattern("Unknown error occurred <*>", "mystream", true);
-    expect(name).toMatch(/^Anomaly_/);
-  });
-
-  it("includes stream name in alert name", () => {
-    const name = buildAlertNameFromPattern("User logged in <*>", "prod_logs", false);
-    expect(name).toContain("prod_logs");
-  });
-
-  it("truncates to 60 chars", () => {
-    const name = buildAlertNameFromPattern(
-      "VeryLongWordOne VeryLongWordTwo VeryLongWordThree VeryLongWordFour <*>",
-      "very_long_stream_name",
-      false,
-    );
-    expect(name.length).toBeLessThanOrEqual(60);
-  });
-
-  it("falls back to stream name when template has no alphabetic words", () => {
-    const name = buildAlertNameFromPattern("123 <*> 456", "fallback_stream", false);
-    expect(name).toContain("fallback_stream");
-  });
-});
-
-describe("buildPatternAlertData", () => {
-  const mockPattern = {
-    pattern_id: "pid-1",
-    template: "User authentication failed for <*> from address <*>",
-    match_terms: ["User authentication failed for", "from address"],
-    frequency: 500,
-    percentage: 12.5,
-    is_anomaly: false,
-  };
-
-  it("returns correct streamName and streamType", () => {
-    const data = buildPatternAlertData(mockPattern, "my_stream", 15, 1000);
-    expect(data.streamName).toBe("my_stream");
-    expect(data.streamType).toBe("logs");
-  });
-
-  it("sets sqlQuery using buildPatternSqlQuery", () => {
-    const data = buildPatternAlertData(mockPattern, "my_stream", 15, 1000);
-    expect(data.sqlQuery).toContain("SELECT * FROM 'my_stream'");
-    expect(data.sqlQuery).toContain("match_all(");
-  });
-
-  it("sets periodMinutes from argument", () => {
-    const data = buildPatternAlertData(mockPattern, "my_stream", 30, 1000);
-    expect(data.periodMinutes).toBe(30);
-  });
-
-  it("passes through pattern metadata", () => {
-    const data = buildPatternAlertData(mockPattern, "my_stream", 15, 999);
-    expect(data.patternId).toBe("pid-1");
-    expect(data.patternFrequency).toBe(500);
-    expect(data.patternPercentage).toBe(12.5);
-    expect(data.isAnomaly).toBe(false);
-    expect(data.totalLogsAnalyzed).toBe(999);
-  });
-
-  it("sets isAnomaly true when pattern.is_anomaly is truthy", () => {
-    const data = buildPatternAlertData({ ...mockPattern, is_anomaly: true }, "my_stream", 15, 0);
-    expect(data.isAnomaly).toBe(true);
-  });
-
-  it("defaults missing pattern fields to safe values", () => {
-    const data = buildPatternAlertData(
-      { template: "Something happened here <*> done" },
-      "s",
-      15,
-      0,
-    );
-    expect(data.patternId).toBe("");
-    expect(data.patternFrequency).toBe(0);
-    expect(data.patternPercentage).toBe(0);
-    expect(data.isAnomaly).toBe(false);
   });
 });
 
@@ -396,9 +285,13 @@ describe("buildPatternSetSqlQuery", () => {
     expect(sql).toContain("user''s");
   });
 
-  it("agrees with buildPatternSqlQuery for the single-include case", () => {
-    expect(setQuery({ streamName: "s", includes: [ERROR_PATTERN] })).toBe(
-      buildPatternSqlQuery(withTerms(ERROR_PATTERN), "s"),
+  it("builds a SELECT with WHERE match_all clauses for long segments", () => {
+    const sql = setQuery({
+      streamName: "my_stream",
+      includes: ["User authentication failed for <*> from address <*>"],
+    });
+    expect(sql).toBe(
+      "SELECT * FROM 'my_stream' WHERE match_all('User authentication failed for') AND match_all('from address')",
     );
   });
 });

@@ -39,13 +39,6 @@ const EXPIRED_MICROS = (Date.now() - 30 * 24 * 60 * 60 * 1000) * 1000;
 vi.mock("@/utils/cookies", () => ({
   getLanguage: vi.fn(() => "en-us"),
   setLanguage: vi.fn(),
-  getSidebarStatus: vi.fn(),
-  setSidebarStatus: vi.fn(),
-  getSize: vi.fn(),
-  setSize: vi.fn(),
-  getToken: vi.fn(),
-  setToken: vi.fn(),
-  removeToken: vi.fn(),
 }));
 
 vi.mock("@/services/config", () => ({

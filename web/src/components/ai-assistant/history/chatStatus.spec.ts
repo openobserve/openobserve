@@ -22,8 +22,6 @@ import {
   chatStatusOf,
   chatStatusWord,
   editableTitle,
-  inProgressFirst,
-  isInProgress,
   liveChatStatus,
 } from "./chatStatus";
 
@@ -94,28 +92,6 @@ describe("chatStatus", () => {
     expect(chatStatusClass("answering", false)).toBe("text-text-secondary");
     expect(chatStatusClass("needs_you", true)).toBe("text-text-body");
     expect(chatStatusClass("failed", true)).toBe("text-text-body");
-  });
-
-  it("counts only chats that still answer or wait as in progress", () => {
-    expect(isInProgress("needs_you")).toBe(true);
-    expect(isInProgress("answering")).toBe(true);
-    expect(isInProgress("failed")).toBe(false);
-    expect(isInProgress(null)).toBe(false);
-  });
-
-  it("moves in-progress rows first and keeps each set in its own order", () => {
-    const rows = [
-      { id: "a", s: null },
-      { id: "b", s: "answering" },
-      { id: "c", s: "failed" },
-      { id: "d", s: "needs_you" },
-    ] as const;
-    expect(inProgressFirst(rows, (row) => row.s).map((row) => row.id)).toEqual([
-      "b",
-      "d",
-      "a",
-      "c",
-    ]);
   });
 });
 

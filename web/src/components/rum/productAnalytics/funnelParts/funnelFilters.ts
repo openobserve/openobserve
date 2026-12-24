@@ -151,23 +151,11 @@ export function conditionOf(r: Pick<FunnelFilter, "op" | "not">): FilterConditio
   return FILTER_CONDITIONS.find((c) => c.op === op && c.not === !!r.not) ?? FILTER_CONDITIONS[0];
 }
 
-/** The funnel with `rule` on its field, replacing any filter already on that field; null when invalid. */
-export function setFilter(def: FunnelDef, rule: FunnelFilter): FunnelDef | null {
-  const filter = parseFunnelFilter({ ...rule, values: [...new Set(rule.values)] });
-  if (!filter) return null;
-  const rest = (def.f ?? []).filter((r) => r.field !== rule.field);
-  return { ...def, f: [...rest, filter] };
-}
-
 export function removeFilter(def: FunnelDef, field: string): FunnelDef {
   const rest = (def.f ?? []).filter((r) => r.field !== field);
   const next: FunnelDef = { ...def, f: rest };
   if (!rest.length) delete next.f;
   return next;
-}
-
-export function filterOn(def: FunnelDef, field: string): FunnelFilter | undefined {
-  return def.f?.find((r) => r.field === field);
 }
 
 export function draftOf(c: ViewCond): ViewCondDraft {

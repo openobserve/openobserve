@@ -23,7 +23,7 @@ vi.mock("@/stores", () => ({
 import { Parser } from "@openobserve/node-sql-parser/build/datafusionsql";
 import config from "@/aws-exports";
 import { b64DecodeUnicode } from "@/utils/zincutils";
-import { LEAD_US, logsForField, logsForFinding, logsForGap, logsForSources } from "./logsTargets";
+import { LEAD_US, logsForFinding, logsForSources } from "./logsTargets";
 
 const HOUR = 3_600_000_000;
 const SIGNAL = 1_793_966_400_000_000;
@@ -122,45 +122,19 @@ describe("logsForSources", () => {
   });
 });
 
-describe("logsForGap", () => {
-  it("is the stop to the recovery", () => {
-    const route = logsForGap({
-      stream_type: "logs",
-      stream_name: "k8s_events",
-      field: "k8s_cluster",
-      values: ["cluster-f"],
-      from: SIGNAL,
-      to: SIGNAL + HOUR,
-    });
-
-    expect(queryOf(route)).toMatchObject({ from: String(SIGNAL), to: String(SIGNAL + HOUR) });
-    expect(filterOf(route)).toBe(`"k8s_cluster" IN ('cluster-f')`);
-  });
-});
-
-describe("logsForField", () => {
-  it("counts the candidate field's values over the window", () => {
-    const route = logsForField({
-      stream_type: "logs",
-      stream_name: "app_logs",
-      field: "level",
-      from: SIGNAL,
-      to: NOW,
-    });
-
-    expect(filterOf(route)).toBe(
-      'SELECT "level", count(*) AS row_count FROM "app_logs" GROUP BY "level" ORDER BY row_count DESC',
-    );
-  });
-});
-
 describe("a field named like a SQL keyword", () => {
   it("is quoted in every logs filter, so the page can parse it", () => {
     const window = { stream_type: "logs", stream_name: "app_logs", field: "select" };
     const sources = filterOf(
       logsForSources({ ...window, values: ["v"], from: SIGNAL, to: null, now: NOW }),
     );
-    const grouped = filterOf(logsForField({ ...window, from: SIGNAL, to: NOW }));
+    const grouped = filterOf(
+      logsForFinding(
+        { stream_type: "logs", stream_name: "app_logs", signal_at: SIGNAL },
+        NOW,
+        "select",
+      ),
+    );
 
     expect(sources).toBe(`"select" IN ('v')`);
     expect(grouped).toBe(
@@ -186,7 +160,5 @@ describe("on an OSS build", () => {
       logsForFinding({ stream_type: "logs", stream_name: "s", signal_at: SIGNAL }, NOW),
     ).toBeNull();
     expect(logsForSources(window)).toBeNull();
-    expect(logsForGap(window)).toBeNull();
-    expect(logsForField(window)).toBeNull();
   });
 });

@@ -569,7 +569,9 @@ const computeVisualRows = (
       const children = (childrenMap.get(span.span_id) ?? []).sort(
         (a, b) => a.startOffsetMs - b.startOffsetMs,
       );
-      for (let i = children.length - 1; i >= 0; i--) stack.push([children[i], candidate + 1]);
+      for (let i = children.length - 1; i >= 0; i--) {
+        if (children[i] !== root) stack.push([children[i], candidate + 1]);
+      }
     }
   };
 
@@ -578,6 +580,13 @@ const computeVisualRows = (
   roots
     .sort((a, b) => a.depth - b.depth || a.startOffsetMs - b.startOffsetMs)
     .forEach((root) => place(root, root.depth));
+
+  // A loop of parents hangs off no root here; the trace's tree opens each one at a depth-0 span.
+  if (rowMap.size < spans.length) {
+    spans
+      .filter((span) => span.depth === 0 && !rowMap.has(span.span_id))
+      .forEach((root) => place(root, root.depth));
+  }
 
   return { rowMap, maxRow };
 };

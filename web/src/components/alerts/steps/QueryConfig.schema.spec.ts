@@ -14,7 +14,6 @@ import {
   refineConditionsTree,
   makeConditionsTreeSchema,
   makeQueryConfigSchema,
-  queryConfigDefaults,
   type QueryConfigMeta,
 } from "./QueryConfig.schema";
 
@@ -901,53 +900,6 @@ describe("QueryConfig.schema — conditions tree", () => {
       expect(issues({ query_condition: perRow, ...over }).map(([path]: string[]) => path)).toEqual(
         expected,
       );
-    });
-  });
-
-  describe("queryConfigDefaults", () => {
-    it("projects trigger_condition / conditions / group-by / meta from props", () => {
-      const defaults = queryConfigDefaults({
-        triggerCondition: { operator: ">", threshold: 7, frequency: 15 },
-        inputData: { conditions: group([leaf()]), aggregation: null },
-        logGroupBy: ["a", "b"],
-        meta: {
-          tab: "custom",
-          isRealTime: "false",
-          isEventBased: true,
-          selectedFunction: "total_events",
-          frequencyMode: "minutes",
-          hasConditions: true,
-          hasGroupBy: false,
-          aggregationEnabled: false,
-        },
-      });
-      expect(defaults.trigger_condition!.threshold).toBe(7);
-      expect(defaults.trigger_condition!.operator).toBe(">");
-      expect(defaults.logGroupBy).toEqual(["a", "b"]);
-      expect((defaults._meta as any).tab).toBe("custom");
-      // A fresh copy of logGroupBy (not the same array reference).
-      expect(defaults.logGroupBy).not.toBe(undefined);
-    });
-
-    it("falls back to sane defaults when props are empty", () => {
-      const defaults = queryConfigDefaults({
-        triggerCondition: null,
-        inputData: null,
-        logGroupBy: [],
-        meta: {
-          tab: "custom",
-          isRealTime: "false",
-          isEventBased: true,
-          selectedFunction: "total_events",
-          frequencyMode: "minutes",
-          hasConditions: false,
-          hasGroupBy: false,
-          aggregationEnabled: false,
-        },
-      });
-      expect(defaults.trigger_condition!.threshold).toBe(1);
-      expect(defaults.trigger_condition!.operator).toBe(">=");
-      expect(defaults.trigger_condition!.frequency).toBe(10);
     });
   });
 
