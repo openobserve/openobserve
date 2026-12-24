@@ -1739,7 +1739,8 @@ describe("through the real values stream", () => {
     const P50 = '[data-test="field-panel-duration-p50"]';
     const SPINNER = '[data-test="field-panel-row-values-updating-duration"]';
     const REFRESH = '[data-test="field-panel-row-refresh-values-duration"]';
-    const TEXT = '[data-test="field-panel-duration-status"]';
+    const STALE = "Counts are from an earlier run. Refresh counts";
+    const FAILED = "Couldn't update counts. Retry";
     const fail = () =>
       realStream.inFlight
         .splice(0)
@@ -1776,7 +1777,7 @@ describe("through the real values stream", () => {
       answer({ p50: 2000 });
       await flush();
       expect(panel!.find(SPINNER).exists()).toBe(false);
-      expect(panel!.find(TEXT).exists()).toBe(false);
+      expect(panel!.find(REFRESH).exists()).toBe(false);
     });
 
     it("fails and offers the refresh when the load after a stream switch fails", async () => {
@@ -1789,8 +1790,7 @@ describe("through the real values stream", () => {
       await flush();
       fail();
       await flush();
-      expect(panel!.find(TEXT).text()).toBe("Couldn't update counts");
-      expect(panel!.find(REFRESH).exists()).toBe(true);
+      expect(panel!.find(REFRESH).attributes("aria-label")).toBe(FAILED);
     });
 
     it("keeps the mark on old numbers when the row comes back after a failed refresh", async () => {
@@ -1803,13 +1803,13 @@ describe("through the real values stream", () => {
       await flush();
       fail();
       await flush();
-      expect(panel!.find(TEXT).text()).toBe("Couldn't update counts");
+      expect(panel!.find(REFRESH).attributes("aria-label")).toBe(FAILED);
       panel!.unmount();
       await mountPanel();
       answer({ p50: 1000 });
       await flush();
       expect(panel!.find(P50).exists()).toBe(true);
-      expect(panel!.find(TEXT).text()).toBe("Counts from an earlier run");
+      expect(panel!.find(REFRESH).attributes("aria-label")).toBe(STALE);
     });
 
     it("stops a retried first load when a run starts, and retries for that run", async () => {
@@ -1824,7 +1824,7 @@ describe("through the real values stream", () => {
       run();
       await flush();
       expect(realStream.sent).toHaveLength(2);
-      expect(panel!.find(TEXT).text()).toBe("Couldn't update counts");
+      expect(panel!.find(REFRESH).attributes("aria-label")).toBe(FAILED);
       expect(panel!.find(P50).exists()).toBe(false);
       expect(panel!.text()).toContain("Failed to load percentiles");
       answer({ p50: 9000 });
@@ -1837,7 +1837,7 @@ describe("through the real values stream", () => {
       answer({ p50: 3000 });
       await flush();
       expect(panel!.find(P50).exists()).toBe(true);
-      expect(panel!.find(TEXT).exists()).toBe(false);
+      expect(panel!.find(REFRESH).exists()).toBe(false);
     });
   });
 });

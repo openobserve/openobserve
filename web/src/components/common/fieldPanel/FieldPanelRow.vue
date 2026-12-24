@@ -107,9 +107,9 @@
         <OButton
           v-if="valuesStatus"
           ref="refreshButton"
-          variant="ghost-warning"
+          variant="ghost-neutral"
           size="icon"
-          class="gap-0!"
+          class="gap-0! opacity-100!"
           :loading="valuesStatus === 'refreshing'"
           :spinner="false"
           :aria-label="refreshLabel"
@@ -124,7 +124,12 @@
           >
             <OSpinner size="xs" instant />
           </span>
-          <OIcon v-else name="refresh" size="sm" class="text-icon-chip-warning-text" />
+          <OIcon
+            v-else
+            name="refresh"
+            size="sm"
+            :class="valuesStatus === 'failed' ? 'text-icon-chip-warning-text' : ''"
+          />
           <OTooltip :content="refreshLabel" />
         </OButton>
         <span

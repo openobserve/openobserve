@@ -1089,44 +1089,35 @@ describe("FieldValuesPanel.vue", () => {
 
   describe("Counts status", () => {
     const list = () => wrapper.find('[data-test="field-values-panel-scroll"]');
-    const hint = () => wrapper.find('[data-test="field-values-panel-filter-mode-bar"]').text();
+    const bar = () => wrapper.find('[data-test="field-values-panel-filter-mode-bar"]');
+    const counts = () => wrapper.findAll('[data-test="field-values-panel-value-count"]');
+    const marked = () => counts().filter((count) => count.classes().includes("italic")).length;
 
-    it("looks as before without a status", () => {
-      wrapper = createWrapper();
-      expect(hint()).toContain("Select Filter");
-      expect(list().classes()).not.toContain("opacity-60");
-      expect(wrapper.find('[data-test="field-values-panel-status-text"]').exists()).toBe(false);
-    });
+    it.each(["stale", "refreshing", "failed"])(
+      "marks only the counts while %s and leaves the filter bar as it is",
+      async (status) => {
+        wrapper = createWrapper();
+        const before = bar().text();
+        expect(before).toContain("Select Filter");
+        expect(marked()).toBe(0);
+        const isLoading = status === "refreshing";
+        await wrapper.setProps({ status, fieldValues: buildFieldValues(3, { isLoading }) });
+        expect(bar().text()).toBe(before);
+        expect(marked()).toBe(3);
+        expect(list().classes()).not.toContain("opacity-60");
+      },
+    );
 
-    it.each([
-      ["stale", "Counts from an earlier run"],
-      ["refreshing", "Updating counts…"],
-      ["failed", "Couldn't update counts"],
-    ])("dims the values and names the %s state in the filter bar", (status, text) => {
-      wrapper = createWrapper({ status });
-      expect(wrapper.find('[data-test="field-values-panel-status-text"]').text()).toBe(text);
-      expect(hint()).not.toContain("Select Filter");
-      expect(list().classes()).toContain("opacity-60");
-      expect(wrapper.findAll('[data-test="field-values-panel-value-text"]')).toHaveLength(3);
-    });
-
-    it.each([
-      ["stale", "Counts from an earlier run"],
-      ["refreshing", "Updating counts…"],
-      ["failed", "Couldn't update counts"],
-    ])("names the %s state of a field without tick boxes, beside its info", (status, text) => {
-      wrapper = createWrapper({
-        status,
-        showMultiSelect: false,
-        activeIncludeValues: ["value-1"],
-        info: { text: "note", testId: "values-info" },
-      });
-      expect(wrapper.findAll('[data-test="field-values-panel-status-text"]')).toHaveLength(1);
-      expect(wrapper.find('[data-test="field-values-panel-status-text"]').text()).toBe(text);
-      expect(wrapper.findAll('[data-test="values-info"]')).toHaveLength(1);
-      for (const part of ["filter-mode-toggle", "selection-count", "clear-selection-btn"]) {
-        expect(wrapper.find(`[data-test="field-values-panel-${part}"]`).exists()).toBe(false);
-      }
+    it("adds no row for a field without tick boxes", () => {
+      wrapper = createWrapper({ status: "stale", showMultiSelect: false });
+      const container = wrapper.find('[data-test="field-values-panel-container"]').element;
+      const withStatus = container.children.length;
+      wrapper.unmount();
+      wrapper = createWrapper({ showMultiSelect: false });
+      expect(
+        wrapper.find('[data-test="field-values-panel-container"]').element.children.length,
+      ).toBe(withStatus);
+      expect(marked()).toBe(0);
     });
 
     it("keeps a failed recount's old counts with no error row below them", () => {
@@ -1135,7 +1126,7 @@ describe("FieldValuesPanel.vue", () => {
         fieldValues: buildFieldValues(3, { errMsg: "failed", hasMore: true }),
       });
       expect(wrapper.find('[data-test="field-values-panel-load-error"]').exists()).toBe(false);
-      expect(list().classes()).toContain("opacity-60");
+      expect(marked()).toBe(3);
     });
 
     it("still shows a failed next page on a field whose counts are only stale", () => {
@@ -1146,12 +1137,9 @@ describe("FieldValuesPanel.vue", () => {
       expect(wrapper.find('[data-test="field-values-panel-load-error"]').exists()).toBe(true);
     });
 
-    it("shows the selection count beside the status text, never in place of it", () => {
+    it("leaves the selection count alone in the bar", () => {
       wrapper = createWrapper({ status: "stale", activeIncludeValues: ["value-1"] });
-      expect(wrapper.find('[data-test="field-values-panel-selection-count"]').exists()).toBe(true);
-      expect(wrapper.find('[data-test="field-values-panel-status-text"]').text()).toBe(
-        "Counts from an earlier run",
-      );
+      expect(bar().text()).toBe("1 selected");
     });
   });
 

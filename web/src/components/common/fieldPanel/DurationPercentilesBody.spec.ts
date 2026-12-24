@@ -178,21 +178,21 @@ describe("DurationPercentilesBody", () => {
     expect(percentilesMock.fetchPercentiles).toHaveBeenCalledTimes(1);
   });
 
-  it("dims the numbers and names their status, with the spinner only while there are none", async () => {
-    wrapper = mount(DurationPercentilesBody, { props: { request: request(), status: "stale" } });
+  it("marks old numbers without a line of its own, with the spinner only while there are none", async () => {
+    wrapper = mount(DurationPercentilesBody, { props: { request: request() } });
     const list = () => wrapper.find('[data-test="field-panel-duration-list"]');
-    const text = () => wrapper.find('[data-test="field-panel-duration-status"]');
-    expect(text().text()).toBe("Counts from an earlier run");
-    expect(list().classes()).toContain("opacity-60");
-    state.isLoading.value = true;
-    await wrapper.setProps({ status: "refreshing" });
-    expect(text().text()).toBe("Updating counts…");
-    expect(list().exists()).toBe(true);
+    const marked = () => list().findAll(".italic").length;
+    const fresh = wrapper.element.children.length;
+    expect(marked()).toBe(0);
+    for (const status of ["stale", "failed", "refreshing"] as const) {
+      state.isLoading.value = status === "refreshing";
+      await wrapper.setProps({ status });
+      expect(marked()).toBeGreaterThan(0);
+      expect(wrapper.element.children.length).toBe(fresh);
+    }
     state.percentiles.value = { ...NONE };
     await nextTick();
     expect(list().exists()).toBe(false);
     expect(wrapper.findComponent(OSpinner).exists()).toBe(true);
-    await wrapper.setProps({ status: null });
-    expect(text().exists()).toBe(false);
   });
 });

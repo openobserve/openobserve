@@ -133,10 +133,11 @@ describe("FieldPanelRow", () => {
 
     it.each([
       ["stale", "Counts are from an earlier run. Refresh counts"],
-      ["failed", "Couldn't update counts. Try again"],
+      ["failed", "Couldn't update counts. Retry"],
     ])("offers a refresh for %s counts that asks for this field", async (status, label) => {
       wrapper = mountStatus(status);
       const button = wrapper.find(refresh);
+      expect(button.text()).toBe("");
       expect(button.attributes("aria-label")).toBe(label);
       await button.trigger("click");
       expect(wrapper.emitted("refresh-values")).toEqual([["service_name"]]);
@@ -150,6 +151,7 @@ describe("FieldPanelRow", () => {
       expect(wrapper.find(refresh).element).toBe(button);
       expect(document.activeElement).toBe(button);
       expect(wrapper.find(refresh).attributes("aria-label")).toBe("Updating counts…");
+      expect(wrapper.find(refresh).text()).toBe("");
       expect(wrapper.find(spinner).exists()).toBe(true);
       expect(liveRegions(button)).toEqual([]);
       await wrapper.find(refresh).trigger("click");
@@ -157,6 +159,16 @@ describe("FieldPanelRow", () => {
       await wrapper.setProps({ valuesStatus: "failed" as never });
       expect(wrapper.find(refresh).element).toBe(button);
       expect(wrapper.find(spinner).exists()).toBe(false);
+    });
+
+    it("colours only a failed refresh as a warning", async () => {
+      const warning = () => wrapper!.find(refresh).html().includes("text-icon-chip-warning-text");
+      wrapper = mountStatus("stale");
+      expect(warning()).toBe(false);
+      await wrapper.setProps({ valuesStatus: "refreshing" as never });
+      expect(warning()).toBe(false);
+      await wrapper.setProps({ valuesStatus: "failed" as never });
+      expect(warning()).toBe(true);
     });
 
     describe("in a list row", () => {

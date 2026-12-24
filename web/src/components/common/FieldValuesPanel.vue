@@ -32,7 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <div
-      v-if="showMultiSelect || info || statusText"
+      v-if="showMultiSelect || info"
       class="pe-page-edge flex items-center justify-between py-1 ps-[calc(var(--spacing-page-edge)+0.375rem)]"
       :class="showMultiSelect ? 'filter-mode-bar border-card-glass-border border-b' : ''"
       :data-test="showMultiSelect ? 'field-values-panel-filter-mode-bar' : undefined"
@@ -46,15 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ selectedValues.length }} {{ t("search.selectedLabel") }}
         </span>
         <span
-          v-if="statusText"
-          class="selection-hint text-3xs min-w-0 truncate"
-          :class="status === 'refreshing' ? 'text-text-secondary' : 'text-icon-chip-warning-text'"
-          :title="statusText"
-          data-test="field-values-panel-status-text"
-          >{{ statusText }}</span
-        >
-        <span
-          v-if="showMultiSelect && !selectedValues.length && !statusText"
+          v-if="showMultiSelect && !selectedValues.length"
           class="selection-hint text-3xs text-text-secondary"
           >{{ t("search.selectToFilter") }}</span
         >
@@ -123,7 +115,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div
       ref="valuesListRef"
       class="max-h-64 overflow-y-auto transition-opacity"
-      :class="refreshing || status ? 'opacity-60' : ''"
+      :class="refreshing && !status ? 'opacity-60' : ''"
       :aria-busy="refreshing || status === 'refreshing' || undefined"
       data-test="field-values-panel-scroll"
       @scroll.passive="resumeAutoLoad"
@@ -208,6 +200,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               v-if="value.count !== null"
               :title="String(value.count)"
               class="w-12 shrink-0 text-right tabular-nums"
+              :class="status ? 'text-text-secondary italic' : ''"
               data-test="field-values-panel-value-count"
               >{{ formatLargeNumber(value.count) }}</span
             >
@@ -281,7 +274,6 @@ import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import { valueKeyLabel } from "@/components/common/fieldPanel/valueFilterExpression";
-import { VALUES_STATUS_TEXT } from "@/components/common/fieldPanel/useStaleFieldCounts";
 import type { FieldValuesStatus } from "@/components/common/fieldPanel/fieldPanel.types";
 
 type FilterMode = "include" | "exclude";
@@ -414,8 +406,6 @@ const displayValues = computed(() => {
 
   return [];
 });
-
-const statusText = computed(() => (props.status ? t(VALUES_STATUS_TEXT[props.status]) : ""));
 
 // A refetch keeps the old values until the new ones land, so they are marked busy instead of emptied.
 const refreshing = computed(() => !!props.fieldValues?.isLoading && displayValues.value.length > 0);

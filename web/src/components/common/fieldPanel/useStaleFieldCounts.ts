@@ -23,13 +23,6 @@ export interface StaleFieldCountsOptions<T> {
   askedNothing?: (name: string) => boolean;
 }
 
-/** The locale key of each status, one text wherever it is shown. */
-export const VALUES_STATUS_TEXT = {
-  stale: "search.countsFromEarlierRun",
-  refreshing: "search.updatingCounts",
-  failed: "search.countsUpdateFailed",
-} as const;
-
 // `isLoading` drops at the first part, so only `settled` tells that every request ended.
 const isFetchPending = (state: FieldValuesState | undefined): boolean =>
   !!state &&
