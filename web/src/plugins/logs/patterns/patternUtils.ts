@@ -223,9 +223,6 @@ export const PATTERN_BADGES: Record<string, PatternBadgeDef> = {
   },
 };
 
-/** Order the badges appear in the legend. */
-export const PATTERN_BADGE_ORDER = ["spike", "new", "drop", "rare", "anomaly"];
-
 /**
  * Describe a bucket width in the largest whole unit that fits, e.g. 1680s ->
  * "28 minutes". Takes the i18n `t` so the unit words and their plural forms come
@@ -356,14 +353,6 @@ export const buildPatternSetSqlQuery = (options: PatternSetSqlOptions): string =
 };
 
 /**
- * Single-pattern query — the one-include case of buildPatternSetSqlQuery.
- * Kept as its own name because that is how the rest of the pattern UI refers to
- * it, but there is only one code path underneath.
- */
-export const buildPatternSqlQuery = (pattern: PatternTerms, streamName: string): string =>
-  buildPatternSetSqlQuery({ streamName, includes: [pattern.template], patterns: [pattern] });
-
-/**
  * Rows of one pattern, newest first, for opening it in Logs. Null when the
  * extractor found no terms that select only it.
  */
@@ -381,64 +370,4 @@ export const buildPatternLogsSql = (
     baseFilter,
   });
   return `${sql} ORDER BY _timestamp DESC`;
-};
-
-/**
- * Derive a human-readable alert name from a pattern template and stream name.
- * Prefixes with "Anomaly" or "Alert", includes stream name, caps at 60 chars.
- */
-export const buildAlertNameFromPattern = (
-  template: string,
-  streamName: string,
-  isAnomaly: boolean,
-): string => {
-  const prefix = isAnomaly ? "Anomaly" : "Alert";
-  const words = template
-    .replace(/<[^>]*>/g, " ")
-    .split(/[\s\W]+/)
-    .filter((w) => /[a-zA-Z]{2,}/.test(w))
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-    .slice(0, 5);
-  const suffix = words.length > 0 ? words.join("_") : streamName;
-  const name = `${prefix}_${streamName}_${suffix}`;
-  return name.slice(0, 60).replace(/_+$/, "");
-};
-
-export interface PatternAlertData {
-  streamName: string;
-  streamType: string;
-  sqlQuery: string;
-  patternTemplate: string;
-  alertName: string;
-  periodMinutes: number;
-  patternId: string;
-  patternFrequency: number;
-  patternPercentage: number;
-  isAnomaly: boolean;
-  totalLogsAnalyzed: number;
-}
-
-/**
- * Build the full patternData payload used to pre-fill the AddAlert form.
- */
-export const buildPatternAlertData = (
-  pattern: any,
-  streamName: string,
-  periodMinutes: number,
-  totalLogsAnalyzed: number,
-): PatternAlertData => {
-  const isAnomaly = !!pattern.is_anomaly;
-  return {
-    streamName,
-    streamType: "logs",
-    sqlQuery: buildPatternSqlQuery(pattern, streamName),
-    patternTemplate: pattern.template,
-    alertName: buildAlertNameFromPattern(pattern.template, streamName, isAnomaly),
-    periodMinutes,
-    patternId: pattern.pattern_id || "",
-    patternFrequency: pattern.frequency || 0,
-    patternPercentage: pattern.percentage || 0,
-    isAnomaly,
-    totalLogsAnalyzed,
-  };
 };

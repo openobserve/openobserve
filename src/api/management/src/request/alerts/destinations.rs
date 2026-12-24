@@ -25,13 +25,17 @@ use config::meta::{
     alerts::content_spec::ContentSpec,
     audit::{ChangeAction, ObjectType},
     destinations::Module,
+    servicenow,
 };
 use db::alerts::destinations::DestinationError;
 use openobserve_api_common::{extractors::Headers, request::bulk_change};
 use openobserve_core::{
     alerts::{
         destinations,
-        notifications::{TestSendError, jira, secret_headers, test_send as core_test_send},
+        notifications::{
+            TestSendError, jira, secret_headers, servicenow::SignInRefused,
+            test_send as core_test_send,
+        },
     },
     auth::UserEmail,
     authz::unavailable::{AuthzUnavailable, require_permission},
@@ -254,7 +258,7 @@ async fn test_http_destination(
         });
     }
     let metadata = test_req.metadata.take();
-    let endpoint = config::meta::destinations::Endpoint {
+    let mut endpoint = config::meta::destinations::Endpoint {
         url: test_req.url.clone(),
         skip_tls_verify: test_req.skip_tls_verify.unwrap_or(false),
         headers: test_req.headers.take().map(|h| h.into_iter().collect()),
@@ -265,6 +269,13 @@ async fn test_http_destination(
             .collect(),
         ..Default::default()
     };
+    // The request names no type, so the sign-in keys are what make it ServiceNow, as saved.
+    if servicenow::has_sign_in_key(&endpoint) {
+        endpoint.destination_type = Some(servicenow::SERVICENOW_DESTINATION_TYPE.to_string());
+        if let Err(refused) = servicenow::check(&endpoint) {
+            return destination_error_response(DestinationError::ServiceNowSignIn(refused));
+        }
+    }
     let unsent = config::meta::destinations::DestinationType::Http(endpoint);
     let name = test_req.name.take().unwrap_or_default();
     if let Err(refused) = secret_headers::check_unsent(org_id, user_id, &name, &unsent).await {
@@ -286,12 +297,25 @@ async fn test_http_destination(
             ),
         );
     }
+    let mut sign_in = None;
     if let config::meta::destinations::DestinationType::Http(endpoint) = form {
+        sign_in = match servicenow::signed(&endpoint) {
+            Ok(sign_in) => sign_in,
+            Err(unsigned) => {
+                return MetaHttpResponse::json(TestDestinationResponse {
+                    success: false,
+                    status_code: None,
+                    error: Some(unsigned),
+                });
+            }
+        };
         test_req.headers = endpoint.headers.map(|h| h.into_iter().collect());
     }
     let (mut res, outcome) = match &sent {
-        Some(sent) => secret_headers::scoped(sent, send_test_request(org_id, &test_req)).await,
-        None => send_test_request(org_id, &test_req).await,
+        Some(sent) => {
+            secret_headers::scoped(sent, send_test_request(org_id, &test_req, sign_in)).await
+        }
+        None => send_test_request(org_id, &test_req, sign_in).await,
     };
     if let (Some(sent), Some(error)) = (&sent, res.error.as_mut()) {
         *error = sent.redactor().redact(error);
@@ -304,6 +328,7 @@ async fn test_http_destination(
 async fn send_test_request(
     org_id: &str,
     test_req: &TestDestinationRequest,
+    sign_in: Option<servicenow::SignIn>,
 ) -> (TestDestinationResponse, OutboundOutcome) {
     let method = test_req
         .method
@@ -384,11 +409,14 @@ async fn send_test_request(
     match request_builder.send().await {
         Ok(response) => {
             let status = response.status();
+            let hide_rule = config::utils::ssrf_guard::admitted_only_by_allowlist(&response);
+            let refused = SignInRefused::of(sign_in, &response, hide_rule);
+            let answered = || format!("The destination answered with HTTP {}", status.as_u16());
             let res = TestDestinationResponse {
                 success: status.is_success(),
                 status_code: Some(status.as_u16()),
                 error: (!status.is_success())
-                    .then(|| format!("The destination answered with HTTP {}", status.as_u16())),
+                    .then(|| refused.map_or_else(answered, |refused| refused.to_string())),
             };
             (res, OutboundOutcome::Status(status.as_u16()))
         }
@@ -1337,9 +1365,8 @@ mod tests {
         }
     }
 
-    /// The JSON and audit target a destination test of `url` returns.
-    async fn tested(url: String) -> (serde_json::Value, Option<OutboundAudit>) {
-        let req = TestDestinationRequest {
+    fn get_request(url: String) -> TestDestinationRequest {
+        TestDestinationRequest {
             url,
             method: Some("GET".to_string()),
             headers: None,
@@ -1351,7 +1378,12 @@ mod tests {
             slack_app: None,
             metadata: None,
             name: None,
-        };
+        }
+    }
+
+    /// The JSON and audit target a destination test of `url` returns.
+    async fn tested(url: String) -> (serde_json::Value, Option<OutboundAudit>) {
+        let req = get_request(url);
         let user = Headers(UserEmail {
             user_id: "tester@example.com".to_string(),
         });
@@ -1681,6 +1713,37 @@ mod tests {
     }
 
     #[test]
+    fn a_form_test_explains_a_refused_servicenow_sign_in_and_no_other_refusal() {
+        use config::meta::servicenow::SignIn;
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_form_test_explains_a_refused_servicenow_sign_in_and_no_other_refusal"
+            ),
+            &[&[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+            ]],
+            || async {
+                let refused = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 6\r\n\r\nsecret";
+                let port = local_server(refused.to_string()).await;
+                let req = get_request(format!("http://127.0.0.1:{port}/x"));
+                for (sign_in, expected) in [
+                    (Some(SignIn::Basic), "snc_basic_auth_api_access"),
+                    (Some(SignIn::ApiKey), "REST API access policy"),
+                    (None, "The destination answered with HTTP 401"),
+                ] {
+                    let (res, _) = send_test_request("default", &req, sign_in).await;
+                    let error = res.error.unwrap();
+                    assert!(error.contains(expected), "{sign_in:?}: {error}");
+                    assert!(!error.contains("secret"), "{error}");
+                    assert_eq!(res.status_code, Some(401));
+                }
+            },
+        );
+    }
+
+    #[test]
     fn a_blocked_destination_test_still_records_where_it_tried_to_go() {
         isolated(
             concat!(
@@ -1753,7 +1816,7 @@ mod tests {
                     metadata: None,
                     name: None,
                 };
-                let (unresolved, outcome) = send_test_request("default", &req).await;
+                let (unresolved, outcome) = send_test_request("default", &req, None).await;
                 assert_eq!(outcome, OutboundOutcome::NotSent, "{unresolved:?}");
                 assert!(seen.lock().unwrap().is_empty(), "a template is never sent");
 
@@ -1766,7 +1829,7 @@ mod tests {
                     rendered,
                 ));
                 let (res, outcome) =
-                    secret_headers::scoped(&sent, send_test_request("default", &req)).await;
+                    secret_headers::scoped(&sent, send_test_request("default", &req, None)).await;
                 assert_eq!(outcome, OutboundOutcome::Status(200), "{res:?}");
                 assert!(res.success);
                 let requests = seen.lock().unwrap().clone();
@@ -1775,6 +1838,124 @@ mod tests {
                     "{requests:?}"
                 );
                 assert!(!requests[0].to_lowercase().contains("referer"));
+            },
+        );
+    }
+
+    /// What a form test of `url` with `metadata` and `headers` returns.
+    async fn tested_servicenow(
+        url: &str,
+        metadata: &[(&str, &str)],
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, serde_json::Value) {
+        let owned = |pairs: &[(&str, &str)]| {
+            let pairs = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+            Some(pairs.collect())
+        };
+        let req = TestDestinationRequest {
+            url: url.to_string(),
+            method: Some("POST".to_string()),
+            headers: owned(headers),
+            body: Some("{}".to_string()),
+            skip_tls_verify: None,
+            destination_type: DestinationType::Http,
+            recipients: None,
+            template: None,
+            slack_app: None,
+            metadata: owned(metadata),
+            name: None,
+        };
+        let user = Headers(UserEmail {
+            user_id: "u@example.com".to_string(),
+        });
+        let resp = test_destination(Path("default".to_string()), user, Json(req)).await;
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_servicenow_form_test_refuses_the_sign_in_a_save_refuses() {
+        let secret = "{{secrets.SN}}";
+        for (metadata, headers, field) in [
+            (
+                &[("servicenow_auth", "oauth")][..],
+                &[][..],
+                "servicenow_auth",
+            ),
+            (
+                &[
+                    ("servicenow_auth", "basic"),
+                    ("servicenow_username", "a:b"),
+                    ("servicenow_password", secret),
+                ][..],
+                &[][..],
+                "servicenow_username",
+            ),
+            (
+                &[("servicenow_password", secret)][..],
+                &[][..],
+                "servicenow_password",
+            ),
+            (
+                &[("servicenow_auth", "api_key")][..],
+                &[("x-sn-apikey", "typed")][..],
+                "x-sn-apikey",
+            ),
+            (
+                &[("servicenow_auth", "api_key")][..],
+                &[("X-SN-ApiKey ", secret)][..],
+                "spaces",
+            ),
+        ] {
+            let url = "https://acme.service-now.invalid/incident";
+            let (status, body) = tested_servicenow(url, metadata, headers).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{field}: {body}");
+            assert!(
+                body["message"].as_str().unwrap().contains(field),
+                "{field}: {body}"
+            );
+        }
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    #[test]
+    fn a_servicenow_form_test_without_a_store_sends_nothing() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_servicenow_form_test_without_a_store_sends_nothing"
+            ),
+            &[&[("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32")]],
+            || async {
+                let ok = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_string();
+                let url = format!("http://127.0.0.1:{}/", local_server(ok).await);
+                let secret = "{{secrets.SN}}";
+                let basic = [
+                    ("servicenow_auth", "basic"),
+                    ("servicenow_username", "abcd"),
+                    ("servicenow_password", secret),
+                ];
+                for (metadata, headers) in [
+                    (&basic[..], &[][..]),
+                    (
+                        &[("servicenow_auth", "api_key")][..],
+                        &[("x-sn-apikey", secret)][..],
+                    ),
+                ] {
+                    let (status, body) = tested_servicenow(&url, metadata, headers).await;
+                    assert_eq!(status, StatusCode::OK, "{body}");
+                    assert_eq!(
+                        body["success"], false,
+                        "the server would answer 200: {body}"
+                    );
+                    let error = body["error"].as_str().unwrap();
+                    assert!(error.contains("not resolved"), "{body}");
+                }
+                let (_, body) = tested_servicenow(&url, &[], &[]).await;
+                assert_eq!(body["success"], true, "no sign-in tests as before: {body}");
             },
         );
     }
@@ -1948,6 +2129,16 @@ mod tests {
         assert_eq!(
             status(DestinationError::JiraAlertsUnsupported(
                 "'x' cannot become a Jira destination".to_string()
+            )),
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[test]
+    fn test_servicenow_sign_in_refusal_is_bad_request() {
+        assert_eq!(
+            status(DestinationError::ServiceNowSignIn(
+                "servicenow_auth must be basic or api_key.".to_string()
             )),
             StatusCode::BAD_REQUEST
         );

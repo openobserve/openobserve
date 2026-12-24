@@ -78,6 +78,8 @@ const source = (overrides: Partial<AnnotationSource> = {}): AnnotationSource => 
   ...overrides,
 });
 
+const fields = (...names: string[]) => names.map((name) => ({ name }));
+
 describe("renderAnnotationTemplate", () => {
   it("fills {field} placeholders from the row", () => {
     expect(
@@ -297,7 +299,7 @@ describe("buildAnnotationBuilderSql", () => {
 
   it("leaves out fields the stream schema lacks, so they render empty instead of failing", () => {
     expect(
-      buildAnnotationBuilderSql(deploy, ["_timestamp", "service", "author", "event", "env"]),
+      buildAnnotationBuilderSql(deploy, fields("_timestamp", "service", "author", "event", "env")),
     ).toBe(
       [
         `SELECT _timestamp, service, author`,
@@ -306,6 +308,21 @@ describe("buildAnnotationBuilderSql", () => {
         `ORDER BY _timestamp DESC`,
       ].join("\n"),
     );
+  });
+
+  it("writes numbers on numeric columns unquoted and leaves variables and text quoted", () => {
+    const typed = [
+      { name: "latency", type: "Int64" },
+      { name: "load", type: "Float64" },
+      { name: "code", type: "Utf8" },
+    ];
+    const where = (condition: AnnotationConditionLeaf) =>
+      buildAnnotationFiltersSql(group("AND", [condition]), [], typed);
+    expect(where(leaf("latency", ">", "140"))).toBe("latency > 140");
+    expect(where(leaf("load", ">=", "1.5"))).toBe("load >= 1.5");
+    expect(where(leaf("latency", ">", "$min"))).toBe("latency > '$min'");
+    expect(where(leaf("latency", "=", "abc"))).toBe("latency = 'abc'");
+    expect(where(leaf("code", "=", "500"))).toBe("code = '500'");
   });
 
   it("honours a nested AND/OR group", () => {
@@ -337,7 +354,7 @@ describe("buildAnnotationBuilderSql", () => {
   });
 
   it("is what a builder source runs, while a SQL source runs its own query unmodified", () => {
-    expect(getAnnotationSourceSql(source({ title: "Deploy {ver}" }), ["service"])).toBe(
+    expect(getAnnotationSourceSql(source({ title: "Deploy {ver}" }), fields("service"))).toBe(
       `SELECT _timestamp\nFROM k8s_events\nORDER BY _timestamp DESC`,
     );
     expect(getAnnotationSourceSql(source({ mode: "sql", query: " SELECT 1 " }))).toBe("SELECT 1");
@@ -501,6 +518,7 @@ describe("summarizeAnnotationPreview", () => {
       rows: [],
       missingFields: [],
       endFieldMissing: false,
+      endFieldUnusable: false,
       timestampMissing: false,
       truncated: false,
     });
@@ -517,6 +535,45 @@ describe("summarizeAnnotationPreview", () => {
     expect(summary.missingFields).toEqual(["ver"]);
     expect(summary.endFieldMissing).toBe(false);
     expect(annotationPreviewHasProblems(summary)).toBe(true);
+  });
+
+  it("lets the query's own columns decide a missing field, whatever the stream's schema has", () => {
+    const query = source({
+      mode: "sql",
+      query: "SELECT _timestamp, service FROM s",
+      title: "{service} {version}",
+      endTimeField: "end_time",
+    });
+    const summary = summarizeAnnotationPreview(
+      query,
+      [{ _timestamp: 1_700_000_000_000_000, service: "api" }],
+      [],
+      ["_timestamp", "service", "version", "end_time"],
+      ["_timestamp", "service"],
+    );
+    expect(summary.missingFields).toEqual(["version"]);
+    expect(summary.endFieldMissing).toBe(true);
+    expect(annotationPreviewHasProblems(summary)).toBe(true);
+  });
+
+  it("does not call a returned column missing when every previewed row has it empty", () => {
+    const summary = summarizeAnnotationPreview(
+      source({ mode: "sql", title: "{service} {version}" }),
+      [{ _timestamp: 1_700_000_000_000_000, service: "api" }],
+      [],
+      [],
+      ["_timestamp", "service", "version"],
+    );
+    expect(summary.missingFields).toEqual([]);
+  });
+
+  it("hints, without blocking, that an end field never gives a time after the start", () => {
+    const row = { _timestamp: 1_700_000_000_000_000 };
+    const summarize = (end: unknown) =>
+      summarizeAnnotationPreview(source({ title: "x", endTimeField: "end" }), [{ ...row, end }]);
+    expect(summarize("checkout").endFieldUnusable).toBe(true);
+    expect(annotationPreviewHasProblems(summarize("checkout"))).toBe(false);
+    expect(summarize(1_700_000_060_000_000).endFieldUnusable).toBe(false);
   });
 
   it("still draws a marker whose placeholder is missing, with that slot empty", () => {

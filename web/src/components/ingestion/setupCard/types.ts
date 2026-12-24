@@ -544,6 +544,3 @@ export interface RichCardContent {
   docLinks?: { label: I18nText; url: string }[];
   slackUrl?: string;
 }
-
-/** Provider builder: given per-org substitutions, returns substituted content. */
-export type RichCardBuilder = (subs: CardSubstitutions) => RichCardContent;

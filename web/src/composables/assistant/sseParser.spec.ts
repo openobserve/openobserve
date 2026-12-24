@@ -17,13 +17,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AssistantFrame } from "./frames";
 import { reduce, type ReducerCtx, type StreamState } from "./reducer";
-import {
-  MAX_LINE_LENGTH,
-  createSseParser,
-  extractFrames,
-  extractTailFrames,
-  parseStream,
-} from "./sseParser";
+import { MAX_LINE_LENGTH, createSseParser, extractFrames, parseStream } from "./sseParser";
 
 describe("extractFrames", () => {
   it("returns nothing for an empty buffer", () => {
@@ -102,34 +96,6 @@ describe("extractFrames", () => {
 
   it("returns the whole buffer as remainder when it has no newline", () => {
     expect(extractFrames("data: {}")).toEqual({ events: [], rest: "data: {}" });
-  });
-});
-
-describe("extractTailFrames", () => {
-  it("returns nothing for an empty buffer", () => {
-    expect(extractTailFrames("")).toEqual([]);
-  });
-
-  it("returns nothing for a whitespace-only buffer", () => {
-    expect(extractTailFrames("  \n \n")).toEqual([]);
-  });
-
-  it("returns nothing when the buffer holds no data lines", () => {
-    expect(extractTailFrames(": keepalive\nevent: done\n")).toEqual([]);
-  });
-
-  it("consumes the final line even without a trailing newline", () => {
-    expect(extractTailFrames('data: {"a":1}')).toEqual(['{"a":1}']);
-  });
-
-  it("consumes every line, unlike extractFrames", () => {
-    const buffer = 'data: {"a":1}\ndata: {"a":2}';
-    expect(extractTailFrames(buffer)).toEqual(['{"a":1}', '{"a":2}']);
-    expect(extractFrames(buffer).events).toEqual(['{"a":1}']);
-  });
-
-  it("emits a truncated JSON payload, leaving the caller's parse to fail", () => {
-    expect(extractTailFrames('data: {"a":')).toEqual(['{"a":']);
   });
 });
 

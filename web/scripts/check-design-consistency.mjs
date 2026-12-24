@@ -46,8 +46,6 @@ const TS_HEX_ALLOWLIST = [
   "components/dashboards/addPanel/customChartExamples/",
   "utils/traces/convertTraceData.ts",
   "utils/traces/treeVisualizationEngine.ts",
-  "composables/useServiceGraphTree.ts",
-  "composables/useMetricsExplorer.ts",
   // Monaco editor language/theme definitions (colour strings the editor lib reads)
   "utils/query/vrlLanguage.ts",
   "utils/query/vrlLanguageDefinition.ts",
@@ -56,14 +54,12 @@ const TS_HEX_ALLOWLIST = [
   "utils/logs/statusParser.ts",
   "utils/logs/keyValueParser.ts",
   // LLM / metric / latency chart-panel series palettes (ECharts, no var())
-  "plugins/traces/llmTrendPanel.utils.ts",
   "plugins/traces/config/",
   "enterprise/components/billings/usageDailyPanelSchema.ts",
   "composables/useLatencyInsightsDashboard.ts",
   "composables/useMetricsCorrelationDashboard.ts",
   "utils/metrics/metricPalette.ts",
   "utils/traces/treeTooltipHelpers.ts",
-  "utils/alerts/alertChartData.ts",
   "utils/ingestionUsageChart.ts",
   "composables/useAlertForm.ts", // ECharts markLine colour
   // Ingestion vendor brand accents (D12-style fixed brand colour; `tone` is a

@@ -106,12 +106,9 @@ const store = createStore({
     API_ENDPOINT: API_ENDPOINT,
     userInfo: {},
     loggedIn: false,
-    loadingState: true,
-    errorLoadingState: false,
     selectedOrganization: useLocalOrganization() ? useLocalOrganization() : {},
     organizations: [],
     currentuser: useLocalCurrentUser() ? useLocalCurrentUser() : {},
-    searchCollapsibleSection: 20,
     theme: localStorage.getItem("theme") === "dark" ? "dark" : "light",
     printMode: false,
     kioskMode: false,
@@ -126,12 +123,8 @@ const store = createStore({
     savedFunctionDialog: false,
     regionInfo: [],
     hiddenMenus: [],
-    sessionId: "",
-    webSocketUrl: "",
     modulesToDisplay: {},
     isWebinarBannerVisible: false,
-    currentChatTimestamp: null as number | null,
-    chatUpdated: false,
     // Default theme colors — derived from the default theme (O2 Signature) in the
     // theme registry so there is a single source of truth. Used as the fallback
     // by chart consumers that read colors directly. Changing the default theme's
@@ -187,15 +180,9 @@ const store = createStore({
       state.loggedIn = false;
       state.userInfo = {};
     },
-    endpoint(state, payload) {
-      state.API_ENDPOINT = payload;
-    },
     setUserInfo(state, payload) {
       state.userInfo = payload;
     },
-    // setIndexData(state, payload) {
-    //   state.indexData = payload;
-    // },
     setSelectedOrganization(state, payload) {
       state.selectedOrganization = payload;
     },
@@ -206,9 +193,6 @@ const store = createStore({
     },
     setCurrentUser(state, payload) {
       state.currentuser = payload;
-    },
-    setSearchCollapseToggle(state, payload) {
-      state.searchCollapsibleSection = payload;
     },
     setOrganizationPasscode(state, payload) {
       state.organizationData.organizationPasscode = payload;
@@ -244,12 +228,6 @@ const store = createStore({
     setOrgTokens(state, payload) {
       state.organizationData.orgTokens = payload;
     },
-    // setAllCurrentDashboards(state, payload) {
-    //   state.allCurrentDashboards = payload;
-    // },
-    // setCurrentSelectedDashboard(state, payload) {
-    //   state.currentSelectedDashboard = payload;
-    // },
     setAllDashboardList(state, payload) {
       state.organizationData.allDashboardList = payload;
     },
@@ -258,9 +236,6 @@ const store = createStore({
     },
     setAllReportsListByFolderId(state, payload) {
       state.organizationData.allReportsListByFolderId = payload;
-    },
-    setAllAlertsListByNames(state, payload) {
-      state.organizationData.allAlertsListByNames = payload;
     },
     setDashboardData(state, payload) {
       state.organizationData.allDashboardData = payload;
@@ -274,21 +249,9 @@ const store = createStore({
     setFunctions(state, payload) {
       state.organizationData.functions = payload;
     },
-    setStreams(state, payload) {
-      state.organizationData.streams[payload.name] = payload;
-    },
     resetStreams(state, payload) {
       state.organizationData.streams = payload;
     },
-    // setSearch(state, payload) {
-    //   state.search = payload;
-    // },
-    // setStreamFields(state, payload) {
-    //   state.streamFields = payload;
-    // },
-    // setCurrentPanelsData(state, payload) {
-    //   state.currentPanelsData = payload;
-    // },
     setConfig(state, payload) {
       state.zoConfig = payload;
       setSeverityInferenceEnabled(payload?.ui_logs_severity_inference !== false);
@@ -354,12 +317,6 @@ const store = createStore({
     },
     setIsWebinarBannerVisible(state, payload) {
       state.isWebinarBannerVisible = payload;
-    },
-    setCurrentChatTimestamp(state, payload) {
-      state.currentChatTimestamp = payload;
-    },
-    setChatUpdated(state, payload) {
-      state.chatUpdated = payload;
     },
     setRegexPatterns(state, payload) {
       state.organizationData.regexPatterns = payload;
@@ -436,14 +393,6 @@ const store = createStore({
       state.githubDashboardGallery.lastFetched = Date.now();
     },
     /**
-     * Clear GitHub dashboard gallery cache
-     */
-    clearGithubDashboardGallery(state) {
-      state.githubDashboardGallery.dashboards = [];
-      state.githubDashboardGallery.lastFetched = null;
-      state.githubDashboardGallery.dashboardJsonCache = {};
-    },
-    /**
      * Cache individual dashboard JSON content
      * @param payload - { key: 'folderPath/fileName', json: dashboardJson }
      */
@@ -468,15 +417,9 @@ const store = createStore({
       // Only an explicit sign-out names a user to clear; an expired session keeps every draft for the next login.
       if (payload?.draftsOf !== undefined) clearPanelDraftsFor(payload.draftsOf);
     },
-    endpoint(context, payload) {
-      context.commit("endpoint", payload);
-    },
     setUserInfo(context, payload) {
       context.commit("setUserInfo", payload);
     },
-    // setIndexData(context, payload) {
-    //   context.commit("setIndexData", payload);
-    // },
     setSelectedOrganization(context, payload) {
       context.commit("setSelectedOrganization", payload);
     },
@@ -485,9 +428,6 @@ const store = createStore({
     },
     setCurrentUser(context, payload) {
       context.commit("setCurrentUser", payload);
-    },
-    setSearchCollapseToggle(context, payload) {
-      context.commit("setSearchCollapseToggle", payload);
     },
     setOrganizationPasscode(context, payload) {
       context.commit("setOrganizationPasscode", payload);
@@ -510,12 +450,6 @@ const store = createStore({
     setOrgTokens(context, payload) {
       context.commit("setOrgTokens", payload);
     },
-    // setAllCurrentDashboards(context, payload) {
-    //   context.commit('setAllCurrentDashboards', payload);
-    // },
-    // setCurrentSelectedDashboard(context, payload) {
-    //   context.commit('setCurrentSelectedDashboard', payload);
-    // },
     setAllDashboardList(context, payload) {
       context.commit("setAllDashboardList", payload);
     },
@@ -524,9 +458,6 @@ const store = createStore({
     },
     setAllReportsListByFolderId(context, payload) {
       context.commit("setAllReportsListByFolderId", payload);
-    },
-    setAllAlertsListByNames(context, payload) {
-      context.commit("setAllAlertsListByNames", payload);
     },
     setDashboardData(context, payload) {
       context.commit("setDashboardData", payload);
@@ -546,21 +477,9 @@ const store = createStore({
     setFunctions(context, payload) {
       context.commit("setFunctions", payload);
     },
-    setStreams(context, payload) {
-      context.commit("setStreams", payload);
-    },
     resetStreams(context, payload) {
       context.commit("resetStreams", payload);
     },
-    // setSearch(context, payload) {
-    //   context.commit("setSearch", payload);
-    // },
-    // setStreamFields(context, payload) {
-    //   context.commit("setStreamFields", payload);
-    // },
-    // setCurrentPanelsData(context, payload) {
-    //   context.commit('setCurrentPanelsData', payload);
-    // },
     setConfig(context, payload) {
       context.commit("setConfig", payload);
     },
@@ -602,12 +521,6 @@ const store = createStore({
     },
     setIsWebinarBannerVisible(context, payload) {
       context.commit("setIsWebinarBannerVisible", payload);
-    },
-    setCurrentChatTimestamp(context, payload) {
-      context.commit("setCurrentChatTimestamp", payload);
-    },
-    setChatUpdated(context, payload) {
-      context.commit("setChatUpdated", payload);
     },
     setRegexPatterns(context, payload) {
       context.commit("setRegexPatterns", payload);

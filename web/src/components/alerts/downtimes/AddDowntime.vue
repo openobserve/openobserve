@@ -40,6 +40,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   : t('alerts.downtimes.form.renameHint')
               "
               :submit-on-enter="false"
+              :inert="isLoadingRow || undefined"
               data-test="add-downtime-name"
               @update:model-value="autoName.markManual"
               @commit="autoName.onCommit"
@@ -58,7 +59,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </span>
           </template>
           <template #subtitle>
-            <span class="flex min-w-0 items-center gap-1 leading-normal">
+            <span
+              class="flex min-w-0 items-center gap-1 leading-normal"
+              :inert="isLoadingRow || undefined"
+              data-test="add-downtime-subtitle"
+            >
               <span class="whitespace-nowrap">
                 {{
                   t("alerts.downtimes.form.modeInFolder", {
@@ -96,7 +101,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 variant="primary"
                 size="sm-action"
                 type="submit"
-                :loading="isSubmitting"
+                :loading="isSubmitting || isLoadingRow"
                 :disabled="noFolder"
                 data-test="add-downtime-save"
                 @click="onSaveClick"
@@ -148,7 +153,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </div>
 
-      <div class="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto">
+      <div
+        class="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto"
+        :inert="isLoadingRow || undefined"
+        :aria-busy="isLoadingRow ? 'true' : undefined"
+        data-test="add-downtime-form-body"
+      >
         <div class="flex min-h-0 min-w-0 flex-[6.5] flex-col gap-2 py-2 max-lg:flex-none">
           <div class="bg-card-glass-bg border-border-default shrink-0 border-b px-3 py-2.5">
             <div class="flex items-center gap-3 max-md:flex-col max-md:items-start">
@@ -547,6 +557,11 @@ const detailQuery = useQuery(() =>
   }),
 );
 
+// Pending only until the first answer or error, so a later refetch never locks a loaded form.
+const isLoadingRow = computed(
+  () => !!orgId.value && !!sourceId.value && detailQuery.isPending.value,
+);
+
 // ── The form ────────────────────────────────────────────────────────────────
 const saveMutation = useMutation(() => saveDowntimeMutation(orgId.value));
 
@@ -649,6 +664,7 @@ const pendingWindow = computed<I18nText | null>(() =>
 );
 
 const onSubmit = async (submitted: DowntimeFormValues) => {
+  if (isLoadingRow.value) return;
   if (unnarrowedModules(submitted).length > 0) {
     pendingSave.value = submitted;
     muteAllOpen.value = true;

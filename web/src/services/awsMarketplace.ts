@@ -16,10 +16,6 @@
 import http from "./http";
 import analytics from "./product_analytics";
 
-export interface LinkSubscriptionRequest {
-  token: string;
-}
-
 export interface LinkSubscriptionResponse {
   success: boolean;
   customer_identifier: string;

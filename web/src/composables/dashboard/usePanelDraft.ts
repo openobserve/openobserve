@@ -355,5 +355,5 @@ export const usePanelDraftAutosave = (options: PanelDraftAutosaveOptions) => {
   // A write still pending at unmount would run against the reset editor and delete the draft.
   if (getCurrentInstance()) onBeforeUnmount(stop);
 
-  return { schedule, flush, flushPending, cancel, adopt, release, stop };
+  return { schedule, flush, flushPending, adopt, release };
 };

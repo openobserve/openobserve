@@ -11391,9 +11391,26 @@ describe("multi-query heatmap tiles", () => {
         { x: "a", y: "r", z: 2 },
       ],
     ]);
-    expect(result.extras.limitNumberOfSeriesWarningMessage).toBe(
-      "Duplicate (x, y) rows found: 1; each affected cell shows the first row's value",
-    );
+    expect(result.extras.heatmapNotice).toEqual({ limits: [], duplicateRows: 1 });
+    expect(result.extras.limitNumberOfSeriesWarningMessage).toBeUndefined();
+  });
+
+  it("tags each tile with its own query, so a drilldown reads the query that drew it", async () => {
+    const { series } = (await render([[{ x: "a", y: "r", z: 1 }], [{ x: "a", y: "r", z: 2 }]]))
+      .options;
+    expect(series.map((s: any) => [s._queryIndex, s._panelQueryIndex])).toEqual([
+      [0, 0],
+      [1, 1],
+    ]);
+  });
+
+  it("ends the tiles above the colour bar's own labels", async () => {
+    const { grid, visualMap } = (
+      await render([[{ x: "a", y: "r", z: 1 }], [{ x: "a", y: "r", z: 2 }]])
+    ).options;
+    const bottomPx = 400 - ((parseFloat(grid[0].top) + parseFloat(grid[0].height)) / 100) * 400;
+    const BAR_WITH_ITS_LABELS = 58;
+    expect(bottomPx).toBeGreaterThanOrEqual(visualMap.bottom + BAR_WITH_ITS_LABELS);
   });
 });
 

@@ -19,6 +19,7 @@ import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/locales";
 import type { DropsView, RuleView } from "@/services/telemetry_advisor";
+import type { AdvisorSearch } from "@/composables/telemetryAdvisor/useAdvisorLiveSearch";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import AdvisorMergeDrops from "./AdvisorMergeDrops.vue";
 import AdvisorRuleEffect from "./AdvisorRuleEffect.vue";
@@ -47,8 +48,9 @@ vi.mock("@/composables/telemetryAdvisor/useAdvisorLiveSearch", async () => {
     useAdvisorSearch: () => {
       const search = { hits: ref<unknown[]>([]), state: ref("idle"), partial: ref(false) };
       const error = ref("");
-      const run = ({ sql }: { sql: string }) => {
-        const answer = answers[sql] ?? [];
+      const run = ({ sql, startTime, endTime }: AdvisorSearch) => {
+        const span = endTime - startTime === 3_600_000_000 ? `${sql} last hour` : sql;
+        const answer = answers[span] ?? answers[sql] ?? [];
         search.partial.value = sql === cutShort.sql;
         search.state.value = typeof answer === "string" ? "error" : "done";
         if (typeof answer === "string") error.value = answer;
@@ -77,7 +79,11 @@ const counted: DropsView = {
 const slot = { template: "<div><slot /></div>" };
 const at = (name: string) => `[data-test="telemetry-advisor-${name}"]`;
 
-async function mountEffect(drops: DropsView | null, path: RuleView["path"] = "collector_manual") {
+async function mountEffect(
+  drops: DropsView | null,
+  path: RuleView["path"] = "collector_manual",
+  stored = { rows_per_day: 1000, bytes_per_day: 1000, field_avg_value_bytes: null },
+) {
   answers.before = [{ total: 7000, quantity: 7000 }];
   answers.after = [{ total: 100, quantity: 0 }];
   const rule = {
@@ -95,7 +101,7 @@ async function mountEffect(drops: DropsView | null, path: RuleView["path"] = "co
       before: query("before", NOW - 8 * DAY, NOW - DAY),
       after: query("after", NOW - DAY, NOW),
       daily: query("daily", NOW - 8 * DAY, NOW),
-      stored: { rows_per_day: 1000, bytes_per_day: 1000, field_avg_value_bytes: null },
+      stored,
       drops,
     },
   });
@@ -124,6 +130,19 @@ describe("AdvisorRuleEffect of a label merge", () => {
     for (const key of Object.keys(answers)) delete answers[key];
   });
 
+  it("judges the merge by the last hour and shows the figures of the day", async () => {
+    answers["after last hour"] = [{ total: 5, quantity: 5 }];
+    const wrapper = await mountEffect(null);
+    expect(wrapper.find(at("effect-card-state")).text()).toContain("Not in effect");
+    expect(wrapper.find(at("effect-card-state")).text()).toContain("100 a day since");
+  });
+
+  it("shows why the count of the last hour failed", async () => {
+    answers["after last hour"] = "boom";
+    const wrapper = await mountEffect(null);
+    expect(wrapper.find(at("effect-error")).text()).toContain("boom");
+  });
+
   it("shows the Collector's drops beside the state, which they do not change", async () => {
     answers.processors = [{ instance: "a", started: STARTED, processor: PROCESSOR }];
     answers.points = [
@@ -135,6 +154,16 @@ describe("AdvisorRuleEffect of a label merge", () => {
     expect(wrapper.find(at("effect-card-drops")).text()).toContain("2 of 100");
     expect(wrapper.find(at("merge-drops-reasons")).text()).toContain("2 arrived too late");
     expect(wrapper.find(at("effect-card-others")).exists()).toBe(false);
+  });
+
+  it.each([
+    [0, "Not measured yet"],
+    [1000, "900 B a day"],
+  ])("tells an unknown row size from a rule yet to work, at %i rows", async (rows, saved) => {
+    const stored = { rows_per_day: rows, bytes_per_day: rows, field_avg_value_bytes: null };
+    const wrapper = await mountEffect(null, "collector_manual", stored);
+    expect(wrapper.find(at("effect-card-state")).text()).toContain("In effect");
+    expect(wrapper.find(at("effect-card-saved")).text()).toContain(saved);
   });
 
   it("does not show missing telemetry as no drops", async () => {

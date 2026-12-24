@@ -598,13 +598,11 @@ export default defineComponent({
       revealedToken,
       installCommand,
       copyCommand,
-      fetchTokens,
       refreshTokens,
       createToken,
       createTokenSchema,
       createTokenDefaults,
       rotateDefault,
-      toggleEnabled,
       copyToken,
     };
   },

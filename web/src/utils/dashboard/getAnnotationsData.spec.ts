@@ -503,6 +503,31 @@ describe("getAnnotationsData", () => {
     });
   });
 
+  it("draws a crowded marker faded and solid again under the pointer", () => {
+    const source = { id: "s1", name: "Deploys", color: "#34d399" };
+    const start = 1640995200000000;
+    const { markLines, markAreas } = getAnnotationsData(
+      {
+        value: [
+          { title: "a", start_time: start, source, opacity: 0.2 },
+          { title: "b", start_time: start, end_time: start + 60_000_000, source, opacity: 0.2 },
+          { title: "c", start_time: start, source },
+          { title: "d", start_time: start, end_time: start + 60_000_000, source },
+        ],
+      },
+      "UTC",
+    );
+    expect(markLines[0].lineStyle.opacity).toBe(0.2);
+    expect(markLines[0].emphasis).toEqual({ lineStyle: { opacity: 1 } });
+    const fill = markAreas[1][0].itemStyle.opacity ?? 1;
+    expect(markAreas[0][0].itemStyle.opacity).toBeCloseTo(fill * 0.2);
+    expect(markAreas[0][0].emphasis).toEqual({ itemStyle: { opacity: fill } });
+
+    expect(markLines[1].lineStyle).not.toHaveProperty("opacity");
+    expect(markLines[1]).not.toHaveProperty("emphasis");
+    expect(markAreas[1][0]).not.toHaveProperty("emphasis");
+  });
+
   it("leaves a manual annotation's dashed default look untouched next to query markers", () => {
     const result = getAnnotationsData(
       {

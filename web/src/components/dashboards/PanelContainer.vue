@@ -654,6 +654,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
         @boxplot-notice-update="handleBoxplotNoticeUpdate"
         @hostmap-notice-update="handleHostmapNoticeUpdate"
+        @heatmap-notice-update="handleHeatmapNoticeUpdate"
         @panel-diagnostics-update="handlePanelDiagnosticsUpdate"
         @result-metadata-update="handleResultMetadataUpdate"
         @last-triggered-at-update="handleLastTriggeredAtUpdate"
@@ -1139,6 +1140,7 @@ export default defineComponent({
       flameGraphNotice,
       boxplotNotice,
       hostmapNotice,
+      heatmapNotice,
       maxQueryRangeWarning,
       noticeProps,
       handleResultMetadataUpdate,
@@ -1151,6 +1153,7 @@ export default defineComponent({
       handleFlameGraphNoticeUpdate,
       handleBoxplotNoticeUpdate,
       handleHostmapNoticeUpdate,
+      handleHeatmapNoticeUpdate,
     } = usePanelNotices(() => store.state.timezone);
 
     // to store and show when the panel was last loaded
@@ -1174,8 +1177,6 @@ export default defineComponent({
     const handleSparklineWarningUpdate = (message: string) => {
       sparklineWarning.value = message;
     };
-
-    const showText = ref(false);
 
     //check if dependent adhoc variable exists
     const dependentAdHocVariable = computed(() => {
@@ -1250,6 +1251,8 @@ export default defineComponent({
         (!!flameGraphNotice.value?.capped && flameGraphNotice.value.drawnRows > 0) ||
         (!!boxplotNotice.value?.capped && boxplotNotice.value.rawRows > 0) ||
         !!hostmapNotice.value?.unmappedText ||
+        !!heatmapNotice.value?.limits.length ||
+        !!heatmapNotice.value?.duplicateRows ||
         !!panelDiagnostics.value?.serverPartial ||
         injectedPartial.value ||
         !!panelDiagnostics.value?.functionErrors?.length ||
@@ -1762,7 +1765,6 @@ export default defineComponent({
       failedAnnotationSourcesLabel,
       truncatedAnnotationSourcesLabel,
       curatedBadge,
-      curatedBadgeParams,
       curatedBadgeText,
       curatedBadgeTooltip,
       injectedNotice,
@@ -1796,7 +1798,6 @@ export default defineComponent({
       showViewPanel,
       dependentAdHocVariable,
       confirmDeletePanelDialog,
-      showText,
       PanleSchemaRendererRef,
       confirmMovePanelDialog,
       movePanelDialog,
@@ -1822,10 +1823,6 @@ export default defineComponent({
       raw,
       showLegendsDialog,
       currentPanelData,
-      outlinedRunningWithErrors: "running-with-errors",
-      outlinedReportProblem: "report-problem",
-      outlinedDashboardCustomize: "dashboard-customize",
-      outlinedFileDownload: "file-download",
       store,
       metaDataValue,
       handleResultMetadataUpdate,
@@ -1838,7 +1835,6 @@ export default defineComponent({
       panelDiagnostics,
       handlePanelDiagnosticsUpdate,
       seriesLimit,
-      noticeProps,
       handleSeriesLimitUpdate,
       handleRegionJoinUpdate,
       handleSankeyNoticeUpdate,
@@ -1847,6 +1843,7 @@ export default defineComponent({
       handleFlameGraphNoticeUpdate,
       handleBoxplotNoticeUpdate,
       handleHostmapNoticeUpdate,
+      handleHeatmapNoticeUpdate,
       canEditFromNotice,
       canRefreshFromNotice,
       panelNoticeProps,

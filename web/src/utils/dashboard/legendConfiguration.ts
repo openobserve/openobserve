@@ -801,17 +801,6 @@ export const createBaseLegendConfig = (
 ) => {
   const legendPosition = getLegendPosition(panelSchema.config?.legends_position);
 
-  // Simple responsive text width: max 120px, but scale down for small containers
-  // const containerWidth = chartPanelRef?.value?.offsetWidth || 800;
-  // const maxTextWidth = 120;
-  // const minTextWidth = 30;
-
-  // // For small containers, scale down proportionally but never go below minimum
-  // const responsiveTextWidth =
-  //   containerWidth < 400
-  //     ? Math.max(containerWidth * 0.2, minTextWidth)
-  //     : maxTextWidth;
-
   const legendConfig: any = {
     show: shouldShowLegends(panelSchema),
     type: panelSchema.config?.legends_type === "plain" ? "plain" : "scroll",
@@ -1774,7 +1763,12 @@ export const applyLegendConfiguration = (
   if (legendPosition === "vertical") {
     applyRightLegendPositioning(panelSchema, options, chartPanelRef);
   } else {
+    const colorBarSpace = panelSchema.type === "heatmap" ? options.grid?.bottom : undefined;
     applyBottomLegendPositioning(panelSchema, options, chartPanelRef);
+    // A legend band shorter than the heatmap's colour bar would put the plot over the bar.
+    if (typeof colorBarSpace === "number") {
+      options.grid.bottom = Math.max(Number(options.grid.bottom) || 0, colorBarSpace);
+    }
   }
 
   // Apply special positioning for pie and donut charts

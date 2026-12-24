@@ -26,7 +26,6 @@ vi.mock("@/utils/awsIntegrations", () => ({
   generateCloudFormationURL: vi.fn(
     () => "https://console.aws.amazon.com/cloudformation?stackName=test",
   ),
-  generateDashboardURL: vi.fn(() => "https://example.com/dashboard"),
   awsIntegrations: [],
 }));
 

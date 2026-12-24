@@ -44,11 +44,6 @@ export const useLiveMode = () => {
   return computed(() => isLiveQuery(route.query));
 };
 
-export const useFixtureMode = () => {
-  const live = useLiveMode();
-  return computed(() => !live.value);
-};
-
 /** Route-update guard: a move inside the live page keeps the switch, so it never drops to sample data. */
 export const keepLiveMode = (
   to: RouteLocationNormalized,

@@ -24,13 +24,9 @@ import {
   presetOf,
   quickShareForm,
   shareButtonState,
-  summarizeShares,
   switchVisibility,
   type ShareButtonInput,
-  applyVisibility,
   buildCreateRequest,
-  canShareChat,
-  defaultShareForm,
   expiryPresetsFor,
   isChatPersistenceEnabled,
   isChatSharingEnabled,
@@ -39,24 +35,13 @@ import {
   isPublicChatEnabled,
   otherMode,
   publicMaxExpirySecs,
-  serverMessageOf,
   shareUrl,
   statusOfError,
-  visibilityChoices,
 } from "./chatShare";
 
 describe("chatShare", () => {
   const DAY = 86400;
   const MAX = 90 * DAY;
-
-  it("defaults to an org snapshot that never expires and shows tool data", () => {
-    expect(defaultShareForm()).toEqual({
-      mode: "snapshot",
-      visibility: "org",
-      expiresInSecs: 0,
-      redactTools: false,
-    });
-  });
 
   it("omits expires_in_secs for a never-expiring org link and keeps it otherwise", () => {
     const org = { mode: "live" as const, visibility: "org" as const, redactTools: false };
@@ -101,21 +86,6 @@ describe("chatShare", () => {
       buildCreateRequest({ ...form, expiresInSecs: 365 * DAY }, true, MAX).expires_in_secs,
     ).toBe(30 * DAY);
     expect(buildCreateRequest(form, true, 10 * DAY).expires_in_secs).toBe(7 * DAY);
-  });
-
-  it("switching visibility resets redaction to its default and keeps public expiry valid", () => {
-    const form = defaultShareForm();
-    applyVisibility(form, "public", MAX);
-    expect(form).toMatchObject({
-      visibility: "public",
-      redactTools: true,
-      expiresInSecs: 30 * DAY,
-    });
-    form.expiresInSecs = DAY;
-    applyVisibility(form, "org", MAX);
-    expect(form).toMatchObject({ visibility: "org", redactTools: false, expiresInSecs: DAY });
-    applyVisibility(form, "public", MAX);
-    expect(form.expiresInSecs).toBe(DAY);
   });
 
   it("offers public links only expiries within the maximum, never 'never'", () => {
@@ -169,11 +139,6 @@ describe("chatShare", () => {
     expect(isAdminInMembers(undefined, "ada@x.io")).toBe(false);
   });
 
-  it("offers the public option only when enabled", () => {
-    expect(visibilityChoices(false)).toEqual(["org"]);
-    expect(visibilityChoices(true)).toEqual(["org", "public"]);
-  });
-
   it("keeps every expiry preset within the server's 60 s .. 365 d range", () => {
     for (const preset of EXPIRY_PRESETS.filter((p) => p.value > 0)) {
       expect(preset.value).toBeGreaterThanOrEqual(60);
@@ -210,15 +175,6 @@ describe("chatShare", () => {
     expect(isPublicChatEnabled({ ...persisted, public_ai_chat_enabled: true })).toBe(false);
   });
 
-  it("allows sharing only a persisted, settled chat with messages", () => {
-    const base = { persistenceEnabled: true, sessionId: "s", hasMessages: true };
-    expect(canShareChat(base)).toBe(true);
-    expect(canShareChat({ ...base, persistenceEnabled: false })).toBe(false);
-    expect(canShareChat({ ...base, sessionId: null })).toBe(false);
-    expect(canShareChat({ ...base, hasMessages: false })).toBe(false);
-    expect(canShareChat({ ...base, isStreaming: true })).toBe(false);
-  });
-
   it("flips the mode", () => {
     expect(otherMode("live")).toBe("snapshot");
     expect(otherMode("snapshot")).toBe("live");
@@ -236,13 +192,11 @@ describe("chatShare", () => {
     );
   });
 
-  it("extracts the HTTP status and server message from errors", () => {
+  it("extracts the HTTP status from errors", () => {
     const axiosError = { response: { status: 404, data: { message: "not found" } } };
     expect(statusOfError(axiosError)).toBe(404);
     expect(statusOfError({ status: 400 })).toBe(400);
     expect(statusOfError(null)).toBeUndefined();
-    expect(serverMessageOf(axiosError)).toBe("not found");
-    expect(serverMessageOf(new Error("x"))).toBeUndefined();
   });
 });
 
@@ -335,16 +289,8 @@ describe("share summary", () => {
     redact_tools: true,
   };
 
-  it("summarises the first link, counts the rest and marks a stale snapshot", () => {
-    expect(summarizeShares([], 5)).toBeNull();
-    expect(summarizeShares([view, { ...view, id: "s2" }], 6)).toEqual({
-      id: "s1",
-      visibility: "org",
-      mode: "snapshot",
-      expiresAt: 2_000_000_000,
-      outOfDate: true,
-      count: 2,
-    });
+  it("marks a stale snapshot", () => {
+    expect(isOutOfDate(view, 6)).toBe(true);
     expect(isOutOfDate(view, 4)).toBe(false);
     expect(isOutOfDate({ ...view, mode: "live" }, 9)).toBe(false);
     expect(isOutOfDate(view, null)).toBe(false);

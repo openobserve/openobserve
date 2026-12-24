@@ -37,6 +37,8 @@ use crate::{
 pub(crate) struct ResolvedSearch {
     /// Resolved once for the whole window; a partition only rebinds its window and size.
     pub(crate) sql: Arc<Sql>,
+    /// The stream names, comma separated, for the usage row.
+    pub(crate) streams: String,
     pub(crate) chunk_finish: ChunkFinish,
     pub(crate) vrl: Option<SearchVrl>,
     /// The default limit, when the search fetches one row past it to report a cut.
@@ -61,13 +63,13 @@ impl ResolvedSearch {
 
         let stream_names = sql.stream_names.iter().map(|s| s.stream_name());
         let stream_names = stream_names.collect::<Vec<_>>();
+        let streams = stream_names.join(",");
         let query_fn = input.req.query.query_fn.as_deref();
-        let all_streams = stream_names.join(",");
         Ok(Self {
             sql: Arc::new(sql),
+            streams,
             vrl: SearchVrl::new(query_fn, &input.org_id, stream_names),
             chunk_finish: ChunkFinish {
-                all_streams,
                 is_histogram_eligible,
                 clamp: range_warning.map(|warning| (warning, window)),
             },
@@ -78,8 +80,6 @@ impl ResolvedSearch {
 
 /// What every chunk gets before it is sent, known once the search is planned.
 pub(crate) struct ChunkFinish {
-    /// Comma-joined stream names, for the usage rows of cached chunks.
-    pub(crate) all_streams: String,
     pub(crate) is_histogram_eligible: Option<bool>,
     /// The max query range's warning and the window it cut the search to; every chunk reports it.
     pub(crate) clamp: Option<(String, (i64, i64))>,
@@ -154,7 +154,6 @@ mod tests {
     #[test]
     fn apply_sets_the_histogram_flag_and_the_clamp() {
         let finish = ChunkFinish {
-            all_streams: String::new(),
             is_histogram_eligible: Some(true),
             clamp: Some(("clamped".to_string(), (5, 9))),
         };
