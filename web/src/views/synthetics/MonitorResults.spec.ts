@@ -93,6 +93,9 @@ vi.mock("@/composables/useSyntheticResults", async () => {
       runsHasLoadedOnce: ref(false),
       fetchAll: mockFetchAll,
       cancelAll: vi.fn(),
+      kpiError: ref(null),
+      histogramError: ref(null),
+      runsError: ref(null),
     }),
   };
 });
