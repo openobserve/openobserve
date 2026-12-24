@@ -242,6 +242,11 @@ pub async fn list_ids_by_org(org_id: &str) -> Result<Vec<(String, String)>, erro
     Ok(list_ids_by_org_with(get_orm_client_ro().await, org_id).await?)
 }
 
+/// The number of dashboards across all orgs.
+pub async fn count_all() -> Result<u64, errors::Error> {
+    Ok(count_all_with(get_orm_client_ro().await).await?)
+}
+
 /// Every dashboard's [`DashboardRef`], read from the primary.
 pub async fn list_refs_primary() -> Result<Vec<DashboardRef>, errors::Error> {
     Ok(list_refs_with(get_orm_client_rw().await).await?)
@@ -609,6 +614,15 @@ async fn list_ids_by_org_with<C: ConnectionTrait>(
         .filter(folders::Column::Org.eq(org_id))
         .into_tuple::<(String, String)>()
         .all(db)
+        .await
+}
+
+/// SeaORM counts over a subquery, so only the id is selected to keep dashboard bodies out of it.
+async fn count_all_with<C: ConnectionTrait>(db: &C) -> Result<u64, sea_orm::DbErr> {
+    dashboards::Entity::find()
+        .select_only()
+        .column(dashboards::Column::Id)
+        .count(db)
         .await
 }
 
@@ -1066,6 +1080,14 @@ mod tests {
                 dashboard_ref("org", "valid"),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn count_all_counts_every_org() {
+        let db = refs_test_db().await;
+        assert_eq!(count_all_with(&db).await.unwrap(), 4);
+        dashboards::Entity::delete_many().exec(&db).await.unwrap();
+        assert_eq!(count_all_with(&db).await.unwrap(), 0);
     }
 
     #[tokio::test]
