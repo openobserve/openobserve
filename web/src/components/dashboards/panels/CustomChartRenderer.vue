@@ -41,10 +41,10 @@ import {
   type PropType,
   type Ref,
 } from "vue";
-import * as echarts from "echarts";
+import * as echarts from "echarts/core";
 import { useI18nTyped } from "@/types/i18n";
 
-// Import all components and renderers once for generic usage
+import { BarChart, LineChart, PieChart } from "echarts/charts";
 import {
   TitleComponent,
   TooltipComponent,
@@ -52,8 +52,10 @@ import {
   ToolboxComponent,
   LegendComponent,
   DataZoomComponent,
+  GraphicComponent,
 } from "echarts/components";
-import { CanvasRenderer, SVGRenderer } from "echarts/renderers";
+import { LabelLayout, LegacyGridContainLabel } from "echarts/features";
+import { CanvasRenderer } from "echarts/renderers";
 
 import DOMPurify from "dompurify";
 import { withChartFont } from "@/utils/fonts";
@@ -61,21 +63,23 @@ import { useTheme } from "@/composables/useTheme";
 import { currentDevicePixelRatio, useChartPixelRatio } from "@/composables/useDevicePixelRatio";
 import { getColorPalette } from "@/utils/dashboard/colorPalette";
 
-// Register necessary components.
-// echarts' subpath type decls (echarts/components, echarts/renderers) resolve to
-// a separate copy of EChartsExtensionInstaller than the full "echarts" package,
-// so these installers are structurally incompatible only at the type level —
-// cast at this 3rd-party boundary to the exact param type of echarts.use.
+// The callers draw only pie and bar charts; a new series type or component must be registered here.
+// LegacyGridContainLabel is app-wide: without it every containLabel chart shifts by a few pixels.
 echarts.use([
+  BarChart,
+  LineChart,
+  PieChart,
   TitleComponent,
   TooltipComponent,
   GridComponent,
   ToolboxComponent,
   LegendComponent,
   DataZoomComponent,
+  GraphicComponent,
+  LabelLayout,
+  LegacyGridContainLabel,
   CanvasRenderer,
-  SVGRenderer,
-] as unknown as Parameters<typeof echarts.use>[0]);
+]);
 
 // Custom-chart option object. It is user-authored ECharts config that may carry
 // callbacks and an `o2_events` map, so its shape is intentionally open.

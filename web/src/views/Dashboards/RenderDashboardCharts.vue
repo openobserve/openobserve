@@ -1987,9 +1987,18 @@ export default defineComponent({
       };
     });
 
-    // Re-initialize panel times when panels change or when global time changes
+    // Track only panel-time metadata so unrelated panel edits never re-traverse full schemas.
+    const panelTimeDeps = computed(() =>
+      (panels.value ?? [])
+        .map(
+          (panel: any) =>
+            `${panel.id}:${hasPanelTime(panel)}:${JSON.stringify(panel.config?.panel_time_range ?? null)}`,
+        )
+        .join("|"),
+    );
+
     watch(
-      [panels, () => props.currentTimeObj],
+      [panelTimeDeps, () => props.currentTimeObj],
       () => {
         initializePanelTimes();
       },

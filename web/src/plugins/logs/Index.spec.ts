@@ -3107,6 +3107,17 @@ describe("Logs Index", async () => {
     });
   });
 
+  it("checks for a held live-mode tick when the tab is shown, and not after leaving Logs", async () => {
+    const resume = vi.spyOn(wrapper.vm.autoRun.engine, "checkRefreshResume");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(resume).toHaveBeenCalledTimes(1);
+
+    wrapper.unmount();
+    resume.mockClear();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(resume).not.toHaveBeenCalled();
+  });
+
   describe("Drill down restored from the URL", () => {
     it("restores the mode and loads the logs results it is built from", async () => {
       wrapper.unmount();

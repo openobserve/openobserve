@@ -284,15 +284,6 @@ vi.mock("@/composables/useStreams", () => ({
   default: () => ({ getStreams: vi.fn().mockResolvedValue([]) }),
 }));
 
-// Mock moment-timezone
-vi.mock("moment-timezone", () => ({
-  default: vi.fn(() => ({
-    format: vi.fn().mockReturnValue("2023-01-01 00:00:00"),
-    utc: vi.fn().mockReturnThis(),
-    tz: vi.fn().mockReturnThis(),
-  })),
-}));
-
 import ViewDashboard from "@/views/Dashboards/ViewDashboard.vue";
 import i18n from "@/locales";
 import enUS from "@/locales/languages/en-US.json";
@@ -1525,6 +1516,27 @@ describe("ViewDashboard", () => {
       await wrapper.vm.$nextTick();
 
       expect(wrapper.vm.isFullscreen).toBe(true);
+    });
+
+    it("formats the print range in the dashboard timezone, and an unset range as Invalid date", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      const start = Date.UTC(2023, 0, 1, 10, 5) * 1000;
+      wrapper.vm.currentTimeObj = {
+        start_time: new Date(start),
+        end_time: new Date(start + 3_600_000_000),
+      };
+      const zone = wrapper.vm.store.state.timezone;
+      wrapper.vm.store.state.timezone = "Asia/Kolkata";
+      wrapper.vm.refreshPanelRequest("p1", false);
+      expect(wrapper.vm.timeString.replace(/\s+/g, " ").trim()).toBe(
+        "2023/01/01 15:35 - 2023/01/01 16:35",
+      );
+
+      wrapper.vm.currentTimeObj = {};
+      expect(() => wrapper.vm.refreshPanelRequest("p1", false)).not.toThrow();
+      expect(wrapper.vm.timeString.replace(/\s+/g, " ").trim()).toBe("Invalid date - Invalid date");
+      wrapper.vm.store.state.timezone = zone;
     });
 
     it("should display time string in print mode", async () => {

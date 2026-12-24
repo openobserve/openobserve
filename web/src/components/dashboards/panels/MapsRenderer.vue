@@ -23,6 +23,7 @@
 
 <script lang="ts">
 import { defineComponent, ref, onMounted, watch, onUnmounted, nextTick } from "vue";
+import { throttle } from "lodash-es";
 import * as echarts from "echarts/core";
 import { MapChart } from "echarts/charts";
 import { ToolboxComponent, TooltipComponent, VisualMapComponent } from "echarts/components";
@@ -66,12 +67,16 @@ export default defineComponent({
     const chartRef: any = ref(null);
     let chart: any;
 
-    const windowResizeEventCallback = async () => {
-      await nextTick();
-      if (chart) {
-        chart.resize();
-      }
-    };
+    const windowResizeEventCallback = throttle(
+      async () => {
+        await nextTick();
+        if (chart) {
+          chart.resize();
+        }
+      },
+      100,
+      { leading: true, trailing: true },
+    );
 
     const DEFAULT_MAP_OPTIONS = {
       backgroundColor: "transparent",
@@ -150,6 +155,7 @@ export default defineComponent({
 
     onUnmounted(() => {
       window.removeEventListener("resize", windowResizeEventCallback);
+      windowResizeEventCallback.cancel();
       if (chart) chart?.dispose();
     });
 
@@ -161,7 +167,6 @@ export default defineComponent({
           chart?.setOption(withChartFont(currentOptions(currentView())), true);
         }
       },
-      { deep: true },
     );
     return { chartRef, fractionalPixelRatio };
   },

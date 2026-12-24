@@ -146,6 +146,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
+import { setVisibleInterval } from "@/utils/visibleInterval";
 
 export default defineComponent({
   name: "AutoRefreshInterval",
@@ -186,7 +187,7 @@ export default defineComponent({
     const { t } = useI18nTyped();
 
     const btnRefreshInterval = ref(false);
-    let intervalInstance = 0;
+    let stopInterval: () => void = () => {};
 
     const isDisabled = (value: number) => {
       return value < props.minRefreshInterval;
@@ -300,7 +301,7 @@ export default defineComponent({
 
     const resetTimers = () => {
       // first reset the current interval callback
-      clearInterval(intervalInstance);
+      stopInterval();
 
       // return if the interval value is zero
       if (selectedValue.value == 0 || !props.trigger) {
@@ -308,9 +309,7 @@ export default defineComponent({
       }
 
       // if we have the value, continue and set the interval
-      intervalInstance = window?.setInterval(() => {
-        emit("trigger");
-      }, selectedValue.value * 1000);
+      stopInterval = setVisibleInterval(() => emit("trigger"), selectedValue.value * 1000);
     };
 
     const minRangeRestrictionMessageVal = computed(() =>
@@ -323,11 +322,11 @@ export default defineComponent({
     });
 
     onDeactivated(() => {
-      clearInterval(intervalInstance);
+      stopInterval();
     });
 
     onUnmounted(() => {
-      clearInterval(intervalInstance);
+      stopInterval();
     });
 
     return {

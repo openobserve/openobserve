@@ -651,6 +651,40 @@ describe("ChartRenderer", () => {
       });
     });
 
+    it("publishes the hovered point of the drawn options without cloning them, and follows new options", async () => {
+      const echarts = await import("echarts/core");
+      const setIndex = vi.fn();
+      const hovered = ref<any>({ panelId: "p1", seriesIndex: -1, dataIndex: -1, setIndex });
+      const dataAt = (x: number) => ({
+        options: { series: [{ type: "line", data: [[x, 1]] }] },
+        extras: { panelId: "p1", isTimeSeries: true },
+      });
+      const chartWrapper = mount(ChartRenderer, {
+        props: { data: dataAt(100), renderType: "canvas", height: "100%" },
+        global: { plugins: [i18n], provide: { store, hoveredSeriesState: hovered } },
+      });
+      await flushPromises();
+      const mockChart = vi.mocked(echarts.init).mock.results.at(-1)?.value;
+      const onHighlight = vi
+        .mocked(mockChart.on)
+        .mock.calls.filter(([event]: any[]) => event === "highlight")
+        .at(-1)?.[1];
+      const hover = () => onHighlight({ batch: [{ seriesIndex: 0, dataIndex: 0 }] });
+
+      vi.mocked(mockChart.getOption).mockClear();
+      hover();
+      expect(setIndex).toHaveBeenLastCalledWith(0, 0, "p1", 100);
+
+      await chartWrapper.setProps({ data: dataAt(200) });
+      await flushPromises();
+      await vi.waitFor(() => {
+        hover();
+        expect(setIndex).toHaveBeenLastCalledWith(0, 0, "p1", 200);
+      });
+      expect(mockChart.getOption).not.toHaveBeenCalled();
+      chartWrapper.unmount();
+    });
+
     describe.each(["UTC", "America/Los_Angeles"])("crosshair from another panel in %s", (tz) => {
       const sampleMs = [0, 30, 60, 90].map((s) => 1_700_000_000_000 + s * 1000);
 

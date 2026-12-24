@@ -737,6 +737,20 @@ describe("CustomNode.vue", () => {
       expect(vm.showButtons).toBe(true);
     });
 
+    it("drops the pending hide when the node unmounts", async () => {
+      wrapper = createWrapper();
+      const nodeEl = wrapper.find('[data-test="pipeline-node-default-function-node"]');
+      vi.useFakeTimers();
+      try {
+        await nodeEl.trigger("mouseleave");
+        expect(vi.getTimerCount()).toBe(1);
+        wrapper.unmount();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("hides action buttons initially (v-show=false)", () => {
       wrapper = createWrapper();
       const vm = wrapper.vm as any;

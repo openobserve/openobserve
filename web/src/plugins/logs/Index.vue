@@ -949,6 +949,7 @@ import { logsUtils } from "@/composables/useLogs/logsUtils";
 import { addLogsCellFilter } from "@/components/common/fieldPanel/logs/logsValueFilters";
 import { onBeforeAppReload } from "@/utils/beforeAppReload";
 import { searchState } from "@/composables/useLogs/searchState";
+import { snapshotQueryResults } from "@/utils/logs/queryResultsSnapshot";
 import { useSearchStream } from "@/composables/useLogs/useSearchStream";
 import usePatterns from "@/composables/useLogs/usePatterns";
 import {
@@ -1619,6 +1620,7 @@ export default defineComponent({
             ...searchObj,
             data: {
               ...searchObj.data,
+              queryResults: {},
               histogram: {
                 ...searchObj.data?.histogram,
                 breakdownSeries:
@@ -1627,6 +1629,7 @@ export default defineComponent({
             },
           };
           let savedSearchObj = JSON.parse(JSON.stringify(serializableSearchObj));
+          savedSearchObj.data.queryResults = snapshotQueryResults(searchObj.data.queryResults);
           savedSearchObj.loading = false;
           savedSearchObj.loadingHistogram = false;
           savedSearchObj.loadingCounter = false;
@@ -5080,6 +5083,10 @@ export default defineComponent({
       () => [isResultsStale.value, !!searchObj.meta.autoRunBlocked],
       () => autoRun.engine.checkRefreshResume(),
     );
+    // Live mode skips its ticks in a hidden tab; the first look at the tab replays one.
+    const resumeRefreshOnReturn = () => autoRun.engine.checkRefreshResume();
+    document.addEventListener("visibilitychange", resumeRefreshOnReturn);
+    onBeforeUnmount(() => document.removeEventListener("visibilitychange", resumeRefreshOnReturn));
 
     watch(
       () => autoRun.readSignature(),

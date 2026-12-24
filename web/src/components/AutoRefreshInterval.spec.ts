@@ -202,16 +202,39 @@ describe("AutoRefreshInterval", () => {
       vi.stubGlobal("clearInterval", mockClearInterval);
 
       wrapper = createWrapper({
-        modelValue: 60,
+        modelValue: 0,
         trigger: true,
       });
+      await wrapper.setProps({ modelValue: 60 });
 
       // Change to 0 to stop timer
       await wrapper.setProps({ modelValue: 0 });
 
-      expect(mockClearInterval).toHaveBeenCalled();
+      expect(mockClearInterval).toHaveBeenCalledWith(999);
 
       vi.unstubAllGlobals();
+    });
+
+    it("triggers once on return to a tab that missed ticks, and never after unmount", async () => {
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      const show = () => document.dispatchEvent(new Event("visibilitychange"));
+      const onTrigger = vi.fn();
+      wrapper = createWrapper({ modelValue: 0, trigger: true, onTrigger });
+      await wrapper.setProps({ modelValue: 5 });
+      vi.advanceTimersByTime(20_000);
+      expect(onTrigger).not.toHaveBeenCalled();
+
+      visibility.mockReturnValue("visible");
+      show();
+      expect(onTrigger).toHaveBeenCalledTimes(1);
+
+      visibility.mockReturnValue("hidden");
+      vi.advanceTimersByTime(5000);
+      wrapper.unmount();
+      visibility.mockReturnValue("visible");
+      show();
+      expect(onTrigger).toHaveBeenCalledTimes(1);
+      visibility.mockRestore();
     });
 
     it("should test component reactivity and watch behavior", async () => {

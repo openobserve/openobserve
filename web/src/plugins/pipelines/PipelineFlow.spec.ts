@@ -408,6 +408,20 @@ describe("PipelineFlow.vue", () => {
     expect(mockFitView).toHaveBeenCalledWith({ padding: 0.1 });
   });
 
+  it("does not fit the view after the canvas unmounts", async () => {
+    wrapper = mountComponent();
+    const clear = vi.spyOn(globalThis, "clearTimeout");
+    const set = vi.spyOn(globalThis, "setTimeout");
+    wrapper.unmount();
+    wrapper = mountComponent();
+    const fitCall = set.mock.calls.findIndex(([, delay]) => delay === 100);
+    const fitTimer = set.mock.results[fitCall].value;
+    wrapper.unmount();
+    expect(clear).toHaveBeenCalledWith(fitTimer);
+    clear.mockRestore();
+    set.mockRestore();
+  });
+
   // Test 26: onMounted lifecycle hook behavior with <= 4 nodes
   it("should call fitView with padding 1 when nodes <= 4 on mount", async () => {
     mockPipelineObj.currentSelectedPipeline.nodes = [{ id: "node1" }];

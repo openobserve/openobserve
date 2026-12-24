@@ -1557,6 +1557,7 @@ export function createAutoRun(deps: AutoRunDeps) {
 
   registerRefreshPause(() => isResultsStale());
   registerRefreshPause(() => !!meta.autoRunBlocked);
+  registerRefreshPause(() => document.visibilityState === "hidden");
 
   return {
     isAutoRunActive: () => isAutoRunActive(config(), meta),

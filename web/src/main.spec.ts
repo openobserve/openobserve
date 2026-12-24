@@ -38,8 +38,10 @@ vi.mock("./aws-exports", () => ({ default: {} }));
 vi.mock("@openobserve/browser-rum", () => ({ openobserveRum: { init: rumInit } }));
 vi.mock("@openobserve/browser-logs", () => ({ openobserveLogs: { init: logsInit } }));
 vi.mock("./services/reodotdev_analytics", () => ({ useReo: () => ({ reoInit }) }));
-vi.mock("./composables/contextProviders", () => ({
+vi.mock("./composables/contextProviders/registry", () => ({
   contextRegistry: { register: vi.fn() },
+}));
+vi.mock("./composables/contextProviders/defaultContextProvider", () => ({
   createDefaultContextProvider: vi.fn(),
 }));
 vi.mock("./utils/buildVersionChecker", () => ({

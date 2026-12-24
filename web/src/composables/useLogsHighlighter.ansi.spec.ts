@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi } from "vitest";
+import { watchEffect } from "vue";
 import { useLogsHighlighter } from "./useLogsHighlighter";
 
 vi.mock("vuex", () => ({ useStore: () => ({ state: {} }) }));
@@ -71,5 +72,13 @@ describe("useLogsHighlighter ANSI rendering", () => {
   it("highlights a search match inside a coloured segment", async () => {
     const el = await render({ body: "\u001b[36mcached tenant" }, "match_all('tenant')");
     expect(el.querySelector(".text-log-ansi-cyan .log-highlighted")?.textContent).toBe("tenant");
+  });
+
+  it("tells readers about every finished chunk", async () => {
+    const { processedResults, processHitsInChunks } = useLogsHighlighter(((k: string) => k) as any);
+    const counts: number[] = [];
+    watchEffect(() => counts.push(Object.keys(processedResults.value).length), { flush: "sync" });
+    await processHitsInChunks([{ a: 1 }, { a: 2 }], [{ id: "source" }], false, "", 1);
+    expect(counts).toEqual([0, 1, 2]);
   });
 });

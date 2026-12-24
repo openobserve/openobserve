@@ -161,6 +161,25 @@ describe("TraceLanes", () => {
     ]);
   });
 
+  it("cancels the lane queries of the previous spans on reload, and the last ones on unmount", async () => {
+    findRelatedTelemetry.mockResolvedValue(null);
+    metricsQueryRange.mockReturnValue(new Promise(() => {}));
+    metricsQuery.mockReturnValue(new Promise(() => {}));
+    const wrapper = mountLanes(spans({ k8s_pod_name: "api-0" }));
+    await flushPromises();
+    const first: AbortSignal = metricsQueryRange.mock.calls[0][0].signal;
+    expect(first.aborted).toBe(false);
+
+    await wrapper.setProps({ spans: spans({ span_id: "other", k8s_pod_name: "api-1" }) });
+    await flushPromises();
+    const second: AbortSignal = metricsQueryRange.mock.calls[1][0].signal;
+    expect(first.aborted).toBe(true);
+    expect(second.aborted).toBe(false);
+
+    wrapper.unmount();
+    expect(second.aborted).toBe(true);
+  });
+
   it("shows the restart inside the axis when the scrape grid puts the rise after the spans", async () => {
     findRelatedTelemetry.mockResolvedValue(null);
     metricsQueryRange.mockResolvedValue({

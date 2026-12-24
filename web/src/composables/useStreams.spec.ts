@@ -439,6 +439,13 @@ describe("useStreams Composable", () => {
       expect(result).toBeNull();
     });
 
+    it("should not list the streams of every type when the type is missing", async () => {
+      vi.mocked(StreamService.nameList).mockClear();
+      expect(await streamsInstance.getStream("test-stream", "", true)).toBeNull();
+      await flushPromises();
+      expect(StreamService.nameList).not.toHaveBeenCalled();
+    });
+
     it("should get stream with schema when requested", async () => {
       // Set up stream in cache
       mockStore.state.streams.logs = {

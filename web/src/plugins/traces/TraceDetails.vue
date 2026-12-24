@@ -2687,13 +2687,11 @@ export default defineComponent({
       () => props.spanListProp,
       (newSpanList) => {
         if (props.mode === "embedded" && newSpanList.length > 0) {
-          // spanList is never[] in useTraces state; widen container to accept spans.
-          (searchObj.data.traceDetails as { spanList: unknown[] }).spanList = newSpanList;
+          searchObj.data.traceDetails.spanList = newSpanList;
           updateSelectedServices();
           buildTracesTree();
         }
       },
-      { deep: true },
     );
 
     // Watch for trace ID changes in embedded mode
@@ -2887,8 +2885,7 @@ export default defineComponent({
       // If embedded mode with span list provided, skip fetching
       if (props.mode === "embedded" && props.spanListProp.length > 0) {
         // Use provided span list directly
-        // spanList is never[] in useTraces state; widen container to accept spans.
-        (searchObj.data.traceDetails as { spanList: unknown[] }).spanList = props.spanListProp;
+        searchObj.data.traceDetails.spanList = props.spanListProp;
 
         // Set up minimal trace metadata from span list
         if (props.spanListProp.length > 0) {
@@ -3183,8 +3180,7 @@ export default defineComponent({
         (span: any) => !nativeIds.has(span.span_id) || firstPageSpanIds.has(span.span_id),
       );
       const keptRumIds = new Set(keptRum.map((span: any) => span.span_id));
-      // spanList is never[] in useTraces state; widen container to accept spans.
-      (searchObj.data.traceDetails as { spanList: unknown[] }).spanList = [
+      searchObj.data.traceDetails.spanList = [
         ...keptRum,
         ...nativeSpans.filter((span) => !keptRumIds.has(span.span_id)),
       ];

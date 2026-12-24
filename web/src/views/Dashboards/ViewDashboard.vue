@@ -748,7 +748,7 @@ import {
   findDashboardFolderId,
 } from "../../utils/commons.ts";
 import { generateDurationLabel, getConsumableRelativeTime } from "../../utils/date";
-import { parseCalendarToken } from "@/utils/dashboard/calendarPeriods";
+import { parseCalendarToken, safeTimezone } from "@/utils/dashboard/calendarPeriods";
 import { useRoute } from "vue-router";
 import { useListBackNavigation } from "@/composables/useListBackNavigation";
 import { deletePanel } from "../../utils/commons";
@@ -799,6 +799,7 @@ import { draftSignOutForced } from "@/utils/drafts/draftSession";
 import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
 import { useDraftLabel } from "@/components/common/drafts/useDraftLabel";
 import { useLoading } from "@/composables/useLoading";
+import { formatInTimeZone } from "date-fns-tz";
 import { isEqual } from "lodash-es";
 import { panelRefreshTargets } from "@/utils/dashboard/customChartRun";
 import { findPanelById } from "@/utils/dashboard/findPanel";
@@ -983,8 +984,6 @@ export default defineComponent({
     // and we'll receive a reference to it via the @variablesManagerReady event
     const variablesManager = ref(null);
 
-    let moment: any = () => {};
-
     const folderNameFromFolderId = computed(() => {
       if (store.state.organizationData.folders.length === 0) {
         return "";
@@ -995,11 +994,6 @@ export default defineComponent({
         )?.name ?? "default"
       );
     });
-
-    const importMoment = async () => {
-      const momentModule: any = await import("moment-timezone");
-      moment = momentModule.default;
-    };
 
     const scheduledReports = ref([]);
     const isLoadingReports = ref(false);
@@ -1042,8 +1036,7 @@ export default defineComponent({
       return runId.value;
     };
 
-    onBeforeMount(async () => {
-      await importMoment();
+    onBeforeMount(() => {
       setTimeString();
     });
 
@@ -1312,15 +1305,18 @@ export default defineComponent({
       }
     });
 
+    // formatInTimeZone throws on an invalid date or zone, and the range is unset until the picker resolves it.
+    const formatRangeEdge = (time: any) => {
+      const date = new Date(time?.getTime() / 1000);
+      return Number.isNaN(date.getTime())
+        ? "Invalid date"
+        : formatInTimeZone(date, safeTimezone(store.state.timezone), "yyyy/MM/dd HH:mm");
+    };
+
     const setTimeString = () => {
-      if (!moment()) return;
-      timeString.value = ` ${moment(currentTimeObj.value?.start_time?.getTime() / 1000)
-        .tz(store.state.timezone)
-        .format("YYYY/MM/DD HH:mm")}
+      timeString.value = ` ${formatRangeEdge(currentTimeObj.value?.start_time)}
               -
-               ${moment(currentTimeObj.value?.end_time?.getTime() / 1000)
-                 .tz(store.state.timezone)
-                 .format("YYYY/MM/DD HH:mm")}
+               ${formatRangeEdge(currentTimeObj.value?.end_time)}
 
                   `;
     };
@@ -2741,7 +2737,7 @@ export default defineComponent({
           ? formatRelativePeriod(selectedDate.value?.relativeTimePeriod, t)
           : null;
       if (relative) return relative;
-      // Until the picker resolves the range, moment formats it as "Invalid date".
+      // Until the picker resolves the range, it reads "Invalid date".
       const start = currentTimeObj.value?.start_time?.getTime?.();
       const end = currentTimeObj.value?.end_time?.getTime?.();
       if (
