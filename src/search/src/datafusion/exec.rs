@@ -61,7 +61,7 @@ use crate::{
     datafusion::{
         datasource::{listing_adapter::ListingTableAdapter, uniontable::NewUnionTable},
         sort_order::FileSortOrder,
-        storage::file_statistics_cache,
+        storage::{file_metadata_cache, file_statistics_cache},
     },
     index::IndexCondition,
 };
@@ -155,14 +155,11 @@ pub async fn create_runtime_env(trace_id: &str, memory_limit: usize) -> Result<R
     let cfg = get_config();
     let mut builder =
         RuntimeEnvBuilder::new().with_object_store_registry(Arc::new(object_store_registry));
-    let file_stat_cache_size = memory_budget().quota(MemoryConsumer::DataFusionFileStat);
-    if file_stat_cache_size > 0 {
-        let cache_config = CacheManagerConfig::default();
-        let cache_config = cache_config
-            .with_file_statistics_cache(Some(file_statistics_cache::GLOBAL_CACHE.clone()))
-            .with_file_statistics_cache_limit(file_stat_cache_size);
-        builder = builder.with_cache_manager(cache_config);
-    }
+    let budget = memory_budget();
+    builder = builder.with_cache_manager(cache_manager_config(
+        budget.quota(MemoryConsumer::DataFusionFileStat),
+        budget.quota(MemoryConsumer::DataFusionFileMeta),
+    ));
 
     let memory_size = std::cmp::max(DATAFUSION_MIN_MEM, memory_limit);
     let mem_pool =
@@ -613,6 +610,22 @@ impl fmt::Display for ScanKey {
     }
 }
 
+/// Installs each process-wide cache that has a quota; the others stay DataFusion's own per query.
+fn cache_manager_config(file_stat_quota: usize, file_meta_quota: usize) -> CacheManagerConfig {
+    let mut config = CacheManagerConfig::default();
+    if file_stat_quota > 0 {
+        config = config
+            .with_file_statistics_cache(Some(file_statistics_cache::GLOBAL_CACHE.clone()))
+            .with_file_statistics_cache_limit(file_stat_quota);
+    }
+    if file_meta_quota > 0 {
+        config = config
+            .with_file_metadata_cache(Some(file_metadata_cache::GLOBAL_CACHE.clone()))
+            .with_metadata_cache_limit(file_meta_quota);
+    }
+    config
+}
+
 /// The partitions and memory a query session gets: 0 partitions means `cpu_num`, the work group
 /// may shrink both, and partitions never fall below `DATAFUSION_MIN_PARTITIONS`.
 async fn resolve_resources(
@@ -718,6 +731,24 @@ mod tests {
         assert!(config.options().execution.split_file_groups_by_statistics);
 
         Ok(())
+    }
+
+    #[test]
+    fn test_zero_file_meta_quota_keeps_the_per_query_footer_cache() {
+        let default = CacheManagerConfig::default();
+        let off = cache_manager_config(0, 0);
+        assert!(off.file_metadata_cache.is_none());
+        assert_eq!(off.metadata_cache_limit, default.metadata_cache_limit);
+        assert!(off.file_statistics_cache.is_none());
+        assert_eq!(
+            off.file_statistics_cache_limit,
+            default.file_statistics_cache_limit
+        );
+
+        let on = cache_manager_config(0, 1024);
+        assert!(on.file_metadata_cache.is_some());
+        assert_eq!(on.metadata_cache_limit, 1024);
+        assert!(on.file_statistics_cache.is_none());
     }
 
     #[tokio::test]

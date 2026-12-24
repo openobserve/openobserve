@@ -316,6 +316,7 @@ mod tests {
             file_format::{FileFormat as DataFusionFileFormat, parquet::ParquetFormat},
             listing::{ListingOptions, ListingTableUrl},
         },
+        execution::{cache::cache_manager::CacheManagerConfig, runtime_env::RuntimeEnvBuilder},
         physical_plan::{ExecutionPlanProperties, collect, displayable},
         prelude::{SessionConfig, SessionContext},
     };
@@ -898,6 +899,10 @@ mod tests {
             file::metadata::PageIndexPolicy,
         };
 
+        use crate::datafusion::storage::{
+            file_metadata_cache::FileMetadataCache, file_statistics_cache::FileStatisticsCache,
+        };
+
         // 16 high-entropy hex chars derived from the row and column
         let value = |row: usize, col: u64| -> String {
             let z = ((row as u64) << 4 | col).wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -1002,65 +1007,70 @@ mod tests {
         crate::datafusion::storage::file_list::set(&trace_key, vec![file_key]).await;
 
         let expected = batch(selected);
-        let cache =
-            Arc::new(crate::datafusion::storage::file_statistics_cache::FileStatisticsCache::new());
-        for scan in ["cold", "warm"] {
-            let ctx = DataFusionContextBuilder::new()
-                .trace_id("page_reads")
-                .sort_order(FileSortOrder::None)
-                .build(1)
-                .await
-                .unwrap();
-            let url = ListingTableUrl::parse(format!("file://{}/", file_dir.display())).unwrap();
-            let config = ListingTableConfig::new(url)
-                .with_listing_options(ListingOptions::new(Arc::new(ParquetFormat::default())))
-                .with_schema(schema.clone());
-            let table = ListingTableAdapter::try_new(
-                config,
-                "page_reads".to_string(),
-                FileSortOrder::None,
-                None,
-                None,
-                1,
-            )
-            .unwrap()
-            .with_cache(Some(cache.clone()));
-            let plan = table.scan(&ctx.state(), None, &[], None).await.unwrap();
-            let metadata_cache = ctx.runtime_env().cache_manager.get_file_metadata_cache();
-            let cached = metadata_cache.list_entries();
-            let batches = collect(plan.clone(), ctx.task_ctx()).await.unwrap();
-
-            let rows = arrow::compute::concat_batches(&schema, &batches).unwrap();
-            assert_eq!(rows, expected, "{scan} scan");
-            let metrics = plan.metrics().unwrap();
-            let scanned = metrics.sum_by_name("bytes_scanned").unwrap().as_usize();
-            if scan == "cold" {
-                // the planner's statistics read loads the page index into the per-query metadata
-                // cache, so the reader fetches only pages (first query of a file)
-                assert_eq!(cache.len(), 1, "cold scan must fill the statistics cache");
-                assert_eq!(
-                    cached.len(),
+        // an own cache per case, so neither the memory budget nor other tests can evict the footer
+        let shared = CacheManagerConfig::default()
+            .with_file_metadata_cache(Some(Arc::new(FileMetadataCache::new(1 << 20))))
+            .with_metadata_cache_limit(1 << 20);
+        let per_query = CacheManagerConfig::default();
+        for (footer_cache, cache_config) in [("shared", shared), ("per query", per_query)] {
+            let cache = Arc::new(FileStatisticsCache::new());
+            for scan in ["cold", "warm"] {
+                let case = format!("{footer_cache} footer cache, {scan} scan");
+                let ctx = DataFusionContextBuilder::new()
+                    .trace_id("page_reads")
+                    .sort_order(FileSortOrder::None)
+                    .build(1)
+                    .await
+                    .unwrap();
+                let runtime = RuntimeEnvBuilder::from_runtime_env(&ctx.runtime_env())
+                    .with_cache_manager(cache_config.clone())
+                    .build_arc()
+                    .unwrap();
+                let ctx = SessionContext::new_with_config_rt(ctx.copied_config(), runtime);
+                let url =
+                    ListingTableUrl::parse(format!("file://{}/", file_dir.display())).unwrap();
+                let config = ListingTableConfig::new(url)
+                    .with_listing_options(ListingOptions::new(Arc::new(ParquetFormat::default())))
+                    .with_schema(schema.clone());
+                let table = ListingTableAdapter::try_new(
+                    config,
+                    "page_reads".to_string(),
+                    FileSortOrder::None,
+                    None,
+                    None,
                     1,
-                    "cold scan: planner reads the file metadata"
-                );
-                let entry = cached.values().next().unwrap();
-                assert_eq!(entry.value.file_metadata.extra_info()["page_index"], "true");
-                assert!(
-                    scanned <= needed,
-                    "cold scan: scanned {scanned} > needed {needed}"
-                );
-            } else {
-                // statistics come from the cache, so the planner reads no Parquet metadata and
-                // the reader must load the offset index itself, which `offset_index_span` covers
-                assert!(
-                    cached.is_empty(),
-                    "warm scan: planner read Parquet metadata"
-                );
-                assert!(
-                    scanned <= needed + offset_index_span,
-                    "warm scan: scanned {scanned} > {}",
-                    needed + offset_index_span
-                );
+                )
+                .unwrap()
+                .with_cache(Some(cache.clone()));
+                let plan = table.scan(&ctx.state(), None, &[], None).await.unwrap();
+                let metadata_cache = ctx.runtime_env().cache_manager.get_file_metadata_cache();
+                let cached = metadata_cache.list_entries();
+                let batches = collect(plan.clone(), ctx.task_ctx()).await.unwrap();
+
+                let rows = arrow::compute::concat_batches(&schema, &batches).unwrap();
+                assert_eq!(rows, expected, "{case}");
+                let metrics = plan.metrics().unwrap();
+                let scanned = metrics.sum_by_name("bytes_scanned").unwrap().as_usize();
+                if scan == "warm" && footer_cache == "per query" {
+                    // statistics are cached, so the planner reads no Parquet metadata and the
+                    // reader loads the offset index itself, which `offset_index_span` covers
+                    assert!(cached.is_empty(), "{case}: planner read Parquet metadata");
+                    assert!(
+                        scanned > needed && scanned <= needed + offset_index_span,
+                        "{case}: scanned {scanned}, needed {needed} + {offset_index_span}"
+                    );
+                } else {
+                    // the planner's statistics read (cold) or an earlier query (warm) left the page
+                    // index in the footer cache, so the reader fetches only pages
+                    assert_eq!(cache.len(), 1, "{case}: statistics cache");
+                    assert_eq!(cached.len(), 1, "{case}: footer cache");
+                    let entry = cached.values().next().unwrap();
+                    assert_eq!(entry.value.file_metadata.extra_info()["page_index"], "true");
+                    assert!(
+                        scanned <= needed,
+                        "{case}: scanned {scanned} > needed {needed}"
+                    );
+                }
             }
         }
         crate::datafusion::storage::file_list::clear(&trace_key);
