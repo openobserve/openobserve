@@ -64,6 +64,32 @@ export const httpUrlOrTemplate = (
       message: t("synthetics.validation.urlInvalid"),
     });
 
+/** Why a cron cannot be saved, or "". Blank or too short only; the server judges the rest. */
+export function cronSaveError(t: Translate, cron = ""): string {
+  const written = cron.trim();
+  if (!written) return t("reports.validation.invalidCron");
+  if (written.startsWith("@") || written.split(/\s+/).length >= 6) return "";
+  return t("reports.validation.cronSixFields");
+}
+
+/** Each schedule type is checked on its own field only; an unset interval saves as the default. */
+export const checkSchedule = (t: Translate) =>
+  z
+    .object({
+      type: z.string(),
+      cron: z.string().optional(),
+      intervalValue: z.number().optional(),
+    })
+    .superRefine(({ type, cron, intervalValue = 1 }, ctx) => {
+      if (type === "cron") {
+        const message = cronSaveError(t, cron);
+        if (message) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["cron"], message });
+      } else if (!Number.isInteger(intervalValue) || intervalValue < 1) {
+        const message = t("synthetics.validation.wholeNumberMin", { min: 1 });
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+      }
+    });
+
 export const makeBrowserCheckGateSchema = (t: Translate) =>
   z.object({
     name: z.string().min(1, t("synthetics.validation.nameRequired")).trim(),
@@ -76,6 +102,7 @@ export const makeBrowserCheckSaveSchema = (t: Translate) =>
       name: z.string().min(1, t("synthetics.validation.nameRequired")).trim(),
       url: httpUrlOrTemplate(t),
       locations: z.array(z.string()).min(1, t("synthetics.validation.locationsRequired")),
+      schedule: checkSchedule(t).optional(),
       journey: z
         .array(
           z.object({

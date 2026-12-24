@@ -122,6 +122,31 @@ describe("makeProtocolCheckSaveSchema", () => {
     }
   });
 
+  it.each(TYPES)("checks a %s cron only while the schedule is a cron", (type) => {
+    expect(errors(type, { schedule: { type: "cron" } })).toEqual({
+      "schedule.cron": "reports.validation.invalidCron",
+    });
+    expect(errors(type, { schedule: { type: "cron", cron: "*/5 * * * *" } })).toEqual({
+      "schedule.cron": "reports.validation.cronSixFields",
+    });
+    // The server judges everything else, so a cron it accepts is never refused here.
+    for (const cron of ["@daily", " 0  0\t9 * * MONDAY ", "0 0 0 1 1 * 2030", "0 99 * * * *"]) {
+      expect(errors(type, { schedule: { type: "cron", cron } }), cron).toEqual({});
+    }
+    expect(errors(type, { schedule: { type: "interval", cron: "" } })).toEqual({});
+  });
+
+  it.each(TYPES)("requires a whole %s interval of at least 1 while it is in use", (type) => {
+    const withInterval = (intervalValue: number, schedule = "interval") =>
+      errors(type, { schedule: { type: schedule, intervalValue, cron: "@daily" } });
+    expect(withInterval(1)).toEqual({});
+    for (const value of [0, -1, 1.5])
+      expect(withInterval(value), String(value)).toEqual({
+        schedule: "synthetics.validation.wholeNumberMin",
+      });
+    expect(withInterval(0, "cron")).toEqual({});
+  });
+
   it("requires a username once HTTP basic auth is on, and never a password", () => {
     expect(errors("http", { auth: { type: "basic", username: " ", password: "x" } })).toEqual({
       "auth.username": "synthetics.validation.usernameRequired",

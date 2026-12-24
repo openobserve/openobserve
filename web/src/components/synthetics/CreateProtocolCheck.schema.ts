@@ -15,6 +15,7 @@
 
 import { z } from "zod";
 import {
+  checkSchedule,
   httpUrlOrTemplate,
   type Translate,
 } from "@/components/synthetics/CreateBrowserTest.schema";
@@ -92,5 +93,6 @@ export const makeProtocolCheckSaveSchema = (t: Translate, type: ProtocolCheckTyp
         ? httpUrlOrTemplate(t, t("synthetics.validation.targetUrlRequired"))
         : hostTarget(t),
     locations: z.array(z.string()).min(1, t("synthetics.validation.locationsRequired")),
+    schedule: checkSchedule(t),
     ...typeShape(t, type),
   });

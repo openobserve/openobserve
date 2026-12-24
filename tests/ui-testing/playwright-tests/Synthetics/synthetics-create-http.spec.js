@@ -144,7 +144,7 @@ test.describe('Synthetics create — HTTP', { tag: ['@synthetics', '@all'] }, ()
     await pm.syntheticsCreatePage.gotoCreate(ORG, 'http');
     await pm.syntheticsCreatePage.fillName(cronName);
     await pm.syntheticsCreatePage.fillTarget('https://example.com');
-    // The cron hint is client-side only (six fields, seconds first) and never blocks save.
+    // Six fields, seconds first; fewer block the save.
     await pm.syntheticsCreatePage.setCron('bad');
     await pm.syntheticsCreatePage.expectCronError(true);
     await pm.syntheticsCreatePage.setCron('0 */10 * * * *');

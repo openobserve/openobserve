@@ -428,6 +428,15 @@ watch(
   },
 );
 
+// Leaving a schedule type drops its errors, so choosing it again is quiet.
+watch(
+  () => check.value.schedule?.type,
+  () => {
+    const { schedule: _schedule, "schedule.cron": _cron, ...rest } = validationErrors.value;
+    validationErrors.value = rest;
+  },
+);
+
 onMounted(async () => {
   fetchFolders();
   fetchLocations();
