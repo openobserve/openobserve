@@ -973,6 +973,22 @@ pub async fn handle_otlp_request(
                 }
                 let span_id: String =
                     SpanId::from_bytes(span.span_id.try_into().unwrap()).to_string();
+                let start_time: u64 = span.start_time_unix_nano;
+                let timestamp = (start_time / 1000) as i64;
+                if timestamp < min_ts {
+                    log::error!(
+                        "[TRACES:OTLP] skipping span with timestamp older than allowed retention period, org_id: {org_id}, trace_id: {trace_id}"
+                    );
+                    partial_success.rejected_spans += 1;
+                    continue;
+                }
+                if timestamp > max_ts {
+                    log::error!(
+                        "[TRACES:OTLP] skipping span with timestamp newer than allowed retention period, org_id: {org_id}, trace_id: {trace_id}"
+                    );
+                    partial_success.rejected_spans += 1;
+                    continue;
+                }
                 let mut span_ref = HashMap::new();
                 if !span.parent_span_id.is_empty()
                     && span.parent_span_id.len() == SPAN_ID_BYTES_COUNT
@@ -984,7 +1000,6 @@ pub async fn handle_otlp_request(
                     );
                     span_ref.insert(REF_TYPE.to_string(), "ChildOf".to_string());
                 }
-                let start_time: u64 = span.start_time_unix_nano;
                 let end_time: u64 = span.end_time_unix_nano;
                 let mut span_att_map: HashMap<String, json::Value> = HashMap::new();
                 for span_att in span.attributes {
@@ -1093,21 +1108,6 @@ pub async fn handle_otlp_request(
                     })
                 }
 
-                let timestamp = (start_time / 1000) as i64;
-                if timestamp < min_ts {
-                    log::error!(
-                        "[TRACES:OTLP] skipping span with timestamp older than allowed retention period, org_id: {org_id}, trace_id: {trace_id}"
-                    );
-                    partial_success.rejected_spans += 1;
-                    continue;
-                }
-                if timestamp > max_ts {
-                    log::error!(
-                        "[TRACES:OTLP] skipping span with timestamp newer than allowed retention period, org_id: {org_id}, trace_id: {trace_id}"
-                    );
-                    partial_success.rejected_spans += 1;
-                    continue;
-                }
                 if enrich_otlp_span(
                     span.kind,
                     &mut span_att_map,
@@ -4128,6 +4128,76 @@ mod tests {
         assert_eq!(rows[2].2.as_deref(), Some("gpt-4o"));
     }
 
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_handle_otlp_request_does_not_process_an_llm_span_it_rejects_for_its_time() {
+        use config::meta::stream::StreamType;
+        use opentelemetry_proto::tonic::{
+            collector::trace::v1::{ExportTraceServiceRequest, ExportTraceServiceResponse},
+            trace::v1::{ResourceSpans, ScopeSpans, Span},
+        };
+        use prost::Message;
+
+        let org_id = "test_rejected_llm_span_org";
+        let now = chrono::Utc::now().timestamp_nanos_opt().unwrap() as u64;
+        let year = 365 * 24 * 3600 * 1_000_000_000;
+        for (stream, llm_start, is_llm) in [
+            ("test_llm_span_too_old", now - year, false),
+            ("test_llm_span_too_new", now + year, false),
+            ("test_llm_span_in_time", now, true),
+        ] {
+            let span = |id: u8, start, attributes| Span {
+                trace_id: vec![7; 16],
+                span_id: vec![id; 8],
+                name: "s".to_string(),
+                start_time_unix_nano: start,
+                end_time_unix_nano: start + 1000,
+                attributes,
+                ..Default::default()
+            };
+            let request = ExportTraceServiceRequest {
+                resource_spans: vec![ResourceSpans {
+                    scope_spans: vec![ScopeSpans {
+                        spans: vec![
+                            span(1, now, vec![]),
+                            span(2, llm_start, llm_span_attrs("s")),
+                        ],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+            };
+            let answer = super::handle_otlp_request(
+                org_id,
+                request,
+                config::meta::otlp::OtlpRequestType::HttpProtobuf,
+                Some(stream),
+                ingestion_common::IngestUser::from_user_email("a@a.com"),
+            )
+            .await
+            .unwrap();
+            assert_eq!(answer.status(), axum::http::StatusCode::OK);
+            let body = axum::body::to_bytes(answer.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let partial = ExportTraceServiceResponse::decode(body)
+                .unwrap()
+                .partial_success;
+            let rejected = partial.map(|p| (p.rejected_spans, p.error_message));
+            let reason = "Some spans were rejected due to exceeding the allowed retention period";
+            let expected = (!is_llm).then(|| (1, reason.to_string()));
+            assert_eq!(rejected, expected, "{stream}");
+            // the schema cache is refreshed after the answer, so read the store
+            let stored = infra::schema::get_from_db(org_id, stream, StreamType::Traces)
+                .await
+                .unwrap();
+            assert!(!stored.fields().is_empty(), "{stream}");
+            let marked = infra::schema::unwrap_stream_settings(&stored)
+                .is_some_and(|settings| settings.is_llm_stream);
+            assert_eq!(marked, is_llm, "{stream}");
+        }
+    }
+
     // cloud builds reject the unknown test org at the trial check before the columns check
     #[cfg(not(feature = "cloud"))]
     #[tokio::test]
@@ -4453,6 +4523,33 @@ mod tests {
         expected.sort();
         assert_eq!(records, expected);
         assert_ne!(expected[0].0, version_key(org, "checkout", place, "2.4.0"));
+    }
+
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    #[tokio::test]
+    async fn otlp_span_rejected_for_its_time_adds_no_service_observation() {
+        const YEAR_US: u64 = 365 * 24 * 3600 * 1_000_000;
+        for (stream, offset_us, late_service) in [
+            ("svcid_rejected", YEAR_US, false),
+            ("svcid_accepted", 1, true),
+        ] {
+            let spans = vec![(vec![], 0), (llm_span_attrs("late-svc"), offset_us)];
+            let request = identity_request(vec![(vec![], spans)]);
+            assert_eq!(
+                ingest_identity(stream, stream, request).await,
+                axum::http::StatusCode::OK
+            );
+            let mut services: Vec<_> = drained(stream)
+                .into_iter()
+                .map(|row| row.service_name)
+                .collect();
+            services.sort();
+            let mut expected = vec![stream.to_string()];
+            if late_service {
+                expected.insert(0, "late-svc".to_string());
+            }
+            assert_eq!(services, expected);
+        }
     }
 
     #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
