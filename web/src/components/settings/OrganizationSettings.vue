@@ -349,9 +349,6 @@ const saveOrgSettings = async (value: OrganizationSettingsForm) => {
 // Exposed for unit tests that exercise the submit handler directly.
 defineExpose({
   crossLinks,
-  formDirty,
   saveOrgSettings,
-  organizationSettingsSchema,
-  organizationSettingsDefaults,
 });
 </script>

@@ -311,7 +311,6 @@ export default defineComponent({
       store,
       config,
       pipelineDrafts,
-      orgIdentifier,
       activeTab,
       isDetailView,
       breadcrumbLabel,

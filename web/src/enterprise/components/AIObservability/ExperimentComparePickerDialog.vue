@@ -51,7 +51,7 @@ import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import llmExperimentsService, { type LlmExperiment } from "@/services/llm-experiments.service";
+import { type LlmExperiment } from "@/services/llm-experiments.service";
 import { experimentsListQuery } from "@/services/llm-experiments.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import {

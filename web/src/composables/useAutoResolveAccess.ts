@@ -42,5 +42,5 @@ export function useAutoResolveAccess() {
   // waits for the answer, so it does not show and then leave for a person without access.
   const refused = computed(() => [403, 404].includes(autoresolveErrorStatus(saved.error.value)));
   const shown = computed(() => enabled.value && !saved.isPending.value && !refused.value);
-  return { shown, saved };
+  return { shown };
 }

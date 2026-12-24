@@ -487,9 +487,6 @@ defineExpose({
   step,
   isUpdatingCipherKey,
   storeType,
-  cipherKeyTypes,
-  getTypeLabel,
   continueToStep2,
-  closeEditor,
 });
 </script>

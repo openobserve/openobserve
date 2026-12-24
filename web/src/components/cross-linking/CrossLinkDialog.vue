@@ -112,7 +112,6 @@
 
 <script lang="ts">
 import { defineComponent, ref, watch, computed, type PropType } from "vue";
-import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import CrossLinkUserGuide from "./CrossLinkUserGuide.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -161,7 +160,6 @@ export default defineComponent({
   },
   emits: ["update:modelValue", "save", "cancel"],
   setup(props, { emit }) {
-    const store = useStore();
     const { t } = useI18nTyped();
     const dialogVisible = computed({
       get: () => props.modelValue,
@@ -300,7 +298,6 @@ export default defineComponent({
 
     return {
       t,
-      store,
       dialogVisible,
       isEditing,
       // The form is created in setup() and handed to <OForm :form="form">.

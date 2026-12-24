@@ -275,11 +275,7 @@ export default defineComponent({
   setup(props, { emit }) {
     const store: any = useStore();
     const disableColor: any = ref(props.isUpdating ? "grey-5" : "");
-    const indexOptions = ref([]);
     const { t } = useI18nTyped();
-    const editorRef: any = ref(null);
-    let editorobj: any = null;
-    const isFetchingStreams = ref(false);
     const { track } = useReo();
 
     let compilationErr = ref("");
@@ -510,11 +506,6 @@ export default defineComponent({
       formData,
       store,
       compilationErr,
-      indexOptions,
-      editorRef,
-      editorobj,
-      isFetchingStreams,
-      onSubmit,
       onOpenChange,
       sourceOptions,
       updateModeOptions,

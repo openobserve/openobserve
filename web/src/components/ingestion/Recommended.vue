@@ -68,7 +68,6 @@ import { defineComponent, ref, computed, onBeforeMount, onUpdated } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
-import config from "@/aws-exports";
 import { getImageURL, verifyOrganizationStatus } from "@/utils/zincutils";
 import { resolveTab } from "@/utils/routeTabMaps";
 import { firstSourceOption, readFirstSource } from "@/components/login/firstSourceOptions";
@@ -310,9 +309,7 @@ export default defineComponent({
 
     return {
       t,
-      store,
       router,
-      config,
       currentUserEmail: store.state.userInfo.email,
       currentOrgIdentifier,
       getImageURL,
