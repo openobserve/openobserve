@@ -2,21 +2,11 @@
 
 <template>
   <div class="text-xs" data-test="field-panel-duration-percentiles">
-    <div
-      v-if="status"
-      class="text-3xs ps-4 pe-2"
-      :class="status === 'refreshing' ? 'text-text-secondary' : 'text-icon-chip-warning-text'"
-      data-test="field-panel-duration-status"
-    >
-      {{ t(VALUES_STATUS_TEXT[status]) }}
-    </div>
     <div v-if="isLoading && !hasPercentiles" class="flex justify-center py-2">
       <OSpinner size="xs" />
     </div>
     <div
       v-else-if="hasPercentiles"
-      class="transition-opacity"
-      :class="status ? 'opacity-60' : ''"
       :aria-busy="isLoading || undefined"
       data-test="field-panel-duration-list"
     >
@@ -27,9 +17,11 @@
         :data-test="`field-panel-duration-${p.key}`"
       >
         <span class="text-text-secondary w-8 shrink-0">{{ p.label }}</span>
-        <span class="text-field-list-label-text flex-1 font-mono">{{
-          formatPercentile(percentiles[p.key])
-        }}</span>
+        <span
+          class="flex-1 font-mono"
+          :class="status ? 'text-text-secondary italic' : 'text-field-list-label-text'"
+          >{{ formatPercentile(percentiles[p.key]) }}</span
+        >
         <span class="flex gap-0.5">
           <OButton
             v-if="p.key !== 'max'"
@@ -89,7 +81,6 @@ import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import useDurationPercentiles from "@/composables/useDurationPercentiles";
 import { formatTimeWithSuffix } from "@/utils/zincutils";
-import { VALUES_STATUS_TEXT } from "./useStaleFieldCounts";
 import type { ExpansionLoadState, FieldValuesStatus, ValuesRequest } from "./fieldPanel.types";
 
 const props = defineProps<{
