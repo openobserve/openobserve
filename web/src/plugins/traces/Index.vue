@@ -3587,9 +3587,6 @@ const showFields = computed(() => {
 const moveSplitter = computed(() => {
   return searchObj.config.splitterModel;
 });
-// const updateSelectedColumns = computed(() => {
-//   return searchObj.data.stream.selectedFields.length;
-// });
 
 watch(
   () => searchObj.data.stream.selectedStream.value,
@@ -3618,14 +3615,6 @@ watch(showFields, () => {
     ? searchObj.config.lastSplitterPosition
     : 0;
 });
-
-// watch(showHistogram, () => {
-//   if (searchObj.meta.showHistogram) {
-//     setTimeout(() => {
-//       if (this.searchResultRef) this.searchResultRef.reDrawChart();
-//     }, 100);
-//   }
-// });
 
 watch(moveSplitter, () => {
   if (searchObj.meta.showFields == false) {
@@ -3721,13 +3710,6 @@ const applyHandoffFilter = (): boolean => {
   normalizeTracesView(searchObj.meta.searchMode, { kind: "handoff", filter });
   return true;
 };
-
-// watch(updateSelectedColumns, () => {
-//   searchObj.meta.resultGrid.manualRemoveFields = true;
-//   setTimeout(() => {
-//     // updateGridColumns();
-//   }, 300);
-// });
 
 // Watch for active tab changes and update URL
 watch(

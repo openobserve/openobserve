@@ -51,7 +51,7 @@ import type { LogEntry } from "@/components/autoobserve/mock/v2/useDecisions";
 import type { LookKind } from "@/components/autoobserve/mock/v2/changes";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 
-export type { Autonomy, HistoryKind, Outcome, RequestKind, Scenario, Severity };
+export type { Autonomy, HistoryKind, RequestKind, Scenario };
 export type ProblemOutcome = Outcome | "fixing" | "contained";
 export type HistoryTone = Outcome | "neutral" | "fix";
 export type PriorityFilter = "all" | Severity;

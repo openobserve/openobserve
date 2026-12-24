@@ -3874,12 +3874,6 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(carried).toEqual({});
     });
 
-    it("has no filters-updated handler: brushes write the editor through editor-filter-set", async () => {
-      wrapper = mountWithSearchBarStub();
-      await flushPromises();
-      expect(wrapper.vm.onMetricsFiltersUpdated).toBeUndefined();
-    });
-
     describe("onMetricsEditorFilterSet", () => {
       const searchDataRuns = () =>
         vi

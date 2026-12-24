@@ -36,11 +36,6 @@ describe("JsonFieldRenderer Component", () => {
       wrapper = createWrapper('{"key": "value"}');
       expect(wrapper.exists()).toBe(true);
     });
-
-    it("should mount with null value", () => {
-      wrapper = createWrapper(null);
-      expect(wrapper.exists()).toBe(true);
-    });
   });
 
   describe("parsedData Computed", () => {

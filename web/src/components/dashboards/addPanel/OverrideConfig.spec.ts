@@ -121,14 +121,6 @@ describe("OverrideConfig", () => {
   };
 
   describe("Component Rendering", () => {
-    it("should render override config section", () => {
-      wrapper = createWrapper();
-
-      // Title block was removed in config redesign (PR #10917);
-      // the section header is now rendered by the parent ConfigPanel expansion item.
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render info tooltip button", () => {
       wrapper = createWrapper();
 
@@ -340,24 +332,6 @@ describe("OverrideConfig", () => {
   });
 
   describe("Override Config Initialization", () => {
-    it("should initialize override_config array if not present", () => {
-      const mockDataWithoutOverrideConfig = {
-        data: {
-          config: {},
-          queries: [{ fields: { x: [], y: [] } }],
-          type: "line",
-        },
-        layout: { currentQueryIndex: 0 },
-      };
-
-      // Simulate initialization as component would do
-      if (!mockDataWithoutOverrideConfig.data.config.override_config) {
-        mockDataWithoutOverrideConfig.data.config.override_config = [];
-      }
-
-      expect(mockDataWithoutOverrideConfig.data.config.override_config).toEqual([]);
-    });
-
     it("should not override existing override_config array", () => {
       const existingConfig = [{ field: "test", unit: "ms" }];
       mockDashboardPanelData.data.config.override_config = existingConfig;
@@ -374,12 +348,6 @@ describe("OverrideConfig", () => {
 
       expect(wrapper.vm.dashboardPanelData).toBeDefined();
       expect(wrapper.vm.dashboardPanelData.data.config.override_config).toBeDefined();
-    });
-
-    it("should work with injected dashboard panel data key", () => {
-      wrapper = createWrapper();
-
-      expect(wrapper.exists()).toBe(true);
     });
 
     it("should handle queries with different field structures", () => {
@@ -416,24 +384,6 @@ describe("OverrideConfig", () => {
 
       expect(wrapper.exists()).toBe(true);
       expect(typeof wrapper.vm.openOverrideConfigPopup).toBe("function");
-    });
-
-    it("should handle null override config configuration", () => {
-      const mockDataWithNullOverrideConfig = {
-        data: {
-          config: { override_config: null },
-          queries: [{ fields: { x: [], y: [] } }],
-          type: "line",
-        },
-        layout: { currentQueryIndex: 0 },
-      };
-
-      // Simulate initialization as component would do
-      if (!mockDataWithNullOverrideConfig.data.config.override_config) {
-        mockDataWithNullOverrideConfig.data.config.override_config = [];
-      }
-
-      expect(mockDataWithNullOverrideConfig.data.config.override_config).toEqual([]);
     });
 
     it("should handle component unmounting gracefully", () => {

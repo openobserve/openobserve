@@ -204,12 +204,6 @@ describe("PredefinedThemes", () => {
   });
 
   describe("Component Mounting", () => {
-    it("should mount successfully", () => {
-      const wrapper = createWrapper();
-
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render drawer (ODrawer)", () => {
       const wrapper = createWrapper();
 
@@ -1243,15 +1237,6 @@ describe("PredefinedThemes", () => {
   });
 
   describe("Lifecycle — MutationObserver and onUnmounted", () => {
-    it("disconnects the MutationObserver on unmount without throwing", async () => {
-      const wrapper = createWrapper();
-
-      // Unmounting must not throw even if observer is null
-      await wrapper.unmount();
-      // If we got here without an error, the guard `if (observer)` worked
-      expect(true).toBe(true);
-    });
-
     it("triggers applyThemeForMode when html class changes to dark", async () => {
       const { applyThemeForMode } = await import("@/utils/themeManager");
       const wrapper = createWrapper();

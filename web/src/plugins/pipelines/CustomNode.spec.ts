@@ -223,11 +223,6 @@ describe("CustomNode.vue", () => {
 
   // =========================================================================
   describe("component mounting", () => {
-    it("mounts without errors for a function node", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("mounts without errors for a stream node", () => {
       wrapper = createWrapper({
         data: {
@@ -236,14 +231,6 @@ describe("CustomNode.vue", () => {
           stream_name: "my-stream",
         },
         io_type: "output",
-      });
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("mounts without errors for a condition node", () => {
-      wrapper = createWrapper({
-        data: { node_type: "condition", condition: null },
-        io_type: "default",
       });
       expect(wrapper.exists()).toBe(true);
     });

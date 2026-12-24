@@ -27,9 +27,6 @@ export {
   buildBlockingFixPrompt,
   buildDeadlockFixPrompt,
   buildQueryFixPrompt,
-  type BlockingFixPromptInput,
-  type DeadlockFixPromptInput,
-  type QueryFixPromptInput,
 } from "@/utils/dbm/aiPrompts";
 
 /** A DBM finding with the rule-based facts that describe it. */

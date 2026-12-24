@@ -17,7 +17,6 @@ import { orgKey } from "@/composables/query/keys";
 import ingestion, { toRecentRejections, type RecentRejections } from "./ingestion";
 
 export const ingestionKeys = {
-  all: (org: string) => orgKey(org, "ingestion"),
   recentRejections: (org: string) => orgKey(org, "ingestion", "recentRejections"),
 };
 

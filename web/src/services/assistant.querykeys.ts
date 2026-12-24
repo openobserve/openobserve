@@ -27,7 +27,6 @@ export const assistantKeys = {
 
 /** Every read under Settings › Assistant sits below `assistantKeys.settings`, so one scope refetches the page. */
 export const assistantSettingsKeys = {
-  all: (org: string) => assistantKeys.settings(org),
   org: (org: string) => [...assistantKeys.settings(org), "org"] as const,
   grants: (org: string) => [...assistantKeys.settings(org), "grants"] as const,
 };

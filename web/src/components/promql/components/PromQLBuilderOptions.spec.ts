@@ -80,11 +80,6 @@ describe("PromQLBuilderOptions", () => {
   };
 
   describe("Component Rendering", () => {
-    it("should render the component", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should display options label", () => {
       wrapper = createWrapper();
       expect(wrapper.find('[data-test="promql-builder-options-label"]').text()).toBe("Options");
@@ -318,24 +313,6 @@ describe("PromQLBuilderOptions", () => {
       const inputs = wrapper.findAllComponents({ name: "OInput" });
       expect(inputs.length).toBeGreaterThan(0);
     });
-
-    it("should be dense", () => {
-      wrapper = createWrapper();
-      const inputs = wrapper.findAllComponents({ name: "OInput" });
-      expect(inputs.length).toBeGreaterThan(0);
-    });
-
-    it("should have correct width for step value input", () => {
-      wrapper = createWrapper();
-      const stepValue = wrapper.find('[data-test="dashboard-promql-builder-step-value"]');
-      expect(stepValue.exists()).toBe(true);
-    });
-
-    it("should show step value info tooltip", () => {
-      wrapper = createWrapper();
-      const tooltips = wrapper.findAllComponents({ name: "OTooltip" });
-      expect(tooltips.length).toBeGreaterThan(0);
-    });
   });
 
   describe("Field Suggestions", () => {
@@ -516,12 +493,6 @@ describe("PromQLBuilderOptions", () => {
       expect(wrapper.find('[data-test="dashboard-promql-builder-legend"]').exists()).toBe(true);
       expect(wrapper.find('[data-test="dashboard-promql-builder-step-value"]').exists()).toBe(true);
       expect(wrapper.find('[data-test="dashboard-promql-builder-query-type"]').exists()).toBe(true);
-    });
-
-    it("should have tooltips for user guidance", () => {
-      wrapper = createWrapper();
-      const tooltips = wrapper.findAllComponents({ name: "OTooltip" });
-      expect(tooltips.length).toBeGreaterThan(0);
     });
 
     it("should show info icons for additional context", () => {

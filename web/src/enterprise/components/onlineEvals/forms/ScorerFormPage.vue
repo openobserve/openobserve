@@ -1667,7 +1667,6 @@ async function cancel() {
   overflow-y: auto;
 }
 
-.scorer-url-bar :deep(.o-select__trigger),
 .scorer-url-bar :deep(select) {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;

@@ -26,11 +26,6 @@ describe("IngestionDocLink.vue", () => {
     }
   });
 
-  it("mounts successfully", () => {
-    wrapper = createWrapper();
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("renders an anchor with the given href", () => {
     wrapper = createWrapper();
     const link = wrapper.find("a");

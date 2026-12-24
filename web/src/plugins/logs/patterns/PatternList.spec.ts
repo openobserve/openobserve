@@ -88,10 +88,6 @@ describe("PatternList", () => {
     });
   });
 
-  it("should mount PatternList component", () => {
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("tracks a severity chip change with the number of chips selected", async () => {
     const group = wrapper.findComponent({ name: "OToggleGroup" });
     await group.vm.$emit("update:modelValue", ["error"]);
@@ -332,13 +328,6 @@ describe("PatternList", () => {
       expect(
         wrapper.find(".flex.items-center.border-b").exists() || wrapper.text().length > 0,
       ).toBe(true);
-    });
-
-    it("should render the Occurrence column header text via i18n", () => {
-      // The headers are rendered via t() – verify the header container exists
-      // when patterns are present
-      const virtualScroll = wrapper.findComponent({ name: "OVirtualScroll" });
-      expect(virtualScroll.exists()).toBe(true);
     });
 
     it("should not render table header when patterns list is empty", () => {

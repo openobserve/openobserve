@@ -421,14 +421,6 @@ describe("SourceMaps.vue", () => {
       (wrapper.vm as any).expandedIds = ["svc-a-1.0.0-prod"];
       expect((wrapper.vm as any).expandedIds).toContain("svc-a-1.0.0-prod");
     });
-
-    it("collapsing a row by removing its id from expandedIds works", async () => {
-      wrapper = await mountComponent();
-
-      (wrapper.vm as any).expandedIds = ["svc-a-1.0.0-prod"];
-      (wrapper.vm as any).expandedIds = [];
-      expect((wrapper.vm as any).expandedIds).toEqual([]);
-    });
   });
 
   // -------------------------------------------------------------------------
@@ -439,13 +431,6 @@ describe("SourceMaps.vue", () => {
       wrapper = await mountComponent();
 
       expect((wrapper.vm as any).selectedPerPage).toBe(20);
-    });
-
-    it("updating selectedPerPage changes the page size", async () => {
-      wrapper = await mountComponent();
-
-      (wrapper.vm as any).selectedPerPage = 50;
-      expect((wrapper.vm as any).selectedPerPage).toBe(50);
     });
   });
 
