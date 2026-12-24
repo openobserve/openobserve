@@ -295,7 +295,13 @@ const neutralEffectivelyDisabled = computed(
 
 // Width preset → CSS class
 const sizeClasses = computed(() => {
-  if (props.width) return "max-w-none";
+  if (props.width) {
+    // A share of a tablet is too narrow to hold the drawer's own footer; phones widen it in contentStyle.
+    if (isContained.value) return "max-w-none";
+    return props.width < 50
+      ? "max-w-none md:max-lg:min-w-104"
+      : "max-w-none md:max-lg:min-w-[min(40rem,calc(100vw-2rem))]";
+  }
   switch (props.size) {
     case "sm":
       return "w-[min(22.5rem,100vw)]";

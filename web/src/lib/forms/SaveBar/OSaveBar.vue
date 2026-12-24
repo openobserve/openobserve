@@ -116,9 +116,20 @@ function discard() {
     :data-test="dataTest"
     :data-state="state"
   >
-    <div :class="['flex w-full min-w-0 items-center gap-3', SIZE_CLASS[contentSize]]">
+    <div
+      :class="[
+        'flex w-full min-w-0 items-center gap-3',
+        SIZE_CLASS[contentSize],
+        $slots.start ? 'max-md:flex-wrap max-md:gap-2 max-md:py-2' : '',
+      ]"
+    >
       <slot name="start" />
-      <div class="text-text-secondary flex min-w-0 flex-1 items-center gap-2 text-sm">
+      <div
+        :class="[
+          'text-text-secondary flex min-w-0 flex-1 items-center gap-2 text-sm',
+          $slots.start ? 'max-md:min-w-28' : '',
+        ]"
+      >
         <div
           aria-live="polite"
           class="flex min-w-0 items-center gap-2"

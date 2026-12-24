@@ -221,7 +221,9 @@ const neutralEffectivelyDisabled = computed(
 const sizeClasses = computed(() => {
   // When an explicit width is supplied, skip max-w presets (full-screen is the exception)
   if (props.width) {
-    return props.size === "full" ? "w-screen h-screen max-w-none rounded-none" : "max-w-none";
+    return props.size === "full"
+      ? "w-screen h-screen max-w-none rounded-none"
+      : "max-w-none max-lg:min-w-[min(36rem,calc(100vw-2rem))]";
   }
   switch (props.size) {
     case "xs":

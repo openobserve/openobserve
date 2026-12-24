@@ -163,6 +163,19 @@ describe("OSelect", () => {
     expect(wrapper.emitted("update:modelValue")![0][0]).toEqual([]);
   });
 
+  it("caps the searchable menu at the screen width below lg, so a long option cannot run off it", async () => {
+    wrapper = mount(OSelect, {
+      attachTo: document.body,
+      attrs: { "data-test": "stream" },
+      props: { searchable: true, options: [{ label: "x".repeat(200), value: "a" }] },
+    });
+    await wrapper.find("button").trigger("click");
+    await flushPromises();
+    expect(document.body.querySelector('[data-test="stream-popover"]')!.className).toContain(
+      "max-lg:max-w-[calc(100vw-1rem)]",
+    );
+  });
+
   it("lets pointerdown inside the open popover propagate to document", async () => {
     wrapper = mount(OSelect, {
       attachTo: document.body,
