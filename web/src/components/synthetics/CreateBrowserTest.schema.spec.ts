@@ -55,6 +55,17 @@ describe("makeBrowserCheckSaveSchema monitor fields", () => {
   const schema = makeBrowserCheckSaveSchema(t);
   const valid = { name: "Checkout flow", url: "https://app.test", locations: ["us-east"] };
 
+  it("should reject an empty or invalid cron, and only for a cron schedule", () => {
+    const parse = (schedule: Record<string, unknown>) =>
+      schema.safeParse({ ...valid, journey: [], schedule });
+
+    expect(issuePaths(parse({ type: "cron", cron: "" }))).toEqual(["schedule.cron"]);
+    expect(issuePaths(parse({ type: "cron", cron: "* * *" }))).toEqual(["schedule.cron"]);
+    expect(issuePaths(parse({ type: "cron", cron: "0 */5 * * * *" }))).toEqual([]);
+    expect(issuePaths(parse({ type: "interval", cron: "" }))).toEqual([]);
+    expect(issuePaths(parse({ type: "interval", intervalValue: 0 }))).toEqual(["schedule"]);
+  });
+
   it("should reject a check with no name", () => {
     const result = schema.safeParse({ ...valid, name: "", journey: [] });
 

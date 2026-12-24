@@ -650,6 +650,15 @@ watch(
   },
 );
 
+// A new type or interval drops the schedule errors, so choosing Cron again is quiet.
+watch(
+  () => [check.value.schedule?.type, check.value.schedule?.intervalValue],
+  () => {
+    const { schedule: _schedule, "schedule.cron": _cron, ...rest } = validationErrors.value;
+    validationErrors.value = rest;
+  },
+);
+
 /** The one child-journey cache, shared with `BrowserJourney` so preview and count never drift. */
 const childrenCache = ref<Map<string, ChildJourney>>(new Map());
 
@@ -1014,6 +1023,7 @@ async function persist(after: "stay" | "exit" | "leaveDialog"): Promise<boolean>
     name: check.value.name,
     url: check.value.url,
     locations: check.value.locations,
+    schedule: check.value.schedule,
     journey: check.value.journey,
   };
   const result = saveSchema.value.safeParse(toValidate);
@@ -1025,7 +1035,13 @@ async function persist(after: "stay" | "exit" | "leaveDialog"): Promise<boolean>
     }
     validationErrors.value = errors;
     // Switch to the relevant tab so inline errors are visible
-    if (errors["name"] || errors["url"] || errors["locations"]) {
+    if (
+      errors["name"] ||
+      errors["url"] ||
+      errors["locations"] ||
+      errors["schedule"] ||
+      errors["schedule.cron"]
+    ) {
       currentStep.value = 2;
     } else if (Object.keys(errors).some((k) => k.startsWith("journey."))) {
       // Step errors — switch to the Journey tab so the expanded rows are on screen.

@@ -203,6 +203,11 @@ vi.mock("@/components/synthetics/CreateBrowserTest.schema", () => {
           url: z.string().optional(),
           locations: z.array(z.any()).optional(),
           journey: z.array(z.any()).optional(),
+          schedule: z
+            .object({ cron: z.string().optional(), intervalValue: z.number().optional() })
+            .refine((s: any) => s.cron !== "bad", { path: ["cron"], message: "Invalid cron" })
+            .refine((s: any) => s.intervalValue !== 0, "Invalid interval")
+            .optional(),
         })
         // Stands in for the real per-step rules: enough to emit an issue whose
         // path starts with `journey.`, which is the branch of `persist` under test.
@@ -3849,6 +3854,60 @@ describe("CreateBrowserTest", () => {
       expect(await pending).toBe(true);
       expect(mockServiceUpdate).toHaveBeenCalledTimes(1);
       expect(mockRouterPush).not.toHaveBeenCalled();
+    });
+
+    it("opens Configure on a refused cron instead of sending the check", async () => {
+      wrapper = await mountValidEdit();
+      const vm = vmOf(wrapper);
+      vm.check = { ...vm.check, journey: steps, schedule: { type: "cron", cron: "bad" } };
+      await flushPromises();
+
+      await (
+        wrapper.vm as unknown as { onSaveAndContinue: () => Promise<void> }
+      ).onSaveAndContinue();
+      await flushPromises();
+
+      expect(mockServiceUpdate).not.toHaveBeenCalled();
+      expect((wrapper.vm as unknown as { currentStep: number }).currentStep).toBe(2);
+      expect(
+        wrapper.findComponent('[data-test="synthetics-check-configure"]').props("validationErrors")[
+          "schedule.cron"
+        ],
+      ).toBe("Invalid cron");
+    });
+
+    it("drops a refused schedule's error when its type or interval changes", async () => {
+      wrapper = await mountValidEdit();
+      const vm = vmOf(wrapper);
+      const errors = () =>
+        wrapper.findComponent('[data-test="synthetics-check-configure"]').props("validationErrors");
+      const setSchedule = async (schedule: Record<string, unknown>) => {
+        vm.check = { ...vm.check, journey: steps, schedule };
+        await flushPromises();
+      };
+      const save = async () => {
+        await (
+          wrapper.vm as unknown as { onSaveAndContinue: () => Promise<void> }
+        ).onSaveAndContinue();
+        await flushPromises();
+      };
+      const minutes = { type: "interval", intervalUnit: "minutes" };
+
+      await setSchedule({ type: "cron", cron: "bad" });
+      await save();
+      expect(errors()).toHaveProperty(["schedule.cron"]);
+      await setSchedule({ ...minutes, intervalValue: 5 });
+      await setSchedule({ type: "cron", cron: "bad" });
+      expect(errors()).toEqual({});
+
+      await setSchedule({ ...minutes, intervalValue: 0 });
+      (wrapper.vm as unknown as { currentStep: number }).currentStep = 1;
+      await save();
+      expect((wrapper.vm as unknown as { currentStep: number }).currentStep).toBe(2);
+      expect(errors()).toEqual({ schedule: "Invalid interval" });
+      await setSchedule({ ...minutes, intervalValue: 5 });
+      expect(errors()).toEqual({});
+      expect(mockServiceUpdate).not.toHaveBeenCalled();
     });
 
     it("save and continue moves the draft base to the saved check", async () => {

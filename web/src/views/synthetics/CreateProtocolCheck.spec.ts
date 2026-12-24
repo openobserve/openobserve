@@ -380,6 +380,27 @@ describe("CreateProtocolCheck", () => {
       expect(errors()).toHaveProperty("url");
     });
 
+    it("drops a refused schedule's error when the schedule type changes", async () => {
+      wrapper = mountPage("tcp");
+      await flushPromises();
+      const errors = () =>
+        wrapper.findComponent({ name: "CheckConfigure" }).props("validationErrors");
+      const cron = { type: "cron", cron: "" };
+      const interval = { type: "interval", intervalValue: 0, intervalUnit: "minutes", cron: "" };
+      await edit(wrapper, { ...validFields("tcp"), schedule: cron });
+      await save(wrapper);
+      expect(errors()).toHaveProperty(["schedule.cron"]);
+
+      await edit(wrapper, { schedule: interval });
+      await edit(wrapper, { schedule: cron });
+      expect(errors()).toEqual({});
+
+      await edit(wrapper, { schedule: interval });
+      await save(wrapper);
+      expect(errors()).toEqual({ schedule: "synthetics.validation.wholeNumberMin" });
+      expect(mockServiceCreate).not.toHaveBeenCalled();
+    });
+
     it("saves an SSH check with no password", async () => {
       mockToast.mockReturnValue(() => {});
       wrapper = mountPage("ssh");
