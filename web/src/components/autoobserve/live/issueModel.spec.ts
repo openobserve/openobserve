@@ -24,6 +24,7 @@ import {
   issueComparisonMissing,
   issueComparisonNote,
   issueComparisonRows,
+  issueChartStream,
   issueLogsEndMs,
   issueSparkPoints,
   issueEndUs,
@@ -125,14 +126,16 @@ describe("issueMeta", () => {
       finding: {
         ...item().finding,
         kind: "service_errors",
-        stream_type: null,
-        stream_name: null,
+        stream_type: "traces",
+        stream_name: "default",
         service: "gateway",
       },
       incident: { ...item().incident, status: "resolved" },
       members: [svc(20), svc(30)],
     });
     expect(issueEndUs(service)).toBe(us + 30 * MIN_US);
+    expect(issueChartStream(service)).toBeNull();
+    expect(issueChartStream(item())).toMatchObject({ lead: true });
     expect(issueEndUs({ ...service, members: [svc(20), svc(null)] })).toBeNull();
     expect(String(issueNext(gt, zone, service, T0))).toBe(
       "Nothing to do now: the error rate is back to usual.",

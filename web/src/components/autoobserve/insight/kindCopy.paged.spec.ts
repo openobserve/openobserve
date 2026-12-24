@@ -202,6 +202,7 @@ describe("pagedFindingCopy (W2)", () => {
     expect(copy(i).next).toBe(
       "Check recent deploys of the service and the services it calls. The incident resolves once its error rate is back to usual.",
     );
+    expect(copy({ ...i, page: page("unrouted") }).next).toContain("Set up on-call routing");
     i.members = [{ ...member(1), stream_type: null, stream_name: null, recovered_at: BACK_US }];
     const c = copy(resolved(i));
     expect(c.why).toBe(

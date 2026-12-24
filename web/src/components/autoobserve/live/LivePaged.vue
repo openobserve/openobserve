@@ -411,7 +411,7 @@ import {
   type HomePriority,
   type HomeRange,
 } from "./LivePagedModel";
-import { issueStreams } from "./issueModel";
+import { issueChartStream } from "./issueModel";
 
 const NOTICE_TEST: Record<LiveFailure, string> = {
   denied: "autoobserve2-paged-denied",
@@ -552,7 +552,7 @@ const rowView = (item: AutoObserveIncidentItem): LivePagedRowView => {
     outcome: outcomeOf(item.incident.status),
     analysis: analysisLine(t, item, paged.rcaEnabled.value),
     copy: pageCopy,
-    signal: issueStreams(item).find((s) => s.lead) ?? null,
+    signal: issueChartStream(item),
   };
 };
 

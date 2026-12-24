@@ -159,16 +159,18 @@ export const issueKindLabel = (t: TranslateFn, kind: string | null): I18nText =>
 
 /** When every stream is back, the last one's return; null while any is out or none was recorded. */
 export const issueEndUs = (item: AutoObserveIncidentItem): number | null => {
-  const streams = issueStreams(item);
-  // A service finding's members have no stream, so each member's own return counts.
-  const backs = streams.length
-    ? streams.map((s) => s.recoveredUs)
-    : item.finding.kind === SERVICE_ERRORS_KIND
+  // A service finding names its shared trace stream, so only each member's own return counts.
+  const backs =
+    item.finding.kind === SERVICE_ERRORS_KIND
       ? (item.members ?? []).map((m) => m.recovered_at)
-      : [];
+      : issueStreams(item).map((s) => s.recoveredUs);
   if (!backs.length || backs.some((b) => b == null)) return null;
   return Math.max(...(backs as number[]));
 };
+
+/** The stream a row charts; none for a service finding, whose trace stream's rows are not its signal. */
+export const issueChartStream = (item: AutoObserveIncidentItem): IssueStreamInfo | null =>
+  item.finding.kind === SERVICE_ERRORS_KIND ? null : (issueStreams(item)[0] ?? null);
 
 /** The chart window every view of one incident shares, so they share one query per stream. */
 export const issueItemWindow = (item: AutoObserveIncidentItem, nowMs: number): IssueWindow =>

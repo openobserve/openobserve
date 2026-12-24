@@ -793,6 +793,15 @@ describe("LivePaged", () => {
       expect(rows(w)[0].find(sel("next")).text()).toContain("Check the sender or collector");
     });
 
+    it("a service error row draws no stream chart", async () => {
+      const svc = at(0, 1);
+      svc.finding = { ...svc.finding, kind: "service_errors", stream_type: "traces" };
+      api.mockResolvedValueOnce(page([svc]));
+      const w = mountCard();
+      await flushPromises();
+      expect(rows(w)[0].findAllComponents({ name: "IssueSignal" })).toHaveLength(0);
+    });
+
     it("a grouped incident heads with the count and names three", async () => {
       const members = Array.from({ length: 12 }, (_, n) => ({
         id: `m-${n}`,

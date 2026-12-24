@@ -1039,7 +1039,13 @@ const servicePagedCopy = (
   const why = service
     ? t("insight.kind.paged.service_errors.why", { service: raw(service), time })
     : null;
-  return { headline, page, why, next: t("insight.kind.paged.service_errors.next") };
+  const next = String(t("insight.kind.paged.service_errors.next"));
+  return {
+    headline,
+    page,
+    why,
+    next: raw(page?.routing ? `${next} ${t("insight.kind.paged.nextRouting")}` : next),
+  };
 };
 
 /** The one copy for a paged finding's card row, for one stream or a group of many. */
