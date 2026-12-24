@@ -1302,6 +1302,17 @@ pub async fn discard_unlinked(org_id: &str, id: &str) -> Result<bool, errors::Er
     Ok(true)
 }
 
+/// Incidents opened since `since`, across orgs, without security cases.
+pub async fn count_opened_since(
+    db: &sea_orm::DatabaseConnection,
+    since: i64,
+) -> Result<u64, sea_orm::DbErr> {
+    let opened = sea_orm::Condition::all()
+        .add(alert_incidents::Column::CreatedAt.gte(since))
+        .add(alert_incidents::Column::SecurityCase.eq(false));
+    super::count_rows::<alert_incidents::Entity>(db, opened).await
+}
+
 /// Orgs holding at least one unresolved security case.
 pub async fn orgs_with_open_cases() -> Result<Vec<String>, errors::Error> {
     alert_incidents::Entity::find()
@@ -7853,5 +7864,27 @@ mod tests {
             );
             drop_kind_schema(schema).await;
         }
+    }
+
+    #[tokio::test]
+    async fn opened_incidents_count_from_the_cutoff_without_security_cases() {
+        let db = incidents_db().await;
+        assert_eq!(count_opened_since(&db, 0).await.unwrap(), 0);
+        for (created_at, security_case) in [(99, false), (100, false), (101, false), (101, true)] {
+            let mut incident = new_incident(
+                "acme",
+                "P2",
+                serde_json::json!({}),
+                "service",
+                (1, 1),
+                None,
+                None,
+                None,
+            );
+            incident.created_at = Set(created_at);
+            incident.security_case = Set(security_case);
+            incident.insert(&db).await.unwrap();
+        }
+        assert_eq!(count_opened_since(&db, 100).await.unwrap(), 2);
     }
 }

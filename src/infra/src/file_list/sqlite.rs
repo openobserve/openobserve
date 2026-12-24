@@ -23,7 +23,7 @@ use config::{
     },
     utils::{
         parquet::parse_file_key_columns,
-        time::{DAY_MICRO_SECS, end_of_the_day, now_micros},
+        time::{DAY_MICRO_SECS, HourFormat, end_of_the_day, get_ymdh_from_micros, now_micros},
     },
 };
 use hashbrown::HashMap;
@@ -921,6 +921,31 @@ SELECT date
                 )
             })
             .collect())
+    }
+
+    async fn ingested_bytes(
+        &self,
+        streams: &[String],
+        (start, end): (i64, i64),
+        dumped: bool,
+    ) -> Result<Vec<(String, i64)>> {
+        if streams.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = super::ingested_bytes_sql(streams.len(), dumped);
+        let mut query = sqlx::query(&sql)
+            .bind(start)
+            .bind(end)
+            .bind(get_ymdh_from_micros(start, HourFormat::Zero))
+            .bind(get_ymdh_from_micros(end, HourFormat::Real));
+        for stream in streams {
+            query = query.bind(stream);
+        }
+        let pool = CLIENT_RO.clone();
+        let rows = query.fetch_all(&pool).await?;
+        rows.iter()
+            .map(|r| Ok((r.try_get("stream")?, r.try_get("original_size")?)))
+            .collect()
     }
 
     async fn stats_by_date_range(
@@ -2880,6 +2905,16 @@ mod tests {
         let meta = FileMeta::from(&rec);
         assert_eq!(meta.bloom_ver, bv);
     }
+
+    #[tokio::test]
+    async fn test_ingested_bytes_sqlite() {
+        std::fs::create_dir_all(&config::get_config().common.data_db_dir).unwrap();
+        let list = SqliteFileList::new();
+        list.create_table().await.unwrap();
+        list.create_table_index().await.unwrap();
+        crate::file_list::tests::check_ingested_bytes(&list).await;
+    }
+
     #[tokio::test]
     #[ignore = "Requires an isolated SQL database configured for this backend"]
     async fn test_mindex_size_sqlite_persistence_and_stats() {

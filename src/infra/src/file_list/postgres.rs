@@ -27,7 +27,7 @@ use config::{
     utils::{
         hash::Sum64,
         parquet::parse_file_key_columns,
-        time::{DAY_MICRO_SECS, end_of_the_day, now_micros},
+        time::{DAY_MICRO_SECS, HourFormat, end_of_the_day, get_ymdh_from_micros, now_micros},
     },
 };
 use hashbrown::{HashMap, HashSet};
@@ -1181,6 +1181,31 @@ SELECT date
                 )
             })
             .collect())
+    }
+
+    async fn ingested_bytes(
+        &self,
+        streams: &[String],
+        (start, end): (i64, i64),
+        dumped: bool,
+    ) -> Result<Vec<(String, i64)>> {
+        if streams.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = super::ingested_bytes_sql(streams.len(), dumped);
+        let mut query = sqlx::query(&sql)
+            .bind(start)
+            .bind(end)
+            .bind(get_ymdh_from_micros(start, HourFormat::Zero))
+            .bind(get_ymdh_from_micros(end, HourFormat::Real));
+        for stream in streams {
+            query = query.bind(stream);
+        }
+        let pool = CLIENT_RO.clone();
+        let rows = query.fetch_all(&pool).await?;
+        rows.iter()
+            .map(|r| Ok((r.try_get("stream")?, r.try_get("original_size")?)))
+            .collect()
     }
 
     async fn stats_by_date_range(
@@ -5709,6 +5734,16 @@ mod tests {
             "add_job must re-arm a Done job to Pending"
         );
     }
+
+    #[tokio::test]
+    #[ignore = "Requires an isolated SQL database configured for this backend"]
+    async fn test_ingested_bytes_postgres() {
+        let list = PostgresFileList::new();
+        list.create_table().await.unwrap();
+        list.create_table_index().await.unwrap();
+        crate::file_list::tests::check_ingested_bytes(&list).await;
+    }
+
     #[tokio::test]
     #[ignore = "Requires an isolated SQL database configured for this backend"]
     async fn test_mindex_size_postgres_persistence_and_stats() {

@@ -261,6 +261,29 @@ pub async fn get_ref_primary(pipeline_id: &str) -> Result<Option<PipelineRef>> {
     CLIENT.get_ref(pipeline_id).await
 }
 
+/// User pipelines across orgs as (scheduled, real-time); evaluation pipelines are system-made.
+pub async fn count_user_pipelines(
+    db: &sea_orm::DatabaseConnection,
+) -> std::result::Result<(u64, u64), sea_orm::DbErr> {
+    use sea_orm::ConnectionTrait;
+    let rows = db
+        .query_all(sea_orm::Statement::from_string(
+            db.get_database_backend(),
+            "SELECT source_type, COUNT(*) AS n FROM pipeline WHERE kind = 'user' GROUP BY source_type",
+        ))
+        .await?;
+    let (mut scheduled, mut realtime) = (0, 0);
+    for row in rows {
+        let count = row.try_get::<i64>("", "n")?.unsigned_abs();
+        match row.try_get::<String>("", "source_type")?.as_str() {
+            "scheduled" => scheduled = count,
+            "realtime" => realtime = count,
+            other => log::warn!("[PIPELINE] unknown source type {other}"),
+        }
+    }
+    Ok((scheduled, realtime))
+}
+
 /// Deletes every pipeline of the organization and returns the removed ids
 #[inline]
 pub async fn delete_by_org(org: &str) -> Result<Vec<String>> {
@@ -376,5 +399,26 @@ where
         enabled: row.try_get::<bool, _>("enabled").unwrap_or_default(),
         realtime_stream,
         error: error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::{ConnectionTrait, Database};
+
+    #[tokio::test]
+    async fn user_pipelines_count_per_source_without_evaluation_ones() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared("CREATE TABLE pipeline (id TEXT, source_type TEXT, kind TEXT)")
+            .await
+            .unwrap();
+        assert_eq!(super::count_user_pipelines(&db).await, Ok((0, 0)));
+        db.execute_unprepared(
+            "INSERT INTO pipeline VALUES ('a', 'scheduled', 'user'), ('b', 'realtime', 'user'), \
+             ('c', 'realtime', 'user'), ('d', 'realtime', 'evaluation')",
+        )
+        .await
+        .unwrap();
+        assert_eq!(super::count_user_pipelines(&db).await, Ok((1, 2)));
     }
 }

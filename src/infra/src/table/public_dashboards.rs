@@ -16,9 +16,9 @@
 //! Table ops for public dashboard links, org settings and the outbox; the caller picks the pool.
 
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
+    EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    Statement, TransactionTrait,
     prelude::Expr,
     sea_query::{Func, OnConflict},
 };
@@ -165,6 +165,20 @@ pub async fn count_by_org_status<C: ConnectionTrait>(
         .await?;
     out.extend(expired.into_iter().map(|(org, n)| (org, "expired", n)));
     Ok(out)
+}
+
+/// Links anyone can open at `now`, across orgs, whether or not an admin turned public links off.
+pub async fn count_published(db: &DatabaseConnection, now: i64) -> Result<u64, sea_orm::DbErr> {
+    let published = Condition::all()
+        .add(links::Column::Enabled.eq(true))
+        .add(links::Column::Visibility.eq(1))
+        .add(links::Column::DeletedAt.is_null())
+        .add(
+            links::Column::ExpiresAt
+                .is_null()
+                .or(links::Column::ExpiresAt.gt(now)),
+        );
+    super::count_rows::<links::Entity>(db, published).await
 }
 
 /// Inserts the link unless its org or dashboard is at its cap, queueing its Put when `queue`.
@@ -1230,5 +1244,26 @@ mod tests {
         };
         assert_eq!(row.rev, 1_000);
         assert_eq!(queued(&db).await, [("l".to_string(), 1_000)]);
+    }
+
+    #[tokio::test]
+    async fn only_links_anyone_can_open_count_as_published() {
+        let db = db().await;
+        let link_with = |id: &str, change: fn(&mut links::Model)| {
+            let mut model = link(id, id, "d");
+            change(&mut model);
+            model
+        };
+        for model in [
+            link_with("forever", |_| ()),
+            link_with("later", |m| m.expires_at = Some(11)),
+            link_with("expired", |m| m.expires_at = Some(10)),
+            link_with("paused", |m| m.enabled = false),
+            link_with("draft", |m| m.visibility = 0),
+            link_with("deleted", |m| m.deleted_at = Some(1)),
+        ] {
+            model.into_active_model().insert(&db).await.unwrap();
+        }
+        assert_eq!(count_published(&db, 10).await.unwrap(), 2);
     }
 }

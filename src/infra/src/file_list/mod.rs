@@ -237,6 +237,14 @@ pub trait FileList: Sync + Send + 'static {
         date_range: (String, String),
         dumped: bool,
     ) -> Result<Vec<(String, String, i64)>>;
+    /// Uncompressed bytes per stream in `range` for the given stream keys only; see
+    /// [`ingested_bytes`].
+    async fn ingested_bytes(
+        &self,
+        streams: &[String],
+        range: (i64, i64),
+        dumped: bool,
+    ) -> Result<Vec<(String, i64)>>;
     async fn stats_by_date_range(
         &self,
         org_id: &str,
@@ -721,6 +729,27 @@ pub async fn records_by_date(
     Ok(out)
 }
 
+/// Uncompressed bytes per stream with data in `range`, whole hours in microseconds. A file that
+/// crosses an end of the range counts by the share of its time inside.
+pub async fn ingested_bytes(streams: &[String], range: (i64, i64)) -> Result<Vec<(String, i64)>> {
+    let mut out = Vec::new();
+    // Dumped files first: a file dumped between the two reads is missed, not counted twice.
+    if get_config().compact.file_list_dump_enabled {
+        let live: stdHashMap<String, &String> = streams
+            .iter()
+            .filter_map(|s| Some((dump_stream_key(s)?, s)))
+            .collect();
+        let keys: Vec<String> = live.keys().cloned().collect();
+        for (key, bytes) in CLIENT.ingested_bytes(&keys, range, true).await? {
+            if let Some(stream) = live.get(&key) {
+                out.push(((*stream).clone(), bytes));
+            }
+        }
+    }
+    out.extend(CLIENT.ingested_bytes(streams, range, false).await?);
+    Ok(out)
+}
+
 #[inline]
 pub async fn stats_by_date_range(
     org_id: &str,
@@ -912,6 +941,26 @@ fn dump_stream_key(stream: &str) -> Option<String> {
 fn day_start_key(date: &str) -> String {
     date.rsplit_once('/')
         .map_or_else(|| date.to_string(), |(day, _)| format!("{day}/00"))
+}
+
+/// Binds: start, end, day of the start, end date, then the stream keys.
+fn ingested_bytes_sql(streams: usize, dumped: bool) -> String {
+    let from = if dumped {
+        "file_list_dump_stats WHERE"
+    } else {
+        "file_list WHERE deleted = false AND"
+    };
+    let keys: Vec<String> = (5..5 + streams).map(|i| format!("${i}")).collect();
+    // Daily and dumped partitions sit at hour 00 of their day, so one can cross either end.
+    format!(
+        "SELECT stream, CAST(SUM(CASE WHEN min_ts >= $1 AND max_ts < $2 THEN original_size \
+         ELSE original_size * (CAST(CASE WHEN max_ts < $2 THEN max_ts ELSE $2 END \
+         - CASE WHEN min_ts > $1 THEN min_ts ELSE $1 END AS DOUBLE PRECISION) \
+         / (max_ts - min_ts)) END) AS BIGINT) AS original_size FROM {from} \
+         date >= $3 AND date < $4 AND max_ts >= $1 AND min_ts < $2 \
+         AND stream IN ({}) GROUP BY stream",
+        keys.join(", ")
+    )
 }
 
 #[inline]
@@ -1168,10 +1217,67 @@ pub struct FileIdWithFile {
 }
 
 #[cfg(test)]
-mod tests {
-    use config::meta::stream::StreamStats;
+pub(crate) mod tests {
+    use config::{
+        meta::stream::StreamStats,
+        utils::time::{day_micros, hour_micros},
+    };
 
     use super::*;
+
+    /// Runs on whichever meta store `list` reads.
+    pub(crate) async fn check_ingested_bytes(list: &dyn FileList) {
+        let day = 1_609_459_200_000_000; // 2021-01-01 00:00 UTC
+        let hour = |n: i64| day + hour_micros(n);
+        let range = (hour(14), hour(38));
+        let org = format!("ingested_{}", config::ider::uuid());
+        let [a, b, empty] = ["a", "b", "empty"].map(|name| format!("{org}/logs/{name}"));
+        let add = async |stream: &str, date: &str, span: (i64, i64), original_size| {
+            let meta = FileMeta {
+                min_ts: span.0,
+                max_ts: span.1,
+                original_size,
+                ..Default::default()
+            };
+            let key = format!("files/{stream}/{date}/{}.parquet", config::ider::uuid());
+            list.add("", &key, &meta).await.unwrap();
+        };
+        add(&a, "2021/01/01/13", (hour(13), hour(14) - 1), 1).await;
+        add(&a, "2021/01/01/14", (hour(14), hour(15) - 1), 10).await;
+        add(&a, "2021/01/02/13", (hour(37), hour(38) - 1), 100).await;
+        add(&a, "2021/01/02/14", (hour(38), hour(39) - 1), 1000).await;
+        // Merged by day: 10 of its 24 hours are in the range.
+        add(&b, "2021/01/01/00", (day, day + day_micros(1)), 2400).await;
+        add(&b, "2021/01/02/00", (hour(24), hour(25) - 1), 7).await;
+        add(&b, "2021/01/02/00", (hour(36), hour(40)), 40).await;
+
+        let sums = async |streams: &[String], dumped| {
+            let mut sums = list.ingested_bytes(streams, range, dumped).await.unwrap();
+            sums.sort();
+            sums
+        };
+        let streams = [a.clone(), b.clone(), empty];
+        assert_eq!(sums(&streams, false).await, [(a.clone(), 110), (b, 1027)]);
+        assert!(sums(&[], false).await.is_empty());
+
+        let dumped = dump_stream_key(&a).unwrap();
+        for (file, span, bytes) in [
+            ("before", (hour(12), hour(13) - 1), 1),
+            ("across", (hour(13), hour(15)), 20),
+            ("inside", (hour(20), hour(21) - 1), 300),
+        ] {
+            let stats = StreamStats {
+                doc_time_min: span.0,
+                doc_time_max: span.1,
+                storage_size: bytes as f64,
+                ..Default::default()
+            };
+            let key = format!("files/{dumped}/2021/01/01/00/{file}.parquet");
+            list.insert_dump_stats(&key, &stats).await.unwrap();
+        }
+        let keys = [dumped.clone()];
+        assert_eq!(sums(&keys, true).await, [(dumped, 310)]);
+    }
 
     #[test]
     fn a_stream_maps_to_its_dump_key_and_day_start() {
