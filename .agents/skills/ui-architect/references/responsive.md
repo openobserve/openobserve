@@ -367,6 +367,6 @@ the same recipe so it never takes two rows of chrome:
      with `router.push` (or the tab's own handler) from `javascript_tool`.
    - A shared component you changed (a panel bar, a table renderer) is checked on a
      **regular** page that uses it at ≥1024 too, against main: unchanged is the bar.
-4. `cd web && npm run lint && npm run type-check:app`, plus the specs of every library
+4. `cd web && npm run lint:ci && npm run type-check:app`, plus the specs of every library
    component you changed. Specs run with a desktop `matchMedia` (min-width queries match),
    so a mobile branch needs its own test that stubs `matchMedia` to not match.

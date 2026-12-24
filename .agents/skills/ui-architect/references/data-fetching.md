@@ -288,6 +288,7 @@ Everything else reads the cache.
 
 - Log/metric/trace **search** (`search.search`, partitions, streaming/WebSocket
   search), AI chat streams, single-use URLs and page tokens, GETs that mutate.
+  Search results are fetched through `useHttpStreaming` (`web/src/composables/useStreamingSearch.ts`) over `_search_stream`, `_search_multi_stream` or `traces/latest_stream`; never add a `_search` or `traces/latest` caller.
 - **Billing** reads (no declarations exist).
 - **Read-modify-write dialogs** (e.g. `WorkflowLinkAlertsDialog`) — they must
   start from the server's copy.
