@@ -42,10 +42,6 @@ describe("Error404", () => {
     vi.clearAllMocks();
   });
 
-  it("should render the Error404 component", () => {
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should display 404 text", () => {
     expect(wrapper.text()).toContain("404");
   });

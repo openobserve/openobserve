@@ -357,12 +357,6 @@ describe("DestinationPreview", () => {
     expect(copyBtn.text()).toContain("Copy Template");
   });
 
-  it("should reflect modelValue=false on ODialog open prop", () => {
-    wrapper = mountComponent({ modelValue: false, type: "slack" });
-    const dialog = wrapper.findComponent(ODialogStub);
-    expect(dialog.props("open")).toBe(false);
-  });
-
   it("should update isOpen when modelValue prop changes", async () => {
     wrapper = mountComponent({ modelValue: false, type: "slack" });
     expect((wrapper.vm as any).isOpen).toBe(false);

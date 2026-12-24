@@ -108,13 +108,6 @@ describe("Histogram Interval Replacement", () => {
   });
 
   describe("Field Name Variations", () => {
-    it("should handle simple field name", () => {
-      const query = "SELECT histogram(_timestamp, '30 seconds')";
-      const result = replaceHistogramInterval(query, "1 minute");
-
-      expect(result).toBe("SELECT histogram(_timestamp, '1 minute')");
-    });
-
     it("should handle table prefix", () => {
       const query = "SELECT histogram(default._timestamp, '30 seconds')";
       const result = replaceHistogramInterval(query, "1 minute");
@@ -166,13 +159,6 @@ describe("Histogram Interval Replacement", () => {
   });
 
   describe("Case Variations", () => {
-    it("should handle lowercase histogram", () => {
-      const query = "SELECT histogram(_timestamp, '30 seconds')";
-      const result = replaceHistogramInterval(query, "1 minute");
-
-      expect(result).toBe("SELECT histogram(_timestamp, '1 minute')");
-    });
-
     it("should handle uppercase HISTOGRAM", () => {
       const query = "SELECT HISTOGRAM(_timestamp, '30 seconds')";
       const result = replaceHistogramInterval(query, "1 minute");

@@ -2248,6 +2248,5 @@ defineExpose({
   focusInput,
   prefill,
   sendPrompt,
-  closeOverlays: () => closeMention(),
 });
 </script>

@@ -599,7 +599,6 @@ export default defineComponent({
     return {
       raw,
       t,
-      store,
       handleAddSource,
       handleAddDashboard,
       dashboardsLocked,

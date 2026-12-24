@@ -102,7 +102,6 @@
 
 <script lang="ts">
 import { defineComponent, ref, computed, type PropType } from "vue";
-import { useStore } from "vuex";
 import { raw, type I18nText, useI18nTyped } from "@/types/i18n";
 import CrossLinkDialog from "./CrossLinkDialog.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -148,7 +147,6 @@ export default defineComponent({
   },
   emits: ["update:modelValue", "change"],
   setup(props, { emit }) {
-    const store = useStore();
     const { t } = useI18nTyped();
     const resolvedTitle = computed(() => props.title ?? t("common.crossLinks"));
     const showAddDialog = ref(false);
@@ -202,7 +200,6 @@ export default defineComponent({
 
       raw,
       t,
-      store,
       links,
       showAddDialog,
       editingLink,

@@ -40,7 +40,7 @@
       <OButton
         variant="primary"
         size="sm-action"
-        :loading="saving"
+        :loading="saving || isLoadingSlo"
         data-test="slos-addslo-save"
         @click="save()"
       >
@@ -71,6 +71,9 @@
          only the remaining space. -->
     <div
       class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_33rem] lg:@max-4xl/page:grid-cols-2"
+      :inert="isLoadingSlo || undefined"
+      :aria-busy="isLoadingSlo ? 'true' : undefined"
+      data-test="slos-addslo-form-body"
     >
       <!-- `min-w-0` for the same reason as the track above: a flex item's
            default `min-width: auto` would let a wide child (the query
@@ -637,6 +640,7 @@ const original = ref<string>("");
 
 const sloId = computed(() => String(route.params.slo_id || ""));
 const isEdit = computed(() => !!sloId.value);
+const isLoadingSlo = ref(isEdit.value);
 const org = computed(() => store.state.selectedOrganization?.identifier);
 
 const form = reactive<any>({
@@ -1350,6 +1354,7 @@ const saveSlo = useMutation(() =>
 
 /** Resolves true once the SLO is saved; `navigate: false` keeps the user on the page. */
 async function save({ navigate = true }: { navigate?: boolean } = {}): Promise<boolean> {
+  if (isLoadingSlo.value) return false;
   // Block the request outright. Sending a knowingly-invalid definition just to
   // read the server's rejection is what produced "Request failed with status
   // code 422" with no indication of which field was at fault.
@@ -1419,26 +1424,35 @@ const sloDraft = useEditorDraft<SloDraftData>({
     Object.assign(form, JSON.parse(JSON.stringify(data.form)));
     groupByList.value = [...data.groupBy];
     folderPickerKey.value++;
-    await loadStreams(form.config.stream_type);
+    // An edit loads the lists once the form is unlocked, so a slow one cannot hold the lock.
+    if (!isEdit.value) await loadStreams(form.config.stream_type);
   },
   base: () => (isEdit.value ? serverSlo : undefined),
   save: () => save({ navigate: false }),
 });
 
 onMounted(async () => {
+  const editing = isEdit.value;
   // Hydrate the SLO first so an edit reports its stored stream_type, then load
   // that type's streams — otherwise the picker opens empty and the stream the
   // SLO already uses looks unset.
-  await load().catch((e: unknown) => {
-    if ((e as { response?: { status?: number } } | null)?.response?.status === 404) {
-      deleteEditorDraftsFor({ kind: "slo", org: String(org.value ?? ""), entityId: sloId.value });
+  try {
+    await load().catch((e: unknown) => {
+      if ((e as { response?: { status?: number } } | null)?.response?.status === 404) {
+        deleteEditorDraftsFor({ kind: "slo", org: String(org.value ?? ""), entityId: sloId.value });
+      }
+      throw e;
+    });
+    if (editing) {
+      serverSlo = sloDraftSnapshot();
+      await sloDraft.start();
     }
-    throw e;
-  });
+  } finally {
+    isLoadingSlo.value = false;
+  }
   await loadStreams(form.config.stream_type);
   // The stream watcher does not fire for the hydrated value.
   await loadStreamFields(form.config.stream ?? "");
-  if (isEdit.value) serverSlo = sloDraftSnapshot();
-  await sloDraft.start();
+  if (!editing) await sloDraft.start();
 });
 </script>

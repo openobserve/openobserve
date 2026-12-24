@@ -90,14 +90,6 @@ describe("DateTimePickerDashboard", () => {
       }).not.toThrow();
     });
 
-    it("should mount successfully", async () => {
-      wrapper = createWrapper();
-      await flushPromises();
-
-      expect(wrapper.exists()).toBe(true);
-      expect(wrapper.vm).toBeDefined();
-    });
-
     it("should have correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("DateTimePickerDashboard");

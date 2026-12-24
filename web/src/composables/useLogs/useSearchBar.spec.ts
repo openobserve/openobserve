@@ -766,15 +766,6 @@ describe("useSearchBar Composable", () => {
   });
 
   describe("getSavedViews", () => {
-    it("should set loadingSavedView true during fetch", async () => {
-      mockSavedViewsGet.mockReturnValue(
-        new Promise(() => {}), // Never resolves
-      );
-
-      wrapper.vm.getSavedViews();
-      // Loading state is set before the async call
-    });
-
     it("lists only logs views: untyped ones and view_type logs", async () => {
       mockSavedViewsGet.mockResolvedValue({
         data: {

@@ -4397,40 +4397,6 @@ describe("Convert PromQL Data Utils", () => {
         expect(result.options.legend.height).toBe(expectedHeight - 20); // padding
       });
 
-      it("should test importMoment function coverage", async () => {
-        // This test ensures the importMoment function is called and moment is used
-        const panelSchema = {
-          id: "panel1",
-          type: "line",
-          config: {},
-          queries: [{ config: { promql_legend: "" } }],
-        };
-        const searchQueryData = [
-          {
-            resultType: "matrix",
-            result: [
-              {
-                metric: { __name__: "test_metric" },
-                values: [[1640435200, "100"]],
-              },
-            ],
-          },
-        ];
-
-        await convertPromQLData(
-          panelSchema,
-          searchQueryData,
-          mockStore,
-          mockChartPanelRef,
-          mockHoveredSeriesState,
-          mockAnnotations,
-        );
-
-        // If we reach here without error, importMoment worked correctly
-        // The moment variable should be set to null at the end of the function
-        expect(true).toBe(true);
-      });
-
       it("should test empty grid and series condition", async () => {
         const panelSchema = {
           id: "panel1",

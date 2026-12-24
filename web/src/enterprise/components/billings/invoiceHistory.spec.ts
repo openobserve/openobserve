@@ -43,11 +43,6 @@ describe("InvoiceHistory", () => {
   });
 
   describe("Component Mounting and Basic Structure", () => {
-    it("should mount InvoiceHistory component successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-      expect(wrapper.vm).toBeDefined();
-    });
-
     it("should be a Vue component instance", () => {
       expect(wrapper.vm.$options.name).toBe("Payment Details");
     });
@@ -89,13 +84,6 @@ describe("InvoiceHistory", () => {
       const t = wrapper.vm.t;
       expect(t).toBeDefined();
       expect(typeof t).toBe("function");
-    });
-
-    it("should return translation function from setup", () => {
-      // We can't call setup directly outside of component context
-      // Instead, verify that the t function is available on the instance
-      expect(wrapper.vm.t).toBeDefined();
-      expect(typeof wrapper.vm.t).toBe("function");
     });
   });
 
@@ -191,11 +179,6 @@ describe("InvoiceHistory", () => {
     it("should unmount cleanly", () => {
       expect(() => wrapper.unmount()).not.toThrow();
     });
-
-    it("should maintain setup function return values after mount", () => {
-      expect(wrapper.vm.t).toBeDefined();
-      expect(typeof wrapper.vm.t).toBe("function");
-    });
   });
 
   describe("Component Communication", () => {
@@ -206,19 +189,6 @@ describe("InvoiceHistory", () => {
     it("should not have any event listeners", () => {
       const events = Object.keys(wrapper.vm.$options.emits || {});
       expect(events).toHaveLength(0);
-    });
-
-    it("should pass no props to InvoiceTable", () => {
-      // Since we're using a mock component, we'll test that the template includes the component correctly
-      const invoiceTable = wrapper.find('[data-testid="mock-invoice-table"]');
-      expect(invoiceTable.exists()).toBe(true);
-      expect(invoiceTable.text()).toBe("Mock Invoice Table");
-    });
-
-    it("should not listen to InvoiceTable events", () => {
-      // Verify the component renders without event bindings
-      const invoiceTable = wrapper.find('[data-testid="mock-invoice-table"]');
-      expect(invoiceTable.exists()).toBe(true);
     });
   });
 

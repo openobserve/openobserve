@@ -793,7 +793,6 @@ export default defineComponent({
       traceId,
       columns,
       hierarchicalEvents,
-      indexColumnWidth,
       calculateBarWidth,
       getDurationColor,
       formatDuration,

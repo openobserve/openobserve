@@ -574,7 +574,6 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { createStreamingHits, mergeHits } from "@/utils/traces/streamingHits";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import { toast } from "@/lib/feedback/Toast/useToast";
 import {
   assistantObjectNameKey,
   useAssistantPanelWidth,

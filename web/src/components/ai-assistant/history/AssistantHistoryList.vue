@@ -1219,5 +1219,5 @@ watch(
   { immediate: true },
 );
 
-defineExpose({ openSearch: focusSearch, focusEntry });
+defineExpose({ focusEntry });
 </script>

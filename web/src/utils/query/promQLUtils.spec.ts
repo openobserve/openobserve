@@ -550,19 +550,9 @@ describe("promQLUtils", () => {
         const result = addLabelToPromQlQuery('cpu_usage{special="€£¥"}', "new", "测试", "=");
         expect(result).toBe('cpu_usage{special="€£¥",new="测试"}');
       });
-
-      it("should handle empty braces scenario correctly", () => {
-        const result = addLabelToPromQlQuery("cpu_usage{}", "instance", "server1", "=");
-        expect(result).toBe('cpu_usage{instance="server1"}');
-      });
     });
 
     describe("Comma handling edge cases", () => {
-      it("should not add comma when labels section is empty", () => {
-        const result = addLabelToPromQlQuery("cpu_usage{}", "instance", "server1", "=");
-        expect(result).toBe('cpu_usage{instance="server1"}');
-      });
-
       it("should add comma when labels exist and don't end with comma", () => {
         const result = addLabelToPromQlQuery('cpu_usage{existing="value"}', "new", "value2", "=");
         expect(result).toBe('cpu_usage{existing="value",new="value2"}');

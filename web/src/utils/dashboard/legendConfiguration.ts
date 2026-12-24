@@ -795,17 +795,6 @@ export const createBaseLegendConfig = (
 ) => {
   const legendPosition = getLegendPosition(panelSchema.config?.legends_position);
 
-  // Simple responsive text width: max 120px, but scale down for small containers
-  // const containerWidth = chartPanelRef?.value?.offsetWidth || 800;
-  // const maxTextWidth = 120;
-  // const minTextWidth = 30;
-
-  // // For small containers, scale down proportionally but never go below minimum
-  // const responsiveTextWidth =
-  //   containerWidth < 400
-  //     ? Math.max(containerWidth * 0.2, minTextWidth)
-  //     : maxTextWidth;
-
   const legendConfig: any = {
     show: shouldShowLegends(panelSchema),
     type: panelSchema.config?.legends_type === "plain" ? "plain" : "scroll",

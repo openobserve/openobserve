@@ -33,11 +33,6 @@ describe("CustomDateTimePicker.vue", () => {
   };
 
   describe("Component Setup and Props", () => {
-    it("renders with default props", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("accepts modelValue prop", () => {
       wrapper = createWrapper({ modelValue: "5m" });
       expect(wrapper.props("modelValue")).toBe("5m");

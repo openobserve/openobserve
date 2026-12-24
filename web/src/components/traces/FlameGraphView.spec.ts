@@ -936,6 +936,20 @@ describe("FlameGraphView", () => {
       expect(maxRow).toBe(3);
     });
 
+    it("lays out a root whose parent is in the trace, as in a loop of parents, clear of the other root", () => {
+      const span = (span_id: string, parent_span_id: string, depth: number) =>
+        createMockSpan({ span_id, parent_span_id, depth, startOffsetMs: 0, durationMs: 100 });
+      wrapper = mount(FlameGraphView, {
+        props: {
+          spans: [span("root", "", 0), span("a", "b", 0), span("b", "a", 1)],
+          traceDuration: 100,
+          selectedSpanId: null,
+        },
+      });
+      const { rowMap } = wrapper.vm.visualLayout;
+      expect([rowMap.get("root"), rowMap.get("a"), rowMap.get("b")]).toEqual([0, 1, 2]);
+    });
+
     it("should handle very deep trace (many depth levels)", () => {
       const deepSpans = Array.from({ length: 10 }, (_, i) =>
         createMockSpan({

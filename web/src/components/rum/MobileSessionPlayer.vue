@@ -496,7 +496,7 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect();
 });
 
-defineExpose({ seekTo, play, pause, togglePlay, playbackState });
+defineExpose({ seekTo, play, pause, playbackState });
 </script>
 
 <template>

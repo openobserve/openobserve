@@ -584,7 +584,6 @@ export default defineComponent({
     });
     const noLicenseKey = noLicenseDraft.useStore((state) => state.values.licenseKey);
     const updateLicenseKey = updateLicenseDraft.useStore((state) => state.values.licenseKey);
-    const licenseDefaults = computed((): LicenseForm => ({ licenseKey: licenseKey.value }));
     const resetLicenseDrafts = () => {
       clearKeyCheck();
       licenseKey.value = "";
@@ -999,7 +998,6 @@ export default defineComponent({
       showLicenseKeyModal,
       updateLicense,
       checkLicense,
-      clearKeyCheck,
       resetLicenseDrafts,
       result,
       refusal,
@@ -1010,10 +1008,6 @@ export default defineComponent({
       updateLicenseDraft,
       noLicenseKey,
       updateLicenseKey,
-      // Form wiring (Options-API: schema/defaults MUST be returned so :schema
-      // resolves and validation runs).
-      licenseSchema,
-      licenseDefaults,
       noLicenseForm,
       updateLicenseForm,
       formatDate,
@@ -1026,9 +1020,7 @@ export default defineComponent({
       copyLicenseKey,
       redirectToGetLicense,
       isLicenseKeyAutoFilled,
-      checkAndAutoFillLicenseFromUrl,
       chartData,
-      ingestionLimitGB,
       ingestionLimitText,
       limitBreachAllowedCount,
       pausedOverLimit,

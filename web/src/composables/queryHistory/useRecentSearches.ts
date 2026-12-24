@@ -74,7 +74,7 @@ export const useRecentSearches = () => {
       : t("recentSearches.aboutKeptForever", { org: orgId.value }),
   );
 
-  return { orgId, enabled, retentionDays, about, record, star, remove, clear };
+  return { orgId, enabled, about, record, star, remove, clear };
 };
 
 /** The recent rows of one page, fetched only while `active` is true. */

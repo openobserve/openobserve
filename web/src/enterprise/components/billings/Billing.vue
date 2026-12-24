@@ -86,16 +86,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :label="t('billing.billingGroup.tabLabel')"
               />
             </OTabs>
-            <!-- <OButton
-              data-test="logs-search-field-list-collapse-btn"
-              :title="showSidebar ? 'Collapse Fields' : 'Open Fields'"
-              variant="ghost"
-              size="icon-sm"
-              :class="showSidebar ? 'splitter-icon-collapse' : 'splitter-icon-expand'"
-              @click="collapseSidebar"
-            >
-              <OIcon :name="showSidebar ? 'chevron-left' : 'chevron-right'" size="sm" />
-            </OButton> -->
           </div>
         </div>
       </template>
@@ -277,9 +267,6 @@ export default defineComponent({
       isUsageRoute,
       isOrgGroupRoute,
       orgGroupInvite,
-      collapseSidebar,
-      showSidebar,
-      lastSplitterPosition,
       showInvoiceTab,
       billingInfoLoaded,
       billingProvider,

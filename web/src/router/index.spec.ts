@@ -313,15 +313,6 @@ describe("router/index (factory)", () => {
         expect(callArgs[1]).toBe("https://short.example.com");
       }
     });
-
-    it("should dispatch login action when sessionUserInfo exists but store is not logged in", async () => {
-      vi.spyOn(store, "dispatch");
-      vi.mocked(getDecodedUserInfo).mockReturnValue(JSON.stringify({ email: "test@example.com" }));
-      store = buildStore(false);
-      router = createAppRouter(store);
-
-      await router.push("/login").catch(() => {});
-    });
   });
 
   // -------------------------------------------------------------------------

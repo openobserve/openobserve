@@ -620,11 +620,6 @@ describe("Header Component", () => {
   });
 
   describe("Organization Selector", () => {
-    it("should display selected organization", () => {
-      const orgButton = wrapper.find('[data-test="organization-select-button"]');
-      expect(orgButton.exists()).toBe(false); // Using stub, check implementation
-    });
-
     it("should emit update:searchQuery when search input changes", async () => {
       // After the OSelect migration, search/filter state is internal to the
       // component. The test is reduced to verifying the manual emit pathway
@@ -680,12 +675,6 @@ describe("Header Component", () => {
   });
 
   describe("Navigation Methods", () => {
-    it("should emit goToHome when goToHome is called", () => {
-      wrapper.vm.goToHome();
-
-      expect(wrapper.emitted("goToHome")).toBeTruthy();
-    });
-
     it("should emit openSlack when openSlack is called", () => {
       wrapper.vm.openSlack();
 
@@ -729,14 +718,6 @@ describe("Header Component", () => {
   });
 
   describe("Help Menu", () => {
-    it("should navigate to settings when settings button is clicked", async () => {
-      const settingsBtn = wrapper.find('[data-test="menu-link-settings-item"]');
-      if (settingsBtn.exists()) {
-        await settingsBtn.trigger("click");
-        expect(mockRouter.push).toHaveBeenCalledWith({ name: "settings" });
-      }
-    });
-
     it("should verify about route navigation properties", () => {
       mockConfig.isEnterprise = "false";
 
@@ -752,34 +733,6 @@ describe("Header Component", () => {
       expect(wrapper.props("router")).toBeDefined();
       expect(wrapper.props("store").state.selectedOrganization).toBeDefined();
       expect(wrapper.props("store").state.selectedOrganization.identifier).toBe("test-org");
-    });
-
-    it("should not display OpenAPI link in cloud deployment", () => {
-      mockConfig.isCloud = "true";
-
-      wrapper = shallowMount(Header, {
-        global: { plugins: [i18n], provide: { store: mockStore } },
-        props: {
-          ...wrapper.props(),
-          config: mockConfig,
-        },
-      });
-
-      expect(mockConfig.isCloud).toBe("true");
-    });
-
-    it("should hide OpenAPI link if in custom_hide_menus", () => {
-      mockStore.state.zoConfig.custom_hide_menus = "openapi,settings";
-
-      wrapper = shallowMount(Header, {
-        global: { plugins: [i18n], provide: { store: mockStore } },
-        props: {
-          ...wrapper.props(),
-          store: mockStore,
-        },
-      });
-
-      expect(mockStore.state.zoConfig.custom_hide_menus).toContain("openapi");
     });
   });
 
@@ -984,21 +937,9 @@ describe("Header Component", () => {
 
       darkWrapper.unmount();
     });
-
-    it("should emit openPredefinedThemes when theme management is clicked", () => {
-      wrapper.vm.openPredefinedThemes();
-
-      expect(wrapper.emitted("openPredefinedThemes")).toBeTruthy();
-    });
   });
 
   describe("Slack Integration", () => {
-    it("should emit openSlack when Slack button is clicked", () => {
-      wrapper.vm.openSlack();
-
-      expect(wrapper.emitted("openSlack")).toBeTruthy();
-    });
-
     it("should display Slack icon", () => {
       expect(wrapper.props("slackIcon")).toBeDefined();
     });
@@ -1097,25 +1038,6 @@ describe("Header Component", () => {
       });
 
       expect(wrapper.props("user").email).toBe("test@example.com");
-    });
-
-    it("should not show organization dropdown when organization list is empty", () => {
-      const wrapper = createWrapper({
-        mountType: "mount",
-        propsOverrides: {
-          organizations: [],
-        },
-        stubsOverrides: {
-          // the OSelect stub off so we can probe its options.
-          OSelect: false,
-        },
-      });
-
-      // Verify the organization selector doesn't show options when list is empty.
-      const orgSelect = wrapper.findComponent({ name: "OSelect" });
-      if (orgSelect.exists()) {
-        expect(orgSelect.props("options")).toHaveLength(0);
-      }
     });
 
     it("should render default OpenObserve logo when both custom logos are null", () => {

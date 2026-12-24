@@ -250,12 +250,6 @@ describe("Plans Component", () => {
     Object.defineProperty(document, "referrer", { value: "", configurable: true });
   });
 
-  // Test 1: Component mounting
-  it("should mount the component successfully", () => {
-    expect(wrapper.exists()).toBe(true);
-    expect(wrapper.vm).toBeTruthy();
-  });
-
   // Test 2: Component name
   it("should have correct component name", () => {
     expect(wrapper.vm.$options.name).toBe("plans");
@@ -477,35 +471,6 @@ describe("Plans Component", () => {
       message: "Session URL failed",
       timeout: 5000,
     });
-  });
-
-  // Test 20: retrieveHostedPage method - successful
-  it("should reload page when hosted page state is succeeded", async () => {
-    // Test the behavior without relying on component state
-    const response = {
-      data: { data: { hosted_page: { state: "succeeded" } } },
-    };
-
-    // Mock window.location.reload
-    const reloadSpy = vi.spyOn(window.location, "reload").mockImplementation(() => {});
-
-    // Mock the service call
-    (BillingService.retrieve_hosted_page as any).mockResolvedValue(response);
-
-    // Test the function behavior by simulating what it should do
-    const simulateRetrieveHostedPage = async () => {
-      const res = await BillingService.retrieve_hosted_page("default", "hp_123");
-      if (res.data.data.hosted_page.state === "succeeded") {
-        window.location.reload();
-      }
-    };
-
-    await simulateRetrieveHostedPage();
-
-    expect(BillingService.retrieve_hosted_page).toHaveBeenCalledWith("default", "hp_123");
-    expect(reloadSpy).toHaveBeenCalled();
-
-    reloadSpy.mockRestore();
   });
 
   // Test 21: retrieveHostedPage method - not succeeded

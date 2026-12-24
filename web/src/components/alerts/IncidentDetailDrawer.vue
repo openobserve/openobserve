@@ -2155,30 +2155,6 @@ export default defineComponent({
       return Array.from(sources);
     });
 
-    // Correlation Type
-    const correlationType = computed(() => {
-      if (!incidentDetails.value?.correlation_reason) return "Unknown";
-
-      // The correlation_reason field contains the type
-      const reason = incidentDetails.value.correlation_reason.toLowerCase();
-      if (reason.includes("temporal")) {
-        return "Temporal";
-      } else if (reason.includes("spatial")) {
-        return "Spatial";
-      }
-      return incidentDetails.value.correlation_reason;
-    });
-
-    const correlationTooltip = computed(() => {
-      const type = correlationType.value;
-      if (type === "Temporal") {
-        return t("alerts.incidents.correlationTooltipTemporal");
-      } else if (type === "Spatial") {
-        return t("alerts.incidents.correlationTooltipSpatial");
-      }
-      return t("alerts.incidents.correlationTooltipDefault");
-    });
-
     // Fetch correlated telemetry streams
     const fetchCorrelatedStreams = async (force: boolean = false) => {
       if (!incidentDetails.value || correlationLocked.value) return;
@@ -3144,9 +3120,6 @@ export default defineComponent({
       ftsFields,
       incidentContextData,
       externalSources,
-      correlationType,
-      correlationTooltip,
-      getSemanticGroupDisplayName,
       refreshCorrelation,
       correlationLocked,
       correlationLockedReason,
@@ -3156,7 +3129,6 @@ export default defineComponent({
       resolveIncident,
       reopenIncident,
       isEditingTitle,
-      cancelTitleEdit,
       saveTitleEdit,
       triggerRca,
       editableStatus,
@@ -3173,7 +3145,6 @@ export default defineComponent({
       findingEndUs,
       shownTabs,
       findingFactsShown,
-      dimensionRows,
       tableTriggers,
       getStatusLabel,
       formatPeriod,

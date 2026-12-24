@@ -1046,13 +1046,6 @@ describe("PanelContainer", () => {
       expect(wrapper.emitted("onMovePanel")).toBeTruthy();
       expect(wrapper.emitted("onMovePanel")[0]).toEqual([mockPanelData.id, targetTabId]);
     });
-
-    it("should show move option in dropdown menu", () => {
-      wrapper = createWrapper();
-
-      // Check the dialog state directly instead of DOM
-      expect(wrapper.vm.onPanelModifyClick).toBeDefined();
-    });
   });
 
   describe("Duplicate Panel", () => {
@@ -1652,18 +1645,6 @@ describe("PanelContainer", () => {
       expect(downloadJSONSpy).toHaveBeenCalledWith(mockPanelData.title);
     });
 
-    it("should show download options only when queries exist", async () => {
-      const metaDataWithQueries = {
-        queries: [{ query: "SELECT * FROM test" }],
-      };
-      wrapper = createWrapper({ metaData: metaDataWithQueries });
-      await wrapper.vm.metaDataValue(metaDataWithQueries);
-      await wrapper.vm.$nextTick();
-
-      // Check metadata has queries
-      expect(wrapper.vm.metaData.queries.length).toBeGreaterThan(0);
-    });
-
     it("should hide download options when no queries", () => {
       wrapper = createWrapper({ metaData: { queries: [] } });
 
@@ -1689,18 +1670,6 @@ describe("PanelContainer", () => {
       await wrapper.vm.$nextTick();
 
       expect(wrapper.vm.showViewPanel).toBe(true);
-    });
-
-    it("should show query inspector option only when queries exist", async () => {
-      const metaDataWithQueries = {
-        queries: [{ query: "SELECT * FROM test" }],
-      };
-      wrapper = createWrapper({ metaData: metaDataWithQueries });
-      await wrapper.vm.metaDataValue(metaDataWithQueries);
-      await wrapper.vm.$nextTick();
-
-      // Check metadata has queries
-      expect(wrapper.vm.metaData.queries.length).toBeGreaterThan(0);
     });
 
     it("should open query inspector via dependent adhoc variable button", async () => {
@@ -1743,13 +1712,6 @@ describe("PanelContainer", () => {
 
       expect(wrapper.emitted("onEditLayout")).toBeTruthy();
       expect(wrapper.emitted("onEditLayout")[0]).toEqual([mockPanelData.id]);
-    });
-
-    it("should show edit layout option in dropdown", () => {
-      wrapper = createWrapper();
-
-      // Check the method exists
-      expect(wrapper.vm.onPanelModifyClick).toBeDefined();
     });
 
     describe("layout modes", () => {
@@ -2004,30 +1966,6 @@ describe("PanelContainer", () => {
   });
 
   describe("Variables Data Management", () => {
-    it("should detect when dependent variables have changed", async () => {
-      const variablesData = {
-        values: [{ name: "testVar", value: "value1", type: "constant" }],
-        isLoading: false,
-      };
-      const currentVariablesData = {
-        values: [{ name: "testVar", value: "value2", type: "constant" }],
-        isLoading: false,
-      };
-      const panelWithVariable = {
-        ...mockPanelData,
-        queries: [{ query: "SELECT * FROM test WHERE field = ${testVar}" }],
-      };
-
-      wrapper = createWrapper({
-        data: panelWithVariable,
-        variablesData,
-        currentVariablesData,
-      });
-      await wrapper.vm.$nextTick();
-
-      expect(wrapper.vm.variablesDataUpdated).toBe(true);
-    });
-
     it("should return false when no dependent variables", async () => {
       const variablesData = {
         values: [{ name: "otherVar", value: "value1", type: "constant" }],

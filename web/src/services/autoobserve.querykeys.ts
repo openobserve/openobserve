@@ -41,6 +41,8 @@ export const autoobserveKeys = {
   volumeSeries: (org: string, ids: string, startMs: number, endMs: number) =>
     orgKey(org, "autoobserve", "volumeSeries", ids, startMs, endMs),
   pagingSettings: (org: string) => orgKey(org, "autoobserve", "settings", "paging"),
+  modeSettings: (org: string) => orgKey(org, "autoobserve", "settings", "mode"),
+  review: (org: string) => orgKey(org, "autoobserve", "review"),
   decisionsEnabled: (org: string) => orgKey(org, "autoobserve", "decisions", "enabled"),
   decisionsPages: (org: string) => orgKey(org, "autoobserve", "decisions", "page"),
   appliedDecisions: (org: string) => orgKey(org, "autoobserve", "decisions", "page", "applied"),

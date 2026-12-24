@@ -851,7 +851,6 @@ export default defineComponent({
       formatCellValue,
       cellStyleFn,
       effectivePageSize,
-      isPivot,
       virtualizeRows,
       tableKey,
       rowsExpandable,

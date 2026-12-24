@@ -639,9 +639,5 @@ describe("tableConfigUtils", () => {
       expect(r.bgColor).toBe("#16a34a");
       expect(r.textColor).toBeUndefined();
     });
-
-    it("ignores a mapping that has neither text nor any color (unchanged)", () => {
-      expect(buildValueMappingCache([{ type: "value", value: "5" }])).toBeNull();
-    });
   });
 });

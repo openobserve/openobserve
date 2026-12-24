@@ -430,26 +430,6 @@ describe("usePermissions", () => {
       expect(permissionsComposable.permissionsState.permissions).toHaveLength(0);
     });
 
-    it("should handle complex nested objects in selectedResources", () => {
-      const complexSelectedResources = {
-        resource_1: true,
-        resource_2: false,
-        nested_object: {
-          subResource1: true,
-          subResource2: false,
-          deepNested: {
-            level1: true,
-            level2: ["item1", "item2", "item3"],
-          },
-        },
-      };
-
-      permissionsComposable.permissionsState.selectedResources = complexSelectedResources;
-      expect(permissionsComposable.permissionsState.selectedResources).toEqual(
-        complexSelectedResources,
-      );
-    });
-
     it("should maintain type safety with Resource interface", () => {
       const typedResource: Resource = {
         resource_name: "typed_resource",

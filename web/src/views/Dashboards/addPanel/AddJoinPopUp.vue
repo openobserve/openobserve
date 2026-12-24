@@ -213,7 +213,6 @@ import {
 } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
-import { useStore } from "vuex";
 import useStreams from "@/composables/useStreams";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
 import { joinStreamTypeOf } from "@/utils/dashboard/dashboardAutoQueryBuilder";
@@ -329,7 +328,6 @@ export default defineComponent({
 
   setup(props) {
     const { t } = useI18nTyped();
-    const store = useStore();
     const { getStreams } = useStreams(t);
 
     const dashboardPanelDataPageKey = inject<string>("dashboardPanelDataPageKey", "dashboard");
@@ -601,9 +599,7 @@ export default defineComponent({
 
     return {
       t,
-      store,
       modelValueModel,
-      operationOptions,
       operationSelectOptions,
       streamOptions,
       streamTypeOptions,

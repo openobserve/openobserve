@@ -48,13 +48,6 @@ describe("ErrorTag Component", () => {
     vi.restoreAllMocks();
   });
 
-  it("mounts successfully", () => {
-    // Arrange + Act handled in beforeEach
-
-    // Assert
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("shows the tag key text", () => {
     // Arrange + Act handled in beforeEach
 

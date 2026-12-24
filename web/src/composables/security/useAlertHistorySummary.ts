@@ -147,7 +147,6 @@ export function useAlertHistorySummary() {
 
   return {
     rows,
-    total,
     bucketMs,
     partial,
     effectiveStartMs,

@@ -140,11 +140,4 @@ describe("AlertInsightsContextMenu - keyboard / outside click", () => {
     expect(w.emitted("close")).toBeTruthy();
     w.unmount();
   });
-
-  it("removes listeners on unmount (no duplicate fire)", async () => {
-    const w = await mountComp();
-    w.unmount();
-    // Dispatching after unmount should not throw
-    document.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  });
 });

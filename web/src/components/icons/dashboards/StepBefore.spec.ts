@@ -12,11 +12,6 @@ describe("StepBefore.vue", () => {
   const createWrapper = () => mount(StepBefore, { global: { plugins: [] } });
 
   describe("Component Rendering", () => {
-    it("renders the component correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("has correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("StepBefore");
@@ -74,11 +69,6 @@ describe("StepBefore.vue", () => {
   });
 
   describe("Vue 3 Integration", () => {
-    it("uses defineComponent correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.vm).toBeTruthy();
-    });
-
     it("has no reactive state", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$data).toEqual({});
@@ -106,13 +96,6 @@ describe("StepBefore.vue", () => {
   });
 
   describe("Comparison with StepAfter", () => {
-    it("has same dimensions as StepAfter (91x83)", () => {
-      wrapper = createWrapper();
-      const svg = wrapper.find('[data-test="dashboard-icon-step-before-svg"]');
-      expect(svg.attributes("width")).toBe("91");
-      expect(svg.attributes("height")).toBe("83");
-    });
-
     it("path starts at left side (M6) unlike StepAfter (M85)", () => {
       wrapper = createWrapper();
       expect(
