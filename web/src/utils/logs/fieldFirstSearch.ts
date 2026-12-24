@@ -17,7 +17,6 @@ import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import type { FieldStreams } from "./fieldStreamIndex";
 
-export type { FieldStream, FieldStreams } from "./fieldStreamIndex";
 export { buildFieldStreamIndex } from "./fieldStreamIndex";
 
 export type FieldOperator = "eq" | "neq" | "contains" | "exists" | "missing";

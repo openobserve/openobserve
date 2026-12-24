@@ -1381,28 +1381,3 @@ export default defineComponent({
   },
 });
 </script>
-
-<style scoped>
-/* keep(generated-content): status stripe on OTable rows (row-class-driven ::before,
-   rendered inside the child OTable DOM — needs :deep) */
-:deep(tr.status-row) > td:first-child {
-  position: relative;
-}
-:deep(tr.status-row) > td:first-child::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 0.3125rem;
-}
-:deep(tr.status-online) > td:first-child::before {
-  background: var(--color-status-positive);
-}
-:deep(tr.status-offline) > td:first-child::before {
-  background: var(--color-status-negative);
-}
-:deep(tr.status-prepare) > td:first-child::before {
-  background: var(--color-status-warning-text);
-}
-</style>

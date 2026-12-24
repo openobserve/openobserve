@@ -1415,15 +1415,10 @@ function fireConfetti() {
    change to a semantic value propagates here too. They resolve per-theme on their
    own — no local .dark overrides. (.dark stays on the root only for the
    monochrome-glyph invert rule below.) */
-/* Accent follows the app theme color (--color-theme-accent), not a fixed brand hue.
-     Soft tints are translucent so they read on both light + dark panels. */
+/* Accent follows the app theme color (--color-theme-accent), not a fixed brand hue. */
 .dirC-demo {
-  --clay: var(--color-theme-accent);
   --clay-bright: var(--color-theme-accent);
-  --clay-soft: color-mix(in srgb, var(--color-theme-accent) 16%, transparent);
-  --clay-soft-2: color-mix(in srgb, var(--color-theme-accent) 8%, transparent);
   --ok: var(--color-status-positive);
-  --ok-soft: var(--color-status-success-bg);
   /* --color-warning is amber in both themes; --color-warning-surface is an
   alpha tint, so it reads over the light panel and the dark one alike. */
   --warn: var(--color-warning);

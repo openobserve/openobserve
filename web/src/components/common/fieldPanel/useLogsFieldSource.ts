@@ -18,7 +18,7 @@ import { useLogsPickerSource, type QuickPickGroup } from "./logs/useLogsPickerSo
 import { createValuesPlanner } from "./logs/logsValuesPlan";
 import { useLogsValuesSource, type RunOrigin } from "./logs/useLogsValuesSource";
 import { useLogsInterestingFields } from "./logs/useLogsInterestingFields";
-import { useLogsFooterTabs, LOGS_FIELD_PANEL_CAPABILITIES } from "./logs/useLogsFooterTabs";
+import { useLogsFooterTabs } from "./logs/useLogsFooterTabs";
 import { mixedTypeFields } from "./logs/valueTypeConflicts";
 import {
   buildLogsValueFilter,
@@ -26,7 +26,6 @@ import {
   readLogsActiveFilters,
 } from "./logs/logsValueFilters";
 
-export { LOGS_FIELD_PANEL_CAPABILITIES };
 export { QUICK_PICK_LIMIT } from "./logs/useLogsPickerSource";
 export { quoteSchemaFieldsInWhere } from "./logs/logsValuesPlan";
 

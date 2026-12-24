@@ -25,7 +25,6 @@
 // the window instead of the first/last N rows — a non-random slice would bias
 // the bootstrap toward whatever ordering the storage layer happens to return.
 
-import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
 import { SAMPLE_CAP } from "./constants";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
 import { traceUsageSum } from "../llmAttribution";
@@ -143,8 +142,3 @@ export async function fetchRawSample(
     costs: traces.map((hit) => Number(hit.cost) || 0),
   };
 }
-
-// Re-exported so call sites building a real runner (e.g. an
-// `executeQuery`-style helper) can reuse the same trace-id/base64 encoding
-// conventions as `useLLMInsights` without duplicating the import list.
-export { b64EncodeUnicode, generateTraceContext };

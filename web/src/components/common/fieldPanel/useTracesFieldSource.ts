@@ -21,7 +21,7 @@ import DurationPercentilesBody from "./DurationPercentilesBody.vue";
 import type { ActiveFilterValues } from "./activeFilterValues";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { readTracesActiveFilters, writeTracesValueFilters } from "./tracesValueFilters";
-export { buildTracesValueFilter, tracesFilterField } from "./tracesValueFilters";
+export { buildTracesValueFilter } from "./tracesValueFilters";
 import { canonicalSql } from "./canonicalSql";
 import { relativeRangeKey } from "./relativeRangeKey";
 import { useStaleFieldCounts } from "./useStaleFieldCounts";
