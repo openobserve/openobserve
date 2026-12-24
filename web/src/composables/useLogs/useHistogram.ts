@@ -47,11 +47,10 @@ export const useHistogram = () => {
       const startCount = currentPage * searchObj.meta.resultGrid.rowsPerPage + 1;
       let endCount;
 
-      const { rowCount } = searchObj.data.queryResults;
-      // A VRL can return more rows than it was given, so a page can hold more than the total.
-      let totalCount = rowCount?.done
-        ? rowCount.value
-        : Math.max(searchObj.data.queryResults.hits?.length, searchObj.data.queryResults.total);
+      let totalCount = Math.max(
+        searchObj.data.queryResults.hits?.length,
+        searchObj.data.queryResults.total,
+      );
 
       if (!searchObj.meta.resultGrid.showPagination) {
         endCount = searchObj.data.queryResults.hits?.length;
@@ -84,14 +83,27 @@ export const useHistogram = () => {
       }
 
       let plusSign: string = "";
-      // Without a complete count, a full page or a partial count means more events may exist.
       if (
-        searchObj.meta.resultGrid.showPagination &&
-        searchObj.meta.jobId == "" &&
-        !rowCount?.done &&
-        (rowCount ||
-          (searchObj.data.queryResults.hits?.length ?? 0) >= searchObj.meta.resultGrid.rowsPerPage)
+        searchObj.data.queryResults?.partitionDetail?.partitions?.length > 1 &&
+        endCount < totalCount &&
+        searchObj.meta.showHistogram == false
       ) {
+        plusSign = "+";
+      }
+
+      if (
+        searchObj.communicationMethod === "streaming" &&
+        endCount < totalCount &&
+        !searchObj.meta.showHistogram
+      ) {
+        plusSign = "+";
+      }
+
+      // A full page means more events may exist, unless a drawn histogram counted them all.
+      const { page_full: pageFull, aggs } = searchObj.data.queryResults;
+      const histogramDrawn =
+        searchObj.meta.showHistogram && !searchObj.data.histogram?.errorMsg && !!aggs?.length;
+      if (searchObj.meta.resultGrid.showPagination && pageFull && !histogramDrawn) {
         plusSign = "+";
       }
 
@@ -101,10 +113,12 @@ export const useHistogram = () => {
           ? t("search.deltaScanSize")
           : t("search.scanSize");
 
+      const pastEnd = startCount > endCount;
+
       // `plusSign` is a data suffix ("1.2K+"), not copy, so it rides with the value.
       const parts: HistogramTitleParts = {
-        start: startCount,
-        end: endCount,
+        start: pastEnd ? 0 : startCount,
+        end: pastEnd ? 0 : endCount,
         total: formatLargeNumber(totalCount) + plusSign,
         took: searchObj.data.queryResults.took,
       };

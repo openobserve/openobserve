@@ -314,22 +314,7 @@ describe("useLogsUrlSync (4c C7b URL timing)", () => {
       sharedPage.value = 3;
       noteGridQuery(token, 41);
       searchObj.meta.executed = { complete: true } as any;
-      searchObj.loadingHistogram = true;
       complete(41);
-      expect(goToPage).not.toHaveBeenCalled();
-
-      // A cancelled count also ends the loading.
-      searchObj.loadingHistogram = false;
-      await flushPromises();
-      expect(goToPage).not.toHaveBeenCalled();
-      expect(sharedPageNotice.value).toBeNull();
-
-      sharedPage.value = 3;
-      searchObj.loadingHistogram = true;
-      complete(41);
-      searchObj.data.queryResults = { rowCount: { value: 500, done: true } } as any;
-      searchObj.loadingHistogram = false;
-      await flushPromises();
       expect(goToPage).toHaveBeenCalledWith(3);
       expect(sharedPageNotice.value).toBeNull();
       expect(sharedPage.value).toBeNull();

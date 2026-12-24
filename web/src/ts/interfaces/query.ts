@@ -72,6 +72,7 @@ export interface WebSocketSearchResponse {
       is_histogram_eligible?: boolean;
       converted_histogram_query?: string;
       histogram_breakdown_field?: string | null;
+      page_full?: boolean;
     };
     streaming_aggs?: boolean;
     total?: number;

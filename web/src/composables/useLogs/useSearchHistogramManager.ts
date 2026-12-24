@@ -38,8 +38,10 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
     // The histogram endpoint rejects an EXPLAIN statement as "not a query".
     if (searchObj.meta.sqlMode && isExplainQuery(searchObj.data.query)) return false;
     return (
-      isHistogramEnabled(searchObj) &&
-      (!searchObj.meta.sqlMode || isNonAggregatedSQLMode(searchObj, parsedSQL)) &&
+      ((isHistogramDataMissing(searchObj) &&
+        isHistogramEnabled(searchObj) &&
+        (!searchObj.meta.sqlMode || isNonAggregatedSQLMode(searchObj, parsedSQL))) ||
+        (isHistogramEnabled(searchObj) && !searchObj.meta.sqlMode)) &&
       searchObj.data.stream.selectedStream.length === 1
     );
   };
@@ -72,10 +74,11 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
       return;
     }
 
+    const isFromZero = queryReq.query.from == 0;
+
     const _shouldShowHistogram = shouldShowHistogram(parsedSQL);
 
     searchObj.data.queryResults.aggs = [];
-    if (!searchObj.data.queryResults.rowCount?.done) delete searchObj.data.queryResults.rowCount;
     searchObj.data.queryResults.histogram_interval = 0;
 
     if (_shouldShowHistogram) {
@@ -125,7 +128,7 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
         isWithQuery(parsedSQL) ||
         !searchObj.data.queryResults.is_histogram_eligible)
     ) {
-      if (shouldGetPageCount(queryReq, parsedSQL)) {
+      if (shouldGetPageCount(queryReq, parsedSQL) && isFromZero) {
         // Set now, not in the deferred call, so the interim page total never reads as final.
         searchObj.loadingHistogram = true;
         setTimeout(async () => {
@@ -148,7 +151,7 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
       }
       searchObj.meta.histogramDirtyFlag = false;
     } else {
-      if (shouldGetPageCount(queryReq, parsedSQL)) {
+      if (shouldGetPageCount(queryReq, parsedSQL) && isFromZero) {
         searchObj.loadingHistogram = true;
         setTimeout(async () => {
           searchObjDebug["pagecountStartTime"] = performance.now();
@@ -176,6 +179,11 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
     },
     generationId?: number,
   ) => {
+    if (searchObj.data.queryResults.total > queryReq.query.from + queryReq.query.size) {
+      searchObj.loadingHistogram = false;
+      return;
+    }
+
     // The caller already set loadingHistogram, so a throw here must clear it or the status row stays busy.
     try {
       searchObj.data.countErrorMsg = "";
@@ -187,6 +195,14 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
       if (queryReq.query.action_id) delete queryReq.query.action_id;
 
       queryReq.query.track_total_hits = true;
+
+      if (
+        searchObj.data?.queryResults?.time_offset?.start_time &&
+        searchObj.data?.queryResults?.time_offset?.end_time
+      ) {
+        queryReq.query.start_time = searchObj.data.queryResults.time_offset.start_time;
+        queryReq.query.end_time = searchObj.data.queryResults.time_offset.end_time;
+      }
 
       const payload = buildWebSocketPayload(queryReq, false, "pageCount");
       if (generationId !== null && generationId !== undefined) payload.generationId = generationId;
@@ -209,11 +225,13 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
     }
   };
 
+  const isHistogramDataMissing = (searchObj: any) => {
+    return !searchObj.data.queryResults?.aggs?.length;
+  };
+
   const shouldGetPageCount = (queryReq: any, parsedSQL: any): boolean => {
     // The count request would re-run an EXPLAIN ANALYZE scan.
     if (searchObj.meta.sqlMode && isExplainQuery(searchObj.data.query)) return false;
-    if (!searchObj.meta.resultGrid.showPagination) return false;
-    if (searchObj.data.queryResults.rowCount?.done) return false;
     return shouldShowHistogram(parsedSQL) || (searchObj.meta.sqlMode && isLimitQuery(parsedSQL))
       ? false
       : true;
@@ -222,6 +240,7 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
   return {
     shouldShowHistogram,
     processHistogramRequest,
+    isHistogramDataMissing,
     shouldGetPageCount,
     getPageCountThroughSocket,
   };

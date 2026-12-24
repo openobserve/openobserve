@@ -106,9 +106,6 @@ const mockHistogram = {
 
 const mockSearchPagination = {
   refreshPagination: vi.fn(),
-  setRowCount: vi.fn((value: number, done = false) => {
-    mockState.searchObj.data.queryResults.rowCount = { value, done };
-  }),
 };
 
 const mockStreamFields = {
@@ -285,8 +282,8 @@ describe("useSearchResponseHandler", () => {
       zo_sql_num: count,
     });
 
-    const sendPartition = (streamingAggs: boolean, chunks: unknown[][], type = "histogram") => {
-      const payload = { type, traceId: "h", queryReq: { query: {} }, meta: {} };
+    const sendPartition = (streamingAggs: boolean, chunks: unknown[][]) => {
+      const payload = { type: "histogram", traceId: "h", queryReq: { query: {} }, meta: {} };
       responseHandler.handleSearchResponse(
         payload as any,
         {
@@ -310,11 +307,6 @@ describe("useSearchResponseHandler", () => {
       sendPartition(true, [[bucket(1, 8)], [bucket(2, 3)]]);
 
       expect(mockState.searchObj.data.queryResults.aggs).toEqual([bucket(1, 8), bucket(2, 3)]);
-
-      sendPartition(true, [[{ zo_sql_num: 5 }]], "pageCount");
-      sendPartition(true, [[{ zo_sql_num: 11 }]], "pageCount");
-      expect(mockState.searchObj.data.queryResults.rowCount).toEqual({ value: 11, done: false });
-      expect(mockState.searchObj.data.queryResults.streaming_aggs).toBeFalsy();
     });
 
     it("lays the zero-fill once per run although streaming_aggs empties the buckets", () => {

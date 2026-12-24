@@ -288,6 +288,10 @@ impl<'a> PartitionedSearch<'a> {
         mut res: Response,
         window: (i64, i64),
     ) -> Result<bool, infra::errors::Error> {
+        // A whole window or a streaming aggs chunk holds the page itself and counts no rows.
+        let rows = self.pagination.curr_res_size.max(res.hits.len() as i64);
+        res.page_full = self.pagination.is_filled_by(rows);
+
         if let Some(vrl) = &self.vrl {
             vrl.apply(&mut res, &self.input.trace_id)?;
         }
@@ -540,18 +544,22 @@ mod tests {
             while let Some(Ok(StreamResponses::SearchResponse { results, .. })) = rx.recv().await {
                 assert_eq!((results.total, results.from), (results.hits.len(), 1));
                 let rows = results.hits.iter().map(|h| h["a"].as_i64().unwrap());
-                chunks.push(rows.collect::<Vec<_>>());
+                chunks.push((rows.collect::<Vec<_>>(), results.page_full));
             }
             chunks
         };
 
         let row = "if .a == 4 { abort }";
-        assert_eq!(send(row, &[&[6, 4, 3, 2, 1]]).await, [[3]]);
-        assert_eq!(send(row, &[&[6, 5], &[3, 2]]).await, [[5], [3]]);
+        // The page counts as full although the VRL dropped one of its rows.
+        assert_eq!(send(row, &[&[6, 4, 3, 2, 1]]).await, [(vec![3], true)]);
+        let split = send(row, &[&[6, 5], &[3, 2]]).await;
+        assert_eq!(split, [(vec![5], false), (vec![3], true)]);
+        assert_eq!(send(row, &[&[6, 5]]).await, [(vec![5], false)]);
 
         // An array VRL runs once, on the page of every partition.
         let array = "#ResultArray#\n. = append(array!(.), [{\"a\": 9}])";
-        assert_eq!(send(array, &[&[6, 3], &[2, 1]]).await, [[3, 2, 9]]);
+        let page = send(array, &[&[6, 3], &[2, 1]]).await;
+        assert_eq!(page, [(vec![3, 2, 9], true)]);
     }
 
     #[test]

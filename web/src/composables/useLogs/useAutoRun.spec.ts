@@ -608,12 +608,12 @@ describe("generations and cancellation", () => {
     expect(h.engine.isTraceCurrent("hist-2")).toBe(true);
   });
 
-  it.each(["run", "page-size"] as const)("a %s never hands the histogram over", (reason) => {
+  it("a full run never hands the histogram over", () => {
     const h = makeHarness();
     h.engine.requestRun("run");
     h.executors.histogram({ ...h.hits()[0].ctx });
-    if (reason === "run") h.live.query = "level='warn'";
-    h.engine.requestRun(reason);
+    h.live.query = "level='warn'";
+    h.engine.requestRun("run");
     expect(h.abortTrace.mock.calls.map((c) => c[0])).toContain("hist-2");
   });
 

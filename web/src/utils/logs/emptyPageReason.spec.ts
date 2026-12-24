@@ -14,23 +14,27 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { emptyVrlPage } from "@/utils/logs/emptyVrlPage";
+import { emptyPageReason } from "@/utils/logs/emptyPageReason";
 
-describe("emptyVrlPage", () => {
-  it("tells a page the VRL emptied from one still being counted", () => {
-    const page = (counted: number, loadingHistogram: boolean, query_fn?: string) =>
-      emptyVrlPage({
+describe("emptyPageReason", () => {
+  it("tells a page the VRL emptied from one past the last row and from a search without rows", () => {
+    const reason = (currentPage: number, total: number, query_fn?: string, counting = false) =>
+      emptyPageReason({
         loading: false,
-        loadingHistogram,
+        loadingHistogram: counting,
+        meta: { resultGrid: { rowsPerPage: 50 } },
         data: {
-          queryResults: { hits: [], total: 0, rowCount: { value: counted, done: true } },
+          queryResults: { hits: [], total },
           customDownloadQueryObj: { query: { query_fn } },
+          resultGrid: { currentPage },
         },
       });
 
-    expect(page(0, true, "LmEgPSAx")).toBe("counting");
-    expect(page(180, false, "LmEgPSAx")).toBe("dropped");
-    expect(page(0, false, "LmEgPSAx")).toBeNull();
-    expect(page(180, false)).toBeNull();
+    expect(reason(1, 0, "LmEgPSAx", true)).toBe("counting");
+    expect(reason(1, 180, "LmEgPSAx")).toBe("dropped");
+    expect(reason(1, 0, "LmEgPSAx")).toBeNull();
+    expect(reason(1, 0)).toBeNull();
+    expect(reason(3, 100, "LmEgPSAx")).toBe("end");
+    expect(reason(3, 100)).toBe("end");
   });
 });

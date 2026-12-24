@@ -98,7 +98,12 @@ impl Pagination {
 
     /// Never true under streaming aggs, whose rows only count once the last partition merges.
     pub(crate) fn is_full(&self) -> bool {
-        self.req_size > 0 && self.curr_res_size >= self.req_size
+        self.is_filled_by(self.curr_res_size)
+    }
+
+    /// Whether `rows` rows fill the page; a search without a page is never full.
+    pub(crate) fn is_filled_by(&self, rows: i64) -> bool {
+        self.req_size > 0 && rows >= self.req_size
     }
 }
 

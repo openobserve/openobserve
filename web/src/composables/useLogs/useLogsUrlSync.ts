@@ -54,7 +54,6 @@ export function useLogsUrlSync(options: LogsUrlSyncOptions = {}) {
     void updateUrlQueryParams(panel, build, patch ? "replace" : "auto");
   });
 
-  let stopCountWait = () => {};
   const stopSharedPageNotice = onHitsComplete((payload) => {
     if (payload.type !== "search" || payload.isPagination || sharedPage.value === null) return;
     const generationId = (payload as { generationId?: number }).generationId;
@@ -63,23 +62,6 @@ export function useLogsUrlSync(options: LogsUrlSyncOptions = {}) {
     sharedPage.value = null;
     const executed = searchObj.meta.executed as { complete?: boolean } | null | undefined;
     if (!executed?.complete || searchObj.data.queryResults?.is_partial === true) return;
-
-    stopCountWait();
-    if (!searchObj.loadingHistogram) return openSharedPage(page);
-
-    stopCountWait = watch(
-      () => !!searchObj.loadingHistogram,
-      () => {
-        stopCountWait();
-        // Loading also ends when the count is cancelled, replaced or failed.
-        const counted = searchObj.data.queryResults?.rowCount?.done;
-        if (counted && generationId === initGenerationId()) openSharedPage(page);
-      },
-    );
-  });
-
-  // The number of pages is known only once the count is in.
-  const openSharedPage = (page: number) => {
     const lastPage = logsPageCount(
       searchObj.communicationMethod,
       searchObj.meta.jobId,
@@ -88,7 +70,7 @@ export function useLogsUrlSync(options: LogsUrlSyncOptions = {}) {
     const inRange = lastPage === undefined || page <= lastPage;
     if (inRange && options.goToPage?.(page)) return;
     sharedPageNotice.value = { page, lastPage: null };
-  };
+  });
 
   watch(
     () => router.currentRoute.value.query,
@@ -113,6 +95,5 @@ export function useLogsUrlSync(options: LogsUrlSyncOptions = {}) {
   onBeforeUnmount(() => {
     stopShownSearch();
     stopSharedPageNotice();
-    stopCountWait();
   });
 }

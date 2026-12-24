@@ -5044,6 +5044,9 @@ export default defineComponent({
 
         // console.log("[SearchBar] Switching patterns ? logs, hasLogs:", hasLogs);
 
+        // Reset pagination visibility when switching back to logs
+        searchObj.meta.resultGrid.showPagination = true;
+
         if (!hasLogs) {
           tabRunPending = "tab";
         }

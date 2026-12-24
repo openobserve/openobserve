@@ -591,14 +591,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <!-- Empty slot opts out of OTable's default banner, which would shift the grid on every partition. -->
                   <template #loading-banner />
 
-                  <template v-if="emptyPage === 'dropped'" #empty>
+                  <template v-if="emptyPage" #empty>
                     <OEmptyState
                       illustration="logs"
                       size="hero"
                       :hide-action="true"
                       :title="t('logs.vrlEmptyPage.title')"
-                      :description="t('logs.vrlEmptyPage.description')"
-                      data-test="logs-search-result-vrl-empty-page"
+                      :description="
+                        emptyPage === 'dropped' ? t('logs.vrlEmptyPage.description') : undefined
+                      "
+                      data-test="logs-search-result-empty-page"
                     />
                   </template>
 
@@ -972,7 +974,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import { logsPageCount } from "@/utils/logs/pageCount";
-import { emptyVrlPage } from "@/utils/logs/emptyVrlPage";
+import { emptyPageReason } from "@/utils/logs/emptyPageReason";
 import { announceInto } from "@/utils/announceInto";
 import {
   computed,
@@ -2793,7 +2795,7 @@ export default defineComponent({
     });
 
     const hasResultRows = computed(() => (searchObj.data.queryResults?.hits?.length ?? 0) > 0);
-    const emptyPage = computed(() => emptyVrlPage(searchObj));
+    const emptyPage = computed(() => emptyPageReason(searchObj));
     // First paint has nothing to show, so the skeleton is right; once rows exist we switch to `streaming` so partial results stay on screen.
     const isResultsSkeleton = computed(
       () => (searchObj.loading || emptyPage.value === "counting") && !hasResultRows.value,

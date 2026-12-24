@@ -370,7 +370,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         searchObj.data.queryResults.hits.length == 0 &&
                         searchObj.loading === false &&
                         searchObj.meta.searchApplied == true &&
-                        !emptyVrlPage(searchObj)
+                        !emptyPageReason(searchObj)
                       "
                       class="flex h-full flex-col"
                       data-test="logs-search-no-events-found-text"
@@ -875,7 +875,7 @@ import {
   onUnmounted,
   onErrorCaptured,
 } from "vue";
-import { emptyVrlPage } from "@/utils/logs/emptyVrlPage";
+import { emptyPageReason } from "@/utils/logs/emptyPageReason";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -1854,6 +1854,7 @@ export default defineComponent({
         return;
       }
 
+      searchObj.meta.resultGrid.showPagination = false;
       searchObj.loading = true;
 
       try {
@@ -5336,7 +5337,7 @@ export default defineComponent({
       onPermalinkAddSearchTerm,
       runSearchAround,
       onSharedPageGo,
-      emptyVrlPage,
+      emptyPageReason,
       refreshHistogramChart,
       onChangeInterval,
       onAutoIntervalTrigger,
@@ -5492,6 +5493,7 @@ export default defineComponent({
         this.searchObj.data.queryResults?.hits?.length > 0
       ) {
         this.searchObj.meta.resetPlotChart = true;
+        this.searchObj.data.queryResults.aggs = [];
       }
 
       let parsedSQL = null;
@@ -5499,6 +5501,9 @@ export default defineComponent({
       if (this.searchObj.meta.sqlMode) parsedSQL = this.fnParsedSQL();
 
       if (this.searchObj.meta?.showHistogram && !this.searchObj?.shouldIgnoreWatcher) {
+        // The page total is summed from aggs, so drop them only when a refetch replaces them.
+        if (this.searchObj.meta.histogramDirtyFlag) this.searchObj.data.queryResults.aggs = [];
+
         if (this.searchObj.meta.sqlMode && this.isLimitQuery(parsedSQL)) {
           this.resetHistogramWithError(this.t("search.histogramUnavailableForQueries"), -1);
           this.searchObj.meta.histogramDirtyFlag = false;
@@ -5521,8 +5526,6 @@ export default defineComponent({
           this.searchObj.meta.jobId == ""
         ) {
           this.searchObj.meta.histogramDirtyFlag = false;
-          // The search's first histogram cleared it, and without it none is requested.
-          this.searchObj.meta.refreshHistogram = true;
 
           this.autoRun.request("histogram");
         }

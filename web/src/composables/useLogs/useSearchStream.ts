@@ -23,7 +23,6 @@
  */
 
 import { searchState } from "@/composables/useLogs/searchState";
-import { logsUtils } from "@/composables/useLogs/logsUtils";
 import useNotifications from "@/composables/useNotifications";
 
 // Split composables
@@ -59,7 +58,6 @@ export const useSearchStream = (t: TranslateFn) => {
   const paginationManager = useSearchPagination(t);
 
   const { searchObj, resetQueryData } = searchState();
-  const { fnParsedSQL } = logsUtils();
 
   const onData = (payload: any, response: any) => {
     const autoRun = useLogsAutoRun();
@@ -134,7 +132,7 @@ export const useSearchStream = (t: TranslateFn) => {
    * Handle search completion
    * Orchestrates histogram processing if needed
    */
-  const handleSearchComplete = (payload: any, end?: { partial?: boolean }) => {
+  const handleSearchComplete = (payload: any) => {
     const autoRun = useLogsAutoRun();
     if (!autoRun.isPayloadCurrent(payload)) {
       autoRun.finishPayload(payload);
@@ -168,16 +166,8 @@ export const useSearchStream = (t: TranslateFn) => {
       notifyHitsComplete(payload);
     }
     if (payload.type === "histogram" || payload.type === "pageCount") {
-      // A stream cut off midway ends here too, with only part of the rows counted.
-      if (!end?.partial) responseProcessor.handleRowCountComplete();
-
       searchObj.loadingHistogram = false;
       searchObj.loadingHistogramProgressPercentage = 0;
-    }
-
-    // The count runs only without a histogram, so one was turned on while it ran.
-    if (payload.type === "pageCount" && histogramHandler.shouldShowHistogram(fnParsedSQL())) {
-      getHistogramData(payload.queryReq, { generationId: payload.generationId });
     }
 
     if (searchObj.meta.clearCache) {
@@ -214,6 +204,7 @@ export const useSearchStream = (t: TranslateFn) => {
     // Histogram management
     shouldShowHistogram: histogramHandler.shouldShowHistogram,
     processHistogramRequest: histogramHandler.processHistogramRequest,
+    isHistogramDataMissing: histogramHandler.isHistogramDataMissing,
 
     // Pagination
     refreshPagination: paginationManager.refreshPagination,

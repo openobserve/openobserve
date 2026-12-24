@@ -57,7 +57,6 @@ const createMockState = () => ({
       queryResults: {
         hits: [],
         aggs: [] as any[],
-        rowCount: undefined as any,
         total: 0,
         scan_size: 0,
         took: 0,
@@ -253,9 +252,10 @@ describe("useHistogram Composable", () => {
       });
     });
 
-    it("leaves the total open when the histogram failed and only the rows are known", () => {
+    it("leaves the total open when the histogram failed and only a full page is known", () => {
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
-      mockState.searchObj.data.queryResults.total = 0;
+      mockState.searchObj.data.queryResults.total = 100;
+      mockState.searchObj.data.queryResults.page_full = true;
       mockState.searchObj.data.histogram.errorMsg = "Error# 500";
 
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ end: 100, total: "100+" });
@@ -265,7 +265,6 @@ describe("useHistogram Composable", () => {
       mockState.searchObj.meta.resultGrid.rowsPerPage = 50;
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
       mockState.searchObj.data.queryResults.total = 100;
-      mockState.searchObj.data.queryResults.rowCount = { value: 100, done: true };
       mockState.searchObj.data.histogram.errorMsg = "Histogram is not available for limit queries.";
       mockState.searchObj.data.histogram.errorCode = -1;
 
@@ -274,16 +273,22 @@ describe("useHistogram Composable", () => {
 
     it("keeps the histogram total exact when the histogram counted the events", () => {
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
-      mockState.searchObj.data.queryResults.rowCount = { value: 7400000, done: true };
+      mockState.searchObj.data.queryResults.aggs = [{ zo_sql_num: 7400000 }];
       mockState.searchObj.data.queryResults.total = 7400000;
+      mockState.searchObj.data.queryResults.page_full = true;
 
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ end: 100, total: "7.4M" });
+
+      // The page after a last page that was exactly full.
+      mockState.searchObj.data.queryResults.hits = [];
+      mockState.searchObj.data.queryResults.total = 100;
+      mockState.searchObj.data.resultGrid.currentPage = 2;
+      expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ start: 0, end: 0, total: "100" });
     });
 
     it("carries the exact total beside the compact label once it is rounded", () => {
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
       mockState.searchObj.data.queryResults.total = 3000;
-      mockState.searchObj.data.queryResults.rowCount = { value: 3000, done: true };
 
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({
         total: "3.0K",
@@ -291,7 +296,7 @@ describe("useHistogram Composable", () => {
       });
     });
 
-    it("marks the total as a lower bound only until the count arrives", () => {
+    it("keeps the exact total's lower-bound suffix", () => {
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
       mockState.searchObj.data.queryResults.total = 1234567;
       mockState.searchObj.meta.showHistogram = false;
@@ -301,15 +306,6 @@ describe("useHistogram Composable", () => {
         total: "1.2M+",
         totalExact: "1,234,567+",
       });
-
-      mockState.searchObj.data.queryResults.rowCount = { value: 1234567, done: true };
-      expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({
-        total: "1.2M",
-        totalExact: "1,234,567",
-      });
-
-      mockState.searchObj.data.queryResults.rowCount = { value: 60, done: true };
-      expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ total: "60" });
     });
 
     it("has no exact total when the label is already exact", () => {
@@ -321,6 +317,7 @@ describe("useHistogram Composable", () => {
       mockState.searchObj.data.queryResults.aggs = undefined as any;
       mockState.searchObj.data.queryResults.total = 0;
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
+      mockState.searchObj.data.queryResults.page_full = true;
 
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ end: 100, total: "100+" });
     });

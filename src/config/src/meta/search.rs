@@ -383,6 +383,10 @@ pub struct Response {
     pub function_error: Vec<String>,
     #[serde(default)]
     pub is_partial: bool,
+    /// The search found enough rows to fill the requested `size`, so a next page may exist. Counts
+    /// rows before the VRL, so `hits` can hold fewer.
+    #[serde(default)]
+    pub page_full: bool,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub histogram_interval: Option<i64>, // seconds, for histogram
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -598,6 +602,7 @@ impl Response {
             trace_id: "".to_string(),
             function_error: Vec::new(),
             is_partial: false,
+            page_full: false,
             histogram_interval: None,
             new_start_time: None,
             new_end_time: None,

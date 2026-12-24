@@ -34,9 +34,6 @@ import { rangesFromServerError } from "@/utils/query/sqlDiagnostics";
 import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import { notePageLoad } from "@/composables/useLogs/logsRowNav";
 
-const sumRows = (hits: { zo_sql_num: number }[]): number =>
-  hits.reduce((sum, hit) => sum + hit.zo_sql_num, 0);
-
 export const useSearchResponseHandler = () => {
   const { t } = useI18nTyped();
 
@@ -51,7 +48,7 @@ export const useSearchResponseHandler = () => {
 
   const { getHistogramTitle, getHistogramTitleParts, generateHistogramData } = useHistogram();
 
-  const { refreshPagination, setRowCount, sortResponse } = useSearchPagination(t);
+  const { refreshPagination, sortResponse } = useSearchPagination(t);
 
   const { clearCache } = useLogsHighlighter(t);
 
@@ -224,7 +221,6 @@ export const useSearchResponseHandler = () => {
   // Carries histogram-owned fields through the streaming_aggs reassignment below, which otherwise drops them when a concurrent search run overlaps the still-streaming histogram (see histogramStreamCapture.spec.ts).
   const preserveHistogramFields = () => ({
     aggs: searchObj.data?.queryResults?.aggs,
-    rowCount: searchObj.data?.queryResults?.rowCount,
     order_by: searchObj.data?.queryResults?.order_by,
     histogram_interval: searchObj.data?.queryResults?.histogram_interval,
     visualization_histogram_interval:
@@ -282,14 +278,12 @@ export const useSearchResponseHandler = () => {
     }
 
     if (searchObj.data.queryResults) {
+      searchObj.data.queryResults.page_full = response.content.results.page_full;
       searchObj.data.queryResults.time_offset = response.content?.time_offset;
     }
 
-    if (!isPagination) {
-      searchObj.data.queryResults.pagination = [];
-    }
-
-    if (isPagination) refreshPagination(true);
+    // A chunk whose rows the VRL dropped sends no hits, which would refresh it.
+    refreshPagination(true);
   };
 
   const handleHistogramStreamingHits = (
@@ -335,7 +329,7 @@ export const useSearchResponseHandler = () => {
     (async () => {
       try {
         generateHistogramData();
-        setRowCount(sumRows(searchObj.data.queryResults.aggs));
+        if (!payload.meta?.isHistogramOnly) refreshPagination(true);
       } catch (error) {
         console.error("Error processing histogram data:", error);
         searchObj.loadingHistogram = false;
@@ -389,8 +383,18 @@ export const useSearchResponseHandler = () => {
     payload: WebSocketSearchPayload,
     response: WebSocketSearchResponse,
   ) => {
-    const counted = sumRows(response.content.results.hits);
-    setRowCount((searchObj.data.queryResults.rowCount?.value ?? 0) + counted);
+    let regeratePaginationFlag = false;
+    if (response.content.results.hits.length != searchObj.meta.resultGrid.rowsPerPage) {
+      regeratePaginationFlag = true;
+    }
+
+    if (response.content?.streaming_aggs || searchObj.data.queryResults.streaming_aggs) {
+      searchObj.data.queryResults.aggs = response.content.results.hits;
+    } else {
+      searchObj.data.queryResults.aggs.push(...response.content.results.hits);
+    }
+
+    refreshPagination(regeratePaginationFlag);
     searchObj.data.histogram.chartParams.title = getHistogramTitle();
     searchObj.data.histogram.chartParams.titleParts = getHistogramTitleParts();
   };
@@ -401,18 +405,14 @@ export const useSearchResponseHandler = () => {
   ) => {
     removeTraceId(response.content.trace_id ?? "");
 
-    // Under streaming_aggs each partition counts every row so far. The flag stays out of
-    // queryResults, where a page's rows would read it and replace each other.
-    if (response.content?.streaming_aggs) delete searchObj.data.queryResults.rowCount;
+    if (searchObj.data.queryResults.aggs == null) {
+      searchObj.data.queryResults.aggs = [];
+    }
+
+    searchObj.data.queryResults.streaming_aggs = response?.content?.streaming_aggs;
 
     searchObj.data.queryResults.scan_size += response.content.results.scan_size;
     searchObj.data.queryResults.took += response.content.results.took;
-  };
-
-  const handleRowCountComplete = () => {
-    setRowCount(searchObj.data.queryResults.rowCount?.value ?? 0, true);
-    searchObj.data.histogram.chartParams.title = getHistogramTitle();
-    searchObj.data.histogram.chartParams.titleParts = getHistogramTitleParts();
   };
 
   const handleFunctionError = (
@@ -580,8 +580,7 @@ export const useSearchResponseHandler = () => {
     if (
       Object.prototype.hasOwnProperty.call(searchObj.data?.queryResults ?? {}, "hits") &&
       searchObj.data.queryResults?.hits?.length &&
-      !searchObj.data.queryResults?.aggs?.length &&
-      !searchObj.data.queryResults?.rowCount
+      !searchObj.data.queryResults?.aggs?.length
     ) {
       searchObj.data.histogram.errorMsg = t("search.histogramSearchQueryCancelled");
     }
@@ -601,7 +600,6 @@ export const useSearchResponseHandler = () => {
     handleHistogramStreamingMetadata,
     handlePageCountStreamingHits,
     handlePageCountStreamingMetadata,
-    handleRowCountComplete,
     handleFunctionError,
     handleAggregation,
     handleSearchError,
