@@ -24000,6 +24000,7 @@
       "tagPlaceholder": "Add a tag and press Enter",
       "tags": "Tags",
       "title": "Check Details",
+      "unboundVariables": "{names} is not defined in this check, its environments or global, so runs use it as written. | {names} are not defined in this check, its environments or global, so runs use them as written.",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },

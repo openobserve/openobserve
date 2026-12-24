@@ -66,4 +66,47 @@ describe("useSharedVariables", () => {
     expect(shared.globals.value).toEqual([]);
     expect(shared.loaded.value).toBe(false);
   });
+
+  describe("knownNamesFor", () => {
+    const environments = [{ id: "stg", name: "staging", variables: [{ name: "HOST" }] }];
+    const check = {
+      environments: ["stg"],
+      variables: [{ name: "LOCAL", value: "" }],
+      secrets: [{ name: "TOKEN", value: "" }],
+    };
+
+    it("lists every tier the check resolves, its own secrets included", async () => {
+      service.listEnvironments.mockResolvedValue({ data: environments });
+      service.listGlobalVariables.mockResolvedValue({ data: [{ name: "BASE_URL" }] });
+      const shared = useSharedVariables();
+      expect(shared.knownNamesFor(check)).toBeUndefined();
+      await shared.refresh();
+      expect([...shared.knownNamesFor(check)!].sort()).toEqual([
+        "BASE_URL",
+        "HOST",
+        "LOCAL",
+        "TOKEN",
+      ]);
+    });
+
+    it.each([
+      ["environments", "listEnvironments"],
+      ["globals", "listGlobalVariables"],
+    ] as const)("knows nothing for sure when the %s cannot be listed", async (_label, refused) => {
+      service.listEnvironments.mockResolvedValue({ data: environments });
+      service.listGlobalVariables.mockResolvedValue({ data: [] });
+      service[refused].mockRejectedValue({ response: { status: 403 } });
+      const shared = useSharedVariables();
+      await shared.refresh();
+      expect(shared.knownNamesFor(check)).toBeUndefined();
+    });
+
+    it("knows nothing for sure when a chosen environment is hidden from the user", async () => {
+      service.listEnvironments.mockResolvedValue({ data: environments });
+      service.listGlobalVariables.mockResolvedValue({ data: [] });
+      const shared = useSharedVariables();
+      await shared.refresh();
+      expect(shared.knownNamesFor({ environments: ["stg", "hidden"] })).toBeUndefined();
+    });
+  });
 });

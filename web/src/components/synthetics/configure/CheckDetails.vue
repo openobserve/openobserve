@@ -22,6 +22,8 @@ import OInput from "@/lib/forms/Input/OInput.vue";
 import OTemplateInput from "@/lib/forms/TemplateInput/OTemplateInput.vue";
 import VariableSuggestionRow from "../variables/VariableSuggestionRow.vue";
 import type { VariableSuggestion } from "../variables/suggestions";
+import { unboundPlaceholders } from "../variables/placeholders";
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -43,6 +45,8 @@ const props = defineProps<{
   targetHint?: I18nText;
   /** Rows offered on `{{` in the target field; absent keeps it a plain input. */
   variableSuggestions?: VariableSuggestion[];
+  /** Every name the target may use; undefined shows no undefined-variable warning. */
+  knownVariables?: ReadonlySet<string>;
 }>();
 const emit = defineEmits<{ "update:check": [value: BrowserCheck] }>();
 
@@ -98,6 +102,10 @@ const url = computed({
   get: () => props.check.url,
   set: (v: string) => update({ url: v }),
 });
+
+const unboundNames = computed(() =>
+  props.knownVariables ? unboundPlaceholders(props.check.url ?? "", props.knownVariables) : [],
+);
 
 const description = computed({
   get: () => props.check.description ?? "",
@@ -204,6 +212,19 @@ function handleTagKeydown(event: KeyboardEvent) {
           <VariableSuggestionRow :suggestion="suggestion" :active="active" />
         </template>
       </OTemplateInput>
+      <OBanner
+        v-if="unboundNames.length"
+        variant="warning"
+        data-test="synthetics-check-details-url-unbound-warning"
+      >
+        {{
+          t(
+            "synthetics.checkDetails.unboundVariables",
+            { names: unboundNames.join(", ") },
+            unboundNames.length,
+          )
+        }}
+      </OBanner>
       <div
         v-if="prefillView?.notes.url || prefillView?.preSaveRun"
         class="-mt-3 flex flex-col gap-1"

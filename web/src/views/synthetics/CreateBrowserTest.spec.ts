@@ -467,6 +467,7 @@ const baseStubs = {
       "targetHint",
       "variablesPanelOpen",
       "variableSuggestions",
+      "knownVariables",
       "class",
     ],
     emits: ["close-variables-panel"],
@@ -2427,6 +2428,21 @@ describe("CreateBrowserTest", () => {
       firstInput();
       return w;
     }
+
+    it("gives Configure the known names only when every variable tier is readable", async () => {
+      const knownOnConfigure = async (w: VueWrapper) => {
+        (w.vm as any).currentStep = 2;
+        await flushPromises();
+        return w.findComponent('[data-test="synthetics-check-configure"]').props("knownVariables");
+      };
+      wrapper = await mountTemplatedCheck(["prod"]);
+      expect(await knownOnConfigure(wrapper)).toEqual(new Set(["BASE_URL"]));
+      wrapper.unmount();
+
+      mockServiceListGlobalVariables.mockRejectedValueOnce({ response: { status: 403 } });
+      wrapper = await mountTemplatedCheck(["prod"]);
+      expect(await knownOnConfigure(wrapper)).toBeUndefined();
+    });
 
     async function replay(w: VueWrapper, steps: unknown[]) {
       mockJourneyToWireSteps.mockReturnValue(steps);
