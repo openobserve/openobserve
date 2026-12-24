@@ -173,12 +173,22 @@ export class AlertFormRegressionPage {
   /** Presses Reload on the conflict toast; the editor reopens from the stored alert. */
   async reloadAfterConflict() {
     await this.editConflictReload.click();
+    await expect(this.editConflictToast).toHaveCount(0, { timeout: 30000 });
     await expect(this.submit).toBeVisible({ timeout: 30000 });
     await expect(this.streamTrigger).not.toHaveAttribute(
       "data-test-selected-value",
       "",
       { timeout: 30000 },
     );
+  }
+
+  /** Opens the same alert in this page and in a new tab of the same context, so the second editor can go stale. */
+  async openStaleEditorPair(alertId) {
+    const extraPage = await this.page.context().newPage();
+    const second = new AlertFormRegressionPage(extraPage);
+    await this.openEditor(alertId);
+    await second.openEditor(alertId);
+    return { extraPage, second };
   }
 
   async setDescription(text) {
