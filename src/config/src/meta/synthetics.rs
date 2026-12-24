@@ -1452,6 +1452,13 @@ fn human_ms(ms: i64) -> String {
     }
 }
 
+fn validate_port(port: u16) -> Result<(), String> {
+    if port == 0 {
+        return Err("config.port: must be 1..=65535, got 0".to_string());
+    }
+    Ok(())
+}
+
 /// Bounds a protocol check's `timeout_ms` and its full retry sequence.
 ///
 /// The browser path has had this since `journey_budget_ms` was introduced; the
@@ -2067,14 +2074,15 @@ impl Synthetic {
                 Ok(())
             }
             SyntheticType::Tcp => serde_json::from_value::<TcpConfig>(self.config.clone())
-                .map(|_| ())
-                .map_err(|e| format!("config: not a valid tcp config: {e}")),
+                .map_err(|e| format!("config: not a valid tcp config: {e}"))
+                .and_then(|cfg| validate_port(cfg.port)),
             SyntheticType::Tls => serde_json::from_value::<TlsConfig>(self.config.clone())
-                .map(|_| ())
-                .map_err(|e| format!("config: not a valid tls config: {e}")),
+                .map_err(|e| format!("config: not a valid tls config: {e}"))
+                .and_then(|cfg| validate_port(cfg.port)),
             SyntheticType::Ssh => {
                 let cfg: SshConfig = serde_json::from_value(self.config.clone())
                     .map_err(|e| format!("config: not a valid ssh config: {e}"))?;
+                validate_port(cfg.port)?;
                 if cfg.username.trim().is_empty() {
                     return Err("config.username: must not be empty".to_string());
                 }
@@ -4705,6 +4713,38 @@ mod tests {
             "assertions": [{"field": "status_code", "operator": "eq", "value": 200}]
         });
         assert!(s.validate(&locs, &brs, &devs, true).is_ok());
+    }
+
+    #[test]
+    fn test_validate_port_zero_is_refused() {
+        let (locs, brs, devs) = allowed();
+        let ssh_auth = serde_json::json!({"type": "password", "secret": ""});
+        for (check_type, config) in [
+            (SyntheticType::Tcp, serde_json::json!({})),
+            (SyntheticType::Tls, serde_json::json!({})),
+            (
+                SyntheticType::Ssh,
+                serde_json::json!({"username": "demo", "auth": ssh_auth}),
+            ),
+        ] {
+            let mut s = valid_tcp_synthetic();
+            s.check_type = check_type;
+            s.config = config;
+
+            s.config["port"] = serde_json::json!(0);
+            let err = s.validate(&locs, &brs, &devs, true).unwrap_err();
+            assert_eq!(
+                err, "config.port: must be 1..=65535, got 0",
+                "{:?}",
+                s.check_type
+            );
+
+            for port in [1, 65535] {
+                s.config["port"] = serde_json::json!(port);
+                let res = s.validate(&locs, &brs, &devs, true);
+                assert!(res.is_ok(), "{:?} port {port}: {res:?}", s.check_type);
+            }
+        }
     }
 
     #[test]
