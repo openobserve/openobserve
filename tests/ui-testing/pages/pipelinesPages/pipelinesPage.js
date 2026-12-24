@@ -1658,10 +1658,15 @@ export class PipelinesPage {
         await this.page.waitForTimeout(1000);
 
         await this.enterPipelineName(pipelineName);
-        await this.savePipeline();
-
-        // Wait for save to complete
-        await this.page.waitForTimeout(3000);
+        // Leaving the editor before the create POST returns cancels the save on a slow server.
+        const [response] = await Promise.all([
+            this.page.waitForResponse(
+                (r) => /\/api\/[^/]+\/pipelines$/.test(r.url()) && r.request().method() === 'POST',
+                { timeout: 60000 }
+            ),
+            this.savePipeline(),
+        ]);
+        expect(response.ok(), `saving pipeline ${pipelineName}: HTTP ${response.status()} ${await response.text()}`).toBe(true);
     }
 
     async deletePipelineByName(pipelineName) {
