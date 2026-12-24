@@ -700,6 +700,7 @@ describe("CreateBrowserTest", () => {
       expect(wrapper.exists()).toBe(true);
       expect(wrapper.find('[data-test="synthetics-create-url-input"]').exists()).toBe(true);
       expect(wrapper.find('[data-test="synthetics-create-name-input"]').exists()).toBe(true);
+      expect(wrapper.find("main").exists()).toBe(false);
     });
 
     it("should render Record journey and Build manually buttons", async () => {
@@ -750,6 +751,7 @@ describe("CreateBrowserTest", () => {
 
       // Now we should be on the extension setup phase - check for the Open & Record button
       expect(wrapper.find('[data-test="synthetics-setup-open-record-btn"]').exists()).toBe(true);
+      expect(wrapper.find("main").exists()).toBe(false);
     });
   });
 
