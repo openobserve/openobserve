@@ -289,7 +289,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            prefix/suffix/type); Workspace is a read-only lens viewer, so it shows
            just the grid (with the Views rail), no facets. -->
       <aside
-        v-if="isExplore"
+        v-if="isExplore && (!isMobile || railsOpen)"
         class="border-border-default flex min-h-0 w-60 flex-none flex-col border-e max-md:h-52 max-md:w-full max-md:border-e-0 max-md:border-b"
         :aria-label="t('metrics.explorer.railsAriaLabel')"
       >
@@ -438,6 +438,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="border-border-default @container/metrics-toolbar flex flex-wrap items-center gap-2 gap-y-1 border-b px-3 py-2"
           data-test="metrics-explorer-search-row"
         >
+          <OButton
+            v-if="isMobile && isExplore"
+            variant="outline"
+            size="icon-sm"
+            icon-left="filter-list"
+            :active="railsOpen"
+            :aria-label="t('metrics.explorer.railsAriaLabel')"
+            :aria-expanded="railsOpen"
+            data-test="metrics-explorer-rails-toggle"
+            @click="railsOpen = !railsOpen"
+          />
           <!-- The scope toggle lives INSIDE the field, the way the dashboard
                list's folder scope does: it is a property of the search — which
                metrics you are looking through — not another control beside it. -->
@@ -448,7 +459,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :debounce="200"
             :placeholder="t('metrics.explorer.searchPlaceholder')"
             data-test="metrics-explorer-search"
-            class="min-w-auto flex-1 max-md:basis-full"
+            class="min-w-auto flex-1 max-md:basis-3/4"
             :input-attrs="SEARCH_INPUT_ATTRS"
           >
             <template #icon-right>
@@ -543,6 +554,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OToggleGroup
             v-model="sortModel"
             type="single"
+            mobile-dropdown
             class="@max-[24rem]/metrics-toolbar:max-w-full @max-[24rem]/metrics-toolbar:overflow-x-auto"
             data-test="metrics-explorer-sort"
           >
@@ -1367,6 +1379,7 @@ export default defineComponent({
     };
 
     const { isMobile } = useBreakpoint();
+    const railsOpen = ref(false);
     const modeOptions = computed(
       () =>
         [
@@ -2905,6 +2918,7 @@ export default defineComponent({
       isGridMode,
       setMode,
       isMobile,
+      railsOpen,
       modeOptions,
       currentModeOption,
       noMatchDescription,
