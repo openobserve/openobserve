@@ -17,12 +17,18 @@ import { describe, it, expect } from "vitest";
 import {
   addSearchClause,
   equalsClause,
+  loadTraceList,
   searchFilterSql,
+  topTraceRows,
+  traceCandidatesSql,
   traceListSql,
   traceRowTimeFormat,
+  type TraceListSelection,
+  whileCurrent,
 } from "./llmInsightsDrill";
 import { autoHistogramBucketMicros } from "./config/llmInsightsPanels";
 import { traceUsageSum } from "./llmAttribution";
+import { IncompleteSearchError } from "@/utils/searchComplete";
 
 const HOUR = 3_600_000_000;
 
@@ -60,7 +66,7 @@ describe("traceListSql", () => {
     expect(sql).toContain(
       "HAVING max(CASE WHEN gen_ai_response_model = 'm' THEN 1 ELSE 0 END) = 1",
     );
-    expect(sql).toMatch(/ORDER BY ts DESC LIMIT 50$/);
+    expect(sql).toMatch(/ORDER BY ts DESC, trace_id LIMIT 50$/);
   });
 
   // The tool's own span must be the one that errored, not any span of a trace calling it.
@@ -92,8 +98,72 @@ describe("traceListSql", () => {
     expect(sql).toContain("HAVING max(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) = 0");
   });
 
+  it("keeps only the traces that start in the clicked bucket, judged over the whole window", () => {
+    const sql = traceListSql(
+      "s",
+      { startTime: 0, endTime: 100, errored: true, startedFrom: 10, startedTo: 20 },
+      "",
+    );
+    expect(sql).toContain(
+      "HAVING max(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) = 1 AND MIN(_timestamp) >= 10 AND MIN(_timestamp) < 20",
+    );
+  });
+
   it("has no HAVING for a whole-window list", () => {
     expect(traceListSql("s", { startTime: 0, endTime: 1 }, "")).not.toContain("HAVING");
+  });
+
+  // A panel that reads LLM spans only: the list has to judge each trace by those spans, or a
+  // mixed stream's other traces and a plain child span's error would list what the bar did not count.
+  describe("for a panel that counts LLM spans only", () => {
+    const llm = "gen_ai_operation_name IS NOT NULL";
+    const having = (sel: Partial<TraceListSelection>) =>
+      traceListSql("s", { startTime: 0, endTime: 100, llmSpans: true, ...sel }, "").match(
+        /HAVING (.*) ORDER BY/,
+      )?.[1];
+
+    it("lists the traces that hold an LLM span (a tokens bar)", () => {
+      expect(having({})).toBe(`max(CASE WHEN ${llm} THEN 1 ELSE 0 END) = 1`);
+    });
+
+    it("fails a trace only by an errored LLM span (the errored part of a traces bar)", () => {
+      expect(having({ errored: true })).toBe(
+        `max(CASE WHEN ${llm} AND span_status = 'ERROR' THEN 1 ELSE 0 END) = 1`,
+      );
+    });
+
+    it("keeps an LLM trace whose only error is on a plain span in the OK part", () => {
+      expect(having({ errored: false })).toBe(
+        `max(CASE WHEN ${llm} THEN 1 ELSE 0 END) = 1 AND ` +
+          `max(CASE WHEN ${llm} AND span_status = 'ERROR' THEN 1 ELSE 0 END) = 0`,
+      );
+    });
+
+    it("dates a trace by its first LLM span, as the chart bins it", () => {
+      const first = `MIN(_timestamp) FILTER (WHERE ${llm})`;
+      expect(having({ errored: true, startedFrom: 10, startedTo: 20 })).toBe(
+        `max(CASE WHEN ${llm} AND span_status = 'ERROR' THEN 1 ELSE 0 END) = 1 AND ` +
+          `${first} >= 10 AND ${first} < 20`,
+      );
+    });
+
+    // An LLM trace whose only error is on a plain span is listed as OK, so its row says OK too.
+    it("shows a row as failed only for an errored LLM span", () => {
+      const errorSpans = (sel: TraceListSelection) =>
+        traceListSql("s", sel, "").match(/, (sum\(.*\)) AS error_spans/)?.[1];
+      expect(errorSpans({ startTime: 0, endTime: 1, llmSpans: true })).toBe(
+        `sum(CASE WHEN ${llm} AND span_status = 'ERROR' THEN 1 ELSE 0 END)`,
+      );
+      expect(errorSpans({ startTime: 0, endTime: 1 })).toBe(
+        "sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END)",
+      );
+    });
+
+    it("needs the Top errors message on an errored LLM span, as the row counted", () => {
+      expect(having({ seriesSql: "msg", seriesValue: "timeout", errored: true })).toBe(
+        `max(CASE WHEN msg = 'timeout' AND ${llm} AND span_status = 'ERROR' THEN 1 ELSE 0 END) = 1`,
+      );
+    });
   });
 
   // The drawer costs a trace as the tiles do, agent-only traces included.
@@ -114,16 +184,161 @@ describe("traceListSql", () => {
   });
 });
 
+// Every trace the list's HAVING keeps must be a candidate, or the two-step list silently drops it.
+describe("traceCandidatesSql", () => {
+  const llm = "gen_ai_operation_name IS NOT NULL";
+  const parts = (sel: Partial<TraceListSelection>) => {
+    const sql = traceCandidatesSql("s", { startTime: 0, endTime: 100, ...sel }, "a = 1");
+    return (
+      sql &&
+      sql.match(/WHERE \(a = 1\) AND \((.*)\) GROUP BY trace_id(?: HAVING (.*))? ORDER/)?.slice(1)
+    );
+  };
+  it.each([
+    ["a tokens bar", { llmSpans: true }, [llm, `max(CASE WHEN ${llm} THEN 1 ELSE 0 END) = 1`]],
+    [
+      "the OK part of a traces bar, binned by its first LLM span",
+      { llmSpans: true, errored: false, startedFrom: 10, startedTo: 20 },
+      [
+        llm,
+        `max(CASE WHEN ${llm} THEN 1 ELSE 0 END) = 1 AND max(CASE WHEN ${llm} AND span_status = 'ERROR' THEN 1 ELSE 0 END) = 0 AND ` +
+          `MIN(_timestamp) FILTER (WHERE ${llm}) >= 10 AND MIN(_timestamp) FILTER (WHERE ${llm}) < 20`,
+      ],
+    ],
+    [
+      "a model series, binned over all its spans",
+      { seriesSql: "m", seriesValue: "x", startedFrom: 10, startedTo: 20 },
+      ["m = 'x'", "max(CASE WHEN m = 'x' THEN 1 ELSE 0 END) = 1"],
+    ],
+    ["the cost trend's unattributed series", { agentOnly: true }, undefined],
+    ["the whole-window tile", {}, undefined],
+    ["the errored tile", { errored: true }, undefined],
+  ])("bounds %s", (_name, sel, expected) => {
+    expect(parts(sel as Partial<TraceListSelection>) ?? undefined).toEqual(expected);
+  });
+});
+
+describe("topTraceRows", () => {
+  type T = { trace_id: string; ts: number; lts: number; kept?: boolean };
+  const high = (n: number, from: number): T[] =>
+    Array.from({ length: n }, (_, i) => ({
+      trace_id: `h${String(i).padStart(2, "0")}`,
+      ts: from - i,
+      lts: from - i,
+    }));
+  const rankOf = (a: T, b: T) => b.ts - a.ts || (a.trace_id < b.trace_id ? -1 : 1);
+  // The current SQL over a set of traces: the HAVING, then the first 50 by ts, then trace id.
+  const listOf = (traces: T[]) =>
+    traces
+      .filter((t) => t.kept !== false)
+      .sort(rankOf)
+      .slice(0, 50);
+  it.each([
+    ["the first batch holds the whole list", [...high(70, 1000)], true, [60]],
+    [
+      "a later candidate's lts still ranks above the 50th row",
+      [
+        ...high(60, 1000).map((t) => ({ ...t, ts: t.ts - 500 })),
+        ...high(20, 940).map((t) => ({ ...t, trace_id: `l${t.trace_id}` })),
+      ],
+      true,
+      [60, 20],
+    ],
+    [
+      "a tie at the 50th row's ts is broken by trace id",
+      [
+        ...high(49, 1000),
+        { trace_id: "m", ts: 500, lts: 951 },
+        ...high(10, 950).map((t) => ({ ...t, trace_id: `x${t.trace_id}`, ts: 100 })),
+        { trace_id: "a", ts: 500, lts: 500 },
+        { trace_id: "z", ts: 500, lts: 500 },
+        { trace_id: "b", ts: 300, lts: 400 },
+      ],
+      true,
+      [60, 1],
+    ],
+    [
+      "traces the full HAVING drops are made up from the next batch",
+      high(70, 1000).map((t, i) => ({ ...t, kept: i % 5 !== 0 })),
+      true,
+      [60, 10],
+    ],
+  ])("%s", async (_name, traces, complete, reads) => {
+    const sizes: number[] = [];
+    const rows = await topTraceRows(traces, complete, async (ids) => {
+      sizes.push(ids.length);
+      return listOf(traces.filter((t) => ids.includes(t.trace_id)));
+    });
+    expect(rows?.map((r) => r.trace_id)).toEqual(listOf(traces).map((t) => t.trace_id));
+    expect(sizes).toEqual(reads);
+  });
+
+  // A step that is not whole fails the drawer; only selections without candidates keep today's lenient query.
+  const partial = new IncompleteSearchError("partial");
+  const llm = { startTime: 0, endTime: 1, llmSpans: true };
+  it.each([
+    ["a tile runs today's single query", { startTime: 0, endTime: 1 }, 1, -1, ["single"], 1],
+    ["an incomplete candidate search fails", llm, 1, 0, ["A"], 0],
+    ["an incomplete candidate read fails", llm, 1, 1, ["A", "C"], 0],
+    [
+      "a truncated list that cannot settle runs the single query strict",
+      llm,
+      1000,
+      -1,
+      ["A", "C", "single strict"],
+      60,
+    ],
+    ["an incomplete fallback fails", llm, 1000, 2, ["A", "C", "single strict"], 0],
+  ])("loadTraceList: %s", async (_name, sel, n, failAt, runs, listed) => {
+    const seen: string[] = [];
+    const ids = Array.from({ length: n }, (_, i) => `t${String(i).padStart(4, "0")}`);
+    const run = async (sql: string, strict: boolean) => {
+      const isA = sql.includes("AS lts");
+      seen.push(
+        isA ? "A" : sql.includes("trace_id IN") ? "C" : strict ? "single strict" : "single",
+      );
+      if (seen.length - 1 === failAt) throw partial;
+      return isA
+        ? ids.map((trace_id) => ({ trace_id, lts: 5 }))
+        : ids.slice(0, 60).map((trace_id) => ({ trace_id, ts: 5 }));
+    };
+    const out = loadTraceList("s", sel, "", run);
+    if (failAt < 0) await expect(out).resolves.toHaveLength(listed);
+    else await expect(out).rejects.toBe(partial);
+    expect(seen).toEqual(runs);
+  });
+
+  it("loadTraceList: a superseded load starts no search after the one in flight", async () => {
+    let current = true;
+    const seen: string[] = [];
+    const run = whileCurrent(
+      () => current,
+      async (sql) => {
+        seen.push(sql.includes("AS lts") ? "A" : "C");
+        current = false;
+        return [{ trace_id: "t", lts: 5, ts: 5 }];
+      },
+    );
+    await expect(loadTraceList("s", llm, "", run)).rejects.toThrow("Superseded");
+    expect(seen).toEqual(["A"]);
+  });
+
+  it("gives up when a truncated candidate list cannot settle the list", async () => {
+    const read = async () => high(30, 1000);
+    expect(await topTraceRows(high(30, 1000), false, read)).toBeNull();
+  });
+});
+
 describe("traceRowTimeFormat", () => {
   // 2026-11-05 22:00 UTC, in µs.
   const t0 = Date.UTC(2026, 10, 5, 22) * 1000;
   it("dates the rows when the window spans more than one calendar day", () => {
     expect(traceRowTimeFormat({ startTime: t0, endTime: t0 + HOUR }, "UTC")).toBe("HH:mm:ss");
     expect(traceRowTimeFormat({ startTime: t0, endTime: t0 + 3 * HOUR }, "UTC")).toBe(
-      "MMM d HH:mm:ss",
+      "MMM d, HH:mm",
     );
     expect(traceRowTimeFormat({ startTime: t0, endTime: t0 + 7 * 24 * HOUR }, "UTC")).toBe(
-      "MMM d HH:mm:ss",
+      "MMM d, HH:mm",
     );
   });
 });

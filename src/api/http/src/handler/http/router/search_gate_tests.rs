@@ -23,13 +23,13 @@ use super::*;
 /// Every route `search_routes_with` registers, as (method, template, handler).
 #[rustfmt::skip]
 const GATED: [(&str, &str, &str); 59] = [
-    ("POST", "/{org_id}/_search_multi", "search::multi_streams::search_multi"),
     ("POST", "/{org_id}/_search_multi_stream", "search::multi_streams::search_multi_stream"),
     ("GET", "/{org_id}/{stream_name}/traces/{trace_id}/details", "traces::details::get_trace_details"),
     ("GET", "/{org_id}/prometheus/api/v1/label/{label_name}/values", "promql::label_values"),
     ("POST", "/v2/{org_id}/downtimes/resources", "downtimes::downtime_resources"),
     ("POST", "/v2/{org_id}/downtimes/values", "downtimes::downtime_values"),
     ("PATCH", "/v2/{org_id}/alerts/{alert_id}/trigger", "alerts::trigger_alert"),
+    ("POST", "/v2/{org_id}/alerts/evaluate", "alerts::evaluate::evaluate_alert"),
     ("PATCH", "/v2/{org_id}/alerts/{alert_id}/retrain", "alerts::retrain_alert"),
     ("GET", "/{org_id}/db_monitoring/databases", "db_monitoring::handler::get_dbm_databases"),
     ("GET", "/{org_id}/db_monitoring/queries", "db_monitoring::handler::get_dbm_queries"),
@@ -237,13 +237,12 @@ const UNGATED_SIBLINGS: &[(&str, &str)] = &[
 ];
 
 /// Pages an over-limit customer needs to understand and fix their state; none may be gated.
-const OPERATIONAL_READS: [&str; 24] = [
+const OPERATIONAL_READS: [&str; 23] = [
     "/v2/{org_id}/alerts/history",
     "/v2/{org_id}/alerts/history/summary",
     "/v2/{org_id}/reports/history",
     "/{org_id}/pipelines/history",
     "/{org_id}/fleet/audit",
-    "/{org_id}/workflows/{id}/history",
     "/v2/{org_id}/alert_calibration/digests",
     "/v2/{org_id}/alert_calibration/digests/alerts",
     "/v2/{org_id}/alert_calibration/digests/records",
@@ -283,7 +282,7 @@ const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchServic
 
 /// Every production fn that calls a search entry point, as (file, fn), and how it is licence-gated.
 #[rustfmt::skip]
-const SEARCH_CALLERS: [(&str, &str, Caller); 81] = [
+const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("api/management/src/request/alert_calibration/digests.rs", "search_at", Caller::Operational),
     ("api/management/src/request/alerts/history.rs", "get_alert_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/alerts/history.rs", "get_all_anomaly_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
@@ -297,11 +296,10 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 81] = [
     ("api/management/src/request/security/audit.rs", "search_meta", Caller::Exempt("Security audit trail from the meta org audit stream; its route stays open")),
     ("api/management/src/request/security/intel.rs", "run_search", Caller::InHandler),
     ("api/management/src/request/security/investigate.rs", "run_sql", Caller::InHandler),
-    ("api/management/src/request/security/sigma.rs", "search_rows", Caller::InHandler),
+    ("api/management/src/request/security/sigma.rs", "try_search_rows", Caller::InHandler),
     ("api/management/src/request/security/sources.rs", "search_rows", Caller::InHandler),
     ("api/management/src/request/service_streams/has_data.rs", "hits", Caller::InHandler),
     ("api/management/src/request/synthetics/last_check.rs", "latest_result_per_check", Caller::Exempt("last check on the synthetics list; its route stays open")),
-    ("api/management/src/request/workflows/mod.rs", "get_workflow_history", Caller::Exempt("the org's own workflow run history; its route stays open")),
     ("api/pipelines/src/request/pipelines/history.rs", "get_pipeline_history", Caller::Exempt("the org's own pipeline run history; its route stays open")),
     ("api/search/src/profiles/mod.rs", "run_profiles_sql", Caller::InHandler),
     ("api/search/src/promql/mod.rs", "search", Caller::InHandler),
@@ -311,7 +309,6 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 81] = [
     ("api/search/src/search/mod.rs", "search", Caller::InHandler),
     ("api/search/src/search/mod.rs", "search_history", Caller::InHandler),
     ("api/search/src/search/mod.rs", "values", Caller::InHandler),
-    ("api/search/src/search/multi_streams.rs", "search_multi", Caller::Routed("search::multi_streams::")),
     ("api/search/src/search/multi_streams.rs", "search_multi_stream", Caller::Routed("search::multi_streams::")),
     ("api/search/src/search/patterns.rs", "extract_patterns", Caller::Routed("patterns::")),
     ("api/search/src/search/search_inspector.rs", "get_search_profile", Caller::Exempt("search/profile stays open (D13)")),
@@ -330,6 +327,9 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 81] = [
     ("core/src/ai_factory/mod.rs", "sql", Caller::Routed("ai_factory::handler::")),
     ("core/src/alerts/alert_calibration/mod.rs", "search", Caller::Background("calibration runs")),
     ("core/src/alerts/auto_investigate_decisions.rs", "query", Caller::Exempt("the org's own auto-investigate decision log from the meta org; its route stays open")),
+    ("core/src/alerts/dry_run.rs", "count_series", Caller::Helper("alert dry run; its evaluate route is in the gated group")),
+    ("core/src/alerts/incident_links/reads.rs", "run_sql", Caller::Routed("traces::get_current_topology")),
+    ("core/src/alerts/incident_links/reads.rs", "run_sql_on_querier", Caller::Background("incident linker pass")),
     ("core/src/alerts/mod.rs", "evaluate_scheduled", Caller::Background("alert evaluation")),
     ("core/src/alerts/mod.rs", "run_alert_count_query", Caller::Background("alert evaluation")),
     ("core/src/alerts/notifications/chart/mod.rs", "fetch_anomaly_rows", Caller::Background("notification charts")),
@@ -357,7 +357,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 81] = [
     ("core/src/slo/job.rs", "prom_search", Caller::Background("SLO job")),
     ("core/src/slo/job.rs", "search", Caller::Background("SLO job")),
     ("core/src/slo/reconcile.rs", "search_slices_page", Caller::Background("SLO reconcile")),
-    ("core/src/telemetry_advisor/mod.rs", "read_rows", Caller::Background("Telemetry Advisor runs, and its routes, which carry the telemetry_advisor licence feature")),
+    ("core/src/telemetry_advisor/mod.rs", "search", Caller::Background("Telemetry Advisor runs, and its routes, which carry the telemetry_advisor licence feature")),
     ("core/src/traces/agent_signals/api.rs", "fetch_arm_aggregate", Caller::Routed("traces::get_agent_signals")),
     ("core/src/traces/agent_signals/api.rs", "fetch_arm_failures", Caller::Routed("traces::get_agent_signals")),
     ("core/src/traces/agent_signals/api.rs", "get_agent_signals", Caller::Routed("traces::get_agent_signals")),
@@ -847,9 +847,10 @@ async fn meta_org_passes_the_closed_gate() {
     use o2_enterprise::enterprise::license::close_search_gate_for_tests;
 
     let _gate = close_search_gate_for_tests().await;
-    let request = axum::http::Request::post(format!("/{}/_search_multi", config::META_ORG_ID))
-        .body(Body::empty())
-        .unwrap();
+    let request =
+        axum::http::Request::post(format!("/{}/_search_multi_stream", config::META_ORG_ID))
+            .body(Body::empty())
+            .unwrap();
     let response = search_routes_with(true).oneshot(request).await.unwrap();
     assert_ne!(response.status(), StatusCode::TOO_MANY_REQUESTS);
 }

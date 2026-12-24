@@ -52,12 +52,6 @@ export interface LiveSurfaceEmpty {
   action: I18nText;
 }
 
-export interface LiveScenarioNote {
-  tag: I18nText;
-  text: I18nText;
-  action: I18nText;
-}
-
 export interface LiveStale {
   failedAt: number;
   dataAt: number;
@@ -277,13 +271,6 @@ export const liveSurfaceEmpty = (t: TranslateFn, surface: LiveEmptySurface): Liv
     action: t(keys.action),
   };
 };
-
-// The demo scenario picker has no live meaning, so live mode says what is shown instead of hiding the spot.
-export const liveScenarioNote = (t: TranslateFn): LiveScenarioNote => ({
-  tag: t("autoobserveLive.surfaces.scenario.tag"),
-  text: t("autoobserveLive.surfaces.scenario.text"),
-  action: t("autoobserveLive.surfaces.scenario.action"),
-});
 
 export const liveLoadText = (t: TranslateFn, surface: LiveSurface, phase: LivePhase): I18nText =>
   phase === "idle" ? raw("") : t(LOAD_KEY[surface][phase]);

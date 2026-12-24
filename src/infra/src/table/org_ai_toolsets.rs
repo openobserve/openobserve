@@ -20,9 +20,9 @@
 //! org's per-org DEK via [`cipher::get_dek`].
 
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, Order, QueryFilter,
-    QueryOrder, QuerySelect, Set, SqlErr, TransactionTrait,
-    sea_query::{Expr, OnConflict},
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, EntityTrait,
+    IntoActiveModel, Order, QueryFilter, QueryOrder, QuerySelect, Set, SqlErr, TransactionTrait,
+    sea_query::{Expr, LockType, OnConflict},
 };
 use svix_ksuid::{Ksuid, KsuidLike};
 
@@ -82,11 +82,12 @@ pub enum HealthOutcome<'a> {
     Failing(&'a str),
 }
 
-/// A toolset's name and health; its config is never read, so nothing is decrypted.
+/// A toolset's name, switch and health; its config is never read, so nothing is decrypted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolsetHealth {
     pub id: String,
     pub name: String,
+    pub enabled: bool,
     pub status_state: Option<String>,
     pub last_error: Option<String>,
     pub last_used_at: Option<i64>,
@@ -94,6 +95,14 @@ pub struct ToolsetHealth {
 
 /// How long a tombstone is kept; each write and re-sync drops older ones.
 pub const TOMBSTONE_KEEP_MICROS: i64 = 30 * 24 * 3600 * 1_000_000;
+
+/// What an [`edit_locked`] closure decides about the locked row.
+pub enum Edit<R> {
+    Keep(R),
+    /// Stores the row's name, kind, description, data, `updated_at`, `region_only` and origin
+    /// region.
+    Write(Box<OrgToolset>, R),
+}
 
 /// A deleted toolset's key, kept 30 days so a re-sync can't bring it back.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,7 +191,7 @@ pub async fn add(mut entry: OrgToolset) -> Result<(), errors::Error> {
     if entry.id.is_empty() {
         entry.id = Ksuid::new(None, None).to_string();
     }
-    let encrypted_data = encrypt_entry_data(&entry).await?;
+    let encrypted_data = seal(&entry).await?;
     insert_with(get_orm_client_rw().await, entry, encrypted_data).await
 }
 
@@ -192,8 +201,38 @@ pub async fn add_checked(
     entry: OrgToolset,
     clash: impl FnMut(&[String]) -> Option<String>,
 ) -> Result<Option<String>, errors::Error> {
-    let encrypted_data = encrypt_entry_data(&entry).await?;
+    let encrypted_data = seal(&entry).await?;
     add_checked_with(get_orm_client_rw().await, entry, encrypted_data, clash).await
+}
+
+/// [`add_checked`] on the caller's transaction, with `data` already [`seal`]ed; on a clash the
+/// caller rolls back.
+pub async fn add_checked_in<C: ConnectionTrait>(
+    txn: &C,
+    entry: OrgToolset,
+    sealed_data: Option<String>,
+    mut clash: impl FnMut(&[String]) -> Option<String>,
+) -> Result<Option<String>, errors::Error> {
+    let org = entry.org.clone();
+    if let Some(name) = clash(&list_raw_names_with(txn, &org).await?) {
+        return Ok(Some(name));
+    }
+    insert_with(txn, entry, sealed_data).await?;
+    // The second check runs after the insert so a row committed by a writer that skips the check
+    // (an older node mid-rollout) between the first check and the insert is caught before commit.
+    Ok(clash(&list_raw_names_with(txn, &org).await?))
+}
+
+/// `entry`'s `data` sealed with the org key; call it before opening a write transaction, since it
+/// may provision the key.
+pub async fn seal(entry: &OrgToolset) -> Result<Option<String>, errors::Error> {
+    match entry.data.as_deref() {
+        Some(plaintext) => Ok(Some(encrypt_data(
+            &cipher::get_dek(&entry.org).await?,
+            plaintext,
+        )?)),
+        None => Ok(None),
+    }
 }
 
 /// Fetch a toolset by its KSUID `id`. Returns the record with plaintext `data`.
@@ -354,7 +393,7 @@ pub async fn update_if_unchanged(
     entry: OrgToolset,
     read_updated_at: i64,
 ) -> Result<bool, errors::Error> {
-    let encrypted_data = encrypt_entry_data(&entry).await?;
+    let encrypted_data = seal(&entry).await?;
     write_if_unchanged(
         get_orm_client_rw().await,
         &entry,
@@ -364,30 +403,41 @@ pub async fn update_if_unchanged(
     .await
 }
 
-/// `(id, name, enabled)` of every toolset of `org`, newest first; `data` is never decrypted.
-pub async fn list_names(org: &str) -> Result<Vec<(String, String, bool)>, errors::Error> {
+/// Reads the toolset under its row lock, lets `edit` judge it, and stores what it writes in the
+/// same transaction; `None` when the row is gone.
+pub async fn edit_locked<R>(
+    org: &str,
+    id: &str,
+    edit: impl FnOnce(&OrgToolset) -> Edit<R>,
+) -> Result<Option<R>, errors::Error> {
+    // Fetched before the transaction: SQLite's only connection is held while it is open.
+    let dek = cipher::get_dek(org).await?;
+    edit_locked_with(get_orm_client_rw().await, &dek, org, id, edit).await
+}
+
+/// Every toolset of `org` with `data` left `None`, newest first; nothing is decrypted.
+// shortcut: name-only reads skip the turn's `ai_toolsets` grants and repeat its row handling;
+// fold them into ENT `push.rs`'s grant-filtered loader.
+pub async fn list_names(org: &str) -> Result<Vec<OrgToolset>, errors::Error> {
     list_names_with(get_orm_client_ro().await, org).await
 }
 
 pub async fn list_names_with<C: ConnectionTrait>(
     client: &C,
     org: &str,
-) -> Result<Vec<(String, String, bool)>, errors::Error> {
-    let names = Entity::find()
-        .select_only()
-        .column(Column::Id)
-        .column(Column::Name)
-        .column(Column::Enabled)
+) -> Result<Vec<OrgToolset>, errors::Error> {
+    let rows = Entity::find()
         .filter(Column::Org.eq(org))
         .order_by(Column::CreatedAt, Order::Desc)
-        .into_tuple::<(String, String, bool)>()
         .all(client)
         .await?;
-    Ok(names)
+    rows.into_iter()
+        .map(|row| model_to_toolset(Model { data: None, ..row }, &[]))
+        .collect()
 }
 
-/// Name and health of the org's toolsets among `ids`, unordered. Unlike [`get_with`] it fetches
-/// no org key, so it is safe on a transaction that holds SQLite's only connection.
+/// Name, switch and health of the org's toolsets among `ids`, unordered. Unlike [`get_with`] it
+/// fetches no org key, so it is safe on a transaction that holds SQLite's only connection.
 pub async fn health_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,
@@ -397,17 +447,26 @@ pub async fn health_with<C: ConnectionTrait>(
         .select_only()
         .column(Column::Id)
         .column(Column::Name)
+        .column(Column::Enabled)
         .column(Column::StatusState)
         .column(Column::LastError)
         .column(Column::LastUsedAt)
         .filter(Column::Org.eq(org))
         .filter(Column::Id.is_in(ids.iter().map(String::as_str)))
-        .into_tuple::<(String, String, Option<String>, Option<String>, Option<i64>)>()
+        .into_tuple::<(
+            String,
+            String,
+            bool,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+        )>()
         .all(conn)
         .await?;
-    let health = |(id, name, status_state, last_error, last_used_at)| ToolsetHealth {
+    let health = |(id, name, enabled, status_state, last_error, last_used_at)| ToolsetHealth {
         id,
         name,
+        enabled,
         status_state,
         last_error,
         last_used_at,
@@ -497,6 +556,19 @@ pub async fn record_health_with<C: ConnectionTrait>(
         .filter(Column::Org.eq(org))
         .filter(Column::Id.eq(id))
         .exec(client)
+        .await?;
+    Ok(())
+}
+
+/// Forget the stored health, so the toolset reads as never used until its next use or test.
+pub async fn clear_health(org: &str, id: &str) -> Result<(), errors::Error> {
+    Entity::update_many()
+        .col_expr(Column::StatusState, Expr::value(Option::<String>::None))
+        .col_expr(Column::StatusSince, Expr::value(Option::<i64>::None))
+        .col_expr(Column::LastError, Expr::value(Option::<String>::None))
+        .filter(Column::Org.eq(org))
+        .filter(Column::Id.eq(id))
+        .exec(get_orm_client_rw().await)
         .await?;
     Ok(())
 }
@@ -632,7 +704,9 @@ fn to_tombstone(m: tombstones::Model) -> Tombstone {
     }
 }
 
-async fn encrypt_entry_data(entry: &OrgToolset) -> Result<Option<String>, errors::Error> {
+pub(crate) async fn encrypt_entry_data(
+    entry: &OrgToolset,
+) -> Result<Option<String>, errors::Error> {
     match entry.data.as_deref() {
         Some(plaintext) => Ok(Some(encrypt_data(
             &cipher::get_dek(&entry.org).await?,
@@ -676,30 +750,92 @@ async fn insert_with<C: ConnectionTrait>(
     }
 }
 
-// The second check runs after the insert so a row committed by a writer that skips the check
-// (an older node mid-rollout) between the first check and the insert is caught before commit.
 async fn add_checked_with<C: TransactionTrait>(
     conn: &C,
     entry: OrgToolset,
     encrypted_data: Option<String>,
-    mut clash: impl FnMut(&[String]) -> Option<String>,
+    clash: impl FnMut(&[String]) -> Option<String>,
 ) -> Result<Option<String>, errors::Error> {
-    let org = entry.org.clone();
     let txn = conn.begin().await?;
-    if let Some(name) = clash(&list_raw_names_with(&txn, &org).await?) {
+    let clashed = add_checked_in(&txn, entry, encrypted_data, clash).await?;
+    if clashed.is_some() {
         txn.rollback().await?;
-        return Ok(Some(name));
+    } else {
+        txn.commit().await?;
     }
-    insert_with(&txn, entry, encrypted_data).await?;
-    if let Some(name) = clash(&list_raw_names_with(&txn, &org).await?) {
-        txn.rollback().await?;
-        return Ok(Some(name));
-    }
-    txn.commit().await?;
-    Ok(None)
+    Ok(clashed)
 }
 
-async fn write_if_unchanged<C: ConnectionTrait>(
+async fn edit_locked_with<C: TransactionTrait, R>(
+    conn: &C,
+    dek: &[u8],
+    org: &str,
+    id: &str,
+    edit: impl FnOnce(&OrgToolset) -> Edit<R>,
+) -> Result<Option<R>, errors::Error> {
+    let txn = conn.begin().await?;
+    let edited = edit_locked_in(&txn, dek, org, id, edit).await;
+    match edited {
+        Ok(Some((done, true))) => {
+            txn.commit().await?;
+            Ok(Some(done))
+        }
+        Ok(Some((done, false))) => {
+            txn.rollback().await?;
+            Ok(Some(done))
+        }
+        Ok(None) => {
+            txn.rollback().await?;
+            Ok(None)
+        }
+        Err(e) => {
+            txn.rollback().await?;
+            Err(e)
+        }
+    }
+}
+
+/// [`edit_locked`] on the caller's transaction; the caller commits when the flag says the row was
+/// written, and rolls back otherwise.
+pub async fn edit_locked_in<C: ConnectionTrait, R>(
+    txn: &C,
+    dek: &[u8],
+    org: &str,
+    id: &str,
+    edit: impl FnOnce(&OrgToolset) -> Edit<R>,
+) -> Result<Option<(R, bool)>, errors::Error> {
+    let mut query = Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Id.eq(id));
+    if txn.get_database_backend() == DatabaseBackend::Postgres {
+        query = query.lock(LockType::Update);
+    }
+    let Some(row) = query.one(txn).await? else {
+        return Ok(None);
+    };
+    let current = model_to_toolset(row.clone(), dek)?;
+    let (next, done) = match edit(&current) {
+        Edit::Keep(done) => return Ok(Some((done, false))),
+        Edit::Write(next, done) => (*next, done),
+    };
+    let data = next
+        .data
+        .as_deref()
+        .map(|plain| encrypt_data(dek, plain))
+        .transpose()?;
+    let mut update = row.into_active_model();
+    update.name = Set(next.name);
+    update.kind = Set(next.kind);
+    update.description = Set(next.description);
+    update.data = Set(data);
+    update.updated_at = Set(next.updated_at);
+    update.region_only = Set(next.region_only);
+    update.origin_region = Set(next.origin_region);
+    update.update(txn).await?;
+    Ok(Some((done, true)))
+}
+
+pub(crate) async fn write_if_unchanged<C: ConnectionTrait>(
     conn: &C,
     entry: &OrgToolset,
     encrypted_data: Option<String>,
@@ -720,7 +856,13 @@ async fn write_if_unchanged<C: ConnectionTrait>(
         .filter(Column::Id.eq(&entry.id))
         .filter(Column::UpdatedAt.eq(read_updated_at))
         .exec(conn)
-        .await?;
+        .await
+        .map_err(|e| match e.sql_err() {
+            Some(SqlErr::UniqueConstraintViolation(_)) => {
+                errors::Error::DbError(errors::DbError::UniqueViolation)
+            }
+            _ => e.into(),
+        })?;
     Ok(res.rows_affected == 1)
 }
 
@@ -933,6 +1075,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn edit_locked_writes_what_the_edit_decides_and_keeps_the_rest() {
+        let db = db().await;
+        let dek = random_bytes(64);
+        let mut stored = entry("before", 5);
+        stored.data = Some(r#"{"auth":{"access_token":"a"}}"#.to_string());
+        let encrypted = encrypt_data(&dek, stored.data.as_deref().unwrap()).unwrap();
+        insert_with(&db, stored, Some(encrypted)).await.unwrap();
+
+        let kept = edit_locked_with(&db, &dek, "org", "t1", |row| Edit::Keep(row.data.clone()));
+        let kept = kept.await.unwrap().unwrap();
+        assert_eq!(kept.as_deref(), Some(r#"{"auth":{"access_token":"a"}}"#));
+
+        let written = edit_locked_with(&db, &dek, "org", "t1", |row| {
+            let mut next = row.clone();
+            next.data = Some(r#"{"auth":{"access_token":"b"}}"#.to_string());
+            Edit::Write(Box::new(next), row.updated_at)
+        });
+        assert_eq!(written.await.unwrap(), Some(5));
+        let row = Entity::find_by_id("t1").one(&db).await.unwrap().unwrap();
+        let shown = model_to_toolset(row, &dek).unwrap();
+        assert_eq!(
+            shown.data.as_deref(),
+            Some(r#"{"auth":{"access_token":"b"}}"#)
+        );
+        assert_eq!(
+            (shown.updated_at, shown.description.as_deref()),
+            (5, Some("before"))
+        );
+        assert_ne!(
+            Entity::find_by_id("t1")
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .data,
+            shown.data,
+            "stored encrypted"
+        );
+
+        let gone = edit_locked_with(&db, &dek, "org", "missing", |_| Edit::Keep(()));
+        assert!(gone.await.unwrap().is_none());
+    }
+
+    #[tokio::test]
     async fn list_names_reads_only_the_org_s_names() {
         let db = db().await;
         insert(&db, "t1", "Datadog Prod", "org").await;
@@ -1037,12 +1223,13 @@ mod tests {
             .unwrap();
         }
         let names = list_names_with(&db, "o").await.unwrap();
+        let names: Vec<_> = names
+            .iter()
+            .map(|t| (t.id.as_str(), t.name.as_str(), t.enabled, t.data.is_none()))
+            .collect();
         assert_eq!(
             names,
-            vec![
-                ("b".to_string(), "Kube".to_string(), true),
-                ("a".to_string(), "GitHub".to_string(), false)
-            ]
+            [("b", "Kube", true, true), ("a", "GitHub", false, true)]
         );
     }
 
@@ -1121,6 +1308,7 @@ mod tests {
             .await
             .unwrap();
         record_health_with(&db, "x", "t4", down, 50).await.unwrap();
+        assert!(set_enabled_with(&db, "o", "t2", false, 45).await.unwrap());
 
         let asked = ["t1", "t2", "t4"].map(String::from);
         let mut got = health_with(&db, "o", &asked).await.unwrap();
@@ -1129,6 +1317,7 @@ mod tests {
         let row = |id: &str, name: &str, state: &str, error: Option<&str>, at| ToolsetHealth {
             id: id.into(),
             name: name.into(),
+            enabled: id != "t2",
             status_state: Some(state.into()),
             last_error: error.map(String::from),
             last_used_at: Some(at),

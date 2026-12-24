@@ -57,6 +57,8 @@ export interface QueryErrorInput {
   errorDetail?: MaybeRefOrGetter<string | undefined>;
   /** The SQL the error was raised for; lets the plain-language reading name what is missing. */
   query?: MaybeRefOrGetter<string | undefined>;
+  /** The user's filter text, when the page wrapped it in its own SQL. */
+  filter?: MaybeRefOrGetter<string | undefined>;
   /** Stream used as the example in plain-language hints. */
   streamName?: MaybeRefOrGetter<string | undefined>;
 }
@@ -234,6 +236,7 @@ export function useQueryError(input: QueryErrorInput): QueryErrorResult {
   const explained = computed<QueryErrorExplanation | null>(() =>
     explainQueryError([cleanMessage.value, rawDetail.value].filter(Boolean).join("\n"), {
       query: toValue(input.query),
+      filter: toValue(input.filter),
       streamName: toValue(input.streamName),
     }),
   );

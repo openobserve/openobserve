@@ -65,7 +65,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import { computed, defineComponent, ref, watch } from "vue";
 import { useI18nTyped } from "@/types/i18n";
-import { useStore } from "vuex";
 import AddDashboard from "@/components/dashboards/AddDashboard.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
@@ -90,7 +89,6 @@ export default defineComponent({
     },
   },
   setup(props, { emit }) {
-    const store: any = useStore();
     const showAddDashboardDialog: any = ref(false);
     const addDashboardRef = ref<InstanceType<typeof AddDashboard> | null>(null);
 
@@ -149,7 +147,6 @@ export default defineComponent({
 
     return {
       t,
-      store,
       selectedDashboard,
       updateDashboardList,
       showAddDashboardDialog,

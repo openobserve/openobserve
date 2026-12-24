@@ -578,17 +578,8 @@ export const probeScope = (row: CoverageRow): ServiceScope | null => {
   return traces ? scopeOf(row, traces) : null;
 };
 
-/** Traces for this service over the last hour, on its own traces stream. */
-export const tracesRoute = (row: CoverageRow, org: string, nowUs: number): RouteLocationRaw =>
-  buildTracesRoute({
-    stream: streamOf(row, "traces")?.name ?? "default",
-    filters: { service_name: nameOf(row) },
-    timeRange: { start_time: nowUs - HOUR_US, end_time: nowUs },
-    org,
-  });
-
-/** The filters each stream's charts read, so the page it opens shows the same scope. */
-export type ChartScopes = Partial<Record<"traces" | "logs", RouteScope>>;
+/** The stream each source's charts read and its filters, so the page it opens shows the same scope. */
+export type ChartScopes = Partial<Record<"traces" | "logs", RouteScope & { stream: string }>>;
 
 /** The last hour of this service where its data is: Traces on its traces stream, else Logs on its logs stream. */
 export const serviceRoute = (
@@ -600,11 +591,11 @@ export const serviceRoute = (
   const timeRange = { start_time: nowUs - HOUR_US, end_time: nowUs };
   const traces = streamOf(row, "traces");
   if (traces) {
-    const scope = scopes.traces ?? { filters: { service_name: nameOf(row) } };
-    return buildTracesRoute({ stream: traces.name, ...scope, timeRange, org });
+    const scope = scopes.traces ?? { stream: traces.name, filters: { service_name: nameOf(row) } };
+    return buildTracesRoute({ ...scope, timeRange, org });
   }
   const logs = streamOf(row, "logs");
   if (!logs) return null;
-  const scope = scopes.logs ?? { filters: { service_name: nameOf(row) } };
-  return buildLogsRoute({ stream: logs.name, ...scope, timeRange, org });
+  const scope = scopes.logs ?? { stream: logs.name, filters: { service_name: nameOf(row) } };
+  return buildLogsRoute({ ...scope, timeRange, org });
 };

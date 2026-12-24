@@ -124,5 +124,5 @@ export function useExplorerSqlSearch(pageType: () => string) {
   const cancelAll = () => [...inFlight.keys()].forEach(cancelSearch);
   onBeforeUnmount(cancelAll);
 
-  return { streamSearch, countMatches, cancelSearch, cancelAll };
+  return { streamSearch, countMatches, cancelSearch };
 }

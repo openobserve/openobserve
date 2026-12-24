@@ -129,6 +129,7 @@ const props = withDefaults(defineProps<SelectProps>(), {
   collapsibleGroups: false,
   pinSelectedInGroups: false,
   creatable: false,
+  selectAllChecked: undefined,
   labelKey: DEFAULT_OPTION_LABEL,
   valueKey: DEFAULT_OPTION_VALUE,
   iconKey: undefined,
@@ -710,21 +711,24 @@ const allSelected = computed(() => {
   return all.every((o: NormalizedOption) => selectedValues.value.includes(o.value));
 });
 
+const selectAllOn = computed(() => props.selectAllChecked ?? allSelected.value);
+
 const partiallySelected = computed(() => {
-  if (allSelected.value) return false;
+  if (selectAllOn.value) return false;
   return selectableOptions.value.some((o: NormalizedOption) =>
     selectedValues.value.includes(o.value),
   );
 });
 
 function toggleAllSelections() {
-  if (allSelected.value) {
+  if (selectAllOn.value) {
     emit("update:modelValue", []);
   } else {
     emit(
       "update:modelValue",
       selectableOptions.value.map((o: NormalizedOption) => o.value),
     );
+    emit("select-all");
   }
 }
 
@@ -1005,10 +1009,20 @@ function handleDropdownKeydown(e: KeyboardEvent) {
 const virtualizer = useVirtualizer(
   computed(() => ({
     count: filteredOptions.value.length,
+    // Rows sized by the caller keep their cached height per option; all others key by index.
+    getItemKey: (index: number) => {
+      const opt = filteredOptions.value[index];
+      return opt && props.optionSize
+        ? `${opt.header ? "h" : "o"}:${toRekaString(opt.value)}`
+        : index;
+    },
     getScrollElement: () => listboxScrollEl.value,
     estimateSize: (index: number) => {
       const opt = filteredOptions.value[index];
       if (!opt) return 28;
+      const { optionSize } = props;
+      if (typeof optionSize === "number") return optionSize;
+      if (optionSize && opt.source) return optionSize(opt.source);
       // Must equal the min-h-8 of OSelectHeaderRow or the virtual rows drift.
       if (isRichHeader(opt)) return 32;
       const hasSubLabel = !!opt.subLabel;
@@ -1670,7 +1684,7 @@ const fieldWidthClass = computed(() => {
                   role="checkbox"
                   tabindex="0"
                   :aria-label="t('components.select.toggleAllOptions')"
-                  :aria-checked="allSelected ? 'true' : partiallySelected ? 'mixed' : 'false'"
+                  :aria-checked="selectAllOn ? 'true' : partiallySelected ? 'mixed' : 'false'"
                   :class="[
                     'relative flex w-full shrink-0 items-center gap-2',
                     'py-1.5 ps-3 pe-3 text-sm',
@@ -1690,14 +1704,14 @@ const fieldWidthClass = computed(() => {
                     :class="[
                       'flex shrink-0 items-center justify-center',
                       'rounded-checkbox size-3.5 border transition-colors',
-                      allSelected
+                      selectAllOn
                         ? 'bg-checkbox-checked-bg border-checkbox-checked-border'
                         : 'bg-checkbox-bg border-checkbox-border',
                     ]"
                     aria-hidden="true"
                   >
                     <svg
-                      v-if="allSelected"
+                      v-if="selectAllOn"
                       xmlns="http://www.w3.org/2000/svg"
                       viewBox="0 0 12 12"
                       fill="none"
@@ -1770,6 +1784,7 @@ const fieldWidthClass = computed(() => {
                         :action-aria-label="filteredOptions[vRow.index].headerActionAriaLabel"
                         :highlighted="vRow.index === highlightedIndex"
                         :data-test="parentDataTest ? `${parentDataTest}-header` : undefined"
+                        :class="groupHeaderClass"
                         @action="handleHeaderAction(filteredOptions[vRow.index], $event)"
                       />
 
@@ -1784,6 +1799,7 @@ const fieldWidthClass = computed(() => {
                           collapsibleGroups
                             ? 'bg-surface-subtle cursor-pointer items-center gap-1'
                             : 'bg-select-content-bg pointer-events-none',
+                          groupHeaderClass,
                         ]"
                         @click.stop="
                           collapsibleGroups && toggleGroup(filteredOptions[vRow.index].label)
@@ -1960,7 +1976,7 @@ const fieldWidthClass = computed(() => {
                               size="sm"
                               class="shrink-0"
                             />
-                            <span class="flex min-w-0 flex-1 items-center">
+                            <span class="flex w-full min-w-0 flex-1 items-center">
                               <slot name="option" :option="filteredOptions[vRow.index].source!" />
                             </span>
                           </template>
@@ -2021,9 +2037,10 @@ const fieldWidthClass = computed(() => {
                                   >{{ filteredOptions[vRow.index].badge }}</span
                                 >
                               </span>
+                              <!-- Line count must match estimateSize, or a long sub-label is cut mid-word by the fixed row. -->
                               <OTruncatedText
                                 v-if="filteredOptions[vRow.index].subLabel"
-                                :lines="2"
+                                :lines="filteredOptions[vRow.index].colorPalette?.length ? 2 : 1"
                                 class="text-text-secondary w-full text-xs leading-snug whitespace-normal"
                                 >{{ filteredOptions[vRow.index].subLabel }}</OTruncatedText
                               >

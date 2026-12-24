@@ -18,6 +18,7 @@ import type { RouteLocationNormalized } from "vue-router";
 import { useEditorDraft, type EditorDraftController } from "@/composables/useEditorDraft";
 import { hasEditorDraft } from "@/utils/drafts/editorDraftStore";
 import type { useAlertForm } from "@/composables/useAlertForm";
+import type { AlertAutoResolvePending } from "@/components/alerts/useAlertAutoResolvePicks";
 import {
   ALERT_DRAFT_KIND,
   ANOMALY_DRAFT_VARIANT,
@@ -36,10 +37,14 @@ export interface AlertDraftData {
   folderId: string;
   aggregationEnabled: boolean;
   anomaly: Record<string, unknown>;
+  /** Missing in drafts from before AutoResolves could be picked in Destinations. */
+  autoResolves?: AlertAutoResolvePending;
 }
 
 export interface UseAlertEditorDraftOptions {
   form: AlertForm;
+  /** The tab the user sees; the draft saves and restores it. */
+  tab: { get: () => string; set: (tab: "condition" | "advanced") => void };
   /** The alert the editor opened with (edit mode: the server copy). */
   modelValue: () => Record<string, unknown> | null | undefined;
   /** Tells the host a save succeeded; the leave dialog's Save passes `navigate: false`. */
@@ -50,7 +55,7 @@ export interface AlertEditorDraft {
   draft: EditorDraftController;
   /** Bumped when a draft is continued, so step components re-read the restored form. */
   formKey: Ref<number>;
-  start: () => Promise<void>;
+  start: (options?: { keepStored?: boolean }) => Promise<void>;
   handleSaved: (folderId?: string) => void;
   /** Whether this alert has a stored draft, continued or kept; read after `start`. */
   hasStoredDraft: () => boolean;
@@ -66,6 +71,7 @@ const leavesEditor = (to: RouteLocationNormalized, from: RouteLocationNormalized
 /** Local drafts for the alert editor (scheduled, real-time, composite and anomaly). */
 export const useAlertEditorDraft = ({
   form,
+  tab,
   modelValue,
   onSaved,
 }: UseAlertEditorDraftOptions): AlertEditorDraft => {
@@ -91,12 +97,17 @@ export const useAlertEditorDraft = ({
     return id === null || id === undefined || id === "" ? null : String(id);
   };
 
-  const content = () => ({
-    values: form.formData.value as Record<string, unknown>,
-    folderId: String(form.activeFolderId.value ?? "default"),
-    aggregationEnabled: form.isAggregationEnabled.value,
-    anomaly: anomalyDraftConfig(form.anomalyConfig.value),
-  });
+  const content = () => {
+    // Pause and resume save at once from the header, so the enabled state is never draft content.
+    const { enabled: _enabled, ...values } = form.formData.value as Record<string, unknown>;
+    return {
+      values,
+      folderId: String(form.activeFolderId.value ?? "default"),
+      aggregationEnabled: form.isAggregationEnabled.value,
+      anomaly: anomalyDraftConfig(form.anomalyConfig.value),
+      autoResolves: form.autoResolvePicks.pending,
+    };
+  };
 
   const reloadStreams = async () => {
     const values = form.form.state.values;
@@ -113,16 +124,19 @@ export const useAlertEditorDraft = ({
   };
 
   const apply = async (data: AlertDraftData) => {
-    form.resetForm(data.values);
+    const { enabled } = form.formData.value as Record<string, unknown>;
+    form.resetForm({ ...data.values, enabled });
     form.activeFolderId.value = data.folderId;
     form.isAggregationEnabled.value = data.aggregationEnabled;
     form.anomalyConfig.value = {
       ...form.anomalyConfig.value,
       ...(data.anomaly as Partial<AnomalyConfig>),
     };
+    form.autoResolvePicks.restore(data.autoResolves ?? { adds: [], removes: [] });
     // The alert-type watcher picks a tab for the restored type first; the draft's tab wins after it.
     await nextTick();
-    form.activeTab.value = data.tab;
+    // Drafts from older builds may hold tabs that no longer exist; those open the first tab.
+    tab.set(data.tab === "advanced" ? "advanced" : "condition");
     formKey.value += 1;
     void reloadStreams();
   };
@@ -147,9 +161,14 @@ export const useAlertEditorDraft = ({
     kind: ALERT_DRAFT_KIND,
     entityLabel: () => form.t("common.editorDraft.entities.alert"),
     entityId,
-    newVariant: () =>
-      form.router.currentRoute.value.name === "addAnomalyDetection" ? ANOMALY_DRAFT_VARIANT : null,
-    snapshot: () => ({ ...content(), tab: form.activeTab.value }),
+    newVariant: () => {
+      const route = form.router.currentRoute.value;
+      if (route.name === "addAnomalyDetection") return ANOMALY_DRAFT_VARIANT;
+      // Continuing another source's draft would replace the alert this source prefilled.
+      const source = route.query.prefill;
+      return typeof source === "string" && source ? `prefill:${source}` : null;
+    },
+    snapshot: () => ({ ...content(), tab: tab.get() }),
     // The open tab alone is not an unsaved change.
     contentOf: ({ tab: _tab, ...rest }) => rest,
     hasChanges: () => !closedBySave,
@@ -161,7 +180,7 @@ export const useAlertEditorDraft = ({
     leaveOnRouteUpdate: leavesEditor,
   });
 
-  const start = async () => {
+  const start = async (options?: { keepStored?: boolean }) => {
     closedBySave = false;
     await form.formReady;
     // A failed fetch is not a deleted item: the draft stays for when the anomaly loads again.
@@ -171,7 +190,7 @@ export const useAlertEditorDraft = ({
       anomalyId() && form.anomalyLoadStatus.value === "loaded"
         ? anomalyDraftConfig(form.anomalyConfig.value)
         : null;
-    await draft.start();
+    await draft.start(options);
   };
 
   const handleSaved = (folderId?: string) => {

@@ -73,14 +73,6 @@ export interface LogEntry {
   [key: string]: any;
 }
 
-export interface SearchResponse {
-  hits: LogEntry[];
-  total: {
-    value: number;
-  };
-  took: number;
-}
-
 /**
  * Composable for managing correlated logs data and state
  *

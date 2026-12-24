@@ -106,6 +106,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
               <div class="relative h-64 w-full px-3 pb-3" data-test="dbm-metrics-load-chart">
                 <PanelSchemaRenderer
+                  v-if="serverColumnsRead"
                   class="h-full w-full"
                   :panel-schema="loadPanelSchema"
                   :selected-time-obj="selectedTimeObj"
@@ -118,6 +119,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @updated:data-zoom="onChartZoom"
                   @error="onLoadError"
                 />
+                <OSkeleton v-else type="rect" class="rounded-default h-full w-full" />
                 <div
                   v-if="loadNoAccess"
                   class="bg-surface-base absolute inset-0 flex flex-col items-center justify-center gap-2"
@@ -201,6 +203,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :by-options="p.byOptions"
                   :by="p.by"
                   :explore-url="p.exploreUrl"
+                  :pending="p.pending"
+                  :missing-field="p.missingField"
                   @update:by="catalogBy[p.entry.key] = $event"
                   @zoom="onChartZoom"
                   @setup="openSetup"
@@ -334,6 +338,7 @@ import DbmSection from "@/components/dbm/DbmSection.vue";
 import { tabCountProps } from "@/composables/dbm/useDbmTabCounts";
 import { useDbmListPage } from "@/composables/dbm/useDbmListPage";
 import { useDbmScopeFilters } from "@/composables/dbm/useDbmScopeFilters";
+import { useDbmServerColumns } from "@/composables/dbm/useDbmServerColumns";
 import useStreams from "@/composables/useStreams";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OContent from "@/lib/core/Content/OContent.vue";
@@ -350,6 +355,7 @@ import {
   buildDbmSectionPanel,
   catalogConsumedStreams,
   dbmHostScopeState,
+  dbmSectionMissingColumn,
   type DbmSectionDef,
   type DbmSectionPanelDef,
 } from "@/utils/dbm/metricSections";
@@ -391,12 +397,19 @@ const {
   org,
   dbmEnabled,
   run,
-  onRefresh,
+  onRefresh: refreshPage,
   onDateChange,
 } = useDbmListPage({
   load: () => load(),
   syncUrl: () => syncUrl(),
 });
+
+const {
+  columns: serverColumns,
+  settled: serverColumnsRead,
+  expire: expireServerColumns,
+  load: loadServerColumns,
+} = useDbmServerColumns();
 
 const streams = shallowRef<MetricStream[]>([]);
 
@@ -493,6 +506,8 @@ interface CatalogPanelVm {
   by: string;
   byOptions: SelectOption[];
   exploreUrl?: string;
+  pending: boolean;
+  missingField: string | null;
 }
 
 const catalogPanelsBySection = computed<Record<string, CatalogPanelVm[]>>(() =>
@@ -517,6 +532,9 @@ const catalogPanelsBySection = computed<Record<string, CatalogPanelVm[]>>(() =>
                 time: { from: current.value.startTime, to: current.value.endTime },
               }).toString()
             : undefined,
+          // Only the promql panels read other streams, so only they mount ahead of the column read.
+          pending: !serverColumnsRead.value && def.source !== "promql",
+          missingField: dbmSectionMissingColumn(def, serverColumns.value),
         };
       }),
     ]),
@@ -563,6 +581,7 @@ const loadPanelSchema = computed(() =>
       noDataText: dbmLoadNoDataText(scope.value, t),
     },
     loadBreakdown.value,
+    serverColumns.value,
   ),
 );
 
@@ -763,6 +782,8 @@ const onClearScope = () => {
 const load = () =>
   run(
     async (token) => {
+      // Not awaited, so the charts on metric streams never wait on the server stream's schema.
+      void loadServerColumns(org.value);
       const response = (await getStreams("metrics", false, false)) as {
         list?: MetricStream[];
       };
@@ -775,4 +796,10 @@ const load = () =>
       },
     },
   );
+
+// Refresh asks the server for the columns too; every other load may read the cached schema.
+const onRefresh = async () => {
+  await expireServerColumns(org.value);
+  refreshPage();
+};
 </script>

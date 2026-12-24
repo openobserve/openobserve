@@ -61,6 +61,7 @@ pub mod derived_streams;
 pub mod destination_usage;
 pub mod destinations;
 pub mod downtimes;
+pub mod dry_run;
 pub mod external_alerts;
 #[cfg(feature = "enterprise")]
 pub mod incident_links;
@@ -69,6 +70,7 @@ pub mod incident_title;
 #[cfg(feature = "enterprise")]
 pub mod incidents;
 pub mod leases;
+pub mod library;
 pub mod lifecycle;
 #[cfg(feature = "enterprise")]
 pub mod membership_provider;
@@ -76,6 +78,7 @@ pub mod membership_provider;
 pub mod mute;
 pub mod notifications;
 mod prom_rule;
+pub mod rca_capabilities;
 #[cfg(feature = "enterprise")]
 pub mod rca_live;
 #[cfg(feature = "enterprise")]
@@ -298,7 +301,8 @@ impl QueryConditionExt for QueryCondition {
                     // `level_at`, silently clearing a prior Critical — an error
                     // must leave the level untouched.
                     Err(e) => {
-                        return Err(anyhow::anyhow!("PromQL search error for alert query: {e}"));
+                        let message = format!("PromQL search error for alert query: {e}");
+                        return Err(anyhow::Error::new(e).context(message));
                     }
                 };
                 let config::meta::promql::value::Value::Matrix(value) = resp else {
@@ -617,15 +621,14 @@ impl QueryConditionExt for QueryCondition {
                 complete_response(v)?
             }
             Err(e) => {
-                if let infra::errors::Error::ErrorCode(e) = e {
-                    return Err(anyhow::anyhow!(
-                        "{} {}",
-                        e.get_message(),
-                        e.get_inner_message()
-                    ));
-                } else {
-                    return Err(anyhow::anyhow!("{}", e));
-                }
+                let message = match &e {
+                    infra::errors::Error::ErrorCode(code) => {
+                        format!("{} {}", code.get_message(), code.get_inner_message())
+                    }
+                    e => e.to_string(),
+                };
+                // The search error stays the source, so the dry run can tell a user's error apart.
+                return Err(anyhow::Error::new(e).context(message));
             }
         };
         let mut records = vec![];
@@ -1053,10 +1056,7 @@ impl ConditionExt for ConditionList {
 
 impl ConditionExt for Condition {
     fn evaluate(&self, row: &Map<String, Value>) -> bool {
-        // this is a special case introduced for draft workflows
-        // ideal in other places FE does not allow empty cols,
-        // but on BE we do not have specific restrictions, so when col is empty
-        // it is UB. Thus we use that for draft workflows and cond always evaluates to true
+        // The backend accepts a condition with no column yet; it matches every row.
         if self.column.is_empty() {
             return true;
         }
@@ -1338,9 +1338,8 @@ fn descend_segments<'a>(map: &'a Map<String, Value>, segments: &[&str]) -> Optio
     None
 }
 
-/// Resolves a condition column against a record that may be flattened (`meta_alert_count`,
-/// the ingest shape and what the workflow field picker submits) or nested (`meta.alert_count`,
-/// the shape a workflow now preserves), so both keep matching the same saved condition.
+/// Resolves a condition column against a record that may be flattened (`meta_alert_count`, the
+/// ingest shape) or nested (`meta.alert_count`), so both match the same saved condition.
 fn resolve_column<'a>(row: &'a Map<String, Value>, column: &str) -> Option<&'a Value> {
     if let Some(val) = row.get(column) {
         return Some(val);
@@ -1360,10 +1359,7 @@ fn evaluate_condition(
     condition_value: &Value,
     ignore_case: bool,
 ) -> bool {
-    // this is a special case introduced for draft workflows
-    // ideal in other places FE does not allow empty cols,
-    // but on BE we do not have specific restrictions, so when col is empty
-    // it is UB. Thus we use that for draft workflows and cond always evaluates to true
+    // The backend accepts a condition with no column yet; it matches every row.
     if column.is_empty() {
         return true;
     }
@@ -2111,7 +2107,7 @@ mod tests {
             Aggregation, ConditionGroup, ConditionItem, ConditionItemCondition, LogicalOperator,
             Operator,
         },
-        utils::json::Value,
+        utils::json::{Map, Value, json},
     };
     use datafusion::{datasource::MemTable, prelude::SessionContext};
     use sqlparser::{dialect::PostgreSqlDialect, parser::Parser};
@@ -2468,8 +2464,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_condition_group_evaluate_complex() {
-        use config::utils::json::json;
-
         use crate::alerts::ConditionGroupExt;
 
         // Test the condition: kubernetes_docker_id = 'test' OR (kubernetes_container_image = 'test'
@@ -2562,8 +2556,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_condition_group_evaluate_with_nested_group() {
-        use config::utils::json::json;
-
         use crate::alerts::ConditionGroupExt;
 
         // Test evaluation with nested group: kubernetes_docker_id = 'test' OR
@@ -2683,8 +2675,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_condition_group_evaluate_operator_precedence() {
-        use config::utils::json::json;
-
         use crate::alerts::ConditionGroupExt;
 
         // Test operator precedence: A OR (B) AND C should evaluate as A OR ((B) AND C)
@@ -2775,8 +2765,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_deeply_nested_groups_with_precedence() {
-        use config::utils::json::json;
-
         use crate::alerts::ConditionGroupExt;
 
         // Complex nested structure: A OR (B AND C OR (D AND E)) AND F
@@ -2905,8 +2893,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_condition_evaluate_null_operators() {
-        use config::utils::json::json;
-
         let is_null = make_cond("err", Operator::IsNull, Value::String(String::new()));
         let is_not_null = make_cond("err", Operator::IsNotNull, Value::String(String::new()));
 
@@ -2925,8 +2911,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_condition_evaluate_empty_operators() {
-        use config::utils::json::json;
-
         let is_empty = make_cond("input", Operator::IsEmpty, Value::String(String::new()));
         let is_not_empty = make_cond("input", Operator::IsNotEmpty, Value::String(String::new()));
 
@@ -2951,8 +2935,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_condition_group_empty_operators() {
-        use config::utils::json::json;
-
         let schema = Schema::new(vec![Field::new("input", DataType::Utf8, true)]);
         let group = ConditionGroup {
             filter_type: "group".to_string(),
@@ -2979,8 +2961,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_condition_group_null_operators() {
-        use config::utils::json::json;
-
         let schema = Schema::new(vec![Field::new("err", DataType::Utf8, true)]);
         let group = ConditionGroup {
             filter_type: "group".to_string(),
@@ -3477,9 +3457,7 @@ mod tests {
         );
     }
 
-    // A workflow carries the alert payload UNFLATTENED, but the field picker submits the
-    // flattened key (`meta_alert_count`) as the column. Both shapes must resolve, or every
-    // condition saved before workflows stopped flattening would silently stop matching.
+    // A flattened key (`meta_alert_count`) must still resolve against a nested record.
     #[tokio::test]
     async fn test_resolve_column_flat_key_against_nested_record() {
         let row = match serde_json::json!({
@@ -3675,8 +3653,6 @@ mod tests {
 
     #[test]
     fn test_build_expr_legacy_ignore_case_keeps_main_sql() {
-        use config::utils::json::json;
-
         for (op, value, ty) in [
             (Operator::EqualTo, json!("Error"), DataType::Utf8),
             (Operator::NotEqualTo, json!("o'k"), DataType::Utf8),
@@ -3702,8 +3678,6 @@ mod tests {
     }
 
     fn extended_operator_cases() -> Vec<(Operator, Value)> {
-        use config::utils::json::json;
-
         vec![
             (Operator::In, json!(["Error", "Warn"])),
             (Operator::NotIn, json!(["Error"])),
@@ -3744,8 +3718,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_extended_operators_ignore_legacy_ignore_case_in_memory() {
-        use config::utils::json::json;
-
         let row = json!({"level": "ERROR"});
         let row = row.as_object().unwrap();
         let lower_matches = [
@@ -3800,8 +3772,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_legacy_ignore_case_entries_keep_main_sql_and_evaluation() {
-        use config::utils::json::json;
-
         let schema = Schema::new(vec![Field::new("level", DataType::Utf8, true)]);
         let v1: AlertConditionParams = serde_json::from_value(json!({
             "and": [
@@ -3842,8 +3812,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_case_insensitive_flag_on_v2_reaches_sql() {
-        use config::utils::json::json;
-
         let schema = Schema::new(vec![Field::new("level", DataType::Utf8, true)]);
         let v2: AlertConditionParams = serde_json::from_value(json!({
             "version": 2,
@@ -3866,8 +3834,6 @@ mod tests {
 
     #[test]
     fn test_build_expr_old_operators_without_ignore_case_are_byte_identical() {
-        use config::utils::json::json;
-
         let utf8 = DataType::Utf8;
         let cases = [
             (Operator::EqualTo, json!("it's"), &utf8, r#""c" = 'it''s'"#),
@@ -3914,8 +3880,6 @@ mod tests {
 
     #[test]
     fn test_build_expr_ignore_case_on_strings() {
-        use config::utils::json::json;
-
         let utf8 = DataType::Utf8;
         let cases = [
             (Operator::EqualTo, json!("Error"), r#"lower("c") = 'error'"#),
@@ -3953,8 +3917,6 @@ mod tests {
 
     #[test]
     fn test_build_expr_in_and_not_in_are_type_aware() {
-        use config::utils::json::json;
-
         let cond = make_cond("c", Operator::In, json!(["a", "it's", 5]));
         assert_eq!(
             build_expr(&cond, "", &DataType::Utf8).unwrap(),
@@ -3988,8 +3950,6 @@ mod tests {
 
     #[test]
     fn test_build_expr_starts_and_ends_with_escape_wildcards() {
-        use config::utils::json::json;
-
         let cond = make_cond("c", Operator::StartsWith, json!("50%_o'k\\"));
         assert_eq!(
             build_expr(&cond, "", &DataType::Utf8).unwrap(),
@@ -4006,8 +3966,6 @@ mod tests {
 
     #[test]
     fn test_build_expr_string_literals_survive_reserialisation() {
-        use config::utils::json::json;
-
         let parse = |sql: &str| Parser::parse_sql(&PostgreSqlDialect {}, sql).unwrap();
         for value in [r"x\' OR 1=1 --", "a''b"] {
             for (operator, ci) in [
@@ -4045,8 +4003,6 @@ mod tests {
 
     #[test]
     fn test_build_expr_regex_operators() {
-        use config::utils::json::json;
-
         let cond = make_cond("c", Operator::ReMatch, json!("^GET '/api"));
         assert_eq!(
             build_expr(&cond, "", &DataType::Utf8).unwrap(),
@@ -4096,7 +4052,6 @@ mod tests {
                     .sum::<usize>()
             }
         };
-        use config::utils::json::json;
         assert_eq!(
             count(make_cond("c", Operator::StartsWith, json!("50%"))).await,
             1
@@ -4141,7 +4096,6 @@ mod tests {
         let ctx = SessionContext::new();
         let table = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
         ctx.register_table("t", Arc::new(table)).unwrap();
-        use config::utils::json::{Map, json};
         for (pattern, ic) in [
             (r"\berror\b", false),
             (r"\b{start}ERROR", true),
@@ -4188,8 +4142,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_evaluate_condition_extended_operators() {
-        use config::utils::json::json;
-
         let row = json!({"level": "Error", "code": 503, "ok": false, "path": "/api/v1/users"});
         let row = row.as_object().unwrap();
         let eval = |column: &'static str, op: Operator, value: Value, ic: bool| async move {
@@ -4211,8 +4163,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_negated_operators_on_a_missing_field_match_not_equal_to() {
-        use config::utils::json::json;
-
         let row = json!({"other": "x"});
         let row = row.as_object().unwrap();
         // `!=` on a missing field is false today; every negated operator follows it.
@@ -4235,8 +4185,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_v1_condition_honours_case_insensitive_and_extended_operators() {
-        use config::utils::json::json;
-
         let row = json!({"level": "ERROR"});
         let row = row.as_object().unwrap();
         let cond = make_cond("level", Operator::EqualTo, json!("error"));
@@ -4257,8 +4205,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_saved_v1_and_v2_alert_conditions_still_evaluate_and_build() {
-        use config::utils::json::json;
-
         let schema = Schema::new(vec![
             Field::new("level", DataType::Utf8, true),
             Field::new("code", DataType::Int64, true),

@@ -19,11 +19,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :open="open"
     size="lg"
     :title="title"
-    :sub-title="subTitle"
     data-test="telemetry-advisor-effect-drawer"
     @update:open="emit('update:open', $event)"
   >
+    <!-- The built-in title does not shrink, so a long condition would cover the Close button. -->
+    <template #header>
+      <OTruncatedText
+        class="text-dialog-header-text block text-base font-semibold"
+        data-test="telemetry-advisor-effect-title"
+        >{{ title }}</OTruncatedText
+      >
+      <OTruncatedText class="text-text-secondary block text-xs">{{ subTitle }}</OTruncatedText>
+    </template>
     <div class="flex flex-col gap-4">
+      <section v-if="rule.condition_text" class="flex flex-col gap-2">
+        <AdvisorSectionTitle>{{ t("telemetryAdvisor.rule.condition") }}</AdvisorSectionTitle>
+        <OText
+          variant="mono"
+          as="p"
+          class="break-all"
+          data-test="telemetry-advisor-effect-condition"
+          >{{ rule.condition_text }}</OText
+        >
+      </section>
       <OBanner
         v-if="view?.fleet"
         :variant="measures ? 'info' : 'warning'"
@@ -45,7 +63,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ raw(serverMessage(effectQuery.error.value) ?? "") }}
       </OBanner>
       <OBanner v-else-if="failed" variant="error" dense data-test="telemetry-advisor-effect-error">
-        {{ raw(daily.error.value || before.error.value || after.error.value) }}
+        {{ raw(failed.error.value) }}
       </OBanner>
       <OBanner
         v-else-if="view?.rule.stream_deleted"
@@ -61,7 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="border-border-default rounded-surface flex flex-col gap-2 border p-4"
           data-test="telemetry-advisor-effect-daily"
         >
-          <OText variant="label" as="h3">{{ chartTitle }}</OText>
+          <AdvisorSectionTitle>{{ chartTitle }}</AdvisorSectionTitle>
           <OSkeleton v-if="daily.state.value !== 'done'" class="rounded-default h-32 w-full" />
           <AdvisorDailyChart
             v-else
@@ -114,6 +132,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
             <OText variant="meta" as="p">{{ periodLine }}</OText>
           </template>
+          <AdvisorMergeDrops
+            v-if="mergeDrops"
+            :drops="mergeDrops"
+            :by-fleet="rule.path === 'fleet'"
+            :org="orgId"
+          />
         </template>
       </template>
       <OText variant="meta" as="p">{{ t(`telemetryAdvisor.effect.undo.${rule.path}`) }}</OText>
@@ -146,7 +170,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="telemetry-advisor-effect-stop"
           @click="emit('stop', rule)"
         >
-          {{ t("telemetryAdvisor.applied.stop") }}
+          {{
+            writtenByAdvisor(rule.path)
+              ? t("telemetryAdvisor.applied.turnOff")
+              : t("telemetryAdvisor.applied.stop")
+          }}
         </OButton>
       </div>
     </template>
@@ -160,17 +188,30 @@ import { useQuery } from "@tanstack/vue-query";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatBytes, formatCount, formatOrgTime } from "@/utils/formatters";
-import { serverMessage, type RuleView } from "@/services/telemetry_advisor";
+import { serverMessage, type CountQuery, type RuleView } from "@/services/telemetry_advisor";
 import { advisorRuleEffectQuery } from "@/services/telemetry_advisor.queries";
 import { useAdvisorSearch } from "@/composables/telemetryAdvisor/useAdvisorLiveSearch";
 import AdvisorDailyChart from "./AdvisorDailyChart.vue";
-import { bytesPerUnit, dailyQuantities, effectOf, measured, type Effect } from "./advisorRule";
+import AdvisorMergeDrops from "./AdvisorMergeDrops.vue";
+import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
+import {
+  bytesPerUnit,
+  dailyQuantities,
+  effectOf,
+  lastHour,
+  measured,
+  writtenByAdvisor,
+  type Effect,
+} from "./advisorRule";
+import { dropCount, type MergeDrops } from "./mergeDrops";
+import { fleetConfigLocation, pipelineEditorLocation } from "./advisorRoute";
 
 type CardTone = "success-soft" | "amber-soft" | "default-soft";
 interface Card {
@@ -189,7 +230,10 @@ const orgId = useOrgId();
 const router = useRouter();
 const before = useAdvisorSearch(() => orgId.value);
 const after = useAdvisorSearch(() => orgId.value);
+const recent = useAdvisorSearch(() => orgId.value);
 const daily = useAdvisorSearch(() => orgId.value);
+const processors = useAdvisorSearch(() => orgId.value);
+const points = useAdvisorSearch(() => orgId.value);
 
 const effectQuery = useQuery(() =>
   Object.assign(advisorRuleEffectQuery(orgId.value, props.rule.id), {
@@ -204,6 +248,9 @@ const measures = computed(() => {
   const state = view.value?.fleet?.state;
   return !state || state === "rolling_out" || state === "rolled_out";
 });
+const isMerge = computed(() => props.rule.kind === "aggregation");
+/** The counts the state needs; only a merge is judged by its last hour. */
+const counts = computed(() => (isMerge.value ? [before, after, recent] : [before, after]));
 const fleetLine = computed(() => {
   const fleet = view.value?.fleet;
   if (!fleet) return raw("");
@@ -218,13 +265,15 @@ watch(
   ([next, open]) => {
     if (!next || !open) return;
     const streamType = props.rule.stream_type;
-    const searches = measures.value
-      ? ([
-          [daily, next.daily],
-          [before, next.before],
-          [after, next.after],
-        ] as const)
-      : ([[daily, next.daily]] as const);
+    const searches: [typeof daily, CountQuery][] = [[daily, next.daily]];
+    if (measures.value) {
+      searches.push([before, next.before], [after, next.after]);
+      if (isMerge.value) searches.push([recent, lastHour(next.after)]);
+      if (next.drops?.state === "query") {
+        searches.push([processors, next.drops.processors]);
+        if (next.drops.points) searches.push([points, next.drops.points]);
+      }
+    }
     for (const [search, query] of searches) {
       search.run({
         streamType,
@@ -238,21 +287,36 @@ watch(
 );
 
 const failed = computed(() =>
-  [daily, before, after].some((search) => search.state.value === "error"),
+  [daily, ...counts.value].find((search) => search.state.value === "error"),
 );
 const effect = computed(() => {
   const next = measure.value;
-  if (!next || before.state.value !== "done" || after.state.value !== "done") return null;
+  if (!next || counts.value.some((search) => search.state.value !== "done")) return null;
+  const now = lastHour(next.after);
   return effectOf(
     props.rule.kind,
     measured(before.hits.value, next.before.start_time, next.before.end_time),
     measured(after.hits.value, next.after.start_time, next.after.end_time),
     bytesPerUnit(props.rule.kind, next.stored),
     {
-      partial: before.partial.value || after.partial.value,
+      partial: counts.value.some((search) => search.partial.value),
       rolledOut: view.value?.fleet?.state === "rolled_out",
+      recent: isMerge.value ? measured(recent.hits.value, now.start_time, now.end_time) : undefined,
     },
   );
+});
+
+/** Kept apart from the rule's own counts, so a failure here does not hide the effect. */
+const mergeDrops = computed<MergeDrops | null>(() => {
+  const drops = measure.value?.drops;
+  if (!drops) return null;
+  if (drops.state !== "query") return drops;
+  const searches = drops.points ? [processors, points] : [processors];
+  const failure = searches.find((search) => search.state.value === "error");
+  if (failure) return { state: "failed", error: failure.error.value };
+  if (searches.some((search) => search.state.value !== "done")) return { state: "loading" };
+  if (searches.some((search) => search.partial.value)) return { state: "cut_short" };
+  return dropCount(processors.hits.value, drops.points ? points.hits.value : [], drops.processor);
 });
 
 const explainLine = computed(() => {
@@ -262,6 +326,9 @@ const explainLine = computed(() => {
     return t("telemetryAdvisor.effect.tooEarlyRollout");
   if (state === "unknown" && props.rule.kind === "stream") {
     return t("telemetryAdvisor.effect.explain.unknownStream");
+  }
+  if (props.rule.kind === "aggregation" && (state === "in_effect" || state === "not_in_effect")) {
+    return t(`telemetryAdvisor.effect.explainMerge.${state}`);
   }
   return t(`telemetryAdvisor.effect.explain.${state}`);
 });
@@ -284,6 +351,33 @@ const stateTone = (state: Effect["state"]): CardTone => {
 
 /** A rate under one a day reads "<1", so a trickle is not shown as nothing. */
 const count = (n: number) => raw(n > 0 && n < 1 ? "<1" : formatCount(Math.round(n)));
+
+const dropsCard = (drops: MergeDrops): Card => {
+  const base = { key: "drops", label: t("telemetryAdvisor.effect.drops.card") };
+  if (drops.state === "loading") {
+    return { ...base, value: raw("—"), note: null, tone: "default-soft" };
+  }
+  if (drops.state !== "counted") {
+    return {
+      ...base,
+      value: t("telemetryAdvisor.effect.drops.notMeasured"),
+      note: t("telemetryAdvisor.effect.drops.notMeasuredNote"),
+      tone: "default-soft",
+    };
+  }
+  const { dropped, total, firstStart } = drops.count;
+  return {
+    ...base,
+    value: t("telemetryAdvisor.effect.drops.counted", {
+      dropped: count(dropped),
+      total: count(total),
+    }),
+    note: t("telemetryAdvisor.effect.drops.since", {
+      time: raw(formatOrgTime(firstStart / 1000)),
+    }),
+    tone: dropped ? "amber-soft" : "success-soft",
+  };
+};
 
 const othersCard = (value: Effect): Card => {
   const base = { key: "others", label: t("telemetryAdvisor.effect.cards.others") };
@@ -334,10 +428,36 @@ const stateFigures = (value: Effect): Pick<Card, "value" | "note"> => {
   };
 };
 
+const savedFigures = (value: Effect): Pick<Card, "value" | "note"> => {
+  if (value.savedBytesPerDay != null) {
+    return {
+      value: t("telemetryAdvisor.effect.cards.savedValue", {
+        bytes: raw(formatBytes(value.savedBytesPerDay)),
+      }),
+      note: t("telemetryAdvisor.effect.cards.savedFrom"),
+    };
+  }
+  if (value.state !== "in_effect") {
+    return {
+      value: t("telemetryAdvisor.effect.cards.nothingSaved"),
+      note: t("telemetryAdvisor.effect.cards.savedLater"),
+    };
+  }
+  // In effect without a figure: either no fewer rows arrive, or a row's size is not known.
+  return value.afterPerDay >= value.beforePerDay
+    ? {
+        value: t("telemetryAdvisor.effect.cards.savedNone"),
+        note: t("telemetryAdvisor.effect.cards.savedNoneWhy"),
+      }
+    : {
+        value: t("telemetryAdvisor.effect.cards.savedUnknown"),
+        note: t("telemetryAdvisor.effect.cards.savedUnknownWhy"),
+      };
+};
+
 const cards = computed<Card[]>(() => {
   const value = effect.value;
   if (!value) return [];
-  const saved = value.savedBytesPerDay;
   return [
     {
       key: "state",
@@ -348,17 +468,10 @@ const cards = computed<Card[]>(() => {
     {
       key: "saved",
       label: t("telemetryAdvisor.effect.cards.saved"),
-      value:
-        saved == null
-          ? t("telemetryAdvisor.effect.cards.nothingSaved")
-          : t("telemetryAdvisor.effect.cards.savedValue", { bytes: raw(formatBytes(saved)) }),
-      note:
-        saved == null
-          ? t("telemetryAdvisor.effect.cards.savedLater")
-          : t("telemetryAdvisor.effect.cards.savedFrom"),
-      tone: saved == null ? "default-soft" : "success-soft",
+      ...savedFigures(value),
+      tone: value.savedBytesPerDay == null ? "default-soft" : "success-soft",
     },
-    othersCard(value),
+    mergeDrops.value ? dropsCard(mergeDrops.value) : othersCard(value),
   ];
 });
 
@@ -369,6 +482,9 @@ const title = computed(() => {
   }
   if (rule.kind === "field") {
     return t("telemetryAdvisor.effect.titleField", { field: raw(rule.field ?? "") });
+  }
+  if (rule.kind === "aggregation") {
+    return t("telemetryAdvisor.effect.titleAggregation", { labels: raw(rule.labels.join(", ")) });
   }
   return t("telemetryAdvisor.effect.titleStream", { stream: raw(rule.stream_name) });
 });
@@ -432,16 +548,9 @@ const periodLine = computed(() => {
 const openFleet = () => {
   const fleet = view.value?.fleet;
   if (!fleet) return;
-  void router.push({
-    name: "fleetConfigEditor",
-    params: { id: fleet.config_id },
-    query: { org_identifier: orgId.value },
-  });
+  void router.push(fleetConfigLocation(orgId.value, fleet.config_id));
 };
 
 const openPipeline = () =>
-  void router.push({
-    name: "pipelineEditor",
-    query: { id: props.rule.pipeline_id ?? "", org_identifier: orgId.value },
-  });
+  void router.push(pipelineEditorLocation(orgId.value, props.rule.pipeline_id ?? ""));
 </script>

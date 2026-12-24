@@ -14,6 +14,9 @@ on:
   merge_group:
   schedule:
     - cron: '30 20 * * *'  # 2:00 AM IST
+  # A browser SDK release (sent by openobserve/infra1 with client_payload.version): runs only the RUM shard, on that version.
+  repository_dispatch:
+    types: [browser-sdk-release]
   # Manual run on any branch (the "Use workflow from" ref); no PR, label or path filter applies.
   workflow_dispatch:
     inputs:
@@ -24,9 +27,9 @@ on:
         type: string
 
 concurrency:
-  # A manual run gets its own group so it never cancels, or is cancelled by, a PR, queue or nightly run.
+  # A manual or SDK-release run gets its own group so it never cancels, or is cancelled by, a PR, queue or nightly run.
   # A label that changes nothing here only mirrors results, so it must neither replace nor queue behind a real run.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.merge_group.head_ref || (github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id)) || github.ref }}${{ (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && !contains(fromJSON('["ready-for-ci","e2e-full"]'), github.event.label.name)) && '-mirror' || '' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.merge_group.head_ref || (contains(fromJSON('["workflow_dispatch","repository_dispatch"]'), github.event_name) && format('dispatch-{0}', github.run_id)) || github.ref }}${{ (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && !contains(fromJSON('["ready-for-ci","e2e-full"]'), github.event.label.name)) && '-mirror' || '' }}
   # Only a new commit cancels: a cancelled same-SHA run leaves a failed required summary that a newer run cannot clear.
   cancel-in-progress: ${{ github.event_name != 'pull_request' || github.event.action == 'synchronize' }}
 
@@ -79,12 +82,15 @@ env:
   # Allow alert destinations to target localhost so the test validation stream
   # (http://localhost:5080/api/.../..._json) is not blocked by the SSRF guard.
   ZO_SSRF_ALLOW_LOOPBACK: true
+  # PRs use the pinned browser SDK so a bad release cannot block them; the nightly tests the newest, a release its own version.
+  RUM_SDK_TRACK_LATEST: ${{ github.event_name == 'schedule' }}
+  RUM_SDK_VERSION: ${{ github.event.client_payload.version }}
 
 jobs:
   check_changes:
     # Runs on PRs carrying the 'ready-for-ci' label and on this repo's nightly schedule; the merge queue runs unit tests only (see docs/ci).
     # Other labels change nothing here, so they skip every paid job and playwright_summary mirrors the last real result.
-    if: ${{ github.event_name != 'merge_group' && (github.event_name != 'schedule' || github.repository == 'openobserve/openobserve') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ready-for-ci') && github.event.pull_request.draft == false)) && !(contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && !contains(fromJSON('["ready-for-ci","e2e-full"]'), github.event.label.name)) }}
+    if: ${{ github.event_name != 'merge_group' && (!contains(fromJSON('["schedule","repository_dispatch"]'), github.event_name) || github.repository == 'openobserve/openobserve') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ready-for-ci') && github.event.pull_request.draft == false)) && !(contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && !contains(fromJSON('["ready-for-ci","e2e-full"]'), github.event.label.name)) }}
     timeout-minutes: 5
     name: check_changes
     runs-on: ubuntu-latest
@@ -97,6 +103,11 @@ jobs:
       # Debounce: a push inside this window cancels the run (concurrency) before anything paid starts.
       - if: github.event_name == 'pull_request'
         run: sleep 60
+      # Every other job needs this one, so nothing uses an unchecked version.
+      - name: Validate the released SDK version
+        if: github.event_name == 'repository_dispatch'
+        run: |
+          [[ "$RUM_SDK_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::client_payload.version must be x.y.z"; exit 1; }
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -144,7 +155,7 @@ jobs:
         run: |
           if [ "$EVENT_NAME" = "schedule" ]; then
             echo "has_changes=$([ "$MAIN_CHANGED" = "false" ] && echo false || echo true)" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] || [ "$EVENT_NAME" = "repository_dispatch" ]; then
             echo "has_changes=true" >> "$GITHUB_OUTPUT"
           elif [ "$HAS_CHANGES" = "true" ] || echo " $CHANGED_WORKFLOWS " | grep -q ' playwright.yml '; then
             echo "has_changes=true" >> "$GITHUB_OUTPUT"
@@ -440,7 +451,7 @@ jobs:
       - uses: ./.github/actions/github-auth
       - name: Setup Rust Toolchain
         if: env.BUILD_BINARY == 'true'
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly-2026-12-01
           targets: x86_64-unknown-linux-gnu
@@ -702,7 +713,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           filter: blob:none
       - name: Selection contract tests
-        run: node --test .github/scripts/build-ci-matrix.test.js .github/scripts/e2e-results-tree.test.js .github/scripts/entry-guard-lookup.test.js
+        run: node --test .github/scripts/build-ci-matrix.test.js .github/scripts/e2e-results-tree.test.js .github/scripts/entry-guard-lookup.test.js .github/scripts/extract-recovered.test.js .github/scripts/rum-sdk-bump.test.js
       - id: gen
         env:
           # Smoke selection runs on PR pushes; the merge queue no longer runs Playwright, so the
@@ -713,7 +724,7 @@ jobs:
           HAS_FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-full') || github.event.pull_request.auto_merge != null }}
           SMOKE_DISABLED: ${{ vars.PW_SMOKE_DISABLED }}
           BASE_REF: ${{ github.base_ref }}
-          SHARDS: ${{ inputs.shards }}
+          SHARDS: ${{ github.event_name == 'repository_dispatch' && 'RUM' || inputs.shards }}
         run: |
           SMOKE_DISABLED=$(echo "$SMOKE_DISABLED" | tr '[:upper:]' '[:lower:]')
           SELECT_ARGS=""
@@ -1176,6 +1187,7 @@ jobs:
           rm -rf shard-record && mkdir shard-record
           printf '%s\n' "$JOB_STATUS" > shard-record/job-status
           if [ -f test-results/.last-run.json ]; then cp test-results/.last-run.json shard-record/; fi
+          if [ -f test-results/rum-sdk-tested.json ]; then cp test-results/rum-sdk-tested.json shard-record/; fi
 
       - name: Upload failed-test list for re-runs
         if: ${{ !cancelled() }}
@@ -1234,7 +1246,7 @@ jobs:
       stats: ${{ steps.report_stats.outputs.stats }}
       # Flaky + failed tests for the ci_test_results stream, consumed by
       # report_to_openobserve. JSON array: [{module,title,file,status}] where
-      # status is "flaky"|"failed" (see .github/scripts/extract-flaky.js). "[]" if none.
+      # status is "flaky"|"failed"|"recovered_on_rerun" (extract-flaky.js, extract-recovered.js). "[]" if none.
       flaky: ${{ steps.report_flaky.outputs.flaky }}
 
     steps:
@@ -1360,6 +1372,14 @@ jobs:
           echo "stats=$STATS" >> "$GITHUB_OUTPUT"
           echo "report stats: $STATS"
 
+      - name: Download earlier attempts' reports
+        if: ${{ always() && github.run_attempt > 1 }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/earlier-reports
+          pattern: merged-report-*
+
       - name: Extract flaky tests for OpenObserve
         id: report_flaky
         if: always()
@@ -1368,10 +1388,24 @@ jobs:
           # ci_test_results stream. Logic + schema live in extract-flaky.js (it
           # handles a missing/malformed report by printing [] non-fatally, and is
           # commented to explain status="flaky" vs "failed" and the sp.title choice).
-          FLAKY=$(node .github/scripts/extract-flaky.js tests/ui-testing/playwright-results/report.json)
+          REPORT=tests/ui-testing/playwright-results/report.json
+          FLAKY=$(node .github/scripts/extract-flaky.js "$REPORT")
+          if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then
+            EARLIER=()
+            for ((i = 1; i < GITHUB_RUN_ATTEMPT; i++)); do
+              EARLIER+=("$RUNNER_TEMP/earlier-reports/merged-report-$i/report.json")
+            done
+            if RECOVERED=$(node .github/scripts/extract-recovered.js "$REPORT" "${EARLIER[@]}") \
+              && ROWS=$(printf '%s\n' "$FLAKY" "$RECOVERED" | jq -cse 'add'); then
+              FLAKY="$ROWS"
+              echo "recovered-on-rerun test count: $(jq 'length' <<< "$RECOVERED")"
+            else
+              echo "::warning::Could not work out which tests recovered on this re-run"
+            fi
+          fi
           echo "flaky=$FLAKY" >> "$GITHUB_OUTPUT"
           # Log a count only — avoid dumping test file paths/titles into public CI logs.
-          echo "flaky/failed test count: $(printf '%s' "$FLAKY" | jq 'length' 2>/dev/null || echo '?')"
+          echo "flaky/failed/recovered test count: $(printf '%s' "$FLAKY" | jq 'length' 2>/dev/null || echo '?')"
 
       # Read by playwright-auto-rerun.yml; failed_count -1 means "no advice", so a missing or broken report still writes the file.
       - name: Write rerun advice
@@ -1479,11 +1513,12 @@ jobs:
         with:
           name: merged-report-${{ github.run_attempt }}
           path: tests/ui-testing/playwright-results
-          retention-days: 1
+          # A later re-run compares its results with this report.
+          retention-days: 3
           if-no-files-found: warn
 
   # OpenObserve metrics — its own job so playwright_summary never depends on it. Emits one
-  # retry-aware run-summary doc (ci_test_runs, suite=ui) + per-test flaky/failed rows
+  # retry-aware run-summary doc (ci_test_runs, suite=ui) + per-test flaky/failed/recovered rows
   # (ci_test_results). The step is continue-on-error and the poster scripts never fail.
   report_openobserve:
     timeout-minutes: 10
@@ -1539,7 +1574,7 @@ jobs:
           export EXTRA_JSON
           export CONCLUSION STREAM=ci_test_runs SUITE=ui
           bash .github/scripts/o2-run-report.sh
-          # One row per flaky-or-failed test -> ci_test_results (status flaky|failed; suite/
+          # One row per flaky, failed or recovered test -> ci_test_results (see merge_reports; suite/
           # workflow hardcoded UI-only). o2-report.sh takes the stream as arg 1. Non-fatal.
           FLAKY="${MERGE_FLAKY:-[]}"
           if printf '%s' "$FLAKY" | jq -e 'type=="array" and length>0' >/dev/null 2>&1; then
@@ -1553,6 +1588,43 @@ jobs:
               bash .github/scripts/o2-report.sh ci_test_results "$FLAKY_FILE"
             fi
           fi
+
+  # When the nightly or an SDK-release run passes the RUM shard on a newer browser SDK, proposes that SDK as the new pin.
+  propose_rum_sdk_bump:
+    timeout-minutes: 10
+    name: Propose browser SDK bump
+    needs: [ui_integration_tests]
+    if: ${{ !cancelled() && contains(fromJSON('["schedule","repository_dispatch"]'), github.event_name) && github.repository == 'openobserve/openobserve' && needs.ui_integration_tests.result != 'skipped' }}
+    # A failure here must not turn the nightly run red; an SDK-release run exists only for this, so there it does.
+    continue-on-error: ${{ github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read  # the RUM job's conclusion, when it left no record
+      contents: read
+      pull-requests: read
+    steps:
+      # main, not the tested commit: the pin may have moved while the shards ran.
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Download the RUM shard's result record
+        uses: actions/download-artifact@v5
+        with:
+          path: ${{ runner.temp }}/rum-records
+          pattern: last-run-RUM-attempt-*
+      - name: Decide whether to bump
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/rum-sdk-bump.js plan "$RUNNER_TEMP/rum-records"
+      - name: Open the bump PR
+        if: steps.plan.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ secrets.ORG_ADMIN_TOKEN }}   # PAT: a PR opened with GITHUB_TOKEN starts no CI
+          VERSION: ${{ steps.plan.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node .github/scripts/rum-sdk-bump.js open
 
   playwright_summary:
     # A mirror may wait for the auto-merge placeholder, which only the full-matrix run completes.
@@ -1573,7 +1645,7 @@ jobs:
         prior_pass,
         ui_integration_tests,
       ]
-    if: always() && github.event_name != 'merge_group' && (github.event_name != 'schedule' || github.repository == 'openobserve/openobserve') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ready-for-ci') && github.event.pull_request.draft == false))
+    if: always() && github.event_name != 'merge_group' && (!contains(fromJSON('["schedule","repository_dispatch"]'), github.event_name) || github.repository == 'openobserve/openobserve') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ready-for-ci') && github.event.pull_request.draft == false))
     env:
       LABEL_NOISE: ${{ (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && !contains(fromJSON('["ready-for-ci","e2e-full"]'), github.event.label.name)) }}
     steps:

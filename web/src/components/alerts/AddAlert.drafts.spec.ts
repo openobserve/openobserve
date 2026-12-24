@@ -21,6 +21,7 @@ import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import alertsService from "@/services/alerts";
 import anomalyDetectionService from "@/services/anomaly_detection";
+import { queryClient } from "@/composables/query/queryClient";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import {
   hashDraftValue,
@@ -39,6 +40,24 @@ import {
 } from "@/composables/assistant/lifecycleQuestions";
 import AddAlert from "./AddAlert.vue";
 
+const promqlSyncCancels = vi.hoisted(() => [] as { cancel: () => void }[]);
+vi.mock("lodash-es", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("lodash-es")>();
+  return {
+    ...actual,
+    debounce: (fn: (...args: never[]) => unknown, ...rest: unknown[]) => {
+      const debounced = (actual.debounce as (...a: unknown[]) => { cancel: () => void })(
+        fn,
+        ...rest,
+      );
+      if (String(fn).includes("promqlQueryStream")) {
+        const cancel = vi.spyOn(debounced, "cancel");
+        promqlSyncCancels.push({ cancel: cancel as never });
+      }
+      return debounced;
+    },
+  };
+});
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({
     getStream: vi.fn(() => Promise.resolve({ schema: [{ name: "status", type: "Int64" }] })),
@@ -91,7 +110,7 @@ interface AlertForm {
 interface AddAlertVm {
   form: AlertForm;
   formData: Record<string, unknown>;
-  activeTab: string;
+  formTab: string;
   activeFolderId: string;
   handleSave: () => Promise<void>;
   alertDraft: { hasUnsavedChanges: () => boolean };
@@ -146,7 +165,6 @@ const savedAlert = {
   last_satisfied_at: 1793108452309917,
   owner: "example@gmail.com",
   last_edited_by: "example@gmail.com",
-  workflows: [],
   pending_period_sec: 0,
   recovery_destinations: [],
 };
@@ -158,10 +176,8 @@ const stubs = {
   CompareWithPast: true,
   Advanced: true,
   PreviewAlert: true,
-  AlertSummary: true,
   AnomalyDetectionConfig: true,
   AnomalyAlerting: true,
-  AnomalySummary: true,
   AnomalyDataPreview: true,
   JsonEditor: true,
   InlineSelectFolderDropdown: true,
@@ -264,7 +280,7 @@ describe("AddAlert drafts", () => {
   it("writes a new alert's form, folder and open tab when the page hides", async () => {
     await mountEditor();
     await edit("name", "checkout_errors");
-    vm().activeTab = "advanced";
+    vm().formTab = "advanced";
     await nextTick();
     window.dispatchEvent(new Event("pagehide"));
 
@@ -279,7 +295,7 @@ describe("AddAlert drafts", () => {
   it("does not count switching tabs alone as an unsaved change", async () => {
     await mountEditor();
     window.dispatchEvent(new Event("pointerdown"));
-    vm().activeTab = "advanced";
+    vm().formTab = "advanced";
     await nextTick();
     window.dispatchEvent(new Event("pagehide"));
 
@@ -305,7 +321,7 @@ describe("AddAlert drafts", () => {
     await mountEditor();
     await edit("name", "checkout_errors");
     await edit("stream_name", "k8s");
-    vm().activeTab = "advanced";
+    vm().formTab = "advanced";
     vm().activeFolderId = "7400179149878333440";
     await nextTick();
     window.dispatchEvent(new Event("pagehide"));
@@ -320,9 +336,26 @@ describe("AddAlert drafts", () => {
 
     expect(vm().formData.name).toBe("checkout_errors");
     expect(vm().formData.stream_name).toBe("k8s");
-    expect(vm().activeTab).toBe("advanced");
+    expect(vm().formTab).toBe("advanced");
     expect(vm().activeFolderId).toBe("7400179149878333440");
     expect(vm().alertDraft.hasUnsavedChanges()).toBe(true);
+  });
+
+  it("opens a draft from an older build that holds a removed tab on the first tab", async () => {
+    await mountEditor();
+    await edit("name", "old_tab");
+    window.dispatchEvent(new Event("pagehide"));
+    const stored = readEditorDraft<Record<string, unknown>>(newScope)!;
+    writeEditorDraft(newScope, { data: { ...stored.data, tab: "anomaly-config" } });
+    wrapper!.unmount();
+
+    await mountEditor();
+    vm().formTab = "advanced";
+    click("editor-draft-continue");
+    await flushPromises();
+
+    expect(vm().formData.name).toBe("old_tab");
+    expect(vm().formTab).toBe("condition");
   });
 
   it("drafts a composite alert from its form's update and continues it as a composite", async () => {
@@ -436,7 +469,7 @@ describe("AddAlert drafts", () => {
     );
     await wrapper!
       .findComponent(AddAlert)
-      .get('[data-test="alert-settings-period-input-field"]')
+      .get('[data-test="alert-settings-silence-duration-input-field"]')
       .setValue("15");
     await flushPromises();
     window.dispatchEvent(new Event("pointerdown"));
@@ -457,10 +490,9 @@ describe("AddAlert drafts", () => {
       true,
       { AlertSettings: false },
     );
-    await fillField("alert-settings-period-input-field", "25");
-    // The period field commits after its 300 ms debounce.
+    await fillField("alert-settings-silence-duration-input-field", "25");
     await vi.waitFor(() =>
-      expect(String((vm().formData.trigger_condition as { period: unknown }).period)).toBe("25"),
+      expect(String((vm().formData.trigger_condition as { silence: unknown }).silence)).toBe("25"),
     );
     window.dispatchEvent(new Event("pagehide"));
 
@@ -492,14 +524,34 @@ describe("AddAlert drafts", () => {
     expect(readEditorDraft(editScope)).toBeNull();
   });
 
+  it("does not count a pause from the header as an unsaved draft, and a continued draft keeps the current state", async () => {
+    await mountEditor("/alerts?action=update&alert_id=3HGifdlCfgrm1thif69NRJig9E5", {
+      modelValue: { ...savedAlert, enabled: true },
+      isUpdated: true,
+    });
+    window.dispatchEvent(new Event("pointerdown"));
+    vm().form.setFieldValue("enabled", false);
+    await flushPromises();
+    window.dispatchEvent(new Event("pagehide"));
+
+    expect(vm().alertDraft.hasUnsavedChanges()).toBe(false);
+    expect(readEditorDraft(editScope)).toBeNull();
+
+    await edit("description", "pages on-call");
+    window.dispatchEvent(new Event("pagehide"));
+    expect(readEditorDraft(editScope)?.data).not.toHaveProperty("values.enabled");
+  });
+
   it("does not take a hidden select's change during the load for an edit, so nothing autosaves", async () => {
     await mountEditor(
       "/alerts?action=update&alert_id=3HGifdlCfgrm1thif69NRJig9E5",
       { modelValue: { ...savedAlert }, isUpdated: true },
       false,
     );
-    const hidden = wrapper!.findComponent(AddAlert).get('select[aria-hidden="true"]');
-    hidden.element.dispatchEvent(new Event("change", { bubbles: true }));
+    const hidden = document.createElement("select");
+    hidden.setAttribute("aria-hidden", "true");
+    wrapper!.findComponent(AddAlert).get("form").element.appendChild(hidden);
+    hidden.dispatchEvent(new Event("change", { bubbles: true }));
     await flushPromises();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     vm().form.setFieldValue("description", "set by a late load");
@@ -555,7 +607,7 @@ describe("AddAlert drafts", () => {
     );
     await wrapper!
       .findComponent(AddAlert)
-      .get('[data-test="alert-settings-period-input-field"]')
+      .get('[data-test="alert-settings-silence-duration-input-field"]')
       .trigger("keydown", { key: "s", metaKey: true });
     await flushPromises();
     window.dispatchEvent(new Event("pointerdown"));
@@ -655,6 +707,16 @@ describe("AddAlert drafts", () => {
     expect(readEditorDraft(newScope)).toBeNull();
   });
 
+  it("cancels the pending PromQL stream sync when the editor closes", async () => {
+    promqlSyncCancels.length = 0;
+    await mountEditor();
+    wrapper!.unmount();
+    wrapper = null;
+
+    expect(promqlSyncCancels.length).toBeGreaterThan(0);
+    for (const { cancel } of promqlSyncCancels) expect(cancel).toHaveBeenCalled();
+  });
+
   it("leaves no new-alert draft behind when the reset form changes after a save, before the editor closes", async () => {
     await mountEditor();
     window.dispatchEvent(new Event("pointerdown"));
@@ -735,6 +797,27 @@ describe("AddAlert drafts", () => {
       wrapper = null;
 
       await mountEditor("/alerts/anomaly/add");
+      expect(byTest("editor-draft-restore-dialog")).not.toBeNull();
+    });
+  });
+
+  describe("new alert from a prefill source", () => {
+    const reopen = async (path: string) => {
+      wrapper!.unmount();
+      wrapper = null;
+      await mountEditor(path);
+    };
+
+    it("offers a draft only to the source it was made from, never to another one's prefill", async () => {
+      await mountEditor("/alerts?action=add&prefill=logs");
+      await edit("name", "from_logs");
+      window.dispatchEvent(new Event("pagehide"));
+
+      await reopen("/alerts?action=add&prefill=panel");
+      expect(byTest("editor-draft-restore-dialog")).toBeNull();
+      await reopen("/alerts?action=add");
+      expect(byTest("editor-draft-restore-dialog")).toBeNull();
+      await reopen("/alerts?action=add&prefill=logs");
       expect(byTest("editor-draft-restore-dialog")).not.toBeNull();
     });
   });

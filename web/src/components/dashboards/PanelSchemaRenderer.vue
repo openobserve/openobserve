@@ -459,6 +459,7 @@ import {
   inject,
   nextTick,
   defineAsyncComponent,
+  h,
   provide,
   onMounted,
   onUnmounted,
@@ -469,15 +470,16 @@ import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { chartColor } from "@/utils/chartTheme";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { gt, raw, useI18nTyped } from "@/types/i18n";
 import { usePanelTitle } from "@/composables/dashboard/usePanelTitle";
 import { usePanelDataLoader } from "@/composables/dashboard/usePanelDataLoader";
 import { convertPanelData } from "@/utils/dashboard/convertPanelData";
+import { isTrellisActive } from "@/utils/dashboard/chartTypeGroups";
 import {
   CustomChartSkippedError,
   panelRefreshEpoch,
   type CustomChartContext,
-} from "@/utils/dashboard/convertCustomChartData";
+} from "@/utils/dashboard/customChartRun";
 import type { CustomChartRun } from "@/utils/dashboard/customChartSandbox";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { getDataValue } from "@/utils/dashboard/aliasUtils";
@@ -488,6 +490,7 @@ import useNotifications from "@/composables/useNotifications";
 import { panelAxisLabels, validateSQLPanelFields } from "@/utils/dashboard/panelValidation";
 import { useAnnotationsData } from "@/composables/dashboard/useAnnotationsData";
 import { usePanelAnnotationSources } from "@/composables/dashboard/usePanelAnnotationSources";
+import { fadeCrowdedMarkers } from "@/utils/dashboard/annotationCrowding";
 import QueryAnnotationTooltip from "./QueryAnnotationTooltip.vue";
 import type { QueryAnnotationMarker } from "@/ts/interfaces/dashboard";
 import {
@@ -550,6 +553,7 @@ import type { FunnelNotice } from "@/utils/dashboard/convertFunnelData";
 import type { FlameGraphNotice } from "@/utils/dashboard/convertFlameGraphPanelData";
 import type { BoxplotNotice } from "@/utils/dashboard/convertBoxplotData";
 import type { HostmapNotice } from "@/utils/dashboard/convertHostmapData";
+import type { HeatmapNotice } from "@/utils/dashboard/heatmapDefaults";
 
 interface CustomChartVariable {
   name: string;
@@ -596,10 +600,20 @@ const LogsPanelRenderer = defineAsyncComponent(() => import("./panels/LogsPanelR
 const AddAnnotation = defineAsyncComponent(() => {
   return import("./addPanel/AddAnnotation.vue");
 });
-// Statically imported by several route-level components, so it cannot be
-// code-split into its own chunk — import it statically to avoid the mixed
-// dynamic/static import build warning.
-import CustomChartSandboxRenderer from "./panels/CustomChartSandboxRenderer.vue";
+// A failed chunk shows the load error; no Retry, since a browser repeats the failure until the page reloads.
+const loadCustomChartSandbox = () => import("./panels/CustomChartSandboxRenderer.vue");
+const CustomChartSandboxRenderer = defineAsyncComponent({
+  loader: loadCustomChartSandbox,
+  loadingComponent: PanelChartPlaceholder,
+  delay: 0,
+  errorComponent: () =>
+    h(OEmptyState, {
+      size: "block",
+      preset: "load-error",
+      description: gt("emptyState.loadError.reloadPage"),
+      hideAction: true,
+    }),
+});
 
 const AlertContextMenu = defineAsyncComponent(() => {
   return import("./AlertContextMenu.vue");
@@ -830,6 +844,7 @@ export default defineComponent({
     "flame-graph-notice-update",
     "boxplot-notice-update",
     "hostmap-notice-update",
+    "heatmap-notice-update",
     "panel-diagnostics-update",
     "sparkline-warning-update",
     "is-partial-data-update",
@@ -909,6 +924,7 @@ export default defineComponent({
     const flameGraphNotice = ref<FlameGraphNotice | null>(null);
     const boxplotNotice = ref<BoxplotNotice | null>(null);
     const hostmapNotice = ref<HostmapNotice | null>(null);
+    const heatmapNotice = ref<HeatmapNotice | null>(null);
 
     const chartPanelStyle = ref({
       height: "100%",
@@ -1041,6 +1057,8 @@ export default defineComponent({
       exemplarsOverride,
       injectedExemplars,
     } = toRefs(props);
+    // Download the sandbox with the query, not after it, so a report is less likely to show the placeholder.
+    if (panelSchema.value?.type === "custom_chart") loadCustomChartSandbox().catch(() => {});
 
     const textPanelVariablesData = computed(() =>
       withTimeRangeVariables(
@@ -1122,9 +1140,21 @@ export default defineComponent({
       () => panelSchema.value?.id,
       () => panelSchema.value?.type,
     );
+    const markersPlotWidth = ref(0);
+    // Kept apart from the merge below: with nothing crowded it stays the same array, so nothing redraws.
+    const readableAnnotationMarkers = computed(() =>
+      fadeCrowdedMarkers(
+        sourceAnnotationMarkers.value,
+        {
+          start: toMicros(props.selectedTimeObj?.start_time),
+          end: toMicros(props.selectedTimeObj?.end_time),
+        },
+        markersPlotWidth.value,
+      ),
+    );
     const panelAnnotations = computed(() => [
       ...(annotations.value ?? []),
-      ...sourceAnnotationMarkers.value,
+      ...readableAnnotationMarkers.value,
     ]);
 
     const {
@@ -1188,9 +1218,17 @@ export default defineComponent({
       const queries = metadata.value?.queries;
       if (!Array.isArray(queries)) return metadata.value;
       if (filtersPromQLMeta()) {
+        const isShown = (_: any, index: number) => !isHiddenAt(index);
+        const { seriesLimiting } = metadata.value;
         return {
           ...metadata.value,
-          queries: queries.filter((_: any, index: number) => !isHiddenAt(index)),
+          queries: queries.filter(isShown),
+          ...(seriesLimiting?.histogramsSeen && {
+            seriesLimiting: {
+              ...seriesLimiting,
+              histogramsSeen: seriesLimiting.histogramsSeen.filter(isShown),
+            },
+          }),
         };
       }
       const kept = keptDataIndexes.value;
@@ -1715,6 +1753,45 @@ export default defineComponent({
         errorDetail.value = { message: "", code: "" };
       }
     };
+    // Types whose converters read only step and histogram_interval from the run metadata.
+    const inputSignedTypes = new Set([
+      "area",
+      "area-stacked",
+      "bar",
+      "h-bar",
+      "stacked",
+      "h-stacked",
+      "line",
+      "scatter",
+      "heatmap",
+    ]);
+    // Formatters capture these, so the renderer redraws the same points unless they match. Loading is left
+    // out: it changes only the filled points and the axis bounds, which the renderer compares itself.
+    const conversionInputs = (): string | undefined => {
+      const schema = filteredPanelSchema.value;
+      if (!inputSignedTypes.has(schema?.type)) return undefined;
+      try {
+        return JSON.stringify([
+          schema,
+          filteredMetadata.value,
+          filteredResultMetaData.value?.map?.((query: any) => [
+            query?.[0]?.step,
+            query?.[0]?.histogram_interval,
+          ]),
+          chartPanelStyle.value,
+          panelAnnotations.value,
+          filteredSparklineData.value,
+          store.state.theme,
+          store.state.timezone,
+          store.state.zoConfig?.timestamp_column,
+          props.autoTooltipTimeFormat,
+          chartPanelRef.value?.clientWidth,
+          chartPanelRef.value?.clientHeight,
+        ]);
+      } catch {
+        return undefined;
+      }
+    };
     const convertPanelDataCommon = async (applyOverlay = false) => {
       // Converting the empty pre-load buffer would publish an empty result to the header and curated tiles.
       if (isAwaitingFirstLoad.value) return;
@@ -1734,6 +1811,7 @@ export default defineComponent({
         const generation = ++conversionGeneration;
         // A stream error set while awaiting is newer than this conversion's data.
         const superseded = () => generation !== conversionGeneration || errorBlocksConversion();
+        const inputs = conversionInputs();
         try {
           const result = await convertPanelData(
             filteredPanelSchema.value,
@@ -1752,6 +1830,8 @@ export default defineComponent({
           );
           // Superseded while awaiting: its data is older than what is coming.
           if (superseded()) return;
+          // Inputs changed while the conversion awaited may be half applied, so the result goes unsigned.
+          result.inputs = inputs === conversionInputs() ? inputs : undefined;
 
           // Apply overlay BEFORE assigning to panelData.value.
           // This ensures a single watcher trigger with the overlaid options,
@@ -1868,6 +1948,7 @@ export default defineComponent({
           flameGraphNotice.value = panelData.value?.extras?.flameGraphNotice ?? null;
           boxplotNotice.value = panelData.value?.extras?.boxplotNotice ?? null;
           hostmapNotice.value = panelData.value?.extras?.hostmapNotice ?? null;
+          heatmapNotice.value = panelData.value?.extras?.heatmapNotice ?? null;
 
           // A new run reports its own outcome; with no run left there is nothing to report it.
           if (!showsCustomChartError.value || !customChartRun.value) {
@@ -1889,6 +1970,7 @@ export default defineComponent({
           flameGraphNotice.value = null;
           boxplotNotice.value = null;
           hostmapNotice.value = null;
+          heatmapNotice.value = null;
           errorDetail.value = {
             message: error?.message,
             code: error?.code || "",
@@ -1902,6 +1984,7 @@ export default defineComponent({
         flameGraphNotice.value = null;
         boxplotNotice.value = null;
         hostmapNotice.value = null;
+        heatmapNotice.value = null;
         // if no data is available, then show the default data
         // if there is an error config in the panel schema, then show the default data on error
         // if no default data on error is set, then show the custom error message
@@ -2168,6 +2251,7 @@ export default defineComponent({
       // The frame resizes its own chart; a new run would re-run the code and drop the user's zoom and legend picks.
       if (panelSchema.value?.type === "custom_chart") return;
       if (chartPanelRef.value) {
+        markersPlotWidth.value = chartPanelRef.value.clientWidth;
         await nextTick();
         await convertPanelDataCommon();
       }
@@ -2179,6 +2263,7 @@ export default defineComponent({
 
     onMounted(() => {
       if (chartPanelRef.value) {
+        markersPlotWidth.value = chartPanelRef.value.clientWidth;
         resizeObserver = new ResizeObserver(() => {
           // Debounce the resize handler to prevent "ResizeObserver loop" errors
           // This error occurs when the callback takes longer than one animation frame
@@ -2328,6 +2413,13 @@ export default defineComponent({
       hostmapNotice,
       (value) => {
         emit("hostmap-notice-update", value);
+      },
+      { immediate: true },
+    );
+    watch(
+      heatmapNotice,
+      (value) => {
+        emit("heatmap-notice-update", value);
       },
       { immediate: true },
     );
@@ -2868,20 +2960,11 @@ export default defineComponent({
       t,
     });
 
-    // Trellis only applies when EVERY query has a breakdown field (each
-    // breakdown value becomes a subplot). Mirrors the converter's isTrellis.
-    const allQueriesHaveBreakdown = computed(
-      () =>
-        (panelSchema.value?.queries?.length ?? 0) > 0 &&
-        panelSchema.value.queries.every((q: any) => (q?.fields?.breakdown?.length ?? 0) > 0),
-    );
+    // The converter draws from the shown queries, so the frame must judge the trellis from them too.
+    const trellisDrawn = computed(() => isTrellisActive(filteredPanelSchema.value));
 
     const chartPanelHeight = computed(() => {
-      if (
-        allQueriesHaveBreakdown.value &&
-        panelSchema.value.config?.trellis?.layout &&
-        !loading.value
-      ) {
+      if (trellisDrawn.value && !loading.value) {
         return chartPanelStyle.value.height;
       }
 
@@ -2889,11 +2972,7 @@ export default defineComponent({
     });
 
     const chartPanelClass = computed(() => {
-      if (
-        allQueriesHaveBreakdown.value &&
-        panelSchema.value.config?.trellis?.layout &&
-        !loading.value
-      ) {
+      if (trellisDrawn.value && !loading.value) {
         return "overflow-auto";
       }
 
@@ -3226,7 +3305,6 @@ export default defineComponent({
       metadata,
       tableRendererRef,
       tableRendererData,
-      onChartClick,
       onPanelClick,
       onFormatColumn,
       onDataZoom,
@@ -3236,9 +3314,6 @@ export default defineComponent({
       drilldownArray,
       pointExplore,
       pointExploreItems,
-      openPointLogs,
-      openPointTraces,
-      openPointMetrics,
       cellDrawerTitle,
       selectedAnnotationData,
       openDrilldown,
@@ -3261,7 +3336,6 @@ export default defineComponent({
       annotationToAddEdit,
       checkIfPanelIsTimeSeries,
       panelsList,
-      isCursorOverPanel,
       showPopupsAndOverlays,
       metricItems,
       metricZoneStyle,
@@ -3305,8 +3379,6 @@ export default defineComponent({
       panelBaseWhere,
       onCellDrawerOpenChange,
       cellDrawerCloseGuard,
-      exemplarsEligible,
-      exemplarsEnabled,
       exemplarsStatus,
       exemplarsCount,
       exemplarsError,

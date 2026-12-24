@@ -498,7 +498,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         ref="addDashboardRef"
         @close="showAddDashboardDialog = false"
         @updated="updateDashboardList"
-        :activeFolderId="listFolderId ?? undefined"
+        :activeFolderId="newDashboardFolderId"
       />
     </ODialog>
 
@@ -627,7 +627,6 @@ import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import FirstDataPanel from "@/components/ingestion/FirstDataPanel.vue";
 import { useRoute, useRouter } from "vue-router";
-import { getImageURL, verifyOrganizationStatus } from "../../utils/zincutils";
 import ConfirmDialog from "../../components/ConfirmDialog.vue";
 import {
   deleteDashboardById,
@@ -758,7 +757,6 @@ export default defineComponent({
     const oTableRef: any = ref(null);
     const router = useRouter();
     const route = useRoute();
-    const orgData: any = ref(store.state.selectedOrganization);
     const confirmDeleteDialog = ref<boolean>(false);
     const deleteLoadingId = ref<string | null>(null);
     const selectedDelete = ref<DashboardRow | null>(null);
@@ -798,7 +796,6 @@ export default defineComponent({
         pageSize: pageSize.value,
       });
     });
-    const folderSearchQuery = ref("");
     const selectedIds = ref<string[]>([]);
     const { track } = useReo();
 
@@ -848,6 +845,11 @@ export default defineComponent({
     );
     // Null on the public view, which lists no dashboards folder.
     const listFolderId = computed(() => (showPublicLinks.value ? null : activeFolderId.value));
+    // Until the landing folder is decided, a new dashboard goes to the folder in the URL.
+    const newDashboardFolderId = computed(() => {
+      if (activeFolderId.value !== null) return listFolderId.value ?? undefined;
+      return typeof route.query.folder === "string" ? route.query.folder : undefined;
+    });
     const publicLinksTableRef = ref<{ refreshLinks: () => Promise<unknown> } | null>(null);
     // A pushed entry here would bring Back to the disabled public id, which bounces forward again.
     let replaceFolderRoute = false;
@@ -1288,20 +1290,12 @@ export default defineComponent({
       { immediate: true },
     );
 
-    const addFolder = () => {
-      isFolderEditMode.value = false;
-      showAddFolderDialog.value = true;
-      track("Button Click", {
-        button: "Add Folder",
-        page: "Dashboards",
-      });
-    };
     const importDashboard = () => {
       router.push({
         path: "/dashboards/import",
         query: {
           org_identifier: store.state.selectedOrganization.identifier,
-          folder: listFolderId.value || "default",
+          folder: newDashboardFolderId.value ?? "default",
         },
       });
     };
@@ -1638,11 +1632,6 @@ export default defineComponent({
       showAddFolderDialog.value = true;
     };
 
-    const showDeleteFolderDialogFn = (folderId: any) => {
-      selectedFolderDelete.value = folderId;
-      confirmDeleteFolderDialog.value = true;
-    };
-
     const showMoveDashboardPanel = (dashboard: any) => {
       selectedDashboardIdToMove.value = [dashboard.id];
       selectedDashboardToMove.value = dashboard;
@@ -1740,13 +1729,6 @@ export default defineComponent({
       filterQuery.value = "";
       filteredResults.value = [];
     };
-    const filteredFolders = computed(() => {
-      if (!folderSearchQuery.value) return store.state.organizationData.folders;
-      return store.state.organizationData.folders?.filter((folder: any) =>
-        folder.name.toLowerCase().includes(folderSearchQuery.value.toLowerCase()),
-      );
-    });
-
     const updateActiveFolderId = (folderId: any) => {
       // FolderList emits its own initialization value asynchronously; before
       // the landing decision in onMounted has run, that emission is rail
@@ -2121,7 +2103,6 @@ export default defineComponent({
       oTableRef,
       selectedDelete,
       store,
-      orgData,
       router,
 
       dashboards,
@@ -2150,10 +2131,7 @@ export default defineComponent({
       duplicateDashboard,
       getDashboards,
       refreshDashboards,
-      getImageURL,
-      verifyOrganizationStatus,
       activeFolderId,
-      addFolder,
       showAddFolderDialog,
       addDashboardRef,
       addFolderRef,
@@ -2161,11 +2139,9 @@ export default defineComponent({
       updateFolderList,
       editFolder,
       deleteFolder,
-      showDeleteFolderDialogFn,
       confirmDeleteFolderDialog,
       showMoveDashboardPanel,
       selectedFolderToEdit,
-      selectedDashboardToMove,
       selectedDashboardIdToMove,
       showMoveDashboardDialog,
       handleDashboardMoved,
@@ -2176,8 +2152,6 @@ export default defineComponent({
       activeFolderToMove,
       clearSearchHistory,
       dynamicQueryModel,
-      folderSearchQuery,
-      filteredFolders,
       updateActiveFolderId,
       selectedIds,
       currentPage,
@@ -2204,7 +2178,7 @@ export default defineComponent({
       showFavoritesOnly,
       publicLinksEnabled,
       showPublicLinks,
-      listFolderId,
+      newDashboardFolderId,
       publicLinksTableRef,
     };
   },
@@ -2227,12 +2201,6 @@ export default defineComponent({
     },
     onRowClick(row: Record<string, any>, _evt: MouseEvent) {
       this.routeToViewD(row as DashboardRow);
-    },
-    ownerInitials(name: string) {
-      if (!name) return "";
-      const parts = name.trim().split(/\s+/).filter(Boolean);
-      if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-      return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
     },
   },
 });

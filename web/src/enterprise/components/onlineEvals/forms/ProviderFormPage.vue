@@ -1,13 +1,12 @@
 <template>
-  <OForm class="bg-card-bg flex min-h-0 flex-1 flex-col" :form="form" v-slot="{ isSubmitting }">
+  <OForm class="flex min-h-0 flex-1 flex-col" :form="form" v-slot="{ isSubmitting }">
     <OPageLayout
-      :subtitle="t('onlineEvals.provider.subtitle')"
       :back="{
         label: t('onlineEvals.provider.backTo'),
         onClick: () => $emit('cancel'),
         dataTest: 'provider-form-back-btn',
       }"
-      scroll
+      bleed
     >
       <template #title>
         <span data-test="provider-form-title">
@@ -18,19 +17,14 @@
           }}
         </span>
       </template>
-      <div class="provider-form__main flex min-h-0 flex-col gap-2 p-2">
+      <div class="provider-form__main p-page-edge flex min-h-0 flex-1 flex-col gap-3 overflow-auto">
         <!-- Provider details -->
-        <section
-          class="card-container rounded-default border-border-default bg-surface-base shrink-0 overflow-hidden border"
+        <OFormSection
+          class="shrink-0"
+          :title="t('onlineEvals.provider.sectionTitle')"
           data-test="provider-form-identity-section"
         >
-          <div class="border-border-default flex items-center border-b px-3 py-2.5">
-            <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-            <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-              t("onlineEvals.provider.sectionTitle")
-            }}</span>
-          </div>
-          <div class="flex flex-col gap-3 px-4 py-3.5">
+          <div class="flex flex-col gap-3">
             <div class="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3">
               <div>
                 <OFormInput
@@ -40,9 +34,12 @@
                   size="sm"
                   required
                   :disabled="mode === 'edit'"
-                  :help-text="mode === 'edit' ? t('onlineEvals.provider.cannotRename') : undefined"
                   data-test="provider-form-name-input"
-                />
+                >
+                  <template v-if="mode === 'edit'" #tooltip>
+                    <OTooltip :content="t('onlineEvals.provider.cannotRename')" max-width="20rem" />
+                  </template>
+                </OFormInput>
               </div>
 
               <div>
@@ -87,51 +84,52 @@
                 :label="t('onlineEvals.provider.endpointLabel')"
                 :placeholder="raw(endpointPlaceholder)"
                 size="sm"
-                :help-text="endpointHelpText"
                 data-test="provider-form-endpoint-input"
-              />
+              >
+                <template v-if="endpointHelpText" #tooltip>
+                  <OTooltip :content="endpointHelpText" max-width="20rem" />
+                </template>
+              </OFormInput>
             </div>
           </div>
-        </section>
+        </OFormSection>
 
         <!-- Authentication -->
-        <section
-          class="card-container rounded-default border-border-default bg-surface-base shrink-0 overflow-hidden border"
+        <OFormSection
+          class="shrink-0"
+          :title="t('onlineEvals.provider.authSection')"
           data-test="provider-form-auth-section"
         >
-          <div class="border-border-default flex items-center border-b px-3 py-2.5">
-            <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-            <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-              t("onlineEvals.provider.authSection")
-            }}</span>
-          </div>
-          <div class="flex flex-col gap-3 px-4 py-3.5">
-            <div
-              v-if="mode === 'edit'"
-              class="rounded-default text-2xs text-text-secondary border-status-info-text/30 bg-status-info-text/12 flex items-start gap-2 border px-3 py-2 leading-[1.4]"
-            >
-              <OIcon name="lock" size="xs" class="text-status-info-text mt-px shrink-0" />
-              <span>{{ t("onlineEvals.provider.authEditNote") }}</span>
-            </div>
-
+          <div class="flex flex-col gap-3">
             <div>
-              <OFormInput
+              <SecretValueFormInput
                 name="apiKey"
-                type="password"
                 :label="t('onlineEvals.provider.apiKeyLabel')"
                 :required="mode === 'create' && apiKeyRequired"
                 size="sm"
                 :placeholder="t('onlineEvals.provider.apiKeyPlaceholder')"
-                :help-text="t('onlineEvals.provider.apiKeyHelp')"
+                :destination-url="formValues.endpoint"
+                :suggested-name="suggestSecretName(formValues.name || 'provider', 'api_key')"
                 data-test="provider-form-api-key-input"
-              />
+              >
+                <template #tooltip>
+                  <OTooltip max-width="20rem">
+                    <template #content>
+                      <p>{{ t("onlineEvals.provider.apiKeyHelp") }}</p>
+                      <p v-if="mode === 'edit'" class="mt-1">
+                        {{ t("onlineEvals.provider.authEditNote") }}
+                      </p>
+                    </template>
+                  </OTooltip>
+                </template>
+              </SecretValueFormInput>
             </div>
           </div>
-        </section>
+        </OFormSection>
       </div>
 
       <footer
-        class="border-border-default bg-surface-base sticky bottom-0 z-1 flex shrink-0 items-center justify-end gap-2 border-t px-5.5 py-3"
+        class="border-border-default bg-surface-base px-page-edge sticky bottom-0 z-1 flex shrink-0 items-center justify-end gap-2 border-t py-3"
       >
         <div
           v-if="testState !== 'idle'"
@@ -199,11 +197,14 @@
 import { computed, ref } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
+import SecretValueFormInput from "@/components/secrets/SecretValueFormInput.vue";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
@@ -268,7 +269,6 @@ const endpointPlaceholder = computed(
     t("onlineEvals.provider.endpointPlaceholder"),
 );
 
-// The help text must say what a blank field does: a real default, or plainly no fallback at all.
 const endpointHelpText = computed(() => {
   const defaultUrl = DEFAULT_PROVIDER_BASE_URLS[formValues.value.providerType];
   return defaultUrl

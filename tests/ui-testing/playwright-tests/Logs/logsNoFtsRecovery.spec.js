@@ -35,7 +35,7 @@ async function total(request, stream) {
     data: { query: { sql: `SELECT * FROM "${stream}"`, start_time: now - 3600e6, end_time: now, from: 0, size: 0, track_total_hits: true } },
   });
   expect(response.ok()).toBe(true);
-  return (await response.json()).total;
+  return Number((await response.json()).hits?.[0]?.zo_sql_num ?? 0);
 }
 
 test.describe.configure({ mode: 'serial' });

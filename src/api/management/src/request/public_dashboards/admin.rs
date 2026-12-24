@@ -25,13 +25,16 @@ use common::meta::http::HttpResponse as MetaHttpResponse;
 use config::meta::public_dashboards::{LinkStatusReport, PublicDashboardConfig, TakeOverRequest};
 use infra::table::entity::public_dashboards::Model as PublicDashboard;
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::public_dashboards::{
-    Conflict, Forbidden, Invalid, LINK_NOT_FOUND, PublicLinkView, hide_unreadable_slugs,
+use openobserve_core::{
+    authz::unavailable::AuthzUnavailable,
+    public_dashboards::{
+        Conflict, Forbidden, Invalid, LINK_NOT_FOUND, PublicLinkView, hide_unreadable_slugs,
+    },
 };
 
 use crate::service::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use crate::service::auth::check_permissions;
+use crate::service::auth::try_check_permissions;
 
 // Only documents the `{"list": [...]}` body `list_body` builds with `json!`.
 #[derive(utoipa::ToSchema)]
@@ -49,6 +52,12 @@ pub(super) fn map_err(ctx: &str, e: anyhow::Error) -> Response {
     }
     if let Some(conflict) = e.downcast_ref::<Conflict>() {
         return MetaHttpResponse::conflict(&conflict.0);
+    }
+    if let Some(outage) = openobserve_core::authz::unavailable::list_unavailable(&e) {
+        return openobserve_core::authz::unavailable::unavailable_response(
+            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+            outage,
+        );
     }
     let msg = e.to_string();
     if msg == "dashboard not found" || msg == LINK_NOT_FOUND {
@@ -86,7 +95,7 @@ async fn edit_access_gate(
         Ok(None) => return Some(MetaHttpResponse::not_found("dashboard not found")),
         Err(e) => return Some(map_err("edit_access_gate", e.into())),
     };
-    let allowed = check_permissions(
+    let answer = try_check_permissions(
         dashboard_id,
         org_id,
         user_id,
@@ -98,11 +107,11 @@ async fn edit_access_gate(
         false,
     )
     .await;
-    (!allowed).then(|| {
-        MetaHttpResponse::forbidden(
-            "you need edit access to this dashboard to manage its public links",
-        )
-    })
+    openobserve_core::authz::unavailable::require_permission(
+        answer,
+        "you need edit access to this dashboard to manage its public links",
+    )
+    .err()
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -122,12 +131,12 @@ async fn can_read_dashboard(
     user_id: &str,
     dashboard_id: String,
     folder_id: Option<String>,
-) -> bool {
+) -> Result<bool, AuthzUnavailable> {
     // A deleted dashboard has no folder to check against, so its slug stays hidden.
     let Some(folder_id) = folder_id else {
-        return false;
+        return Ok(false);
     };
-    check_permissions(
+    try_check_permissions(
         &dashboard_id,
         org_id,
         user_id,
@@ -147,8 +156,8 @@ async fn can_read_dashboard(
     _user_id: &str,
     _dashboard_id: String,
     _folder_id: Option<String>,
-) -> bool {
-    true
+) -> Result<bool, AuthzUnavailable> {
+    Ok(true)
 }
 
 /// The link only when it belongs to this org and dashboard, else the response to return.
@@ -171,16 +180,49 @@ async fn views_for(
     links: Vec<PublicDashboard>,
 ) -> Result<Vec<PublicLinkView>, anyhow::Error> {
     let mut views = openobserve_core::public_dashboards::views(org_id, links).await?;
-    hide_for_reader(&mut views, org_id, reader).await;
+    hide_for_reader(&mut views, org_id, reader).await?;
     Ok(views)
 }
 
-async fn hide_for_reader(views: &mut [PublicLinkView], org_id: &str, reader: Option<&str>) {
+async fn hide_for_reader(
+    views: &mut [PublicLinkView],
+    org_id: &str,
+    reader: Option<&str>,
+) -> Result<(), AuthzUnavailable> {
     if let Some(user_id) = reader {
+        let outage = std::sync::Mutex::new(None);
         hide_unreadable_slugs(views, |dashboard_id, folder_id| {
-            can_read_dashboard(org_id, user_id, dashboard_id, folder_id)
+            let outage = &outage;
+            async move {
+                remember_outage(
+                    outage,
+                    can_read_dashboard(org_id, user_id, dashboard_id, folder_id).await,
+                )
+            }
         })
         .await;
+        outage_result(outage)?;
+    }
+    Ok(())
+}
+
+/// The core hide helpers take a bool, so an outage is held here and fails the whole request.
+fn remember_outage(
+    outage: &std::sync::Mutex<Option<AuthzUnavailable>>,
+    answer: Result<bool, AuthzUnavailable>,
+) -> bool {
+    answer.unwrap_or_else(|err| {
+        *outage.lock().unwrap_or_else(|e| e.into_inner()) = Some(err);
+        false
+    })
+}
+
+fn outage_result(
+    outage: std::sync::Mutex<Option<AuthzUnavailable>>,
+) -> Result<(), AuthzUnavailable> {
+    match outage.into_inner().unwrap_or_else(|e| e.into_inner()) {
+        Some(err) => Err(err),
+        None => Ok(()),
     }
 }
 
@@ -193,15 +235,23 @@ pub(super) async fn hide_unreadable_status(
 ) -> Result<(), anyhow::Error> {
     let ids: Vec<String> = links.iter().map(|l| l.dashboard_id.clone()).collect();
     let labels = infra::table::dashboards::labels_by_ids(org_id, &ids).await?;
+    let outage = std::sync::Mutex::new(None);
     openobserve_core::public_dashboards::status::hide_unreadable_details(
         reports,
         links,
         |dashboard_id| {
             let folder_id = labels.get(&dashboard_id).map(|l| l.folder_id.clone());
-            can_read_dashboard(org_id, user_id, dashboard_id, folder_id)
+            let outage = &outage;
+            async move {
+                remember_outage(
+                    outage,
+                    can_read_dashboard(org_id, user_id, dashboard_id, folder_id).await,
+                )
+            }
         },
     )
     .await;
+    outage_result(outage)?;
     Ok(())
 }
 
@@ -669,6 +719,13 @@ mod tests {
         assert_eq!(map_err("update", forbidden).status(), StatusCode::FORBIDDEN);
         let taken = anyhow::Error::new(Conflict("this link was taken over by b; reload".into()));
         assert_eq!(map_err("take_over", taken).status(), StatusCode::CONFLICT);
+        let outage = anyhow::Error::new(AuthzUnavailable::from(
+            openobserve_core::authz::unavailable::UnavailableReason::Timeout,
+        ));
+        assert_eq!(
+            map_err("list", outage).status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
         // A driver error that mentions permission is still a 500 with nothing of it shown.
         let driver = anyhow::anyhow!("permission denied for table public_dashboards");
         assert_eq!(
@@ -726,7 +783,9 @@ mod tests {
     #[tokio::test]
     async fn without_enterprise_every_reader_keeps_every_slug() {
         let mut list = views(&[("a", Some("f1")), ("gone", None)]);
-        hide_for_reader(&mut list, "o", Some("viewer@x")).await;
+        hide_for_reader(&mut list, "o", Some("viewer@x"))
+            .await
+            .unwrap();
         let json = list_json(list).await;
         assert_eq!(json["list"][0]["slug"], "slug-a");
         assert_eq!(json["list"][1]["slug"], "slug-gone");
@@ -736,9 +795,11 @@ mod tests {
     #[tokio::test]
     async fn a_reader_never_sees_the_slug_of_a_deleted_dashboard_but_an_editor_does() {
         let mut list = views(&[("gone", None)]);
-        hide_for_reader(&mut list, "o", None).await;
+        hide_for_reader(&mut list, "o", None).await.unwrap();
         assert_eq!(list[0].slug.as_deref(), Some("slug-gone"));
-        hide_for_reader(&mut list, "o", Some("viewer@x")).await;
+        hide_for_reader(&mut list, "o", Some("viewer@x"))
+            .await
+            .unwrap();
         assert_eq!(list[0].slug, None);
     }
 

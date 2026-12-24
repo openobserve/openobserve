@@ -24,6 +24,7 @@ import {
   encodeGroupsSort,
   groupTerm,
   GROUPS_LIMIT,
+  isGroupableField,
   isTextType,
   quoteIdentifier,
   sparklinePlan,
@@ -45,6 +46,7 @@ describe("buildGroupsSql", () => {
     expect(buildGroupsSql({ ...base, sort: DEFAULT_GROUPS_SORT })).toBe(
       'SELECT "service_name" AS value, count(*) AS spans, ' +
         "count(*) FILTER (WHERE span_status = 'ERROR') AS errors, " +
+        "count(*) FILTER (WHERE span_status = 'ERROR') * 1.0 / count(*) AS error_pct, " +
         "approx_percentile_cont(duration, 0.5) AS p50, " +
         "approx_percentile_cont(duration, 0.95) AS p95, " +
         "approx_percentile_cont(duration, 0.99) AS p99 " +
@@ -72,12 +74,12 @@ describe("buildGroupsSql", () => {
     );
   });
 
-  it("orders by the picked column, Error % as a ratio, and the value alone by name", () => {
+  it("orders by the picked column, Error % by its named ratio, and the value alone by name", () => {
     expect(buildGroupsSql({ ...base, sort: { by: "p95", order: "asc" } })).toContain(
       "ORDER BY p95 ASC, spans DESC LIMIT 50",
     );
     expect(buildGroupsSql({ ...base, sort: { by: "error_pct", order: "desc" } })).toContain(
-      "ORDER BY errors * 1.0 / spans DESC, spans DESC LIMIT 50",
+      "ORDER BY error_pct DESC, spans DESC LIMIT 50",
     );
     expect(buildGroupsSql({ ...base, sort: { by: "spans", order: "desc" } })).toContain(
       "ORDER BY spans DESC LIMIT 50",
@@ -257,5 +259,20 @@ describe("groups sort in the URL", () => {
     expect(decodeGroupsSort("duration:asc")).toBeNull();
     expect(decodeGroupsSort("p95:up")).toBeNull();
     expect(decodeGroupsSort(undefined)).toBeNull();
+  });
+});
+
+describe("isGroupableField", () => {
+  const config = { timestamp_column: "event_time", all_fields_name: "everything" };
+
+  it.each(["event_time", "everything", "_all", "_original", "_o2_ingest_ts"])(
+    "leaves out %s",
+    (name) => {
+      expect(isGroupableField(name, config)).toBe(false);
+    },
+  );
+
+  it.each(["service_name", "trace_id", "start_time", "_customer_tier"])("keeps %s", (name) => {
+    expect(isGroupableField(name, config)).toBe(true);
   });
 });

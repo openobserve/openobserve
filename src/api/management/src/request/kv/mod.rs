@@ -20,7 +20,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 #[cfg(feature = "enterprise")]
-use config::meta::autoobserve::is_reserved_kv_key;
+use config::meta::autoobserve::{is_reserved_kv_key, kv_key_in_namespace};
 use hashbrown::HashMap;
 
 use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::kv};
@@ -56,7 +56,7 @@ use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::kv};
 )]
 pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
     #[cfg(feature = "enterprise")]
-    if is_reserved_kv_key(&key) {
+    if is_reserved(&key) {
         return reserved_key_refused();
     }
     match kv::get(&org_id, &key).await {
@@ -108,7 +108,7 @@ pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
 pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Response {
     let key = key.trim();
     #[cfg(feature = "enterprise")]
-    if is_reserved_kv_key(key) {
+    if is_reserved(key) {
         return reserved_key_refused();
     }
     match kv::set(&org_id, key, body).await {
@@ -161,7 +161,7 @@ pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Re
 )]
 pub async fn delete(Path((org_id, key)): Path<(String, String)>) -> Response {
     #[cfg(feature = "enterprise")]
-    if is_reserved_kv_key(&key) {
+    if is_reserved(&key) {
         return reserved_key_refused();
     }
     match kv::delete(&org_id, &key).await {
@@ -222,19 +222,26 @@ pub async fn list(
     }
 }
 
-/// The namespace holds investigation marks and owners' dismissals of hidden alerts (P4-Q2).
+/// The namespaces hold investigation marks, owners' dismissals of hidden alerts (P4-Q2) and the
+/// installation's toolset apps.
 #[cfg(feature = "enterprise")]
 fn reserved_key_refused() -> Response {
     MetaHttpResponse::forbidden(
-        "This key is reserved for alert analysis and cannot be read or changed here.",
+        "This key is reserved for OpenObserve features and cannot be read or changed here.",
     )
+}
+
+/// AutoObserve rows hold alert marks; `ai_toolsets/` rows hold the installation's sealed OAuth
+/// apps.
+#[cfg(feature = "enterprise")]
+fn is_reserved(key: &str) -> bool {
+    is_reserved_kv_key(key)
+        || kv_key_in_namespace(key, config::prebuilt_ai_toolsets::SHARED_APPS_KV_NAMESPACE)
 }
 
 #[cfg(feature = "enterprise")]
 fn listable(keys: Vec<String>) -> Vec<String> {
-    keys.into_iter()
-        .filter(|key| !is_reserved_kv_key(key))
-        .collect()
+    keys.into_iter().filter(|key| !is_reserved(key)).collect()
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -335,9 +342,10 @@ mod tests {
             let (status, body) = send("GET", &format!("/{org}/kv/{uri_key}"), "").await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{uri_key}");
             assert!(
-                body.contains("reserved") && !body.contains("secret"),
+                body.contains("reserved for OpenObserve features") && !body.contains("secret"),
                 "{body}"
             );
+            assert!(!body.contains("alert analysis"), "{body}");
         }
         let (status, body) = send("GET", &format!("/{org}/kv"), "").await;
         assert_eq!((status, body.as_str()), (StatusCode::OK, r#"["cfg/x"]"#));
@@ -405,5 +413,35 @@ mod tests {
         }
         assert_eq!(stored(&org, target).await.as_deref(), Some(&b"mark"[..]));
         assert_eq!(kv_store::list(&org, "").await.unwrap(), vec![target]);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn the_installation_s_toolset_app_keys_are_reserved() {
+        let org = setup().await;
+        let target = "ai_toolsets/shared_app/slack";
+        kv_store::set(&org, target, b"sealed").await.unwrap();
+        for uri_key in [
+            "ai_toolsets%2Fshared_app%2Fslack",
+            "AI_TOOLSETS%2fshared_apps_settings",
+        ] {
+            let uri = format!("/{org}/kv/{uri_key}");
+            assert_eq!(
+                send("POST", &uri, "forged").await.0,
+                StatusCode::FORBIDDEN,
+                "{uri_key}"
+            );
+            assert_eq!(
+                send("DELETE", &uri, "").await.0,
+                StatusCode::FORBIDDEN,
+                "{uri_key}"
+            );
+            assert_eq!(
+                send("GET", &uri, "").await.0,
+                StatusCode::FORBIDDEN,
+                "{uri_key}"
+            );
+        }
+        assert_eq!(stored(&org, target).await.as_deref(), Some(&b"sealed"[..]));
     }
 }

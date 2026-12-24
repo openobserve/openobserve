@@ -16,8 +16,8 @@
 //! The engine's fold sink: a streaming search run inside the caller's future and folded into
 //! one `Response`, so dropping that future stops the search.
 
+use common::utils::http::get_work_group;
 use config::{
-    TIMESTAMP_COL_NAME,
     meta::search::{PARTIAL_ERROR_RESPONSE_MESSAGE, Response, StreamResponses},
     utils::json,
 };
@@ -31,34 +31,12 @@ use super::{
 };
 use crate::input::SearchInput;
 
-/// Which failed query fails a whole one-shot multi search; any other leaves it partial.
-#[derive(Clone, Copy, Debug)]
-pub enum FailOn {
-    /// A cancelled query, which `_search_multi` answers with 429.
-    Cancel,
-    /// The first query, as the gRPC multi search that alerts call always failed.
-    FirstQuery,
-}
-
-impl FailOn {
-    fn fails(self, failure: &QueryError) -> bool {
-        match self {
-            Self::Cancel => matches!(
-                failure.error,
-                Error::ErrorCode(ErrorCodes::SearchCancelQuery(_))
-            ),
-            Self::FirstQuery => failure.query_index == 0,
-        }
-    }
-}
-
 /// Runs every query over its whole window and folds them into one `Response`, whose hits keep
 /// one array per query with `per_query_response`.
 pub(crate) async fn collect_multi(
     inputs: Vec<SearchInput>,
     per_query_response: bool,
     post_vrl: Option<String>,
-    fail_on: FailOn,
 ) -> Result<Response, infra::errors::Error> {
     let Some(first) = inputs.first() else {
         return Ok(Response::default());
@@ -80,7 +58,7 @@ pub(crate) async fn collect_multi(
     let messages: Vec<String> = failures.iter().map(ToString::to_string).collect();
     failures.extend(held.into_iter().flatten());
     failures.sort_by_key(|f| f.query_index);
-    if let Some(i) = failures.iter().position(|f| fail_on.fails(f)) {
+    if let Some(i) = failures.iter().position(fails_request) {
         return Err(failures.swap_remove(i).error);
     }
 
@@ -96,17 +74,17 @@ pub(crate) async fn collect_multi(
         merge_function_errors(&mut multi.function_error, messages);
     }
 
-    // Per-query hits are one array per query, which stay in query order.
-    if !per_query_response {
-        multi.hits.sort_by(
-            |a, b| match (a.get(TIMESTAMP_COL_NAME), b.get(TIMESTAMP_COL_NAME)) {
-                (Some(a), Some(b)) => b.as_i64().cmp(&a.as_i64()),
-                _ => std::cmp::Ordering::Equal,
-            },
-        );
-    }
-
     Ok(multi)
+}
+
+/// The first query's failure fails the whole multi search, any other leaves it partial. A
+/// permission outage always fails it, so missing rows never pass as a partial answer.
+fn fails_request(failure: &QueryError) -> bool {
+    let outage = matches!(
+        failure.error,
+        Error::ErrorCode(ErrorCodes::AuthzUnavailable(_))
+    );
+    outage || failure.query_index == 0
 }
 
 /// Merges one chunk into `merged`: plain chunks append their rows in order, while a streaming aggs
@@ -130,6 +108,7 @@ pub(super) fn merge_chunk(merged: &mut Option<Response>, chunk: Response, stream
     }
     acc.total = acc.hits.len();
     add_cost(&mut acc, &other);
+    acc.work_group = get_work_group(vec![acc.work_group.take(), other.work_group.take()]);
     acc.is_partial |= other.is_partial;
     merge_function_errors(&mut acc.function_error, other.function_error);
 
@@ -155,6 +134,7 @@ pub fn merge_function_errors(acc: &mut Vec<String>, child: Vec<String>) {
 /// Runs the search and collects the chunks it sends into one response.
 pub(crate) async fn collect_chunks(input: SearchInput) -> Result<Response, infra::errors::Error> {
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
+    let trace_id = input.trace_id.clone();
 
     let collect = async move {
         let mut merged: Option<Response> = None;
@@ -177,7 +157,11 @@ pub(crate) async fn collect_chunks(input: SearchInput) -> Result<Response, infra
                 Err(e) => return Err(e),
             }
         }
-        Ok(merged.unwrap_or_default())
+
+        // A chunk carries its partition's id, but the folded response is the whole search's.
+        let mut res = merged.unwrap_or_default();
+        res.set_trace_id(trace_id);
+        Ok(res)
     };
 
     let (_, folded) = futures::join!(stream_search(input, tx), collect);
@@ -226,7 +210,8 @@ async fn collect_query_chunks(
     (responses, failures, cancelled)
 }
 
-/// Adds one query's result to the multi response, its hits as one array with `per_query`.
+/// Adds one query's result to the multi response, its hits as one array with `per_query`. Flat hits
+/// keep their SQL's order, query after query.
 fn merge_query_result(multi: &mut Response, res: Response, per_query: bool) {
     add_cost(multi, &res);
     multi.total = multi.total.max(res.total);
@@ -355,17 +340,26 @@ mod tests {
     }
 
     #[test]
-    fn fail_on_picks_the_failure_that_fails_the_request() {
-        let cancelled = QueryError {
-            query_index: 1,
-            error: Error::ErrorCode(ErrorCodes::SearchCancelQuery("cancelled".to_string())),
-        };
-        let broke = QueryError {
-            query_index: 0,
-            error: Error::Message("broke".to_string()),
-        };
-        assert!(FailOn::Cancel.fails(&cancelled) && !FailOn::Cancel.fails(&broke));
-        assert!(FailOn::FirstQuery.fails(&broke) && !FailOn::FirstQuery.fails(&cancelled));
+    fn flat_hits_keep_each_query_s_order_in_query_order() {
+        let first = vec![json!({"_timestamp": 1}), json!({"_timestamp": 3})];
+        let second = vec![json!({"_timestamp": 2})];
+
+        let mut multi = Response::default();
+        for hits in [first.clone(), second.clone()] {
+            merge_query_result(&mut multi, chunk(hits, 1), false);
+        }
+        assert_eq!(multi.hits, [first, second].concat());
+    }
+
+    #[test]
+    fn the_first_query_or_a_permission_outage_fails_the_request() {
+        let failure = |query_index, error| QueryError { query_index, error };
+        let broke = || Error::Message("broke".to_string());
+        assert!(fails_request(&failure(0, broke())));
+        assert!(!fails_request(&failure(1, broke())));
+
+        let outage = Error::ErrorCode(ErrorCodes::AuthzUnavailable("timeout".to_string()));
+        assert!(fails_request(&failure(1, outage)));
     }
 
     #[test]
@@ -375,6 +369,7 @@ mod tests {
         let mut second = chunk(vec![json!({"a": 2}), json!({"a": 3})], 50);
         second.function_error = vec!["range clamped".to_string()];
         second.is_partial = true;
+        second.work_group = Some("short".to_string());
         merge_chunk(&mut merged, second.clone(), false);
         merge_chunk(&mut merged, second, false);
         let res = merged.unwrap();
@@ -382,6 +377,7 @@ mod tests {
             (res.hits.len(), res.total, res.scan_size, res.took),
             (5, 5, 200, 30)
         );
+        assert_eq!(res.work_group.as_deref(), Some("short"));
         assert!(res.is_partial);
         assert_eq!(res.function_error, vec!["range clamped"]);
 

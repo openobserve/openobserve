@@ -678,6 +678,8 @@ mod tests {
         atomic::{AtomicBool, AtomicUsize, Ordering},
     };
 
+    use infra::table::org_domain_ownership::{self as ownership, OwnershipState, Stamp};
+
     use super::*;
 
     // How many re-puts of an outbox entry fail before they succeed again.
@@ -891,7 +893,6 @@ mod tests {
 
         // A domain-owner writer paused between its stamp and its row holds the domain's
         // lock, so the sweep sends the new row at its stamp; one that died sends the stored row.
-        use infra::table::org_domain_ownership::{self as ownership, OwnershipState, Stamp};
         let (org, domain) = ("o1", format!("outbox{run}.io"));
         let owner_key = format!("{OWNERSHIP_PREFIX}{org}/{domain}");
         // The id column is a 27-character KSUID, which Postgres enforces and SQLite does not.

@@ -56,7 +56,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           ref="datetimeBtn"
           data-cy="date-time-button"
           :variant="variant"
-          :size="fieldAppearance ? 'sm' : 'sm-toolbar'"
+          :size="fieldAppearance ? 'sm' : triggerSize"
           :class="{
             [selectedType + 'type']: !disableRelative,
             hideRelative: disableRelative,
@@ -751,6 +751,11 @@ export default defineComponent({
     fieldAppearance: {
       type: Boolean,
       default: false,
+    },
+    /** Trigger size; page headers pass "sm" to match their action buttons. */
+    triggerSize: {
+      type: String as PropType<"sm" | "sm-toolbar">,
+      default: "sm-toolbar",
     },
     /** Opens the picker as soon as it mounts, for a range the user just asked to add. */
     defaultOpen: {

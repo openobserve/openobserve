@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   makeRemoteTaskSchema,
+  refRefusedFields,
   remoteTaskFormDefaults,
   remoteTaskToFormValues,
   toCreatePayload,
@@ -109,6 +110,15 @@ describe("makeRemoteTaskSchema", () => {
     expect(issuePaths(values({ [field]: value } as Partial<RemoteTaskFormValues>))).toContain(
       field,
     );
+  });
+
+  it("refuses ref text in every write-only auth and signing field, never in a header value", () => {
+    const ref = "{{secrets.TASK_KEY}}";
+    expect(issuePaths(values({ authType: "bearer", token: ref }))).toContain("token");
+    const basic = issuePaths(values({ authType: "basic", username: ref, password: ref }));
+    expect(basic).toEqual(expect.arrayContaining(["username", "password"]));
+    expect(issuePaths(values({ signingEnabled: true, signingKey: ref }))).toContain("signingKey");
+    expect(refRefusedFields(values({ headers: [{ key: "X-Api-Key", value: ref }] }))).toEqual([]);
   });
 
   // The form generates the key the moment signing is switched on, so an empty
@@ -263,4 +273,35 @@ it("validates an edit with stored credentials but no returned material", () => {
     }),
   );
   expect(result.success).toBe(true);
+});
+
+describe("a stored authorization auth", () => {
+  const stored = remoteTaskToFormValues({
+    name: "summarizer",
+    endpoint: "https://tasks.example.com/run",
+    httpMethod: "POST",
+    auth: { type: "authorization", value: "Bearer {{secrets.TASK_TOKEN}}" },
+    customHeaders: [],
+    responseSchema: "$.output",
+    timeoutMs: 60_000,
+    maxAttempts: 3,
+    maxConcurrency: 4,
+    signing: { enabled: false },
+  });
+
+  it("is kept by the form and sent as its ref text by a test", () => {
+    expect(stored.authorizationValue).toBe("Bearer {{secrets.TASK_TOKEN}}");
+    expect(toCreatePayload(stored).auth).toEqual({
+      type: "authorization",
+      value: "Bearer {{secrets.TASK_TOKEN}}",
+    });
+  });
+
+  it("is omitted on save so the server keeps it", () => {
+    expect(toDraftPayload(stored)).not.toHaveProperty("auth");
+  });
+
+  it("is never sent for a task without one", () => {
+    expect(toCreatePayload(remoteTaskFormDefaults()).auth).toEqual({ type: "none" });
+  });
 });

@@ -17,8 +17,11 @@ use std::str::FromStr;
 
 use config::{META_ORG_ID, ider, meta::destinations, utils::json};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    EntityTrait, ModelTrait, QueryFilter, QueryOrder, QuerySelect, Set, TryIntoModel,
+    ActiveModelTrait,
+    ActiveValue::NotSet,
+    ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, ModelTrait, QueryFilter,
+    QueryOrder, QueryResult, QuerySelect, Set, TryIntoModel,
+    sea_query::{Expr, Query, SimpleExpr},
 };
 
 use crate::{
@@ -29,6 +32,8 @@ use crate::{
         templates,
     },
 };
+
+const LOCKED_TEMPLATE_COLUMN: &str = "template_name";
 
 impl Model {
     fn try_into(self, template: Option<String>) -> Result<destinations::Destination, Error> {
@@ -54,6 +59,21 @@ impl Model {
             org_id: self.org,
             name: self.name,
             module,
+        })
+    }
+}
+
+/// A destination row with its template's name, read by [`get_for_update_on`].
+struct LockedRow {
+    model: Model,
+    template: Option<String>,
+}
+
+impl FromQueryResult for LockedRow {
+    fn from_query_result(res: &QueryResult, pre: &str) -> Result<Self, sea_orm::DbErr> {
+        Ok(Self {
+            model: Model::from_query_result(res, pre)?,
+            template: res.try_get(pre, LOCKED_TEMPLATE_COLUMN)?,
         })
     }
 }
@@ -159,6 +179,37 @@ pub async fn get_on<C: ConnectionTrait>(
         .and_then(|row| decode_models(vec![row]).pop()))
 }
 
+/// [`get_on`] in one read, with the row locked until the caller's transaction ends, so a check
+/// its write depends on cannot read a row another save is about to replace.
+pub async fn get_for_update_on<C: ConnectionTrait>(
+    db: &C,
+    org_id: &str,
+    name: &str,
+) -> Result<Option<destinations::Destination>, Error> {
+    // A scalar subquery, not a join: PG refuses FOR UPDATE on the nullable side of an outer join.
+    let template_name = Query::select()
+        .column((templates::Entity, templates::Column::Name))
+        .from(templates::Entity)
+        .and_where(
+            Expr::col((templates::Entity, templates::Column::Id))
+                .equals((Entity, Column::TemplateId)),
+        )
+        .to_owned()
+        .into_sub_query_statement();
+    let row = Entity::find()
+        .column_as(
+            SimpleExpr::SubQuery(None, Box::new(template_name)),
+            LOCKED_TEMPLATE_COLUMN,
+        )
+        .filter(Column::Org.eq(org_id))
+        .filter(Column::Name.eq(name))
+        .lock_exclusive()
+        .into_model::<LockedRow>()
+        .one(db)
+        .await?;
+    Ok(row.and_then(|row| decode_models(vec![(row.model, row.template)]).pop()))
+}
+
 /// Whether a row exists under this name, decodable by this binary or not.
 pub async fn exists_row(org_id: &str, name: &str) -> Result<bool, Error> {
     exists_row_on(get_orm_client_ro().await, org_id, name).await
@@ -185,6 +236,24 @@ pub async fn list(
     Ok(decode_models(
         list_models(client, Some(org_id), module).await?,
     ))
+}
+
+/// The org's rows on `db`, so a caller's transaction sees its own writes. Fails on a row this
+/// binary cannot decode: the secret used-by scan must not miss a ref held by a newer type.
+pub async fn list_on<C: ConnectionTrait>(
+    db: &C,
+    org_id: &str,
+) -> Result<Vec<destinations::Destination>, Error> {
+    list_models(db, Some(org_id), None)
+        .await?
+        .into_iter()
+        .map(|(model, template)| {
+            let (org, name) = (model.org.clone(), model.name.clone());
+            model.try_into(template).map_err(|_| {
+                Error::Message(format!("undecodable destination, org: {org}, name: {name}"))
+            })
+        })
+        .collect()
 }
 
 pub async fn list_all() -> Result<Vec<destinations::Destination>, Error> {
@@ -279,8 +348,8 @@ async fn get_model_and_template<C: ConnectionTrait>(
         .map(|(dest, temp)| (dest, temp.map(|t| t.name))))
 }
 
-async fn list_models(
-    db: &DatabaseConnection,
+async fn list_models<C: ConnectionTrait>(
+    db: &C,
     org_id: Option<&str>,
     module: Option<&str>,
 ) -> Result<Vec<(Model, Option<String>)>, sea_orm::DbErr> {
@@ -303,7 +372,7 @@ async fn list_models(
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::{ConnectionTrait, Database, Schema, TransactionTrait};
+    use sea_orm::{ConnectionTrait, Database, DatabaseConnection, Schema, TransactionTrait};
     use svix_ksuid::KsuidLike as _;
 
     use super::*;
@@ -457,11 +526,62 @@ mod tests {
         assert!(!exists_row_on(&db, "myorg", "no-such").await.unwrap());
         let good = get_on(&db, "myorg", "my-dest").await.unwrap().unwrap();
         assert_eq!(good.name, "my-dest");
-        let listed = decode_models(list_models(&db, Some("myorg"), None).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn the_used_by_list_fails_on_an_undecodable_row() {
+        let db = db_with_rows().await;
+        assert!(
+            list_on(&db, "myorg").await.is_err(),
+            "a skipped row could hide a secret ref from the delete scan"
+        );
+        db.execute_unprepared("DELETE FROM destinations WHERE name='slack-dest'")
+            .await
+            .unwrap();
+        let listed = list_on(&db, "myorg").await.unwrap();
         assert_eq!(
             listed.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
             ["my-dest"]
         );
+    }
+
+    #[tokio::test]
+    async fn get_for_update_reads_the_template_name() {
+        let db = db_with_rows().await;
+        let template = destinations::Template {
+            name: "locked-template".into(),
+            org_id: "myorg".into(),
+            ..Default::default()
+        };
+        crate::table::templates::put_with(&db, template)
+            .await
+            .unwrap();
+        let dest = destinations::Destination {
+            name: "my-dest".into(),
+            org_id: "myorg".into(),
+            module: destinations::Module::Alert {
+                template: Some("locked-template".into()),
+                destination_type: Default::default(),
+            },
+            id: None,
+        };
+        put_in(&db, dest).await.unwrap();
+        let txn = db.begin().await.unwrap();
+        let locked = get_for_update_on(&txn, "myorg", "my-dest")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            locked.module,
+            destinations::Module::Alert { template: Some(t), .. } if t == "locked-template"
+        ));
+        assert!(
+            get_for_update_on(&txn, "myorg", "slack-dest")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        txn.rollback().await.unwrap();
     }
 
     #[test]

@@ -18,10 +18,7 @@
 // without mounting anything.
 
 import type {
-  AlertPriorityValue,
   Channel,
-  DeliveryRecord,
-  DeliveryStatus,
   EscalationProgress,
   EscalationTarget,
   L0Policy,
@@ -40,6 +37,12 @@ import type {
   PromoteSeverity,
   ResponseEventKind,
   Contact,
+  DeviceView,
+  PushedDevice,
+  PushSummary,
+  TeamReachability,
+  PairingRefusalBody,
+  PairingStatus,
   RefusalReason,
   VerificationRefusalBody,
   TestPageResult,
@@ -52,7 +55,6 @@ import {
   MICROS_PER_WEEK,
 } from "@/ts/interfaces/oncall";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
-import type { RowRailTone } from "@/lib/core/Table/OTable.types";
 import type { I18nKey, I18nText, TranslateFn } from "@/types/i18n";
 import { raw } from "@/types/i18n";
 import { localeFileMap } from "@/locales";
@@ -122,21 +124,6 @@ export function rotationMembers(rotation: Rotation): string[] {
   return out;
 }
 
-/**
- * A stable colour index per person.
- *
- * Derived from the email rather than from position, so somebody keeps their
- * colour when the rotation is reordered or the window scrolls — a band that
- * changes colour as you page through the calendar is unreadable.
- */
-export function colorIndexFor(email: string, buckets = 8): number {
-  let hash = 0;
-  for (let i = 0; i < email.length; i++) {
-    hash = (hash * 31 + email.charCodeAt(i)) | 0;
-  }
-  return Math.abs(hash) % buckets;
-}
-
 // `phraseKey` is the whole "Every …" phrase: a split "every" + unit cannot agree in other languages.
 export const SHIFT_PRESETS = [
   { micros: 8 * MICROS_PER_HOUR, labelKey: "oncall.shift8h", phraseKey: "oncall.handoverEvery8h" },
@@ -177,51 +164,6 @@ export function priorityTagVariant(priority: number): BadgeVariant {
       return "amber-soft";
     case 4:
       return "blue-soft";
-    default:
-      return "default-soft";
-  }
-}
-
-/**
- * Priority → the `OTable` row-rail tone.
- *
- * The rail is a token (`--color-priority-p*`), not a colour string: the chip and
- * the rail for the same priority are then provably the same colour, and the ramp
- * is editable in one place. Anything outside 1–5 rails as neutral rather than
- * guessing a severity.
- */
-export const PRIORITY_TONE: Record<AlertPriorityValue, RowRailTone> = {
-  1: "p1",
-  2: "p2",
-  3: "p3",
-  4: "p4",
-  5: "p5",
-};
-
-export function priorityTone(priority: number): RowRailTone {
-  return PRIORITY_TONE[priority as AlertPriorityValue] ?? "neutral";
-}
-
-/** Whether a channel reaches a locked, silenced phone: texts and calls do; email and webhook land in apps a night-mode phone does not ring for. */
-export const CHANNEL_WAKES: Record<Channel, boolean> = {
-  email: false,
-  slack: false,
-  sms: true,
-  voice: true,
-  webhook: false,
-  unknown: false,
-};
-
-export function stateTagVariant(state: ResponseState): BadgeVariant {
-  switch (state) {
-    case "triggered":
-      return "error-soft";
-    case "triaged":
-      return "amber-soft";
-    case "acknowledged":
-      return "blue-soft";
-    case "resolved":
-      return "success-soft";
     default:
       return "default-soft";
   }
@@ -503,24 +445,6 @@ export function speakTarget(
 }
 
 /**
- * The same substitution inside a sentence the engine wrote.
- *
- * `config-risks` quotes the term in backticks, which renders as an identifier
- * the reader is expected to already know. Unquoting it and saying it the way
- * the rest of the product does is the difference between a finding and a
- * riddle.
- */
-export function speakTargetsInSentence(
-  sentence: string,
-  t: (k: I18nKey, params?: Record<string, unknown>) => string,
-): string {
-  return sentence.replace(/`([^`]+)`/g, (whole, term: string) => {
-    const said = speakTarget(term, t);
-    return said === term ? whole : said;
-  });
-}
-
-/**
  * A page-cannot-land reason, short enough to be a badge.
  *
  * `reachability.rs` writes one finished sentence per cause, and a sentence on a
@@ -585,7 +509,12 @@ export function rungProblem(
 }
 
 /// The order a priority's channels are said in, whatever order they are stored in.
-const CHANNEL_ORDER: Channel[] = ["email", "slack", "sms", "voice", "webhook"];
+const CHANNEL_ORDER: Channel[] = ["email", "push", "slack", "sms", "voice", "webhook"];
+
+/** The channels a screen shows: Mobile app only while this deployment sends push. [pure] */
+export function shownChannels<C extends Channel>(channels: readonly C[], pushOn: boolean): C[] {
+  return channels.filter((channel) => pushOn || channel !== "push");
+}
 
 /** A priority's channels as one phrase, "Email, SMS, Voice call". [pure] */
 export function channelList(channels: readonly Channel[] | undefined, t: TranslateFn): string {
@@ -622,20 +551,6 @@ export function stepsNamingRotation(
           : [],
       ),
   );
-}
-
-/**
- * Whether a page would reach anybody at all.
- *
- * The only coverage question left. There used to be six slots to leave empty,
- * so a correctly configured team warned about four of them forever.
- *
- * True when **any** rotation is staffed: a team whose secondary has a gap is
- * still reachable, and reporting it as unstaffed would cry wolf on every
- * restricted rotation outside its hours.
- */
-export function isStaffed(rotations: Rotation[], atMicros: number, timezone: string): boolean {
-  return rotations.some((rotation) => resolveHolder(rotation, atMicros, timezone).member !== null);
 }
 
 /**
@@ -679,24 +594,31 @@ export function dimensionsSentence(dimensions: Record<string, string>): string {
 }
 
 /** Mirrors `Channel::deliverable()` on the server — add to this list only when a new channel's provider actually sends. */
-export const DELIVERABLE_CHANNELS: Channel[] = ["email", "slack", "sms", "voice", "webhook"];
+export const DELIVERABLE_CHANNELS: Channel[] = [
+  "email",
+  "push",
+  "slack",
+  "sms",
+  "voice",
+  "webhook",
+];
 
 export function isDeliverableChannel(channel: Channel): boolean {
   return DELIVERABLE_CHANNELS.includes(channel);
 }
 
-/** D13: a rung that texts or calls without Email leaves phoneless people with nothing; a stepless rung pages nobody, so the server accepts it. [pure] */
+/** Mirrors the server's `validate`: these channels reach only some people, so a paging rung with them must also have Email. */
+const PERSONAL_NEEDING_EMAIL: Channel[] = ["sms", "voice", "slack", "push"];
+
+/** D13: a rung with a personal channel but no Email leaves people that channel cannot reach with nothing; a stepless rung pages nobody, so the server accepts it. [pure] */
 export function phoneWithoutEmail(rung: PriorityRung): boolean {
   const { channels } = rung;
   return (
     rung.steps.length > 0 &&
     !channels.includes("email") &&
-    (channels.includes("sms") || channels.includes("voice"))
+    PERSONAL_NEEDING_EMAIL.some((c) => channels.includes(c))
   );
 }
-
-/** Priorities in the order the policy editor shows them. */
-export const PRIORITY_ORDER: AlertPriorityValue[] = [1, 2, 3, 4, 5];
 
 /**
  * The L0 block every auto-created policy ships with — mirrors
@@ -860,19 +782,6 @@ export function isShiftRuleValid(rule: ShiftRule): boolean {
 }
 
 /**
- * Whether a rotation is usable at all. Ports `Rotation::validate`.
- *
- * A rotation with no shift rules is the one state that looks configured on a
- * calendar and pages nobody, so it is invalid rather than merely empty.
- */
-export function isRotationValid(rotation: Rotation): boolean {
-  if (!rotation.id?.trim()) return false;
-  if (!rotation.name?.trim()) return false;
-  if (!rotation.shift_rules?.length) return false;
-  return rotation.shift_rules.every(isShiftRuleValid);
-}
-
-/**
  * The shift rule in force inside one rotation at `atMicros`. Ports
  * `winning_rule`.
  *
@@ -928,33 +837,6 @@ export function resolveHolder(
   const rule = winningRule(rotation, atMicros, timezone);
   if (!rule) return { member: null, rule: null };
   return { member: memberAt(rule, atMicros, timezone), rule };
-}
-
-/**
- * Every rotation's holder at `atMicros`, in the shape `GET .../on-call` returns.
- *
- * **A rotation that resolves to nobody is omitted**, exactly as the endpoint
- * omits it. Prefer the endpoint where one is available; this exists so a form
- * can preview a schedule it has not saved yet.
- */
-export function resolvePositions(
-  rotations: readonly Rotation[],
-  atMicros: number,
-  timezone: string,
-): OnCallPosition[] {
-  const out: OnCallPosition[] = [];
-  for (const rotation of rotations ?? []) {
-    const { member, rule } = resolveHolder(rotation, atMicros, timezone);
-    if (!member || !rule) continue;
-    out.push({
-      rotation_id: rotation.id,
-      rotation_name: rotation.name,
-      rule: rule.name,
-      user_email: member,
-      next_user_email: resolveNextHolder(rotation, atMicros, timezone),
-    });
-  }
-  return out;
 }
 
 /**
@@ -1659,19 +1541,6 @@ function windowWords(window: TimeWindow, t: TranslateFn): string {
 }
 
 /**
- * A ledger row's outcome.
- *
- * `delivered: false` is a RECORDED failure — the honest answer to "did the page
- * reach them" — and is not the same as the field being absent, which only means
- * the transport never reported either way.
- */
-export function deliveryStatus(record: Pick<DeliveryRecord, "delivered">): DeliveryStatus {
-  if (record.delivered === true) return "delivered";
-  if (record.delivered === false) return "failed";
-  return "sent";
-}
-
-/**
  * The engine's routing sentence for a record, or null.
  *
  * The decision is recorded as a plain `sys` event with no marker distinguishing
@@ -2236,7 +2105,137 @@ export const DEFAULT_ACTIVITY_KINDS: ResponseEventKind[] = [
   "ai_verdict",
   "severity_promoted",
   "flapped",
+  "device_receipt",
+  "push_stops_warning",
 ];
+
+/** Every kind this build can name; a newer server may send others. */
+const KNOWN_EVENT_KINDS: ResponseEventKind[] = [
+  "sys",
+  "page",
+  "ack",
+  "note",
+  "rca",
+  "handoff",
+  "recovery",
+  "state",
+  "exhausted",
+  "delivery",
+  "ai_verdict",
+  "severity_promoted",
+  "flapped",
+  "device_receipt",
+  "push_stops_warning",
+];
+
+/** Whether this build knows `kind`, so it has a label of its own. [pure] */
+export function isKnownEventKind(kind: string): kind is ResponseEventKind {
+  return (KNOWN_EVENT_KINDS as string[]).includes(kind);
+}
+
+/** The label key of a timeline kind; a kind from a newer release reads "Event". [pure] */
+export function kindLabelKey(kind: string): I18nKey {
+  return isKnownEventKind(kind)
+    ? (`oncall.eventKind_${kind}` as I18nKey)
+    : "oncall.eventKind_unknown";
+}
+
+/** Within this many days a coming sign-out is worth saying (MD-22). */
+const SIGN_OUT_WARN_DAYS = 14;
+
+/** The plain line for each `disabled_reason` the server writes; any other reads "Not reachable". */
+const UNREACHABLE_KEYS: Record<string, string> = {
+  app_removed: "oncall.deviceUnreachableAppRemoved",
+  replaced: "oncall.deviceUnreachableReplaced",
+};
+
+/** A phone's status chip: the first of not reachable, not verified, not loud, else verified. [pure] */
+export function deviceStatus(
+  view: Pick<DeviceView, "verified_at" | "disabled_reason" | "not_loud">,
+  t: TranslateFn,
+): { label: I18nText; variant: BadgeVariant } {
+  if (view.disabled_reason) {
+    const key = UNREACHABLE_KEYS[view.disabled_reason] ?? "oncall.deviceUnreachable";
+    return { label: t(key), variant: "error-soft" };
+  }
+  if (!view.verified_at) return { label: t("oncall.deviceUnverified"), variant: "amber-soft" };
+  if (view.not_loud) return { label: t("oncall.deviceNotLoud"), variant: "warning-soft" };
+  return { label: t("oncall.deviceVerified"), variant: "success-soft" };
+}
+
+/** Which pages ring the phone out loud, from its `ring_through`. [pure] */
+export function ringThroughLine(ringThrough: number, t: TranslateFn): I18nText | null {
+  switch (ringThrough) {
+    case 1:
+      return t("oncall.deviceRingsP1P2");
+    case 2:
+      return t("oncall.deviceRingsAll");
+    case 3:
+      return t("oncall.deviceRingsNever");
+    default:
+      return null;
+  }
+}
+
+/** Signed out, signing out within 14 days, or nothing worth saying. [pure] */
+export function signOutLine(
+  signsOutAt: number | null,
+  nowMicros: number,
+  t: TranslateFn,
+): I18nText | null {
+  if (signsOutAt === null) return t("oncall.deviceSignedOut");
+  return soonSignOut(signsOutAt, nowMicros, t);
+}
+
+/** "Not seen for N days" on a stale phone, N in whole days; nothing otherwise. [pure] */
+export function staleLine(
+  view: Pick<DeviceView, "stale" | "last_seen_at">,
+  nowMicros: number,
+  t: TranslateFn,
+): I18nText | null {
+  if (!view.stale || view.last_seen_at == null) return null;
+  const days = Math.floor((nowMicros - view.last_seen_at) / MICROS_PER_DAY);
+  return t("oncall.deviceNotSeenFor", { n: days }, days);
+}
+
+/** A member's one phone flag: not loud, signed out, stale, then a sign-out within 14 days. [pure] */
+export function pushFlag(
+  summary: PushSummary | undefined,
+  nowMicros: number,
+  t: TranslateFn,
+): I18nText | null {
+  if (!summary) return null;
+  if (summary.not_loud > 0) return t("oncall.deviceNotLoud");
+  if (summary.signed_out > 0) return t("oncall.memberSignedOut");
+  if (summary.stale > 0) return t("oncall.memberStale");
+  return summary.signs_out_at === null ? null : soonSignOut(summary.signs_out_at, nowMicros, t);
+}
+
+/** "N of M members have the app" while a priority lacks Mobile app and someone has it. [pure] */
+export function pushHint(
+  reachability: Pick<TeamReachability, "members"> | null | undefined,
+  channels: Channel[],
+  t: TranslateFn,
+): I18nText | null {
+  if (!reachability || channels.includes("push")) return null;
+  const members = reachability.members;
+  const n = members.filter((m) => (m.push?.verified ?? 0) > 0).length;
+  return n === 0 ? null : t("oncall.policyPushHint", { n, m: members.length });
+}
+
+/** One phone's answer to a push, by name; the registration id is never shown. [pure] */
+export function pushedDeviceLine(device: PushedDevice, t: TranslateFn): I18nText {
+  const status =
+    device.status === "accepted"
+      ? t("oncall.deliveryDeviceSent")
+      : t("oncall.deliveryDeviceNotSent");
+  return t("oncall.deliveryDevice", { device: raw(device.device_name), status });
+}
+
+function soonSignOut(signsOutAt: number, nowMicros: number, t: TranslateFn): I18nText | null {
+  const days = Math.max(1, Math.ceil((signsOutAt - nowMicros) / MICROS_PER_DAY));
+  return days > SIGN_OUT_WARN_DAYS ? null : t("oncall.deviceSignsOutIn", { n: days }, days);
+}
 
 /** How the engine's give-up line opens; twin of escalation.rs `GAVE_UP_MARKER`. */
 const GAVE_UP_MARKER = "nothing could be delivered to this rung";
@@ -2599,3 +2598,36 @@ export function formatCountdown(secs: number): string {
 
 /** Pins a start picker's dropdown to its field, so long condition rows fit chips to that width instead of stretching it. */
 export const START_PICKER_DROPDOWN_STYLE = { width: "var(--reka-popover-trigger-width)" };
+
+/** What the add-a-phone dialog shows. */
+export type AddPhoneStep = "qr" | "approve" | "added" | "expired" | "burned" | "wrongNumber";
+
+/** Whether the dialog still waits on the phone, so endpoint 2 is asked again. [pure] */
+export function pairingPolls(status: PairingStatus["status"] | undefined): boolean {
+  return status === undefined || status === "waiting" || status === "pending_approval";
+}
+
+/** The dialog's step: the approve call's refusal first, then the server's status, then the clock. [pure] */
+export function addPhoneStep(
+  status: PairingStatus["status"] | null,
+  refusal: string | null,
+  expired: boolean,
+): AddPhoneStep {
+  if (refusal === "wrong_number") return "wrongNumber";
+  if (refusal === "burned" || status === "burned") return "burned";
+  if (refusal === "already_approved" || status === "approved") return "added";
+  if (refusal === "expired" || status === "expired" || expired) return "expired";
+  if (status === "pending_approval") return "approve";
+  return "qr";
+}
+
+/** The `error` code of a refused pairing call, or `null` for any other failure. [pure] */
+export function pairingRefusalOf(err: unknown): string | null {
+  const data = (err as { response?: { data?: Partial<PairingRefusalBody> } })?.response?.data;
+  return typeof data?.error === "string" ? data.error : null;
+}
+
+/** A typed match number the server could accept: two digits, 10 to 99, no leading zero. [pure] */
+export function matchNumberOf(typed: string): number | null {
+  return /^[1-9][0-9]$/.test(typed.trim()) ? Number(typed.trim()) : null;
+}

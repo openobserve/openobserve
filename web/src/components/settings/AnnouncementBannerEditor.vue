@@ -50,6 +50,7 @@ import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { announcementConfigQuery } from "@/services/announcements.queries";
+import useIsMetaOrg from "@/composables/useIsMetaOrg";
 import { useI18nTyped } from "@/types/i18n";
 import AnnouncementBannerEditorForm from "./AnnouncementBannerEditorForm.vue";
 import {
@@ -65,10 +66,11 @@ const { t } = useI18nTyped();
 const route = useRoute();
 const store = useStore();
 
+const { isMetaOrg } = useIsMetaOrg();
 const metaOrg = computed<string>(() => store.state.zoConfig?.meta_org ?? "");
 
 const configQuery = useQuery(() =>
-  Object.assign(announcementConfigQuery(metaOrg.value), { enabled: !!metaOrg.value }),
+  Object.assign(announcementConfigQuery(metaOrg.value), { enabled: isMetaOrg.value }),
 );
 
 const styles = computed(() => stylesFromConfig(configQuery.data.value));

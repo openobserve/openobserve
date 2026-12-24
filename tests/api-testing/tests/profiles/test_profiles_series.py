@@ -32,6 +32,8 @@ from .profiles_helpers import (
 )
 
 INUSE = {"profile_type": "inuse_space", "profile_unit": "bytes"}
+# histogram() bins from 2001-01-01T00:00:00 UTC, not from the Unix epoch.
+HISTOGRAM_ORIGIN_US = 978_307_200 * US
 
 
 def _series(client: OpenObserveClient, stream: str, body: dict) -> requests.Response:
@@ -116,8 +118,9 @@ def test_ser07_inuse_per_bucket_no_rate(client: OpenObserveClient, ref: RefData)
 
 def test_ser08_inuse_two_instances_in_one_bucket_summed(client: OpenObserveClient, ref: RefData):
     t2, t5 = ref.t0_us + 2 * 60 * US, ref.t0_us + 5 * 60 * US
-    # Buckets are epoch-aligned, so pick a step with no bucket edge between the two profiles (e.g. at UTC midnight).
-    steps = [s for s in range(600, 86_400) if t2 // (s * US) == t5 // (s * US)]
+    # Buckets are aligned to the histogram origin, so pick a step with no bucket edge between the two profiles.
+    o2, o5 = t2 - HISTOGRAM_ORIGIN_US, t5 - HISTOGRAM_ORIGIN_US
+    steps = [s for s in range(600, 86_400) if o2 // (s * US) == o5 // (s * US)]
     assert steps, f"no step in 600..86399 s keeps {t2} and {t5} in one bucket"
     step = steps[0]
     body = _series_ok(client, ref.stream, ref.win(service_name="payments", step=str(step), **INUSE))

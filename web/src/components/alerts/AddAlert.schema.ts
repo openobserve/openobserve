@@ -36,6 +36,7 @@
 import { z } from "zod";
 
 import {
+  isWholeMinutes,
   makeQueryConfigSchema,
   type QueryConfigMeta,
   type Translator,
@@ -50,7 +51,7 @@ import { validateExpression } from "./composite/expression";
 //   stream name        → alerts.validation.streamNameRequired
 
 /** Unsupported characters in an alert name. Requiredness = min 1 AND this regex. */
-export const ALERT_NAME_UNSUPPORTED_CHARS = /[:#?\s'"%&]+/;
+export const ALERT_NAME_UNSUPPORTED_CHARS = /[:#?\s'"%&/]+/;
 
 export const isBlank = (v: unknown): boolean =>
   v === undefined || v === null || (typeof v === "string" && v.trim() === "");
@@ -118,18 +119,6 @@ export const advancedShape = {
 } as const;
 
 export const createAdvancedSchema = () => z.looseObject({ ...advancedShape });
-export type AdvancedForm = z.infer<ReturnType<typeof createAdvancedSchema>>;
-
-/** Compare-with-past reference-window row. `offSet` is a relative-time string
- *  (e.g. "15m") edited by the bare CustomDateTimePicker. `uuid` is the row
- *  identity used as the v-for `:key` — correct here because the row is bound by
- *  object reference, not by an index-based OForm* `name=` (so the mid-list-delete
- *  index bug that forces `:key="index"` on OForm* arrays does not apply). */
-export const multiTimeRangeRowSchema = z.object({
-  offSet: z.string(),
-  uuid: z.string().optional(),
-});
-export const multiTimeRangeSchema = z.array(multiTimeRangeRowSchema);
 
 /**
  * Full alert form schema. `looseObject` so all the non-form alert fields
@@ -217,6 +206,12 @@ export const makeAddAlertSchema = (t: Translator) =>
             code: z.ZodIssueCode.custom,
             path: ["trigger_condition", "silence"],
             message: t("alerts.validation.silenceNonNegative"),
+          });
+        } else if (!isWholeMinutes(Number(silence))) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["trigger_condition", "silence"],
+            message: t("alerts.validation.wholeMinutes"),
           });
         }
         // Pending period is optional (blank = 0 = fire immediately), so unlike
@@ -307,8 +302,6 @@ export const makeAddAlertSchema = (t: Translator) =>
         }
       }
     });
-
-export type AddAlertForm = z.infer<ReturnType<typeof makeAddAlertSchema>>;
 
 /** A complete, valid `_meta` block for the form defaults (before QueryConfig
  *  mounts and takes over via its syncMeta watcher). Mirrors QueryConfig's

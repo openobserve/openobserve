@@ -26,12 +26,13 @@
 // vi.mock() — hoisted before all imports.
 // ---------------------------------------------------------------------------
 
+const mockStoreState: { theme: string; timezone?: string } = { theme: "light" };
 vi.mock("vuex", async (importOriginal) => {
   const actual = (await importOriginal()) as any;
   return {
     ...actual,
     useStore: () => ({
-      state: { theme: "light" },
+      state: mockStoreState,
     }),
   };
 });
@@ -305,6 +306,11 @@ describe("ThreadView", () => {
       expect(userBubble.text()).toContain("Hello, world!");
     });
 
+    it("lets the user bubble use three quarters of a narrow thread, up to a reading width", () => {
+      wrapper = mountThreadView({ spans: [makeLLMSpan()] });
+      expect(wrapper.get(".thread-bubble--user").classes()).toContain("max-w-[min(40rem,75%)]");
+    });
+
     it("should name the user and their id in the sr-only sender text", () => {
       wrapper = mountThreadView({
         spans: [makeRootSpan({ user_email: "alice@example.com" }), makeLLMSpan()],
@@ -463,9 +469,11 @@ describe("ThreadView", () => {
       });
       wrapper = mountThreadView({ spans: [llm, tool] });
 
-      const turnMetric = wrapper.find('.thread-metric[title="Duration"]');
-      expect(turnMetric.text()).toContain("3.51s");
-      expect(wrapper.find(".thread-pill").text()).toContain("10.10ms");
+      const turnMetric = wrapper
+        .findAll(".thread-metric")
+        .find((metric) => metric.find('[content="Duration"]').exists());
+      expect(turnMetric?.text()).toContain("3.51s");
+      expect(wrapper.find('[data-test^="thread-tool-duration-"]').text()).toContain("10.10ms");
     });
 
     it("opens the first call and every failed call; the rest show one summary line", () => {
@@ -517,13 +525,18 @@ describe("ThreadView", () => {
       const llm = makeLLMSpan({ span_id: "llm-p" });
       const tool = makeLinkedToolSpan("llm-p", {
         span_id: "tool-long",
-        gen_ai_output_messages: JSON.stringify({ lines: Array.from({ length: 12 }, (_, i) => i) }),
+        gen_ai_output_messages: JSON.stringify({
+          content: [{ type: "text", text: Array.from({ length: 12 }, (_, i) => i).join("\n") }],
+        }),
       });
       wrapper = mountThreadView({ spans: [llm, tool] });
+      const result = () => wrapper.get("[data-test='thread-tool-result']").text();
       const more = wrapper.find("[data-test='thread-tool-show-json-tool-long']");
-      expect(more.exists()).toBe(true);
+      expect(more.text()).toContain("12");
+      expect(result()).not.toContain("11");
       await more.trigger("click");
       expect(wrapper.find("[data-test='thread-tool-show-json-tool-long']").exists()).toBe(false);
+      expect(result()).toContain("11");
     });
 
     it("draws a tool_call part with no execute_tool span as a card without a status", () => {
@@ -539,7 +552,7 @@ describe("ThreadView", () => {
       wrapper = mountThreadView({ spans: [llm] });
       const row = wrapper.find(".thread-tool-row");
       expect(row.text()).toContain("grep");
-      expect(wrapper.find(".thread-pill").exists()).toBe(false);
+      expect(wrapper.find('[data-test^="thread-tool-duration-"]').exists()).toBe(false);
       expect(wrapper.text()).not.toContain("Called grep");
       // No span means no result was recorded, not an empty result.
       expect(wrapper.text()).toContain("No result recorded");
@@ -557,20 +570,136 @@ describe("ThreadView", () => {
       expect(emitted![0]).toEqual(["tool-xyz"]);
     });
 
-    it("should show ERROR pill when tool span has ERROR status", () => {
+    it("marks a failed call with a red name and an Error tag, then error type, arguments, result", () => {
       const llm = makeLLMSpan({ span_id: "llm-p" });
-      const tool = makeLinkedToolSpan("llm-p", { span_status: "ERROR" });
+      const tool = makeLinkedToolSpan("llm-p", {
+        span_id: "tool-bad",
+        span_status: "ERROR",
+        error_type: "TimeoutError",
+      });
       wrapper = mountThreadView({ spans: [llm, tool] });
-      const errorPill = wrapper.find(".thread-pill--error");
-      expect(errorPill.exists()).toBe(true);
-      expect(errorPill.text()).toContain("ERROR");
+      const card = wrapper.get('[data-test="thread-tool-tool-bad"]');
+      expect(card.classes()).toContain("thread-tool--failed");
+      expect(card.classes()).not.toContain("thread-tool--ok");
+      expect(card.get(".thread-tool-row__name").classes()).toContain("text-status-error-text");
+      expect(wrapper.get('[data-test="thread-tool-error-tool-bad"]').text()).toBe("Error");
+      const sections = card
+        .findAll(".thread-tool-body__section")
+        .map((sec) => sec.get(".thread-tool-body__label").text());
+      expect(sections).toEqual(["Error type", "Arguments", "Result"]);
+      expect(
+        card.get('[data-test="thread-tool-error-type-tool-bad"] .thread-tool-body__error').text(),
+      ).toBe("TimeoutError");
     });
 
-    it("should show OK pill when tool span is not in error state", () => {
+    it("shows a dash for the error type when the failed span recorded none", () => {
       const llm = makeLLMSpan({ span_id: "llm-p" });
-      const tool = makeLinkedToolSpan("llm-p", { span_status: "UNSET" });
+      const tool = makeLinkedToolSpan("llm-p", { span_id: "tool-bad", span_status: "ERROR" });
       wrapper = mountThreadView({ spans: [llm, tool] });
-      expect(wrapper.find(".thread-pill--ok").exists()).toBe(true);
+      const type = wrapper.get('[data-test="thread-tool-error-type-tool-bad"]');
+      expect(type.text()).toContain("—");
+      expect(type.find(".thread-tool-body__error").exists()).toBe(false);
+      expect(type.find(".thread-tool-body__pre .text-text-secondary").text()).toBe("—");
+    });
+
+    it("lists arguments and result as key: value lines", () => {
+      const llm = makeLLMSpan({ span_id: "llm-p" });
+      const tool = makeLinkedToolSpan("llm-p", {
+        span_id: "tool-kv",
+        gen_ai_input_messages: JSON.stringify({ command: "ls", timeout: 15 }),
+        gen_ai_output_messages: JSON.stringify({ content: [{ type: "text", text: "done" }] }),
+      });
+      wrapper = mountThreadView({ spans: [llm, tool] });
+      const card = wrapper.get('[data-test="thread-tool-tool-kv"]');
+      const args = card.get('[data-test="thread-tool-arguments"]');
+      expect(args.findAll(".thread-tool-body__key").map((k) => k.text())).toEqual([
+        "command:",
+        "timeout:",
+      ]);
+      expect(args.text()).toContain('command: "ls"');
+      expect(card.get('[data-test="thread-tool-result"]').text()).toContain('text: "done"');
+    });
+
+    it("keeps a passing call plain: no status tag, the duration on the right", () => {
+      const llm = makeLLMSpan({ span_id: "llm-p" });
+      const tool = makeLinkedToolSpan("llm-p", { span_id: "tool-ok", span_status: "UNSET" });
+      wrapper = mountThreadView({ spans: [llm, tool] });
+      const card = wrapper.get('[data-test="thread-tool-tool-ok"]');
+      expect(card.classes()).not.toContain("thread-tool--failed");
+      expect(card.classes()).toContain("thread-tool--ok");
+      expect(card.find('[data-test="thread-tool-error-type-tool-ok"]').exists()).toBe(false);
+      expect(card.get(".thread-tool-row__name").classes()).toContain("text-text-body");
+      expect(wrapper.find('[data-test="thread-tool-error-tool-ok"]').exists()).toBe(false);
+      expect(card.find('[data-test="thread-tool-duration-tool-ok"]').exists()).toBe(true);
+    });
+
+    it("filters to the turns and calls that failed from the summary's Errors chip", async () => {
+      const okTurn = makeLLMSpan({ span_id: "llm-ok", start_time: BASE_TIME_NS });
+      const okTool = makeLinkedToolSpan("llm-ok", { span_id: "tool-ok" });
+      const badTurn = makeLLMSpan({ span_id: "llm-bad", start_time: BASE_TIME_NS + 5_000_000_000 });
+      const passing = makeLinkedToolSpan("llm-bad", { span_id: "tool-pass" });
+      const failing = makeLinkedToolSpan("llm-bad", { span_id: "tool-fail", span_status: "ERROR" });
+      wrapper = mountThreadView({ spans: [okTurn, okTool, badTurn, passing, failing] });
+      expect(wrapper.findAll(".thread-turn")).toHaveLength(2);
+
+      await wrapper.get('[data-test="thread-errors-filter"]').trigger("click");
+      expect(wrapper.get('[data-test="thread-errors-filter"]').classes()).toContain(
+        "outline-status-error-text",
+      );
+      expect(wrapper.findAll(".thread-turn")).toHaveLength(1);
+      expect(wrapper.find('[data-test="thread-tool-tool-pass"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="thread-tool-tool-fail"]').exists()).toBe(true);
+      expect(wrapper.get('[data-test="thread-errors-hidden-note"]').exists()).toBe(true);
+
+      await wrapper.get('[data-test="thread-errors-filter"]').trigger("click");
+      expect(wrapper.findAll(".thread-turn")).toHaveLength(2);
+    });
+
+    it("says how many turns are hidden in singular and plural", async () => {
+      const okTurn = makeLLMSpan({ span_id: "llm-ok", start_time: BASE_TIME_NS });
+      const badTurn = makeLLMSpan({
+        span_id: "llm-bad",
+        start_time: BASE_TIME_NS + 5_000_000_000,
+        span_status: "ERROR",
+      });
+      wrapper = mountThreadView({ spans: [okTurn, badTurn] });
+      await wrapper.get('[data-test="thread-errors-filter"]').trigger("click");
+      expect(wrapper.get('[data-test="thread-errors-hidden-note"]').text()).toBe(
+        "1 turn without errors hidden",
+      );
+      const okTurn2 = makeLLMSpan({ span_id: "llm-ok2", start_time: BASE_TIME_NS + 1 });
+      await wrapper.setProps({ spans: [okTurn, okTurn2, badTurn] });
+      expect(wrapper.get('[data-test="thread-errors-hidden-note"]').text()).toBe(
+        "2 turns without errors hidden",
+      );
+    });
+
+    it("drops the Errors filter when another trace opens", async () => {
+      const badTurn = makeLLMSpan({ span_id: "llm-bad", span_status: "ERROR" });
+      const okTurn = makeLLMSpan({ span_id: "llm-ok", start_time: BASE_TIME_NS + 1 });
+      wrapper = mountThreadView({ spans: [okTurn, badTurn] });
+      await wrapper.get('[data-test="thread-errors-filter"]').trigger("click");
+      expect(wrapper.findAll(".thread-turn")).toHaveLength(1);
+
+      const otherBad = makeLLMSpan({ trace_id: "trace-002", span_id: "b2", span_status: "ERROR" });
+      const otherOk = makeLLMSpan({
+        trace_id: "trace-002",
+        span_id: "o2",
+        start_time: BASE_TIME_NS + 1,
+      });
+      await wrapper.setProps({ spans: [otherOk, otherBad] });
+      expect(wrapper.find('[data-test="thread-errors-hidden-note"]').exists()).toBe(false);
+      expect(wrapper.findAll(".thread-turn")).toHaveLength(2);
+    });
+
+    it("drops the Errors filter when the trace has no failed turn left", async () => {
+      const badTurn = makeLLMSpan({ span_id: "llm-bad", span_status: "ERROR" });
+      const okTurn = makeLLMSpan({ span_id: "llm-ok", start_time: BASE_TIME_NS + 1 });
+      wrapper = mountThreadView({ spans: [okTurn, badTurn] });
+      await wrapper.get('[data-test="thread-errors-filter"]').trigger("click");
+      await wrapper.setProps({ spans: [okTurn] });
+      expect(wrapper.find('[data-test="thread-errors-hidden-note"]').exists()).toBe(false);
+      expect(wrapper.findAll(".thread-turn")).toHaveLength(1);
     });
   });
 
@@ -773,6 +902,22 @@ describe("ThreadView", () => {
       expect(wrapper.find(".thread-chip--duration").text()).toContain("2.00s");
     }, 60_000);
 
+    it("times the agent run, not the correlated browser page view around it", () => {
+      wrapper = mountThreadView({
+        spans: [
+          {
+            trace_id: "trace-001",
+            span_id: "rum_view_v1",
+            rum_event_type: "view",
+            start_time: BASE_TIME_NS - 15_000_000_000,
+            end_time: BASE_TIME_NS + 300_000_000_000,
+          },
+          makeLLMSpan({ start_time: BASE_TIME_NS, end_time: BASE_TIME_NS + 7_480_000_000 }),
+        ],
+      });
+      expect(wrapper.find(".thread-chip--duration").text()).toContain("7.48s");
+    });
+
     it("should format second-range durations with two decimal places followed by s", () => {
       // 2_000 ms = 2_000_000_000 ns → "2.00s"
       wrapper = mountThreadView({
@@ -792,12 +937,29 @@ describe("ThreadView", () => {
   // formatCost — exercised through the Cost chip
   // =========================================================================
 
+  describe("turn start time", () => {
+    afterEach(() => {
+      delete mockStoreState.timezone;
+    });
+
+    it("shows the turn start in the org time zone", () => {
+      mockStoreState.timezone = "Asia/Kolkata";
+      wrapper = mountThreadView({ spans: [makeLLMSpan()] });
+      expect(wrapper.find('[content*="03:43:20"]').exists()).toBe(true);
+    });
+
+    it("falls back to UTC without an org time zone", () => {
+      wrapper = mountThreadView({ spans: [makeLLMSpan()] });
+      expect(wrapper.find('[content*="22:13:20"]').exists()).toBe(true);
+    });
+  });
+
   describe("formatCost (via Cost chip)", () => {
-    it("should display $0 when cost is 0", () => {
+    it("should display $0.00 when cost is 0", () => {
       wrapper = mountThreadView({
         spans: [makeLLMSpan({ gen_ai_usage_cost: "0" })],
       });
-      expect(wrapper.find(".thread-chip--cost").text()).toContain("$0");
+      expect(wrapper.find(".thread-chip--cost").text()).toContain("$0.00");
     });
 
     it("should display two decimal places for costs >= $1", () => {
@@ -808,11 +970,11 @@ describe("ThreadView", () => {
       expect(wrapper.find(".thread-chip--cost").text()).toContain("$1.50");
     });
 
-    it("should display three decimal places for costs in the $0.01–$1 range", () => {
+    it("should display cents for costs in the $0.01–$1 range", () => {
       wrapper = mountThreadView({
         spans: [makeLLMSpan({ gen_ai_usage_cost: "0.05" })],
       });
-      expect(wrapper.find(".thread-chip--cost").text()).toContain("$0.050");
+      expect(wrapper.find(".thread-chip--cost").text()).toContain("$0.05");
     });
 
     it("should display four decimal places for costs below $0.01", () => {
@@ -840,5 +1002,103 @@ describe("ThreadView", () => {
       wrapper = mountThreadView({ spans: [makeLLMSpan()] });
       expect(wrapper.exists()).toBe(true);
     });
+  });
+});
+
+describe("ThreadView — empty slot", () => {
+  it("shows the host's turns instead of the empty message when no span loaded", () => {
+    const wrapper = mount(ThreadView, {
+      props: { spans: [] },
+      slots: { empty: "<p data-test='host-turns'>turns</p>" },
+      global: { stubs: { OTooltip: { template: "<div />" } } },
+    });
+    expect(wrapper.find("[data-test='host-turns']").exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("No spans loaded");
+  });
+});
+
+describe("ThreadView — empty states", () => {
+  it("draws a thread with no spans as the shared page-size empty state", () => {
+    const wrapper = mountThreadView({ spans: [] });
+    const empty = wrapper.find("[data-test='thread-view-no-spans']");
+    expect(empty.classes()).toContain("o2-empty-state--hero");
+    expect(empty.text()).toContain("No spans loaded");
+  });
+
+  it("keeps the chat hint whole in the shared empty state when no span is an LLM turn", () => {
+    const wrapper = mountThreadView({
+      spans: [{ span_id: "s1", trace_id: "t1", operation_name: "db", start_time: 1, end_time: 2 }],
+    });
+    const empty = wrapper.find("[data-test='thread-view-no-turns']");
+    expect(empty.classes()).toContain("o2-empty-state--hero");
+    expect(empty.find("code").text()).toBe("gen_ai.operation.name = chat");
+  });
+});
+
+describe("ThreadView — clampMessages (Show more / Show less)", () => {
+  const longText = "word ".repeat(120).trim();
+  const longSpan = () =>
+    makeLLMSpan({
+      gen_ai_input_messages: JSON.stringify([{ role: "user", content: longText }]),
+      gen_ai_output_messages: JSON.stringify([{ role: "assistant", content: longText }]),
+    });
+
+  function mountClamped(clampMessages: boolean, spans = [longSpan()]) {
+    return mount(ThreadView, {
+      props: { spans, clampMessages },
+      global: { stubs: { OTooltip: { template: "<div />" } } },
+    });
+  }
+
+  it("folds a long user message behind Show more and unfolds it on click", async () => {
+    const wrapper = mountClamped(true);
+    const more = wrapper.get('[data-test="thread-more-u-trace-001"]');
+    expect(more.text()).toBe("Show more");
+    const text = wrapper.get(".thread-user-row__text > div");
+    expect(text.classes()).toContain("line-clamp-6");
+
+    await more.trigger("click");
+    expect(text.classes()).not.toContain("line-clamp-6");
+    expect(more.text()).toBe("Show less");
+
+    await more.trigger("click");
+    expect(text.classes()).toContain("line-clamp-6");
+    wrapper.unmount();
+  });
+
+  it("folds a long assistant answer on its own, leaving the user message folded", async () => {
+    const wrapper = mountClamped(true);
+    const answer = wrapper.get('[data-test="thread-more-a-span-llm-001-0"]');
+    const body = wrapper.get(".thread-bubble--assistant .markdown-body");
+    expect(body.classes()).toContain("max-h-36");
+
+    await answer.trigger("click");
+    expect(body.classes()).not.toContain("max-h-36");
+    expect(wrapper.get(".thread-user-row__text > div").classes()).toContain("line-clamp-6");
+    wrapper.unmount();
+  });
+
+  it("folds a message of many short lines too", () => {
+    const lines = Array.from({ length: 8 }, (_, i) => `line ${i}`).join("\n");
+    const wrapper = mountClamped(true, [
+      makeLLMSpan({
+        gen_ai_input_messages: JSON.stringify([{ role: "user", content: lines }]),
+      }),
+    ]);
+    expect(wrapper.find('[data-test="thread-more-u-trace-001"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("leaves short messages whole, with no Show more", () => {
+    const wrapper = mountClamped(true, [makeLLMSpan()]);
+    expect(wrapper.find('[data-test^="thread-more-"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("never folds when the caller does not ask for it", () => {
+    const wrapper = mountClamped(false);
+    expect(wrapper.find('[data-test^="thread-more-"]').exists()).toBe(false);
+    expect(wrapper.get(".thread-user-row__text > div").classes()).not.toContain("line-clamp-6");
+    wrapper.unmount();
   });
 });

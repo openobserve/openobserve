@@ -15,6 +15,8 @@
 
 //! Links between incidents on services one call apart, as stored and as the API returns them.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -57,6 +59,8 @@ pub enum LinkKind {
 #[serde(rename_all = "snake_case")]
 pub enum EvidenceKind {
     Errors,
+    PortsDown,
+    CutOff,
 }
 
 /// What one edge shows; times are microseconds. A flat struct, because serde's tagged enums
@@ -82,16 +86,60 @@ impl LinkEvidence {
             ratio: failed as f64 / total.max(1) as f64,
         }
     }
+
+    /// Ports down on the cables between two devices.
+    pub fn ports_down(failed: u64, total: u64, since: i64) -> Self {
+        Self {
+            kind: EvidenceKind::PortsDown,
+            ..Self::errors(failed, total, since)
+        }
+    }
+
+    /// Ports down on the cables of a device that was cut off the network.
+    pub fn cut_off(failed: u64, total: u64, since: i64) -> Self {
+        Self {
+            kind: EvidenceKind::CutOff,
+            ..Self::errors(failed, total, since)
+        }
+    }
 }
 
-/// One call edge a link follows, with the scope it was read in and the evidence found on it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkPathKind {
+    #[default]
+    Call,
+    Cable,
+}
+
+impl LinkPathKind {
+    fn is_call(&self) -> bool {
+        *self == Self::Call
+    }
+}
+
+/// One hop a link follows, with the scope it was read in and the evidence found on it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct LinkPathEdge {
+    #[serde(default, skip_serializing_if = "LinkPathKind::is_call")]
+    pub kind: LinkPathKind,
     pub client: String,
     pub server: String,
     pub trace_stream: String,
+    /// The metric streams a cable hop read, which a viewer must be able to read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub metric_streams: Vec<String>,
+    /// The node ids of a cable hop's two ends, which the map draws.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_node: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_node: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub agent_env: String,
+    /// An end at an incident came from its firing labels or addresses, so only a viewer with
+    /// incident GET sees the link.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub anchored: bool,
     pub evidence: Vec<LinkEvidence>,
 }
 
@@ -129,9 +177,19 @@ impl IncidentLinkView {
         })
     }
 
-    /// The trace streams the link's evidence was read from.
+    /// The trace streams the link's call evidence was read from; a cable hop names none.
     pub fn trace_streams(&self) -> impl Iterator<Item = &str> {
-        self.path.iter().map(|edge| edge.trace_stream.as_str())
+        self.path
+            .iter()
+            .filter(|edge| edge.kind == LinkPathKind::Call)
+            .map(|edge| edge.trace_stream.as_str())
+    }
+
+    /// The metric streams the link's cable evidence was read from.
+    pub fn metric_streams(&self) -> impl Iterator<Item = &str> {
+        self.path
+            .iter()
+            .flat_map(|edge| edge.metric_streams.iter().map(String::as_str))
     }
 }
 
@@ -145,6 +203,9 @@ pub struct MapIncident {
     pub severity: IncidentSeverity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
+    /// Node ids the incident sits on when it has no service: entities, or dependency nodes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub anchors: Vec<String>,
     pub first_alert_at: i64,
     pub last_alert_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,6 +217,8 @@ pub struct MapIncident {
 pub enum NotOnGraphReason {
     NoService,
     NotInGraph,
+    /// Anchored, but every anchor was dropped by the entity cap.
+    NotDrawn,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -173,6 +236,120 @@ pub struct IncidentOverlay {
     pub more: u64,
     pub links: Vec<IncidentLinkView>,
     pub not_on_graph: Vec<NotOnGraph>,
+    /// Present when any entity is drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub infra: Option<Infra>,
+    /// The graph nodes the impact walk added on an incident's tab.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub walk: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InfraKind {
+    Host,
+    ManagedDb,
+    Pod,
+    Workload,
+    K8sNode,
+    NetDevice,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InfraState {
+    Failing,
+    Warning,
+    Ok,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InfraEdgeKind {
+    RunsOn,
+    ServedBy,
+    Member,
+    /// Undirected: UDP flows have no direction.
+    Flow,
+    /// Undirected: a cable between two network devices, or a device and a host.
+    Cabled,
+}
+
+/// An infrastructure entity drawn beside the graph nodes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct InfraNode {
+    pub id: String,
+    pub kind: InfraKind,
+    pub label: String,
+    /// Pods, workloads and Kubernetes nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cluster: Option<String>,
+    /// Pods and workloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    /// Workloads: `deployment`, `statefulset`, `daemonset` or `job`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controller: Option<String>,
+    /// Managed databases: `aws_rds`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    /// Managed databases: `instance` or `cluster`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<InfraState>,
+    pub suspect: bool,
+    pub reasons: Vec<String>,
+    /// Left out by the cap: a workload's pods, a device's neighbours or hosts, a host's
+    /// unhealthy devices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more: Option<u32>,
+    /// Network devices: the LLDP chassis id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chassis_id: Option<String>,
+    /// Network devices: the address the collector reads them at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// Network devices: whether a server is attached to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct InfraEdge {
+    pub from: String,
+    pub to: String,
+    pub kind: InfraEdgeKind,
+    /// `cabled` edges: the ports between the two ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cables: Option<u32>,
+    /// `cabled` edges: the cables that were down at some step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub down: Option<u32>,
+}
+
+impl InfraEdge {
+    pub fn new(from: String, to: String, kind: InfraEdgeKind) -> Self {
+        Self {
+            from,
+            to,
+            kind,
+            cables: None,
+            down: None,
+        }
+    }
+}
+
+/// The `infra` block of a topology response.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct Infra {
+    pub nodes: Vec<InfraNode>,
+    pub edges: Vec<InfraEdge>,
+    /// Node id to the incidents whose labels name it.
+    pub named: BTreeMap<String, Vec<String>>,
 }
 
 /// How the other incident of a link relates to the one whose detail lists it.
@@ -274,6 +451,7 @@ mod tests {
             status: IncidentStatus::Acknowledged,
             severity: IncidentSeverity::P1,
             service: service.map(str::to_string),
+            anchors: vec![],
             first_alert_at: 1_700_000_000_000_000,
             last_alert_at: 1_700_000_300_000_000,
             resolved_at: Some(1_700_000_600_000_000),
@@ -317,6 +495,8 @@ mod tests {
                 incident: unplaced,
                 reason: NotOnGraphReason::NoService,
             }],
+            infra: None,
+            walk: vec![],
         };
         let expected = serde_json::json!({
             "incidents": [expected_incident("a")],
@@ -363,6 +543,7 @@ mod tests {
             status: IncidentStatus::Open,
             severity: IncidentSeverity::P2,
             service: None,
+            anchors: vec![],
             first_alert_at: 1,
             last_alert_at: 2,
             resolved_at: None,
@@ -375,5 +556,251 @@ mod tests {
             (&json["status"], &json["severity"]),
             (&"open".into(), &"P2".into())
         );
+    }
+
+    #[test]
+    fn the_infrastructure_block_serializes_in_the_contract_shape() {
+        let mut incident = full_incident("a", None);
+        incident.anchors = vec!["aws-rds:us-east-1/orders-db".to_string()];
+        let overlay = IncidentOverlay {
+            incidents: vec![incident],
+            infra: Some(Infra {
+                nodes: vec![InfraNode {
+                    id: "aws-rds:us-east-1/orders-db".to_string(),
+                    kind: InfraKind::ManagedDb,
+                    label: "orders-db".to_string(),
+                    cluster: None,
+                    namespace: None,
+                    controller: None,
+                    provider: Some("aws_rds".to_string()),
+                    role: Some("instance".to_string()),
+                    region: Some("us-east-1".to_string()),
+                    state: None,
+                    suspect: false,
+                    reasons: vec![],
+                    more: None,
+                    chassis_id: None,
+                    address: None,
+                    edge: None,
+                }],
+                edges: vec![InfraEdge::new(
+                    "orders".to_string(),
+                    "aws-rds:us-east-1/orders-db".to_string(),
+                    InfraEdgeKind::ServedBy,
+                )],
+                named: BTreeMap::from([(
+                    "aws-rds:us-east-1/orders-db".to_string(),
+                    vec!["a".to_string()],
+                )]),
+            }),
+            walk: vec!["c0".to_string()],
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&overlay).unwrap();
+        assert_eq!(
+            json["incidents"][0]["anchors"],
+            serde_json::json!(["aws-rds:us-east-1/orders-db"])
+        );
+        let drawn: Vec<&str> = json["infra"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["id"].as_str().unwrap())
+            .collect();
+        for anchor in json["incidents"][0]["anchors"].as_array().unwrap() {
+            assert!(
+                drawn.contains(&anchor.as_str().unwrap()),
+                "{anchor} is not drawn"
+            );
+        }
+        assert_eq!(json["walk"], serde_json::json!(["c0"]));
+        assert_eq!(
+            json["infra"],
+            serde_json::json!({
+                "nodes": [{
+                    "id": "aws-rds:us-east-1/orders-db", "kind": "managed_db",
+                    "label": "orders-db", "provider": "aws_rds", "role": "instance",
+                    "region": "us-east-1", "suspect": false, "reasons": []
+                }],
+                "edges": [{
+                    "from": "orders", "to": "aws-rds:us-east-1/orders-db", "kind": "served_by"
+                }],
+                "named": {"aws-rds:us-east-1/orders-db": ["a"]}
+            })
+        );
+        let reason = serde_json::to_value(NotOnGraphReason::NotDrawn).unwrap();
+        assert_eq!(reason, "not_drawn");
+    }
+
+    #[test]
+    fn a_stored_edge_without_anchored_reads_false_and_an_unanchored_one_stores_without_it() {
+        let view = IncidentLinkView::from_stored(("a", "b"), "a_to_b", &path(), 5).unwrap();
+        assert!(!view.path[0].anchored);
+        let json = serde_json::to_value(&view.path[0]).unwrap();
+        assert!(json.get("anchored").is_none());
+        let anchored = LinkPathEdge {
+            anchored: true,
+            ..view.path[0].clone()
+        };
+        assert_eq!(serde_json::to_value(anchored).unwrap()["anchored"], true);
+    }
+
+    fn cable_path() -> String {
+        serde_json::json!([{
+            "kind": "cable", "client": "leaf-1", "server": "spine-2", "trace_stream": "",
+            "metric_streams": ["gnmi_interface_oper_status", "gnmi_interface_admin_status"],
+            "client_node": "net:aa:01", "server_node": "net:aa:02", "anchored": true,
+            "evidence": [{"type": "ports_down", "failed": 1, "total": 4, "ratio": 0.25, "since": 9}]
+        }])
+        .to_string()
+    }
+
+    #[test]
+    fn an_old_path_without_kind_parses_as_a_call_and_stores_without_the_new_fields() {
+        let view = IncidentLinkView::from_stored(("a", "b"), "a_to_b", &path(), 5).unwrap();
+        let hop = &view.path[0];
+        assert_eq!(hop.kind, LinkPathKind::Call);
+        assert!(hop.metric_streams.is_empty());
+        assert_eq!((&hop.client_node, &hop.server_node), (&None, &None));
+        let json = serde_json::to_value(hop).unwrap();
+        for absent in ["kind", "metric_streams", "client_node", "server_node"] {
+            assert!(json.get(absent).is_none(), "{absent}");
+        }
+    }
+
+    #[test]
+    fn a_cable_hop_keeps_its_ends_streams_and_evidence_and_names_no_trace_stream() {
+        let view = IncidentLinkView::from_stored(("a", "b"), "a_to_b", &cable_path(), 5).unwrap();
+        let hop = &view.path[0];
+        assert_eq!(hop.kind, LinkPathKind::Cable);
+        assert_eq!(hop.client_node.as_deref(), Some("net:aa:01"));
+        assert_eq!(hop.evidence[0].kind, EvidenceKind::PortsDown);
+        assert_eq!(view.trace_streams().count(), 0);
+        let json = serde_json::to_value(&view).unwrap();
+        assert_eq!(json["path"][0]["kind"], "cable");
+        assert_eq!(json["path"][0]["evidence"][0]["type"], "ports_down");
+        let mixed = format!(
+            "[{}, {}]",
+            &path()[1..path().len() - 1],
+            &cable_path()[1..cable_path().len() - 1]
+        );
+        let both = IncidentLinkView::from_stored(("a", "b"), "none", &mixed, 5).unwrap();
+        assert_eq!(both.trace_streams().collect::<Vec<_>>(), ["default"]);
+        let cut = LinkEvidence::cut_off(2, 4, 11);
+        assert_eq!(
+            (cut.kind, cut.failed, cut.total, cut.since),
+            (EvidenceKind::CutOff, 2, 4, 11)
+        );
+        assert_eq!(serde_json::to_value(cut.kind).unwrap(), "cut_off");
+    }
+
+    #[test]
+    fn kubernetes_kinds_edges_and_fields_serialize_in_snake_case() {
+        let kinds = [
+            (InfraKind::Pod, "pod"),
+            (InfraKind::Workload, "workload"),
+            (InfraKind::K8sNode, "k8s_node"),
+        ];
+        for (kind, name) in kinds {
+            assert_eq!(serde_json::to_value(kind).unwrap(), name);
+        }
+        let edges = [
+            (InfraEdgeKind::Member, "member"),
+            (InfraEdgeKind::Flow, "flow"),
+        ];
+        for (kind, name) in edges {
+            assert_eq!(serde_json::to_value(kind).unwrap(), name);
+        }
+        let node = InfraNode {
+            id: "k8s:workload:c1/shop/deployment/orders".to_string(),
+            kind: InfraKind::Workload,
+            label: "orders".to_string(),
+            cluster: Some("c1".to_string()),
+            namespace: Some("shop".to_string()),
+            controller: Some("deployment".to_string()),
+            provider: None,
+            role: None,
+            region: None,
+            state: Some(InfraState::Warning),
+            suspect: false,
+            reasons: vec!["restarts:3".to_string()],
+            more: Some(4),
+            chassis_id: None,
+            address: None,
+            edge: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&node).unwrap(),
+            serde_json::json!({
+                "id": "k8s:workload:c1/shop/deployment/orders", "kind": "workload",
+                "label": "orders", "cluster": "c1", "namespace": "shop",
+                "controller": "deployment", "state": "warning", "suspect": false,
+                "reasons": ["restarts:3"], "more": 4
+            })
+        );
+        let plain = InfraNode {
+            cluster: None,
+            namespace: None,
+            controller: None,
+            more: None,
+            ..node
+        };
+        let json = serde_json::to_value(&plain).unwrap();
+        for key in ["cluster", "namespace", "controller", "more"] {
+            assert!(json.get(key).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_net_device_and_a_cable_serialize_in_the_contract_shape() {
+        assert_eq!(
+            serde_json::to_value(InfraKind::NetDevice).unwrap(),
+            "net_device"
+        );
+        assert_eq!(
+            serde_json::to_value(InfraEdgeKind::Cabled).unwrap(),
+            "cabled"
+        );
+        let node = InfraNode {
+            id: "net:00:aa".to_string(),
+            kind: InfraKind::NetDevice,
+            label: "leaf-3".to_string(),
+            cluster: None,
+            namespace: None,
+            controller: None,
+            provider: None,
+            role: None,
+            region: None,
+            state: Some(InfraState::Failing),
+            suspect: false,
+            reasons: vec!["isolated".to_string(), "seen_down_by:4".to_string()],
+            more: Some(2),
+            chassis_id: Some("00:aa".to_string()),
+            address: Some("10.0.0.3".to_string()),
+            edge: Some(true),
+        };
+        assert_eq!(
+            serde_json::to_value(&node).unwrap(),
+            serde_json::json!({
+                "id": "net:00:aa", "kind": "net_device", "label": "leaf-3",
+                "state": "failing", "suspect": false,
+                "reasons": ["isolated", "seen_down_by:4"], "more": 2,
+                "chassis_id": "00:aa", "address": "10.0.0.3", "edge": true
+            })
+        );
+        let cable = InfraEdge {
+            cables: Some(4),
+            down: Some(2),
+            ..InfraEdge::new("net:a".into(), "net:b".into(), InfraEdgeKind::Cabled)
+        };
+        assert_eq!(
+            serde_json::to_value(&cable).unwrap(),
+            serde_json::json!({
+                "from": "net:a", "to": "net:b", "kind": "cabled", "cables": 4, "down": 2
+            })
+        );
+        let plain = InfraEdge::new("a".into(), "b".into(), InfraEdgeKind::RunsOn);
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(json.get("cables").is_none() && json.get("down").is_none());
     }
 }

@@ -18,7 +18,6 @@ import { describe, expect, it } from "vitest";
 import {
   alertConditionIsQuery,
   alertConditionText,
-  alertPeriodMinutes,
   alertWarningConditionText,
   countCompleteConditions,
   modesWithContent,
@@ -36,6 +35,17 @@ describe("alertConditionText", () => {
         },
       }),
     ).toBe("avg(latency) > 500");
+    // A SQL alert's query computes the column; the stored function is never applied.
+    const sql = {
+      type: "sql",
+      aggregation: {
+        function: "count",
+        having: { column: "p95_ms", operator: ">", value: 500 },
+        warning_value: 300,
+      },
+    };
+    expect(alertConditionText({ query_condition: sql })).toBe("p95_ms > 500");
+    expect(alertWarningConditionText({ query_condition: sql })).toBe("p95_ms > 300");
   });
 
   /// The single-alert GET calls it `query_condition`; the list calls the same
@@ -193,19 +203,6 @@ describe("alertWarningConditionText", () => {
 
   it("is absent for an alert with only a critical threshold", () => {
     expect(alertWarningConditionText({ query_condition: { aggregation: {} } })).toBe("—");
-  });
-});
-
-describe("alertPeriodMinutes", () => {
-  it("returns the evaluation window", () => {
-    expect(alertPeriodMinutes({ trigger_condition: { period: 5 } })).toBe(5);
-  });
-
-  /// Zero is not a window, and rendering "over 0m" would be worse than
-  /// rendering the condition alone.
-  it("treats an unset or zero period as no window", () => {
-    expect(alertPeriodMinutes({ trigger_condition: { period: 0 } })).toBe(null);
-    expect(alertPeriodMinutes({})).toBe(null);
   });
 });
 

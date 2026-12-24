@@ -45,8 +45,15 @@ use o2_enterprise::enterprise::{
 use o2_openfga::meta::route_permissions::{ResolvedRoute, resolve_permission};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
+    ai_chat::grants::{TOOLSET_OBJECT_TYPE, permitted_toolsets},
     auth::{AuthExtractor, UserEmail, ai_caller, is_ofga_object_visible},
-    autoresolve::approve::{APPROVE_OBJECT_TYPE, permitted_connections, rbac_on},
+    authz::{
+        rbac_on,
+        unavailable::{
+            AuthzUnavailable, SITE_LIST_OBJECTS, SITE_PERMISSION_CHECK, list_unavailable,
+            unavailable_response,
+        },
+    },
 };
 use serde::Serialize;
 
@@ -603,7 +610,11 @@ pub async fn get_capabilities(
     if !is_member(&org_id, &user_id).await {
         return error::permission_denied("Unauthorized Access");
     }
-    let permissions = evaluate(&org_id, |route| route_allowed(&org_id, &user_id, route)).await;
+    let permissions = match evaluate(&org_id, |route| route_allowed(&org_id, &user_id, route)).await
+    {
+        Ok(permissions) => permissions,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
     // Used only without an internal secret, and only for a member o2-ai should accept.
     let discover_auth = if permissions.chat {
         ai_caller(&org_id, &headers).await.ok()
@@ -618,7 +629,10 @@ pub async fn get_capabilities(
         HEALTH.lock().unwrap().snapshot(&org_id)
     };
     let toolsets = if permissions.toolsets {
-        toolset_summaries(&org_id, &user_id).await
+        match toolset_summaries(&org_id, &user_id).await {
+            Ok(toolsets) => toolsets,
+            Err(err) => return unavailable_response(SITE_LIST_OBJECTS, err),
+        }
     } else {
         Vec::new()
     };
@@ -659,7 +673,7 @@ pub async fn test_capabilities(
             AiErrorCode::RateLimited,
             "Autobot was tested moments ago; please wait",
         )
-        .retry_after(Some(wait.as_secs().max(1)))
+        .retry_after(Some(wait.wait.as_secs().max(1)))
         .into_response();
     }
     let caller = match ai_caller(&org_id, &headers).await {
@@ -726,13 +740,18 @@ pub(crate) fn policy_enforced(org_id: &str) -> bool {
 }
 
 /// Whether `user_id` passes the permission check of `method` on `{org_id}/{segments}`.
-pub(crate) async fn may(org_id: &str, user_id: &str, segments: &[&str], method: &str) -> bool {
+pub(crate) async fn try_may(
+    org_id: &str,
+    user_id: &str,
+    segments: &[&str],
+    method: &str,
+) -> Result<bool, AuthzUnavailable> {
     let path: Vec<&str> = std::iter::once(org_id)
         .chain(segments.iter().copied())
         .collect();
     match resolve_permission(&path, method, org_id, "", None) {
         Some(route) => route_allowed(org_id, user_id, route).await,
-        None => false,
+        None => Ok(false),
     }
 }
 
@@ -763,10 +782,10 @@ pub(crate) fn may_manage(rbac_on: bool, is_org_admin: bool) -> bool {
     rbac_on || is_org_admin
 }
 
-async fn evaluate<F, Fut>(org_id: &str, allowed: F) -> Permissions
+async fn evaluate<F, Fut>(org_id: &str, allowed: F) -> Result<Permissions, AuthzUnavailable>
 where
     F: Fn(ResolvedRoute) -> Fut,
-    Fut: Future<Output = bool>,
+    Fut: Future<Output = Result<bool, AuthzUnavailable>>,
 {
     let can = |probe: Probe| {
         let route = probe.route(org_id);
@@ -774,28 +793,32 @@ where
         async move {
             match route {
                 Some(route) => allowed(route).await,
-                None => false,
+                None => Ok(false),
             }
         }
     };
-    Permissions {
-        chat: can(Probe::Chat).await,
-        write: can(Probe::Write).await,
-        share: can(Probe::Share).await,
-        read_shares: can(Probe::ReadShares).await,
-        toolsets: can(Probe::Toolsets).await,
-        history: can(Probe::History).await,
-        tools: can(Probe::Tools).await,
-    }
+    Ok(Permissions {
+        chat: can(Probe::Chat).await?,
+        write: can(Probe::Write).await?,
+        share: can(Probe::Share).await?,
+        read_shares: can(Probe::ReadShares).await?,
+        toolsets: can(Probe::Toolsets).await?,
+        history: can(Probe::History).await?,
+        tools: can(Probe::Tools).await?,
+    })
 }
 
 /// The auth middleware's decision for `route`: bypass, root, else `check_permissions`.
-async fn route_allowed(org_id: &str, user_id: &str, route: ResolvedRoute) -> bool {
+async fn route_allowed(
+    org_id: &str,
+    user_id: &str,
+    route: ResolvedRoute,
+) -> Result<bool, AuthzUnavailable> {
     if route.bypass_check || is_root_user(user_id) {
-        return true;
+        return Ok(true);
     }
     let Some(user) = openobserve_core::users::get_user(Some(org_id), user_id).await else {
-        return false;
+        return Ok(false);
     };
     let auth_info = AuthExtractor {
         auth: String::new(),
@@ -809,8 +832,13 @@ async fn route_allowed(org_id: &str, user_id: &str, route: ResolvedRoute) -> boo
         use_self_parent: route.use_self_parent,
         feature: route.feature,
     };
-    openobserve_core::authz::check_permissions(&user.email, auth_info, user.role, user.is_external)
-        .await
+    openobserve_core::authz::try_check_permissions(
+        &user.email,
+        auth_info,
+        user.role,
+        user.is_external,
+    )
+    .await
 }
 
 /// Never waits on o2-ai once a result exists: an expired one is served while a refresh runs.
@@ -956,22 +984,34 @@ fn test_result(checked: &Checked, elapsed: Duration) -> TestResult {
     }
 }
 
+/// Why a test was refused: how long to wait, and whether only the caller's own recent test of
+/// something else (not `org_id`'s) is what blocks.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TestWait {
+    pub wait: Duration,
+    pub by_user: bool,
+}
+
 /// `Err` carries the wait until both `org_id` and `user_id` may run their next test.
 pub(crate) fn admit_test(
     last: &mut HashMap<String, Instant>,
     org_id: &str,
     user_id: &str,
     now: Instant,
-) -> Result<(), Duration> {
+) -> Result<(), TestWait> {
     let keys = [format!("org:{org_id}"), format!("user:{user_id}")];
-    let wait = keys
-        .iter()
-        .filter_map(|key| last.get(key))
-        .map(|previous| TEST_INTERVAL.saturating_sub(now.saturating_duration_since(*previous)))
-        .max()
-        .unwrap_or_default();
+    let remaining = |key: &String| {
+        last.get(key)
+            .map(|previous| TEST_INTERVAL.saturating_sub(now.saturating_duration_since(*previous)))
+            .unwrap_or_default()
+    };
+    let [by_key, by_user] = [remaining(&keys[0]), remaining(&keys[1])];
+    let wait = by_key.max(by_user);
     if !wait.is_zero() {
-        return Err(wait);
+        return Err(TestWait {
+            wait,
+            by_user: by_key.is_zero(),
+        });
     }
     last.retain(|_, at| now.saturating_duration_since(*at) < TEST_INTERVAL);
     for key in keys {
@@ -981,28 +1021,38 @@ pub(crate) fn admit_test(
 }
 
 /// Ids and names only: listing never decrypts a toolset's secrets. Holds only the toolsets the
-/// caller may list, as the toolsets list does.
-async fn toolset_summaries(org_id: &str, user_id: &str) -> Vec<ToolsetSummary> {
-    let permitted = match permitted_connections(org_id, user_id, "LIST").await {
+/// caller may list, as the toolsets list does; an OpenFGA outage is `Err`, never an empty list.
+async fn toolset_summaries(
+    org_id: &str,
+    user_id: &str,
+) -> Result<Vec<ToolsetSummary>, AuthzUnavailable> {
+    let permitted = match permitted_toolsets(org_id, user_id, "LIST").await {
         Ok(permitted) => permitted,
         Err(e) => {
+            if let Some(outage) = list_unavailable(&e) {
+                return Err(outage);
+            }
             log::warn!(
                 "[org_id:{org_id}] capabilities could not read the AI toolsets the caller may list: {e}"
             );
-            return Vec::new();
+            return Ok(Vec::new());
         }
     };
     match infra::table::org_ai_toolsets::list_names(org_id).await {
-        Ok(toolsets) => toolsets
+        Ok(toolsets) => Ok(toolsets
             .into_iter()
-            .filter(|(id, ..)| {
-                is_ofga_object_visible(org_id, APPROVE_OBJECT_TYPE, id, permitted.as_deref())
+            .filter(|t| {
+                is_ofga_object_visible(org_id, TOOLSET_OBJECT_TYPE, &t.id, permitted.as_deref())
             })
-            .map(|(id, name, enabled)| ToolsetSummary { id, name, enabled })
-            .collect(),
+            .map(|t| ToolsetSummary {
+                id: t.id,
+                name: t.name,
+                enabled: t.enabled,
+            })
+            .collect()),
         Err(e) => {
             log::warn!("[org_id:{org_id}] capabilities could not list AI toolsets: {e}");
-            Vec::new()
+            Ok(Vec::new())
         }
     }
 }
@@ -1124,13 +1174,14 @@ mod tests {
         evaluate(ORG, |route: ResolvedRoute| async move {
             // As `route_allowed`: a bypassed route admits everyone, and its handler filters.
             if route.bypass_check {
-                return true;
+                return Ok(true);
             }
             let (object_type, object_id) = route.o2_type.split_once(':').unwrap();
             assert_eq!(object_id, ORG);
-            role.grants(object_type, &route.method)
+            Ok(role.grants(object_type, &route.method))
         })
         .await
+        .unwrap()
     }
 
     fn fact(id: &str, pickable: bool) -> AgentFact {
@@ -1302,9 +1353,10 @@ mod tests {
             seen.lock()
                 .unwrap()
                 .push((route.o2_type.clone(), route.method.clone()));
-            async { false }
+            async { Ok(false) }
         })
-        .await;
+        .await
+        .unwrap();
         let resolved = |path: &[&str], method: &str| {
             let route = resolve_permission(path, method, ORG, "", None).unwrap();
             (route.o2_type, route.method)
@@ -1326,6 +1378,22 @@ mod tests {
             resolved(&[ORG, "ai", "chats", "s1", "shares"], "POST").0,
             format!("ai_chat_share:{ORG}")
         );
+    }
+
+    #[tokio::test]
+    async fn an_outage_on_any_probe_fails_the_whole_answer() {
+        let outage = openobserve_core::authz::unavailable::AuthzUnavailable {
+            reason: openobserve_core::authz::unavailable::UnavailableReason::Timeout,
+        };
+        let got = evaluate(ORG, |route: ResolvedRoute| async move {
+            if route.method == "GET" {
+                Err(outage)
+            } else {
+                Ok(true)
+            }
+        })
+        .await;
+        assert_eq!(got, Err(outage));
     }
 
     #[tokio::test]
@@ -1948,14 +2016,21 @@ mod tests {
         let start = Instant::now();
         let later = start + Duration::from_secs(4);
         assert!(admit_test(&mut last, ORG, "a@x", start).is_ok());
+        let wait = Duration::from_secs(6);
         assert_eq!(
             admit_test(&mut last, ORG, "b@x", later),
-            Err(Duration::from_secs(6))
+            Err(TestWait {
+                wait,
+                by_user: false
+            })
         );
-        // One admin of many orgs still gets one test per window.
+        // One admin of many orgs still gets one test per window, and the answer says it was them.
         assert_eq!(
             admit_test(&mut last, "other", "a@x", later),
-            Err(Duration::from_secs(6))
+            Err(TestWait {
+                wait,
+                by_user: true
+            })
         );
         assert!(admit_test(&mut last, "other", "b@x", later).is_ok());
         assert!(admit_test(&mut last, ORG, "a@x", start + TEST_INTERVAL).is_ok());

@@ -2,8 +2,7 @@
 //
 // Tests for the LLM Insights panel registry + helpers.
 //
-// Coverage focuses on the two pure helpers (`renderPanelSql` and
-// `pickInterval`) plus invariants on the static `LLM_INSIGHTS_PANELS`
+// Coverage focuses on the pure helper `renderPanelSql` plus invariants on the static `LLM_INSIGHTS_PANELS`
 // array that the renderer depends on (e.g. unique IDs, valid layout
 // spans, table panels declaring columns).
 
@@ -12,12 +11,13 @@ import {
   LLM_INSIGHTS_PANELS,
   renderPanelSql,
   compactSql,
-  pickInterval,
   llmCallUsageSum,
   ERROR_MESSAGE_SQL,
   type LLMPanelDef,
 } from "./llmInsightsPanels";
 import { buildLLMPanelSchema } from "../llmPanelSchema";
+import { formatUnitValue, getUnitValue } from "@/utils/dashboard/convertDataIntoUnitValue";
+import { formatAxisTickValue } from "@/utils/dashboard/axisTickFormat";
 
 describe("renderPanelSql", () => {
   // The placeholders are global — every occurrence must be replaced, not
@@ -258,74 +258,6 @@ describe("compactSql", () => {
   });
 });
 
-describe("pickInterval", () => {
-  // Each branch is exercised with a value safely inside its range.
-  // Thresholds compare `target = seconds/30`; comparison is strict `<`,
-  // so the value at the boundary moves to the *next* bucket.
-
-  // 10 min window: 600s / 30 = 20 → < 30 → "10 seconds"
-  it('returns "10 seconds" for windows under 15 minutes', () => {
-    expect(pickInterval(10 * 60 * 1_000_000)).toBe("10 seconds");
-  });
-
-  // 30 min window: 1800s / 30 = 60 → < 120 → "1 minute"
-  it('returns "1 minute" for windows in [15 min, 1 hr)', () => {
-    expect(pickInterval(30 * 60 * 1_000_000)).toBe("1 minute");
-  });
-
-  // 3 hr window: 10800s / 30 = 360 → < 600 → "5 minutes"
-  it('returns "5 minutes" for windows in [1 hr, 5 hr)', () => {
-    expect(pickInterval(3 * 60 * 60 * 1_000_000)).toBe("5 minutes");
-  });
-
-  // 12 hr window: 43200s / 30 = 1440 → < 1800 → "15 minutes"
-  it('returns "15 minutes" for windows in [5 hr, 15 hr)', () => {
-    expect(pickInterval(12 * 60 * 60 * 1_000_000)).toBe("15 minutes");
-  });
-
-  // 24 hr window: 86400s / 30 = 2880 → < 3600 → "30 minutes"
-  it('returns "30 minutes" for windows in [15 hr, 30 hr)', () => {
-    expect(pickInterval(24 * 60 * 60 * 1_000_000)).toBe("30 minutes");
-  });
-
-  // 5 day window: 432000s / 30 = 14400 → < 21600 → "1 hour"
-  it('returns "1 hour" for windows in [30 hr, 7.5 d)', () => {
-    expect(pickInterval(5 * 24 * 60 * 60 * 1_000_000)).toBe("1 hour");
-  });
-
-  // 14 day window: 1209600s / 30 = 40320 → < 86400 → "6 hours"
-  it('returns "6 hours" for windows in [7.5 d, 30 d)', () => {
-    expect(pickInterval(14 * 24 * 60 * 60 * 1_000_000)).toBe("6 hours");
-  });
-
-  // 60 day window: 5184000s / 30 = 172800 → "1 day"
-  it('returns "1 day" for windows ≥ 30 days', () => {
-    expect(pickInterval(60 * 24 * 60 * 60 * 1_000_000)).toBe("1 day");
-  });
-
-  // Edge: zero / negative durations. The helper isn't designed for these
-  // but should fail gracefully into the smallest bucket so a panel with
-  // bad inputs doesn't crash the page.
-  it("returns smallest bucket for zero / negative durations", () => {
-    expect(pickInterval(0)).toBe("10 seconds");
-    expect(pickInterval(-1)).toBe("10 seconds");
-  });
-
-  // Strict `<` means values exactly at a threshold fall through to the
-  // next bucket. Pin this behaviour so a future tweak (e.g. switching to
-  // `<=`) doesn't silently shift a whole class of windows by one bucket.
-  it("uses strict `<` at every boundary (exact threshold falls through)", () => {
-    // 15 min exactly → target = 30 → first `< 30` fails → "1 minute"
-    expect(pickInterval(15 * 60 * 1_000_000)).toBe("1 minute");
-    // 1 hr exactly → target = 120 → `< 120` fails → "5 minutes"
-    expect(pickInterval(60 * 60 * 1_000_000)).toBe("5 minutes");
-    // 5 hr exactly → target = 600 → `< 600` fails → "15 minutes"
-    expect(pickInterval(5 * 60 * 60 * 1_000_000)).toBe("15 minutes");
-    // 30 day exactly → target = 86_400 → `< 86_400` fails → "1 day"
-    expect(pickInterval(30 * 24 * 60 * 60 * 1_000_000)).toBe("1 day");
-  });
-});
-
 describe("LLM_INSIGHTS_PANELS — registry invariants", () => {
   // The renderer keys panels by `id`. Duplicate ids would produce ambiguous
   // results in the for-each grid render and break Vue's keyed-list updates.
@@ -380,9 +312,13 @@ describe("LLM_INSIGHTS_PANELS — registry invariants", () => {
     const traces = LLM_INSIGHTS_PANELS.find((p) => p.id === "traces-over-time")!;
     expect(traces.type).toBe("stacked-bar");
     const sql = compactSql(traces.query.sql);
-    const errored = "approx_distinct(trace_id) FILTER (WHERE span_status = 'ERROR')";
-    expect(sql).toContain(`approx_distinct(trace_id) - ${errored} as ok`);
-    expect(sql).toContain(`${errored} as errored`);
+    // Each LLM trace once, at its first LLM span, errored if one of its LLM spans is.
+    expect(sql).toContain("histogram(first_ts, '{{interval}}') as ts");
+    expect(sql).toContain("COUNT(*) - SUM(errored) as ok");
+    expect(sql).toContain("SUM(errored) as errored");
+    expect(sql).toContain("MIN(_timestamp) as first_ts");
+    expect(sql).toContain("GROUP BY trace_id");
+    expect(traces.drill).toEqual({ byTraceStart: true, llmSpans: true });
     expect(traces.query.measures?.map((m) => [m.field, m.errored])).toEqual([
       ["ok", false],
       ["errored", true],
@@ -401,18 +337,36 @@ describe("LLM_INSIGHTS_PANELS — registry invariants", () => {
     ]);
   });
 
+  // A mixed stream's non-LLM traces stay out of the bars. Agent attributes sit on every span of an
+  // agent trace, so its errored child span is an LLM span: the per-trace read needs LLM spans only.
+  it("traces-over-time groups only LLM spans per trace, with no semi-join", () => {
+    const traces = LLM_INSIGHTS_PANELS.find((p) => p.id === "traces-over-time")!;
+    const sql = renderPanelSql(traces.query.sql, {
+      stream: "s",
+      startTime: 0,
+      endTime: 1,
+      interval: "1 hour",
+      agentFilter: "gen_ai_agent_name = 'a'",
+    });
+    // The agent filter narrows the per-trace read, not the outer bucketing.
+    expect(sql).toContain(
+      `FROM "s" WHERE gen_ai_operation_name IS NOT NULL AND (gen_ai_agent_name = 'a') GROUP BY trace_id ) GROUP BY ts`,
+    );
+    expect(sql).not.toMatch(/trace_id IN|UNION ALL/);
+  });
+
   // What fails, by message: the rows the errors chart cannot show.
-  it("top-errors groups errored spans by message, most traces first", () => {
+  it("top-errors groups errored spans by message, most traces first, ties in a stable order", () => {
     const top = LLM_INSIGHTS_PANELS.find((p) => p.id === "top-errors")!;
     expect(top.type).toBe("error-table");
-    expect(top.drill).toEqual({ seriesSql: ERROR_MESSAGE_SQL, errored: true });
+    expect(top.drill).toEqual({ seriesSql: ERROR_MESSAGE_SQL, errored: true, llmSpans: true });
     const sql = compactSql(top.query.sql);
     expect(sql).toContain(`${ERROR_MESSAGE_SQL} as message`);
     for (const alias of ["as operation", "as operations", "as traces", "as last_seen"]) {
       expect(sql).toContain(alias);
     }
-    expect(sql).toContain("WHERE span_status = 'ERROR'");
-    expect(sql).toMatch(/ORDER BY traces DESC LIMIT 10$/);
+    expect(sql).toContain("WHERE span_status = 'ERROR' AND gen_ai_operation_name IS NOT NULL");
+    expect(sql).toMatch(/ORDER BY traces DESC, last_seen DESC, message LIMIT 10$/);
   });
 
   it("latency-trend is each model's p95 per time bucket, not stacked", () => {
@@ -487,6 +441,51 @@ describe("LLM_INSIGHTS_PANELS — registry invariants", () => {
       top_results_others: false,
     });
     expect(schemaOf("token-trend").config.top_results).toBeUndefined();
+  });
+
+  describe("value precision", () => {
+    const configOf = (id: string) =>
+      buildLLMPanelSchema({
+        panel: LLM_INSIGHTS_PANELS.find((p) => p.id === id)!,
+        sql: "",
+        stream: "s",
+        t: (k) => k,
+      }).config;
+    // The same call the tooltip and the crosshair label make.
+    const shown = (id: string, value: number) => {
+      const c = configOf(id);
+      return formatUnitValue(getUnitValue(value, c.unit, c.unit_custom, c.decimals));
+    };
+
+    it("traces-over-time shows exact whole counts, never scaled or with decimals", () => {
+      expect(configOf("traces-over-time")).toMatchObject({
+        unit: "custom",
+        unit_custom: "",
+        decimals: 0,
+        y_axis_min_interval: 1,
+      });
+      expect(shown("traces-over-time", 8)).toBe("8");
+      expect(shown("traces-over-time", 1450)).toBe("1450");
+      expect(shown("traces-over-time", 1_450_000)).toBe("1450000");
+      expect(shown("traces-over-time", 0)).toBe("0");
+      const c = configOf("traces-over-time");
+      expect(formatAxisTickValue(1500, c.unit, c.unit_custom, c.decimals, 500)).toBe("1500");
+      expect(formatAxisTickValue(3, c.unit, c.unit_custom, c.decimals, 1)).toBe("3");
+    });
+
+    it("token-trend keeps two decimals so scaled token counts stay precise", () => {
+      const c = configOf("token-trend");
+      expect(c).toMatchObject({ unit: "numbers", decimals: 2 });
+      expect(c.y_axis_min_interval).toBeUndefined();
+      expect(shown("token-trend", 1_450_000)).toBe("1.45M");
+      expect(shown("token-trend", 1450)).toBe("1.45K");
+    });
+
+    it("cost and latency keep two decimals in their own units", () => {
+      expect(configOf("cost-trend")).toMatchObject({ unit: "currency-dollar", decimals: 2 });
+      expect(configOf("latency-trend")).toMatchObject({ unit: "milliseconds", decimals: 2 });
+      expect(configOf("cost-trend").y_axis_min_interval).toBeUndefined();
+    });
   });
 });
 

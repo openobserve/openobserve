@@ -59,6 +59,7 @@ import { useI18nTyped } from "@/types/i18n";
 import { unpricedModelsQuery } from "@/services/model_pricing.queries";
 import { forbiddenState } from "@/utils/featureGate";
 import { useLlmTraceStreams } from "@/enterprise/composables/useLlmTraceStreams";
+import { rememberScope, storedScope } from "@/enterprise/composables/useAgentScope";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { timestampToTimezoneDate } from "@/utils/timezone";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
@@ -145,9 +146,10 @@ watch(unpricedQuery.error, (e: any) => {
   });
 });
 
-/** Reads `?stream=` from a link or a reload. */
+/** Reads `?stream=` from a link or a reload, else the stream picked on the other AI pages. */
 function applyRouteStream() {
-  const s = router.currentRoute.value.query.stream;
+  const q = router.currentRoute.value.query.stream;
+  const s = typeof q === "string" && q ? q : (storedScope()?.stream ?? "");
   // Before the list loads, the loader keeps a valid name and clamps an unknown one.
   if (typeof s === "string" && s && (!streamsLoaded.value || streams.value.includes(s))) {
     stream.value = s;
@@ -168,6 +170,8 @@ function applyRouteStream() {
 
 function onStreamChange(s: string) {
   stream.value = s;
+  // Pages that read the scope drop an agent, env or version the new stream lacks, so keep them.
+  rememberScope({ agent: "", env: "", version: "", ...storedScope(), stream: s });
   router.replace({ query: { ...router.currentRoute.value.query, stream: s } });
 }
 

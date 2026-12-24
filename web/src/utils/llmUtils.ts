@@ -21,6 +21,9 @@
 
 import type { TranslateFn } from "@/types/i18n";
 
+/** When an event happened, in an AI table cell; OTimeCell's tooltip carries the full datetime. */
+export const LLM_EVENT_TIME_FORMAT = "MMM d, HH:mm";
+
 export interface UsageDetails {
   input: number;
   output: number;
@@ -185,15 +188,12 @@ export function parseModelParameters(value: any): Record<string, any> {
   }
 }
 
-/**
- * Format cost for display
- * LLM costs are often sub-cent, so we use 4 decimal places
- */
+/** Four places below a cent, so sub-cent LLM spend never reads as a free $0.00. */
 export function formatCost(cost: number): string {
   if (cost === 0) return "0.00";
   if (cost < 0.0001) return "<0.0001";
-
-  return `${cost.toFixed(4)}`;
+  if (cost < 0.01) return cost.toFixed(4);
+  return cost.toFixed(2);
 }
 
 /**
@@ -418,25 +418,6 @@ export function parseEvaluationScores(data: any): EvaluationScores | null {
 }
 
 /**
- * Format evaluation score as percentage for display
- */
-export function formatScore(score: number | null): string {
-  if (score == null) return "N/A";
-  return `${(score * 100).toFixed(0)}%`;
-}
-
-/**
- * Get color for quality score badge
- * Green for good (>= 0.7), yellow for medium (>= 0.4), red for poor
- */
-export function getQualityScoreColor(score: number | null): string {
-  if (score == null) return "grey";
-  if (score >= 0.7) return "green";
-  if (score >= 0.4) return "orange";
-  return "red";
-}
-
-/**
  * Get color for observation type badge
  */
 export function getObservationTypeColor(type: string | null | undefined): string {
@@ -512,14 +493,7 @@ export function formatModelParameters(params: Record<string, any>, t: TranslateF
     .join("\n");
 }
 
-/**
- * Truncate session ID for display
- */
-export function truncateSessionId(sessionId: string, maxLength: number = 16): string {
-  if (!sessionId) return "N/A";
-  if (sessionId.length <= maxLength) return sessionId;
-
-  // Show first 8 and last 8 characters with ellipsis
-  const half = Math.floor((maxLength - 3) / 2);
-  return `${sessionId.substring(0, half)}...${sessionId.substring(sessionId.length - half)}`;
+/** Opaque user ids shrink to a recognisable prefix; emails and short ids stay whole (undefined). */
+export function shortUserId(id: string): string | undefined {
+  return id && !id.includes("@") && id.length > 12 ? id.slice(0, 8) : undefined;
 }

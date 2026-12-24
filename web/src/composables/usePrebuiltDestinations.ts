@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import appConfig from "@/aws-exports";
 import { saveDestinationMutation } from "@/services/alert_destination.queries";
 import { useMutation } from "@tanstack/vue-query";
 import { ref, computed, watch } from "vue";
@@ -35,6 +36,13 @@ import {
   getPrebuiltTypesByCategory,
 } from "@/utils/prebuilt-templates";
 import { jiraKeepsSavedToken, jiraSetupRequest } from "@/utils/prebuilt-templates/jira";
+import {
+  servicenowExplains,
+  servicenowMergeSignIn,
+  servicenowSignIn,
+  servicenowSignInIssues,
+  servicenowUsesField,
+} from "@/utils/prebuilt-templates/servicenow";
 
 /**
  * System Templates Architecture:
@@ -55,6 +63,18 @@ import type { Destination, Template } from "@/ts/interfaces/alert";
 // Store
 import { useStore } from "vuex";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { hasRef, refErrorText, refusedFieldText } from "@/components/secrets/secretRefs";
+import { isAuthzOutageError } from "@/utils/authzOutage";
+
+const holdsRef = (value: unknown): boolean => typeof value === "string" && hasRef(value);
+
+const enterpriseSignIn = (credentials: Record<string, unknown>) =>
+  servicenowSignIn(credentials, appConfig.isEnterprise === "true");
+
+const signServiceNow = (
+  credentials: Record<string, unknown>,
+  request: { headers: Record<string, string>; metadata: Record<string, string> },
+) => servicenowMergeSignIn(enterpriseSignIn(credentials), credentials, request);
 
 export interface SlackSetupMetadata {
   setup_method: "oauth" | "manifest" | "webhook";
@@ -80,6 +100,17 @@ const persistedCredentialMetadata = (
   }
 
   return metadata;
+};
+
+const persistedCredentialDefaults = (type: string): Record<string, string> => {
+  const fields = getPrebuiltConfig(type)?.credentialFields ?? [];
+  const defaults: Record<string, string> = {};
+  for (const field of fields) {
+    if (field.persistInMetadata === true && field.defaultValue !== undefined) {
+      defaults[`credential_${field.key}`] = field.defaultValue;
+    }
+  }
+  return defaults;
 };
 
 const slackSetupMetadata = (type: string, setup?: SlackSetupMetadata): Record<string, string> => {
@@ -112,6 +143,8 @@ const buildDestinationMetadata = (
   setup?: SlackSetupMetadata,
 ): Record<string, string> => ({
   prebuilt_type: type,
+  // A field left empty sends its default, so a live send renders what Test showed.
+  ...persistedCredentialDefaults(type),
   ...persistedCredentialMetadata(type, credentials),
   ...generatePrebuiltMetadata(type, credentials),
   ...slackSetupMetadata(type, setup),
@@ -247,12 +280,14 @@ export function usePrebuiltDestinations() {
     }
 
     const errors: Record<string, string> = {};
+    const servicenow = type === "servicenow" ? enterpriseSignIn(credentials) : null;
 
     // Validate each credential field
     for (const field of config.credentialFields) {
       const value = credentials[field.key];
 
       if (type === "jira" && field.key === "token" && jiraKeepsSavedToken(credentials)) continue;
+      if (servicenow && !servicenowUsesField(servicenow, field.key)) continue;
 
       // Check required fields
       if (field.required && (!value || value.toString().trim() === "")) {
@@ -277,6 +312,10 @@ export function usePrebuiltDestinations() {
       }
     }
 
+    for (const issue of servicenow ? servicenowSignInIssues(servicenow, credentials) : []) {
+      errors[issue.field] ??= t(issue.messageKey, issue.params ?? {});
+    }
+
     return {
       isValid: Object.keys(errors).length === 0,
       errors,
@@ -287,8 +326,14 @@ export function usePrebuiltDestinations() {
    * Generate preview data for template preview
    */
   async function generatePreview(type: string, credentials?: Record<string, any>): Promise<string> {
+    const templateBody = await prebuiltTemplateBody(type);
+    return templateBody === null ? "" : fillSampleData(templateBody, credentials, type);
+  }
+
+  /** The prebuilt type's template body as stored, placeholders unfilled; null for an unknown type. */
+  async function prebuiltTemplateBody(type: string): Promise<string | null> {
     const config = getPrebuiltConfig(type);
-    if (!config) return "";
+    if (!config) return null;
 
     // Ensure system templates are fetched
     await fetchSystemTemplates();
@@ -315,7 +360,7 @@ export function usePrebuiltDestinations() {
       }
     }
 
-    return fillSampleData(templateBody, credentials);
+    return templateBody;
   }
 
   /**
@@ -326,7 +371,11 @@ export function usePrebuiltDestinations() {
    * so a JSON template stays valid JSON once filled; credential overrides are
    * user text and are inserted as given.
    */
-  function fillSampleData(templateBody: string, credentials?: Record<string, any>): string {
+  function fillSampleData(
+    templateBody: string,
+    credentials?: Record<string, unknown>,
+    type?: string,
+  ): string {
     // Generate realistic alert URL using current browser context
     const baseUrl = window.location.origin;
     const orgId = organizationIdentifier.value;
@@ -375,37 +424,53 @@ export function usePrebuiltDestinations() {
     if (credentials) {
       // Map credential keys to template placeholder names
       if (credentials.integrationKey) {
-        sampleData.integration_key = credentials.integrationKey;
-        sampleData.routing_key = credentials.integrationKey;
+        sampleData.integration_key = String(credentials.integrationKey);
+        sampleData.routing_key = String(credentials.integrationKey);
       }
       if (credentials.severity) {
-        sampleData.severity = credentials.severity;
+        sampleData.severity = String(credentials.severity);
       }
       if (credentials.apiKey) {
-        sampleData.api_key = credentials.apiKey;
+        sampleData.api_key = String(credentials.apiKey);
       }
       if (credentials.assignmentGroup) {
-        sampleData.assignment_group = credentials.assignmentGroup;
+        sampleData.assignment_group = String(credentials.assignmentGroup);
       }
+    }
+
+    // Config defaults fill first, then the value persisted for this destination overrides.
+    if (type) {
+      Object.assign(
+        sampleData,
+        persistedCredentialDefaults(type),
+        persistedCredentialMetadata(type, credentials ?? {}),
+      );
     }
 
     // Replace placeholders in the template with sample data
     let filled = templateBody;
     for (const [key, value] of Object.entries(sampleData)) {
       const regex = new RegExp(`{${key}}`, "g");
-      filled = filled.replace(regex, value);
+      filled = filled.replace(regex, () => value);
     }
 
     return filled;
   }
 
-  /**
-   * Test a prebuilt destination by sending a sample notification
-   */
+  /** A refused secret ref names its reason; any other failure shows the server's own text. */
+  const testFailureText = (error: unknown): I18nText =>
+    refErrorText(
+      t,
+      (error as { response?: { data?: { secret_error?: string } } })?.response?.data?.secret_error,
+    ) ?? requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError"));
+
+  /** `name` is the saved destination whose refs are checked; only ServiceNow sends `customHeaders`. */
   async function testDestination(
     type: string,
     credentials: Record<string, any>,
     template?: string,
+    name?: string,
+    customHeaders: Record<string, string> = {},
   ): Promise<TestResult> {
     const requestVersion = ++testRequestVersion;
     try {
@@ -421,6 +486,19 @@ export function usePrebuiltDestinations() {
           timestamp: Date.now(),
         };
         return publishTestResult(requestVersion, result);
+      }
+
+      // The Basic header is base64-encoded here, so a ref in it would go out as text.
+      if (
+        type === "servicenow" &&
+        enterpriseSignIn(credentials) === "typed" &&
+        [credentials.username, credentials.password].some(holdsRef)
+      ) {
+        return publishTestResult(requestVersion, {
+          success: false,
+          error: refusedFieldText(t),
+          timestamp: Date.now(),
+        });
       }
 
       const config = getPrebuiltConfig(type);
@@ -456,12 +534,12 @@ export function usePrebuiltDestinations() {
 
       const testUrl = generateDestinationUrl(type, credentials);
       const testHeaders = generateDestinationHeaders(type, credentials);
-      const testBody = template
-        ? await renderTemplateBody(template, { type, credentials })
-        : await generatePreview(type, credentials);
 
       // For email type, send email-specific test request to backend
       if (type === "email") {
+        const testBody = template
+          ? await renderTemplateBody(template, { type, credentials })
+          : await generatePreview(type, credentials);
         const emailRecipients = parseEmailRecipients(credentials.recipients);
 
         const testResult = await alertDestinationService.test({
@@ -482,14 +560,30 @@ export function usePrebuiltDestinations() {
         return publishTestResult(requestVersion, result);
       }
 
-      // Send test request via backend
+      // The server fills the template from the metadata, so a ref in a credential is resolved, never sent as text.
+      const testBody = template
+        ? await renderTemplateBody(template, { type, credentials }, true)
+        : ((await prebuiltTemplateBody(type)) ?? "");
+      const unsigned = {
+        headers: testHeaders,
+        metadata: buildDestinationMetadata(type, credentials),
+      };
+      const signed =
+        type === "servicenow"
+          ? signServiceNow(credentials, {
+              ...unsigned,
+              headers: { ...testHeaders, ...customHeaders },
+            })
+          : unsigned;
       const testResult = await alertDestinationService.test({
         org_identifier: organizationIdentifier.value,
         data: {
           url: testUrl,
           method: config.method,
-          headers: testHeaders,
+          headers: signed.headers,
           body: testBody,
+          metadata: signed.metadata,
+          ...(name ? { name } : {}),
         },
       });
 
@@ -500,14 +594,17 @@ export function usePrebuiltDestinations() {
         statusCode: testResult.data.statusCode,
         genericSample: !template,
       };
+      if (
+        type === "servicenow" &&
+        servicenowExplains(enterpriseSignIn(credentials), result.statusCode)
+      ) {
+        result.explained = true;
+      }
       return publishTestResult(requestVersion, result);
     } catch (error: unknown) {
       const result: TestResult = {
         success: false,
-        error:
-          error instanceof Error && error.message
-            ? error.message
-            : t("alerts.prebuilt.testFailedUnknownError"),
+        error: testFailureText(error),
         timestamp: Date.now(),
       };
 
@@ -517,15 +614,12 @@ export function usePrebuiltDestinations() {
     }
   }
 
-  /**
-   * Render a user template the way a custom Web Hook destination sends it. The
-   * template is always fetched by name, so a recent edit is used rather than a
-   * cached copy. A content template is rendered by the backend for the webhook
-   * channel; a raw body gets sample values. Errors propagate to the caller.
-   */
+  /** Render a template, fetched by name so a recent edit is used, as its destination sends it.
+   * A raw body gets sample values, or stays unfilled for the server to fill when `unfilled`. */
   async function renderTemplateBody(
     name: string,
     prebuilt?: { type: string; credentials: Record<string, any> },
+    unfilled = false,
   ): Promise<string> {
     const response = await templatesService.get_by_name({
       org_identifier: organizationIdentifier.value,
@@ -546,10 +640,12 @@ export function usePrebuiltDestinations() {
       const payload = preview.data.payload;
       if (channel === "email") return payload.html;
       // The server renderer leaves the integration key to the destination.
-      if (channel === "pagerduty") payload.routing_key = prebuilt?.credentials.integrationKey;
+      if (channel === "pagerduty")
+        payload.routing_key = unfilled ? "{routing_key}" : prebuilt?.credentials.integrationKey;
       return JSON.stringify(payload, null, 2);
     }
-    return fillSampleData(String(template.body ?? ""), prebuilt?.credentials);
+    const body = String(template.body ?? "");
+    return unfilled ? body : fillSampleData(body, prebuilt?.credentials, prebuilt?.type);
   }
 
   /**
@@ -562,6 +658,8 @@ export function usePrebuiltDestinations() {
     headers: Record<string, string>;
     skipTlsVerify: boolean;
     template?: string;
+    /** The saved destination under edit, so its refs are checked as that destination's. */
+    name?: string;
   }): Promise<TestResult> {
     const requestVersion = ++testRequestVersion;
     const missingField = (field: I18nText): TestResult =>
@@ -594,6 +692,7 @@ export function usePrebuiltDestinations() {
           headers,
           body,
           skipTlsVerify: input.skipTlsVerify,
+          ...(input.name ? { name: input.name } : {}),
         },
       });
 
@@ -607,7 +706,7 @@ export function usePrebuiltDestinations() {
     } catch (error: unknown) {
       const result: TestResult = {
         success: false,
-        error: requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
+        error: testFailureText(error),
         timestamp: Date.now(),
       };
 
@@ -615,6 +714,20 @@ export function usePrebuiltDestinations() {
     } finally {
       if (requestVersion === testRequestVersion) isTestInProgress.value = false;
     }
+  }
+
+  function reportSaveError(error: any, silentStatuses: number[] = [403]) {
+    const refRefusal = refErrorText(t, error?.response?.data?.secret_error);
+    if (
+      !refRefusal &&
+      (silentStatuses.includes(error?.response?.status) || isAuthzOutageError(error))
+    )
+      return;
+    toast({
+      variant: "error",
+      message:
+        refRefusal ?? requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
+    });
   }
 
   /**
@@ -690,13 +803,8 @@ export function usePrebuiltDestinations() {
           metadata: buildDestinationMetadata(type, credentials, setup),
         };
 
-        // Special handling for ServiceNow - encode Basic Auth in Authorization header
-        if (type === "servicenow" && credentials.username && credentials.password) {
-          const authString = btoa(`${credentials.username}:${credentials.password}`);
-          destinationData.headers = {
-            ...destinationData.headers,
-            Authorization: `Basic ${authString}`,
-          };
+        if (type === "servicenow") {
+          Object.assign(destinationData, signServiceNow(credentials, destinationData));
         }
       }
 
@@ -707,12 +815,8 @@ export function usePrebuiltDestinations() {
         variant: "success",
         message: t("alert_destinations.saved"),
       });
-    } catch (error: any) {
-      if (error?.response?.status == 403) throw error;
-      toast({
-        variant: "error",
-        message: requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
-      });
+    } catch (error) {
+      reportSaveError(error);
       throw error;
     } finally {
       isLoading.value = false;
@@ -736,6 +840,7 @@ export function usePrebuiltDestinations() {
     skipTlsVerify: boolean = false,
     templateOverride?: string,
     setup?: SlackSetupMetadata,
+    revision?: string,
   ): Promise<void> {
     try {
       isLoading.value = true;
@@ -785,15 +890,7 @@ export function usePrebuiltDestinations() {
         };
 
         if (type === "servicenow") {
-          // Only overwrite Authorization when both username and password are provided.
-          // If either is missing, preserve the existing stored header.
-          if (credentials.username && credentials.password) {
-            const authString = btoa(`${credentials.username}:${credentials.password}`);
-            destinationData.headers = {
-              ...destinationData.headers,
-              Authorization: `Basic ${authString}`,
-            };
-          }
+          Object.assign(destinationData, signServiceNow(credentials, destinationData));
         }
         // For Opsgenie, drop the Authorization header when apiKey is blank so the
         // existing stored value is preserved. generateDestinationHeaders always
@@ -809,18 +906,16 @@ export function usePrebuiltDestinations() {
       await updateDestinationWrite.mutateAsync({
         destination_name: originalName,
         data: destinationData,
+        revision,
       });
 
       toast({
         variant: "success",
         message: t("alert_destinations.saved"),
       });
-    } catch (error: any) {
-      if (error?.response?.status == 403) throw error;
-      toast({
-        variant: "error",
-        message: requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
-      });
+    } catch (error) {
+      // A stale form is reloaded by the form itself, which says why.
+      reportSaveError(error, [403, 412]);
       throw error;
     } finally {
       isLoading.value = false;
@@ -876,13 +971,8 @@ export function usePrebuiltDestinations() {
         variant: "success",
         message: t("alerts.prebuilt.conversionSuccess"),
       });
-    } catch (error: any) {
-      if (error?.response?.status == 403) throw error;
-      console.error("Failed to convert destination:", error);
-      toast({
-        variant: "error",
-        message: error.response?.data?.error || error.response?.data?.message || error.message,
-      });
+    } catch (error) {
+      reportSaveError(error);
       throw error;
     } finally {
       isLoading.value = false;

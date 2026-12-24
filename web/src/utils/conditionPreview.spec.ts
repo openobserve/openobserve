@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect } from "vitest";
-import { buildConditionPreview, getTruncatedConditions } from "@/utils/conditionPreview";
+import { buildConditionPreview } from "@/utils/conditionPreview";
 
 // V2 condition leaf helper
 const cond = (column: string, operator: string, value: any, logicalOperator?: string) => ({
@@ -375,7 +375,7 @@ describe("buildConditionPreview", () => {
       expect(buildConditionPreview({ operator: "=", value: "1" })).toBe("");
     });
 
-    it("handles a flattened workflow alert field", () => {
+    it("handles a flattened nested field", () => {
       expect(
         buildConditionPreview({
           column: "meta_alert_name",
@@ -421,67 +421,6 @@ describe("buildConditionPreview", () => {
     it("returns an empty string when nothing survives the filter", () => {
       expect(buildConditionPreview([{}, { column: "a" }])).toBe("");
     });
-  });
-});
-
-describe("getTruncatedConditions", () => {
-  it("returns the full preview when it is within the default max length of 20", () => {
-    expect(getTruncatedConditions({ column: "a", operator: "=", value: "1" })).toBe("a = '1'");
-  });
-
-  it("truncates and appends an ellipsis past the default max length", () => {
-    const node = {
-      column: "meta_alert_name",
-      operator: "=",
-      value: "High Error Rate",
-    };
-    const full = "meta_alert_name = 'High Error Rate'";
-    expect(getTruncatedConditions(node)).toBe(full.substring(0, 20) + "...");
-    expect(getTruncatedConditions(node)).toBe("meta_alert_name = 'H...");
-  });
-
-  it("does not truncate at exactly the max length (boundary)", () => {
-    // "abcdefghij = 'xyz'" -> 18 chars; pad to exactly 20
-    const node = { column: "abcdefghijkl", operator: "=", value: "xyz" };
-    const text = buildConditionPreview(node);
-    expect(text).toHaveLength(20);
-    expect(getTruncatedConditions(node)).toBe(text);
-    expect(getTruncatedConditions(node)).not.toContain("...");
-  });
-
-  it("truncates at one char past the max length (boundary)", () => {
-    const node = { column: "abcdefghijklm", operator: "=", value: "xyz" };
-    expect(buildConditionPreview(node)).toHaveLength(21);
-    expect(getTruncatedConditions(node)).toBe(buildConditionPreview(node).substring(0, 20) + "...");
-  });
-
-  it("honours a custom maxLength", () => {
-    const node = { column: "abcdef", operator: "=", value: "1" };
-    expect(getTruncatedConditions(node, 5)).toBe("abcde...");
-  });
-
-  it("truncates everything when maxLength is 0", () => {
-    const node = { column: "a", operator: "=", value: "1" };
-    expect(getTruncatedConditions(node, 0)).toBe("...");
-  });
-
-  it("returns an empty string for null input", () => {
-    expect(getTruncatedConditions(null)).toBe("");
-  });
-
-  it("returns an empty string for undefined input", () => {
-    expect(getTruncatedConditions(undefined)).toBe("");
-  });
-
-  it("returns an empty string for an unrecognised node", () => {
-    expect(getTruncatedConditions({})).toBe("");
-  });
-
-  it("truncates a long V2 group preview", () => {
-    const node = group([cond("status_code", ">=", 500), cond("host", "=", "web-01", "AND")]);
-    const full = buildConditionPreview(node);
-    expect(full.length).toBeGreaterThan(20);
-    expect(getTruncatedConditions(node)).toBe(full.substring(0, 20) + "...");
   });
 });
 

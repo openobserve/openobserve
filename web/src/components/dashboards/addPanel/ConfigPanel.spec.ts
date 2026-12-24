@@ -414,6 +414,26 @@ describe("ConfigPanel", () => {
       expect("decimals" in config).toBe(false);
     });
 
+    it("caps typed decimals at 100 and at 0, and shows the capped value in the field", async () => {
+      wrapper = createWrapper();
+      const config = wrapper.vm.dashboardPanelData.data.config;
+      const decimalsInput = wrapper.findComponent('[data-test="dashboard-config-decimals"]');
+      const field = decimalsInput.find("input").element as HTMLInputElement;
+
+      for (const [typed, kept] of [
+        [101, 100],
+        [1000, 100],
+        [-5, 0],
+        [7, 7],
+      ]) {
+        field.value = String(typed);
+        await decimalsInput.vm.$emit("update:modelValue", typed);
+        await flushPromises();
+        expect(config.decimals).toBe(kept);
+        expect(field.value).toBe(String(kept));
+      }
+    });
+
     it("should handle empty description", () => {
       // Create fresh mock data with empty description to ensure test isolation
       const freshMockData = {

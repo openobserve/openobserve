@@ -60,6 +60,11 @@ pub const SKIP_ROUTES: &[SkipRoute] = &[
         "/api/v2/{org_id}/ai/memory/agent_edits",
         "o2-ai drops an assistant memory write on a 429",
     ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/v2/{org_id}/ai/toolsets/evaluate",
+        "o2-ai denies an assistant's toolset tool call on a 429",
+    ),
     SkipRoute::new(&["GET"], "/api/{org_id}/ratelimit/api_modules", QUOTA_PAGE),
     SkipRoute::new(&["GET"], "/api/{org_id}/ratelimit/module_list", QUOTA_PAGE),
     SkipRoute::new(&["GET"], "/api/{org_id}/ratelimit/role_list", QUOTA_PAGE),
@@ -115,16 +120,6 @@ pub const SKIP_ROUTES: &[SkipRoute] = &[
     SkipRoute::new(
         &["POST"],
         "/api/v2/{org_id}/oncall/ack/voice/{token}",
-        THIRD_PARTY,
-    ),
-    SkipRoute::new(
-        &["POST"],
-        "/api/v2/{org_id}/workflows/hooks/{trigger_id}",
-        THIRD_PARTY,
-    ),
-    SkipRoute::new(
-        &["GET"],
-        "/api/v2/{org_id}/workflows/hooks/{trigger_id}/runs/{run_id}",
         THIRD_PARTY,
     ),
     SkipRoute::new(
@@ -375,6 +370,7 @@ mod tests {
                 "/api/v2/org1/autoresolve/runs/r1/steps/s1/result",
             ),
             (Method::POST, "/api/v2/org1/ai/memory/agent_edits"),
+            (Method::POST, "/api/v2/org1/ai/toolsets/evaluate"),
             (Method::GET, "/api/org1/ratelimit/api_modules"),
             (Method::GET, "/api/org1/ratelimit/module_list"),
             (Method::GET, "/api/org1/ratelimit/role_list"),
@@ -441,6 +437,7 @@ mod tests {
             (Method::DELETE, "/api/status_pages_public/s1"),
             (Method::GET, "/api/org1/dashboards/ratelimit/x"),
             (Method::GET, "/api/v2/org1/ai/memory/agent_edits"),
+            (Method::GET, "/api/v2/org1/ai/toolsets/evaluate"),
             (Method::POST, "/api/org1/slack/events"),
             (Method::POST, "/api/org1/slack/install/start"),
             (

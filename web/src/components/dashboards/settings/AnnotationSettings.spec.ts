@@ -36,8 +36,13 @@ vi.mock("@/utils/commons", () => ({
   updateDashboard: vi.fn(),
 }));
 
+const streams = vi.hoisted(() => ({ search: vi.fn(), cancel: vi.fn() }));
+vi.mock("@/composables/useStreamingSearch", async () => {
+  const { streamSearchMock } = await import("@/test/unit/helpers/streamSearch");
+  return { default: () => streamSearchMock(streams.search, streams.cancel) };
+});
 vi.mock("@/services/search", () => ({
-  default: { search: vi.fn() },
+  default: { result_schema: vi.fn() },
 }));
 
 // Defaults to the real implementation; one test below overrides it to simulate a slow-loading variable.
@@ -88,6 +93,8 @@ import {
   runAnnotationSourceQuery,
   type AnnotationQueryVariable,
 } from "@/composables/dashboard/useDashboardAnnotationSources";
+
+const { search } = streams;
 
 const deploys: AnnotationSource = {
   id: "deploys",
@@ -203,7 +210,8 @@ describe("AnnotationSettings", () => {
     vi.mocked(updateDashboard)
       .mockReset()
       .mockResolvedValue({} as never);
-    vi.mocked(searchService.search).mockReset();
+    search.mockReset().mockResolvedValue([]);
+    vi.mocked(searchService.result_schema).mockReset().mockRejectedValue(new Error("not planned"));
     vi.mocked(runAnnotationSourceQuery).mockClear();
     Object.values(notifications).forEach((fn) => fn.mockReset());
     store.state.selectedOrganization = {
@@ -256,7 +264,7 @@ describe("AnnotationSettings", () => {
     vi.mocked(getDashboard)
       .mockResolvedValueOnce(dashboardWith([deploys]))
       .mockResolvedValueOnce(dashboardWith(atCap));
-    vi.mocked(searchService.search).mockResolvedValue({ data: { hits: [] } } as never);
+    search.mockResolvedValue([]);
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
@@ -342,7 +350,7 @@ describe("AnnotationSettings", () => {
 
   it("allows renaming a source back to its own unchanged name while editing", async () => {
     vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys, calendarEvents]));
-    vi.mocked(searchService.search).mockResolvedValue({ data: { hits: [] } } as never);
+    search.mockResolvedValue([]);
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
@@ -481,9 +489,7 @@ describe("AnnotationSettings", () => {
     vi.mocked(getDashboard).mockResolvedValue(
       dashboardWith([{ ...deploys, description: "by {who}" }]),
     );
-    vi.mocked(searchService.search).mockResolvedValue({
-      data: { hits: [{ _timestamp: 1_700_000_000_000_000, service: "checkout" }] },
-    } as never);
+    search.mockResolvedValue([{ _timestamp: 1_700_000_000_000_000, service: "checkout" }]);
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
@@ -491,8 +497,8 @@ describe("AnnotationSettings", () => {
     await wrapper!.find('[data-test="dashboard-annotation-source-run"]').trigger("click");
     await flushPromises();
 
-    expect(searchService.search).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(searchService.search).mock.calls[0][0].query.query.size).toBe(10);
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(search.mock.calls[0][0].size).toBe(10);
     const preview = wrapper!.find('[data-test="dashboard-annotation-source-preview"]');
     expect(preview.text()).toContain("checkout");
     expect(preview.text()).toContain(
@@ -512,9 +518,7 @@ describe("AnnotationSettings", () => {
         },
       ]),
     );
-    vi.mocked(searchService.search).mockResolvedValue({
-      data: { hits: [{ _timestamp: 1_700_000_000_000_000, service: "checkout" }] },
-    } as never);
+    search.mockResolvedValue([{ _timestamp: 1_700_000_000_000_000, service: "checkout" }]);
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
@@ -525,7 +529,7 @@ describe("AnnotationSettings", () => {
 
     await wrapper!.find('[data-test="dashboard-annotation-source-run"]').trigger("click");
     await flushPromises();
-    expect(vi.mocked(searchService.search).mock.calls[0][0].query.query.sql).toBe(
+    expect(search.mock.calls[0][0].sql).toBe(
       `SELECT _timestamp, service\nFROM k8s_events\nWHERE event = 'deploy'\nORDER BY _timestamp DESC`,
     );
     expect(wrapper!.text()).not.toContain("No rows in the current time range.");
@@ -552,9 +556,7 @@ describe("AnnotationSettings", () => {
         },
       ]),
     );
-    vi.mocked(searchService.search).mockResolvedValue({
-      data: { hits: [{ _timestamp: 1_700_000_000_000_000, service: "checkout" }] },
-    } as never);
+    search.mockResolvedValue([{ _timestamp: 1_700_000_000_000_000, service: "checkout" }]);
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
@@ -569,7 +571,7 @@ describe("AnnotationSettings", () => {
 
   it("resets filters on a stream type change, since they were built against the old stream's columns", async () => {
     vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
-    vi.mocked(searchService.search).mockResolvedValue({ data: { hits: [] } } as never);
+    search.mockResolvedValue([]);
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
@@ -592,7 +594,7 @@ describe("AnnotationSettings", () => {
 
   it("resets filters on a direct stream change too", async () => {
     vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
-    vi.mocked(searchService.search).mockResolvedValue({ data: { hits: [] } } as never);
+    search.mockResolvedValue([]);
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
@@ -652,7 +654,7 @@ describe("AnnotationSettings", () => {
   it("resolves a $variable stream to its current value for the schema lookup and the Run query", async () => {
     streamsApi.getStream.mockReset().mockResolvedValue({ schema: [{ name: "service" }] });
     vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
-    vi.mocked(searchService.search).mockResolvedValue({ data: { hits: [] } } as never);
+    search.mockResolvedValue([]);
     await mountSettings([{ name: "env", value: "k8s_events" }]);
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
@@ -667,9 +669,7 @@ describe("AnnotationSettings", () => {
 
     await wrapper!.find('[data-test="dashboard-annotation-source-run"]').trigger("click");
     await flushPromises();
-    expect(vi.mocked(searchService.search).mock.calls[0][0].query.query.sql).toContain(
-      `FROM "k8s_events"`,
-    );
+    expect(search.mock.calls[0][0].sql).toContain(`FROM "k8s_events"`);
   });
 
   it("offers a dashboard variable as a filter value", async () => {
@@ -708,15 +708,173 @@ describe("AnnotationSettings", () => {
         { label: "ends", value: "ends" },
       ]),
     );
-    expect(searchService.search).not.toHaveBeenCalled();
+    expect(search).not.toHaveBeenCalled();
+  });
+
+  it("offers number fields and names of unknown type for the end time, and takes a typed name", async () => {
+    streamsApi.getStream.mockReset().mockResolvedValue({
+      schema: [
+        { name: "_timestamp", type: "Int64" },
+        { name: "service", type: "Utf8" },
+        { name: "event", type: "Utf8" },
+        { name: "end_us", type: "Int64" },
+        { name: "finished_at", type: "Utf8" },
+      ],
+    });
+    vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
+    await mountSettings([{ name: "env", value: "prod" }]);
+    await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
+    await flushPromises();
+    const endField = () =>
+      form().findComponent<typeof OFormSelect>(
+        '[data-test="dashboard-annotation-source-end-time-field"]',
+      );
+    expect(endField().props("options")).toEqual([{ label: "end_us", value: "end_us" }]);
+
+    await endField().find("button").trigger("click");
+    await flushPromises();
+    const searchBox = document.body.querySelector<HTMLInputElement>(
+      '[data-test="dashboard-annotation-source-end-time-field-search"]',
+    )!;
+    searchBox.value = "finished_at";
+    searchBox.dispatchEvent(new Event("input", { bubbles: true }));
+    await flushPromises();
+    searchBox.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await flushPromises();
+    expect(document.body.textContent).not.toContain("Type a field name and press Enter to use it.");
+    await submit();
+    await vi.waitFor(() => expect(updateDashboard).toHaveBeenCalledTimes(1));
+    expect(search.mock.calls[0][0].sql).toContain("SELECT _timestamp, service, finished_at");
+    expect(lastSavedSources()?.[0].endTimeField).toBe("finished_at");
+  });
+
+  it("hands the filter builder each field's type and queries numbers unquoted", async () => {
+    streamsApi.getStream.mockReset().mockResolvedValue({
+      schema: [
+        { name: "service", type: "Utf8" },
+        { name: "latency", type: "Int64" },
+      ],
+    });
+    vi.mocked(getDashboard).mockResolvedValue(
+      dashboardWith([{ ...deploys, filters: filterGroup([filterLeaf("latency", ">", "140")]) }]),
+    );
+    await mountSettings();
+    await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
+    await flushPromises();
+    expect(form().findComponent({ name: "FilterBuilder" }).props("fields")).toEqual([
+      { name: "$env", label: "$env (variable)", type: "string" },
+      { name: "service", label: "service", type: "string" },
+      { name: "latency", label: "latency", type: "number" },
+    ]);
+
+    await wrapper!.find('[data-test="dashboard-annotation-source-run"]').trigger("click");
+    await flushPromises();
+    expect(search.mock.calls[0][0].sql).toContain("WHERE latency > 140\n");
+  });
+
+  it("flags a field a custom query leaves out, though the stream has it", async () => {
+    vi.mocked(getDashboard).mockResolvedValue(dashboardWith([{ ...deploys, title: "{author}" }]));
+    search.mockResolvedValue([{ _timestamp: 1_700_000_000_000_000, service: "checkout" }]);
+    vi.mocked(searchService.result_schema).mockResolvedValue({
+      data: { projections: ["_timestamp", "service"] },
+    } as never);
+    await mountSettings();
+    await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
+    await flushPromises();
+    await switchMode("sql");
+    form()
+      .findComponent({ name: "QueryEditor" })
+      .vm.$emit("update:query", `SELECT _timestamp, service FROM "k8s_events"`);
+    await flushPromises();
+    await submit();
+
+    await vi.waitFor(() =>
+      expect(wrapper!.text()).toContain(
+        "{author} is not in the query result, so that part of the marker is empty.",
+      ),
+    );
+    expect(updateDashboard).not.toHaveBeenCalled();
+  });
+
+  it("offers a computed end time even when the stream has a text field of the same name", async () => {
+    streamsApi.getStream.mockReset().mockResolvedValue({
+      schema: [{ name: "ended_at", type: "Utf8" }],
+    });
+    vi.mocked(getDashboard).mockResolvedValue(
+      dashboardWith([
+        {
+          ...deploys,
+          mode: "sql",
+          query: "SELECT _timestamp, CAST(ended_at AS BIGINT) AS ended_at FROM k8s_events",
+        },
+      ]),
+    );
+    await mountSettings();
+    await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
+    await flushPromises();
+    const endField = form().findComponent<typeof OFormSelect>(
+      '[data-test="dashboard-annotation-source-end-time-field"]',
+    );
+    expect(endField.props("options")).toContainEqual({ label: "ended_at", value: "ended_at" });
+  });
+
+  it("does not trust the server's column names for a UNION, which carry the last query's", async () => {
+    vi.mocked(getDashboard).mockResolvedValue(
+      dashboardWith([
+        {
+          ...deploys,
+          mode: "sql",
+          query:
+            "SELECT _timestamp, service FROM k8s_events UNION ALL SELECT _timestamp, app FROM b",
+        },
+      ]),
+    );
+    search.mockResolvedValue([]);
+    await mountSettings();
+    await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
+    await flushPromises();
+    await submit();
+    await vi.waitFor(() => expect(updateDashboard).toHaveBeenCalledTimes(1));
+    expect(searchService.result_schema).not.toHaveBeenCalled();
+  });
+
+  it("does not save on a check whose stream was cut short", async () => {
+    vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
+    search.mockResolvedValue({
+      cutShort: [{ _timestamp: 1_700_000_000_000_000, service: "checkout" }],
+    });
+    await mountSettings();
+    await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
+    await flushPromises();
+    await submit();
+    await vi.waitFor(() =>
+      expect(wrapper!.text()).toContain("The query stopped before all its rows arrived."),
+    );
+    expect(updateDashboard).not.toHaveBeenCalled();
+  });
+
+  it("hints when the end-time field never holds a time after the start, without blocking Save", async () => {
+    vi.mocked(getDashboard).mockResolvedValue(
+      dashboardWith([{ ...deploys, endTimeField: "service" }]),
+    );
+    search.mockResolvedValue([{ _timestamp: 1_700_000_000_000_000, service: "checkout" }]);
+    await mountSettings();
+    await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
+    await flushPromises();
+    await wrapper!.find('[data-test="dashboard-annotation-source-run"]').trigger("click");
+    await flushPromises();
+    expect(wrapper!.text()).toContain(
+      "None of these rows has a service after its start time, so their markers draw as lines.",
+    );
+
+    await submit();
+    await vi.waitFor(() => expect(updateDashboard).toHaveBeenCalledTimes(1));
   });
 
   it("accepts a custom query whose rows return _timestamp, even though the SQL text never names it", async () => {
     // The server adds _timestamp to a plain SELECT, so the actual rows decide this — not the SQL text.
     vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
-    vi.mocked(searchService.search).mockResolvedValue({
-      data: { hits: [{ _timestamp: 1_700_000_000_000_000, title: "maint" }] },
-    } as never);
+    search.mockResolvedValue([{ _timestamp: 1_700_000_000_000_000, title: "maint" }]);
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
@@ -733,8 +891,9 @@ describe("AnnotationSettings", () => {
 
   it("flags a custom query whose zero-row response's own columns omit _timestamp", async () => {
     vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
-    vi.mocked(searchService.search).mockResolvedValue({
-      data: { hits: [], columns: ["title"] },
+    search.mockResolvedValue([]);
+    vi.mocked(searchService.result_schema).mockResolvedValue({
+      data: { projections: ["title"] },
     } as never);
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
@@ -754,7 +913,7 @@ describe("AnnotationSettings", () => {
 
   it("does not block on the timestamp check for a zero-row response with no column list, showing the no-rows hint instead", async () => {
     vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
-    vi.mocked(searchService.search).mockResolvedValue({ data: { hits: [] } } as never);
+    search.mockResolvedValue([]);
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
@@ -772,7 +931,7 @@ describe("AnnotationSettings", () => {
 
   it("blocks Save while a missing field stands, and allows it once fixed", async () => {
     vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
-    vi.mocked(searchService.search).mockResolvedValue({ data: { hits: [] } } as never);
+    search.mockResolvedValue([]);
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
@@ -789,7 +948,7 @@ describe("AnnotationSettings", () => {
     expect(
       wrapper!.find('[data-test="dashboard-annotation-source-save"]').attributes("aria-disabled"),
     ).toBe("true");
-    expect(vi.mocked(searchService.search).mock.calls[0][0].query.query.sql).toBe(
+    expect(search.mock.calls[0][0].sql).toBe(
       `SELECT _timestamp\nFROM k8s_events\nWHERE event = 'deploy'\nORDER BY _timestamp DESC`,
     );
 
@@ -806,7 +965,7 @@ describe("AnnotationSettings", () => {
 
   it("blocks Save when the check itself fails, pointing back to Run via the inline error", async () => {
     vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
-    vi.mocked(searchService.search).mockRejectedValue(new Error("stream not found"));
+    search.mockRejectedValue(new Error("stream not found"));
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
@@ -822,10 +981,8 @@ describe("AnnotationSettings", () => {
 
   it("saves a Custom SQL query whose rows return _timestamp, even though the SQL text never names it", async () => {
     vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
-    vi.mocked(searchService.search).mockResolvedValue({
-      // deploys' title is "{service}"; the row must carry it for the preview to have no other problem.
-      data: { hits: [{ _timestamp: 1_700_000_000_000_000, service: "checkout" }] },
-    } as never);
+    // deploys' title is "{service}"; the row must carry it for the preview to have no other problem.
+    search.mockResolvedValue([{ _timestamp: 1_700_000_000_000_000, service: "checkout" }]);
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
@@ -843,8 +1000,9 @@ describe("AnnotationSettings", () => {
 
   it("blocks Save when a Custom SQL query's zero-row response's own columns omit _timestamp", async () => {
     vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
-    vi.mocked(searchService.search).mockResolvedValue({
-      data: { hits: [], columns: ["title"] },
+    search.mockResolvedValue([]);
+    vi.mocked(searchService.result_schema).mockResolvedValue({
+      data: { projections: ["title"] },
     } as never);
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
@@ -867,7 +1025,7 @@ describe("AnnotationSettings", () => {
 
   it("allows Save for a valid source whose query returns no rows in range", async () => {
     vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
-    vi.mocked(searchService.search).mockResolvedValue({ data: { hits: [] } } as never);
+    search.mockResolvedValue([]);
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
@@ -880,9 +1038,7 @@ describe("AnnotationSettings", () => {
 
   it("waits for a still-loading variable instead of treating the check as already valid", async () => {
     vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
-    vi.mocked(searchService.search).mockResolvedValue({
-      data: { hits: [{ _timestamp: 1_700_000_000_000_000, service: "checkout" }] },
-    } as never);
+    search.mockResolvedValue([{ _timestamp: 1_700_000_000_000_000, service: "checkout" }]);
     vi.mocked(runAnnotationSourceQuery)
       .mockImplementationOnce(async () => null)
       .mockImplementationOnce(async () => null);
@@ -924,12 +1080,10 @@ describe("AnnotationSettings", () => {
   });
 
   it("blocks Save on a pruned source until the user picks panels or Select all", async () => {
-    // Two time-series panels so picking just "p1" is a genuine partial selection,
-    // not the full set (which the select-all collapse would treat as "all").
     const dashboard = dashboardWith([{ ...deploys, panels: ["Panel_ID485510"] }]);
     dashboard.tabs[0].panels.push({ id: "p3", type: "bar", title: "Errors" });
     vi.mocked(getDashboard).mockResolvedValue(dashboard);
-    vi.mocked(searchService.search).mockResolvedValue({ data: { hits: [] } } as never);
+    search.mockResolvedValue([]);
     await mountSettings();
 
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
@@ -956,15 +1110,16 @@ describe("AnnotationSettings", () => {
     const dashboard = dashboardWith([deploys]);
     dashboard.tabs[0].panels.push({ id: "p3", type: "bar", title: "Errors" });
     vi.mocked(getDashboard).mockResolvedValue(dashboard);
-    vi.mocked(searchService.search).mockResolvedValue({ data: { hits: [] } } as never);
+    search.mockResolvedValue([]);
     await mountSettings();
 
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
 
     const panelsField = form().findComponent('[data-test="dashboard-annotation-source-panels"]');
-    // Select All on: mirrors OSelect's toggleAllSelections, every selectable value.
+    // Select All on: OSelect emits every value, then says the row did it.
     panelsField.vm.$emit("update:modelValue", ["p1", "p3"]);
+    panelsField.vm.$emit("select-all");
     await flushPromises();
     expect(wrapper!.text()).toContain("All time-series panels");
 
@@ -982,7 +1137,7 @@ describe("AnnotationSettings", () => {
 
   it("Run shows the same panels error as Save, without needing a submit attempt first", async () => {
     vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
-    vi.mocked(searchService.search).mockResolvedValue({ data: { hits: [] } } as never);
+    search.mockResolvedValue([]);
     await mountSettings();
 
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
@@ -996,22 +1151,22 @@ describe("AnnotationSettings", () => {
     await flushPromises();
 
     expect(wrapper!.text()).toContain("Select at least one panel, or choose Select all");
-    expect(searchService.search).not.toHaveBeenCalled();
+    expect(search).not.toHaveBeenCalled();
   });
 
   it("selects every time-series panel through the Select All row, saving panels as absent", async () => {
     const dashboard = dashboardWith([deploys]);
     dashboard.tabs[0].panels.push({ id: "p3", type: "bar", title: "Errors" });
     vi.mocked(getDashboard).mockResolvedValue(dashboard);
-    vi.mocked(searchService.search).mockResolvedValue({ data: { hits: [] } } as never);
+    search.mockResolvedValue([]);
     await mountSettings();
 
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
 
     const panelsField = form().findComponent('[data-test="dashboard-annotation-source-panels"]');
-    // Mirrors OSelect's own toggleAllSelections: emits every selectable option's value.
     panelsField.vm.$emit("update:modelValue", ["p1", "p3"]);
+    panelsField.vm.$emit("select-all");
     await flushPromises();
 
     await submit();
@@ -1020,11 +1175,44 @@ describe("AnnotationSettings", () => {
     expect(lastSavedSources()?.find((source) => source.id === "deploys")?.panels).toBeUndefined();
   });
 
+  it("saves panels ticked one by one as that list, even when they are all of today's panels", async () => {
+    const dashboard = dashboardWith([{ ...deploys, panels: ["p1"] }]);
+    dashboard.tabs[0].panels.push({ id: "p3", type: "bar", title: "Errors" });
+    vi.mocked(getDashboard).mockResolvedValue(dashboard);
+    await mountSettings();
+    await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
+    await flushPromises();
+
+    const panelsField = form().findComponent('[data-test="dashboard-annotation-source-panels"]');
+    panelsField.vm.$emit("update:modelValue", ["p1", "p3"]);
+    await flushPromises();
+    expect(panelsField.text()).not.toContain("All time-series panels");
+    await panelsField.find("button").trigger("click");
+    await flushPromises();
+    expect(
+      document.body.querySelector('[data-test="o-select-all"]')?.getAttribute("aria-checked"),
+    ).toBe("mixed");
+
+    await submit();
+    await vi.waitFor(() => expect(updateDashboard).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(lastSavedSources()?.[0].panels).toEqual(["p1", "p3"]);
+  });
+
+  it("marks the panels field as required, since an empty one blocks Save", async () => {
+    vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
+    await mountSettings();
+    await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
+    await flushPromises();
+    const panelsField = form().findComponent('[data-test="dashboard-annotation-source-panels"]');
+    expect(panelsField.text()).toContain("Panels*");
+    expect(panelsField.text()).not.toContain("(optional)");
+  });
+
   it("keeps an explicit subset when only some panels are picked, not the select-all sentinel", async () => {
     const dashboard = dashboardWith([deploys]);
     dashboard.tabs[0].panels.push({ id: "p3", type: "bar", title: "Errors" });
     vi.mocked(getDashboard).mockResolvedValue(dashboard);
-    vi.mocked(searchService.search).mockResolvedValue({ data: { hits: [] } } as never);
+    search.mockResolvedValue([]);
     await mountSettings();
 
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
@@ -1047,7 +1235,7 @@ describe("AnnotationSettings", () => {
     vi.mocked(getDashboard).mockResolvedValue(
       dashboardWith([{ ...deploys, panels: null as never }]),
     );
-    vi.mocked(searchService.search).mockResolvedValue({ data: { hits: [] } } as never);
+    search.mockResolvedValue([]);
     await mountSettings();
 
     expect(wrapper!.find('[data-test="dashboard-annotation-source-panels-deploys"]').text()).toBe(
@@ -1088,7 +1276,7 @@ describe("AnnotationSettings", () => {
 
   it("flags an empty result in the preview", async () => {
     vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
-    vi.mocked(searchService.search).mockResolvedValue({ data: { hits: [] } } as never);
+    search.mockResolvedValue([]);
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
@@ -1104,14 +1292,14 @@ describe("AnnotationSettings", () => {
       service: `svc-${index}`,
     }));
     vi.mocked(getDashboard).mockResolvedValue(dashboardWith([deploys]));
-    vi.mocked(searchService.search).mockResolvedValue({ data: { hits: rows } } as never);
+    search.mockResolvedValue(rows);
     await mountSettings();
     await wrapper!.find('[data-test="dashboard-annotation-source-edit-deploys"]').trigger("click");
     await flushPromises();
     await wrapper!.find('[data-test="dashboard-annotation-source-run"]').trigger("click");
     await flushPromises();
 
-    expect(wrapper!.text()).toContain("Showing the latest 10 rows; more may exist in this range.");
+    expect(wrapper!.text()).toContain("Showing 10 rows; more may exist in this range.");
   });
 
   it("toggles a source off from the list", async () => {

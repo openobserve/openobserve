@@ -168,6 +168,15 @@ impl ChangeAction {
             ChangeAction::Pause
         }
     }
+
+    /// A save that changed an object: one that flipped `enabled` is that toggle, else an update.
+    pub fn edit(was_enabled: bool, enabled: bool) -> Self {
+        if was_enabled == enabled {
+            ChangeAction::Update
+        } else {
+            ChangeAction::toggle(enabled)
+        }
+    }
 }
 
 /// What a route records when its method alone would say otherwise.
@@ -335,6 +344,15 @@ impl AuditChange {
             action: Some(action),
             ..Self::created(object_type, object_id)
         }
+    }
+
+    /// A save that made `action`, or none when it stored what was already there.
+    pub fn saved(action: Option<ChangeAction>) -> Self {
+        Self {
+            action,
+            ..Default::default()
+        }
+        .if_changed(action.is_some())
     }
 
     /// This mark when the request changed something, else the same mark flagged unchanged.

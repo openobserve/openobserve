@@ -130,6 +130,11 @@ export interface SelectProps {
    */
   selectAll?: boolean;
   /**
+   * Whether the Select all choice is in effect, for a field where it means more than every listed option
+   * being ticked, e.g. options added later too. Left out, the row reads the ticks.
+   */
+  selectAllChecked?: boolean;
+  /**
    * Multi-select only: when every selectable option is in the model value, shows
    * this text in the trigger instead of listing every selected label as chips.
    */
@@ -199,11 +204,27 @@ export interface SelectProps {
    * Kept only so existing call sites don't break; has no effect.
    */
   optionTooltip?: boolean;
+  /**
+   * Height in px of each dropdown row, as a number for every row or a function
+   * of the row's option (headers included). Rows get the size and centre their
+   * content in it. Unset, rows size from their content: 28px plain, 56px with
+   * a `subLabel`, 32px for a header with a count or action (keep those ≥ 32).
+   * @example :option-size="(o) => (o.header ? 28 : 48)"
+   */
+  optionSize?: number | ((_option: SelectOption) => number);
+  /**
+   * Extra classes for group header rows (`header: true`), appended after the
+   * built-in ones. Built-in colour and font utilities win a tie, so override
+   * them with Tailwind's `!` suffix, e.g. `"bg-surface-subtle! font-semibold!"`.
+   */
+  groupHeaderClass?: string;
 }
 
 export interface SelectEmits {
   (_e: "update:modelValue", _value: SelectModelValue): void;
   (_e: "clear"): void;
+  /** Fired after `update:modelValue` when the Select all row did it, not one option after another. */
+  (_e: "select-all"): void;
   /** Fired when the user types into the search input */
   (_e: "search", _value: string): void;
   /** Listbox mode: the option list was scrolled to its end, so a paged consumer can append more options. */

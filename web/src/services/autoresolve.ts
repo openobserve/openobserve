@@ -64,7 +64,7 @@ export interface AutoResolveTrigger {
   label: string;
   /** Who or what started it, for a slot already labelled "Started by": "the alert X". */
   by: string;
-  /** The alert that started the run; null for a person-started run. */
+  /** The alert the run works on, or whose incident started it; null otherwise. */
   alert_id: string | null;
 }
 
@@ -106,8 +106,10 @@ export interface AutoResolveRunRow {
 export interface AutoResolveRunQuery {
   /** Only the runs of this saved AutoResolve. */
   autoresolve_id?: string;
-  /** Only the runs this alert started. */
+  /** Every run on this alert, whoever started it. */
   alert_id?: string;
+  /** Every run on this incident, whoever started it. */
+  incident_id?: string;
   /** Any of these states; sent as one comma list. */
   state?: AutoResolveRunState[];
   requester?: string;
@@ -168,6 +170,8 @@ export interface AutoResolveOption {
   band?: RcaBand | null;
   /** What the agent claimed for this option. */
   claimed?: RcaBand | null;
+  /** The entity kind every change step acts on, when approving can keep doing it without asking. */
+  keep_blocking?: string | null;
 }
 
 /** A change another run sent to one of this run's MCPs after this run's plan was made. */
@@ -310,9 +314,9 @@ export interface AutoResolveCorrection {
   created_at_us: number;
   /** When the run the correction came from started. */
   run_started_at_us: number | null;
-  /** The alert that started that run; null when a person started it. */
+  /** The alert of that run; null when it was on no alert. */
   alert_id: string | null;
-  /** Null when a person started the run, when the alert was deleted, and when it is hidden. */
+  /** Null when the run was on no alert, when the alert was deleted, and when it is hidden. */
   alert_name: string | null;
   /** The viewer may not read the alert, so it has no name here. */
   alert_hidden: boolean;
@@ -336,8 +340,12 @@ export interface AutoResolveOutcome {
   explanation: string | null;
   /** The run's own error, kept apart from the model's explanation. */
   error?: string | null;
-  /** `error` names MCPs that did not answer when the investigation started. */
+  /** An MCP of the run did not answer: `mcp_unreachable_note` names it, else `error` does. */
   mcp_unreachable?: boolean;
+  /** From the run's own calls: the MCPs whose every call failed, or all when it called none. */
+  mcp_unreachable_note?: string | null;
+  /** The investigation ran into its time limit and was stopped. */
+  investigation_timed_out?: boolean;
 }
 
 /** Who may approve: an IAM role, a group holding such a role, or org admins. */
@@ -399,6 +407,25 @@ export interface AutoResolveSaved {
   triggers_fire_here: boolean;
   /** Who may approve changes through its MCPs, read from IAM as for a run. */
   approvers: AutoResolveApprover[];
+  /** Its standing approvals; empty when nobody chose to keep approving. */
+  standing?: AutoResolveStandingGrant[];
+}
+
+/** One standing approval: later plans making the same change are approved without asking. */
+export interface AutoResolveStandingGrant {
+  id: string;
+  autoresolve_id: string;
+  /** The member whose approval it repeats. */
+  approved_by: string;
+  connection: AutoResolveConnectionRef;
+  tool: string;
+  /** The repository and file the change edits, else the MCP's name. */
+  target: string;
+  granted_at_us: number;
+  /** Entities its runs confirmed changed. */
+  blocked: number;
+  /** The kind of entity the approved run acted on ("ip", "user", …); null when unknown. */
+  entity_kind?: string | null;
 }
 
 /** Body of `POST /saved/{id}/triggers`. */
@@ -426,7 +453,13 @@ export interface AutoResolveStartInput {
   connection_ids: string[];
   /** Makes it the incident's run; refused with 409 while the incident has a live run. */
   incident_id?: string;
+  /** Makes it a run on this alert; never sent with `incident_id`. */
+  alert_id?: string;
 }
+
+/** What a run of a saved AutoResolve is on: one alert or one incident, never both. */
+export type AutoResolveRunOn =
+  { alert_id: string; incident_id?: never } | { incident_id: string; alert_id?: never };
 
 /** The run `GET /incidents/{id}` shows: the incident's live run, else its latest. */
 export interface AutoResolveIncidentRun {
@@ -454,6 +487,79 @@ export interface AutoResolveIncidentRelated {
   connections: AutoResolveConnectionRef[];
 }
 
+/** An entity a run was given, as the case names it. */
+export interface AutoResolveEntityRef {
+  kind: string;
+  value: string;
+}
+
+/** One run of a case's response. */
+export interface AutoResolveResponseRun {
+  run_id: string;
+  state: AutoResolveRunState;
+  live: boolean;
+  name: string | null;
+  goal: string;
+  trigger: Pick<AutoResolveTrigger, "kind" | "label"> &
+    Partial<Pick<AutoResolveTrigger, "alert_id">>;
+  created_at_us: number;
+  ended_at_us: number | null;
+  approval_deadline_us: number | null;
+  /** The viewer may approve every MCP of one option of the waiting plan. */
+  can_approve: boolean;
+  entities: AutoResolveEntityRef[];
+  /** The case's entities queued behind this run. */
+  pending_entities: AutoResolveEntityRef[];
+  /** How often new entities were folded into the waiting plan. */
+  folds: number;
+  /** What its newest plan acts on, its own entities included; empty before a plan. */
+  targets?: AutoResolvePlanTarget[];
+  /** What its newest plan acts on could not be read, so no target is listed or marked. */
+  targets_unchecked?: boolean;
+}
+
+/** One entity a plan acts on, and whether a person's decision or another case speaks against it. */
+export interface AutoResolvePlanTarget extends AutoResolveEntityRef {
+  state: "own" | "declined" | "unblocked" | "allowlisted" | "elsewhere" | "blocked" | "other";
+  /** `unblocked` and `allowlisted`: the allowlist holding the value. */
+  allowlist: string | null;
+  /** `declined`, `elsewhere` and `blocked`: the case of the run that decided, holds or changed it. */
+  incident_id: string | null;
+  incident_title: string | null;
+}
+
+export type AutoResolveEntityStatus =
+  | "proposed"
+  | "approved"
+  | "submitted"
+  | "blocked"
+  | "declined"
+  | "failed"
+  | "elsewhere"
+  | "skipped";
+
+/** Where one entity's latest response stands. */
+export interface AutoResolveResponseEntity extends AutoResolveEntityRef {
+  status: AutoResolveEntityStatus;
+  run_id: string | null;
+  /** The case of the run that holds it; another case for `elsewhere`. */
+  home_incident_id: string | null;
+  home_title: string | null;
+  at_us: number;
+  /** `skipped`: the allowlist that holds the value. */
+  allowlist: string | null;
+  /** `elsewhere`: the status the other case shows for it; only `blocked` means it was blocked. */
+  held_status?: string | null;
+}
+
+/** The response of a case escalated into this incident. */
+export interface AutoResolveLinkedCase {
+  incident_id: string;
+  title: string | null;
+  runs: AutoResolveResponseRun[];
+  entities: AutoResolveResponseEntity[];
+}
+
 /** `GET /incidents/{id}`. */
 export interface AutoResolveIncident {
   incident_id: string;
@@ -461,6 +567,17 @@ export interface AutoResolveIncident {
   related: AutoResolveIncidentRelated[];
   /** The RCA's probable cause, once the RCA finished. */
   suggested_goal: string | null;
+  /** A run started here gets a finished analysis to start from. */
+  prior_analysis: boolean;
+  /** The case whose response this incident shows, when the case's escalation opened it. */
+  home_incident_id: string | null;
+  /** The response's runs, newest first, at most 20. */
+  runs: AutoResolveResponseRun[];
+  entities: AutoResolveResponseEntity[];
+  /** On an incident cases were escalated into: one group per case. */
+  linked_cases: AutoResolveLinkedCase[];
+  /** Standing approvals of the saved AutoResolves these runs belong to. */
+  standing: AutoResolveStandingGrant[];
 }
 
 /** The live turn's clock (the server's `TurnStatus`); times are microseconds. */
@@ -475,6 +592,12 @@ export interface AutoResolveTurnStatus {
 }
 
 /** `GET /runs/{run}` (the server's `RunDetail`). */
+/** The approve answer to `keepBlocking` (a plain approve answers 204, empty); false when a Stop
+ * at the same time kept the standing approval from being stored, though the run is approved. */
+export interface AutoResolveApproved {
+  keep_blocking_applied: boolean;
+}
+
 export interface AutoResolveRun {
   id: string;
   goal: string;
@@ -522,6 +645,22 @@ export interface AutoResolveRun {
   corrections?: AutoResolveRunCorrection[];
   added_connections?: AutoResolveAddedConnection[];
   person_verdict?: AutoResolvePersonVerdict | null;
+  /** The case the run works on, when it has one. */
+  incident_id?: string | null;
+  /** The entities a security follow-up run was given; empty for any other run. */
+  entities?: AutoResolveEntityRef[];
+  /** The case's entities queued behind this run. */
+  pending_entities?: AutoResolveEntityRef[];
+  /** How often the case's new entities were folded into this plan. */
+  folds?: number;
+  /** Why no standing approval covered this plan, so it waits for a person. */
+  standing_reason?: string | null;
+  /** Set when a standing approval approved the plan. */
+  standing_approval?: string | null;
+  /** What its newest plan acts on, its own entities included. */
+  targets?: AutoResolvePlanTarget[];
+  /** What its newest plan acts on could not be read, so no target is listed or marked. */
+  targets_unchecked?: boolean;
 }
 
 /** One event of `GET /runs/{run}/live_stream`; a snapshot is the whole run. */
@@ -649,17 +788,42 @@ const autoresolve = {
 
   getRun: (org: string, id: string) => http().get<AutoResolveRun>(runPath(org, id)),
 
-  approveRun: (org: string, id: string, optionId: string, fingerprint: string) =>
-    http().post<void>(
+  /** `keepBlocking` sends a standing approval; left out, the server approves this plan only. */
+  approveRun: (
+    org: string,
+    id: string,
+    optionId: string,
+    fingerprint: string,
+    keepBlocking?: boolean,
+  ) =>
+    http().post<AutoResolveApproved | "">(
       `${runPath(org, id)}/approve`,
-      { option_id: optionId, plan_fingerprint: fingerprint },
+      {
+        option_id: optionId,
+        plan_fingerprint: fingerprint,
+        ...(keepBlocking ? { keep_blocking: true } : {}),
+      },
       rendersForbidden,
     ),
 
-  declineRun: (org: string, id: string, fingerprint: string | null) =>
+  /** Allowlists `value`, then starts the run that plans undoing its block. */
+  unblockRun: (org: string, id: string, value: string, reason: string) =>
+    http().post<{ run_id: string }>(
+      `${runPath(org, id)}/unblock`,
+      { value, reason },
+      rendersForbidden,
+    ),
+
+  /** `reason` goes on the case timeline; a cancel of a waiting run sends none. */
+  declineRun: (org: string, id: string, fingerprint: string | null, reason?: string) =>
     http().post<void>(
       `${runPath(org, id)}/decline`,
-      fingerprint ? { plan_fingerprint: fingerprint } : undefined,
+      fingerprint || reason
+        ? {
+            ...(fingerprint ? { plan_fingerprint: fingerprint } : {}),
+            ...(reason ? { reason } : {}),
+          }
+        : undefined,
       rendersForbidden,
     ),
 
@@ -694,6 +858,10 @@ const autoresolve = {
 
   getSaved: (org: string, id: string) => http().get<AutoResolveSaved>(savedPath(org, id)),
 
+  /** Ends every standing approval of the saved AutoResolve, for every case. */
+  stopStanding: (org: string, id: string) =>
+    http().post<{ stopped: number }>(`${savedPath(org, id)}/standing/stop`, {}, rendersForbidden),
+
   createSaved: (org: string, body: AutoResolveSavedInput) =>
     http().post<AutoResolveSaved>(`${base(org)}/saved`, body, rendersForbidden),
 
@@ -717,13 +885,9 @@ const autoresolve = {
     http().delete<AutoResolveSaved>(savedTriggerPath(org, id, triggerId), rendersForbidden),
 
   /** 409 while a run no alert started is live for it; an alert's live run does not refuse it.
-   *  With `incidentId` the run becomes the incident's run; 409 while that incident has a live one. */
-  runSaved: (org: string, id: string, incidentId?: string) =>
-    http().post<{ run_id: string }>(
-      `${savedPath(org, id)}/run`,
-      incidentId ? { incident_id: incidentId } : undefined,
-      rendersForbidden,
-    ),
+   *  With `on` the run is on that alert or incident; 409 while that incident has a live one. */
+  runSaved: (org: string, id: string, on?: AutoResolveRunOn) =>
+    http().post<{ run_id: string }>(`${savedPath(org, id)}/run`, on, rendersForbidden),
 
   // The incident page hides the section on a 403, so the access toast stays quiet.
   getIncident: (org: string, incidentId: string) =>

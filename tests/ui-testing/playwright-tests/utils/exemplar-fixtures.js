@@ -1,5 +1,5 @@
 // Exemplar E2E fixtures, independent of the shared metric seed so request-count assertions see only this suite.
-const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, sessionFetch } = require('./cloud-auth.js');
 const testLogger = require('./test-logger.js');
 const { ingestBase } = require('./ingest-url.js');
 
@@ -95,7 +95,7 @@ function tracesPayload(ids, nowNs) {
 }
 
 async function post(path, body, base = BASE) {
-  const res = await fetch(`${base}/api/${ORG()}${path}`, {
+  const res = await sessionFetch(`${base}/api/${ORG()}${path}`, {
     method: 'POST',
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -122,7 +122,7 @@ async function waitForExemplars(run, timeoutMs = 60_000) {
   while (Date.now() < deadline) {
     const end = Date.now() * 1000;
     const start = end - 3_600_000_000;
-    const res = await fetch(`${BASE}/api/${ORG()}/prometheus/api/v1/query_exemplars?query=${query}&start=${start}&end=${end}`, { headers: getAuthHeaders() });
+    const res = await sessionFetch(`${BASE}/api/${ORG()}/prometheus/api/v1/query_exemplars?query=${query}&start=${start}&end=${end}`, { headers: getAuthHeaders() });
     const body = await res.json().catch(() => null);
     if ((body?.data ?? []).some((s) => (s.exemplars ?? []).length)) return true;
     await new Promise((r) => setTimeout(r, 2000));
@@ -164,24 +164,38 @@ async function createExemplarDashboard(title, panels) {
 }
 
 async function getDashboardJson(dashboardId) {
-  const res = await fetch(`${BASE}/api/${ORG()}/dashboards/${dashboardId}?folder=default`, { headers: getAuthHeaders() });
+  const res = await sessionFetch(`${BASE}/api/${ORG()}/dashboards/${dashboardId}?folder=default`, { headers: getAuthHeaders() });
   return res.json();
+}
+
+/** Panel titles across all tabs of a dashboard; [] when the answer carries no dashboard. */
+async function listPanelTitles(dashboardId) {
+  const saved = await getDashboardJson(dashboardId);
+  const dash = saved[`v${saved.version}`] || saved;
+  return (dash.tabs || []).flatMap((tab) => tab.panels || []).map((p) => p.title);
+}
+
+/** Ids of the default folder's dashboards whose title contains `title`, as the list endpoint returns them. */
+async function listDashboardIds(title) {
+  const res = await sessionFetch(`${BASE}/api/${ORG()}/dashboards?folder=default&title=${encodeURIComponent(title)}`, { headers: getAuthHeaders() });
+  const body = await res.json().catch(() => ({}));
+  return (body?.dashboards ?? []).map((d) => d.dashboard_id);
 }
 
 /** Deletes every metrics stream this run created, so reruns do not pile up streams. */
 async function deleteRunStreams(run) {
-  const res = await fetch(`${BASE}/api/${ORG()}/streams?type=metrics`, { headers: getAuthHeaders() });
+  const res = await sessionFetch(`${BASE}/api/${ORG()}/streams?type=metrics`, { headers: getAuthHeaders() });
   const body = await res.json().catch(() => ({}));
   const names = (body?.list ?? []).map((s) => s.name).filter((n) => n.startsWith(run.PREFIX));
   for (const name of names) {
-    await fetch(`${BASE}/api/${ORG()}/streams/${name}?type=metrics&delete_all=true`, { method: 'DELETE', headers: getAuthHeaders() }).catch(() => {});
+    await sessionFetch(`${BASE}/api/${ORG()}/streams/${name}?type=metrics&delete_all=true`, { method: 'DELETE', headers: getAuthHeaders() }).catch(() => {});
   }
   return names.length;
 }
 
 async function deleteDashboard(dashboardId) {
   if (!dashboardId) return;
-  await fetch(`${BASE}/api/${ORG()}/dashboards/${dashboardId}?folder=default`, { method: 'DELETE', headers: getAuthHeaders() }).catch(() => {});
+  await sessionFetch(`${BASE}/api/${ORG()}/dashboards/${dashboardId}?folder=default`, { method: 'DELETE', headers: getAuthHeaders() }).catch(() => {});
 }
 
 /** Counts matching requests from the moment it is created. */
@@ -208,6 +222,8 @@ module.exports = {
   panel,
   createExemplarDashboard,
   getDashboardJson,
+  listPanelTitles,
+  listDashboardIds,
   deleteDashboard,
   deleteRunStreams,
   requestLog,

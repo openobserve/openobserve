@@ -275,6 +275,7 @@ test.describe('Slack app destinations (C4)', { tag: ['@slack', '@alerts'] }, () 
     await shoot(page, 'c4-mk6a-list-switched');
 
     await byTest(`destination-switch-back-${names.w1}`).click();
+    await page.locator('[data-test="switch-back-confirm"] [data-test="o-dialog-primary-btn"]').click();
     await expect(toast('success')).toContainText(`${names.w1} posts through its webhook again`, { timeout: 15000, ignoreCase: true });
     await expect(byTest(`destination-switch-to-app-${names.w1}`)).toBeVisible();
     const back = await destination(names.w1);

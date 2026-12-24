@@ -22,8 +22,7 @@ import { gt, raw } from "@/types/i18n";
 
 /**
  * Emphasise a metric label. The markup lives here rather than in the message so
- * the translations stay plain text (same rationale as `chip()` in
- * `alerts/anomalySummaryGenerator.ts`).
+ * the translations stay plain text.
  */
 const bold = (value: string) => `<strong>${value}</strong>`;
 
@@ -43,64 +42,6 @@ export const formatLatency = (ns: number): string => {
   if (!ns) return raw("N/A");
   const ms = ns / 1e6;
   return ms >= 1000 ? (ms / 1000).toFixed(2) + "s" : ms.toFixed(2) + "ms";
-};
-
-/**
- * Calculate point-to-cubic-bezier distance using 20-sample approximation
- */
-export const pointToBezierDistance = (
-  px: number,
-  py: number,
-  shape: {
-    x1: number;
-    y1: number;
-    cpx1: number;
-    cpy1: number;
-    cpx2: number;
-    cpy2: number;
-    x2: number;
-    y2: number;
-  },
-): number => {
-  let min = Infinity;
-  const { x1, y1, cpx1, cpy1, cpx2, cpy2, x2, y2 } = shape;
-  let prevX = x1;
-  let prevY = y1;
-
-  // Samples bunch where the control points sit, so measure to the segments between them, not the points.
-  for (let i = 1; i <= 20; i++) {
-    const t = i / 20;
-    const u = 1 - t;
-    const bx = u * u * u * x1 + 3 * u * u * t * cpx1 + 3 * u * t * t * cpx2 + t * t * t * x2;
-    const by = u * u * u * y1 + 3 * u * u * t * cpy1 + 3 * u * t * t * cpy2 + t * t * t * y2;
-    const dx = bx - prevX;
-    const dy = by - prevY;
-    const lenSq = dx * dx + dy * dy;
-    const k =
-      lenSq > 0 ? Math.max(0, Math.min(1, ((px - prevX) * dx + (py - prevY) * dy) / lenSq)) : 0;
-    const d = Math.hypot(px - (prevX + k * dx), py - (prevY + k * dy));
-    if (d < min) min = d;
-    prevX = bx;
-    prevY = by;
-  }
-  return min;
-};
-
-/**
- * Generate node tooltip HTML content with direction-aware metrics
- */
-export const generateNodeTooltipContent = (
-  nodeName: string,
-  requests: number,
-  errors: number,
-  errorRate: number,
-): string => {
-  return `
-    <strong>${escapeHtml(nodeName)}</strong><br/>
-    ${gt("traces.graphTooltip.requests", { value: formatNumber(requests) })}<br/>
-    ${gt("traces.graphTooltip.errors", { value: formatNumber(errors) })}<br/>
-    ${gt("traces.graphTooltip.errorRate", { value: errorRate.toFixed(2) })}
-  `;
 };
 
 /**
@@ -146,31 +87,6 @@ export const findIncomingEdgeForNode = (
 
   // Fallback: find any edge to this node
   return edges.find((e: any) => e.to === nodeName) || null;
-};
-
-// ECharts still draws a curve from the invisible multi-root wrapper to each root,
-// at opacity 0; hovering one must not show an edge tooltip.
-export const isHiddenTreeEdge = (edge: { style?: { opacity?: number } }): boolean =>
-  edge.style?.opacity === 0;
-
-/**
- * Calculate total metrics from outgoing edges (for root nodes)
- */
-export const calculateRootNodeMetrics = (
-  nodeName: string,
-  edges: any[],
-): { requests: number; errors: number; errorRate: number } => {
-  const outgoing = edges.filter((e: any) => e.from === nodeName);
-
-  if (outgoing.length === 0) {
-    return { requests: 0, errors: 0, errorRate: 0 };
-  }
-
-  const total = outgoing.reduce((s: number, e: any) => s + (e.total_requests || 0), 0);
-  const failed = outgoing.reduce((s: number, e: any) => s + (e.failed_requests || 0), 0);
-  const errorRate = total > 0 ? (failed / total) * 100 : 0;
-
-  return { requests: total, errors: failed, errorRate };
 };
 
 /**
@@ -228,87 +144,4 @@ export const generatePatternNodeTooltipContent = (metadata: any): string => {
       </div>
     </div>
   `;
-};
-
-/**
- * Generate tooltip HTML content for trace pattern metrics
- * Shows comprehensive duration metrics in single column format
- */
-export const generateTracePatternTooltipContent = (metadata: any): string => {
-  if (!metadata) {
-    /* eslint-disable local/no-hardcoded-px -- hairline: a 1-device-pixel rule must not scale with text or it smears at fractional zoom */
-    return `
-      <div style="
-        font-family: var(--font-sans);
-        font-size: 0.75rem;
-        line-height: 1.4;
-        max-width: 17.5rem;
-        color: rgba(255, 255, 255, 0.88);
-      ">
-        <div style="
-          font-weight: 600;
-          font-size: 0.8125rem;
-          margin-bottom: 0.5rem;
-          color: rgba(255, 255, 255, 0.95);
-          border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-          padding-bottom: 0.25rem;
-        ">${gt("traces.unknownPattern")}</div>
-        <div>
-          <div style="margin-bottom: 0.125rem;">${gt("traces.graphTooltip.callsLabel")} <span style="font-family: var(--font-mono);">1</span></div>
-          <div style="margin-bottom: 0.125rem;">${gt("traces.graphTooltip.averageLabel")} <span style="font-family: var(--font-mono);">0.0ms</span></div>
-          <div style="margin-bottom: 0.125rem;">${gt("traces.graphTooltip.minimumLabel")} <span style="font-family: var(--font-mono);">0.0ms</span></div>
-          <div style="margin-bottom: 0.125rem;">${gt("traces.graphTooltip.maximumLabel")} <span style="font-family: var(--font-mono);">0.0ms</span></div>
-          <div style="margin-bottom: 0.125rem;">${gt("traces.graphTooltip.p75Label")} <span style="font-family: var(--font-mono);">0.0ms</span></div>
-          <div style="margin-bottom: 0.125rem;">${gt("traces.graphTooltip.p95Label")} <span style="font-family: var(--font-mono);">0.0ms</span></div>
-          <div style="margin-bottom: 0.125rem;">${gt("traces.graphTooltip.p99Label")} <span style="font-family: var(--font-mono);">0.0ms</span></div>
-          <div style="margin-bottom: 0.125rem;">${gt("traces.graphTooltip.errorRateLabel")} <span style="font-family: var(--font-mono); color: #10b981;">0.0%</span></div>
-        </div>
-      </div>
-    `;
-    /* eslint-enable local/no-hardcoded-px */
-  }
-
-  const {
-    pathSignature = gt("traces.unknownPattern"),
-    count = 1,
-    avg = 0,
-    min = 0,
-    max = 0,
-    p75 = 0,
-    p95 = 0,
-    p99 = 0,
-    errorRate = 0,
-  } = metadata;
-
-  /* eslint-disable local/no-hardcoded-px -- hairline: a 1-device-pixel rule must not scale with text or it smears at fractional zoom */
-  return `
-    <div style="
-      font-family: var(--font-sans);
-      font-size: 0.75rem;
-      line-height: 1.4;
-      max-width: 17.5rem;
-      color: rgba(255, 255, 255, 0.88);
-    ">
-      <div style="
-        font-weight: 600;
-        font-size: 0.8125rem;
-        margin-bottom: 0.5rem;
-        color: rgba(255, 255, 255, 0.95);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-        padding-bottom: 0.25rem;
-      ">${escapeHtml(pathSignature)}</div>
-
-      <div>
-        <div style="margin-bottom: 0.125rem;">${gt("traces.graphTooltip.callsLabel")} <span style="font-family: var(--font-mono);">${count}</span></div>
-        <div style="margin-bottom: 0.125rem;">${gt("traces.graphTooltip.averageLabel")} <span style="font-family: var(--font-mono);">${avg.toFixed(1)}ms</span></div>
-        <div style="margin-bottom: 0.125rem;">${gt("traces.graphTooltip.minimumLabel")} <span style="font-family: var(--font-mono);">${min.toFixed(1)}ms</span></div>
-        <div style="margin-bottom: 0.125rem;">${gt("traces.graphTooltip.maximumLabel")} <span style="font-family: var(--font-mono);">${max.toFixed(1)}ms</span></div>
-        <div style="margin-bottom: 0.125rem;">${gt("traces.graphTooltip.p75Label")} <span style="font-family: var(--font-mono);">${p75.toFixed(1)}ms</span></div>
-        <div style="margin-bottom: 0.125rem;">${gt("traces.graphTooltip.p95Label")} <span style="font-family: var(--font-mono);">${p95.toFixed(1)}ms</span></div>
-        <div style="margin-bottom: 0.125rem;">${gt("traces.graphTooltip.p99Label")} <span style="font-family: var(--font-mono);">${p99.toFixed(1)}ms</span></div>
-        <div>${gt("traces.graphTooltip.errorRateLabel")} <span style="font-family: var(--font-mono); color: ${errorRate > 0 ? "#ef4444" : "#10b981"};">${errorRate.toFixed(1)}%</span></div>
-      </div>
-    </div>
-  `;
-  /* eslint-enable local/no-hardcoded-px */
 };

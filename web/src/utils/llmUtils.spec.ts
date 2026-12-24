@@ -24,12 +24,10 @@ import {
   formatTokens,
   truncateLLMContent,
   parseEvaluationScores,
-  formatScore,
-  getQualityScoreColor,
   getObservationTypeColor,
   extractLLMData,
   formatModelParameters,
-  truncateSessionId,
+  shortUserId,
 } from "./llmUtils";
 import { gt } from "@/types/i18n";
 
@@ -275,9 +273,15 @@ describe("formatCost", () => {
     expect(formatCost(0.000099)).toBe("<0.0001");
   });
 
-  it("formats normal cost to 4 decimal places", () => {
+  it("keeps 4 decimal places below a cent", () => {
     expect(formatCost(0.0015)).toBe("0.0015");
-    expect(formatCost(1.2345)).toBe("1.2345");
+    expect(formatCost(0.0099)).toBe("0.0099");
+  });
+
+  it("formats a cent or more in cents", () => {
+    expect(formatCost(0.01)).toBe("0.01");
+    expect(formatCost(1.2345)).toBe("1.23");
+    expect(formatCost(18.978)).toBe("18.98");
   });
 
   it("formats exactly 0.0001", () => {
@@ -481,55 +485,6 @@ describe("parseEvaluationScores", () => {
 });
 
 // ---------------------------------------------------------------------------
-// formatScore
-// ---------------------------------------------------------------------------
-describe("formatScore", () => {
-  it("returns 'N/A' for null", () => {
-    expect(formatScore(null)).toBe("N/A");
-  });
-
-  it("formats 0 as '0%'", () => {
-    expect(formatScore(0)).toBe("0%");
-  });
-
-  it("formats 1 as '100%'", () => {
-    expect(formatScore(1)).toBe("100%");
-  });
-
-  it("formats 0.75 as '75%'", () => {
-    expect(formatScore(0.75)).toBe("75%");
-  });
-
-  it("rounds to nearest integer", () => {
-    expect(formatScore(0.856)).toBe("86%");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// getQualityScoreColor
-// ---------------------------------------------------------------------------
-describe("getQualityScoreColor", () => {
-  it("returns 'grey' for null", () => {
-    expect(getQualityScoreColor(null)).toBe("grey");
-  });
-
-  it("returns 'green' for score >= 0.7", () => {
-    expect(getQualityScoreColor(0.7)).toBe("green");
-    expect(getQualityScoreColor(1.0)).toBe("green");
-  });
-
-  it("returns 'orange' for score >= 0.4 and < 0.7", () => {
-    expect(getQualityScoreColor(0.4)).toBe("orange");
-    expect(getQualityScoreColor(0.69)).toBe("orange");
-  });
-
-  it("returns 'red' for score < 0.4", () => {
-    expect(getQualityScoreColor(0)).toBe("red");
-    expect(getQualityScoreColor(0.39)).toBe("red");
-  });
-});
-
-// ---------------------------------------------------------------------------
 // getObservationTypeColor
 // ---------------------------------------------------------------------------
 describe("getObservationTypeColor", () => {
@@ -681,37 +636,14 @@ describe("formatModelParameters", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// truncateSessionId
-// ---------------------------------------------------------------------------
-describe("truncateSessionId", () => {
-  it("returns 'N/A' for empty string", () => {
-    expect(truncateSessionId("")).toBe("N/A");
+describe("shortUserId", () => {
+  it("shortens an opaque id to its first 8 characters", () => {
+    expect(shortUserId("3f9a2c71-8b4e-4d2a-9c11-0e5f7a6b3d21")).toBe("3f9a2c71");
   });
 
-  it("returns 'N/A' for null", () => {
-    expect(truncateSessionId(null as any)).toBe("N/A");
-  });
-
-  it("returns the full id when shorter than maxLength", () => {
-    expect(truncateSessionId("abc123", 16)).toBe("abc123");
-  });
-
-  it("returns the full id when equal to maxLength", () => {
-    expect(truncateSessionId("a".repeat(16), 16)).toBe("a".repeat(16));
-  });
-
-  it("truncates long ids with ellipsis", () => {
-    const id = "abcdefghijklmnopqrstuvwxyz"; // 26 chars
-    const result = truncateSessionId(id, 16);
-    expect(result).toContain("...");
-    expect(result.length).toBeLessThan(id.length);
-  });
-
-  it("shows first and last characters around the ellipsis", () => {
-    const id = "AAAAAAAAAAAAAAAA" + "BBBBBBBBBBBBBBBB"; // 32 chars
-    const result = truncateSessionId(id, 16);
-    expect(result.startsWith("A")).toBe(true);
-    expect(result.endsWith("B")).toBe(true);
+  it("keeps emails, short ids and empty ids whole", () => {
+    expect(shortUserId("ada.lovelace@example.com")).toBeUndefined();
+    expect(shortUserId("user_1234567")).toBeUndefined();
+    expect(shortUserId("")).toBeUndefined();
   });
 });

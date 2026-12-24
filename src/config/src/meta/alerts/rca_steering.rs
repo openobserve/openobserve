@@ -112,7 +112,7 @@ string_enum! {
 }
 
 /// One `rca_steering` row. Times are µs.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SteerRecord {
     pub org_id: String,
     pub steer_id: String,

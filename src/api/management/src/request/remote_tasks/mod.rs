@@ -15,7 +15,7 @@
 
 use axum::{
     extract::{Path, Query},
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use db::authz::{remove_ownership, set_ownership};
 #[cfg(feature = "enterprise")]
@@ -41,7 +41,7 @@ use crate::{
         TestRemoteTaskSecretCandidateResponseBody, TestRunRequestBody, TestRunResponseBody,
         TestRunRowResultBody, VerificationReportBody, WrittenRemoteTaskSecretResponseBody,
     },
-    request::{OutboundOutcome, OutboundTarget, with_outbound_audit},
+    request::{OutboundOutcome, OutboundTarget, ai::toolsets::secret_status, with_outbound_audit},
     service::llm_evaluations::remote_tasks::{self, RemoteTaskError, stats::RemoteTaskStatsError},
 };
 
@@ -58,11 +58,22 @@ fn remote_task_error_response(value: RemoteTaskError) -> Response {
         RemoteTaskError::NotFound => MetaHttpResponse::not_found("Remote task not found"),
         RemoteTaskError::NoDraft => MetaHttpResponse::not_found(value),
         RemoteTaskError::DuplicateName => MetaHttpResponse::conflict(value),
-        RemoteTaskError::NotReferenceable(_) => MetaHttpResponse::conflict(value),
+        RemoteTaskError::NotReferenceable(_) | RemoteTaskError::DraftChanged => {
+            MetaHttpResponse::conflict(value)
+        }
         RemoteTaskError::MissingName
         | RemoteTaskError::UnpinnedReference(_)
         | RemoteTaskError::Invalid(_) => MetaHttpResponse::bad_request(value),
         RemoteTaskError::Secret(error) => secret_error_response(error),
+        RemoteTaskError::SecretRef(error) => {
+            let status = secret_status(error);
+            let body = serde_json::json!({
+                "code": status.as_u16(),
+                "message": value.to_string(),
+                "secret_error": error.as_str(),
+            });
+            (status, axum::Json(body)).into_response()
+        }
     }
 }
 
@@ -105,6 +116,13 @@ fn secret_error_response(value: SecretError) -> Response {
             MetaHttpResponse::internal_error("Internal server error")
         }
     }
+}
+
+/// Replacement material is sent as-is, so ref text in it is refused as at registration.
+fn refused_material(material: &SecretMaterial) -> Option<Response> {
+    remote_tasks::refuse_material_refs(material)
+        .err()
+        .map(remote_task_error_response)
 }
 
 /// The sample a test connection sends when the operator entered none.
@@ -247,12 +265,16 @@ pub async fn replace_remote_task_auth_secret(
         Ok(secret_ref) => secret_ref,
         Err(response) => return response,
     };
+    let material = SecretMaterial::from(body.material);
+    if let Some(refused) = refused_material(&material) {
+        return refused;
+    }
     match secrets::replace_auth(
         &org_id,
         SecretOwnerKind::Task,
         &entity_id,
         &secret_ref,
-        body.material.into(),
+        material,
     )
     .await
     {
@@ -332,12 +354,16 @@ pub async fn replace_remote_task_header_secret(
         Ok(secret_ref) => secret_ref,
         Err(response) => return response,
     };
+    let material = SecretMaterial::from(body.material);
+    if let Some(refused) = refused_material(&material) {
+        return refused;
+    }
     match secrets::replace_auth(
         &org_id,
         SecretOwnerKind::Task,
         &entity_id,
         &secret_ref,
-        body.material.into(),
+        material,
     )
     .await
     {
@@ -467,6 +493,9 @@ pub async fn rotate_remote_task_signing_secret(
         .material
         .map(SecretMaterial::from)
         .unwrap_or_else(secrets::generate_signing_material);
+    if let Some(refused) = refused_material(&material) {
+        return refused;
+    }
     match secrets::rotate_signing(
         &org_id,
         SecretOwnerKind::Task,
@@ -698,7 +727,7 @@ pub async fn list_remote_tasks(
         .await
         {
             Ok(list) => list,
-            Err(e) => return MetaHttpResponse::forbidden(e.to_string()),
+            Err(e) => return openobserve_core::authz::unavailable::list_error_response(&e),
         }
     };
     match remote_tasks::list(&org_id).await {
@@ -750,6 +779,7 @@ pub async fn list_remote_tasks(
     responses(
         (status = 200, body = inline(CreateRemoteTaskResponseBody)),
         (status = 400, description = "Bad Request", body = ()),
+        (status = 403, description = "No use of a `{{secrets.NAME}}` header ref, or the secret store is off (`secret_error` names the code)", body = ()),
         (status = 409, description = "Conflict", body = ()),
     ),
     extensions(
@@ -759,13 +789,14 @@ pub async fn list_remote_tasks(
 )]
 pub async fn create_remote_task(
     Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
     axum::Json(body): axum::Json<CreateRemoteTaskRequestBody>,
 ) -> Response {
     let registration = match body.into_registration() {
         Ok(registration) => registration,
         Err(error) => return MetaHttpResponse::bad_request(error),
     };
-    match remote_tasks::register(&org_id, registration).await {
+    match remote_tasks::register(&org_id, &user_email.user_id, registration).await {
         Ok(outcome) => {
             set_ownership(&org_id, "remote_tasks", Authz::new(&outcome.task.entity_id)).await;
             let body: CreateRemoteTaskResponseBody = outcome.into();
@@ -790,6 +821,7 @@ pub async fn create_remote_task(
     responses(
         (status = 200, body = inline(TestRemoteTaskResponseBody)),
         (status = 400, description = "Bad Request", body = ()),
+        (status = 403, description = "No use of a `{{secrets.NAME}}` header ref, or the secret store is off (`secret_error` names the code)", body = ()),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "create"})),
@@ -798,6 +830,7 @@ pub async fn create_remote_task(
 )]
 pub async fn test_remote_task(
     Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
     axum::Json(body): axum::Json<TestRemoteTaskRequestBody>,
 ) -> Response {
     let TestRemoteTaskRequestBody {
@@ -811,8 +844,9 @@ pub async fn test_remote_task(
     };
     let sample = sample_context(TestConnectionRequestBody { input, metadata });
     let endpoint = registration.spec.endpoint.clone();
-    let (res, outcome) = match remote_tasks::test_registration(&org_id, registration, &sample).await
-    {
+    let tested =
+        remote_tasks::test_registration(&org_id, &user_email.user_id, registration, &sample).await;
+    let (res, outcome) = match tested {
         Ok(outcome) => {
             let called = verification_outcome(&outcome);
             let (verified, error, report) = test_verdict(outcome);
@@ -951,6 +985,7 @@ pub async fn get_remote_task_stats(
     responses(
         (status = 200, body = inline(RemoteTaskResponseBody)),
         (status = 400, description = "Bad Request", body = ()),
+        (status = 403, description = "No use of a `{{secrets.NAME}}` header ref, or the secret store is off (`secret_error` names the code)", body = ()),
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
@@ -960,15 +995,19 @@ pub async fn get_remote_task_stats(
 )]
 pub async fn save_remote_task_draft(
     Path((org_id, entity_id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
     axum::Json(body): axum::Json<RemoteTaskRequestBody>,
 ) -> Response {
     let description = body.description.clone();
     let from_version = body.from_version;
+    let auth_omitted = body.auth.is_none();
     match remote_tasks::save_draft(
         &org_id,
+        &user_email.user_id,
         &entity_id,
         from_version,
         body.into_spec(),
+        auth_omitted,
         description,
     )
     .await
@@ -1069,7 +1108,9 @@ pub async fn discard_remote_task_draft(
     ),
     responses(
         (status = 200, body = inline(PublishRemoteTaskResponseBody)),
+        (status = 403, description = "No use of a `{{secrets.NAME}}` header ref, or the secret store is off (`secret_error` names the code)", body = ()),
         (status = 404, description = "Not Found", body = ()),
+        (status = 409, description = "The draft changed while it was tested", body = ()),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "update"})),
@@ -1078,10 +1119,12 @@ pub async fn discard_remote_task_draft(
 )]
 pub async fn publish_remote_task(
     Path((org_id, entity_id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
     axum::Json(body): axum::Json<TestConnectionRequestBody>,
 ) -> Response {
     let sample = sample_context(body);
-    match remote_tasks::publish(&org_id, &entity_id, &sample).await {
+    let user_id = &user_email.user_id;
+    match remote_tasks::publish(&org_id, user_id, &entity_id, &sample).await {
         Ok(PublishOutcome::Published { task, plan, report }) => {
             MetaHttpResponse::json(PublishRemoteTaskResponseBody {
                 published: true,
@@ -1198,6 +1241,26 @@ pub async fn test_run_remote_task(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn replacement_material_holding_ref_text_is_refused() {
+        let token = |value: &str| SecretMaterial::Token {
+            value: value.to_string(),
+        };
+        let refused = refused_material(&token("{{secrets.TASK_TOKEN}}")).unwrap();
+        assert_eq!(refused.status().as_u16(), 400);
+        let body = axum::body::to_bytes(refused.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["secret_error"], "ref_not_allowed");
+        let basic = SecretMaterial::Basic {
+            username: "svc".to_string(),
+            password: "{{secrets.TASK_PASSWORD}}".to_string(),
+        };
+        assert!(refused_material(&basic).is_some());
+        assert!(refused_material(&token("plain-token")).is_none());
+    }
+
     #[test]
     fn a_test_connection_without_a_sample_still_sends_a_usable_one() {
         let ctx = sample_context(TestConnectionRequestBody::default());
@@ -1280,6 +1343,26 @@ mod tests {
             assert_eq!(row.error.as_deref(), want);
             let json = serde_json::to_string(&row).unwrap();
             assert!(!json.contains("endpoint-body"), "{json}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_header_ref_names_its_store_code() {
+        use o2_enterprise::enterprise::secret_store::SecretError as StoreError;
+        for (code, status) in [
+            (StoreError::UseDenied, 403),
+            (StoreError::StoreDisabled, 403),
+            (StoreError::FetchFailedUnavailable, 502),
+            (StoreError::InsecureTransport, 400),
+        ] {
+            let response = remote_task_error_response(RemoteTaskError::SecretRef(code));
+            assert_eq!(response.status().as_u16(), status);
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["secret_error"], code.as_str());
+            assert!(body["message"].as_str().unwrap().contains(code.as_str()));
         }
     }
 

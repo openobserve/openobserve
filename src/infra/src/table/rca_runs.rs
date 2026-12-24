@@ -130,6 +130,9 @@ pub struct RunUpdate {
     pub context_used: Option<serde_json::Value>,
     /// Adds one to `continuations` in SQL.
     pub continuations_inc: bool,
+    /// The write lands only while `continuations` still holds this value, so of several nodes
+    /// claiming one continuation only one succeeds.
+    pub expected_continuations: Option<i16>,
     /// Final stats cannot change lifecycle state; partial result is filled only if absent.
     pub final_stats_only: bool,
     /// Appended to the incident's timeline in the same transaction (incident subjects).
@@ -808,6 +811,9 @@ pub async fn update_run_with<C: TransactionTrait>(
             Expr::col(rca_runs::Column::Continuations).add(1),
         );
     }
+    if let Some(expected) = upd.expected_continuations {
+        update = update.filter(rca_runs::Column::Continuations.eq(expected));
+    }
     if let Some(deadline) = upd.input_deadline_at {
         update = update.col_expr(rca_runs::Column::InputDeadlineAt, Expr::value(deadline));
     }
@@ -938,7 +944,7 @@ async fn final_stats_with<C: TransactionTrait>(
             .await?;
     }
 
-    let Some((stored_stats, stored_result, state)) = locked(
+    let Some((stored_stats, stored_result, state, _)) = locked(
         &txn,
         rca_runs::Entity::find_by_id(run_id)
             .filter(rca_runs::Column::OrgId.eq(org_id))
@@ -947,12 +953,16 @@ async fn final_stats_with<C: TransactionTrait>(
                 rca_runs::Column::Stats,
                 rca_runs::Column::Result,
                 rca_runs::Column::State,
+                rca_runs::Column::Continuations,
             ]),
     )
-    .into_tuple::<(Option<String>, Option<String>, String)>()
+    .into_tuple::<(Option<String>, Option<String>, String, i16)>()
     .one(&txn)
     .await?
-    else {
+    .filter(|(_, _, _, count)| {
+        upd.expected_continuations
+            .is_none_or(|expected| expected == *count)
+    }) else {
         txn.rollback().await?;
         return Ok(false);
     };
@@ -2650,6 +2660,33 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn two_continuation_claims_on_one_read_count_once() {
+        let db = db().await;
+        incident(&db, "inc-1").await;
+        let run_id = start(&db, "inc-1", T0).await;
+        let claim = |now: i64| RunUpdate {
+            continuations_inc: true,
+            expected_continuations: Some(0),
+            ..update(None, now)
+        };
+
+        assert!(
+            update_run_with(&db, ORG, &run_id, claim(T0 + SEC))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !update_run_with(&db, ORG, &run_id, claim(T0 + 2 * SEC))
+                .await
+                .unwrap()
+        );
+
+        let row = run(&db, &run_id).await.unwrap();
+        assert_eq!(row.continuations, 1);
+        assert_eq!(row.updated_at, T0 + SEC, "the losing claim wrote nothing");
+    }
+
     async fn throwaway_postgres() -> Option<(DatabaseConnection, String, String)> {
         let dsn = std::env::var("ZO_META_POSTGRES_DSN").ok()?;
         if dsn.trim().is_empty() {
@@ -3018,14 +3055,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_resume_start_loses_to_any_start_since_its_decision() {
-        let db = db().await;
-        let source = run_in_state(&db, "inc-1", RunState::Failed).await;
         fn resume_of(latest: &str) -> StartGuards<'_> {
             StartGuards {
                 latest_run_id: Some(latest),
                 ..guards(T0 + 10 * SEC)
             }
         }
+
+        let db = db().await;
+        let source = run_in_state(&db, "inc-1", RunState::Failed).await;
         let other = start(&db, "inc-1", T0 + 5 * SEC).await;
         finish(&db, &other, RunState::Failed, T0 + 6 * SEC).await;
         let refused = start_run_with(

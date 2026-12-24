@@ -74,7 +74,11 @@ function gatedDeps(runnableKeys: Set<string>) {
     ),
     takenNames: new Set(),
     failureReason: (e) => raw(String((e as Error).message)),
-    messages: { duplicate: (n) => raw(`taken ${n}`), correlationBlocked: raw("blocked") },
+    messages: {
+      duplicate: (n) => raw(`taken ${n}`),
+      correlationBlocked: raw("blocked"),
+      notSource: (s) => raw(`not a source ${s}`),
+    },
     concurrency: 4,
   };
   return { deps, gates };

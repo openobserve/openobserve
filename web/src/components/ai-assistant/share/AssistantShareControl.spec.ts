@@ -28,7 +28,6 @@ import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 
 import AssistantShareQuick from "./AssistantShareQuick.vue";
 import AssistantShareSettings from "./AssistantShareSettings.vue";
-import { resetAttachmentChecks } from "./chatAttachments";
 import { isShareDenied, resetShareDenials } from "./useQuickShare";
 
 const { fake, api, copy, toast, policy } = vi.hoisted(() => ({
@@ -140,7 +139,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllMocks();
   resetShareDenials();
-  resetAttachmentChecks();
 });
 
 // The menu item needs a menu around it; a history row's chat has no session.

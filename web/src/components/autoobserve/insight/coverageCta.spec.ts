@@ -19,7 +19,7 @@ import config from "@/aws-exports";
 import { gt, raw } from "@/types/i18n";
 import type { CoverageCell, CoverageRow } from "../aoTypes";
 import { b64DecodeUnicode } from "@/utils/zincutils";
-import { cantBuildKinds, cellInsight, gapInsight, serviceRoute, tracesRoute } from "./coverageCta";
+import { cantBuildKinds, cellInsight, gapInsight, serviceRoute } from "./coverageCta";
 import { serviceKeyOf, useRecentlyCreated } from "./bulk/useRecentlyCreated";
 import type { CoverageCell as Cell } from "../aoTypes";
 
@@ -385,7 +385,7 @@ describe("Other checks (flagged surface 3)", () => {
 
 describe("drawer header", () => {
   it("opens Traces filtered to the service, on its traces stream", () => {
-    const to = tracesRoute(row([LOGS, TRACES]), "demo-org", 1_000_000) as {
+    const to = serviceRoute(row([LOGS, TRACES]), "demo-org", 1_000_000) as {
       name: string;
       query: Record<string, string>;
     };
@@ -400,7 +400,10 @@ describe("Open the service where its data is (T2-7)", () => {
   type To = { name?: string; path?: string; query: Record<string, string> };
   it("opens Traces on the same scope the charts read, namespace included", () => {
     const to = serviceRoute(row([TRACES]), "demo-org", 1_000_000, {
-      traces: { filters: { service_name: "svc-a", service_k8s_namespace_name: "ns-b" } },
+      traces: {
+        stream: "default",
+        filters: { service_name: "svc-a", service_k8s_namespace_name: "ns-b" },
+      },
     }) as To;
     expect(to.name).toBe("traces");
     const where = b64DecodeUnicode(to.query.query) ?? "";
@@ -410,7 +413,7 @@ describe("Open the service where its data is (T2-7)", () => {
 
   it("opens Logs for a service that sends only logs", () => {
     const to = serviceRoute(row([LOGS]), "demo-org", 1_000_000, {
-      logs: { filters: { service_name: "svc-ingest-e" } },
+      logs: { stream: "ingest_c", filters: { service_name: "svc-ingest-e" } },
     }) as To;
     expect(to.path).toBe("/logs");
     expect(to.query.stream).toBe("ingest_c");

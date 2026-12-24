@@ -48,15 +48,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ t("common.edit") }}
       </OButton>
-      <OButton
-        variant="outline-destructive"
-        size="sm-action"
-        icon-left="delete"
-        data-test="autoresolve-saved-delete"
-        @click="confirmDelete = true"
-      >
-        {{ t("common.delete") }}
-      </OButton>
+      <!-- A disabled button takes no pointer events, so the reason hangs off the wrapper. -->
+      <span class="inline-flex" data-test="autoresolve-saved-delete-wrap">
+        <OTooltip v-if="deleteHeld" side="bottom" :content="deleteHeld" />
+        <OButton
+          variant="outline-destructive"
+          size="sm-action"
+          icon-left="delete"
+          :disabled="!!deleteHeld"
+          data-test="autoresolve-saved-delete"
+          @click="confirmDelete = true"
+        >
+          {{ t("common.delete") }}
+        </OButton>
+      </span>
     </template>
 
     <div class="flex flex-col gap-6 py-6">
@@ -143,6 +148,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </span>
             </div>
           </ODescriptionItem>
+          <ODescriptionItem
+            v-if="saved.standing?.length"
+            :label="t('autoresolve.saved.field.standing')"
+          >
+            <AutoResolveStandingBanner
+              :org-id="orgId"
+              :autoresolve-id="saved.id"
+              :grants="saved.standing"
+              variant="list"
+            />
+          </ODescriptionItem>
           <ODescriptionItem :label="t('autoresolve.saved.field.savedBy')">
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span class="wrap-anywhere" data-test="autoresolve-saved-by">{{ savedByLine }}</span>
@@ -193,6 +209,7 @@ import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
 import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import BetaBadge from "@/components/common/BetaBadge.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import AutoResolveRemovedConnection from "@/components/autoresolve/AutoResolveRemovedConnection.vue";
@@ -200,6 +217,7 @@ import AutoResolveRunsTable from "@/components/autoresolve/AutoResolveRunsTable.
 import AutoResolveSavedCorrections from "@/components/autoresolve/AutoResolveSavedCorrections.vue";
 import AutoResolveSavedForm from "@/components/autoresolve/AutoResolveSavedForm.vue";
 import AutoResolveSavedStartsFrom from "@/components/autoresolve/AutoResolveSavedStartsFrom.vue";
+import AutoResolveStandingBanner from "@/components/autoresolve/AutoResolveStandingBanner.vue";
 import { useOrgId } from "@/composables/query/useOrgId";
 import {
   autoresolveErrorMessage,
@@ -218,11 +236,12 @@ import {
 } from "@/services/autoresolve.queries";
 import productAnalytics from "@/services/product_analytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { approvalAskedIn } from "@/utils/autoresolve/alertAutoResolve";
+import { approvalAskedIn, mcpsNotApprovable } from "@/utils/autoresolve/alertAutoResolve";
 import {
   approversSentence,
   autoresolveTime,
   namesSentence,
+  theMcps,
   theMcpsStart,
 } from "@/utils/autoresolve/autoresolveText";
 
@@ -392,6 +411,16 @@ const onCancel = () => {
 
 const confirmDelete = ref(false);
 const remove = useMutation(() => deleteAutoResolveSavedMutation(orgId.value));
+// The server asks for both; an alert the person can read but not update is refused only there.
+const deleteHeld = computed<I18nText | null>(() => {
+  const current = saved.value;
+  if (!current) return null;
+  const mcps = mcpsNotApprovable(current, summary.data.value);
+  if (mcps.length) return t("autoresolve.saved.deleteNeedsMcps", { mcps: theMcps(mcps, t) });
+  return current.triggers.some((link) => link.alert_hidden)
+    ? t("autoresolve.saved.deleteNeedsAlerts")
+    : null;
+});
 
 const onDelete = () => {
   const current = saved.value;

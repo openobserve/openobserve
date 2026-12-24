@@ -28,11 +28,11 @@ use o2_enterprise::enterprise::security::{
     cases::{AttachedFiring, CaseSettings, most_severe, sigma_severity},
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{auth::UserEmail, authz::unavailable::require_permission};
 use serde::{Deserialize, Serialize};
 use svix_ksuid::Ksuid;
 
-use super::{guard_siem_case, security_allowed};
+use super::{guard_siem_case, try_security_allowed};
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 const MAX_LOOKUP_IDS: usize = 500;
@@ -149,8 +149,11 @@ pub async fn update_case_settings(
     if let Err(msg) = settings.validate() {
         return MetaHttpResponse::bad_request(msg);
     }
-    if !security_allowed(&org_id, &user_email.user_id, "DELETE").await {
-        return MetaHttpResponse::forbidden("Case settings need the Security admin permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "DELETE").await,
+        "Case settings need the Security admin permission",
+    ) {
+        return res;
     }
     audit::mark();
     match db::organization::update_org_setting(&org_id, move |data| {
@@ -341,10 +344,11 @@ pub async fn escalate_case(
     } else {
         "POST"
     };
-    if !super::incidents_allowed(&org_id, &user_id, method).await {
-        return MetaHttpResponse::forbidden(
-            "Escalating a case needs the incidents write permission",
-        );
+    if let Err(res) = require_permission(
+        super::try_incidents_allowed(&org_id, &user_id, method).await,
+        "Escalating a case needs the incidents write permission",
+    ) {
+        return res;
     }
     audit::mark();
     let to = match req.incident_id.as_deref() {
@@ -761,7 +765,16 @@ mod tests {
                 offset: 0,
                 siem,
             };
-            let page = body(list_incidents(Path(org.clone()), Query(query), caller()).await).await;
+            let page = body(
+                list_incidents(
+                    Path(org.clone()),
+                    Query(query),
+                    caller(),
+                    Default::default(),
+                )
+                .await,
+            )
+            .await;
             for item in page["incidents"].as_array().unwrap() {
                 let id = item["id"].as_str().unwrap();
                 assert_eq!(
@@ -795,7 +808,15 @@ mod tests {
         }
         for id in [&case, &created.incident_id] {
             use crate::request::alerts::incidents::get_incident;
-            let detail = body(get_incident(Path((org.clone(), id.clone())), caller()).await).await;
+            let detail = body(
+                get_incident(
+                    Path((org.clone(), id.clone())),
+                    caller(),
+                    axum::http::HeaderMap::new(),
+                )
+                .await,
+            )
+            .await;
             assert_eq!(
                 detail["linked_ids"],
                 serde_json::json!(want[id.as_str()]),
@@ -805,7 +826,11 @@ mod tests {
             assert_eq!(cases, (id == &case).then_some(&no_cases), "detail {id}");
         }
         let path = Path((org.clone(), created.incident_id.clone()));
-        let opened = crate::request::alerts::incidents::get_incident(path, caller());
+        let opened = crate::request::alerts::incidents::get_incident(
+            path,
+            caller(),
+            axum::http::HeaderMap::new(),
+        );
         let opened = body(opened.await).await;
         assert_eq!(
             (&opened["title"], &opened["severity"]),

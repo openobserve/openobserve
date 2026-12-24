@@ -1,4 +1,5 @@
-import { splitQuotedString, escapeSingleQuotes } from "@/utils/zincutils";
+import { splitQuotedString } from "@/utils/zincutils";
+import { escapeSqlLiteral, sqlLiteralTerms } from "@/utils/queryUtils";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 
 const EXPLAIN_HEAD = /^EXPLAIN\s+(?:ANALYZE|VERBOSE|FORMAT|SELECT|WITH)\b/i;
@@ -28,32 +29,6 @@ export const isExplainQuery = (query: string): boolean =>
 
 let parser: any;
 let parserImportPromise: Promise<any> | null = null;
-
-/**
- * Returns true when the query is a full SQL statement, false when it is a plain
- * filter/WHERE-clause expression used in non-SQL mode.
- *
- * Full SQL always starts with SELECT, WITH (CTE) or EXPLAIN <plan keyword>; filter
- * expressions start with a field name, function call, or operator — never with those.
- *
- * Examples that return true  (SQL mode):
- *   SELECT * FROM "stream"
- *   SELECT histogram(_timestamp) … FROM "stream" GROUP BY …
- *   WITH cte AS (SELECT …) SELECT * FROM cte
- *
- * Examples that return false (filter / non-SQL mode):
- *   level = 'error'
- *   level = 'error' AND status = 500
- *   str_match(log, 'error')
- *   source_from = 'web'          ← "from" inside a field name, not SQL
- *   match_all('SELECT * FROM x') ← SQL inside a string value, not a SQL query
- */
-export const isSqlQuery = (query: string): boolean => {
-  if (!query || typeof query !== "string") return false;
-  // Anchored at start so field names like "select_count" or "with_clause"
-  // are not mistaken for SQL keywords.
-  return /^\s*(SELECT|WITH)\s+/i.test(query) || isExplainQuery(query);
-};
 
 /**
  * Helper function to check if the query is a simple "SELECT * FROM....." query
@@ -192,11 +167,29 @@ const formatValue = (value: any): string | null => {
   if (value?.length > 1 && value.startsWith("'") && value.endsWith("'")) {
     tempValue = value.substring(1, value.length - 1);
   }
-  // escape any single quotes in the value
-  tempValue = escapeSingleQuotes(tempValue);
+  tempValue = escapeSqlLiteral(String(tempValue));
   // add double quotes around the value
   tempValue = `'${tempValue}'`;
   return tempValue;
+};
+
+const chr92Node = (): SqlAstNode => ({
+  type: "function",
+  name: { name: [{ type: "default", value: "chr" }] },
+  args: { type: "expr_list", value: [{ type: "number", value: 92 }] },
+});
+
+// The parser rejects `LIKE 'a' || 'b'`, so a pattern written in pieces goes in parentheses, as sqlStringExpr writes it.
+const likePatternNode = (pattern: string): SqlAstNode => {
+  const terms = sqlLiteralTerms(pattern);
+  if (terms.length < 2) return { type: "string", value: escapeSqlLiteral(pattern) };
+  const nodes = terms.map((term) =>
+    term === "chr(92)" ? chr92Node() : { type: "string", value: term.slice(1, -1) },
+  );
+  return {
+    ...nodes.reduce((left, right) => ({ type: "binary_expr", operator: "||", left, right })),
+    parentheses: true,
+  };
 };
 
 export const addLabelToSQlQuery = async (
@@ -220,6 +213,7 @@ export const addLabelToSQlQuery = async (
   } else if (operator === "re_not_match") {
     condition = `re_not_match(${label}, ${formatValue(value)})`;
   } else {
+    let pattern: SqlAstNode | undefined;
     switch (operator) {
       // case "Contains":
       //   operator = "LIKE";
@@ -227,15 +221,15 @@ export const addLabelToSQlQuery = async (
       //   break;
       case "Not Contains":
         operator = "NOT LIKE";
-        value = "%" + escapeSingleQuotes(value) + "%";
+        pattern = likePatternNode(`%${value}%`);
         break;
       case "Starts With":
         operator = "LIKE";
-        value = escapeSingleQuotes(value) + "%";
+        pattern = likePatternNode(`${value}%`);
         break;
       case "Ends With":
         operator = "LIKE";
-        value = "%" + escapeSingleQuotes(value);
+        pattern = likePatternNode(`%${value}`);
         break;
       case "Is Null":
         operator = "IS NULL";
@@ -248,7 +242,7 @@ export const addLabelToSQlQuery = async (
         // add brackets if not present in "IN" conditions
         value = (Array.isArray(value) ? value : splitQuotedString(value)).map((it: string) => ({
           type: "single_quote_string",
-          value: escapeSingleQuotes(it),
+          value: it == null ? it : escapeSqlLiteral(String(it)),
         }));
         break;
       case "NOT IN":
@@ -256,7 +250,7 @@ export const addLabelToSQlQuery = async (
         // add brackets if not present in "NOT IN" conditions
         value = (Array.isArray(value) ? value : splitQuotedString(value)).map((it: string) => ({
           type: "single_quote_string",
-          value: escapeSingleQuotes(it),
+          value: it == null ? it : escapeSqlLiteral(String(it)),
         }));
         break;
       case "=":
@@ -271,8 +265,7 @@ export const addLabelToSQlQuery = async (
           value && value.length > 1 && value.startsWith("'") && value.endsWith("'")
             ? value.substring(1, value.length - 1)
             : value;
-        // escape single quotes by doubling them
-        value = escapeSingleQuotes(value);
+        value = value == null ? value : escapeSqlLiteral(String(value));
         break;
     }
 
@@ -299,7 +292,7 @@ export const addLabelToSQlQuery = async (
               table: null,
               column: label,
             },
-            right: {
+            right: pattern ?? {
               type: operator === "IN" || operator === "NOT IN" ? "expr_list" : "string",
               value: value,
             },
@@ -1192,98 +1185,6 @@ export const getFieldsFromQuery = async (query: any, timeField: string = "_times
   }
 };
 
-export const buildSqlQuery = (tableName: string, fields: any, whereClause: string) => {
-  let query = "SELECT ";
-
-  // If the fields array is empty, use *, otherwise join the fields with commas
-  if (fields.length === 0) {
-    query += "*";
-  } else {
-    query += fields.join(", ");
-  }
-
-  // Add the table name
-  query += ` FROM "${tableName}"`;
-
-  // If the whereClause is not empty, add it
-  if (whereClause.trim() !== "") {
-    query += " WHERE " + whereClause;
-  }
-
-  // Return the constructed query
-  return query;
-};
-export const changeHistogramInterval = async (query: any, histogramInterval: any) => {
-  try {
-    // if histogramInterval is null or query is null or query is empty, return query
-    if (query === null || query === "") {
-      return query;
-    }
-
-    await importSqlParser();
-    const ast: any = parser.astify(query);
-
-    // Iterate over the columns to check if the column is histogram
-    ast?.columns?.forEach((column: any) => {
-      // check if the column is histogram
-      if (
-        column.expr.type === "function" &&
-        column?.expr?.name?.name?.[0]?.value === "histogram" &&
-        histogramInterval !== null
-      ) {
-        const histogramExpr = column.expr;
-        if (histogramExpr.args && histogramExpr.args.type === "expr_list") {
-          // if selected histogramInterval is null then remove interval argument
-          if (!histogramInterval) {
-            histogramExpr.args.value = histogramExpr.args.value.slice(0, 1);
-          }
-          // else update interval argument
-          else {
-            // check if there is existing interval value
-            // if have then do not do anything
-            // else insert new arg with given histogramInterval
-            if (histogramExpr.args.value[1]) {
-              // Update existing interval value
-              // histogramExpr.args.value[1] = {
-              //   type: "single_quote_string",
-              //   value: `${histogramInterval}`,
-              // };
-            } else {
-              // create new arg for interval
-              histogramExpr.args.value.push({
-                type: "single_quote_string",
-                value: `${histogramInterval}`,
-              });
-            }
-          }
-        }
-      }
-    });
-
-    const sql = parser.sqlify(ast);
-    return sql.replace(/`/g, '"');
-  } catch (error) {
-    return query;
-  }
-};
-
-export const convertQueryIntoSingleLine = async (query: any) => {
-  try {
-    // if query is null or empty, return query as is
-    if (query === null || query === "") {
-      return query;
-    }
-
-    await importSqlParser();
-    const ast: any = parser.astify(query);
-
-    const sql = parser.sqlify(ast);
-    return sql.replace(/`/g, '"');
-  } catch (error) {
-    return query;
-  }
-};
-
 export const getStreamNameFromQuery = async (query: any) => {
   let streamName: string | null = null;
   try {
@@ -1363,246 +1264,6 @@ export const getStreamNameFromQuery = async (query: any) => {
     return null;
   }
 };
-
-// List of known aggregation functions
-const aggregationFunctions = new Set([
-  "count",
-  "count-distinct",
-  "sum",
-  "avg",
-  "min",
-  "max",
-  "p50",
-  "p90",
-  "p95",
-  "p99",
-]);
-
-// Helper function to process function arguments
-const processFunctionArgs = (args: any[], isAggregation: boolean) => {
-  if (isAggregation) {
-    // Aggregation functions need a single `expr` argument
-    return {
-      distinct: null,
-      expr: {
-        type: "column_ref",
-        table: null,
-        column: args[0]?.value?.field || args[0]?.value || "unknown_column",
-      },
-      orderby: null,
-      separator: null,
-    };
-  } else {
-    // Regular functions need an `expr_list`
-    return {
-      type: "expr_list",
-      value: args.map((arg) => ({
-        type: "column_ref",
-        table: null,
-        column: arg.value?.field || arg.value || "unknown_column",
-      })),
-    };
-  }
-};
-
-// Helper function to process fields for SELECT clause
-const processField = (field: any) => {
-  if (!field || !field.alias) return null; // Ignore invalid fields
-
-  if (field.functionName) {
-    const functionNameLower = field.functionName.toLowerCase();
-    const isAggregation = aggregationFunctions.has(functionNameLower);
-
-    return {
-      type: "expr",
-      expr: {
-        type: isAggregation ? "aggr_func" : "function",
-        name: isAggregation
-          ? field.functionName.toUpperCase()
-          : { name: [{ type: "default", value: field.functionName }] },
-        args: processFunctionArgs(field.args || [], isAggregation),
-        over: null,
-      },
-      as: field.alias,
-    };
-  } else {
-    return {
-      type: "expr",
-      expr: {
-        type: "column_ref",
-        table: null,
-        column: field.column || "unknown_column",
-      },
-      as: field.alias,
-    };
-  }
-};
-
-function buildJoinConditions(conditions: any[]): any {
-  if (!conditions || conditions.length === 0) return null;
-
-  if (conditions.length === 1) {
-    return createBinaryExpr(conditions[0]);
-  }
-
-  let conditionTree: any = createBinaryExpr(conditions[0]);
-
-  for (let i = 1; i < conditions.length; i++) {
-    conditionTree = {
-      type: "binary_expr",
-      operator: "AND",
-      left: conditionTree,
-      right: createBinaryExpr(conditions[i]),
-    };
-  }
-
-  return conditionTree;
-}
-
-function createBinaryExpr(condition: any) {
-  return {
-    type: "binary_expr",
-    operator: condition.operation,
-    left: {
-      type: "column_ref",
-      table: condition.leftField.streamAlias || null,
-      column: { expr: { type: "default", value: condition.leftField.field } },
-    },
-    right: {
-      type: "column_ref",
-      table: condition.rightField.streamAlias || null,
-      column: { expr: { type: "default", value: condition.rightField.field } },
-    },
-  };
-}
-
-// Main function to build SQL query using AST
-export async function buildSQLQueryWithParser(fields: any, joins: any[]): Promise<string> {
-  // Import parser
-  await importSqlParser();
-
-  const ast: any = {
-    with: null,
-    type: "select",
-    options: null,
-    distinct: { type: null },
-    columns: [],
-    from: [],
-    where: null,
-    groupby: { columns: [] },
-    having: null,
-    orderby: [],
-    limit: { separator: "", value: [] },
-    window: null,
-  };
-
-  const groupByFields: any[] = [];
-
-  // Main table reference
-  if (fields?.stream) {
-    ast.from.push({
-      db: null,
-      table: fields.stream,
-      as: null,
-    });
-  }
-
-  // Process X-Axis Fields (Included in GROUP BY & ORDER BY if applicable)
-  if (Array.isArray(fields?.x)) {
-    fields.x.forEach((xField: any) => {
-      const processedField = processField(xField);
-      if (processedField) {
-        ast.columns.push(processedField);
-        groupByFields.push({
-          type: "column_ref",
-          table: null,
-          column: xField.alias || xField.column || "unknown_column",
-        });
-
-        // Handle ORDER BY for X-axis
-        if (xField.sortBy) {
-          ast.orderby.push({
-            expr: {
-              type: "column_ref",
-              table: null,
-              column: xField.alias || xField.column || "unknown_column",
-            },
-            type: xField.sortBy.toLowerCase() === "desc" ? "DESC" : "ASC",
-          });
-        }
-      }
-    });
-  }
-
-  // Process Breakdown Fields (Included in GROUP BY & ORDER BY if applicable)
-  if (Array.isArray(fields?.breakdown)) {
-    fields.breakdown.forEach((breakdownField: any) => {
-      const processedField = processField(breakdownField);
-      if (processedField) {
-        ast.columns.push(processedField);
-        groupByFields.push({
-          type: "column_ref",
-          table: null,
-          column: breakdownField.alias || breakdownField.column || "unknown_column",
-        });
-
-        // Handle ORDER BY for Breakdown
-        if (breakdownField.sortBy) {
-          ast.orderby.push({
-            expr: {
-              type: "column_ref",
-              table: null,
-              column: breakdownField.alias || breakdownField.column || "unknown_column",
-            },
-            type: breakdownField.sortBy.toLowerCase() === "desc" ? "DESC" : "ASC",
-          });
-        }
-      }
-    });
-  }
-
-  // Process Y-Axis Fields (These may have ORDER BY)
-  if (Array.isArray(fields?.y)) {
-    fields.y.forEach((yField: any) => {
-      const processedField = processField(yField);
-      if (processedField) {
-        ast.columns.push(processedField);
-        if (yField.sortBy) {
-          ast.orderby.push({
-            expr: {
-              type: "column_ref",
-              table: null,
-              column: yField.alias || yField.column || "unknown_column",
-            },
-            type: yField.sortBy.toLowerCase() === "desc" ? "DESC" : "ASC",
-          });
-        }
-      }
-    });
-  }
-
-  // Assign GROUP BY fields if there are any
-  if (groupByFields.length > 0) {
-    ast.groupby = groupByFields;
-  }
-
-  // Process Joins
-  if (Array.isArray(joins)) {
-    joins.forEach((join: any) => {
-      ast.from.push({
-        db: null,
-        table: join.stream,
-        as: join.streamAlias,
-        join: join.joinType.toUpperCase() + " JOIN",
-        on: buildJoinConditions(join.conditions),
-      });
-    });
-  }
-
-  // Convert AST to SQL
-  const sql = parser.sqlify(ast);
-  return sql.replace(/`/g, '"'); // Replace backticks with double quotes for consistency
-}
 
 /**
  * Parse a raw WHERE clause text (from non-SQL mode) into the builder's filter

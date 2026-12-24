@@ -125,6 +125,16 @@ describe("glyphRegistry", () => {
     }
   });
 
+  // Image glyphs ship as files, so the folder rail chunk carries no base64.
+  it("should resolve every image glyph to a file URL, not an inlined data URI", () => {
+    const images = Object.values(GLYPH_REGISTRY).filter((v) => typeof v === "string");
+    expect(images.length).toBeGreaterThan(0);
+    for (const src of images) {
+      expect(src).not.toBe("");
+      expect(src.startsWith("data:")).toBe(false);
+    }
+  });
+
   // A wordmark lockup ("icon + brand name") letterboxes to an illegible smear
   // in a 14px square, so prefer the icon-only variant — in the logos collection
   // that is usually a `-icon` sibling. Measured from the rendered viewBox, so it

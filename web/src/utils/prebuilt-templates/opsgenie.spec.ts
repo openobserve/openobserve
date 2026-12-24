@@ -86,6 +86,7 @@ describe("opsgenie template", () => {
       const priorityField = opsgenieConfig.credentialFields.find((f) => f.key === "priority");
       expect(priorityField).toBeDefined();
       expect(priorityField?.type).toBe("select");
+      expect(priorityField?.defaultValue).toBe("P3");
       expect(priorityField?.options).toBeDefined();
       expect(priorityField?.options?.length).toBeGreaterThan(0);
     });

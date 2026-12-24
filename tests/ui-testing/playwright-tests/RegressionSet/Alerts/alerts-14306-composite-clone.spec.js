@@ -18,7 +18,7 @@ const testLogger = require('../../utils/test-logger.js');
 const { getOrgIdentifier } = require('../../utils/cloud-auth.js');
 const {
   uniq, simpleAlert, compositeAlert,
-  createAlert, listAlerts, findAlertId, findAlertIdInFolder, getAlert,
+  createAlert, listAlerts, findAlertId, findAlertIdInFolder, getAlert, getCompositeReferences, untrackedCompositeReferences,
   deleteAlertInFolder, deleteAlertFolder, seedAlertFixtures, createAlertFolder,
 } = require('../../utils/alerts-api-helpers.js');
 
@@ -43,6 +43,11 @@ test.describe('Clone Composite Alerts testcases', {
   });
 
   test.afterEach(async ({ page }) => {
+    // A clone made before the test failed is untracked yet still holds the children, so it goes first.
+    const tracked = new Set(created.map(({ id }) => id));
+    for (const ref of await untrackedCompositeReferences(page, tracked)) {
+      await deleteAlertInFolder(page, ref.alert_id, ref.folder_id);
+    }
     for (const { id, folderId } of [...created].reverse()) {
       await deleteAlertInFolder(page, id, folderId);
     }
@@ -323,10 +328,13 @@ test.describe('Clone Composite Alerts testcases', {
 
     await pm.compositeAlertsPage.cancelClone();
     await pm.compositeAlertsPage.expectCloneDialogHidden();
+    // Any clone, named or not, would reference the source's children, so this sees only what this test made.
+    const response = await getCompositeReferences(page, childA.id);
+    expect(response.status(), await response.text()).toBe(200);
     expect(
-      (await listAlerts(page)).filter((row) => !row.name || !row.name.trim()),
-      'no unnamed alert may exist in the folder',
-    ).toHaveLength(0);
+      ((await response.json()).references || []).map((ref) => ref.alert_id),
+      'the cancelled dialog must not have created a composite over these children',
+    ).toEqual([source.id]);
     testLogger.info('Blank clone name kept Save disabled and created nothing');
   });
 });

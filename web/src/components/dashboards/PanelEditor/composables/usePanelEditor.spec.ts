@@ -1327,6 +1327,48 @@ describe("usePanelEditor", () => {
       expect(chartData.value?.type).toBe("bar");
     });
 
+    it("clears the previous chart type's errors when the chart type changes", async () => {
+      const { errorData, reportValidationErrors, handleChartApiError } = usePanelEditor(options);
+      reportValidationErrors(["Add exactly one field on the X-Axis and breakdown"]);
+      handleChartApiError("Search error");
+      expect(errorData.errors).toEqual(["Search error"]);
+
+      dashboardPanelData.data.type = "html";
+      await nextTick();
+      await nextTick();
+
+      expect(errorData.errors).toEqual([]);
+    });
+
+    it("keeps the renderer's notices for the data when the chart type changes", async () => {
+      const {
+        errorMessage,
+        limitNumberOfSeriesWarningMessage,
+        handleChartApiError,
+        handleLimitNumberOfSeriesWarningMessage,
+      } = usePanelEditor(options);
+      handleChartApiError("Search error");
+      handleLimitNumberOfSeriesWarningMessage("Showing the first 100 series");
+
+      dashboardPanelData.data.type = "bar";
+      await nextTick();
+
+      expect(errorMessage.value).toBe("Search error");
+      expect(limitNumberOfSeriesWarningMessage.value).toBe("Showing the first 100 series");
+    });
+
+    it("keeps errors reported right after the chart type change", async () => {
+      const { errorData, reportValidationErrors } = usePanelEditor(options);
+      reportValidationErrors(["Please enter query for custom chart"]);
+
+      dashboardPanelData.data.type = "table";
+      reportValidationErrors(["Table needs at least one field"]);
+      await nextTick();
+      await nextTick();
+
+      expect(errorData.errors).toEqual(["Table needs at least one field"]);
+    });
+
     it("should dispatch resize when isConfigPanelOpen changes", async () => {
       const dispatchEventSpy = vi.spyOn(window, "dispatchEvent");
 

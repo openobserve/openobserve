@@ -20,11 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          button (type="submit"), so it lives INSIDE the <OForm>. The editor +
          TestFunction below stay OUTSIDE the form. Inline form → Enter submits
          natively via the type="submit" Save button (no form-id needed). -->
-    <!-- Embedded (workflow NDV): the whole toolbar is hidden. Naming happens at SAVE
-         time in the host's Update|Create dialog, and After Flattening + Save live at the
-         bottom of the host panel — so the editor is the only thing here. -->
     <OForm
-      v-if="!hideTestPanel"
       id="add-function-form"
       :form="addFunctionForm"
       class="border-border-default shrink-0 border-b px-2"
@@ -35,7 +31,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :disable-name="beingUpdated"
         :transform-type-options="transformTypeOptions"
         :hide-trans-type="!!forcedLanguage"
-        :hide-chat="hideAiAssist"
         :assistant="docked"
         :dock-host="dockHost"
         @test="onTestFunction"
@@ -46,29 +41,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <div :ref="docked ? docked.dockSlot : undefined" class="flex min-h-0 flex-1">
       <div class="flex min-h-0 w-full overflow-hidden">
-        <!-- Workflows (hideTestPanel): the NDV supplies Input · Output around this
-             pane, so the embedded test panel is redundant — collapse the splitter to
-             an editor-only, full-width surface (no drag handle). -->
         <OSplitter
           v-model="splitterModel"
-          :limits="hideTestPanel ? [100, 100] : [30, 100]"
+          :limits="[30, 100]"
           class="w-full overflow-hidden"
           :horizontal="isMobile"
           :separator-class="
-            hideTestPanel
-              ? 'hidden'
-              : isMobile
-                ? 'h-[0.0625rem] bg-card-glass-border'
-                : 'w-[0.0625rem] bg-card-glass-border'
+            isMobile ? 'h-[0.0625rem] bg-card-glass-border' : 'w-[0.0625rem] bg-card-glass-border'
           "
         >
           <template v-slot:before>
-            <!-- Workflows (hideTestPanel): drop the horizontal padding so the editor
-                 sits flush with the panel edges. -->
-            <div
-              class="bg-card-glass-bg flex h-full min-h-0 flex-col pt-2 pb-3"
-              :class="hideTestPanel ? 'px-0' : 'px-2'"
-            >
+            <div class="bg-card-glass-bg flex h-full min-h-0 flex-col px-2 pt-2 pb-3">
               <div class="o2-input flex min-h-0 flex-1 flex-col pb-2">
                 <FullViewContainer
                   name="function"
@@ -80,8 +63,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     )
                   "
                   min-header-height="2.125rem"
-                  :show-expand-icon="!hideTestPanel"
-                  :label-class="hideTestPanel ? 'ps-2' : ''"
                 />
                 <AiLabel
                   v-if="docked?.proposal.label.value"
@@ -156,18 +137,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
           </template>
           <template v-slot:after>
-            <div
-              v-if="!hideTestPanel"
-              class="bg-card-glass-bg h-full overflow-y-auto px-2 pt-2 pb-3"
-            >
+            <div class="bg-card-glass-bg h-full overflow-y-auto px-2 pt-2 pb-3">
               <TestFunction
                 ref="testFunctionRef"
                 :vrlFunction="vrlFunctionData"
                 @function-error="handleFunctionError"
                 :heightOffset="heightOffset"
-                :sample-events="sampleEvents"
-                :hide-query="hideQuery"
-                :hide-ai-assist="hideAiAssist"
               />
             </div>
           </template>
@@ -253,41 +228,9 @@ export default defineComponent({
       type: Number,
       default: 0,
     },
-    // Optional sample events for the TestFunction "Events" editor (workflows pass
-    // the alert payload; omitted elsewhere → generic log sample).
-    sampleEvents: {
-      type: Array,
-      default: undefined,
-    },
-    // Hide the SQL "Query" section of the test panel (workflows run on the trigger
-    // event, not a stream query). Forwarded to TestFunction.
-    hideQuery: {
-      type: Boolean,
-      default: false,
-    },
-    // Hide the chat-panel AI buttons (the toolbar "Ask AI" toggle + the Events
-    // send-to-chat button); the inline editor AI bar stays. Workflows set this.
-    hideAiAssist: {
-      type: Boolean,
-      default: false,
-    },
-    // Drop the embedded test panel (Events input + Output) entirely, leaving only
-    // the code editor at full width. Workflows set this: the NDV already frames the
-    // editor with its own Input · Output panes, so a nested test panel is redundant
-    // (and confusing) inside the Config pane.
-    hideTestPanel: {
-      type: Boolean,
-      default: false,
-    },
     // When set ('vrl' | 'javascript'), the language is locked to this value and
-    // the VRL/JS toggle is hidden (workflow function nodes force 'javascript').
+    // the VRL/JS toggle is hidden (pipeline function nodes force 'vrl').
     forcedLanguage: {
-      type: String,
-      default: "",
-    },
-    // Seed code for a fresh function editor (replaces the typewriter placeholder
-    // with ready-to-edit boilerplate + a worked example in comments).
-    defaultCode: {
       type: String,
       default: "",
     },
@@ -316,7 +259,7 @@ export default defineComponent({
     EditorDraftDialogs,
   },
   emits: ["update:list", "cancel:hideform"],
-  setup(props, { emit, expose }) {
+  setup(props, { emit }) {
     const store: any = useStore();
     const router = useRouter();
     const { isMobile } = useBreakpoint();
@@ -344,8 +287,7 @@ export default defineComponent({
     let editorobj: any = null;
     const isFetchingStreams = ref(false);
     const testFunctionRef = ref<typeof TestFunction>();
-    // Editor-only (workflows) starts full width; the test-panel split is locked out.
-    const splitterModel = ref(props.hideTestPanel ? 100 : 50);
+    const splitterModel = ref(50);
     const confirmDialogMeta = ref({
       // raw("") is only the empty placeholder — the real values are assigned from t().
       title: raw(""),
@@ -447,7 +389,7 @@ export default defineComponent({
     );
 
     // Drafts belong to the Functions page; hosts that embed this editor keep their own flow.
-    const draftsActive = router.currentRoute.value.name === "functionList" && !props.hideTestPanel;
+    const draftsActive = router.currentRoute.value.name === "functionList";
     let serverFunction: FunctionDraftData | null = null;
     // Set while the leave dialog's Save runs, so a successful save neither navigates nor resets the editor.
     let leaveSave: { saved: boolean } | null = null;
@@ -592,13 +534,6 @@ export default defineComponent({
       if (testFunctionRef.value) testFunctionRef.value.testFunction();
     };
 
-    // Embedded (workflow): the host's bottom Save reads the live editor code from here,
-    // then drives its own Update|Create dialog. Exposed for the parent ref.
-    // Live buffer (formData lags by the debounce), trimmed like the debounced commit.
-    expose({
-      getCode: () => (editorRef.value?.getValue?.() ?? formData.value.function ?? "").trim(),
-    });
-
     const handleFunctionError = (err: string) => {
       vrlFunctionError.value = err;
       if (err) {
@@ -677,7 +612,7 @@ export default defineComponent({
           ...(nameValue.value && { functionName: nameValue.value }),
         }),
         isDirty: () => isFunctionDataChanged.value,
-        ...(!props.hideTestPanel && { run: () => onTestFunction() }),
+        run: () => onTestFunction(),
         focusEditor: () => editorArea.value?.querySelector<HTMLElement>("textarea")?.focus(),
         write(text) {
           formData.value.function = text;
@@ -761,7 +696,7 @@ export default defineComponent({
       }
     }
 
-    // Host-forced language (e.g. workflow function nodes are JS-only) — lock the
+    // Host-forced language (e.g. pipeline function nodes are VRL-only) — lock the
     // transType to the forced language. The host HIDES the VRL/JS toggle, so the
     // displayed + saved language must match forcedLanguage on BOTH the create and
     // the edit path — otherwise editing a function whose saved transType differs
@@ -773,10 +708,6 @@ export default defineComponent({
       // label, and the info tooltip), so it must be written to the FORM — setting
       // formData alone leaves the display on VRL.
       (this as any).addFunctionForm?.setFieldValue?.("transType", tt);
-      // Seed boilerplate only for a brand-new function; never clobber saved code.
-      if (!this.beingUpdated && this.defaultCode && !this.formData.function) {
-        this.formData.function = this.defaultCode;
-      }
     }
   },
 });

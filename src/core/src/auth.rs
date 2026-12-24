@@ -22,8 +22,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::Engine;
-#[cfg(feature = "enterprise")]
-use common::meta::user::AuthTokensExt;
 use common::meta::user::{AuthTokens, UserOrgRole};
 use config::{
     meta::{feature::Feature, user::UserRole},
@@ -33,11 +31,16 @@ use lru::LruCache;
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 #[cfg(feature = "enterprise")]
-use {crate::users::get_user, db::user::is_root_user, o2_openfga::meta::mapping::OFGA_MODELS};
+use {
+    crate::users::get_user,
+    db::user::is_root_user,
+    o2_enterprise::enterprise::support_session::{SUPPORT_SESSION_PREFIX, live_root_session},
+    o2_openfga::meta::mapping::OFGA_MODELS,
+};
 
 pub const V2_API_PREFIX: &str = "v2";
 /// Modules routed as `/v2/{org_id}/{module}`; any other path names its org in the first segment.
-pub const V2_ORG_MODULES: [&str; 13] = [
+pub const V2_ORG_MODULES: [&str; 12] = [
     "ai",
     "alerts",
     "alert_leases",
@@ -46,7 +49,6 @@ pub const V2_ORG_MODULES: [&str; 13] = [
     "synthetics",
     "incidents",
     "downtimes",
-    "workflows",
     "alert_calibration",
     "fleets",
     "autoobserve",
@@ -65,28 +67,20 @@ static PASSWORD_HASH: LazyLock<Mutex<LruCache<String, String>>> =
 pub async fn get_user_email_from_auth_str(auth_str: &str) -> Option<String> {
     if let Some((_, email)) = native_session(auth_str) {
         Some(email.to_string())
+    } else if let Some(root) = support_session_root(auth_str) {
+        Some(root)
     } else if auth_str.starts_with("Basic") {
         let decoded = config::utils::base64::decode(auth_str.strip_prefix("Basic")?.trim()).ok()?;
         get_user_details(decoded).map(|value| value.0)
     } else if auth_str.starts_with("Bearer") {
         common::utils::jwt::get_user_name_from_token(auth_str).await
-    } else if auth_str.starts_with("{\"auth_ext\":") {
-        let auth_tokens: AuthTokensExt =
-            config::utils::json::from_str(auth_str).unwrap_or_default();
-        if auth_tokens.has_expired() {
-            return None;
-        }
-        let decoded =
-            config::utils::base64::decode(auth_tokens.auth_ext.strip_prefix("auth_ext")?.trim())
-                .ok()?;
-        get_user_details(decoded).map(|value| value.0)
     } else {
         None
     }
 }
 
 /// The user a credential the server verified names: a native session or a valid Dex token. A
-/// Basic or `auth_ext` credential is not checked here, so it names nobody.
+/// Basic credential is not checked here, so it names nobody.
 #[cfg(any(feature = "enterprise", test))]
 pub async fn verified_user_email_from_auth_str(auth_str: &str) -> Option<String> {
     if let Some((_, email)) = native_session(auth_str) {
@@ -273,7 +267,12 @@ pub struct UserEmail {
 /// A per-object GET check, taken as a trait so tests can stand in for OpenFGA.
 #[cfg(feature = "enterprise")]
 pub trait ReadCheck {
-    fn can_read(&self, resource: &str, object_id: &str) -> impl Future<Output = bool> + Send;
+    /// An OpenFGA outage is `Err`, kept apart from a deny.
+    fn try_can_read(
+        &self,
+        resource: &str,
+        object_id: &str,
+    ) -> impl Future<Output = Result<bool, crate::authz::unavailable::AuthzUnavailable>> + Send;
 }
 
 /// One user's reads in one org, checked as the `GET /{org}/{resource}/{id}` routes check them.
@@ -285,8 +284,12 @@ pub struct UserReads<'a> {
 
 #[cfg(feature = "enterprise")]
 impl ReadCheck for UserReads<'_> {
-    async fn can_read(&self, resource: &str, object_id: &str) -> bool {
-        check_permissions(
+    async fn try_can_read(
+        &self,
+        resource: &str,
+        object_id: &str,
+    ) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+        try_check_permissions(
             object_id,
             self.org_id,
             self.user_id,
@@ -497,7 +500,7 @@ where
             None => {
                 // Route not yet in ROUTE_PERMISSIONS table.
                 // Root users bypass in check_permissions; non-root users are denied
-                // via is_allowed with empty method/o2_type/org_id.
+                // via try_is_allowed with empty method/o2_type/org_id.
                 log::warn!(
                     "route missing from ROUTE_PERMISSIONS: {method} {path} — non-root users will be denied"
                 );
@@ -736,17 +739,7 @@ pub async fn extract_auth_str_from_headers(headers: &HeaderMap) -> String {
     if let Some(cookie) = cookies.get("auth_tokens") {
         let access_token = auth_tokens_access_token(cookie);
         if access_token.is_empty() {
-            // If cookie was set but access token is still empty
-            // we check auth_ext cookie to get the token.
-            cookies
-                .get("auth_ext")
-                .map(|cookie| {
-                    let val = config::utils::base64::decode_raw(cookie).unwrap_or_default();
-                    reject_forged_session_marker(
-                        std::str::from_utf8(&val).unwrap_or_default().to_string(),
-                    )
-                })
-                .unwrap_or_default()
+            String::new()
         } else if access_token.starts_with("Basic") || access_token.starts_with("Bearer") {
             access_token
         } else if let Some(session_key) = access_token.strip_prefix("session ") {
@@ -754,15 +747,18 @@ pub async fn extract_auth_str_from_headers(headers: &HeaderMap) -> String {
         } else {
             format!("Bearer {access_token}")
         }
-    } else if let Some(cookie) = cookies.get("auth_ext") {
-        let val = config::utils::base64::decode_raw(cookie).unwrap_or_default();
-        reject_forged_session_marker(std::str::from_utf8(&val).unwrap_or_default().to_string())
     } else if let Some(auth_header) = headers.get("Authorization") {
         let Ok(auth_str) = auth_header.to_str() else {
             return String::new();
         };
         if let Some(session_key) = auth_str.strip_prefix("session ") {
-            resolve_session(session_key).await
+            let resolved = resolve_session(session_key).await;
+            // The audit reads a root session only from its cookie, so no header may carry one.
+            #[cfg(feature = "enterprise")]
+            if support_session_root(&resolved).is_some() {
+                return String::new();
+            }
+            resolved
         } else if let Some(resolved) = forwarded_native_session(auth_str).await {
             resolved
         } else {
@@ -829,6 +825,14 @@ pub fn cookie_session_id(headers: &HeaderMap) -> Option<String> {
 /// Turns a session id into the credential the validator checks; empty when no live row holds it.
 pub async fn resolve_session(session_id: &str) -> String {
     match crate::db::session::get(session_id).await {
+        // Checked against the table on every request, so an ended root session stops at once.
+        #[cfg(feature = "enterprise")]
+        Ok(token) if token.starts_with(SUPPORT_SESSION_PREFIX) => {
+            match live_root_session(session_id, &token).await {
+                Some(_) => format!("{SESSION_AUTH_MARKER}{session_id}::{token}"),
+                None => String::new(),
+            }
+        }
         Ok(token)
             if token.starts_with("Basic ")
                 || token.starts_with("Bearer ")
@@ -852,35 +856,13 @@ pub fn native_session(auth: &str) -> Option<(&str, &str)> {
     Some((session_id, email))
 }
 
-/// Constructs the login URL with the provided parameters.
-///
-/// # Arguments
-///
-/// * `base_url` - The base URL of the authentication service.
-/// * `time` - The request time.
-/// * `exp_in` - The expiration time.
-/// * `auth` - The authentication token.
-///
-/// # Returns
-///
-/// The constructed login URL.
-pub fn generate_presigned_url(
-    username: &str,
-    password: &str,
-    salt: &str,
-    base_url: &str,
-    exp_in: i64,
-    time: i64,
-) -> String {
-    // let time = chrono::Utc::now().timestamp();
-    let stage1 = get_hash(password, salt);
-    let stage2 = get_hash(&format!("{}{}", stage1, time), salt);
-    let stage3 = get_hash(&format!("{}{}", stage2, exp_in), salt);
-
-    let user_pass = format!("{username}:{stage3}");
-    let auth = base64::engine::general_purpose::STANDARD.encode(user_pass);
-
-    format!("{base_url}/auth/login?request_time={time}&exp_in={exp_in}&auth={auth}")
+/// The root email a server-resolved root-session credential acts as.
+#[cfg(feature = "enterprise")]
+fn support_session_root(auth: &str) -> Option<String> {
+    let (_, token) = auth.strip_prefix(SESSION_AUTH_MARKER)?.split_once("::")?;
+    token
+        .starts_with(SUPPORT_SESSION_PREFIX)
+        .then(|| config::get_config().auth.root_user_email.clone())
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -899,7 +881,7 @@ pub async fn check_permissions(
     false
 }
 
-/// Returns false if Auth fails
+/// False if Auth fails, an OpenFGA outage included; [`try_check_permissions`] keeps it apart.
 #[cfg(feature = "enterprise")]
 #[allow(clippy::too_many_arguments)]
 pub async fn check_permissions(
@@ -913,71 +895,114 @@ pub async fn check_permissions(
     use_self_context: bool,
     use_self_parent: bool,
 ) -> bool {
-    if !is_root_user(user_id) {
-        let user: config::meta::user::User = match get_user(Some(org_id), user_id).await {
-            Some(user) => user.clone(),
-            None => return false,
-        }
-        .clone();
-
-        // user_id here is generally safe because it comes from the `user_id` request header,
-        // which the auth middleware sets to the DB-resolved email. However, we use user.email
-        // directly to avoid any inconsistency between the input identifier and the canonical
-        // DB email (e.g. casing differences or aliased identifiers).
-        return crate::authz::check_permissions(
-            &user.email,
-            AuthExtractor {
-                auth: "".to_string(),
-                method: method.to_string(),
-                o2_type: format!(
-                    "{}:{}",
-                    OFGA_MODELS
-                        .get(object_type)
-                        .map_or(object_type, |model| model.key),
-                    object_id
-                ),
-                org_id: org_id.to_string(),
-                bypass_check: false,
-                parent_id: parent_id.unwrap_or("").to_string(),
-                use_all_org,
-                use_self_context,
-                use_self_parent,
-                feature: None,
-            },
-            user.role,
-            user.is_external,
-        )
-        .await;
-    }
-    true
+    try_check_permissions(
+        object_id,
+        org_id,
+        user_id,
+        object_type,
+        method,
+        parent_id,
+        use_all_org,
+        use_self_context,
+        use_self_parent,
+    )
+    .await
+    .unwrap_or_else(|err| {
+        crate::authz::list::record_error_denial(err.reason);
+        false
+    })
 }
 
-/// The first object `reads` refuses, asking once per distinct trimmed id.
+#[cfg(not(feature = "enterprise"))]
+#[allow(clippy::too_many_arguments)]
+pub async fn try_check_permissions(
+    _object_id: &str,
+    _org_id: &str,
+    _user_id: &str,
+    _object_type: &str,
+    _method: &str,
+    _parent_id: Option<&str>,
+    _use_all_org: bool,
+    _use_self_context: bool,
+    _use_self_parent: bool,
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    Ok(false)
+}
+
+/// [`check_permissions`] that answers an OpenFGA outage as `Err`; a user outside the org is
+/// `Ok(false)`.
 #[cfg(feature = "enterprise")]
-pub async fn first_unreadable<'a>(
+#[allow(clippy::too_many_arguments)]
+pub async fn try_check_permissions(
+    object_id: &str,
+    org_id: &str,
+    user_id: &str,
+    object_type: &str,
+    method: &str,
+    parent_id: Option<&str>,
+    use_all_org: bool,
+    use_self_context: bool,
+    use_self_parent: bool,
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    if is_root_user(user_id) {
+        return Ok(true);
+    }
+    let Some(user) = get_user(Some(org_id), user_id).await else {
+        return Ok(false);
+    };
+    // The stored email, not the header's user id, so casing or an alias cannot change the answer.
+    crate::authz::try_check_permissions(
+        &user.email,
+        AuthExtractor {
+            auth: "".to_string(),
+            method: method.to_string(),
+            o2_type: format!(
+                "{}:{}",
+                OFGA_MODELS
+                    .get(object_type)
+                    .map_or(object_type, |model| model.key),
+                object_id
+            ),
+            org_id: org_id.to_string(),
+            bypass_check: false,
+            parent_id: parent_id.unwrap_or("").to_string(),
+            use_all_org,
+            use_self_context,
+            use_self_parent,
+            feature: None,
+        },
+        user.role,
+        user.is_external,
+    )
+    .await
+}
+
+/// The first object `reads` refuses, asking once per distinct trimmed id; an outage is `Err`.
+#[cfg(feature = "enterprise")]
+pub async fn try_first_unreadable<'a, R: ReadCheck + Sync>(
     objects: &[(&'static str, &'a str)],
-    reads: &impl ReadCheck,
-) -> Option<(&'static str, &'a str)> {
+    reads: &R,
+) -> Result<Option<(&'static str, &'a str)>, crate::authz::unavailable::AuthzUnavailable> {
     let mut asked = std::collections::HashSet::new();
     for &(resource, id) in objects {
         let id = id.trim();
-        if asked.insert((resource, id)) && !reads.can_read(resource, id).await {
-            return Some((resource, id));
+        if asked.insert((resource, id)) && !reads.try_can_read(resource, id).await? {
+            return Ok(Some((resource, id)));
         }
     }
-    None
+    Ok(None)
 }
 
 // OSS has no folder boundary to cross, so this allows where the `check_permissions`
 // stub above denies: there is no folder ACL to consult, not a failed lookup.
 #[cfg(not(feature = "enterprise"))]
-pub async fn check_folder_write_permissions(
+pub async fn try_check_folder_write_permissions(
     _org_id: &str,
     _user_id: &str,
     _folder_type: &str,
     _folder_id: &str,
-) -> bool {
-    true
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    Ok(true)
 }
 
 /// A source-folder check proves the caller may take the object out, never that
@@ -987,13 +1012,13 @@ pub async fn check_folder_write_permissions(
 /// object into a folder is authorized the same way whether it arrives by
 /// create, move or clone.
 #[cfg(feature = "enterprise")]
-pub async fn check_folder_write_permissions(
+pub async fn try_check_folder_write_permissions(
     org_id: &str,
     user_id: &str,
     folder_type: &str,
     folder_id: &str,
-) -> bool {
-    check_permissions(
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    try_check_permissions(
         folder_id,
         org_id,
         user_id,
@@ -1035,6 +1060,8 @@ pub async fn extract_auth_expiry_and_user_id(
         return (None, None);
     } else if let Some((_, email)) = native_session(&auth_str) {
         return (None, Some(email.to_string()));
+    } else if let Some(root) = support_session_root(&auth_str) {
+        return (None, Some(root));
     } else if auth_str.starts_with("Basic") {
         let user_id = get_user_email_from_auth_str(&auth_str).await;
         return (None, user_id);
@@ -1094,29 +1121,6 @@ mod tests {
         assert!(!is_valid_email("user@.com"));
         assert!(!is_valid_email("user@com"));
         assert!(!is_valid_email("user@domain..com"));
-    }
-
-    #[test]
-    fn test_generate_presigned_url() {
-        let password = "password";
-        let salt = "saltsalt";
-        let username = "user";
-        let base_url = "https://example.com";
-        let exp_in = 3600;
-        let time = 1634567890;
-
-        let expected_url = format!(
-            "{}/auth/login?request_time={}&exp_in={}&auth={}",
-            base_url,
-            time,
-            exp_in,
-            "dXNlcjokYXJnb24yZCR2PTE2JG09MjA0OCx0PTQscD0yJGMyRnNkSE5oYkhRJGNwTElHZzdEaFl1Vi9nSWxMaCtRZksrS29Vd2ZFaGVpdHkwc3Z0c243Y1E="
-        );
-
-        let generated_url =
-            generate_presigned_url(username, password, salt, base_url, exp_in, time);
-
-        assert_eq!(generated_url, expected_url);
     }
 
     #[cfg(feature = "enterprise")]
@@ -1193,23 +1197,6 @@ mod tests {
         let hash =
             "$argon2d$v=16$m=2048,t=4,p=2$VGVzdFNhbHQ$CZzrFPtqjY4mIPYwoDztCJ3OGD5M0P37GH4QddwrbZk";
         assert_eq!(get_hash("Pass#123", "TestSalt"), hash);
-    }
-
-    #[tokio::test]
-    async fn test_get_hash_for_pass() {
-        let pass1 = get_hash("Pass#123", "openobserve");
-        let time = chrono::Utc::now().timestamp();
-        let pass2 = get_hash(&format!("{}{}", pass1, time), "openobserve");
-        let exp_in = 600;
-        let pass3 = get_hash(&format!("{}{}", pass2, exp_in), "openobserve");
-        println!("time: {time}");
-        println!("pass3: {pass3}");
-
-        let user_pass = format!("{}:{}", "b@b.com", pass3);
-        let auth = base64::engine::general_purpose::STANDARD.encode(user_pass);
-        println!(
-            "http://localhost:5080/auth/login?request_time={time}&exp_in={exp_in}&auth={auth}"
-        );
     }
 
     #[test]
@@ -1294,31 +1281,6 @@ mod tests {
         assert!(!is_valid_email("user@example.com trailing")); // trailing garbage
     }
 
-    #[test]
-    fn test_generate_presigned_url_variations() {
-        let username = "testuser";
-        let password = "testpass";
-        let salt = "testsalt";
-        let base_url = "https://auth.example.com";
-        let exp_in = 7200;
-        let time = 1600000000;
-
-        let url = generate_presigned_url(username, password, salt, base_url, exp_in, time);
-
-        assert!(url.starts_with(base_url));
-        assert!(url.contains("/auth/login"));
-        assert!(url.contains(&format!("request_time={time}")));
-        assert!(url.contains(&format!("exp_in={exp_in}")));
-        assert!(url.contains("auth="));
-
-        // Test with different parameters
-        let url2 = generate_presigned_url(username, password, salt, base_url, exp_in, time + 1);
-        assert_ne!(url, url2); // Different time should generate different URL
-
-        let url3 = generate_presigned_url("different", password, salt, base_url, exp_in, time);
-        assert_ne!(url, url3); // Different username should generate different URL
-    }
-
     #[tokio::test]
     async fn test_save_org_tuples_non_enterprise() {
         // In non-enterprise mode, this should not panic and return immediately
@@ -1374,11 +1336,15 @@ mod tests {
     #[cfg(not(feature = "enterprise"))]
     #[tokio::test]
     async fn test_check_folder_write_permissions_non_enterprise_allows() {
-        let result =
-            check_folder_write_permissions("test_org", "test_user", "alert_folders", "dst_folder")
-                .await;
+        let result = try_check_folder_write_permissions(
+            "test_org",
+            "test_user",
+            "alert_folders",
+            "dst_folder",
+        )
+        .await;
 
-        assert!(result);
+        assert_eq!(result, Ok(true));
     }
 
     #[test]
@@ -1446,20 +1412,6 @@ mod tests {
                 "ordinary credentials must pass through unchanged"
             );
         }
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn auth_ext_with_an_overflowing_request_time_is_expired() {
-        let auth_ext = format!(
-            "auth_ext {}",
-            config::utils::base64::encode("u@example.com:x")
-        );
-        let auth = format!(
-            r#"{{"auth_ext":"{auth_ext}","refresh_token":"","request_time":{},"expires_in":300}}"#,
-            i64::MIN
-        );
-        assert_eq!(get_user_email_from_auth_str(&auth).await, None);
     }
 
     // Each URI is what the extractor sees once axum has stripped the `/api` mount.
@@ -1720,6 +1672,44 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_support_session_acts_only_from_its_cookie() {
+        // SAFETY: nextest runs each test alone in its process; config is read after this.
+        unsafe { std::env::set_var("O2_SSO_ADMIN_DOMAIN", "staff.test") };
+        o2_dex::config::refresh_config().unwrap();
+        infra_table::sessions::create_table().await.unwrap();
+        let text = format!(
+            "{SUPPORT_SESSION_PREFIX}{}",
+            serde_json::json!({"email": "e@x.io", "request_id": "r", "org": "o", "reason": "r"})
+        );
+        let now = config::utils::time::now_micros();
+        let live = now + 3_600_000_000;
+        infra_table::sessions::set_with_expiry("ss-header", &text, 0, live)
+            .await
+            .unwrap();
+        crate::db::session::cache_session("ss-header", &text, live, now);
+        let tokens = r#"{"access_token":"session ss-header","refresh_token":""}"#;
+        let cookie = format!("auth_tokens={}", config::utils::base64::encode(tokens));
+        for (name, value, extracted) in [
+            (
+                http::header::COOKIE,
+                cookie,
+                format!("{SESSION_AUTH_MARKER}ss-header::{text}"),
+            ),
+            (
+                http::header::AUTHORIZATION,
+                "session ss-header".to_string(),
+                String::new(),
+            ),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, value.parse().unwrap());
+            let auth = extract_auth_str_from_headers(&headers).await;
+            assert_eq!(auth, extracted, "{value}");
+        }
+    }
+
     #[test]
     fn ai_user_credential_refuses_assumed_accounts_and_unnamed_users() {
         use AiCallerRefusal::{NoUser, ServiceAccount};
@@ -1738,6 +1728,11 @@ mod tests {
             (
                 Some("sa@x.io"),
                 "Session::s2::Basic c2E6dG9rZW4=",
+                Err(ServiceAccount),
+            ),
+            (
+                Some("root@x.io"),
+                r#"Session::s3::Support {"email":"e@x.io"}"#,
                 Err(ServiceAccount),
             ),
             (None, "Basic dXNlcjpwdw==", Err(NoUser)),

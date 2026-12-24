@@ -50,7 +50,13 @@ const FN_NAME_MISMATCH: &str =
     "Function name in the request body must match the name in the URL; functions cannot be renamed";
 const FN_IN_USE: &str =
     "Function is associated with streams, please remove association from streams before deleting:";
+/// The width of the meta store's `key2` column, which holds the name.
+const FN_NAME_MAX_LEN: usize = 256;
+/// Static routes under `/functions/` that would shadow a function of the same name.
+const FN_RESERVED_NAMES: [&str; 2] = ["bulk", "test"];
+const FN_NAME_RULE: &str = "Function name must start with a letter or underscore and use only letters, numbers and underscores";
 
+#[derive(Debug)]
 pub enum FunctionDeleteError {
     NotFound,
     FunctionInUse(String),
@@ -67,10 +73,8 @@ pub async fn save_function_checked(
     mut func: Transform,
     check: Option<&dyn WriteCheck<Transform>>,
 ) -> Result<HttpResponse, Error> {
-    if func.name.is_empty() {
-        return Ok(MetaHttpResponse::bad_request(
-            "Function name cannot be empty",
-        ));
+    if let Some(refusal) = fn_name_refusal(&func.name) {
+        return Ok(MetaHttpResponse::bad_request(refusal));
     }
     if func.function.is_empty() {
         return Ok(MetaHttpResponse::bad_request(
@@ -377,7 +381,8 @@ pub async fn update_function_checked(
     };
 
     if func == existing_fn {
-        return Ok(MetaHttpResponse::json(func));
+        let unchanged = config::meta::audit::AuditChange::default().if_changed(false);
+        return Ok(unchanged.attach(MetaHttpResponse::json(func)));
     }
 
     // An explicit "transType": null deserialises to None, which the field default cannot cover.
@@ -552,7 +557,7 @@ pub async fn get_pipeline_dependencies(
     Ok(MetaHttpResponse::json(PipelineDependencyResponse { list }))
 }
 
-async fn get_dependencies(
+pub(crate) async fn get_dependencies(
     org_id: &str,
     func_name: &str,
 ) -> Result<Vec<PipelineDependencyItem>, infra::errors::Error> {
@@ -584,6 +589,31 @@ fn js_in_pipelines_refusal(
         "Pipelines run VRL only, so '{}' cannot become a JavaScript function while pipeline(s) {} use it. Remove it from them first.",
         func.name, names
     ))
+}
+
+/// Why a new function cannot take `name`, if it cannot. [pure]
+fn fn_name_refusal(name: &str) -> Option<String> {
+    if name.is_empty() {
+        return Some("Function name cannot be empty".to_string());
+    }
+    // The UI's rule: the permission check reads the raw URL path, so other characters can miss the
+    // grant.
+    let mut chars = name.chars();
+    let starts_well = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    if !starts_well || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Some(FN_NAME_RULE.to_string());
+    }
+    if FN_RESERVED_NAMES.contains(&name) {
+        return Some(format!("Function name '{name}' is reserved"));
+    }
+    if name.chars().count() > FN_NAME_MAX_LEN {
+        return Some(format!(
+            "Function name must be at most {FN_NAME_MAX_LEN} characters"
+        ));
+    }
+    None
 }
 
 fn extract_num_args(func: &mut Transform) {
@@ -909,6 +939,70 @@ mod tests {
         );
 
         assert!(delete_function(org, name).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_name_its_own_url_or_query_cannot_use_is_refused_and_not_stored() {
+        use http_body_util::BodyExt;
+
+        let org = "fn_bad_name_org";
+        infra::db::create_table().await.unwrap();
+        let too_long = "f".repeat(257);
+        let cases = [
+            ("trav/../victim", FN_NAME_RULE),
+            ("del/me2", FN_NAME_RULE),
+            ("a@b", FN_NAME_RULE),
+            ("my-func", FN_NAME_RULE),
+            ("..", FN_NAME_RULE),
+            ("1fn", FN_NAME_RULE),
+            ("bulk", "Function name 'bulk' is reserved"),
+            ("test", "Function name 'test' is reserved"),
+            (
+                too_long.as_str(),
+                "Function name must be at most 256 characters",
+            ),
+        ];
+        for (name, message) in cases {
+            let func = Transform {
+                name: name.to_string(),
+                function: ".a = 1".to_string(),
+                params: "row".to_string(),
+                num_args: 1,
+                trans_type: Some(0),
+                streams: None,
+            };
+            let saved = save_function(org.to_string(), func).await.unwrap();
+            assert_eq!(saved.status(), http::StatusCode::BAD_REQUEST, "{name}");
+            let body = saved.into_body().collect().await.unwrap().to_bytes();
+            let body = String::from_utf8_lossy(&body);
+            assert!(body.contains(message), "{name}: {body}");
+            assert!(db::functions::get(org, name).await.is_err(), "{name}");
+        }
+
+        stored_vrl_function(org, &"f".repeat(256)).await;
+        assert!(delete_function(org, &"f".repeat(256)).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_save_of_the_same_function_marks_its_request_unchanged() {
+        let (org, name) = ("fn_resave_org", "resave_fn");
+        infra::db::create_table().await.unwrap();
+        infra::pipeline::init().await.unwrap();
+        let stored = stored_vrl_function(org, name).await;
+        let edited = Transform {
+            function: ".b = 2".to_string(),
+            ..stored
+        };
+        let first = update_function(org, name, edited).await.unwrap();
+        let resaved = db::functions::get(org, name).await.unwrap();
+        let second = update_function(org, name, resaved).await.unwrap();
+        assert!(delete_function(org, name).await.is_ok());
+        let unchanged = [first, second].map(|resp| {
+            assert_eq!(resp.status(), http::StatusCode::OK);
+            let mark = resp.extensions().get::<config::meta::audit::AuditChange>();
+            mark.is_some_and(|mark| mark.unchanged)
+        });
+        assert_eq!(unchanged, [false, true]);
     }
 
     #[tokio::test]

@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { z } from "zod";
+import { hasRef, REFUSED_FIELD_KEY } from "@/components/secrets/secretRefs";
 
 /** Same grammar the server validates, and the same reserved prefix. */
 export const VARIABLE_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -53,9 +54,15 @@ export const makeSyntheticsVariableFormSchema = (
           message: t("synthetics.variables.valueRequired"),
         });
       }
+      // The server stores no ref in a shared variable, so a save would only come back refused.
+      if (hasRef(val.value ?? "")) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["value"],
+          message: t(REFUSED_FIELD_KEY),
+        });
+      }
     });
-
-export type SyntheticsVariableForm = z.infer<ReturnType<typeof makeSyntheticsVariableFormSchema>>;
 
 /** Environment names become OpenFGA object ids, so `_` is reserved for its wildcards. */
 export const ENVIRONMENT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -78,7 +85,3 @@ export const makeSyntheticsEnvironmentFormSchema = (
     description: z.string().max(4096).optional().default(""),
   });
 };
-
-export type SyntheticsEnvironmentForm = z.infer<
-  ReturnType<typeof makeSyntheticsEnvironmentFormSchema>
->;

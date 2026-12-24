@@ -201,59 +201,74 @@ describe("PrefixFilterPanel", () => {
     });
   });
 
-  describe("counts not yet checked (#17163)", () => {
-    const PARTIAL = [
-      { id: "http_requests", label: "http_requests", count: 4, unchecked: 0 },
-      { id: "kube", label: "kube", count: 2, unchecked: 6 },
-      { id: "system_cpu", label: "system_cpu", count: 0, unchecked: 3 },
-      { id: "traces_service", label: "traces_service", count: 0, unchecked: 0 },
+  describe("counts still being looked up", () => {
+    // Totals are known from the stream list; the counts of metrics with data are not, yet.
+    const COUNTING = [
+      { id: "kube", label: "kube", count: null, total: 6 },
+      { id: "system_cpu", label: "system_cpu", count: null, total: 3 },
+      { id: "settled", label: "settled", count: 4, total: 4 },
+      { id: "nothing_to_count", label: "nothing_to_count", count: null, total: 0 },
     ];
     const chip = (id: string) => wrapper.find(`[data-test="metrics-explorer-prefix-count-${id}"]`);
 
-    it('shows "N+" while some metrics are unchecked, and a plain number once all are', () => {
-      wrapper = createWrapper({ facets: PARTIAL });
-      expect(chip("kube").text()).toBe("2+");
-      expect(chip("system_cpu").text()).toBe("0+");
-      expect(chip("http_requests").text()).toBe("4");
+    it("shows a skeleton in the chip, never a number, and keeps every candidate row listed", () => {
+      wrapper = createWrapper({ facets: COUNTING });
+      expect(renderedIds(wrapper)).toEqual(["kube", "system_cpu", "settled"]);
+      for (const id of ["kube", "system_cpu"]) {
+        expect(chip(id).find('[role="status"]').exists()).toBe(true);
+        expect(chip(id).text()).not.toMatch(/\d/);
+      }
+      expect(chip("settled").text()).toBe("4");
     });
 
-    it('keeps a "0+" row visible, but hides a settled 0 unless it is selected', async () => {
-      wrapper = createWrapper({ facets: PARTIAL });
-      expect(renderedIds(wrapper)).toEqual(["http_requests", "kube", "system_cpu"]);
-      await wrapper.setProps({ selected: new Set(["traces_service"]) });
-      expect(renderedIds(wrapper)).toContain("traces_service");
-      expect(chip("traces_service").text()).toBe("0");
-    });
-
-    // OTruncatedText carries its own tooltip, so only the count tooltips are kept.
-    const countTips = () =>
-      wrapper
-        .findAllComponents(OTooltip)
-        .map((tip) => String(tip.props("content") ?? ""))
-        .filter((text) => text.includes("not checked"));
-
-    it("explains the split in a tooltip only on rows with unchecked metrics", () => {
-      wrapper = createWrapper({ facets: PARTIAL });
-      expect(countTips()).toEqual([
-        "2 with data · 6 not checked yet",
-        "0 with data · 3 not checked yet",
+    it("keeps rows selectable and in the order given while counting", async () => {
+      wrapper = createWrapper({ facets: COUNTING });
+      await wrapper.find('[data-test="metrics-explorer-prefix-facet-system_cpu"]').trigger("click");
+      expect([...(wrapper.emitted("update:selected")![0][0] as Set<string>)]).toEqual([
+        "system_cpu",
       ]);
+      expect(renderedIds(wrapper)).toEqual(["kube", "system_cpu", "settled"]);
     });
 
-    it("gives screen readers the same split the tooltip shows", () => {
-      wrapper = createWrapper({ facets: PARTIAL });
+    it("shows an em dash with an explanation when the counts could not be loaded", () => {
+      wrapper = createWrapper({ facets: COUNTING, countsFailed: true });
+      expect(chip("kube").text()).toContain("\u2014");
+      expect(chip("kube").find('[role="status"]').exists()).toBe(false);
+      const tips = wrapper
+        .findAllComponents(OTooltip)
+        .map((tip) => String(tip.props("content") ?? ""));
+      expect(tips).toContain(
+        "Counts could not be loaded. Refresh or change the time range to retry.",
+      );
+      expect(renderedIds(wrapper)).toEqual(["kube", "system_cpu", "settled"]);
+    });
+
+    it("tells screen readers the row is being counted, or that the count failed", () => {
       const aria = (id: string) =>
         wrapper
           .find(`[data-test="metrics-explorer-prefix-facet-${id}"] button[role="checkbox"]`)
           .attributes("aria-label");
-      expect(aria("kube")).toBe("kube, 2 with data, 6 not checked yet");
-      expect(aria("http_requests")).toBe("http_requests, 4 metrics");
+      wrapper = createWrapper({ facets: COUNTING });
+      expect(aria("kube")).toBe("kube, counting metrics with data");
+      expect(aria("settled")).toBe("settled, 4 metrics");
+      wrapper.unmount();
+      wrapper = createWrapper({ facets: COUNTING, countsFailed: true });
+      expect(aria("kube")).toBe("kube, count unavailable, refresh to retry");
     });
 
-    it("treats a facet without an unchecked field as settled", () => {
-      wrapper = createWrapper();
-      expect(chip("node_cpu").text()).toBe("12");
-      expect(countTips()).toEqual([]);
+    it("marks the list busy only while the counts are being looked up", async () => {
+      const list = () => wrapper.find('[data-test="metrics-explorer-prefix-facets"]');
+      wrapper = createWrapper({ facets: COUNTING, countsPending: true });
+      expect(list().attributes("aria-busy")).toBe("true");
+      await wrapper.setProps({ countsPending: false });
+      expect(list().attributes("aria-busy")).toBe("false");
+    });
+
+    it("hides a settled 0 unless it is selected, and says 0", async () => {
+      wrapper = createWrapper({ facets: [{ id: "idle", label: "idle", count: 0, total: 3 }] });
+      expect(renderedIds(wrapper)).toEqual([]);
+      await wrapper.setProps({ selected: new Set(["idle"]) });
+      expect(chip("idle").text()).toBe("0");
     });
   });
 

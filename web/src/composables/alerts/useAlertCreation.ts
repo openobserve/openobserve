@@ -93,6 +93,21 @@ export const closeAlertCreationDialog = (): void => {
   dialogState.value = null;
 };
 
+/** Bumped when a prefill lands on the add-alert route already open, whose form does not remount on its own. */
+export const formPrefillRevision = ref(0);
+
+let draftKeptOnArrival = false;
+
+/** True once after Keep draft on the list-hosted form, so the fresh add-alert view skips the restore dialog. */
+export const consumeDraftKeptOnArrival = (): boolean => {
+  const kept = draftKeptOnArrival;
+  draftKeptOnArrival = false;
+  return kept;
+};
+
+const NEW_FORM_ROUTES = ["addAlert", "addAnomalyDetection"];
+const FORM_ROUTES = [...NEW_FORM_ROUTES, "editAlert", "editAnomalyDetection"];
+
 export interface UseAlertCreationDeps {
   /** Supplied by callers outside a setup() context, which cannot call useRouter/useStore. */
   router?: any;
@@ -127,7 +142,14 @@ export const useAlertCreation = (deps: UseAlertCreationDeps = {}) => {
         : normalized,
     );
 
-    router.push({
+    // Every one of these renders AddAlertView, so the form is reused rather than remounted.
+    const onOpenForm = FORM_ROUTES.includes(router.currentRoute?.value?.name);
+    const current = router.currentRoute?.value;
+    const onListForm = current?.name === "alertList" && current?.query?.action === "add";
+    draftKeptOnArrival = onListForm;
+    // The open new-alert form is refilled in place, so its old entry would be a Back that changes only the address.
+    const navigate = NEW_FORM_ROUTES.includes(current?.name) ? router.replace : router.push;
+    const navigation = navigate({
       name: "addAlert",
       query: {
         org_identifier: store.state.selectedOrganization.identifier,
@@ -136,6 +158,18 @@ export const useAlertCreation = (deps: UseAlertCreationDeps = {}) => {
         prefill: normalized.source,
       },
     });
+    // Stay resolves with a failure (or rejects), and the form stays where it is.
+    if (onListForm) {
+      void Promise.resolve(navigation).then(
+        (failure) => {
+          if (failure) draftKeptOnArrival = false;
+        },
+        () => {
+          draftKeptOnArrival = false;
+        },
+      );
+    }
+    if (onOpenForm) void Promise.resolve(navigation).then(() => (formPrefillRevision.value += 1));
 
     return true;
   };

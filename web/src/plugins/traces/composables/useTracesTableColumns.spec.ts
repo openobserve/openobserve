@@ -51,7 +51,6 @@ import {
   resultColumnFormat,
   useTracesTableColumns,
   fillLastColumn,
-  LLM_COLUMN_IDS,
   SPAN_DERIVED_COLUMN_IDS,
 } from "./useTracesTableColumns";
 import { timestampToTimezoneDate } from "@/utils/zincutils";
@@ -94,16 +93,6 @@ function buildCols(
 describe("useTracesTableColumns", () => {
   afterEach(() => {
     vi.clearAllMocks();
-  });
-
-  // ── LLM_COLUMN_IDS export ─────────────────────────────────────────────────
-
-  describe("LLM_COLUMN_IDS", () => {
-    it("should contain input_tokens, output_tokens, cost", () => {
-      expect(LLM_COLUMN_IDS.has("input_tokens")).toBe(true);
-      expect(LLM_COLUMN_IDS.has("output_tokens")).toBe(true);
-      expect(LLM_COLUMN_IDS.has("cost")).toBe(true);
-    });
   });
 
   // ── spans mode ────────────────────────────────────────────────────────────
@@ -694,6 +683,31 @@ describe("useTracesTableColumns", () => {
       const cols = buildResultColumns(["a", "b"]);
       expect((cols[1].meta as Record<string, unknown>).fillRemaining).toBe(true);
     });
+
+    it("widens a column to fit its header or first values, as the Logs table does", () => {
+      const rows = [
+        { _start_time_ns: "1795633053800229012", n: 4, very_long_column_alias_name: 1 },
+      ];
+      const [start, n, alias] = buildResultColumns(
+        ["start_time", "n", "very_long_column_alias_name"],
+        {},
+        [],
+        rows,
+      );
+      expect(start.size).toBeGreaterThanOrEqual(19 * 8 + 24);
+      expect(n.size).toBe(160);
+      expect(alias.size).toBeGreaterThanOrEqual(27 * 8 + 24);
+    });
+
+    it("sizes a histogram() bucket by its shown local time, not its shorter raw text", () => {
+      const [t] = buildResultColumns(["t"], {}, ["t"], [{ t: "2026-11-25T18:00:00" }], ["t"]);
+      expect(t.size).toBeGreaterThanOrEqual("2026-11-25 18:00:00.000".length * 8 + 24);
+    });
+
+    it("caps a column sized from a long value", () => {
+      const [msg] = buildResultColumns(["msg", "n"], {}, [], [{ msg: "x".repeat(500) }]);
+      expect(msg.size).toBe(800);
+    });
   });
 
   describe("resultColumnFormat — typed SQL cell display", () => {
@@ -719,11 +733,16 @@ describe("useTracesTableColumns", () => {
       // The columns and formatters a query's result table gets, by result key.
       const formatOf = (sql: string, keys: string[]) => {
         const info = analyzeTracesSql(sql, parser);
-        const cols = buildResultColumns(keys, {}, info.notDurationNames);
+        const cols = buildResultColumns(keys, {}, info.notDurationNames, [], info.timeBucketNames);
         return Object.fromEntries(
           cols.map((col) => [
             col.id,
-            resultColumnFormat(String(col.id), "UTC", col.meta?.notDuration === true),
+            resultColumnFormat(
+              String(col.id),
+              "UTC",
+              col.meta?.notDuration === true,
+              col.meta?.timeBucket === true,
+            ),
           ]),
         );
       };
@@ -771,6 +790,30 @@ describe("useTracesTableColumns", () => {
               "duration",
             ]).duration,
           ).toBeUndefined();
+      });
+
+      it("shows a histogram() bucket, a UTC time without zone, in the user's time zone", () => {
+        const format = formatOf(
+          `SELECT histogram(_timestamp,'1 hour') AS t, max(_timestamp) AS last_seen, count(*) AS n FROM "x" GROUP BY t`,
+          ["t", "last_seen", "n"],
+        );
+        vi.mocked(timestampToTimezoneDate).mockClear();
+        expect(format.t?.("2026-11-25T18:00:00")).toBe(`formatted:${Date.UTC(2026, 10, 25, 18)}`);
+        expect(timestampToTimezoneDate).toHaveBeenCalledWith(
+          Date.UTC(2026, 10, 25, 18),
+          "UTC",
+          "yyyy-MM-dd HH:mm:ss.SSS",
+        );
+        expect(format.n).toBeUndefined();
+      });
+
+      it("leaves computed text shaped like a time as typed", () => {
+        const format = formatOf(`SELECT '2026-11-25T18:00:00' AS t FROM "x"`, ["t"]);
+        expect(format.t).toBeUndefined();
+      });
+
+      it("leaves a plain column holding a time-like string as typed", () => {
+        expect(formatOf(`SELECT t FROM "x"`, ["t"]).t?.("2026-11-25T18:00:00")).toBeUndefined();
       });
     });
 

@@ -21,6 +21,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="rca-analysis-container"
     class="flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-7 pt-4 pb-10"
   >
+    <RcaFromCaseBanner
+      v-if="fromCase && (view === 'analysis' || fromCase.state !== 'ready')"
+      :org-id="orgId"
+      :from-case="fromCase"
+      @retry="$emit('retry-case')"
+    />
+    <template v-if="view === 'analysis'">
+      <RcaFromCaseBanner
+        v-for="linked in linkedCases"
+        :key="linked.id"
+        :org-id="orgId"
+        :from-case="linked"
+        linked
+      />
+    </template>
     <RcaBlockedBanner
       v-if="refusal"
       class="max-w-215"
@@ -29,7 +44,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @retry="$emit('trigger-rca', refusal.retry ?? { buildOnPrevious: false })"
     />
     <RcaFailedNotice
-      v-if="failedAnalyses"
+      v-if="failedAnalyses && caseReady"
       class="max-w-215"
       :failed="failedAnalyses"
       :timezone="timezone"
@@ -40,7 +55,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @open-analysis="$emit('open-analysis')"
     />
     <section
-      v-else
+      v-else-if="caseReady"
       data-test="rca-trigger-section"
       class="rounded-default border-border-default bg-surface-base flex max-w-215 flex-col items-start gap-2 border p-6"
     >
@@ -81,6 +96,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="max-w-215"
       :org-id="orgId"
       :incident-id="incidentId"
+      :compose="autoresolveComposing"
+      @composed="autoresolveComposing = false"
     />
   </div>
 
@@ -192,6 +209,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="flex min-w-0 flex-col gap-6"
       :class="layout === 'page' ? 'px-7 pt-4 pb-10 lg:overflow-auto' : 'px-4 pt-3'"
     >
+      <RcaFromCaseBanner
+        v-if="fromCase"
+        :org-id="orgId"
+        :from-case="fromCase"
+        @retry="$emit('retry-case')"
+      />
+      <RcaFromCaseBanner
+        v-for="linked in linkedCases"
+        :key="linked.id"
+        :org-id="orgId"
+        :from-case="linked"
+        linked
+      />
       <RcaAnalysisBar
         :runs="history"
         :latest-run-id="rca.run_id"
@@ -279,7 +309,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
 
       <RcaProposedActions v-if="proposedActions.length" :actions="proposedActions" />
-      <IncidentAutoResolve :key="incidentId" :org-id="orgId" :incident-id="incidentId" />
+      <IncidentAutoResolve
+        v-if="!fromCase"
+        :key="incidentId"
+        :org-id="orgId"
+        :incident-id="incidentId"
+        :compose="autoresolveComposing"
+        @composed="autoresolveComposing = false"
+      />
       <template v-if="recordSummary">
         <RcaWhatHappened
           v-if="cardState === 'investigating' || cardState === 'analyzed'"
@@ -375,6 +412,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ t("alerts.incidents.rcaRun.reportAfterRun") }}
       </p>
+      <!-- The case's report leads on an incident its escalation opened; the shared response follows it. -->
+      <IncidentAutoResolve
+        v-if="fromCase"
+        :key="incidentId"
+        :org-id="orgId"
+        :incident-id="incidentId"
+        :compose="autoresolveComposing"
+        @composed="autoresolveComposing = false"
+      />
       <slot name="after-record" />
     </div>
 
@@ -402,9 +448,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :start-locked-reason="startLockedReason"
       :reanalyzing="triggering || resuming"
       :composer-dock="composerDock"
+      :from-case="!!fromCase"
       @retry="retryThread"
       @open-evidence="evidenceList?.openEntry($event)"
       @reanalyze-with="openGuidance"
+      @open-case="openFromCase"
     />
     <!-- The live run's steer composer stays in view at the bottom of the panel's scroller -->
     <div
@@ -511,12 +559,14 @@ import RcaReportContent from "./rca/RcaReportContent.vue";
 import RcaReportIndex from "./rca/RcaReportIndex.vue";
 import RcaReportLoadError from "./rca/RcaReportLoadError.vue";
 import RcaFailedNotice from "./rca/RcaFailedNotice.vue";
+import RcaFromCaseBanner from "./rca/RcaFromCaseBanner.vue";
 import type { IncidentUnfoldInput } from "@/utils/incidents/incidentUnfold";
 import {
   rcaFailedAnalyses,
   rcaFiringScope,
   rcaOpenFindings,
   type RcaAlertsNow,
+  type RcaFromCase,
   type RcaIncidentEvent,
 } from "./rca/rcaLight";
 import RcaPill from "./rca/RcaPill.vue";
@@ -581,12 +631,21 @@ const props = withDefaults(
     alertsNow?: RcaAlertsNow | null;
     /** The incident's events, for analyses that failed before any run was stored. */
     incidentEvents?: RcaIncidentEvent[] | null;
+    /** Set when a case's escalation opened this incident: the analysis shown is the case's. */
+    fromCase?: RcaFromCase | null;
+    /** Cases linked into this existing incident; it keeps its own analysis. */
+    linkedCases?: RcaFromCase[];
+    /** The page's count of requests to open the AutoResolve new-run box. */
+    autoresolveCompose?: number;
   }>(),
   {
+    autoresolveCompose: 0,
     view: "analysis",
     firings: () => [],
     alertsNow: null,
     incidentEvents: null,
+    fromCase: null,
+    linkedCases: () => [],
     reportRun: null,
     viewedRun: null,
     history: () => [],
@@ -633,7 +692,17 @@ const emit = defineEmits<{
   "open-analysis": [];
   /** Read the shown report again after a failed read. */
   "retry-report": [];
+  /** Read the case again after its analysis failed to load. */
+  "retry-case": [];
 }>();
+
+// A request to open the AutoResolve new-run box waits here until a section opens it, so the
+// section that mounts when the analysis arrives still opens it.
+const autoresolveComposing = ref(false);
+watch(
+  () => props.autoresolveCompose,
+  () => (autoresolveComposing.value = true),
+);
 
 const { t } = useI18nTyped();
 const { isDark } = useTheme();
@@ -669,6 +738,16 @@ const startLockedReason = computed<I18nText | undefined>(() => {
 
 const live = computed(() => isLiveRca(props.rca));
 const incidentNumber = computed(() => rcaIncidentNumber(props.incidentId));
+// The record whose analysis is shown: the case, for an incident its escalation opened.
+const analysisId = computed(() => props.fromCase?.id || props.incidentId);
+const openFromCase = () => {
+  if (!props.fromCase?.id) return;
+  void router.push({
+    name: "securityCases",
+    query: { org_identifier: props.orgId, case: props.fromCase.id, tab: "analysis" },
+  });
+};
+const caseReady = computed(() => !props.fromCase || props.fromCase.state === "ready");
 const currentRun = computed(() => props.rca?.current_run ?? null);
 /** Step a resumed live run restarted from. */
 const liveResumeStep = computed(() =>
@@ -956,7 +1035,7 @@ watch(
 const steering = toRef(props, "steering");
 const { sending: steerSending, send: steer } = useRcaSteering(
   toRef(props, "orgId"),
-  toRef(props, "incidentId"),
+  analysisId,
   recordRunId,
 );
 
@@ -1188,8 +1267,8 @@ const ask = () => {
     time: formatTimestampInTimezone(run.started_at, "MMM D, HH:mm", "UTC"),
   });
   const query = buildRcaAskAttachment({
-    incidentId: props.incidentId,
-    incidentTitle: props.incidentTitle || null,
+    incidentId: analysisId.value,
+    incidentTitle: (props.fromCase ? props.fromCase.title : props.incidentTitle) || null,
     runLabel,
     run,
     summary: recordSummary.value?.run_id === run.run_id ? recordSummary.value : null,
@@ -1203,7 +1282,7 @@ const ask = () => {
     autoSend: false,
     // A finished run takes no messages; the server gives Investigator this incident's analysis.
     agent: "sre",
-    context: { currentPage: "incidents", org_id: props.orgId, incident_id: props.incidentId },
+    context: { currentPage: "incidents", org_id: props.orgId, incident_id: analysisId.value },
   });
 };
 

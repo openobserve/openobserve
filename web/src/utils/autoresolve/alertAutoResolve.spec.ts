@@ -24,6 +24,7 @@ import {
   linkedAlerts,
   linkForAlert,
   mayChangeThroughAll,
+  mcpsNotApprovable,
   savedByAlert,
 } from "./alertAutoResolve";
 
@@ -77,6 +78,20 @@ describe("alertAutoResolve", () => {
     ["one MCP was removed", [{ id: "c1", name: "Cluster", removed: true }], false],
   ])("may change through all: %s", (_case, connections, may) => {
     expect(mayChangeThroughAll(autoresolveSaved({ connections }), autoresolveSummary())).toBe(may);
+  });
+
+  it("a delete is held by each MCP it still has that the person may not change through", () => {
+    const saved = autoresolveSaved({
+      connections: [
+        { id: "c1", name: "Cluster" },
+        { id: "c9", name: "Deploys" },
+        { id: "c8", name: "Old pager", removed: true },
+      ],
+    });
+
+    expect(mcpsNotApprovable(saved, autoresolveSummary())).toEqual(["Deploys"]);
+    // Until the summary is read the server decides, so nothing is held yet.
+    expect(mcpsNotApprovable(saved, undefined)).toEqual([]);
   });
 
   it("nothing may be changed while the summary is unknown", () => {

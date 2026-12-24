@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <section class="flex flex-col gap-2" data-test="telemetry-advisor-fleet">
-    <OText variant="label" as="h3">{{ t("telemetryAdvisor.fleet.title") }}</OText>
+    <OText v-if="!none" variant="label" as="h4">{{ t("telemetryAdvisor.fleet.title") }}</OText>
     <OSkeleton v-if="targetsQuery.isPending.value" class="rounded-default h-10 w-full" />
     <OText
       v-else-if="targetsQuery.isError.value"
@@ -34,12 +34,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       {{ raw(targets.reason ?? "") }}
     </OText>
-    <OText
-      v-else-if="!offered.length && !closed.length"
-      variant="meta"
-      as="p"
-      data-test="telemetry-advisor-fleet-none"
-    >
+    <OText v-else-if="none" variant="meta" as="p" data-test="telemetry-advisor-fleet-none">
       {{ t("telemetryAdvisor.fleet.none") }}
     </OText>
     <template v-else>
@@ -81,6 +76,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="diff.refused"
           variant="info"
           dense
+          class="wrap-anywhere"
           data-test="telemetry-advisor-fleet-refused"
         >
           {{ t("telemetryAdvisor.fleet.refused", { reason: raw(diff.refused) }) }}
@@ -110,25 +106,23 @@ import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import {
-  serverMessage,
-  type DraftToken,
-  type FleetChoice,
-  type RuleTarget,
-} from "@/services/telemetry_advisor";
+import { serverMessage, type FleetChoice, type RuleTarget } from "@/services/telemetry_advisor";
 import {
   advisorFleetDiffQuery,
   advisorFleetTargetsQuery,
 } from "@/services/telemetry_advisor.queries";
+import type { FleetReady } from "./useRuleSave";
 
 const props = defineProps<{
   ruleId: string;
   target: RuleTarget;
   keys: Record<string, string>;
 }>();
-const ready = defineModel<{ choice: FleetChoice; token: DraftToken } | null>("ready", {
+const ready = defineModel<FleetReady | null>("ready", {
   required: true,
 });
+/** A configuration is chosen and its diff is still loading, so it is not ready yet. */
+const pending = defineModel<boolean>("pending", { default: false });
 
 const { t } = useI18nTyped();
 const orgId = useOrgId();
@@ -188,6 +182,9 @@ const closed = computed(() =>
       );
   }),
 );
+const none = computed(
+  () => !!targets.value?.available && !offered.value.length && !closed.value.length,
+);
 
 const choice = computed<FleetChoice | null>(() => {
   if (!selected.value) return null;
@@ -215,7 +212,10 @@ const diffQuery = useQuery(() =>
     { enabled: !!orgId.value && !!choice.value, retry: false },
   ),
 );
-const diff = computed(() => (choice.value ? (diffQuery.data.value ?? null) : null));
+// A failed refetch keeps the old answer, which is no longer the diff on screen.
+const diff = computed(() =>
+  choice.value && !diffQuery.isError.value ? (diffQuery.data.value ?? null) : null,
+);
 
 watch(selected, () => (confirmed.value = false));
 watch(
@@ -226,6 +226,11 @@ watch(
         ? { choice: current, token: value.token }
         : null;
   },
+  { immediate: true },
+);
+watch(
+  () => !!choice.value && diffQuery.isFetching.value,
+  (loading) => (pending.value = loading),
   { immediate: true },
 );
 </script>

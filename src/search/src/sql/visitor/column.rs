@@ -15,13 +15,13 @@
 
 use std::{ops::ControlFlow, sync::Arc};
 
-use config::{meta::sql::OrderBy, utils::sql::AGGREGATE_UDF_LIST};
-use datafusion::common::TableReference;
+use config::{ALL_VALUES_COL_NAME, meta::sql::OrderBy, utils::sql::AGGREGATE_UDF_LIST};
+use datafusion::{common::TableReference, sql::planner::IdentNormalizer};
 use hashbrown::{HashMap, HashSet};
 use infra::schema::SchemaCache;
 use sqlparser::ast::{
-    Expr, GroupByExpr, LimitClause, OrderByKind, OrderBySort, Query, SelectItem, SetExpr, Value,
-    ValueWithSpan, VisitMut, VisitorMut,
+    Expr, GroupByExpr, Ident, LimitClause, OrderByKind, OrderBySort, Query, Select, SelectItem,
+    SetExpr, Value, ValueWithSpan, VisitMut, VisitorMut,
 };
 
 use crate::{sql::visitor::utils::FieldNameVisitor, utils::trim_quotes};
@@ -33,11 +33,12 @@ pub struct ColumnVisitor<'a> {
     pub schemas: &'a HashMap<TableReference, Arc<SchemaCache>>,
     pub group_by: Vec<String>,
     pub order_by: Vec<(String, OrderBy)>, // field_name, order_by
-    pub offset: Option<i64>,
-    pub limit: Option<i64>,
+    /// The outermost LIMIT, 0 for an OFFSET alone; an error when it is not a plain row count.
+    pub limit: Result<Option<i64>, String>,
     pub is_wildcard: bool,
     pub is_distinct: bool,
     pub has_agg_function: bool,
+    pub references_all_values: bool,
     outer_query_visited: bool,
 }
 
@@ -49,12 +50,25 @@ impl<'a> ColumnVisitor<'a> {
             schemas,
             group_by: Vec::new(),
             order_by: Vec::new(),
-            offset: None,
-            limit: None,
+            limit: Ok(None),
             is_wildcard: false,
             is_distinct: false,
             has_agg_function: false,
+            references_all_values: false,
             outer_query_visited: false,
+        }
+    }
+
+    fn record_column(&mut self, ident: &Ident) {
+        let field = IdentNormalizer::default().normalize(ident.clone());
+        self.references_all_values |= field == ALL_VALUES_COL_NAME;
+        for (stream, schema) in self.schemas {
+            if schema.contains_field(&field) {
+                self.columns
+                    .entry(stream.clone())
+                    .or_default()
+                    .insert(field.clone());
+            }
         }
     }
 }
@@ -64,31 +78,10 @@ impl VisitorMut for ColumnVisitor<'_> {
 
     fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<Self::Break> {
         match expr {
-            Expr::Identifier(ident) => {
-                let field_name = ident.value.clone();
-                for (name, schema) in self.schemas.iter() {
-                    if schema.contains_field(&field_name) {
-                        self.columns
-                            .entry(name.clone())
-                            .or_default()
-                            .insert(field_name.clone());
-                    }
-                }
-            }
+            Expr::Identifier(ident) => self.record_column(ident),
             Expr::CompoundIdentifier(idents) => {
-                let name = idents
-                    .iter()
-                    .map(|ident| ident.value.clone())
-                    .collect::<Vec<_>>();
-                let field_name = name.last().unwrap().clone();
-                // check if table_name is in schemas, otherwise the table_name maybe is a alias
-                for (name, schema) in self.schemas.iter() {
-                    if schema.contains_field(&field_name) {
-                        self.columns
-                            .entry(name.clone())
-                            .or_default()
-                            .insert(field_name.clone());
-                    }
+                if let Some(ident) = idents.last() {
+                    self.record_column(ident);
                 }
             }
             Expr::Function(f)
@@ -99,6 +92,16 @@ impl VisitorMut for ColumnVisitor<'_> {
             }
             _ => {}
         }
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_select(&mut self, select: &mut Select) -> ControlFlow<Self::Break> {
+        self.is_wildcard |= select.projection.iter().any(|item| {
+            matches!(
+                item,
+                SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(..)
+            )
+        });
         ControlFlow::Continue(())
     }
 
@@ -122,16 +125,10 @@ impl VisitorMut for ColumnVisitor<'_> {
             }
         }
         if let SetExpr::Select(select) = query.body.as_mut() {
-            for select_item in select.projection.iter_mut() {
-                match select_item {
-                    SelectItem::ExprWithAlias { expr, alias } => {
-                        self.columns_alias
-                            .insert((expr.to_string(), alias.value.to_string()));
-                    }
-                    SelectItem::Wildcard(_) => {
-                        self.is_wildcard = true;
-                    }
-                    _ => {}
+            for item in &select.projection {
+                if let SelectItem::ExprWithAlias { expr, alias } = item {
+                    self.columns_alias
+                        .insert((expr.to_string(), alias.value.clone()));
                 }
             }
             if let GroupByExpr::Expressions(exprs, _) = &mut select.group_by {
@@ -147,37 +144,12 @@ impl VisitorMut for ColumnVisitor<'_> {
             if select.distinct.is_some() {
                 self.is_distinct = true;
             }
-        } else if let SetExpr::SetOperation { left, right, .. } = query.body.as_mut()
-            && (has_wildcard(left) || has_wildcard(right))
-        {
-            self.is_wildcard = true;
         }
         // Only the outermost LIMIT bounds the result, not a CTE, subquery or set-op branch's.
         let is_outermost = !self.outer_query_visited;
         self.outer_query_visited = true;
-        let mut has_limit = false;
-        if is_outermost
-            && let Some(limit_clause) = query.limit_clause.as_ref()
-            && let LimitClause::LimitOffset { limit, offset, .. } = limit_clause
-        {
-            if let Some(limit) = limit.as_ref()
-                && let Expr::Value(ValueWithSpan { value, span: _ }) = limit
-                && let Value::Number(n, _) = value
-                && let Ok(num) = n.to_string().parse::<i64>()
-            {
-                has_limit = true;
-                self.limit = Some(num);
-            }
-            if let Some(offset) = offset.as_ref()
-                && let Expr::Value(ValueWithSpan { value, span: _ }) = &offset.value
-                && let Value::Number(n, _) = value
-                && let Ok(num) = n.to_string().parse::<i64>()
-            {
-                self.offset = Some(num);
-            }
-        }
-        if has_limit && self.offset.is_none() {
-            self.offset = Some(0);
+        if is_outermost && let Some(LimitClause::LimitOffset { limit, .. }) = &query.limit_clause {
+            self.limit = limit.as_ref().map_or(Ok(0), literal_row_count).map(Some);
         }
         ControlFlow::Continue(())
     }
@@ -220,19 +192,20 @@ fn select_item_at_ordinal<'a>(expr: &Expr, projection: &'a [SelectItem]) -> Opti
     projection.get(ordinal.checked_sub(1)?)
 }
 
-fn has_wildcard(set: &SetExpr) -> bool {
-    match set {
-        SetExpr::Select(select) => {
-            for item in select.projection.iter() {
-                if let SelectItem::Wildcard(_) = item {
-                    return true;
-                }
-            }
-            false
-        }
-        SetExpr::SetOperation { left, right, .. } => has_wildcard(left) || has_wildcard(right),
-        _ => false,
+/// The non-negative integer `expr` spells out, also in parentheses as in `LIMIT (5)`.
+fn literal_row_count(mut expr: &Expr) -> Result<i64, String> {
+    while let Expr::Nested(inner) = expr {
+        expr = inner;
     }
+
+    let count = match expr {
+        Expr::Value(ValueWithSpan {
+            value: Value::Number(n, _),
+            ..
+        }) => n.to_string().parse().ok(),
+        _ => None,
+    };
+    count.ok_or_else(|| format!("LIMIT must be a non-negative integer, got {expr}"))
 }
 
 #[cfg(test)]
@@ -296,7 +269,7 @@ mod tests {
         let _ = statement.visit(&mut column_visitor);
 
         // Should extract limit
-        assert_eq!(column_visitor.limit, Some(1000));
+        assert_eq!(column_visitor.limit, Ok(Some(1000)));
     }
 
     #[test]
@@ -396,7 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn test_column_visitor_limit_and_offset() {
+    fn test_column_visitor_limit_ignores_offset() {
         let sql = "SELECT * FROM users LIMIT 100 OFFSET 50";
         let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
@@ -407,8 +380,7 @@ mod tests {
         let mut visitor = ColumnVisitor::new(&schemas);
         let _ = statement.visit(&mut visitor);
 
-        assert_eq!(visitor.limit, Some(100));
-        assert_eq!(visitor.offset, Some(50));
+        assert_eq!(visitor.limit, Ok(Some(100)));
     }
 
     #[test]
@@ -540,24 +512,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_column_visitor_limit_no_explicit_offset_defaults_to_zero() {
-        // LIMIT with no OFFSET → offset defaults to 0
-        let sql = "SELECT * FROM users LIMIT 5";
-        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
-            .unwrap()
-            .pop()
-            .unwrap();
-
-        let schemas = make_schemas();
-        let mut visitor = ColumnVisitor::new(&schemas);
-        let _ = statement.visit(&mut visitor);
-
-        assert_eq!(visitor.limit, Some(5));
-        assert_eq!(visitor.offset, Some(0));
-    }
-
-    fn visit_limit(sql: &str) -> (Option<i64>, Option<i64>) {
+    fn visit_limit(sql: &str) -> Result<Option<i64>, String> {
         let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
@@ -565,7 +520,7 @@ mod tests {
         let schemas = make_schemas();
         let mut visitor = ColumnVisitor::new(&schemas);
         let _ = statement.visit(&mut visitor);
-        (visitor.limit, visitor.offset)
+        visitor.limit
     }
 
     #[test]
@@ -573,23 +528,57 @@ mod tests {
         let cases = [
             (
                 "WITH a AS (SELECT name FROM users LIMIT 10) SELECT * FROM a",
-                (None, None),
+                None,
             ),
             (
                 "SELECT name FROM users WHERE age IN (SELECT age FROM users LIMIT 3 OFFSET 1)",
-                (None, None),
+                None,
             ),
             (
                 "(SELECT name FROM users LIMIT 5) UNION ALL (SELECT name FROM users LIMIT 7)",
-                (None, None),
+                None,
             ),
             (
                 "SELECT name FROM users UNION ALL SELECT name FROM users LIMIT 20",
-                (Some(20), Some(0)),
+                Some(20),
             ),
+            ("SELECT name FROM users LIMIT ((10))", Some(10)),
+            ("SELECT name FROM users OFFSET 5", Some(0)),
         ];
         for (sql, expected) in cases {
-            assert_eq!(visit_limit(sql), expected, "{sql}");
+            assert_eq!(visit_limit(sql), Ok(expected), "{sql}");
+        }
+
+        for limit in ["5+5", "1.5", "'10'", "-1"] {
+            let sql = format!("SELECT name FROM users LIMIT {limit}");
+            assert!(visit_limit(&sql).is_err(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn test_column_visitor_flags_all_values_references() {
+        let schemas = HashMap::from([(
+            TableReference::from("logs"),
+            Arc::new(SchemaCache::new(Schema::new(vec![Field::new(
+                "msg",
+                DataType::Utf8,
+                true,
+            )]))),
+        )]);
+        for (sql, expected) in [
+            ("SELECT * FROM logs WHERE _all_values LIKE '%x%'", true),
+            ("SELECT msg FROM logs WHERE logs._all_values = 'x'", true),
+            ("SELECT msg FROM logs WHERE \"_all_values\" = 'x'", true),
+            ("SELECT * FROM logs WHERE match_all('x')", false),
+            ("SELECT msg FROM logs WHERE msg = '_all_values'", false),
+        ] {
+            let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
+                .unwrap()
+                .pop()
+                .unwrap();
+            let mut visitor = ColumnVisitor::new(&schemas);
+            let _ = statement.visit(&mut visitor);
+            assert_eq!(visitor.references_all_values, expected, "{sql}");
         }
     }
 }

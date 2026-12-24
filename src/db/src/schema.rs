@@ -77,14 +77,62 @@ pub async fn merge_with_change(
     Ok(ret)
 }
 
+/// [infra::schema::add_missing_fields], replicated to the super cluster with the same add-only
+/// rule. Every requested field the schema holds is sent, so retrying after a failed send heals.
+pub async fn add_missing_fields<R: Send + 'static>(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    fields: Vec<Field>,
+    refuse: impl FnOnce(&Schema) -> Option<R> + Send + 'static,
+) -> Result<infra::schema::FieldsAdded<R>, anyhow::Error> {
+    let outcome =
+        infra::schema::add_missing_fields(org_id, stream_name, stream_type, fields, refuse).await?;
+
+    // super cluster
+    #[cfg(feature = "enterprise")]
+    if let infra::schema::FieldsAdded::Done { stored, .. } = &outcome
+        && !stored.is_empty()
+        && get_o2_config().super_cluster.enabled
+    {
+        let key = mk_key(org_id, stream_type, stream_name);
+        o2_enterprise::enterprise::super_cluster::queue::schema_add_fields(
+            &key,
+            json::to_vec(&Schema::new(stored.clone())).unwrap().into(),
+            infra::db::NEED_WATCH,
+        )
+        .await
+        .map_err(|e| Error::Message(e.to_string()))?;
+    }
+
+    Ok(outcome)
+}
+
 pub async fn update_setting(
     org_id: &str,
     stream_name: &str,
     stream_type: StreamType,
     metadata: impl Into<Metadata>,
 ) -> Result<(), anyhow::Error> {
+    update_setting_with_change(org_id, stream_name, stream_type, metadata).await?;
+    Ok(())
+}
+
+/// [update_setting], also saying whether it created the stream's schema row.
+pub async fn update_setting_with_change(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    metadata: impl Into<Metadata>,
+) -> Result<bool, anyhow::Error> {
     let metadata: Metadata = metadata.into();
-    infra::schema::update_setting(org_id, stream_name, stream_type, metadata.clone()).await?;
+    let created = infra::schema::update_setting_with_change(
+        org_id,
+        stream_name,
+        stream_type,
+        metadata.clone(),
+    )
+    .await?;
 
     // super cluster
     #[cfg(feature = "enterprise")]
@@ -100,7 +148,7 @@ pub async fn update_setting(
         .map_err(|e| Error::Message(e.to_string()))?;
     }
 
-    Ok(())
+    Ok(created)
 }
 
 pub async fn set_stream_is_llm(
@@ -566,7 +614,7 @@ pub async fn cache() -> Result<(), anyhow::Error> {
         }
         let latest_schema = latest_schema.last().unwrap();
         let settings = unwrap_stream_settings(latest_schema).unwrap_or_default();
-        if (settings.store_original_data || settings.index_original_data)
+        if settings.store_original_data
             && let dashmap::Entry::Vacant(entry) =
                 STREAM_RECORD_ID_GENERATOR.entry(item_key.to_string())
         {

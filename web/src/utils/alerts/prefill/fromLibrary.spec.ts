@@ -79,12 +79,35 @@ describe("buildPrefillFromLibrary", () => {
     expect(prefill.version).toBe(ALERT_PREFILL_VERSION);
   });
 
+  it("still opens the query when the file's filter cannot be read", () => {
+    const file = promqlFile();
+    (file.query_condition as any).conditions = { or: "not a list" };
+    expect(buildPrefillFromLibrary({ entry: entry(), file }).promql).toBe(
+      "rate(go_gc_duration_seconds_sum[5m])",
+    );
+  });
+
   it("carries the PromQL query and its structured threshold across intact", () => {
     const prefill = buildPrefillFromLibrary({ entry: entry(), file: promqlFile() });
     expect(prefill.queryType).toBe("promql");
     expect(prefill.promql).toBe("rate(go_gc_duration_seconds_sum[5m])");
     expect(prefill.promqlCondition).toEqual({ column: "value", operator: ">", value: 100 });
     expect(prefill.sql).toBeUndefined();
+  });
+
+  it.each([
+    ['1 - (avg without (cpu) (rate(x{mode="idle"}[5m])))', 1, true],
+    ["sum by (host) (rate(x[5m])) > 3", 1, true],
+    ["sum(rate(x[5m])) by (host)", 1, true],
+    ["rate(x[5m])", 1, true],
+    ["avg without (cpu) (x)", 3, undefined],
+    ["sum(rate(x[5m])) / sum(rate(y[5m]))", 1, undefined],
+    ["histogram_quantile(0.95, sum by (le) (rate(x_bucket[5m])))", 1, undefined],
+  ])("%s at %s series: opens one per series %s", (promql, threshold, perSeries) => {
+    const file = promqlFile();
+    (file.query_condition as any).promql = promql;
+    file.trigger_condition = { ...file.trigger_condition, threshold };
+    expect(buildPrefillFromLibrary({ entry: entry(), file }).promqlMultiAlert).toBe(perSeries);
   });
 
   it("carries the SQL query and leaves promqlCondition unset", () => {
@@ -97,10 +120,36 @@ describe("buildPrefillFromLibrary", () => {
     expect(prefill.promqlCondition).toBeNull();
   });
 
-  it("keeps the query byte-for-byte — this path exists BECAUSE nothing is substituted", () => {
-    const file = sqlFile();
+  // Main's contract: a grouped HAVING opens as written, as one alert; the user picks per group.
+  const P95 = `SELECT service_name, approx_percentile_cont(duration, 0.95) / 1000.0 AS p95_ms FROM "default" GROUP BY service_name`;
+  it.each([
+    ["no GROUP BY", sqlFile().query_condition.sql, 1],
+    [
+      "grouped HAVING",
+      `${P95} HAVING COUNT(*) >= 50 AND approx_percentile_cont(duration, 0.95) > 2000000`,
+      1,
+    ],
+    ["grouped, fires on 3 rows", `${P95} HAVING COUNT(*) >= 50`, 3],
+  ])("%s: keeps the query byte-for-byte as one alert", (_, sql, threshold) => {
+    const file = { ...sqlFile(), trigger_condition: { operator: ">=", threshold } };
+    (file.query_condition as any).sql = sql;
     const prefill = buildPrefillFromLibrary({ entry: entry({ query_type: "sql" }), file });
-    expect(prefill.sql).toBe((file.query_condition as any).sql);
+    expect(prefill.sql).toBe(sql);
+    expect(prefill.aggregation).toBeUndefined();
+    expect([prefill.triggerOperator, prefill.triggerThreshold]).toEqual([">=", threshold]);
+  });
+
+  it("follows a library entry that declares its own aggregation", () => {
+    const file = sqlFile();
+    const aggregation = {
+      function: "count",
+      group_by: ["k"],
+      having: { column: "n", operator: ">", value: 3 },
+    };
+    (file.query_condition as any).aggregation = aggregation;
+    expect(
+      buildPrefillFromLibrary({ entry: entry({ query_type: "sql" }), file }).aggregation,
+    ).toEqual(aggregation);
   });
 
   it("maps the stream from the file, which is what the query actually reads", () => {
@@ -180,5 +229,46 @@ describe("buildPrefillFromLibrary", () => {
   it("is pure — the same input yields an equal, independent object", () => {
     const input = { entry: entry(), file: promqlFile() };
     expect(buildPrefillFromLibrary(input)).toEqual(buildPrefillFromLibrary(input));
+  });
+});
+
+describe("Apply to form keeps what bulk add sends", () => {
+  it("saves the same description, row template, priority, tags and library ids as an install", async () => {
+    const { defaultAlertValue, seedFormFromPrefill } = await import("@/composables/useAlertForm");
+    const { getAlertPayload } = await import("@/utils/alerts/alertPayload");
+    const { buildInstallPayload } = await import("@/components/alertLibrary/libraryInstall");
+    const e = entry({ id: "k8s/go_gc_pause_high", pack: "k8s", severity: "warning" });
+    const file = {
+      ...promqlFile(),
+      description: "GC pauses are long",
+      row_template: "{value}s pause",
+      row_template_type: "String",
+      tags: ["team:sre"],
+      context_attributes: { env: "prod" },
+    };
+    const prefill = buildPrefillFromLibrary({ entry: e, file });
+    const data = defaultAlertValue();
+    data._ui = { checkEvery: 5, pendingPeriod: 0 };
+    seedFormFromPrefill(data, prefill, { sql: "", floorMinutes: 1 });
+    const saved = getAlertPayload(data, {
+      store: { state: { selectedOrganization: { identifier: "o" }, userInfo: { email: "a@b.c" } } },
+      isAggregationEnabled: { value: false },
+      getSelectedTab: { value: "promql" },
+      beingUpdated: false,
+    } as any);
+    const installed = buildInstallPayload({
+      entry: e,
+      file,
+      folderId: "f",
+      owner: "a@b.c",
+      timezone: "UTC",
+    }) as any;
+    expect(saved.description).toBe("GC pauses are long");
+    expect(saved.row_template).toBe("{value}s pause");
+    expect(saved.priority).toBe(installed.priority);
+    expect(saved.tags).toEqual(installed.tags);
+    expect(saved.context_attributes).toEqual({
+      ...installed.context_attributes,
+    });
   });
 });

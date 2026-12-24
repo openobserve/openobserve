@@ -16,7 +16,7 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { mount, flushPromises, VueWrapper } from "@vue/test-utils";
 import { VueQueryPlugin } from "@tanstack/vue-query";
-import { reactive } from "vue";
+import { nextTick, reactive } from "vue";
 import store from "@/test/unit/helpers/store";
 import config from "@/aws-exports";
 
@@ -161,6 +161,7 @@ import ServiceGraphNodeSidePanel from "./ServiceGraphNodeSidePanel.vue";
 import { b64DecodeUnicode } from "@/utils/zincutils";
 import { relatedLogsNote } from "@/plugins/correlation/correlationHeader";
 import { queryClient } from "@/composables/query/queryClient";
+import genAiAgentMappingService from "@/services/gen-ai-agent-mapping.service";
 import { streamNameListQuery } from "@/services/stream.queries";
 import { streamTraceRows } from "@/plugins/correlation/correlationStream";
 import { NO_ENV } from "@/services/service_versions.envs";
@@ -2450,6 +2451,67 @@ describe("ServiceGraphNodeSidePanel", () => {
       }
     });
 
+    it.each([
+      { catalogEnv: "staging", fields: ["o2_service_env"], chip: "staging" },
+      { catalogEnv: NO_ENV, fields: ["o2_service_env"], chip: "No env" },
+      { catalogEnv: "", fields: ["o2_service_env"], chip: "prod" },
+      // Without the column the panel is not env-scoped, so the chip keeps the pinned env.
+      { catalogEnv: "staging", fields: [], chip: "prod" },
+    ])(
+      "names $chip in the header chip when the catalog env is '$catalogEnv' and the stream has $fields",
+      async ({ catalogEnv, fields, chip }) => {
+        const previous = config.isEnterprise;
+        config.isEnterprise = "true";
+        getStreamMock.mockResolvedValue({
+          schema: ["service_name", "o2_service_where", ...fields].map((name) => ({
+            name,
+            type: "keyword",
+          })),
+        });
+        vi.mocked(streamTraceRows).mockResolvedValue([
+          { operation_name: "GET /", request_count: 1 },
+        ]);
+        Object.assign(routeQuery, {
+          panel: "operations",
+          panelSvc: "frontend",
+          panelWhere: "k8s:c1/web",
+        });
+        panelVersions.splice(0, panelVersions.length, {
+          version_key: "2.0",
+          version: "2.0",
+          active: true,
+          first_seen: 2,
+          where_key: "k8s:c1/web",
+          where: { kind: "k8s", k8s_cluster: "c1", k8s_namespace: "web" },
+          env: "prod",
+          envs: ["prod", "staging", "default"],
+          env_source: "attribute",
+          signals: {},
+          deploys: [],
+        });
+        try {
+          wrapper = mountPanel({
+            selectedNode: { ...baseNode, where_key: "k8s:c1/web" },
+            catalogEnv,
+          });
+          await flushPromises();
+          await flushPromises();
+          const chipText = wrapper
+            .get('[data-test="svcver-panel-identity"] [data-test="svcver-env-chip"]')
+            .text();
+          expect(chipText).toContain(chip);
+          for (const other of ["prod", "staging", "No env"].filter((env) => env !== chip))
+            expect(chipText).not.toContain(other);
+        } finally {
+          vi.mocked(streamTraceRows).mockReset().mockResolvedValue([]);
+          config.isEnterprise = previous;
+          getStreamMock.mockResolvedValue({ schema: [] });
+          for (const key of Object.keys(routeQuery)) delete routeQuery[key];
+          panelVersions.splice(0);
+        }
+      },
+    );
+
     it("makes no no-spans claim for a picked place while an env filter applies", async () => {
       const previous = config.isEnterprise;
       config.isEnterprise = "true";
@@ -3631,5 +3693,64 @@ describe("ServiceGraphNodeSidePanel — View Related items", () => {
     });
     await flushPromises();
     expect(wrapper.find(LOGS_ITEM).exists()).toBe(true);
+  });
+});
+
+describe("ServiceGraphNodeSidePanel fit on a narrow graph", () => {
+  let wrapper: ReturnType<typeof mountPanel>;
+
+  afterEach(() => {
+    wrapper?.unmount();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("widens past 60% so the header actions stay on the panel", async () => {
+    let resize: ResizeObserverCallback = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          resize = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const containerEl = document.createElement("div");
+    wrapper = mountPanel({ selectedNode: baseNode, containerEl });
+    const width = () => wrapper.findComponent(ODrawerStub).props("width");
+    const resizeTo = async (px: number) => {
+      resize([{ contentRect: { width: px } } as ResizeObserverEntry], {} as ResizeObserver);
+      await nextTick();
+    };
+
+    expect(width()).toBe(60);
+    await resizeTo(800);
+    expect(width()).toBe(80);
+    await resizeTo(500);
+    expect(width()).toBe(100);
+    await resizeTo(1400);
+    expect(width()).toBe(60);
+  });
+
+  it("lists an agent's env and version with the panel facts, not in the header", async () => {
+    vi.spyOn(genAiAgentMappingService, "listAgents").mockResolvedValue({
+      agents: [{ name: "planner", source_stream: "agents_stream", env: "prod", version: "v2" }],
+    } as unknown as Awaited<ReturnType<typeof genAiAgentMappingService.listAgents>>);
+    queryClient.clear();
+    wrapper = mountPanel({
+      streamFilter: "agents_stream",
+      selectedNode: { ...baseNode, id: "planner", name: "planner", service_type: "agent" },
+    });
+    await flushPromises();
+
+    const badges = wrapper.find('[data-test="service-graph-node-agent-badges"]');
+    expect(badges.exists()).toBe(true);
+    expect(badges.text()).toContain("prod");
+    expect(
+      wrapper.find('[data-test="service-graph-node-panel-facts"]').element.contains(badges.element),
+    ).toBe(true);
+    expect(wrapper.find(".o-drawer-stub-header").element.contains(badges.element)).toBe(false);
   });
 });

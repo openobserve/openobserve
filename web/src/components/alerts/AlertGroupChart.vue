@@ -24,7 +24,7 @@
   only decides whether each group carries its own state.
 
   Both threshold families are handled (alerts_2.md §4.4b): an aggregation alert
-  charts its aggregate, a count alert charts matching rows per bucket, and each
+  charts its aggregate, a count alert charts matching rows per look-back window, and each
   draws the marklines from its OWN family — mixing them would put the line on
   the wrong scale.
 
@@ -112,6 +112,7 @@ import {
   cleanAggregationQuery,
   getDefaultDashboardPanelData,
   withCompositeGroupLabel,
+  withHistogramMinutes,
 } from "@/utils/alerts/aggregationPreviewQuery";
 import { buildThresholdMarkLines, thresholdAxisBounds } from "@/utils/alerts/thresholdMarkLines";
 import { chartColor } from "@/utils/chartTheme";
@@ -149,8 +150,15 @@ const RANGE_MS: Record<string, number> = {
   "24h": 24 * 60 * 60 * 1000,
 };
 
+// histogram() counts its buckets from here (config/src/meta/histogram_origin.rs).
+const HISTOGRAM_ORIGIN_US = Date.UTC(2001, 0, 1) * 1000;
+
 const queryCondition = computed(() => props.alert?.query_condition || props.alert?.condition);
 const aggregation = computed(() => queryCondition.value?.aggregation);
+/** The look-back window each check counts over; 0 for a real-time alert, which has none. */
+const windowMinutes = computed(() =>
+  props.alert?.is_real_time ? 0 : Number(props.alert?.trigger_condition?.period) || 0,
+);
 
 const onRangeChange = (value: unknown) => {
   if (!value) return;
@@ -252,6 +260,10 @@ const buildChart = async () => {
     return;
   }
 
+  // The threshold is set for one window, so a point spans one; the newest is still filling.
+  const period = windowMinutes.value;
+  if (period > 0) chartQuery = withHistogramMinutes(chartQuery, period);
+
   // With two or more group-by columns the group is their COMBINATION, so each
   // series needs the whole combination as its name. Left as separate columns
   // the renderer labels a line by just one of them, and two groups sharing
@@ -259,6 +271,12 @@ const buildChart = async () => {
   const groupCols: string[] = (agg?.group_by || []).filter((f: string) => f && f.trim() !== "");
   const composite = groupCols.length > 1 ? withCompositeGroupLabel(chartQuery, groupCols) : null;
   if (composite) chartQuery = composite;
+  // With no LIMIT the server keeps an arbitrary 1,000 rows, so ask for every point the chart can draw.
+  if (period > 0) {
+    const points = Math.ceil(RANGE_MS[range.value] / (period * 60_000)) + 2;
+    const lines = groupCols.length ? (store.state.zoConfig?.max_dashboard_series ?? 100) : 1;
+    chartQuery += ` ORDER BY zo_sql_key DESC LIMIT ${points * lines}`;
+  }
 
   const panel: any = cloneDeep(getDefaultDashboardPanelData());
   panel.data.type = "line";
@@ -347,7 +365,9 @@ const buildChart = async () => {
   // for. Only ever widens; data above a threshold still scales normally.
   Object.assign(panel.data.config, thresholdAxisBounds(panel.data.config.mark_line));
 
-  setTimeRange();
+  setTimeRange(period);
+  // A window as long as the range can leave one point, which draws no line.
+  panel.data.config.show_symbol = period * 60_000 >= RANGE_MS[range.value];
   addFiringBand(panel.data.config);
   chartData.value = panel.data;
 };
@@ -371,9 +391,13 @@ function addFiringBand(config: any) {
 /// `PanelSchemaRenderer` is fed everywhere else in the alert UI (see
 /// PreviewAlert's `endTime = Date.now() * 1000`). Passing honest milliseconds
 /// here silently produced an empty chart.
-function setTimeRange() {
+/// With a window, the range opens on a whole one.
+function setTimeRange(bucketMinutes = 0) {
   const endUs = Date.now() * 1000;
-  const startUs = endUs - (RANGE_MS[range.value] ?? RANGE_MS["1h"]) * 1000;
+  const bucketUs = bucketMinutes * 60_000_000;
+  const rangeUs = (RANGE_MS[range.value] ?? RANGE_MS["1h"]) * 1000;
+  let startUs = endUs - rangeUs;
+  if (bucketUs) startUs -= (startUs - HISTOGRAM_ORIGIN_US) % bucketUs;
   selectedTimeObj.value = {
     start_time: new Date(startUs),
     end_time: new Date(endUs),

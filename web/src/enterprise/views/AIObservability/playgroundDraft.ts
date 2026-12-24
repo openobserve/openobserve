@@ -62,6 +62,8 @@ interface PlaygroundPromptBasis {
    *  saving back writes null for it whatever the provider's default is by then.
    *  Null until seeded; absent on drafts stored before it was recorded. */
   seededModel?: string | null;
+  /** The prompt version opened, with the variant's fingerprint at that moment. */
+  source?: { id: string; version: number; fingerprint: string };
 }
 
 export interface PlaygroundVariant {
@@ -288,33 +290,6 @@ export function cloneVariant(variant: PlaygroundVariant): PlaygroundVariant {
     id: playgroundId("variant"),
     messages: variant.messages.map((message) => ({ ...message, id: playgroundId("msg") })),
     tools: variant.tools.map((tool) => ({ ...tool })),
-  };
-}
-
-/**
- * Append `{{field}}` to a variant's last editable user message, unless the
- * variant already references it. Used by the zero-reference warning bar, which
- * fixes every variant at once.
- */
-export function withFieldInserted(variant: PlaygroundVariant, field: string): PlaygroundVariant {
-  const token = `{{${field}}}`;
-  if (variant.messages.some((message) => message.content.includes(token))) return variant;
-
-  const target = [...variant.messages]
-    .reverse()
-    .find((message) => message.role === "user" && !message.readonly);
-  if (!target) return variant;
-
-  return {
-    ...variant,
-    messages: variant.messages.map((message) =>
-      message.id === target.id
-        ? {
-            ...message,
-            content: message.content ? `${message.content.replace(/\s+$/, "")}\n${token}` : token,
-          }
-        : message,
-    ),
   };
 }
 
@@ -706,4 +681,27 @@ export function draftFromSnapshot(
     },
     results: (stored?.results ?? {}) as PlaygroundResults,
   };
+}
+
+/** Messages plus every setting a prompt stores, so any edit since a load changes it. */
+function variantFingerprint(variant: PlaygroundVariant): string {
+  return JSON.stringify([
+    variant.messages.map((message) => [message.role, message.content]),
+    promptConfigFor(variant),
+  ]);
+}
+
+/** Records the managed prompt version a freshly loaded variant came from. */
+export function markPromptSource(variant: PlaygroundVariant, id: string, version: number): void {
+  if (!variant.promptBasis) return;
+  variant.promptBasis.source = { id, version, fingerprint: variantFingerprint(variant) };
+}
+
+/** The prompt version a variant still matches exactly; null once anything was edited. */
+export function unchangedPromptSource(
+  variant: PlaygroundVariant,
+): { id: string; version: number } | null {
+  const source = variant.promptBasis?.source;
+  if (!source || source.fingerprint !== variantFingerprint(variant)) return null;
+  return { id: source.id, version: source.version };
 }

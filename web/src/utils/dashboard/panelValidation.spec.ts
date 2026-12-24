@@ -324,14 +324,14 @@ describe("panelValidation", () => {
       expect(errors[0]).not.toMatch(/gauge chart/i);
     });
 
-    it("skips field validation for a custom query, which the user writes by hand", () => {
+    it("leaves a saved custom query panel to draw when the renderer names no page", () => {
       const errors: string[] = [];
       validateSQLPanelFields(
         gt,
         {
           type: "gauge",
           queryType: "sql",
-          queries: [{ customQuery: true, fields: { x: [], y: [] } }],
+          queries: [{ customQuery: true, fields: { x: [], y: [field("count"), field("total")] } }],
         },
         0,
         "X",
@@ -457,11 +457,15 @@ describe("validatePanel on a host map", () => {
     expect(panelAxisLabels(gt, chartType)).toEqual({ x, y });
   });
 
-  it("still skips field mapping for other custom query charts", () => {
+  it("still skips field mapping for other custom query charts when the renderer names no page", () => {
     const errors: string[] = [];
     validateSQLPanelFields(
       gt,
-      { type: "bar", queryType: "sql", queries: [{ customQuery: true, fields: { x: [], y: [] } }] },
+      {
+        type: "bar",
+        queryType: "sql",
+        queries: [{ customQuery: true, fields: { x: [], y: [{ alias: "edits", type: "raw" }] } }],
+      },
       0,
       "X",
       "Y",
@@ -469,6 +473,110 @@ describe("validatePanel on a host map", () => {
       true,
     );
     expect(errors).toEqual([]);
+  });
+});
+
+describe("validateSQLPanelFields — custom query axes in the panel editor", () => {
+  const errorsFor = (panel: any, pageKey: string = "dashboard") => {
+    const errors: string[] = [];
+    const { x, y } = panelAxisLabels(gt, panel.type);
+    validateSQLPanelFields(gt, { queryType: "sql", ...panel }, 0, x, y, errors, true, pageKey);
+    return errors;
+  };
+  const custom = (fields: any) => [{ customQuery: true, query: "SELECT 1", fields }];
+
+  it("names the axes a bar chart still needs", () => {
+    const errors = errorsFor({ type: "bar", queries: custom({ x: [], y: [], breakdown: [] }) });
+    expect(errors).toHaveLength(2);
+    expect(errors.join(" ")).toMatch(/X-Axis/);
+    expect(errors.join(" ")).toMatch(/Y-Axis/);
+  });
+
+  it("flags a custom query whose fields object is missing", () => {
+    expect(errorsFor({ type: "line", queries: custom(undefined) })).toHaveLength(2);
+  });
+
+  it("asks a table for a field on either column slot", () => {
+    expect(errorsFor({ type: "table", queries: custom({ x: [], y: [] }) })).toHaveLength(1);
+  });
+
+  it("lets a dynamic-columns table run with nothing mapped", () => {
+    expect(
+      errorsFor({
+        type: "table",
+        config: { table_dynamic_columns: true },
+        queries: custom({ x: [], y: [] }),
+      }),
+    ).toEqual([]);
+  });
+
+  it("asks a sankey for its source, target and value", () => {
+    expect(errorsFor({ type: "sankey", queries: custom({}) })).toHaveLength(3);
+  });
+
+  it("leaves field-free charts alone", () => {
+    expect(errorsFor({ type: "markdown", queries: custom({ x: [], y: [] }) })).toEqual([]);
+    expect(errorsFor({ type: "custom_chart", queries: custom({ x: [], y: [] }) })).toEqual([]);
+  });
+
+  it("leaves the logs page alone, which maps fields itself", () => {
+    expect(errorsFor({ type: "bar", queries: custom({ x: [], y: [] }) }, "logs")).toEqual([]);
+  });
+
+  // Custom fields come from the SQL, so they carry no builder function to check.
+  const column = (alias: string) => ({ alias, column: alias, type: "build", functionName: null });
+
+  it("names the one axis a partly mapped pie still needs", () => {
+    const errors = errorsFor({ type: "pie", queries: custom({ x: [column("family")], y: [] }) });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/value field/i);
+  });
+
+  it("names the one axis a partly mapped bar chart still needs", () => {
+    const errors = errorsFor({ type: "bar", queries: custom({ x: [], y: [column("edits")] }) });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/X-Axis/);
+  });
+
+  it("checks the build page's custom mode too", () => {
+    expect(
+      errorsFor({ type: "bar", queries: custom({ x: [], y: [column("edits")] }) }, "build"),
+    ).toHaveLength(1);
+  });
+
+  it.each(["stacked", "h-stacked", "area-stacked"])(
+    "lets a custom %s chart draw without a breakdown, as it does today",
+    (type) => {
+      expect(
+        errorsFor({ type, queries: custom({ x: [column("family")], y: [column("edits")] }) }),
+      ).toEqual([]);
+    },
+  );
+
+  it("keeps the builder's count limits off custom SQL", () => {
+    const two = [column("edits"), column("net_bytes")];
+    expect(
+      errorsFor({ type: "area-stacked", queries: custom({ x: [column("a")], y: two }) }),
+    ).toEqual([]);
+    expect(errorsFor({ type: "metric", queries: custom({ x: [column("a")], y: two }) })).toEqual(
+      [],
+    );
+    expect(errorsFor({ type: "line", queries: custom({ x: two, y: two }) })).toEqual([]);
+  });
+
+  it("asks a heatmap for its Z field and a geomap for its coordinates", () => {
+    const xy = { x: [column("a")], y: [column("b")], z: [] };
+    expect(errorsFor({ type: "heatmap", queries: custom(xy) })).toHaveLength(1);
+    expect(errorsFor({ type: "geomap", queries: custom({}) })).toHaveLength(2);
+  });
+
+  it("accepts a fully mapped custom query without checking builder functions", () => {
+    expect(
+      errorsFor({
+        type: "bar",
+        queries: custom({ x: [column("family")], y: [column("edits"), column("net_bytes")] }),
+      }),
+    ).toEqual([]);
   });
 });
 
@@ -812,6 +920,74 @@ describe("validatePanel on metric, gauge, pie, table, heatmap, state timeline an
       gt("dashboard.utils.configValueNotNumeric", { setting: gt("dashboard.heatmapHideBelow") }),
     ]);
   });
+
+  it("blocks Save for panel Decimals outside 0–100 on every chart type", () => {
+    const decimalsError = gt("dashboard.utils.configValueOutOfRange", {
+      setting: gt("dashboard.decimals"),
+      min: "0",
+      max: "100",
+    });
+    for (const type of ["line", "metric", "table", "pie", "area-stacked"]) {
+      expect(run(type, { decimals: 101 })).toContainEqual(decimalsError);
+      expect(run(type, { decimals: -1 })).toContainEqual(decimalsError);
+    }
+    expect(run("metric", { decimals: "abc" })).toEqual([decimalsError]);
+    for (const decimals of [0, 2, 100, "", null, undefined]) {
+      expect(run("metric", { decimals })).toEqual([]);
+    }
+  });
+
+  it("blocks Save for a series override's Decimals outside 0–100", () => {
+    const override = (matchBy: string, value: string, decimals: unknown) => ({
+      field: { matchBy, value },
+      config: [{ type: "decimals", value: decimals }],
+    });
+    expect(
+      run("metric", {
+        override_config: [
+          override("series", "cpu", 500),
+          override("series_regex", "^mem", -1),
+          override("series", "ok", 4),
+        ],
+      }),
+    ).toEqual([
+      gt("dashboard.utils.seriesOverrideDecimalsOutOfRange", { series: "cpu", max: "100" }),
+      gt("dashboard.utils.seriesOverrideDecimalsOutOfRange", { series: "^mem", max: "100" }),
+    ]);
+    // Table column overrides have no Decimals setting, so their config is left alone.
+    expect(run("table", { override_config: [override("name", "col", 500)] })).toEqual([]);
+  });
+
+  it.each(["state-timeline", "logs", "alert-list", "html", "markdown"])(
+    "does not block Save on %s, which shows no Decimals field",
+    (type) => {
+      const errors = run(type, {
+        decimals: 101,
+        override_config: [
+          {
+            field: { matchBy: "series", value: "cpu" },
+            config: [{ type: "decimals", value: 500 }],
+          },
+        ],
+      });
+      expect(errors.filter((e) => String(e).includes("Decimals"))).toEqual([]);
+    },
+  );
+
+  it.each(["table", "heatmap", "sankey"])(
+    "does not block Save on %s for a series override left from another chart type",
+    (type) => {
+      const errors = run(type, {
+        override_config: [
+          {
+            field: { matchBy: "series", value: "cpu" },
+            config: [{ type: "decimals", value: 500 }],
+          },
+        ],
+      });
+      expect(errors.filter((e) => String(e).includes("Decimals"))).toEqual([]);
+    },
+  );
 
   it("ignores settings of another chart type", () => {
     expect(
@@ -1190,6 +1366,32 @@ describe("validateImportedDashboardJson panel settings", () => {
         }),
       }),
     );
+  });
+
+  it("refuses Decimals outside 0–100 on the panel and on a series override", () => {
+    const panelError = (error: string) =>
+      gt("dashboard.utils.panelErrorPrefix", { id: "p-line", error });
+    expect(importErrors({ decimals: 101 }, "line", "p-line")).toEqual([
+      panelError(
+        gt("dashboard.utils.configValueOutOfRange", {
+          setting: gt("dashboard.decimals"),
+          min: "0",
+          max: "100",
+        }),
+      ),
+    ]);
+    const seriesOverride = {
+      override_config: [
+        { field: { matchBy: "series", value: "cpu" }, config: [{ type: "decimals", value: 500 }] },
+      ],
+    };
+    expect(importErrors(seriesOverride, "line", "p-line")).toEqual([
+      panelError(
+        gt("dashboard.utils.seriesOverrideDecimalsOutOfRange", { series: "cpu", max: "100" }),
+      ),
+    ]);
+    const timelineErrors = importErrors({ decimals: 101, ...seriesOverride }, "state-timeline");
+    expect(timelineErrors.filter((e) => String(e).includes("Decimals"))).toEqual([]);
   });
 
   it("accepts in-range values and an unknown single choice, which a newer version may add", () => {

@@ -43,16 +43,14 @@ import { useAnnotations } from "./useAnnotations";
 import { deployMarkerScope } from "./deployMarkerScope";
 import useHttpStreamingSearch from "../useStreamingSearch";
 import { checkIfConfigChangeRequiredApiCallOrNot } from "@/utils/dashboard/checkConfigChangeApiCall";
+import { isHistogramHeatmap } from "@/utils/dashboard/promql/shared/histogramBuckets";
 import { usePanelPromQLExecutor } from "./usePanelPromQLExecutor";
 import { usePanelSQLExecutor } from "./usePanelSQLExecutor";
 import useStreams from "@/composables/useStreams";
 import { gt } from "@/types/i18n";
 import { getEnrichmentTableRange } from "@/utils/dashboard/streamLifetime";
 
-import {
-  isSkippedByPanelRefresh,
-  settlePanelRefresh,
-} from "@/utils/dashboard/convertCustomChartData";
+import { isSkippedByPanelRefresh, settlePanelRefresh } from "@/utils/dashboard/customChartRun";
 import { usePanelVariableSubstitution } from "./usePanelVariableSubstitution";
 import { usePanelSearchHandlers } from "./usePanelSearchHandlers";
 import { DASHBOARD_FRESH_PANEL_TIME } from "./dashboardFreshPanelTime";
@@ -181,6 +179,7 @@ export const usePanelDataLoader = (
             uniqueSeriesSeen: number;
             metricsStored: number;
             maxSeries: number;
+            histogramsSeen?: number[];
           }
         | undefined,
     } as {
@@ -190,6 +189,7 @@ export const usePanelDataLoader = (
         uniqueSeriesSeen: number;
         metricsStored: number;
         maxSeries: number;
+        histogramsSeen?: number[];
       };
     },
     annotations: [] as any,
@@ -384,6 +384,8 @@ export const usePanelDataLoader = (
   };
 
   const cancelQueryAbort = () => {
+    // Before the restore below, which may put the cached result back over the streamed rows.
+    flushHitsBuffer();
     const keptRestoredResult = refreshAfterRestore.release(true);
     // Only set isPartialData to true if the panel was still loading
     if (state.loading && !keptRestoredResult) {
@@ -640,13 +642,23 @@ export const usePanelDataLoader = (
     );
   }
 
+  // The series cap drops whole histograms or single series, so data it cut for one mode is wrong for the other.
+  const needsOtherSeriesCut = (oldSchema: any, newSchema: any) => {
+    if (newSchema?.queryType !== "promql") return false;
+    if (isHistogramHeatmap(oldSchema) === isHistogramHeatmap(newSchema)) return false;
+    const limiting = state.metadata?.seriesLimiting;
+    return state.loading || (!!limiting && limiting.uniqueSeriesSeen > limiting.metricsStored);
+  };
+
   watch(
     () => [panelSchema?.value],
     async (newVal, oldVal) => {
       const [newSchema] = newVal;
       const [oldSchema] = oldVal;
 
-      const configNeedsApiCall = checkIfConfigChangeRequiredApiCallOrNot(oldSchema, newSchema);
+      const configNeedsApiCall =
+        checkIfConfigChangeRequiredApiCallOrNot(oldSchema, newSchema) ||
+        needsOtherSeriesCut(oldSchema, newSchema);
 
       if (!configNeedsApiCall) {
         return;
@@ -731,6 +743,7 @@ export const usePanelDataLoader = (
     handleSearchReset,
     handleSearchError,
     clearHitsBuffer,
+    flushHitsBuffer,
   } = usePanelSearchHandlers({
     state,
     processApiError,

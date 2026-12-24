@@ -822,6 +822,8 @@ mod tests {
 
     #[test]
     fn push_never_blocks_and_counts_quota_drops() {
+        type Case = (fn() -> ReportingData, fn() -> u64);
+
         let usage_failures = || {
             metrics::USAGE_ENQUEUE_FAILURES_TOTAL
                 .with_label_values(&[UsageEvent::SyntheticsBrowserSteps.to_string().as_str()])
@@ -832,7 +834,6 @@ mod tests {
                 .with_label_values(&["usage"])
                 .get()
         };
-        type Case = (fn() -> ReportingData, fn() -> u64);
         let cases: [Case; 2] = [(usage_row, usage_failures), (trigger_row, trigger_drops)];
         for (row, legacy_counter) in cases {
             let bytes = row().estimated_bytes();

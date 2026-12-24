@@ -430,18 +430,6 @@ export interface SlackLinkingUpdateRequest {
   domains?: string[];
 }
 
-export interface SlackLinkMatch {
-  slack_user_id: string;
-  name: string;
-  email: string;
-  o2_user: string;
-}
-
-export interface SlackLinkMatchesResponse {
-  members: SlackLinkMatch[];
-  next_cursor: string | null;
-}
-
 export interface SlackConnectionStartRequest {
   purpose: SlackConnectionPurpose;
 }
@@ -583,6 +571,10 @@ export interface SlackInsightsSettings {
   last_digest?: SlackInsightsLastDigest | null;
   /** False for a reader without the Manage Slack permission; absent means the server lets them try. */
   can_edit?: boolean;
+  /** Why posts to the channel fail, such as `token_revoked`; absent while they succeed. */
+  last_error?: string | null;
+  /** Microseconds; when the posts started failing. */
+  failing_since?: number | null;
 }
 
 export interface SlackInsightsSettingsRequest {

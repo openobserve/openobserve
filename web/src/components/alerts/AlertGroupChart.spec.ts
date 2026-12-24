@@ -137,7 +137,7 @@ describe("AlertGroupChart — threshold visibility", () => {
     const config = panelConfig(wrapper);
     expect(config.mark_line).toHaveLength(2);
     expect(config.y_axis_max).toBeGreaterThan(500);
-    expect(config.y_axis_min).toBeLessThan(200);
+    expect(config.y_axis_min).toBeUndefined();
   });
 
   it("does the same on the PromQL path", async () => {
@@ -279,6 +279,91 @@ describe("AlertGroupChart — the query handed to the renderer", () => {
     expect(q).not.toMatch(/HAVING/i);
     expect(q).toMatch(/histogram\(_timestamp\) AS zo_sql_key/);
   });
+
+  it.each([
+    ["a count", 'SELECT _timestamp FROM "logs"', null],
+    [
+      "an aggregate",
+      'SELECT svc, count(*) AS alert_agg_value FROM "logs" GROUP BY svc',
+      { group_by: ["svc"], function: "count" },
+    ],
+  ])(
+    "buckets %s by the alert's window, the span its threshold is set for",
+    async (_n, sql, agg) => {
+      vi.mocked(alertsService.generate_sql).mockResolvedValue({ data: { sql } } as any);
+      wrapper = await mountChart({
+        stream_name: "logs",
+        stream_type: "logs",
+        query_condition: { type: "custom", aggregation: agg },
+        trigger_condition: { threshold: 100, period: 5 },
+      });
+      expect(chartQuery(wrapper)).toContain("histogram(_timestamp, '5 minute')");
+    },
+  );
+
+  it.each([
+    ["no group-by", 'SELECT _timestamp FROM "logs"', null, 1],
+    [
+      "one group-by column",
+      'SELECT svc, count(*) AS alert_agg_value FROM "logs" GROUP BY svc',
+      { group_by: ["svc"], function: "count" },
+      100,
+    ],
+    [
+      "two group-by columns",
+      'SELECT svc, region, count(*) AS alert_agg_value FROM "logs" GROUP BY svc, region',
+      { group_by: ["svc", "region"], function: "count" },
+      100,
+    ],
+  ])("asks for every point of every line it can draw: %s", async (_n, sql, agg, lines) => {
+    vi.mocked(alertsService.generate_sql).mockResolvedValue({ data: { sql } } as any);
+    wrapper = await mountChart({
+      stream_name: "logs",
+      stream_type: "logs",
+      query_condition: { type: "custom", aggregation: agg },
+      trigger_condition: { threshold: 100, period: 5 },
+    });
+    const tail = (points: number) => ` ORDER BY zo_sql_key DESC LIMIT ${points * lines}`;
+    expect(chartQuery(wrapper).endsWith(tail(12 + 2))).toBe(true);
+
+    wrapper.findComponent({ name: "OToggleGroup" }).vm.$emit("update:modelValue", "24h");
+    await flushPromises();
+    expect(chartQuery(wrapper).endsWith(tail(288 + 2))).toBe(true);
+  });
+
+  it("keeps automatic buckets for a real-time alert, which has no window", async () => {
+    wrapper = await mountChart({
+      stream_name: "logs",
+      stream_type: "logs",
+      is_real_time: true,
+      query_condition: { type: "custom" },
+      trigger_condition: { threshold: 1, period: 5 },
+    });
+    expect(chartQuery(wrapper)).toContain("histogram(_timestamp) ");
+    expect(chartQuery(wrapper)).not.toContain("LIMIT");
+  });
+
+  it.each([5, 7, 60, 1440, 10080])(
+    "opens on a whole %i-minute window, at most one earlier than the picked range",
+    async (period) => {
+      wrapper = await mountChart({
+        stream_name: "logs",
+        stream_type: "logs",
+        query_condition: { type: "custom" },
+        trigger_condition: { threshold: 100, period },
+      });
+      const { start_time, end_time } = wrapper
+        .findComponent({ name: "PanelSchemaRenderer" })
+        .props("selectedTimeObj");
+      const periodUs = period * 60_000_000;
+      const originUs = Date.UTC(2001, 0, 1) * 1000;
+      expect((start_time.getTime() - originUs) % periodUs).toBe(0);
+      const earlierUs = end_time.getTime() - start_time.getTime() - 60 * 60_000_000;
+      expect(earlierUs).toBeGreaterThanOrEqual(0);
+      expect(earlierUs).toBeLessThan(periodUs);
+      expect(panelConfig(wrapper).show_symbol).toBe(period >= 60);
+    },
+  );
 
   // Two group-by columns are ONE group, so the series needs the whole
   // combination as its name — otherwise two groups draw as indistinguishable lines.

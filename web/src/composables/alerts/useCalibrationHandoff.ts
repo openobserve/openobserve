@@ -124,12 +124,14 @@ export const useCalibrationHandoff = ({
     handoff: AlertEditHandoff,
     plan: EditHandoffPlan,
     copy: ApplyCopy,
+    beforePatch?: () => void,
   ): Promise<CalibrationBanner> => {
     // A stored draft or an edit typed while the checks ran is the user's own work, so a suggestion never lands over it (P6-D6).
     if (editorDraft.hasStoredDraft() || editorDraft.draft.hasUnsavedChanges()) {
       return { variant: "warning", text: copy.notApplied("draft") };
     }
     const patch = handoff.patch as AlertFieldPatch;
+    beforePatch?.();
     await editorDraft.applyProgrammaticChange(() => form.applyFieldPatch(patch));
     if (handoff.source === CALIBRATION_PREFILL && handoff.target.findingId)
       appliedFinding = {
@@ -145,10 +147,11 @@ export const useCalibrationHandoff = ({
     handoff: AlertEditHandoff,
     plan: EditHandoffPlan,
     copy: ApplyCopy,
+    beforePatch?: () => void,
   ): Promise<CalibrationBanner> => {
     switch (plan.status) {
       case "apply":
-        return apply(handoff, plan, copy);
+        return apply(handoff, plan, copy, beforePatch);
       case "review":
         await focus(plan);
         return { variant: "info", text: copy.review() };
@@ -166,7 +169,8 @@ export const useCalibrationHandoff = ({
     }
   };
 
-  const run = async () => {
+  /** `beforePatch` runs once the checks passed, right before the patch lands. */
+  const run = async (beforePatch?: () => void) => {
     if (!reserved.value || !form.beingUpdated.value) return;
     const alertId = route.value.params.alert_id;
     if (typeof alertId !== "string") return;
@@ -179,7 +183,7 @@ export const useCalibrationHandoff = ({
     const copy = handoffCopy(route.value.query.prefill, applyCopy(t, locale.value));
     const unchecked = names === null && ["apply", "missing_destination"].includes(plan.status);
     const checked: EditHandoffPlan = unchecked ? { ...plan, status: "invalid" } : plan;
-    const result = await outcome(handoff, checked, copy);
+    const result = await outcome(handoff, checked, copy, beforePatch);
     if (active) banner.value = result;
   };
 

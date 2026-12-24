@@ -1797,7 +1797,20 @@ pub static PIPELINE_EXPORTED_BYTES: Lazy<IntCounterVec> = Lazy::new(|| {
         )
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),
-        &["destination"],
+        &["organization", "destination"],
+    )
+    .expect("Metric created")
+});
+
+pub static PIPELINE_EXPORT_DROPPED: Lazy<IntCounterVec> = Lazy::new(|| {
+    IntCounterVec::new(
+        Opts::new(
+            "pipeline_http_export_dropped_batches",
+            "Batches or WAL files dropped after the retry budget",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["organization", "destination", "reason"],
     )
     .expect("Metric created")
 });
@@ -1835,19 +1848,6 @@ pub static PIPELINE_EXEC_BATCH_SIZE: Lazy<HistogramVec> = Lazy::new(|| {
         ])
         .const_labels(create_const_labels()),
         &["organization", "pipeline_id"],
-    )
-    .expect("Metric created")
-});
-
-pub static QUERY_AGGREGATION_CACHE_ITEMS: Lazy<IntGaugeVec> = Lazy::new(|| {
-    IntGaugeVec::new(
-        Opts::new(
-            "query_aggregation_cache_items",
-            "Total number of aggregation cache items",
-        )
-        .namespace(NAMESPACE)
-        .const_labels(create_const_labels()),
-        &[],
     )
     .expect("Metric created")
 });
@@ -1910,19 +1910,6 @@ pub static TANTIVY_RESULT_CACHE_REREAD_MISS_TOTAL: Lazy<IntCounterVec> = Lazy::n
         Opts::new(
             "tantivy_result_cache_reread_miss_total",
             "Total number of misses of tantivy result cache on keys it evicted earlier",
-        )
-        .namespace(NAMESPACE)
-        .const_labels(create_const_labels()),
-        &[],
-    )
-    .expect("Metric created")
-});
-
-pub static QUERY_AGGREGATION_CACHE_BYTES: Lazy<IntGaugeVec> = Lazy::new(|| {
-    IntGaugeVec::new(
-        Opts::new(
-            "query_aggregation_cache_bytes",
-            "Total number of aggregation cache bytes",
         )
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),
@@ -2873,6 +2860,21 @@ pub static RCA_RUN_DURATION_SECONDS: Lazy<HistogramVec> = Lazy::new(|| {
     )
     .expect("Metric created")
 });
+pub static RCA_FIRST_HYPOTHESIS_SECONDS: Lazy<HistogramVec> = Lazy::new(|| {
+    HistogramVec::new(
+        HistogramOpts::new(
+            "rca_first_hypothesis_seconds",
+            "Time from an RCA run's start to its first recorded hypothesis",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels())
+        .buckets(vec![
+            10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0, 1800.0, 3600.0,
+        ]),
+        &["organization"],
+    )
+    .expect("Metric created")
+});
 pub static RCA_RUN_STEPS: Lazy<HistogramVec> = Lazy::new(|| {
     HistogramVec::new(
         HistogramOpts::new(
@@ -2917,6 +2919,19 @@ pub static RCA_RUNS_WITHOUT_REPORT_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),
         &["organization"],
+    )
+    .expect("Metric created")
+});
+// Counted only when the save's completion write won; a cancel that won first counts nothing.
+pub static RCA_RUNS_SAVED_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    IntCounterVec::new(
+        Opts::new(
+            "rca_runs_saved_total",
+            "RCA runs whose report the server saved from the ledger because the agent submitted none",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["organization", "saved_by"],
     )
     .expect("Metric created")
 });
@@ -3433,22 +3448,6 @@ pub static PUBLIC_DASHBOARD_LINKS: Lazy<IntGaugeVec> = Lazy::new(|| {
     .expect("Metric created")
 });
 
-/// HTTP trigger snapshots this region failed to apply; each failure is left for redelivery.
-pub static WORKFLOW_HOOK_SNAPSHOT_APPLY_FAILURES: Lazy<IntCounterVec> = Lazy::new(|| {
-    IntCounterVec::new(
-        Opts::new(
-            "workflow_hook_snapshot_apply_failures_total",
-            "Workflow HTTP trigger snapshots that failed to apply and will be redelivered"
-                .to_owned()
-                + HELP_SUFFIX,
-        )
-        .namespace(NAMESPACE)
-        .const_labels(create_const_labels()),
-        &["origin_cluster"],
-    )
-    .expect("Metric created")
-});
-
 pub(crate) fn register(registry: &Registry) {
     // http latency
     registry
@@ -3478,9 +3477,6 @@ pub(crate) fn register(registry: &Registry) {
         .expect("Metric registered");
     registry
         .register(Box::new(INGEST_RECORDS_DROPPED.clone()))
-        .expect("Metric registered");
-    registry
-        .register(Box::new(WORKFLOW_HOOK_SNAPSHOT_APPLY_FAILURES.clone()))
         .expect("Metric registered");
 
     // ingester stats
@@ -3895,16 +3891,13 @@ pub(crate) fn register(registry: &Registry) {
         .register(Box::new(PIPELINE_EXPORTED_BYTES.clone()))
         .expect("Metric registered");
     registry
+        .register(Box::new(PIPELINE_EXPORT_DROPPED.clone()))
+        .expect("Metric registered");
+    registry
         .register(Box::new(PIPELINE_EXEC_TIME_MS.clone()))
         .expect("Metric registered");
     registry
         .register(Box::new(PIPELINE_EXEC_BATCH_SIZE.clone()))
-        .expect("Metric registered");
-    registry
-        .register(Box::new(QUERY_AGGREGATION_CACHE_ITEMS.clone()))
-        .expect("Metric registered");
-    registry
-        .register(Box::new(QUERY_AGGREGATION_CACHE_BYTES.clone()))
         .expect("Metric registered");
 
     // metrics for tantivy result cache
@@ -4117,10 +4110,12 @@ pub(crate) fn register(registry: &Registry) {
         Box::new(AI_CHAT_REPLICA_PURGES_TOTAL.clone()),
         Box::new(RCA_RUNS_TOTAL.clone()),
         Box::new(RCA_RUN_DURATION_SECONDS.clone()),
+        Box::new(RCA_FIRST_HYPOTHESIS_SECONDS.clone()),
         Box::new(RCA_RUN_STEPS.clone()),
         Box::new(RCA_RUN_TOOL_CALLS.clone()),
         Box::new(RCA_RUN_CONTINUATIONS_TOTAL.clone()),
         Box::new(RCA_RUNS_WITHOUT_REPORT_TOTAL.clone()),
+        Box::new(RCA_RUNS_SAVED_TOTAL.clone()),
         Box::new(RCA_OUTCOME_TOTAL.clone()),
         Box::new(RCA_OUTCOME_CLAIM_TOTAL.clone()),
         Box::new(RCA_HYPOTHESIS_LEFT_TESTING_TOTAL.clone()),
@@ -4193,21 +4188,19 @@ mod tests {
     }
 
     #[test]
-    fn workflow_hook_snapshot_apply_failures_is_registered_under_its_name() {
+    fn rca_first_hypothesis_seconds_is_registered_under_its_name() {
         let registry = Registry::new();
         register(&registry);
-        WORKFLOW_HOOK_SNAPSHOT_APPLY_FAILURES
-            .with_label_values(&["r1"])
-            .inc();
+        RCA_FIRST_HYPOTHESIS_SECONDS
+            .with_label_values(&["o"])
+            .observe(42.0);
         let names: Vec<String> = registry
             .gather()
             .iter()
             .map(|family| family.name().to_string())
             .collect();
         assert!(
-            names.contains(&format!(
-                "{NAMESPACE}_workflow_hook_snapshot_apply_failures_total"
-            )),
+            names.contains(&format!("{NAMESPACE}_rca_first_hypothesis_seconds")),
             "{names:?}"
         );
     }
@@ -4295,8 +4288,6 @@ mod tests {
         let _ = QUERY_PARQUET_METADATA_CACHE_GC_TIME.clone();
         let _ = QUERY_DISK_CACHE_HIT_COUNT.clone();
         let _ = QUERY_DISK_CACHE_MISS_COUNT.clone();
-        let _ = QUERY_AGGREGATION_CACHE_ITEMS.clone();
-        let _ = QUERY_AGGREGATION_CACHE_BYTES.clone();
     }
 
     #[test]
@@ -4384,6 +4375,7 @@ mod tests {
         let _ = PIPELINE_WAL_FILES.clone();
         let _ = PIPELINE_WAL_INGESTION_BYTES.clone();
         let _ = PIPELINE_EXPORTED_BYTES.clone();
+        let _ = PIPELINE_EXPORT_DROPPED.clone();
         let _ = PIPELINE_EXEC_TIME_MS.clone();
         let _ = PIPELINE_EXEC_BATCH_SIZE.clone();
     }

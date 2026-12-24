@@ -27,7 +27,7 @@ use crate::datafusion::physical_plan::streaming_aggs_exec::files::get_record_bat
 
 pub(crate) struct CachedFileStream {
     id: String,
-    cached_files: Vec<Arc<String>>,
+    cached_files: Vec<String>,
     schema: SchemaRef,
     current_file_index: usize,
     current_batches: Vec<RecordBatch>,
@@ -36,7 +36,7 @@ pub(crate) struct CachedFileStream {
 }
 
 impl CachedFileStream {
-    pub(crate) fn new(id: String, cached_files: Vec<Arc<String>>, schema: SchemaRef) -> Self {
+    pub(crate) fn new(id: String, cached_files: Vec<String>, schema: SchemaRef) -> Self {
         Self {
             id,
             cached_files,
@@ -125,38 +125,5 @@ impl Stream for CachedFileStream {
 impl RecordBatchStream for CachedFileStream {
     fn schema(&self) -> SchemaRef {
         Arc::clone(&self.schema)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use arrow::datatypes::{DataType, Field, Schema};
-
-    use super::*;
-
-    #[test]
-    fn test_cached_file_stream_new() {
-        let schema = Arc::new(Schema::new(vec![Field::new(
-            "col1",
-            DataType::Int64,
-            false,
-        )]));
-
-        let cached_files = vec![
-            Arc::new("file1.arrow".to_string()),
-            Arc::new("file2.arrow".to_string()),
-        ];
-
-        let stream = CachedFileStream::new(
-            "test_cached_stream".to_string(),
-            cached_files.clone(),
-            schema.clone(),
-        );
-
-        assert_eq!(stream.id, "test_cached_stream");
-        assert_eq!(stream.cached_files.len(), 2);
-        assert_eq!(stream.current_file_index, 0);
     }
 }

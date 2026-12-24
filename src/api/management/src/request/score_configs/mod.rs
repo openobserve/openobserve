@@ -84,7 +84,7 @@ pub async fn list_score_configs(
         .await
         {
             Ok(list) => list,
-            Err(e) => return MetaHttpResponse::forbidden(e.to_string()),
+            Err(e) => return openobserve_core::authz::unavailable::list_error_response(&e),
         }
     };
     match score_configs::list_score_configs(&org_id).await {

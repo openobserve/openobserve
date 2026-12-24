@@ -137,43 +137,6 @@ describe("Search Service", () => {
       );
     });
 
-    it("should use multi endpoint when query.query.sql is not a string", async () => {
-      const params = {
-        org_identifier: "test-org",
-        query: {
-          query: { sql: ["SELECT * FROM logs1", "SELECT * FROM logs2"] },
-        },
-        page_type: "logs",
-      };
-
-      await search.search(params);
-
-      expect(mockHttp.post).toHaveBeenCalledWith(
-        "/api/test-org/_search_multi?type=logs&search_type=ui&use_cache=true",
-        params.query.query,
-        { transformResponse: [expect.any(Function)] },
-      );
-    });
-
-    it("should handle multi endpoint with aggs", async () => {
-      const params = {
-        org_identifier: "test-org",
-        query: {
-          query: { sql: ["SELECT * FROM logs1", "SELECT * FROM logs2"] },
-          aggs: { some: "aggregation" },
-        },
-        page_type: "logs",
-      };
-
-      await search.search(params);
-
-      expect(mockHttp.post).toHaveBeenCalledWith(
-        "/api/test-org/_search_multi?type=logs&search_type=ui&use_cache=true",
-        { ...params.query.query, aggs: params.query.aggs },
-        { transformResponse: [expect.any(Function)] },
-      );
-    });
-
     it("should use custom traceparent when provided", async () => {
       const params = {
         org_identifier: "test-org",
@@ -187,6 +150,27 @@ describe("Search Service", () => {
       expect(http).toHaveBeenCalledWith({
         headers: { traceparent: "custom-trace-parent" },
       });
+    });
+
+    it("sends a search cancelled by its own traceparent over fetch, so same-origin RUM keeps the id", async () => {
+      const query = { query: { sql: "SELECT * FROM logs" } };
+      await search.search({
+        org_identifier: "o",
+        query,
+        page_type: "traces",
+        traceparent: "tp",
+        cancel_by_traceparent: true,
+      });
+      expect(mockHttp.post.mock.calls[0][2]).toMatchObject({
+        adapter: "fetch",
+        headers: { "User-Agent": false },
+      });
+    });
+
+    it("keeps other callers that pass a traceparent, like Logs, on the default transport", async () => {
+      const query = { query: { sql: "SELECT * FROM logs" } };
+      await search.search({ org_identifier: "o", query, page_type: "logs", traceparent: "tp" });
+      expect(mockHttp.post.mock.calls[0][2]).not.toHaveProperty("adapter");
     });
 
     it("should respect window.use_cache setting", async () => {

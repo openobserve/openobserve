@@ -1,6 +1,6 @@
 // Copyright 2026 OpenObserve Inc.
 
-import { computed, ref, watch } from "vue";
+import { computed, ref, toRef, watch } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import useTraces, { DEFAULT_TRACE_COLUMNS } from "@/composables/useTraces";
@@ -12,8 +12,9 @@ import { resolveTracesFilter } from "@/utils/traces/resolveTracesFilter";
 import { SPAN_KIND_MAP } from "@/utils/traces/constants";
 import { buildFieldValuesRequest } from "./fieldValuesRequest";
 import { relaxConditions } from "@/utils/query/sqlFilterBuilder";
-import { analyzeTracesSql, fieldValuesSource } from "@/utils/traces/tracesSql";
+import { analyzeTracesSql, fieldValuesSource, filterHasSubquery } from "@/utils/traces/tracesSql";
 import { activeScopePredicate, withScope } from "@/utils/traces/tracesScope";
+import { isGroupableField } from "@/utils/traces/tracesGroups";
 import type { FieldObj } from "@/utils/fieldCategories";
 import type { FieldValueEntry } from "@/composables/useFieldValuesStream";
 import DurationPercentilesBody from "./DurationPercentilesBody.vue";
@@ -309,9 +310,11 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
   const typedSql = computed(() => {
     if (!searchObj.meta.sqlMode) return null;
     const analyzed = analyzeTracesSql(searchObj.data.editorValue ?? "", tracesParser.value);
-    if (analyzed.join || analyzed.withClause) return { where: "", fromClause: "" };
+    if (analyzed.join || analyzed.withClause)
+      return { where: "", fromClause: "", wholeStream: true };
     const { from, where } = fieldValuesSource(analyzed);
-    return { where, fromClause: from };
+    // The values API also drops the WHERE when FROM is a subquery.
+    return { where, fromClause: from, wholeStream: analyzed.fromSubquery };
   });
 
   // The editor holds a bare WHERE; durations and span kinds are rewritten to what the stream stores.
@@ -499,8 +502,15 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
   const valueMapper = (field: PanelField, values: FieldValueEntry[]) =>
     field.name === SPAN_KIND_FIELD ? mapSpanKindValues(values) : values;
 
+  // The values API drops a WHERE holding a subquery, so those counts also cover the whole stream.
+  const countsWholeStream = computed(
+    () => !!typedSql.value?.wholeStream || filterHasSubquery(whereClause.value, tracesParser.value),
+  );
+
   const valuesCaption = () => ({
-    text: t("traces.results.fieldValueCountsCaption"),
+    text: countsWholeStream.value
+      ? t("traces.results.fieldValueCountsWholeStreamCaption")
+      : t("traces.results.fieldValueCountsCaption"),
     testId: "traces-field-values-count-caption",
   });
 
@@ -518,19 +528,22 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     searchObj.data.stream.removeFilterField = name;
   };
 
+  // The search bar refuses a tick it cannot write; the panel then re-reads its ticks from the SQL.
+  const refusedPicks = toRef(searchObj.data.stream, "refusedSqlPicks");
+
   const filterBlockedReason = computed(() =>
     searchObj.meta.sqlMode ? t("traces.sqlMode.putConditionInWhere") : null,
   );
 
   const groupedField = computed<string>(() => searchObj.meta.groupBy ?? "");
 
-  // Group by runs on the filter's span list only, and a header row or the timestamp names no group.
+  // Group by runs on the filter's span list only, and a header row or an internal field names no group.
   const groupByOffered = (field: PanelField) =>
     searchObj.meta.searchMode === "spans" &&
     !searchObj.meta.sqlMode &&
     !field.isGroup &&
     field.isSchemaField &&
-    field.name !== store.state.zoConfig?.timestamp_column;
+    isGroupableField(field.name, store.state.zoConfig);
 
   // Re-picking the grouped field would re-run the same query for the same groups.
   const groupBy = (name: string) => {
@@ -567,6 +580,7 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     addFilter,
     addValueFilters,
     removeFieldFilter,
+    refusedPicks,
     filterBlockedReason,
     groupedField,
     groupByOffered,

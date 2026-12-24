@@ -16,7 +16,7 @@
 import type { RE2JS } from "re2js";
 import { escapeHtml } from "@/utils/html";
 import { getAreaStyleOverride, type AreaFillConfig } from "./colorPalette";
-import { formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
+import { clampDecimals, formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
 import { tryCompileLinearRegex } from "./tableConfigUtils";
 import type { ThresholdMode, ThresholdShowAs } from "./thresholds";
 
@@ -144,7 +144,7 @@ const isSetText = (value: unknown): value is string =>
 const toDecimals = (value: unknown): number | null => {
   if (value === null || value === undefined || value === "") return null;
   const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : null;
+  return Number.isFinite(parsed) && parsed >= 0 ? clampDecimals(parsed) : null;
 };
 
 const isStepValue = (value: unknown): boolean =>

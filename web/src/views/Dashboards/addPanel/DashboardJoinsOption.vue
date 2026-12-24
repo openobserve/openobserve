@@ -99,6 +99,7 @@ import { useI18nTyped } from "@/types/i18n";
 import { watchDebounced } from "@vueuse/core";
 import useDashboardPanelData from "../../../composables/dashboard/useDashboardPanel";
 import AddJoinPopUp from "./AddJoinPopUp.vue";
+import { dropJoinAliasFields } from "@/utils/dashboard/joinFieldRefs";
 import LeftJoinTypeSvg from "@/components/icons/LeftJoinTypeSvg.vue";
 import InnerJoinTypeSvg from "@/components/icons/InnerJoinTypeSvg.vue";
 import RightJoinTypeSvg from "@/components/icons/RightJoinTypeSvg.vue";
@@ -278,11 +279,15 @@ export default defineComponent({
         const currentQuery = getCurrentQuery();
         if (!currentQuery?.joins) return;
 
-        currentQuery.joins.forEach((join, index) => {
-          if (join.stream && !join.streamAlias) {
-            join.streamAlias = `stream_${index}`;
-          }
-        });
+        // Positions shift when a join is removed, so a position-based alias could repeat a live join's.
+        const taken = new Set(currentQuery.joins.map((join) => join.streamAlias).filter(Boolean));
+        for (const join of currentQuery.joins) {
+          if (!join.stream || join.streamAlias) continue;
+          let next = 0;
+          while (taken.has(`stream_${next}`)) next++;
+          join.streamAlias = `stream_${next}`;
+          taken.add(join.streamAlias);
+        }
       } catch (error) {
         console.error("Error updating stream aliases:", error);
       }
@@ -330,7 +335,11 @@ export default defineComponent({
           return;
         }
 
-        currentQuery.joins.splice(index, 1);
+        const [removed] = currentQuery.joins.splice(index, 1);
+        const alias = removed?.streamAlias ?? "";
+        // Left behind they fail or bind to the next join given this alias, unless a twin from an older panel still holds it.
+        if (currentQuery.joins.some((join) => join.streamAlias === alias)) return;
+        dropJoinAliasFields(currentQuery, alias);
       } catch (error) {
         console.error("Error removing join:", error);
       }

@@ -278,6 +278,32 @@ describe("useHistogram Composable", () => {
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ end: 100, total: "7.4M" });
     });
 
+    it("carries the exact total beside the compact label once it is rounded", () => {
+      mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
+      mockState.searchObj.data.queryResults.total = 3000;
+
+      expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({
+        total: "3.0K",
+        totalExact: "3,000",
+      });
+    });
+
+    it("keeps the exact total's lower-bound suffix", () => {
+      mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
+      mockState.searchObj.data.queryResults.total = 1234567;
+      mockState.searchObj.meta.showHistogram = false;
+      mockState.searchObj.communicationMethod = "streaming";
+
+      expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({
+        total: "1.2M+",
+        totalExact: "1,234,567+",
+      });
+    });
+
+    it("has no exact total when the label is already exact", () => {
+      expect(wrapper.vm.getHistogramTitleParts()?.totalExact).toBeUndefined();
+    });
+
     it("leaves a live-mode total open when only a full first page is known", () => {
       mockState.searchObj.meta.refreshInterval = 5;
       mockState.searchObj.data.queryResults.aggs = undefined as any;

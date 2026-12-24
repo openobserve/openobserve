@@ -19,3 +19,16 @@
 
 pub mod enrichment;
 pub mod enrichment_table;
+
+/// The migrated SQLite meta store, set up once per test process.
+#[cfg(test)]
+pub(crate) async fn meta_store() {
+    static READY: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+    READY
+        .get_or_init(|| async {
+            std::fs::create_dir_all(&config::get_config().common.data_db_dir).unwrap();
+            infra::db_init().await.unwrap();
+            infra::table::migrate().await.unwrap();
+        })
+        .await;
+}

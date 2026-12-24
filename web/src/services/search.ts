@@ -16,6 +16,7 @@
 import { generateTraceContext } from "@/utils/zincutils";
 import { patchLargeNumbersInJson } from "@/utils/nsFieldsPatch";
 import http from "./http";
+import { ownTraceparentConfig } from "./ownTraceparent";
 import { hasQueryManager } from "@/utils/queryManager";
 import analytics from "./product_analytics";
 import type {
@@ -45,6 +46,7 @@ const search = {
       validate,
       signal,
       security_scope,
+      cancel_by_traceparent,
     }: {
       org_identifier: string;
       query: any;
@@ -72,10 +74,13 @@ const search = {
        * unaffected.
        */
       signal?: AbortSignal;
+      /** The caller cancels this search on the server by its own `traceparent`. */
+      cancel_by_traceparent?: boolean;
     },
     search_type: string = "ui",
     useCache?: boolean,
   ) => {
+    const ownTrace = cancel_by_traceparent ? ownTraceparentConfig(traceparent) : {};
     if (!traceparent) traceparent = generateTraceContext()?.traceparent;
     const use_cache: boolean =
       useCache ?? ((window as any).use_cache !== undefined ? (window as any).use_cache : true);
@@ -93,10 +98,8 @@ const search = {
     if (is_ui_histogram) url += `&is_ui_histogram=${is_ui_histogram}`;
     if (validate) url += `&validate=${validate}`;
     if (security_scope) url += `&security_scope=true`;
-    // Built once and reused by every post() branch below, so the signal reaches the
-    // multi-stream and aggs paths too — not just the default one. Always patches
-    // large integers (any field, e.g. a user-defined `userid`, #14376) so
-    // JSON.parse can't silently round them — not just for page_type "traces".
+    // Patches large integers in any field (e.g. a user-defined `userid`, #14376), so JSON.parse
+    // can't silently round them.
     const baseAxiosConfig = {
       transformResponse: [
         (data: string) => {
@@ -108,29 +111,7 @@ const search = {
         },
       ],
     };
-    const axiosConfig = signal ? { ...baseAxiosConfig, signal } : baseAxiosConfig;
-    if (typeof query.query.sql != "string") {
-      url = `/api/${org_identifier}/_search_multi?type=${page_type}&search_type=${search_type}&use_cache=${use_cache}`;
-      if (dashboard_id) url += `&dashboard_id=${dashboard_id}`;
-      if (dashboard_name) url += `&dashboard_name=${encodeURIComponent(dashboard_name)}`;
-      if (folder_id) url += `&folder_id=${folder_id}`;
-      if (folder_name) url += `&folder_name=${encodeURIComponent(folder_name)}`;
-      if (panel_id) url += `&panel_id=${panel_id}`;
-      if (panel_name) url += `&panel_name=${encodeURIComponent(panel_name)}`;
-      if (run_id) url += `&run_id=${run_id}`;
-      if (tab_id) url += `&tab_id=${tab_id}`;
-      if (tab_name) url += `&tab_name=${encodeURIComponent(tab_name)}`;
-      if (validate) url += `&validate=${validate}`;
-      if (Object.hasOwn(query, "aggs")) {
-        return http({ headers: { traceparent } }).post(
-          url,
-          { ...query.query, aggs: query.aggs },
-          axiosConfig,
-        );
-      } else {
-        return http({ headers: { traceparent } }).post(url, query.query, axiosConfig);
-      }
-    }
+    const axiosConfig = { ...baseAxiosConfig, ...ownTrace, ...(signal ? { signal } : {}) };
     return http({ headers: { traceparent } }).post(url, query, axiosConfig);
   },
 

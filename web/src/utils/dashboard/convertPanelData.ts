@@ -21,11 +21,7 @@ import { convertPivotTableData } from "@/utils/dashboard/convertPivotTableData";
 import { convertGeoMapData } from "@/utils/dashboard/convertGeoMapData";
 import { convertMapsData } from "@/utils/dashboard/convertMapsData";
 import { convertSankeyData } from "./convertSankeyData";
-import {
-  prepareCustomChartRun,
-  validateUserCode,
-  type CustomChartContext,
-} from "./convertCustomChartData";
+import type { CustomChartContext } from "./customChartRun";
 import { convertStateTimelineData } from "./convertStateTimelineData";
 import { applyCartesianOptions } from "./cartesianOptions";
 import { applyPanelTypeOptions } from "./panelTypeOptions";
@@ -42,6 +38,7 @@ import { convertFlameGraphPanelData } from "./convertFlameGraphPanelData";
 import { convertBoxplotData } from "./convertBoxplotData";
 import { convertLogsPanelData } from "./convertLogsPanelData";
 import { convertHostmapData } from "./convertHostmapData";
+import { dropCrowdedLineEnds } from "./annotationCrowding";
 import { reserveAnnotationLabelRoom } from "./markLineLabelRoom";
 /**
  * Converts panel data based on the panel schema and data.
@@ -133,7 +130,9 @@ export const convertPanelData = async (
         applyCartesianOptions(result?.options, panelSchema);
         applyPanelTypeOptions(result?.options, panelSchema, chartPanelRef);
         applyMetricOptions(result?.options, panelSchema);
-        return reserveAnnotationLabelRoom({ chartType: panelSchema.type, ...result });
+        return dropCrowdedLineEnds(
+          reserveAnnotationLabelRoom({ chartType: panelSchema.type, ...result }),
+        );
       } catch (error) {
         if (panelSchema?.queryType == "promql") throw error;
         console.error(error);
@@ -359,6 +358,8 @@ export const convertPanelData = async (
       };
     }
     case "custom_chart": {
+      // The JS parser loads only for custom chart panels.
+      const { prepareCustomChartRun, validateUserCode } = await import("./convertCustomChartData");
       const validationError = validateUserCode(panelSchema.customChartContent ?? "");
       if (validationError) {
         throw new Error(gt("dashboard.utils.unsafeCodeDetected", { error: validationError }));

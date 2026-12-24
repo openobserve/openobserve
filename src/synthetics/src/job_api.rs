@@ -486,8 +486,8 @@ use anyhow::Context;
 use config::meta::{
     self_reporting::usage::UsageData,
     synthetics::{
-        MAX_VARIABLES, Synthetic, SyntheticAuth, SyntheticType, SyntheticVariable,
-        validate_http_url_quietly, with_default_scheme,
+        MAX_VARIABLES, SECRET_PRIVATE_LOCATION, Synthetic, SyntheticAuth, SyntheticType,
+        SyntheticVariable, secret_ref_slots, validate_http_url_quietly, with_default_scheme,
     },
     synthetics_variables::substitute_placeholders,
 };
@@ -504,9 +504,16 @@ use infra::{
 };
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use crate::{RESULTS_STREAM, STEP_RESULTS_STREAM};
+
+const LEASE_REFS_KEY: &str = "lease_refs";
+const LEASE_VALUES_KEY: &str = "lease_values";
+const LEASE_ATTEMPT_KEY: &str = "lease_attempt";
+const INGEST_WITHHELD_KEY: &str = "ingest_withheld_attempt";
+const RESULT_STORED_KEY: &str = "result_stored_attempt";
+
+const ERROR_WITHHELD: &str = "error text withheld: a secret the check uses changed during the run";
 
 // ── Request / response types ──────────────────────────────────────────────────
 
@@ -558,17 +565,21 @@ impl fmt::Debug for LeasePrincipal {
     }
 }
 
-/// A probe's o2syn_ token belongs to the path org. A dispatcher lease grants one job attempt.
+/// A probe's o2syn_ token belongs to the path org, and to `location` when the token is bound to
+/// one. A dispatcher lease grants one job attempt.
 #[derive(Debug)]
 pub enum JobCaller {
-    Probe { org: String },
+    Probe {
+        org: String,
+        location: Option<String>,
+    },
     Lease(LeasePrincipal),
 }
 
 impl JobCaller {
     pub fn org(&self) -> &str {
         match self {
-            Self::Probe { org } => org,
+            Self::Probe { org, .. } => org,
             Self::Lease(principal) => &principal.org,
         }
     }
@@ -590,6 +601,8 @@ pub enum AttemptError {
     OtherJob,
     Superseded,
     LeaseRequired,
+    /// The check holds a secret ref and the probe's token is bound to no location.
+    LocationRequired,
     KeyOutsideAttempt,
     Unavailable,
     BadRequest(String),
@@ -603,6 +616,7 @@ impl fmt::Display for AttemptError {
             Self::OtherJob => "lease is for another job",
             Self::Superseded => "lease_superseded",
             Self::LeaseRequired => "forbidden: lease_required",
+            Self::LocationRequired => "forbidden: location_required",
             Self::KeyOutsideAttempt => "forbidden: artifact key is outside this attempt",
             Self::Unavailable => "job lookup failed",
             Self::BadRequest(message) => message,
@@ -622,6 +636,77 @@ pub(crate) struct BoundAttempt {
 pub(crate) enum Tokenless {
     Allow,
     RefuseLeased,
+}
+
+/// How text a probe reports for `row`'s attempt is stored.
+pub(crate) enum ResultRedaction {
+    Clean,
+    #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+    Redact(infra::redact::Redactor),
+    /// A referenced secret changed since the lease or cannot be read: no report text is kept.
+    Withhold,
+}
+
+/// The fields of a job row that redaction reads, from the row its caller already loaded.
+pub(crate) struct AttemptRow<'a> {
+    id: &'a str,
+    org_id: &'a str,
+    synthetics_id: &'a str,
+    metadata: &'a str,
+    attempt: i32,
+    /// `None` when the caller's row does not carry the claim time.
+    claimed_at: Option<Option<i64>>,
+}
+
+impl<'a> From<&'a job_entity::Model> for AttemptRow<'a> {
+    fn from(row: &'a job_entity::Model) -> Self {
+        Self {
+            id: &row.id,
+            org_id: &row.org_id,
+            synthetics_id: &row.synthetics_id,
+            metadata: &row.metadata,
+            attempt: row.dispatch_attempts,
+            claimed_at: Some(row.claimed_at),
+        }
+    }
+}
+
+impl<'a> From<&'a synthetics_jobs::LeasedRow> for AttemptRow<'a> {
+    fn from(row: &'a synthetics_jobs::LeasedRow) -> Self {
+        Self {
+            id: &row.id,
+            org_id: &row.org_id,
+            synthetics_id: &row.synthetics_id,
+            metadata: &row.metadata,
+            attempt: row.dispatch_attempts,
+            claimed_at: None,
+        }
+    }
+}
+
+/// The refs an attempt leased (`recorded`) and those its check holds now (`current`, `check`).
+struct LeasedRefs {
+    recorded: Option<String>,
+    current: Option<String>,
+    check: Option<Synthetic>,
+    #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+    leased_at: i64,
+    /// A keyed digest of the values the attempt was handed.
+    #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+    values: Option<String>,
+}
+
+impl LeasedRefs {
+    /// The check lost or swapped a leased ref mid-run, so the redactor cannot know the old value.
+    fn changed(&self) -> bool {
+        self.recorded.is_some() && self.recorded != self.current
+    }
+}
+
+/// The refs of the check as leased: the digest of its ref slots and the value of each.
+struct RefLease {
+    digest: String,
+    values: Vec<(String, String)>,
 }
 
 /// Viewport dimensions delivered to the probe so it doesn't need hardcoded device tables.
@@ -777,6 +862,10 @@ pub struct AckRequest {
     /// BEFORE the decision. Nothing bills on it.
     #[serde(default)]
     pub browser_ms: u64,
+    /// Set only by the node settling a config error, so its row is written before the job
+    /// completes and a failed write leaves the attempt to the repeated resolve.
+    #[serde(skip)]
+    pub node_writes_result: bool,
 }
 
 fn default_trigger_type() -> String {
@@ -953,7 +1042,8 @@ pub async fn artifact_urls(
         &leaf,
         bound.attempt,
     );
-    let is_local = config::is_local_disk_storage();
+    // A lease that carries a value uploads through the node, which redacts before storing.
+    let is_local = config::is_local_disk_storage() || uploads_through_node(check.into()).await?;
     let lease_deadline = if bound.lease_sha256.is_some() {
         Some(check.lease_expires_at.ok_or(AttemptError::Superseded)?)
     } else {
@@ -1063,11 +1153,12 @@ pub async fn artifact_urls(
     })
 }
 
+/// The job row of the attempt the upload belongs to.
 pub async fn authorize_upload(
     caller: &JobCaller,
     presented: Option<&PresentedLease>,
     key: &str,
-) -> Result<(), AttemptError> {
+) -> Result<job_entity::Model, AttemptError> {
     let conn = get_orm_client_rw().await;
     authorize_upload_in(
         conn,
@@ -1085,7 +1176,7 @@ pub(crate) async fn authorize_upload_in<C: ConnectionTrait>(
     presented: Option<&PresentedLease>,
     key: &str,
     now_us: i64,
-) -> Result<(), AttemptError> {
+) -> Result<job_entity::Model, AttemptError> {
     use job_entity::Column;
 
     let invalid_key = || AttemptError::BadRequest("invalid artifact key".into());
@@ -1139,9 +1230,451 @@ pub(crate) async fn authorize_upload_in<C: ConnectionTrait>(
                 return Err(AttemptError::KeyOutsideAttempt);
             }
         }
-        return Ok(());
+        return Ok(bound.row);
     }
     Err(AttemptError::NotFound)
+}
+
+/// What an upload for `row`'s attempt may store: the body as is for a check with no ref, else
+/// its text redacted; `None` drops it (binary, or a secret changed since the lease).
+pub async fn redact_upload(
+    row: &job_entity::Model,
+    body: Vec<u8>,
+) -> anyhow::Result<Option<Vec<u8>>> {
+    Ok(match result_redaction(row.into()).await? {
+        ResultRedaction::Clean => Some(body),
+        ResultRedaction::Redact(redactor) => std::str::from_utf8(&body)
+            .ok()
+            .map(|text| redactor.redact(text).into_bytes()),
+        ResultRedaction::Withhold => None,
+    })
+}
+
+/// For the attempt of `job`; a lease time that cannot be read withholds.
+pub(crate) async fn result_redaction(job: AttemptRow<'_>) -> anyhow::Result<ResultRedaction> {
+    let leased = leased_refs(&job).await?;
+    if leased.changed() {
+        return Ok(ResultRedaction::Withhold);
+    }
+    let Some(check) = leased.check else {
+        return Ok(ResultRedaction::Clean);
+    };
+    #[cfg(feature = "enterprise")]
+    {
+        let leased_at = leased.leased_at;
+        let redactor = o2_enterprise::enterprise::synthetics::secret_refs::upload_redactor(
+            job.org_id,
+            job.synthetics_id,
+            &check,
+            leased_at,
+            leased.values.as_deref(),
+        )
+        .await;
+        Ok(redactor.map_or(ResultRedaction::Withhold, ResultRedaction::Redact))
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (check, job);
+        Ok(ResultRedaction::Withhold)
+    }
+}
+
+/// Whether the node, not the runner, writes this attempt's result; a failed read says yes.
+pub(crate) async fn node_writes_result(job: &synthetics_jobs::LeasedRow) -> bool {
+    uploads_through_node(job.into()).await.unwrap_or_else(|e| {
+        log::error!("[synthetics] ref lookup for job {}: {e}", job.id);
+        true
+    })
+}
+
+/// Stamps the attempt whose runner the dispatcher sent no ingest token, so resolve may lease it a
+/// ref; any other dispatched runner already holds one.
+pub async fn record_ingest_withheld<C: ConnectionTrait>(
+    conn: &C,
+    job: &synthetics_jobs::LeasedRow,
+    lease_sha256: Option<&str>,
+) -> anyhow::Result<()> {
+    let mut metadata: serde_json::Value =
+        serde_json::from_str(&job.metadata).unwrap_or(serde_json::json!({}));
+    metadata[INGEST_WITHHELD_KEY] = serde_json::Value::from(job.dispatch_attempts);
+    let update = job_entity::Entity::update_many()
+        .col_expr(
+            job_entity::Column::Metadata,
+            sea_orm::sea_query::Expr::value(metadata.to_string()),
+        )
+        .filter(job_entity::Column::Id.eq(&job.id))
+        .filter(job_entity::Column::Status.eq(1))
+        .filter(job_entity::Column::DispatchAttempts.eq(job.dispatch_attempts));
+    let update = match lease_sha256 {
+        Some(hash) => update.filter(job_entity::Column::LeaseTokenSha256.eq(hash)),
+        None => update.filter(job_entity::Column::LeaseTokenSha256.is_null()),
+    };
+    if update.exec(conn).await?.rows_affected == 0 {
+        return Err(AttemptError::Superseded.into());
+    }
+    Ok(())
+}
+
+/// The probe's free text in an ack, as the node may store and send it.
+fn redact_ack_text(req: &mut AckRequest, redaction: &ResultRedaction) {
+    match redaction {
+        ResultRedaction::Clean => {}
+        ResultRedaction::Redact(redactor) => {
+            req.error = req.error.as_deref().map(|e| redactor.redact(e));
+            req.status_reason = req.status_reason.as_deref().map(|r| redactor.redact(r));
+        }
+        ResultRedaction::Withhold => {
+            req.error = req.error.as_ref().map(|_| ERROR_WITHHELD.to_owned());
+            req.status_reason = None;
+        }
+    }
+}
+
+/// The result row the node writes for a run whose lease carried a ref, from the redacted ack.
+fn node_result_row(
+    job: &synthetics_jobs::LeasedRow,
+    req: &AckRequest,
+    now_us: i64,
+    environment: Option<&str>,
+) -> serde_json::Value {
+    let status = config::meta::synthetics::SyntheticStatus::from_probe_str(&req.status);
+    let mut row = serde_json::json!({
+        "_timestamp": now_us,
+        "job_id": job.id,
+        "run_id": job.run_id,
+        "execution_id": job.id,
+        "synthetics_id": job.synthetics_id,
+        "synthetics_name": job.synthetics_name,
+        "org_id": job.org_id,
+        "location": job.location,
+        "scheduled_ts": job.scheduled_ts,
+        "status": status,
+        "status_reason": req.status_reason,
+        "error_source": req.error_source,
+        "error": req.error,
+        "response_time_ms": req.response_time_ms,
+        "attempts": req.attempts,
+        "trigger_type": req.trigger_type,
+        "dispatch_attempt": job.dispatch_attempts
+    });
+    // Absent, never null, for an unscoped job, so a GROUP BY sees no fake environment.
+    if let Some(environment) = environment {
+        row["environment"] = serde_json::json!(environment);
+    }
+    serde_json::Value::Array(vec![row])
+}
+
+/// The only writer of a ref run's result, so a failed write is retried by a repeated ack.
+async fn write_node_result(
+    job: &synthetics_jobs::LeasedRow,
+    req: &AckRequest,
+    now_us: i64,
+) -> anyhow::Result<()> {
+    let token = org_ingestion_tokens::find_default_enabled(&job.org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("ingest token lookup for job {}: {e}", job.id))?
+        .ok_or_else(|| anyhow::anyhow!("no enabled ingest token for job {}", job.id))?
+        .token;
+    let url = format!(
+        "{}/api/{}/{RESULTS_STREAM}/_json",
+        config::meta::synthetics::api_endpoint(),
+        job.org_id
+    );
+    let environment = match job.env.as_deref() {
+        Some(env_id) => Some(environment_display_name(&job.org_id, env_id).await),
+        None => None,
+    };
+    let written = crate::scheduler::post_json(
+        &reqwest::Client::new(),
+        &url,
+        &token,
+        &node_result_row(job, req, now_us, environment.as_deref()),
+        &job.synthetics_id,
+    )
+    .await;
+    if written {
+        Ok(())
+    } else {
+        Err(AttemptError::Unavailable.into())
+    }
+}
+
+/// Stores the node's result row before the ack completes the job, so a failed write leaves the
+/// attempt claimed and the probe's repeated ack retries all of it.
+async fn store_node_result(
+    conn: &sea_orm::DatabaseConnection,
+    job: &synthetics_jobs::LeasedRow,
+    req: &AckRequest,
+    now_us: i64,
+    proof: CompletionProof<'_>,
+) -> anyhow::Result<bool> {
+    let held = move |row: &job_entity::Model| {
+        held_by_this_ack(
+            row,
+            job.dispatch_attempts,
+            now_us,
+            req.claimed_by.as_deref(),
+            proof,
+        )
+    };
+    store_result_once(conn, &job.id, held, move || {
+        write_node_result(job, req, now_us)
+    })
+    .await
+}
+
+/// Runs `write` only while `held` accepts the job row and this attempt stored no row yet;
+/// `Ok(false)` means the ack does not hold the job.
+async fn store_result_once<W, F>(
+    conn: &sea_orm::DatabaseConnection,
+    job_id: &str,
+    held: impl FnOnce(&job_entity::Model) -> bool,
+    write: W,
+) -> anyhow::Result<bool>
+where
+    W: FnOnce() -> F,
+    F: std::future::Future<Output = anyhow::Result<()>>,
+{
+    let Some(row) = job_entity::Entity::find_by_id(job_id).one(conn).await? else {
+        return Ok(false);
+    };
+    if !held(&row) {
+        return Ok(false);
+    }
+    if result_stored(&row) {
+        return Ok(true);
+    }
+    write().await?;
+    mark_result_stored(conn, &row).await;
+    Ok(true)
+}
+
+/// A requeue keeps the metadata, so only a marker for this attempt counts.
+fn result_stored(row: &job_entity::Model) -> bool {
+    serde_json::from_str::<serde_json::Value>(&row.metadata)
+        .ok()
+        .and_then(|metadata| metadata.get(RESULT_STORED_KEY)?.as_i64())
+        == Some(i64::from(row.dispatch_attempts))
+}
+
+/// Best effort: a missed marker only lets a repeated ack write the row again.
+async fn mark_result_stored(conn: &sea_orm::DatabaseConnection, row: &job_entity::Model) {
+    let mut metadata: serde_json::Value =
+        serde_json::from_str(&row.metadata).unwrap_or(serde_json::json!({}));
+    if !metadata.is_object() {
+        metadata = serde_json::json!({});
+    }
+    metadata[RESULT_STORED_KEY] = serde_json::Value::from(row.dispatch_attempts);
+    // Matching the metadata read keeps a concurrent metadata write from being overwritten.
+    let marked = job_entity::Entity::update_many()
+        .col_expr(
+            job_entity::Column::Metadata,
+            sea_orm::sea_query::Expr::value(metadata.to_string()),
+        )
+        .filter(job_entity::Column::Id.eq(&row.id))
+        .filter(job_entity::Column::Status.eq(1))
+        .filter(job_entity::Column::DispatchAttempts.eq(row.dispatch_attempts))
+        .filter(job_entity::Column::Metadata.eq(&row.metadata))
+        .exec(conn)
+        .await;
+    match marked {
+        Ok(done) if done.rows_affected > 0 => {}
+        Ok(_) => log::warn!(
+            "[synthetics] result of job {} attempt {} stored, row changed before the marker",
+            row.id,
+            row.dispatch_attempts
+        ),
+        Err(e) => log::warn!(
+            "[synthetics] result of job {} attempt {} stored, marker failed: {e}",
+            row.id,
+            row.dispatch_attempts
+        ),
+    }
+}
+
+/// The row as this ack's attempt holds it: claimed, same attempt, lease and owner, lease unexpired.
+fn held_by_this_ack(
+    row: &job_entity::Model,
+    attempt: i32,
+    now_us: i64,
+    claimed_by: Option<&str>,
+    proof: CompletionProof<'_>,
+) -> bool {
+    let same_lease = match proof {
+        CompletionProof::Lease(hash) => {
+            row.lease_expires_at.is_some_and(|end| end > now_us)
+                && row.lease_token_sha256.as_deref().is_some_and(|s| {
+                    config::utils::str::constant_time_eq(s.as_bytes(), hash.as_bytes())
+                })
+        }
+        CompletionProof::Tokenless(_) => row.lease_token_sha256.is_none(),
+    };
+    row.status == 1
+        && row.dispatch_attempts == attempt
+        && same_lease
+        && claimed_by.is_none_or(|owner| row.claimed_by.as_deref() == Some(owner))
+}
+
+/// An attempt that leased a ref, or whose check holds one now, uploads through the node.
+async fn uploads_through_node(job: AttemptRow<'_>) -> anyhow::Result<bool> {
+    let leased = leased_refs(&job).await?;
+    Ok(leased.recorded.is_some() || leased.check.is_some())
+}
+
+/// What `job` leased against the check as it reads now.
+async fn leased_refs(job: &AttemptRow<'_>) -> anyhow::Result<LeasedRefs> {
+    let recorded = recorded_lease(job.metadata, LEASE_REFS_KEY, job.attempt);
+    let (check, current) = match stored_refs(job.org_id, job.synthetics_id).await? {
+        Some((check, digest)) => (Some(check), Some(digest)),
+        None => (None, None),
+    };
+    if recorded.is_none() && check.is_none() {
+        return Ok(LeasedRefs {
+            recorded,
+            current,
+            check,
+            leased_at: 0,
+            values: None,
+        });
+    }
+    let claimed_at = match job.claimed_at {
+        Some(claimed_at) => claimed_at,
+        None => job_entity::Entity::find_by_id(job.id)
+            .one(get_orm_client_rw().await)
+            .await?
+            .and_then(|row| row.claimed_at),
+    };
+    Ok(LeasedRefs {
+        recorded,
+        current,
+        check,
+        leased_at: claimed_at.unwrap_or_default(),
+        values: recorded_lease(job.metadata, LEASE_VALUES_KEY, job.attempt),
+    })
+}
+
+/// The stored check decrypted, with the digest of its ref slots; `None` when it holds no ref.
+async fn stored_refs(
+    org_id: &str,
+    synthetics_id: &str,
+) -> anyhow::Result<Option<(Synthetic, String)>> {
+    let conn = get_orm_client_rw().await;
+    let Some(mut check) = synthetics_checks::get_cached(conn, org_id, synthetics_id)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?
+    else {
+        return Ok(None);
+    };
+    if !may_hold_refs(&check) {
+        return Ok(None);
+    }
+    crate::service::decrypt_synthetic_secrets(org_id, &mut check).await?;
+    Ok(lease_refs_digest(&check).map(|digest| (check, digest)))
+}
+
+/// Whether a check may hold a ref: one in plain text, or a sealed value, which may hide one until
+/// it is decrypted.
+fn may_hold_refs(check: &Synthetic) -> bool {
+    let seen = |text: &str| {
+        text.starts_with("AESenc:") || config::meta::secret_refs::mentions_secrets(text)
+    };
+    let in_auth = match &check.auth {
+        Some(SyntheticAuth::Basic { username, password }) => seen(username) || seen(password),
+        Some(SyntheticAuth::Bearer { token }) => seen(token),
+        _ => false,
+    };
+    in_auth
+        || !check.config_secrets.is_empty()
+        || seen(&check.target)
+        || check.variables.iter().any(|var| seen(&var.value))
+        || check.cookies.iter().any(|cookie| seen(&cookie.value))
+        || any_string(&check.config, &seen)
+}
+
+fn any_string(value: &serde_json::Value, found: &impl Fn(&str) -> bool) -> bool {
+    match value {
+        serde_json::Value::String(text) => found(text),
+        serde_json::Value::Array(items) => items.iter().any(|item| any_string(item, found)),
+        serde_json::Value::Object(map) => map.values().any(|item| any_string(item, found)),
+        _ => false,
+    }
+}
+
+/// A digest of the ref slots of a decrypted check; `None` when it holds no ref.
+fn lease_refs_digest(check: &Synthetic) -> Option<String> {
+    let slots = secret_ref_slots(check);
+    if slots.is_empty() {
+        return None;
+    }
+    let text: Vec<String> = slots
+        .iter()
+        .map(|slot| format!("{}\u{0}{}", slot.slot, slot.text))
+        .collect();
+    Some(token_sha256(&text.join("\u{1}")))
+}
+
+#[cfg(feature = "enterprise")]
+fn leased_values_digest(values: &[(String, String)]) -> Option<String> {
+    o2_enterprise::enterprise::synthetics::secret_refs::leased_values_digest(values)
+}
+
+#[cfg(not(feature = "enterprise"))]
+fn leased_values_digest(_: &[(String, String)]) -> Option<String> {
+    None
+}
+
+/// What `attempt` recorded under `key`; a requeue keeps the metadata, so an earlier attempt's
+/// lease reads as none. A record without an attempt predates the key and counts as this one.
+fn recorded_lease(metadata: &str, key: &str, attempt: i32) -> Option<String> {
+    let metadata: serde_json::Value = serde_json::from_str(metadata).ok()?;
+    if metadata
+        .get(LEASE_ATTEMPT_KEY)
+        .is_some_and(|v| v.as_i64() != Some(i64::from(attempt)))
+    {
+        return None;
+    }
+    metadata
+        .get(key)
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+}
+
+/// Records the refs this attempt leased, so its results are redacted against them, not against a
+/// later edit of the check.
+async fn record_lease_refs(
+    conn: &sea_orm::DatabaseConnection,
+    bound: &BoundAttempt,
+    digest: &str,
+    values: Option<&str>,
+) -> anyhow::Result<()> {
+    let mut metadata: serde_json::Value =
+        serde_json::from_str(&bound.row.metadata).unwrap_or(serde_json::json!({}));
+    metadata[LEASE_REFS_KEY] = serde_json::Value::String(digest.to_owned());
+    metadata[LEASE_ATTEMPT_KEY] = serde_json::Value::from(bound.attempt);
+    match values {
+        Some(values) => metadata[LEASE_VALUES_KEY] = serde_json::Value::String(values.to_owned()),
+        None => {
+            if let Some(fields) = metadata.as_object_mut() {
+                fields.remove(LEASE_VALUES_KEY);
+            }
+        }
+    }
+    let update = job_entity::Entity::update_many()
+        .col_expr(
+            job_entity::Column::Metadata,
+            sea_orm::sea_query::Expr::value(metadata.to_string()),
+        )
+        .filter(job_entity::Column::Id.eq(&bound.row.id))
+        .filter(job_entity::Column::Status.eq(1))
+        .filter(job_entity::Column::DispatchAttempts.eq(bound.attempt));
+    let update = match &bound.lease_sha256 {
+        Some(hash) => update.filter(job_entity::Column::LeaseTokenSha256.eq(hash.as_str())),
+        None => update.filter(job_entity::Column::LeaseTokenSha256.is_null()),
+    };
+    if update.exec(conn).await?.rows_affected == 0 {
+        return Err(AttemptError::Superseded.into());
+    }
+    Ok(())
 }
 
 /// A leased resolve answers only while its attempt is still live under the presented lease.
@@ -1164,6 +1697,16 @@ async fn require_live_lease(
     Ok(())
 }
 
+/// A dispatched runner got the ingest token in its payload unless the dispatcher stamped this
+/// attempt; such a runner writes its own rows, so it must never get a ref's value.
+fn runner_holds_ingest_token(row: &job_entity::Model) -> bool {
+    let withheld = serde_json::from_str::<serde_json::Value>(&row.metadata)
+        .ok()
+        .and_then(|metadata| metadata.get(INGEST_WITHHELD_KEY)?.as_i64());
+    row.lease_issuer.as_deref() == Some(synthetics_jobs::LeaseIssuer::Dispatcher.as_str())
+        && withheld != Some(i64::from(row.dispatch_attempts))
+}
+
 fn attempt_still_live(row: &job_entity::Model, bound: &BoundAttempt, now_us: i64) -> bool {
     if row.dispatch_attempts != bound.attempt {
         return false;
@@ -1184,20 +1727,20 @@ fn attempt_still_live(row: &job_entity::Model, bound: &BoundAttempt, now_us: i64
 /// How long presigned download URLs stay valid (seconds).
 const PRESIGN_DOWNLOAD_EXPIRES_SECS: u64 = 180;
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct PresignArtifactsRequest {
     /// Full object-store keys as stored in the stream records
     /// (`screenshot_key`, `trace_key`).
     pub keys: Vec<String>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct PresignedArtifact {
     pub key: String,
     pub url: String,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct PresignArtifactsResponse {
     /// "presigned" — urls point directly at object storage (S3/MinIO/Azure).
     /// "proxy" — local disk mode; urls are relative API paths that stream bytes.
@@ -1332,6 +1875,8 @@ pub struct AckResponse {
 pub struct AckOutcome {
     pub response: AckResponse,
     pub applied: bool,
+    /// The ack's error text as the node may store and send it.
+    pub error: Option<String>,
 }
 
 /// The notification a completed run should send, resolved against the check's
@@ -1364,6 +1909,8 @@ pub const REASON_CONFIG_VARIABLE_UNDEFINED: &str = "config_variable_undefined";
 /// A shared secret row the check references exists but holds no value; retrying cannot fix it.
 pub const REASON_CONFIG_SECRET_UNSET: &str = "config_secret_unset";
 pub const REASON_CONFIG_VARIABLE_LIMIT: &str = "config_variable_limit";
+/// The store refused a ref of the check for this run; the code says why, never the value.
+pub const REASON_CONFIG_SECRET_REFUSED: &str = "config_secret_refused";
 
 /// Expansion could not produce a runnable journey; `guard_failure` means a guard of ours failed.
 #[derive(Debug, Clone)]
@@ -1411,6 +1958,15 @@ pub(crate) async fn bind_attempt<C: ConnectionTrait>(
         .ok_or(AttemptError::NotFound)?;
     if row.org_id != caller.org() {
         return Err(AttemptError::WrongOrg);
+    }
+    // A token bound to a location sees another location's job as absent.
+    if let JobCaller::Probe {
+        location: Some(location),
+        ..
+    } = caller
+        && *location != row.location
+    {
+        return Err(AttemptError::NotFound);
     }
 
     let lease_sha256 = match caller {
@@ -1498,6 +2054,29 @@ pub(crate) async fn resolve_at(
     }
     // Before the shared tier too: a child's `{{NAME}}` is invisible until its steps are spliced in.
     let composed = expand_for_resolve(conn, &mut synthetic).await?;
+    let location_lookup = synthetics_locations::get(&check.location).await;
+    let location_record = location_lookup.as_ref().ok().cloned().flatten();
+    let mut other_locations = Vec::new();
+    if may_hold_refs(&synthetic) {
+        for location in synthetic.locations.iter().filter(|l| **l != check.location) {
+            other_locations.push(synthetics_locations::get(location).await);
+        }
+    }
+    let private_location = lease_location(location_lookup, other_locations);
+    // Each ref becomes its value for this lease only, re-sealed so the decrypting code below is
+    // unchanged.
+    let ids = (check.org_id.as_str(), check.synthetics_id.as_str());
+    let has_lease = bound.lease_sha256.is_some();
+    let leased = lease_refs(ids, caller, has_lease, &synthetic, private_location).await?;
+    // A ref added after dispatch: the runner already holds the ingest token, so it gets no value.
+    if leased.is_some() && runner_holds_ingest_token(&bound.row) {
+        return Err(AttemptError::Superseded.into());
+    }
+    let holds_refs = leased.is_some();
+    if let Some(leased) = leased {
+        let values = record_leased(conn, &bound, leased).await?;
+        put_leased_values(&mut synthetic, values, dek.as_deref())?;
+    }
 
     if let Some(dek) = dek.as_deref() {
         if let Some(ref auth) = synthetic.auth {
@@ -1571,6 +2150,14 @@ pub(crate) async fn resolve_at(
     for c in &mut synthetic.cookies {
         c.value = String::new();
     }
+    // A shared variable or an unleased slot may still hold ref text; the probe never gets it.
+    if !secret_ref_slots(&synthetic).is_empty()
+        || env_inject
+            .values()
+            .any(|v| config::meta::secret_refs::mentions_secrets(v))
+    {
+        return Err(secret_refused(&check.synthetics_id, "ref_not_allowed"));
+    }
 
     // Viewports come from env config so the probe needs no local device table.
     let raw_devices: Vec<StoredBrowserDevice> = check
@@ -1608,10 +2195,6 @@ pub(crate) async fn resolve_at(
     }
 
     // Private locations run relaxed SSRF: probing the customer's own network is the point.
-    let location_record = synthetics_locations::get(&check.location)
-        .await
-        .ok()
-        .flatten();
     let ssrf_policy = match &location_record {
         Some(l) if l.kind == synthetics_locations::KIND_PRIVATE => "relaxed".to_string(),
         _ => "strict".to_string(),
@@ -1623,17 +2206,16 @@ pub(crate) async fn resolve_at(
 
     // Ingest destination for agent-mode probes — looked up at resolve time so
     // the token is never at rest in the queue (01 §7.1).
-    let ingest = org_ingestion_tokens::find_default_enabled(&check.org_id)
-        .await
-        .ok()
-        .flatten()
-        .map(|t| IngestInfo {
-            base_url: config::meta::synthetics::api_endpoint(),
-            org: check.org_id.clone(),
-            stream: RESULTS_STREAM.to_string(),
-            step_stream: STEP_RESULTS_STREAM.to_string(),
-            token: t.token,
-        });
+    let ingest_token = if holds_refs {
+        None
+    } else {
+        org_ingestion_tokens::find_default_enabled(&check.org_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|t| t.token)
+    };
+    let ingest = ingest_info(&check.org_id, ingest_token, holds_refs);
 
     let elapsed = i64::try_from(started.elapsed().as_micros()).unwrap_or(i64::MAX);
     require_live_lease(conn, &bound, now.saturating_add(elapsed)).await?;
@@ -1664,6 +2246,149 @@ fn needs_dek(
         || !synthetic.cookies.is_empty()
         || has_encrypted_config
         || has_shared_variables
+}
+
+/// Where the probe writes its result rows. A lease that carries a ref value gets none: the node
+/// writes that run's row from the redacted ack instead.
+fn ingest_info(org: &str, token: Option<String>, holds_refs: bool) -> Option<IngestInfo> {
+    token.filter(|_| !holds_refs).map(|token| IngestInfo {
+        base_url: config::meta::synthetics::api_endpoint(),
+        org: org.to_owned(),
+        stream: RESULTS_STREAM.to_string(),
+        step_stream: STEP_RESULTS_STREAM.to_string(),
+        token,
+    })
+}
+
+/// Records what `job` leased and hands back the values to put in the check.
+async fn record_leased(
+    conn: &sea_orm::DatabaseConnection,
+    bound: &BoundAttempt,
+    leased: RefLease,
+) -> anyhow::Result<Vec<(String, String)>> {
+    // The digest of the snapshot leased, not a re-read: one that lost a ref would skip redaction.
+    let values = leased_values_digest(&leased.values);
+    record_lease_refs(conn, bound, &leased.digest, values.as_deref()).await?;
+    Ok(leased.values)
+}
+
+/// The check's refs for this lease, or `None` when it holds none. A probe whose token is bound to
+/// no location never leases one.
+async fn lease_refs(
+    (org_id, synthetics_id): (&str, &str),
+    caller: &JobCaller,
+    has_lease: bool,
+    synthetic: &Synthetic,
+    private_location: Result<Option<String>, AttemptError>,
+) -> anyhow::Result<Option<RefLease>> {
+    if !may_hold_refs(synthetic) {
+        return Ok(None);
+    }
+    let mut plain = synthetic.clone();
+    crate::service::decrypt_synthetic_secrets(org_id, &mut plain).await?;
+    let Some(digest) = lease_refs_digest(&plain) else {
+        return Ok(None);
+    };
+    if let JobCaller::Probe { location: None, .. } = caller {
+        return Err(AttemptError::LocationRequired.into());
+    }
+    if !has_lease {
+        return Err(AttemptError::LeaseRequired.into());
+    }
+    // A private agent runs outside this cluster, so no secret value ever leaves for one.
+    if private_location?.is_some() {
+        return Err(secret_refused(synthetics_id, SECRET_PRIVATE_LOCATION));
+    }
+    #[cfg(feature = "enterprise")]
+    {
+        use o2_enterprise::enterprise::synthetics::secret_refs;
+        let target = reqwest::Url::parse(&with_default_scheme(plain.target.trim()))
+            .map_err(|_| secret_refused(synthetics_id, "ref_not_allowed"))?;
+        let leased = secret_refs::lease(org_id, synthetics_id, &plain, &target)
+            .await
+            .map_err(|e| secret_refused(synthetics_id, e.as_str()))?;
+        // The probe receives plaintext over TLS anyway; env_inject holds it the same way.
+        Ok(Some(RefLease {
+            digest,
+            values: leased
+                .values
+                .into_iter()
+                .map(|(slot, value)| (slot, value.to_string()))
+                .collect(),
+        }))
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = digest;
+        Err(secret_refused(synthetics_id, "store_disabled"))
+    }
+}
+
+/// The private location, of the job or any other of the check, a ref lease is refused for; a failed
+/// lookup or a missing job location cannot prove the run is hosted, so it refuses.
+fn lease_location(
+    found: Result<Option<synthetics_locations::SyntheticsLocationRecord>, infra::errors::Error>,
+    others: Vec<
+        Result<Option<synthetics_locations::SyntheticsLocationRecord>, infra::errors::Error>,
+    >,
+) -> Result<Option<String>, AttemptError> {
+    let failed = |e: infra::errors::Error| {
+        log::error!("[synthetics] location lookup for a ref lease: {e}");
+        AttemptError::Unavailable
+    };
+    let mut locations = vec![found.map_err(failed)?.ok_or(AttemptError::NotFound)?];
+    for other in others {
+        locations.extend(other.map_err(failed)?);
+    }
+    Ok(locations
+        .into_iter()
+        .find(|location| location.kind == synthetics_locations::KIND_PRIVATE)
+        .map(|location| location.id))
+}
+
+/// Puts each leased value in its slot: sealed where the probe path decrypts, plain in `config`.
+fn put_leased_values(
+    synthetic: &mut Synthetic,
+    values: Vec<(String, String)>,
+    dek: Option<&[u8]>,
+) -> anyhow::Result<()> {
+    let seal = |value: &str| match dek {
+        Some(dek) => crate::service::encrypt_secret(dek, value),
+        None => Err(anyhow::anyhow!("a leased value needs the org key")),
+    };
+    for (slot, value) in values {
+        if let Some(pointer) = slot.strip_prefix("config") {
+            if let Some(place) = synthetic.config.pointer_mut(pointer) {
+                *place = serde_json::Value::String(value);
+            }
+        } else if let Some(name) = slot.strip_prefix("variables.") {
+            for var in synthetic.variables.iter_mut().filter(|v| v.name == name) {
+                var.value = seal(&value)?;
+            }
+        } else if let Some(index) = slot.strip_prefix("cookies.") {
+            let index = index.parse::<usize>().ok();
+            if let Some(cookie) = index.and_then(|i| synthetic.cookies.get_mut(i)) {
+                cookie.value = seal(&value)?;
+            }
+        } else {
+            match (slot.as_str(), synthetic.auth.as_mut()) {
+                ("auth.password", Some(SyntheticAuth::Basic { password, .. })) => {
+                    *password = seal(&value)?;
+                }
+                ("auth.token", Some(SyntheticAuth::Bearer { token })) => *token = seal(&value)?,
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+fn secret_refused(synthetics_id: &str, code: &str) -> anyhow::Error {
+    anyhow::Error::new(ConfigError {
+        status_reason: REASON_CONFIG_SECRET_REFUSED,
+        message: format!("check {synthetics_id}: a secret ref was refused: {code}"),
+        guard_failure: false,
+    })
 }
 
 /// The two variable tiers merged into what the probe receives.
@@ -1964,6 +2689,21 @@ async fn expand_for_resolve<C: sea_orm::ConnectionTrait>(
         parent_steps: steps,
         children,
     }))
+}
+
+/// An ack whose attempt no longer holds the job: it stores nothing and completes nothing.
+fn stale_ack(req: AckRequest, check: synthetics_jobs::LeasedRow) -> AckOutcome {
+    tracing::warn!(
+        job_id = %req.job_id,
+        synthetics_id = %check.synthetics_id,
+        claimed_by = req.claimed_by.as_deref().unwrap_or("<not sent>"),
+        "[synthetics] stale_lease: ack dropped, job is no longer claimed by this agent"
+    );
+    AckOutcome {
+        response: stale_lease_response(req.job_id, req.trigger_type, check),
+        applied: false,
+        error: req.error,
+    }
 }
 
 /// The 200 an ack that did not apply gets: a duplicate, or a late one from a
@@ -2327,7 +3067,7 @@ pub async fn ack(req: AckRequest, caller: &JobCaller) -> anyhow::Result<AckRespo
 }
 
 /// Like [`ack`], and says whether the completion changed a row: settlement publishes only then.
-pub async fn ack_attempt(req: AckRequest, caller: &JobCaller) -> anyhow::Result<AckOutcome> {
+pub async fn ack_attempt(mut req: AckRequest, caller: &JobCaller) -> anyhow::Result<AckOutcome> {
     caller.check_job_id(&req.job_id)?;
     let conn = get_orm_client_rw().await;
 
@@ -2341,6 +3081,11 @@ pub async fn ack_attempt(req: AckRequest, caller: &JobCaller) -> anyhow::Result<
     if check.org_id != caller.org() {
         return Err(AttemptError::WrongOrg.into());
     }
+    let redaction = result_redaction((&check).into()).await.unwrap_or_else(|e| {
+        log::error!("[synthetics] ack redaction for job {}: {e}", check.id);
+        ResultRedaction::Withhold
+    });
+    redact_ack_text(&mut req, &redaction);
 
     // Convert probe status string to SyntheticStatus DB integer.
     let synthetic_status = config::meta::synthetics::SyntheticStatus::from_probe_str(&req.status);
@@ -2368,16 +3113,21 @@ pub async fn ack_attempt(req: AckRequest, caller: &JobCaller) -> anyhow::Result<
         .to_string()
     });
 
+    let node_writes = req.node_writes_result || !matches!(redaction, ResultRedaction::Clean);
     let presented_hash;
     let proof = match caller {
         JobCaller::Lease(principal) => CompletionProof::Lease(&principal.lease_sha256),
         JobCaller::Probe { .. } => {
             presented_hash = req.lease_token.as_ref().map(PresentedLease::sha256);
-            presented_hash
-                .as_deref()
-                .map_or(CompletionProof::Tokenless, CompletionProof::Lease)
+            presented_hash.as_deref().map_or(
+                CompletionProof::Tokenless(check.dispatch_attempts),
+                CompletionProof::Lease,
+            )
         }
     };
+    if node_writes && !store_node_result(conn, &check, &req, now_us, proof).await? {
+        return Ok(stale_ack(req, check));
+    }
     let acked = complete_attempt(
         conn,
         &req.job_id,
@@ -2396,16 +3146,7 @@ pub async fn ack_attempt(req: AckRequest, caller: &JobCaller) -> anyhow::Result<
         // `jobs_done` would overshoot `job_count`, the run would be declared
         // complete on a partial set, and `resolve_alert` would advance the failure
         // streak twice for one failure.
-        tracing::warn!(
-            job_id = %req.job_id,
-            synthetics_id = %check.synthetics_id,
-            claimed_by = req.claimed_by.as_deref().unwrap_or("<not sent>"),
-            "[synthetics] stale_lease: ack dropped, job is no longer claimed by this agent"
-        );
-        return Ok(AckOutcome {
-            response: stale_lease_response(req.job_id, req.trigger_type, check),
-            applied: false,
-        });
+        return Ok(stale_ack(req, check));
     }
 
     // A failure waits for one confirm job from the same location before it counts. The confirm
@@ -2598,6 +3339,7 @@ pub async fn ack_attempt(req: AckRequest, caller: &JobCaller) -> anyhow::Result<
             template: synthetic.template.clone(),
         },
         applied: true,
+        error: req.error,
     })
 }
 
@@ -2635,58 +3377,6 @@ async fn environment_names(org_id: &str, run_id: &str) -> Vec<String> {
                 .map_or(id, |e| e.name.clone())
         })
         .collect()
-}
-
-/// Writes the result row for a config error; the ack path completes the run separately.
-pub async fn report_config_error_result(
-    org_id: &str,
-    job_id: &str,
-    err: &ConfigError,
-) -> anyhow::Result<()> {
-    let conn = get_orm_client_ro().await;
-    let job = synthetics_jobs::get_by_id(conn, job_id)
-        .await
-        .map_err(|e| anyhow::anyhow!(e.to_string()))?
-        .ok_or_else(|| anyhow::anyhow!("job not found: {job_id}"))?;
-    let Some(token) = org_ingestion_tokens::find_default_enabled(org_id)
-        .await?
-        .map(|t| t.token)
-    else {
-        tracing::warn!(
-            org_id,
-            job_id,
-            "[synthetics] no enabled ingest token — config-error result not recorded"
-        );
-        return Ok(());
-    };
-    let now_us = config::utils::time::now_micros();
-    let row = serde_json::json!([{
-        "_timestamp": now_us,
-        "job_id": job_id,
-        "run_id": job.run_id,
-        "execution_id": "",
-        "synthetics_id": job.synthetics_id,
-        "synthetics_name": job.synthetics_name,
-        "org_id": org_id,
-        "location": job.location,
-        "scheduled_ts": job.scheduled_ts,
-        "status": "error",
-        "error_source": crate::alerting::ERROR_SOURCE_CONFIG,
-        "status_reason": err.status_reason,
-        "error": err.message,
-        "response_time_ms": 0,
-        "dispatch_attempt": job.dispatch_attempts
-    }]);
-    let api_endpoint = config::meta::synthetics::api_endpoint();
-    crate::scheduler::post_json(
-        &reqwest::Client::new(),
-        &format!("{api_endpoint}/api/{org_id}/synthetics_results/_json"),
-        &token,
-        &row,
-        &job.synthetics_id,
-    )
-    .await;
-    Ok(())
 }
 
 /// The trigger type that `resolve` would have sent for this job, so a config-error ack matches it.
@@ -2897,6 +3587,446 @@ async fn resolve_alert<C: sea_orm::ConnectionTrait>(
 
 #[cfg(test)]
 mod tests {
+    use crate::alerting::RunClass as A;
+
+    mod ack_redaction {
+        use infra::redact::Redactor;
+
+        use super::*;
+
+        const VALUE: &str = "probe-val-8812";
+
+        fn ack(error: &str) -> AckRequest {
+            serde_json::from_value(serde_json::json!({
+                "job_id": "job",
+                "status": "down",
+                "error": error,
+                "status_reason": format!("reason {VALUE}"),
+            }))
+            .unwrap()
+        }
+
+        fn job() -> synthetics_jobs::LeasedRow {
+            synthetics_jobs::LeasedRow {
+                id: "job".into(),
+                synthetics_id: "check".into(),
+                synthetics_name: "check".into(),
+                org_id: "org".into(),
+                location: "loc".into(),
+                env: None,
+                pool: "pool".into(),
+                scheduled_ts: 1,
+                valid_until: 2,
+                dispatch_attempts: 1,
+                run_id: "run".into(),
+                browser_devices: None,
+                steps_configured: 1,
+                metadata: "{}".into(),
+            }
+        }
+
+        #[test]
+        fn a_probe_cannot_ask_the_node_to_write_its_result_row() {
+            let req: AckRequest = serde_json::from_value(serde_json::json!({
+                "job_id": "job",
+                "node_writes_result": true,
+            }))
+            .unwrap();
+            assert!(!req.node_writes_result);
+        }
+
+        #[test]
+        fn a_lease_that_carries_a_ref_gets_no_ingest_token() {
+            assert!(ingest_info("org", Some("o2oi_tok".into()), true).is_none());
+            let plain = ingest_info("org", Some("o2oi_tok".into()), false).unwrap();
+            assert_eq!(plain.token, "o2oi_tok");
+            assert!(ingest_info("org", None, false).is_none());
+        }
+
+        #[test]
+        fn an_ack_error_keeps_no_value_of_a_leased_ref() {
+            let redactor = Redactor::for_attempt([VALUE]);
+            let mut req = ack(&format!("401 from api: bad key {VALUE}"));
+            redact_ack_text(&mut req, &ResultRedaction::Redact(redactor));
+            let error = req.error.clone().unwrap();
+            assert!(!error.contains(VALUE), "{error}");
+            assert!(error.starts_with("401 from api"), "{error}");
+            assert!(!req.status_reason.clone().unwrap().contains(VALUE));
+            let row = node_result_row(&job(), &req, 1, None).to_string();
+            assert!(!row.contains(VALUE), "{row}");
+            assert!(row.contains("401 from api"), "{row}");
+
+            let mut changed = ack(&format!("bad key {VALUE}"));
+            redact_ack_text(&mut changed, &ResultRedaction::Withhold);
+            assert_eq!(changed.error.as_deref(), Some(ERROR_WITHHELD));
+            assert_eq!(changed.status_reason, None);
+
+            let mut clean = ack("timeout");
+            redact_ack_text(&mut clean, &ResultRedaction::Clean);
+            assert_eq!(clean.error.as_deref(), Some("timeout"));
+        }
+
+        #[test]
+        fn a_node_result_row_carries_the_runners_status_and_environment() {
+            let row = node_result_row(&job(), &ack("timeout"), 1, Some("staging"));
+            assert_eq!(row[0]["status"], "failed");
+            assert_eq!(row[0]["environment"], "staging");
+            let unscoped = node_result_row(&job(), &ack("timeout"), 1, None);
+            assert!(unscoped[0].get("environment").is_none());
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod lease_wiring {
+        use infra::table::entity::synthetics_jobs::ActiveModel;
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, licensed, local_secret, meta_store,
+        };
+        use sea_orm::{ActiveModelTrait, Set};
+
+        use super::*;
+
+        const VALUE: &str = "wired-val-4471";
+
+        async fn location(org: &str, kind: &str) -> String {
+            let id = config::ider::ksuid();
+            synthetics_locations::add(&synthetics_locations::SyntheticsLocationRecord {
+                id: id.clone(),
+                org_id: Some(org.into()),
+                kind: kind.into(),
+                provider: "agent".into(),
+                region: "dc1".into(),
+                label: "dc1".into(),
+                pool: config::ider::ksuid(),
+                enabled: true,
+                created_at: 1,
+                updated_at: 1,
+            })
+            .await
+            .unwrap();
+            id
+        }
+
+        async fn leased_job(org: &str, check: &Synthetic, location: &str, lease: &str) -> String {
+            let now = config::utils::time::now_micros();
+            let id = config::ider::ksuid();
+            let run_id = config::ider::ksuid();
+            synthetics_runs::insert_run(
+                get_orm_client_rw().await,
+                synthetics_runs::InsertRunParams {
+                    id: &run_id,
+                    synthetics_id: &check.id,
+                    org_id: org,
+                    scheduled_ts: now,
+                    trigger_type: "manual",
+                    job_count: 1,
+                    created_at: now,
+                },
+            )
+            .await
+            .unwrap();
+            ActiveModel {
+                id: Set(id.clone()),
+                synthetics_id: Set(check.id.clone()),
+                synthetics_name: Set(check.name.clone()),
+                org_id: Set(org.into()),
+                location: Set(location.into()),
+                pool: Set("pool".into()),
+                scheduled_ts: Set(now),
+                valid_until: Set(now + 600_000_000),
+                status: Set(1),
+                claimed_at: Set(Some(now)),
+                lease_expires_at: Set(Some(now + 600_000_000)),
+                dispatch_attempts: Set(1),
+                run_id: Set(run_id),
+                steps_configured: Set(1),
+                metadata: Set("{}".into()),
+                lease_token_sha256: Set(Some(PresentedLease::new(lease.into()).sha256())),
+                ..Default::default()
+            }
+            .insert(get_orm_client_rw().await)
+            .await
+            .unwrap();
+            id
+        }
+
+        #[tokio::test]
+        async fn a_leased_ref_reaches_only_its_probe_and_never_a_stored_result() {
+            if !meta_store().await {
+                return;
+            }
+            licensed(as_admin(leased_ref_case())).await;
+        }
+
+        /// An HTTP check whose header holds a ref, saved the way the API saves one.
+        async fn saved_check(org: &str, public: &str) -> Synthetic {
+            let folder = config::meta::folder::Folder {
+                folder_id: "default".into(),
+                name: "default".into(),
+                description: "default".into(),
+                icon: None,
+            };
+            let (folder_id, ..) = infra::table::folders::get_or_create(
+                org,
+                folder,
+                config::meta::folder::FolderType::Synthetics,
+            )
+            .await
+            .unwrap();
+            let check = Synthetic {
+                id: config::ider::ksuid(),
+                name: "wired".into(),
+                folder_id: folder_id.to_string(),
+                check_type: SyntheticType::Http,
+                target: "https://api.example.com/health".into(),
+                locations: vec![public.to_owned()],
+                config: serde_json::json!({
+                    "method": "GET",
+                    "follow_redirects": false,
+                    "headers": [{"name": "X-Key", "value": "Bearer {{secrets.K}}"}],
+                }),
+                ..Default::default()
+            };
+            // Before the insert, as a save does: text already stored unrecorded stays literal.
+            o2_enterprise::enterprise::synthetics::secret_refs::validate(
+                get_orm_client_rw().await,
+                org,
+                "owner@example.com",
+                &check.id,
+                &check,
+            )
+            .await
+            .unwrap();
+            synthetics_checks::create(get_orm_client_rw().await, org, check, true)
+                .await
+                .unwrap()
+        }
+
+        async fn leased_ref_case() {
+            let org = format!("lw_{}", config::ider::ksuid().to_lowercase());
+            let public = location(&org, synthetics_locations::KIND_PUBLIC).await;
+            local_secret(&org, "K", VALUE).await;
+            let check = saved_check(&org, &public).await;
+            let lease = format!("o2lease_{}", config::ider::ksuid());
+            let private = location(&org, synthetics_locations::KIND_PRIVATE).await;
+            let private_job = leased_job(&org, &check, &private, &lease).await;
+            let agent = JobCaller::Probe {
+                org: org.clone(),
+                location: Some(private),
+            };
+            let request = |job_id: &str| ResolveRequest {
+                job_id: job_id.to_string(),
+                lease_token: Some(PresentedLease::new(lease.clone())),
+            };
+            let refused = resolve(request(&private_job), &agent).await.unwrap_err();
+            let refused = refused
+                .downcast_ref::<ConfigError>()
+                .expect("a config error");
+            assert!(
+                refused.message.ends_with("secret_private_location"),
+                "{}",
+                refused.message
+            );
+
+            let job_id = leased_job(&org, &check, &public, &lease).await;
+            let caller = JobCaller::Lease(LeasePrincipal {
+                org: org.clone(),
+                job_id: job_id.clone(),
+                attempt: 1,
+                lease_sha256: PresentedLease::new(lease.clone()).sha256(),
+            });
+            let resolved = resolve(request(&job_id), &caller).await.unwrap();
+            assert_eq!(
+                resolved.synthetic.config["headers"][0]["value"],
+                format!("Bearer {VALUE}")
+            );
+            assert!(
+                resolved.ingest.is_none(),
+                "the probe writes no result row itself"
+            );
+
+            let row = job_entity::Entity::find_by_id(&job_id)
+                .one(get_orm_client_rw().await)
+                .await
+                .unwrap()
+                .unwrap();
+            let har = format!("{{\"X-Key\":\"Bearer {VALUE}\"}}").into_bytes();
+            let stored = redact_upload(&row, har)
+                .await
+                .unwrap()
+                .expect("text is kept");
+            let stored = String::from_utf8(stored).unwrap();
+            assert!(!stored.contains(VALUE), "{stored}");
+            assert!(stored.contains("X-Key"), "{stored}");
+
+            let mut req: AckRequest = serde_json::from_value(serde_json::json!({
+                "job_id": job_id,
+                "status": "down",
+                "error": format!("401 for Bearer {VALUE}"),
+            }))
+            .unwrap();
+            let redaction = result_redaction((&row).into()).await.unwrap();
+            redact_ack_text(&mut req, &redaction);
+            let error = req.error.unwrap();
+            assert!(!error.contains(VALUE), "{error}");
+
+            // The owner drops the ref mid-run: the leased value must still never be stored.
+            let mut edited = check.clone();
+            edited.config["headers"][0]["value"] = "plain".into();
+            synthetics_checks::update(get_orm_client_rw().await, &org, &check.id, edited)
+                .await
+                .unwrap();
+            let har = format!("{{\"X-Key\":\"Bearer {VALUE}\"}}").into_bytes();
+            assert!(redact_upload(&row, har).await.unwrap().is_none());
+
+            // No ingest token: the node cannot record the result, so the ack must fail and retry.
+            let leased = synthetics_jobs::get_by_id(get_orm_client_rw().await, &job_id)
+                .await
+                .unwrap()
+                .unwrap();
+            let req: AckRequest =
+                serde_json::from_value(serde_json::json!({"job_id": job_id, "status": "down"}))
+                    .unwrap();
+            assert!(write_node_result(&leased, &req, 1).await.is_err());
+        }
+
+        #[tokio::test]
+        async fn a_ref_removed_between_lease_and_record_withholds_the_result() {
+            if !meta_store().await {
+                return;
+            }
+            licensed(as_admin(removed_ref_case())).await;
+        }
+
+        async fn removed_ref_case() {
+            let org = format!("lr_{}", config::ider::ksuid().to_lowercase());
+            let public = location(&org, synthetics_locations::KIND_PUBLIC).await;
+            local_secret(&org, "K", VALUE).await;
+            let check = saved_check(&org, &public).await;
+            let lease = format!("o2lease_{}", config::ider::ksuid());
+            let job_id = leased_job(&org, &check, &public, &lease).await;
+            let caller = JobCaller::Lease(LeasePrincipal {
+                org: org.clone(),
+                job_id: job_id.clone(),
+                attempt: 1,
+                lease_sha256: PresentedLease::new(lease.clone()).sha256(),
+            });
+            let conn = get_orm_client_rw().await;
+            let snapshot = synthetics_checks::get_cached(conn, &org, &check.id)
+                .await
+                .unwrap()
+                .unwrap();
+            let leased = lease_refs((&org, &check.id), &caller, true, &snapshot, Ok(None))
+                .await
+                .unwrap()
+                .expect("the snapshot holds a ref");
+            assert!(leased.values.iter().any(|(_, value)| value.contains(VALUE)));
+
+            let mut edited = check.clone();
+            edited.config["headers"][0]["value"] = "plain".into();
+            synthetics_checks::update(conn, &org, &check.id, edited)
+                .await
+                .unwrap();
+            let row = || async {
+                job_entity::Entity::find_by_id(&job_id)
+                    .one(conn)
+                    .await
+                    .unwrap()
+                    .unwrap()
+            };
+            let bound = BoundAttempt {
+                row: row().await,
+                attempt: 1,
+                lease_sha256: Some(PresentedLease::new(lease.clone()).sha256()),
+            };
+            record_leased(conn, &bound, leased).await.unwrap();
+
+            let row = row().await;
+            let redaction = result_redaction((&row).into()).await.unwrap();
+            assert!(matches!(redaction, ResultRedaction::Withhold));
+            let har = format!("{{\"X-Key\":\"Bearer {VALUE}\"}}").into_bytes();
+            assert!(redact_upload(&row, har).await.unwrap().is_none());
+        }
+
+        #[tokio::test]
+        async fn a_failed_result_row_leaves_the_job_claimed_for_the_repeated_ack() {
+            if !meta_store().await {
+                return;
+            }
+            licensed(as_admin(unwritten_row_case())).await;
+        }
+
+        async fn unwritten_row_case() {
+            let org = format!("lu_{}", config::ider::ksuid().to_lowercase());
+            let public = location(&org, synthetics_locations::KIND_PUBLIC).await;
+            local_secret(&org, "K", VALUE).await;
+            let check = saved_check(&org, &public).await;
+            let lease = format!("o2lease_{}", config::ider::ksuid());
+            let job_id = leased_job(&org, &check, &public, &lease).await;
+            let caller = JobCaller::Lease(LeasePrincipal {
+                org: org.clone(),
+                job_id: job_id.clone(),
+                attempt: 1,
+                lease_sha256: PresentedLease::new(lease.clone()).sha256(),
+            });
+            let resolve_req = ResolveRequest {
+                job_id: job_id.clone(),
+                lease_token: Some(PresentedLease::new(lease.clone())),
+            };
+            resolve(resolve_req, &caller).await.unwrap();
+            let ack_req = || -> AckRequest {
+                serde_json::from_value(serde_json::json!({"job_id": job_id, "status": "down"}))
+                    .unwrap()
+            };
+            let conn = get_orm_client_rw().await;
+            let run_id = synthetics_jobs::get_by_id(conn, &job_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .run_id;
+            let jobs_done = || async {
+                synthetics_runs::get_run(conn, &run_id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .jobs_done
+            };
+
+            // The org has no ingest token, so the node cannot store the row.
+            for _ in 0..2 {
+                assert!(ack_attempt(ack_req(), &caller).await.is_err());
+                let row = job_entity::Entity::find_by_id(&job_id)
+                    .one(conn)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(row.status, 1, "the repeated ack still authenticates");
+                assert_eq!(jobs_done().await, 0);
+            }
+        }
+
+        #[tokio::test]
+        async fn the_stored_result_marker_holds_on_the_meta_store() {
+            if !meta_store().await {
+                return;
+            }
+            licensed(as_admin(stored_marker_case())).await;
+        }
+
+        async fn stored_marker_case() {
+            let org = format!("lm_{}", config::ider::ksuid().to_lowercase());
+            let public = location(&org, synthetics_locations::KIND_PUBLIC).await;
+            local_secret(&org, "K", VALUE).await;
+            let check = saved_check(&org, &public).await;
+            let lease = format!("o2lease_{}", config::ider::ksuid());
+            let job_id = leased_job(&org, &check, &public, &lease).await;
+            let db = get_orm_client_rw().await;
+            super::attempt_binding::repeated_ack_case(db, &job_id).await;
+            super::attempt_binding::failed_write_case(db, &job_id).await;
+            super::attempt_binding::other_keys_case(db, &job_id).await;
+        }
+    }
+
     mod attempt_binding {
         use infra::table::entity::synthetics_jobs::{ActiveModel, Entity};
         use sea_orm::{
@@ -2909,6 +4039,91 @@ mod tests {
         const NOW: i64 = 200;
         const BROWSER_DEVICES: &str =
             r#"[{"execution_id":"E","engine":"chromium","device":"desktop"}]"#;
+
+        pub(super) async fn repeated_ack_case(db: &DatabaseConnection, id: &str) {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+
+            reset_job(db, id).await;
+            let current = token_sha256("current");
+            let proof = CompletionProof::Lease(&current);
+            let stored = &AtomicUsize::new(0);
+            let write = move || async move {
+                stored.fetch_add(1, Ordering::SeqCst);
+                anyhow::Ok(())
+            };
+
+            for _ in 0..2 {
+                let held = |row: &job_entity::Model| held_by_this_ack(row, 2, NOW, None, proof);
+                assert!(store_result_once(db, id, held, write).await.unwrap());
+            }
+            assert_eq!(stored.load(Ordering::SeqCst), 1);
+            let row = Entity::find_by_id(id).one(db).await.unwrap().unwrap();
+            assert!(result_stored(&row));
+
+            Entity::update_many()
+                .col_expr(
+                    job_entity::Column::DispatchAttempts,
+                    sea_orm::sea_query::Expr::value(3),
+                )
+                .filter(job_entity::Column::Id.eq(id))
+                .exec(db)
+                .await
+                .unwrap();
+            let held = |row: &job_entity::Model| held_by_this_ack(row, 3, NOW, None, proof);
+            assert!(store_result_once(db, id, held, write).await.unwrap());
+            assert_eq!(
+                stored.load(Ordering::SeqCst),
+                2,
+                "a requeued attempt stores its own row"
+            );
+        }
+
+        pub(super) async fn failed_write_case(db: &DatabaseConnection, id: &str) {
+            reset_job(db, id).await;
+            let current = token_sha256("current");
+            let proof = CompletionProof::Lease(&current);
+            let held = |row: &job_entity::Model| held_by_this_ack(row, 2, NOW, None, proof);
+            let failed = || async { Err(anyhow::anyhow!("ingest down")) };
+            assert!(store_result_once(db, id, held, failed).await.is_err());
+            let row = Entity::find_by_id(id).one(db).await.unwrap().unwrap();
+            assert!(!result_stored(&row));
+            assert_eq!(row.metadata, "{}");
+        }
+
+        pub(super) async fn other_keys_case(db: &DatabaseConnection, id: &str) {
+            reset_job(db, id).await;
+            Entity::update_many()
+                .col_expr(
+                    job_entity::Column::Metadata,
+                    sea_orm::sea_query::Expr::value(r#"{"lease_attempt":2}"#),
+                )
+                .filter(job_entity::Column::Id.eq(id))
+                .exec(db)
+                .await
+                .unwrap();
+            let row = Entity::find_by_id(id).one(db).await.unwrap().unwrap();
+            mark_result_stored(db, &row).await;
+            let marked = Entity::find_by_id(id).one(db).await.unwrap().unwrap();
+            let metadata: serde_json::Value = serde_json::from_str(&marked.metadata).unwrap();
+            assert_eq!(metadata[LEASE_ATTEMPT_KEY], 2);
+            assert_eq!(metadata[RESULT_STORED_KEY], 2);
+
+            Entity::update_many()
+                .col_expr(
+                    job_entity::Column::Metadata,
+                    sea_orm::sea_query::Expr::value(r#"{"other":1}"#),
+                )
+                .filter(job_entity::Column::Id.eq(id))
+                .exec(db)
+                .await
+                .unwrap();
+            mark_result_stored(db, &row).await;
+            let kept = Entity::find_by_id(id).one(db).await.unwrap().unwrap();
+            assert_eq!(
+                kept.metadata, r#"{"other":1}"#,
+                "a stale read never overwrites"
+            );
+        }
 
         #[test]
         fn attempt_authorization_never_reads_a_replica() {
@@ -3056,7 +4271,7 @@ mod tests {
             let owner = Some("dispatcher-node");
             for (now, claimed_by, proof) in [
                 (NOW, owner, CompletionProof::Lease(&previous)),
-                (NOW, owner, CompletionProof::Tokenless),
+                (NOW, owner, CompletionProof::Tokenless(2)),
                 (NOW + 1, owner, CompletionProof::Lease(&current)),
                 (NOW, Some("other-node"), CompletionProof::Lease(&current)),
             ] {
@@ -3083,12 +4298,258 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn only_the_live_attempt_of_this_ack_may_store_its_row() {
+            let db = jobs_db().await;
+            let current = token_sha256("current");
+            let previous = token_sha256("previous");
+            insert_job(&db, Some(current.clone())).await;
+            let row = Entity::find_by_id("job").one(&db).await.unwrap().unwrap();
+            let proof = CompletionProof::Lease(&current);
+            assert!(held_by_this_ack(&row, 2, NOW, None, proof));
+            for (attempt, now, owner, other) in [
+                (1, NOW, None, proof),
+                (2, NOW + 1, None, proof),
+                (2, NOW, Some("other-node"), proof),
+                (2, NOW, None, CompletionProof::Lease(&previous)),
+                (2, NOW, None, CompletionProof::Tokenless(2)),
+            ] {
+                assert!(!held_by_this_ack(&row, attempt, now, owner, other));
+            }
+            complete_attempt(&db, "job", 4, None, NOW, None, proof)
+                .await
+                .unwrap()
+                .expect("the ack applies");
+            let done = Entity::find_by_id("job").one(&db).await.unwrap().unwrap();
+            assert!(!held_by_this_ack(&done, 2, NOW, None, proof));
+        }
+
+        #[tokio::test]
+        async fn a_failed_row_write_keeps_the_job_leased_for_the_repeated_ack() {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+
+            let db = &jobs_db().await;
+            let current = token_sha256("current");
+            insert_job(db, Some(current.clone())).await;
+            let proof = CompletionProof::Lease(&current);
+            let held = |row: &job_entity::Model| held_by_this_ack(row, 2, NOW, None, proof);
+            let stored = &AtomicUsize::new(0);
+            let write = move |ok: bool| async move {
+                if !ok {
+                    anyhow::bail!("ingest down");
+                }
+                stored.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            };
+
+            let failed = store_result_once(db, "job", held, move || write(false)).await;
+            assert!(failed.is_err());
+            let row = Entity::find_by_id("job").one(db).await.unwrap().unwrap();
+            assert_eq!(row.status, 1);
+            assert_eq!(row.lease_token_sha256.as_deref(), Some(current.as_str()));
+            assert_eq!(row.completed_at, None);
+
+            assert!(
+                store_result_once(db, "job", held, move || write(true))
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(stored.load(Ordering::SeqCst), 1);
+            complete_attempt(db, "job", 4, None, NOW, None, proof)
+                .await
+                .unwrap()
+                .expect("the repeated ack completes the job");
+        }
+
+        #[tokio::test]
+        async fn a_repeated_ack_of_a_stored_attempt_writes_no_second_row() {
+            let db = &jobs_db().await;
+            insert_job(db, None).await;
+            repeated_ack_case(db, "job").await;
+        }
+
+        #[tokio::test]
+        async fn a_failed_row_write_leaves_no_stored_marker() {
+            let db = &jobs_db().await;
+            insert_job(db, None).await;
+            failed_write_case(db, "job").await;
+        }
+
+        #[tokio::test]
+        async fn the_stored_marker_keeps_the_other_metadata_keys() {
+            let db = &jobs_db().await;
+            insert_job(db, None).await;
+            other_keys_case(db, "job").await;
+        }
+
+        /// Puts job `id` back in the leased state `insert_job` gives, so a marker case runs on
+        /// SQLite and on the PostgreSQL meta store alike.
+        async fn reset_job(db: &DatabaseConnection, id: &str) {
+            use sea_orm::sea_query::Expr;
+            Entity::update_many()
+                .col_expr(job_entity::Column::Status, Expr::value(1))
+                .col_expr(job_entity::Column::DispatchAttempts, Expr::value(2))
+                .col_expr(job_entity::Column::LeaseExpiresAt, Expr::value(NOW + 1))
+                .col_expr(
+                    job_entity::Column::LeaseTokenSha256,
+                    Expr::value(token_sha256("current")),
+                )
+                .col_expr(job_entity::Column::Metadata, Expr::value("{}"))
+                .filter(job_entity::Column::Id.eq(id))
+                .exec(db)
+                .await
+                .unwrap();
+        }
+
+        #[tokio::test]
+        async fn an_ack_that_does_not_hold_the_job_writes_and_completes_nothing() {
+            let db = &jobs_db().await;
+            let current = token_sha256("current");
+            let previous = token_sha256("previous");
+            insert_job(db, Some(current.clone())).await;
+            for (attempt, now, proof) in [
+                (1, NOW, CompletionProof::Lease(&current)),
+                (2, NOW + 1, CompletionProof::Lease(&current)),
+                (2, NOW, CompletionProof::Lease(&previous)),
+                (2, NOW, CompletionProof::Tokenless(2)),
+            ] {
+                let held =
+                    |row: &job_entity::Model| held_by_this_ack(row, attempt, now, None, proof);
+                let write = || async { Err(anyhow::anyhow!("a stale ack must not write")) };
+                assert!(!store_result_once(db, "job", held, write).await.unwrap());
+            }
+            let held = |row: &job_entity::Model| {
+                held_by_this_ack(
+                    row,
+                    2,
+                    NOW,
+                    Some("other-node"),
+                    CompletionProof::Lease(&current),
+                )
+            };
+            let write = || async { Err(anyhow::anyhow!("a stale ack must not write")) };
+            assert!(!store_result_once(db, "job", held, write).await.unwrap());
+            let missing =
+                store_result_once(db, "gone", |_| true, || async { anyhow::Ok(()) }).await;
+            assert!(!missing.unwrap());
+            let row = Entity::find_by_id("job").one(db).await.unwrap().unwrap();
+            assert_eq!(row.status, 1);
+            assert_eq!(row.completed_at, None);
+        }
+
+        #[tokio::test]
+        async fn a_lease_record_lands_only_on_the_live_attempt_and_lease() {
+            let db = jobs_db().await;
+            let current = PresentedLease::new("current".into());
+            insert_job(&db, Some(current.sha256())).await;
+            let row = Entity::find_by_id("job").one(&db).await.unwrap().unwrap();
+            let bound = |attempt, hash: &str| BoundAttempt {
+                row: row.clone(),
+                attempt,
+                lease_sha256: Some(hash.to_owned()),
+            };
+            for stale in [bound(1, &current.sha256()), bound(2, &token_sha256("old"))] {
+                let err = record_lease_refs(&db, &stale, "d", Some("v"))
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    err.downcast_ref::<AttemptError>(),
+                    Some(&AttemptError::Superseded)
+                );
+            }
+            let read = || async { Entity::find_by_id("job").one(&db).await.unwrap().unwrap() };
+            assert_eq!(read().await.metadata, "{}");
+
+            record_lease_refs(&db, &bound(2, &current.sha256()), "d", Some("v"))
+                .await
+                .unwrap();
+            let metadata = read().await.metadata;
+            assert_eq!(
+                recorded_lease(&metadata, LEASE_REFS_KEY, 2).as_deref(),
+                Some("d")
+            );
+            assert_eq!(
+                recorded_lease(&metadata, LEASE_VALUES_KEY, 2).as_deref(),
+                Some("v")
+            );
+            assert_eq!(recorded_lease(&metadata, LEASE_REFS_KEY, 3), None);
+
+            record_lease_refs(&db, &bound(2, &current.sha256()), "e", None)
+                .await
+                .unwrap();
+            let metadata = read().await.metadata;
+            assert_eq!(
+                recorded_lease(&metadata, LEASE_REFS_KEY, 2).as_deref(),
+                Some("e")
+            );
+            assert_eq!(recorded_lease(&metadata, LEASE_VALUES_KEY, 2), None);
+        }
+
+        #[test]
+        fn a_lease_record_from_before_the_attempt_key_counts_for_any_attempt() {
+            let legacy = r#"{"lease_refs":"d","lease_values":"v"}"#;
+            assert_eq!(
+                recorded_lease(legacy, LEASE_REFS_KEY, 3).as_deref(),
+                Some("d")
+            );
+            assert_eq!(
+                recorded_lease(legacy, LEASE_VALUES_KEY, 1).as_deref(),
+                Some("v")
+            );
+            let stamped = r#"{"lease_refs":"d","lease_attempt":2}"#;
+            assert_eq!(recorded_lease(stamped, LEASE_REFS_KEY, 3), None);
+            assert_eq!(recorded_lease("{}", LEASE_REFS_KEY, 3), None);
+        }
+
+        #[tokio::test]
+        async fn only_a_dispatched_runner_stamped_without_the_ingest_token_may_lease_a_ref() {
+            let db = jobs_db().await;
+            let current = token_sha256("current");
+            let mut job = insert_job(&db, Some(current.clone())).await;
+            job.lease_issuer = Set(Some(
+                synthetics_jobs::LeaseIssuer::Dispatcher.as_str().into(),
+            ));
+            job.update(&db).await.unwrap();
+            let read = || async { Entity::find_by_id("job").one(&db).await.unwrap().unwrap() };
+            assert!(runner_holds_ingest_token(&read().await));
+
+            let leased = synthetics_jobs::get_by_id(&db, "job")
+                .await
+                .unwrap()
+                .unwrap();
+            let stale = record_ingest_withheld(&db, &leased, Some(&token_sha256("old"))).await;
+            assert!(stale.is_err(), "another lease's stamp lands nowhere");
+            record_ingest_withheld(&db, &leased, Some(&current))
+                .await
+                .unwrap();
+            let mut row = read().await;
+            assert!(!runner_holds_ingest_token(&row));
+            row.dispatch_attempts += 1;
+            assert!(
+                runner_holds_ingest_token(&row),
+                "a stamp covers one attempt"
+            );
+            row.lease_issuer = Some(synthetics_jobs::LeaseIssuer::Agent.as_str().into());
+            assert!(
+                !runner_holds_ingest_token(&row),
+                "an agent gets its ingest token only from resolve"
+            );
+        }
+
+        #[tokio::test]
         async fn tokenless_completion_accepts_a_legacy_claim() {
             let db = jobs_db().await;
             insert_job(&db, None).await;
-            let run = complete_attempt(&db, "job", 4, None, NOW, None, CompletionProof::Tokenless)
-                .await
-                .unwrap();
+            let run = complete_attempt(
+                &db,
+                "job",
+                4,
+                None,
+                NOW,
+                None,
+                CompletionProof::Tokenless(2),
+            )
+            .await
+            .unwrap();
             assert_eq!(run.as_deref(), Some("run"));
         }
 
@@ -3100,12 +4561,17 @@ mod tests {
             job.browser_devices = Set(Some(BROWSER_DEVICES.into()));
             job.update(&db).await.unwrap();
             let lease = JobCaller::Lease(principal(&token));
-            let probe = JobCaller::Probe { org: "org".into() };
+            let probe = JobCaller::Probe {
+                org: "org".into(),
+                location: None,
+            };
             let key = "synthetics/org/check/1970/01/01/run/E/d2/file";
             for (caller, presented) in [(&lease, None), (&probe, Some(&token))] {
                 assert_eq!(
-                    authorize_upload_in(&db, caller, presented, key, NOW).await,
-                    Ok(())
+                    authorize_upload_in(&db, caller, presented, key, NOW)
+                        .await
+                        .map(|row| row.id),
+                    Ok("job".to_owned())
                 );
             }
             for wrong in [
@@ -3146,16 +4612,19 @@ mod tests {
         async fn tokenless_upload_requires_a_legacy_claim_even_after_completion() {
             let db = jobs_db().await;
             let mut job = insert_job(&db, Some(token_sha256("current"))).await;
-            let probe = JobCaller::Probe { org: "org".into() };
+            let probe = JobCaller::Probe {
+                org: "org".into(),
+                location: None,
+            };
             let key = "synthetics/org/check/1970/01/01/run/job/file";
             let upload = || authorize_upload_in(&db, &probe, None, key, NOW);
-            assert_eq!(upload().await, Err(AttemptError::LeaseRequired));
+            assert_eq!(upload().await.err(), Some(AttemptError::LeaseRequired));
             job.status = Set(3);
             let mut job: ActiveModel = job.update(&db).await.unwrap().into();
-            assert_eq!(upload().await, Err(AttemptError::LeaseRequired));
+            assert_eq!(upload().await.err(), Some(AttemptError::LeaseRequired));
             job.lease_token_sha256 = Set(None);
             job.update(&db).await.unwrap();
-            assert_eq!(upload().await, Ok(()));
+            assert!(upload().await.is_ok());
         }
 
         #[test]
@@ -3198,7 +4667,10 @@ mod tests {
             let db = jobs_db().await;
             let token = PresentedLease::new("agent-token".into());
             let mut row = insert_job(&db, Some(token.sha256())).await;
-            let probe = JobCaller::Probe { org: "org".into() };
+            let probe = JobCaller::Probe {
+                org: "org".into(),
+                location: None,
+            };
             let bind = |proof, policy| bind_attempt(&db, &probe, proof, "job", NOW, policy);
             let valid = bind(Some(&token), Tokenless::RefuseLeased).await.unwrap();
             assert_eq!(valid.attempt, 2);
@@ -3233,17 +4705,33 @@ mod tests {
             insert_job(&db, None).await;
             let caller = JobCaller::Probe {
                 org: "other".into(),
+                location: None,
             };
             let bind = |job| bind_attempt(&db, &caller, None, job, NOW, Tokenless::Allow);
             assert_eq!(bind("job").await.err(), Some(AttemptError::NotFound));
             assert_eq!(bind("missing").await.err(), Some(AttemptError::NotFound));
+        }
+
+        #[tokio::test]
+        async fn a_token_bound_to_another_location_cannot_bind_the_job() {
+            let db = jobs_db().await;
+            insert_job(&db, None).await;
+            let probe = |location: &str| JobCaller::Probe {
+                org: "org".into(),
+                location: Some(location.into()),
+            };
+            let other = probe("elsewhere");
+            let own = probe("test");
+            let bind = |caller| bind_attempt(&db, caller, None, "job", NOW, Tokenless::Allow);
+            assert_eq!(bind(&other).await.err(), Some(AttemptError::NotFound));
+            assert!(bind(&own).await.is_ok());
         }
     }
 
     use config::meta::synthetics::{SyntheticCookie, SyntheticVariable};
 
     use super::*;
-    use crate::service::encrypt_secret;
+    use crate::service::{decrypt_secret, encrypt_secret};
 
     /// The minimum an ack has ever had to carry. Everything else on
     /// `AckRequest` is `#[serde(default)]`, which is what makes rollback safe.
@@ -3401,11 +4889,11 @@ mod tests {
     #[test]
     fn a_confirm_run_alerts_on_its_merged_vote() {
         use config::meta::synthetics::RunClass as C;
+
         let classify = |class, flaky| {
             let (status, reason, source) = super::merged_alert_input(class, flaky);
             crate::alerting::classify(Some(status), 1, source, reason)
         };
-        use crate::alerting::RunClass as A;
         assert_eq!(classify(C::Up, true), A::Flaky);
         assert_eq!(classify(C::Up, false), A::Healthy);
         // A not measured location beside a confirmed pass must not page the owner.
@@ -4410,6 +5898,174 @@ mod tests {
             secure: false,
             example: String::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_token_bound_to_no_location_never_leases_a_check_holding_a_ref() {
+        let mut check = Synthetic {
+            check_type: SyntheticType::Http,
+            target: "https://api.example.com".into(),
+            config: serde_json::json!({"headers": [{"name": "X", "value": "{{secrets.K}}"}]}),
+            ..Default::default()
+        };
+        let probe = |location: Option<&str>| JobCaller::Probe {
+            org: "org".into(),
+            location: location.map(str::to_owned),
+        };
+        let legacy = lease_refs(("org", "c"), &probe(None), true, &check, Ok(None))
+            .await
+            .err()
+            .expect("refused");
+        assert_eq!(
+            legacy.downcast_ref::<AttemptError>(),
+            Some(&AttemptError::LocationRequired)
+        );
+        // A private location: refused as a config error, never sent as ref text.
+        let bound = lease_refs(
+            ("org", "c"),
+            &probe(Some("loc")),
+            true,
+            &check,
+            Ok(Some("loc".into())),
+        )
+        .await
+        .err()
+        .expect("refused");
+        let refused = bound.downcast_ref::<ConfigError>().expect("a config error");
+        assert_eq!(refused.status_reason, REASON_CONFIG_SECRET_REFUSED);
+        assert!(
+            refused.message.ends_with(SECRET_PRIVATE_LOCATION),
+            "{}",
+            refused.message
+        );
+        check.config = serde_json::json!({"headers": [{"name": "X", "value": "plain"}]});
+        assert!(
+            lease_refs(("org", "c"), &probe(None), false, &check, Ok(None))
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_leased_cookie_value_lands_only_in_its_own_cookie() {
+        let cookie = |domain: &str| SyntheticCookie {
+            name: "sid".into(),
+            value: encrypt_secret(&dek(), "literal").unwrap(),
+            domain: domain.into(),
+            ..Default::default()
+        };
+        let mut check = Synthetic {
+            cookies: vec![cookie("a.example.com"), cookie("b.example.com")],
+            ..Default::default()
+        };
+        let values = vec![("cookies.1".to_string(), "leased".to_string())];
+        put_leased_values(&mut check, values, Some(&dek())).unwrap();
+        let open = |i: usize| decrypt_secret(&dek(), &check.cookies[i].value).unwrap();
+        assert_eq!(open(0), "literal");
+        assert_eq!(open(1), "leased");
+    }
+
+    #[tokio::test]
+    async fn a_ref_resolves_only_under_a_live_lease_and_a_known_location() {
+        let check = Synthetic {
+            check_type: SyntheticType::Http,
+            target: "https://api.example.com".into(),
+            config: serde_json::json!({"headers": [{"name": "X", "value": "{{secrets.K}}"}]}),
+            ..Default::default()
+        };
+        let probe = JobCaller::Probe {
+            org: "org".into(),
+            location: Some("loc".into()),
+        };
+        let no_lease = lease_refs(("org", "c"), &probe, false, &check, Ok(None))
+            .await
+            .err()
+            .expect("refused");
+        assert_eq!(
+            no_lease.downcast_ref::<AttemptError>(),
+            Some(&AttemptError::LeaseRequired)
+        );
+        let failed = lease_location(
+            Err(infra::errors::Error::Message("db down".into())),
+            Vec::new(),
+        );
+        let lookup = lease_refs(("org", "c"), &probe, true, &check, failed)
+            .await
+            .err()
+            .expect("refused");
+        assert_eq!(
+            lookup.downcast_ref::<AttemptError>(),
+            Some(&AttemptError::Unavailable)
+        );
+        assert_eq!(
+            lease_location(Ok(None), Vec::new()),
+            Err(AttemptError::NotFound)
+        );
+    }
+
+    #[test]
+    fn a_ref_lease_is_refused_when_any_location_of_the_check_is_private() {
+        let location = |id: &str, kind: &str| synthetics_locations::SyntheticsLocationRecord {
+            id: id.into(),
+            org_id: Some("org".into()),
+            kind: kind.into(),
+            provider: "agent".into(),
+            region: "dc1".into(),
+            label: id.into(),
+            pool: id.into(),
+            enabled: true,
+            created_at: 1,
+            updated_at: 1,
+        };
+        let public = || Ok(Some(location("pub", synthetics_locations::KIND_PUBLIC)));
+        assert_eq!(lease_location(public(), vec![public(), Ok(None)]), Ok(None));
+        let private = Ok(Some(location("dc", synthetics_locations::KIND_PRIVATE)));
+        assert_eq!(
+            lease_location(public(), vec![Ok(None), private]),
+            Ok(Some("dc".into()))
+        );
+        let down = Err(infra::errors::Error::Message("db down".into()));
+        assert_eq!(
+            lease_location(public(), vec![down]),
+            Err(AttemptError::Unavailable)
+        );
+    }
+
+    #[test]
+    fn only_a_check_that_may_hold_a_ref_pays_for_the_ref_lookup() {
+        let mut check = Synthetic {
+            check_type: SyntheticType::Http,
+            target: "https://api.example.com".into(),
+            config: serde_json::json!({"headers": [{"name": "X", "value": "plain"}]}),
+            ..Default::default()
+        };
+        assert!(!may_hold_refs(&check));
+        check.config["headers"][0]["value"] = "{{ Secrets.k".into();
+        assert!(may_hold_refs(&check));
+        check.config["headers"][0]["value"] = "plain".into();
+        check.variables = vec![variable("A", "{{secrets.K}}")];
+        assert!(may_hold_refs(&check), "a sealed value may hide a ref");
+    }
+
+    #[test]
+    fn a_sealed_value_or_extracted_config_secret_may_hold_a_ref() {
+        let plain = Synthetic {
+            check_type: SyntheticType::Http,
+            target: "https://api.example.com".into(),
+            ..Default::default()
+        };
+        assert!(!may_hold_refs(&plain));
+        let sealed = Synthetic {
+            variables: vec![variable("A", "AESenc:opaque")],
+            ..plain.clone()
+        };
+        assert!(may_hold_refs(&sealed));
+        let mut extracted = plain;
+        extracted
+            .config_secrets
+            .insert("/auth/secret".into(), "opaque".into());
+        assert!(may_hold_refs(&extracted));
     }
 
     #[test]

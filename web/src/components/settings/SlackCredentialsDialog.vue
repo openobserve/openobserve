@@ -18,14 +18,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed } from "vue";
 import { useMutation } from "@tanstack/vue-query";
 import { useStore } from "vuex";
+import SecretValueFormInput from "@/components/secrets/SecretValueFormInput.vue";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
+import { refusedMessageText } from "@/components/secrets/secretRefs";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OForm from "@/lib/forms/Form/OForm.vue";
-import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import { updateCredentialsMutation } from "@/services/slack.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type { InstallationView, SlackCredentialsRequest } from "@/types/slack";
+import { serverMessageOf, statusOf } from "@/utils/slackLink";
 import {
   credentialsDefaults,
   makeCredentialsSchema,
@@ -47,7 +50,10 @@ const { t } = useI18nTyped();
 const store = useStore();
 const org = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
 
-const update = useMutation(() => updateCredentialsMutation(org.value, props.installation.id));
+const update = useMutation(() => {
+  const options = updateCredentialsMutation(org.value, props.installation.id);
+  return { ...options, meta: { ...options.meta, silentError: true } };
+});
 
 // The mode decides which secret Slack verifies with: Socket Mode's app token or HTTP's signing secret.
 const fields = computed<{ name: Field; label: I18nText }[]>(() => [
@@ -60,13 +66,26 @@ const fields = computed<{ name: Field; label: I18nText }[]>(() => [
 ]);
 
 const schema = computed(() => makeCredentialsSchema(t, fields.value[0].name));
+// Slack sends these to us or mints them, so only the client secret can come from the store.
+const REF_ALLOWED: ReadonlySet<Field> = new Set(["client_secret"]);
 
 const submit = async (value: CredentialsForm): Promise<void> => {
   const body: SlackCredentialsRequest = {};
   for (const { name } of fields.value) {
     if (value[name]) body[name] = value[name];
   }
-  await update.mutateAsync(body);
+  try {
+    await update.mutateAsync(body);
+  } catch (error) {
+    // 403s are toasted by the shared http interceptor.
+    if (statusOf(error) === 403) return;
+    const message = serverMessageOf(error);
+    toast({
+      variant: "error",
+      message: refusedMessageText(t, message) || raw(message) || t("common.unknownError"),
+    });
+    return;
+  }
   emit("update:open", false);
   toast({ variant: "success", message: t("slackApp.credentials.saved") });
 };
@@ -102,14 +121,17 @@ const submit = async (value: CredentialsForm): Promise<void> => {
       >
         {{ t("slackApp.credentials.unreadable") }}
       </OBanner>
-      <OFormInput
+      <SecretValueFormInput
         v-for="field in fields"
         :key="field.name"
         :name="field.name"
         :label="field.label"
-        :type="field.name === 'client_id' ? 'text' : 'password'"
+        :masked="field.name !== 'client_id'"
         :revealable="field.name !== 'client_id'"
         autocomplete="off"
+        :refuses-refs="!REF_ALLOWED.has(field.name)"
+        destination-url="https://slack.com"
+        :suggested-name="suggestSecretName('slack', field.name)"
         :data-test="`slack-credentials-${field.name}`"
       />
       <p class="text-text-secondary m-0 text-xs">{{ t("slackApp.credentials.botTokenHint") }}</p>

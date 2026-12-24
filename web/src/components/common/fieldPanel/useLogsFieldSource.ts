@@ -6,6 +6,7 @@ import { useI18nTyped } from "@/types/i18n";
 import useLogs from "@/composables/useLogs";
 import { logsUtils } from "@/composables/useLogs/logsUtils";
 import { useSearchBar } from "@/composables/useLogs/useSearchBar";
+import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import { searchState } from "@/composables/useLogs/searchState";
 import { useStreamFields } from "@/composables/useLogs/useStreamFields";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
@@ -70,6 +71,7 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
   const { searchObj, streamSchemaFieldsIndexMapping } = searchState();
   const { onStreamChange } = useSearchBar(t);
   const { fnParsedSQL, fnUnparsedSQL, updatedLocalLogFilterField } = logsUtils();
+  const autoRun = useLogsAutoRun();
 
   const timestampColumn = () => store.state.zoConfig?.timestamp_column || "_timestamp";
 
@@ -138,26 +140,6 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
     collapsedGroups.value = next;
   };
 
-  const tableColumns = computed<string[]>(() => searchObj.data.stream.selectedFields);
-
-  const toggleColumn = (field: PanelField) => {
-    // An explicit pick clears the system-pick marker so the selection persists.
-    searchObj.meta.isFtsDefaultColumn = false;
-    let selected: string[] = reorderSelectedFields();
-    if (selected.includes(field.name)) selected = selected.filter((v) => v !== field.name);
-    else selected.push(field.name);
-    searchObj.data.stream.selectedFields = selected.filter((v) => v !== timestampColumn());
-    searchObj.organizationIdentifier = store.state.selectedOrganization.identifier;
-    updatedLocalLogFilterField();
-    filterHitsColumns();
-  };
-
-  const resetColumns = () => {
-    searchObj.meta.isFtsDefaultColumn = false;
-    searchObj.data.stream.selectedFields = [];
-    updatedLocalLogFilterField();
-  };
-
   const { toggleInteresting } = useLogsInterestingFields({
     searchObj,
     streamSchemaFieldsIndexMapping,
@@ -167,6 +149,42 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
     showOnlyInterestingFields: footer.showOnlyInterestingFields,
     onChange: options.onInterestingFieldChange,
   });
+
+  const tableColumns = computed<string[]>(() => searchObj.data.stream.selectedFields);
+
+  // Quick mode selects only the interesting fields, so a column outside them stays blank until it joins.
+  const selectColumnInQuickMode = (field: PanelField) => {
+    const { meta } = searchObj;
+    if (!meta.quickMode || field.isInterestingField === true) return;
+    if (field.name === timestampColumn()) return;
+    // Hit-only fields cannot be starred and a hand-written SELECT is the user's own, so the cells stay blank.
+    if (meta.sqlMode || field.isSchemaField === false) {
+      toast({ variant: "warning", message: t("search.quickModeColumnBlank") });
+      return;
+    }
+    toggleInteresting(field);
+    autoRun.request("filter");
+  };
+
+  const toggleColumn = (field: PanelField) => {
+    // An explicit pick clears the system-pick marker so the selection persists.
+    searchObj.meta.isFtsDefaultColumn = false;
+    let selected: string[] = reorderSelectedFields();
+    const removing = selected.includes(field.name);
+    if (removing) selected = selected.filter((v) => v !== field.name);
+    else selected.push(field.name);
+    searchObj.data.stream.selectedFields = selected.filter((v) => v !== timestampColumn());
+    searchObj.organizationIdentifier = store.state.selectedOrganization.identifier;
+    updatedLocalLogFilterField();
+    filterHitsColumns();
+    if (!removing) selectColumnInQuickMode(field);
+  };
+
+  const resetColumns = () => {
+    searchObj.meta.isFtsDefaultColumn = false;
+    searchObj.data.stream.selectedFields = [];
+    updatedLocalLogFilterField();
+  };
 
   const sidebarFieldNames = computed(() => logsFilterFieldNames(searchObj));
 
@@ -191,6 +209,15 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
     buildValuesPlan,
     streamsKey,
   });
+
+  // Only shown when the values API drops the WHERE, since the counts then disagree with the results.
+  const valuesCaption = (field: PanelField) =>
+    values.countsWholeStream(field)
+      ? {
+          text: t("traces.results.fieldValueCountsWholeStreamCaption"),
+          testId: "logs-field-values-whole-stream-caption",
+        }
+      : null;
 
   const addFilter = (expression: string) => {
     if (searchObj.meta.sqlMode === true) {
@@ -254,6 +281,7 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
     footerSchemaTab: footer.footerSchemaTab,
     footerInterestingOnly: footer.showOnlyInterestingFields,
     valuesRequest: values.valuesRequest,
+    valuesCaption,
     selectStreams: picker.selectStreams,
     changeStreamType: picker.changeStreamType,
     refreshStreams: picker.refreshStreams,

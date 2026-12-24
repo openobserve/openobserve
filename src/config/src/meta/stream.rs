@@ -179,6 +179,11 @@ impl StreamType {
         )
     }
 
+    /// Metrics labels identify a series, so redacting them would merge different series.
+    pub fn support_sdr(&self) -> bool {
+        matches!(*self, StreamType::Logs | StreamType::Traces)
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             StreamType::Logs => "logs",
@@ -1017,8 +1022,6 @@ pub struct UpdateStreamSettings {
     #[serde(default)]
     pub extended_retention_days: UpdateSettingsWrapper<TimeRange>,
     #[serde(default)]
-    pub index_original_data: Option<bool>,
-    #[serde(default)]
     pub index_all_values: Option<bool>,
     #[serde(default)]
     pub pattern_associations: UpdateSettingsWrapper<PatternAssociation>,
@@ -1206,8 +1209,6 @@ pub struct StreamSettings {
     )]
     pub partition_time_level: StreamPartitionTimeLevel,
     #[serde(default)]
-    pub index_original_data: bool,
-    #[serde(default)]
     pub index_all_values: bool,
     #[serde(default)]
     pub enable_distinct_fields: bool,
@@ -1225,6 +1226,9 @@ pub struct StreamSettings {
     pub index_fields_updated_at: HashMap<String, i64>,
     #[serde(default)]
     pub security: Option<SecuritySourceSetting>,
+    /// A stored `security` value this server cannot decode; it may hold a Security source.
+    #[serde(skip)]
+    pub security_unreadable: bool,
 }
 
 impl Default for StreamSettings {
@@ -1245,7 +1249,6 @@ impl Default for StreamSettings {
             index_updated_at: 0,
             index_fields_updated_at: Default::default(),
             extended_retention_days: Vec::new(),
-            index_original_data: false,
             index_all_values: false,
             enable_distinct_fields: true,
             enable_log_patterns_extraction: false,
@@ -1253,6 +1256,7 @@ impl Default for StreamSettings {
             cross_links: Vec::new(),
             storage_type: StorageType::Normal,
             security: None,
+            security_unreadable: false,
         }
     }
 }
@@ -1268,7 +1272,7 @@ impl StreamSettings {
         if self.is_llm_stream {
             columns.push(crate::O2_INGEST_TS_COL_NAME.to_string());
         }
-        if self.store_original_data || self.index_original_data {
+        if self.store_original_data {
             columns.push(crate::ID_COL_NAME.to_string());
             columns.push(crate::ORIGINAL_DATA_COL_NAME.to_string());
         }
@@ -1317,7 +1321,6 @@ impl Serialize for StreamSettings {
             state.skip_field("index_fields_updated_at")?;
         }
         state.serialize_field("extended_retention_days", &self.extended_retention_days)?;
-        state.serialize_field("index_original_data", &self.index_original_data)?;
         state.serialize_field("index_all_values", &self.index_all_values)?;
         state.serialize_field("enable_distinct_fields", &self.enable_distinct_fields)?;
         state.serialize_field(
@@ -1489,11 +1492,6 @@ impl From<&str> for StreamSettings {
             }
         }
 
-        let index_original_data = settings
-            .get("index_original_data")
-            .and_then(Value::as_bool)
-            .unwrap_or_default();
-
         let index_all_values = settings
             .get("index_all_values")
             .and_then(Value::as_bool)
@@ -1523,11 +1521,16 @@ impl From<&str> for StreamSettings {
             .and_then(Value::as_str)
             .and_then(|s| s.parse::<StorageType>().ok())
             .unwrap_or_default();
-        let security = settings.get("security").and_then(|value| {
-            json::from_value::<SecuritySourceSetting>(value.clone())
-                .inspect_err(|e| log::warn!("ignoring unreadable stream security setting: {e}"))
-                .ok()
-        });
+        let (security, security_unreadable) = match settings.get("security") {
+            None | Some(Value::Null) => (None, false),
+            Some(value) => match json::from_value::<SecuritySourceSetting>(value.clone()) {
+                Ok(security) => (Some(security), false),
+                Err(e) => {
+                    log::warn!("unreadable stream security setting: {e}");
+                    (None, true)
+                }
+            },
+        };
         Self {
             partition_keys,
             full_text_search_keys,
@@ -1544,7 +1547,6 @@ impl From<&str> for StreamSettings {
             index_updated_at,
             index_fields_updated_at,
             extended_retention_days,
-            index_original_data,
             index_all_values,
             enable_distinct_fields,
             enable_log_patterns_extraction,
@@ -1552,6 +1554,7 @@ impl From<&str> for StreamSettings {
             cross_links,
             storage_type,
             security,
+            security_unreadable,
         }
     }
 }
@@ -2130,6 +2133,15 @@ mod tests {
         assert!(!StreamType::Metadata.support_uds());
         assert!(!StreamType::Index.support_uds());
         assert!(!StreamType::ServiceGraph.support_uds());
+    }
+
+    #[test]
+    fn only_logs_and_traces_support_sdr() {
+        let supported: Vec<_> = ALL_STREAM_TYPES
+            .into_iter()
+            .filter(StreamType::support_sdr)
+            .collect();
+        assert_eq!(supported, [StreamType::Logs, StreamType::Traces]);
     }
 
     #[test]
@@ -2862,6 +2874,18 @@ mod tests {
         let text = json::to_string(&settings).unwrap();
         assert!(text.contains("\"security\""), "{text}");
         assert_eq!(StreamSettings::from(text.as_str()).security, Some(security));
+    }
+
+    #[test]
+    fn test_an_undecodable_security_setting_is_marked_unreadable() {
+        let unreadable = StreamSettings::from(r#"{"security": {"verdict": "not-a-verdict"}}"#);
+        assert_eq!(unreadable.security, None);
+        assert!(unreadable.security_unreadable);
+        for text in [r#"{}"#, r#"{"security": null}"#] {
+            assert!(!StreamSettings::from(text).security_unreadable, "{text}");
+        }
+        let text = json::to_string(&unreadable).unwrap();
+        assert!(!text.contains("unreadable"), "{text}");
     }
 
     #[test]

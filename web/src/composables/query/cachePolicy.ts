@@ -33,7 +33,7 @@ export const MEDIUM_STALE_TIME = 5 * 60_000;
 /** A stream list that shows no data yet: short, so a page opened after data arrives asks again. */
 export const EMPTY_LIST_STALE_TIME = 10_000;
 
-/** Dashboards, pipelines, functions, workflows, reports, IAM, settings. */
+/** Dashboards, pipelines, functions, reports, IAM, settings. */
 export const NORMAL_STALE_TIME = 60 * 60_000;
 
 /** Immutable for the session: the two /config reads. */

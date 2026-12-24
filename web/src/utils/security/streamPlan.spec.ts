@@ -87,6 +87,74 @@ describe("planStream", () => {
     expect(plan.failure).toBeNull();
     expect(plan.outcomeColumn).toBeNull();
   });
+
+  it("plans the destination IP beside the source IP for IP hunts", () => {
+    const vpc = planStream(
+      "vpc_flow",
+      ["_timestamp", "srcaddr", "dstaddr", "dst_endpoint_ip", "action"],
+      SOURCE_TYPE_BY_ID.get("aws_vpc_flow")!,
+    );
+    expect(vpc.columns.ip).toBe("srcaddr");
+    expect(vpc.dstIpColumns).toEqual(["dstaddr", "dst_endpoint_ip"]);
+    const ocsf = planStream("fw", ["_timestamp", "src_endpoint_ip", "dst_endpoint_ip"], null);
+    expect(ocsf.dstIpColumns).toEqual(["dst_endpoint_ip"]);
+    expect(planStream("auth", authFields, null).dstIpColumns).toEqual([]);
+  });
+
+  it("plans a request path as free text an IP hunt also searches", () => {
+    const web = planStream(
+      "web_access",
+      ["_timestamp", "client_ip", "method", "path", "status"],
+      SOURCE_TYPE_BY_ID.get("webserver_access")!,
+    );
+    expect(web.columns.ip).toBe("client_ip");
+    expect(web.urlColumns).toEqual(["path"]);
+    expect(planStream("auth", authFields, null).urlColumns).toEqual([]);
+  });
+
+  it("picks a path the message does not already cover", () => {
+    const web = planStream(
+      "web_access",
+      ["_timestamp", "client_ip", "url", "path"],
+      SOURCE_TYPE_BY_ID.get("webserver_access")!,
+    );
+    expect(web.messageColumn).toBe("url");
+    expect(web.urlColumns).toEqual(["path"]);
+    const urlOnly = planStream(
+      "web_access",
+      ["_timestamp", "client_ip", "url"],
+      SOURCE_TYPE_BY_ID.get("webserver_access")!,
+    );
+    expect(urlOnly.urlColumns).toEqual([]);
+  });
+
+  it("searches every destination spelling a mixed-schema stream carries", () => {
+    const ids = planStream(
+      "ids",
+      ["_timestamp", "src_ip", "dest_ip", "dst_ip", "signature"],
+      SOURCE_TYPE_BY_ID.get("ids_alert")!,
+    );
+    expect(ids.dstIpColumns).toEqual(["dest_ip", "dst_ip"]);
+  });
+
+  it("ranks explicit address and URI names ahead of generic ones", () => {
+    const flows = planStream("flows", ["_timestamp", "dst", "dstip"], null);
+    expect(flows.dstIpColumns).toEqual(["dstip", "dst"]);
+    const audit = planStream("audit", ["_timestamp", "request", "requesturi"], null);
+    expect(audit.urlColumns).toEqual(["requesturi", "request"]);
+  });
+
+  it("finds flattened HTTP URL and path fields", () => {
+    for (const field of ["url_full", "url_original", "url_path", "http_url"]) {
+      expect(planStream("web", ["_timestamp", field], null).urlColumns).toEqual([field]);
+    }
+    const ocsf = planStream(
+      "ocsf",
+      ["_timestamp", "message", "http_request_url_url_string", "http_request_url_path"],
+      null,
+    );
+    expect(ocsf.urlColumns).toEqual(["http_request_url_url_string", "http_request_url_path"]);
+  });
 });
 
 describe("stream volume", () => {

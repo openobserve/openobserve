@@ -4,11 +4,14 @@ const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 const { ingestTraces } = require('../utils/trace-ingestion.js');
+const { DEST, seedAlertFixturesOnce } = require('../utils/alerts-api-helpers.js');
+const fx = require('../utils/alert-form-fixtures.js');
 
 const RED_TITLE_PREFIXES = ['Rate · ', 'Errors · ', 'Duration · '];
 
 test.describe('Traces RED actions', () => {
   let pm;
+  const created = [];
 
   // The Errors seed query needs at least one error span in the window.
   test.beforeAll(async ({ browser }) => {
@@ -37,7 +40,9 @@ test.describe('Traces RED actions', () => {
     await pm.tracesPage.selectTraceStream('default');
   });
 
-  test.afterEach(async ({}, testInfo) => {
+  test.afterEach(async ({ page }, testInfo) => {
+    const leaked = await fx.deleteAlerts(page, created.splice(0));
+    expect(leaked, 'every alert a test saved is deleted').toEqual([]);
     testLogger.testEnd(testInfo.title, testInfo.status);
   });
 
@@ -51,8 +56,10 @@ test.describe('Traces RED actions', () => {
   }
 
   test('Errors ⋮ → Create alert opens the alert form with a traces HAVING query and a ≥ 1 row trigger', {
-    tag: ['@tracesRedActions', '@traces', '@P0', '@all'],
+    tag: ['@tracesRedActions', '@traces', '@alertsForm', '@P0', '@all'],
   }, async ({ page }) => {
+    // The alert form loads its destination list once on mount, so DEST must exist before it opens.
+    await seedAlertFixturesOnce(page);
     await searchAndShowCharts();
 
     await pm.tracesPage.createAlertFromChartMenu('Errors');
@@ -65,6 +72,21 @@ test.describe('Traces RED actions', () => {
 
     await pm.createAlertFromSourceDialog.clickContinue();
     await pm.tracesPage.expectAlertFormPrefilledFromTraces();
+
+    // The prefilled form must also save what it showed: the traces HAVING query and the >= 1 trigger.
+    const name = fx.afsName('from_traces');
+    await pm.alertFormSections.nameAlert(name);
+    await pm.alertFormSections.pickDestination(DEST);
+    const saved = await pm.alertFormSections.saveAndReadBack();
+    created.push({ id: saved.id });
+    expect(saved.alert.name).toBe(name);
+    expect(saved.alert.stream_type).toBe('traces');
+    expect(saved.alert.stream_name).toBe('default');
+    expect(saved.alert.query_condition.type).toBe('sql');
+    expect(saved.alert.query_condition.sql).toMatch(/HAVING/i);
+    expect(saved.alert.query_condition.sql).toContain("span_status = 'ERROR'");
+    expect(saved.alert.trigger_condition.threshold).toBe(1);
+    expect(saved.alert.trigger_condition.operator).toBe('>=');
   });
 
   test('≡ → Add RED charts to dashboard adds Rate, Errors and Duration panels', {

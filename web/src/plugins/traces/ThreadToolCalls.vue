@@ -38,17 +38,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <div v-else class="tt-body">
       <div
-        v-for="tool in toolCalls"
+        v-for="tool in shownCalls"
         :key="tool.span_id"
-        class="thread-tool"
-        :class="{ 'thread-tool--open': expandedTools.has(tool.span_id) }"
+        class="thread-tool relative before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:rounded-full before:content-['']"
+        :class="{
+          'thread-tool--open': expandedTools.has(tool.span_id),
+          'thread-tool--failed before:bg-status-error-text': failed(tool),
+          'thread-tool--ok before:bg-status-success-text': !failed(tool) && !tool.synthetic,
+        }"
+        :data-test="`thread-tool-${tool.span_id}`"
       >
         <div class="thread-tool-row text-text-secondary" @click="toggleTool(tool.span_id)">
-          <span class="thread-tool-row__caret text-text-secondary">{{
-            expandedTools.has(tool.span_id) ? "▾" : "▸"
-          }}</span>
+          <OButton
+            variant="ghost-muted"
+            size="icon-chip"
+            :icon-left="expandedTools.has(tool.span_id) ? 'expand-more' : 'chevron-right'"
+            :aria-expanded="expandedTools.has(tool.span_id)"
+            :aria-label="
+              expandedTools.has(tool.span_id) ? t('common.collapse') : t('common.expand')
+            "
+            :data-test="`thread-tool-toggle-${tool.span_id}`"
+            @click.stop="toggleTool(tool.span_id)"
+          />
           <OIcon name="build" size="xs" class="thread-tool-row__icon" />
-          <span class="thread-tool-row__name">{{ toolName(tool) }}</span>
+          <span
+            class="thread-tool-row__name"
+            :class="failed(tool) ? 'text-status-error-text' : 'text-text-body'"
+            >{{ toolName(tool) }}</span
+          >
           <!-- Collapsed card: one summary line of the arguments. -->
           <span
             v-if="!expandedTools.has(tool.span_id)"
@@ -56,61 +73,92 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >{{ summaryLine(tool) }}</span
           >
           <span v-else class="flex-1" />
+          <OBadge
+            v-if="failed(tool)"
+            variant="error-outline"
+            size="xs"
+            :data-test="`thread-tool-error-${tool.span_id}`"
+            >{{ t("common.error") }}</OBadge
+          >
           <span
             v-if="!tool.synthetic"
-            class="thread-pill"
-            :class="
-              tool.span_status === 'ERROR'
-                ? 'thread-pill--error text-error-600 dark:text-error-400'
-                : 'thread-pill--ok text-success-600 dark:text-success-400'
-            "
+            class="text-2xs text-text-secondary shrink-0 font-mono"
+            :data-test="`thread-tool-duration-${tool.span_id}`"
+            >{{ formatTimeWithSuffix(Number(tool.duration)) }}</span
           >
-            {{ tool.span_status === "ERROR" ? "ERROR" : "OK" }}
-            · {{ formatTimeWithSuffix(Number(tool.duration)) }}
-          </span>
-          <button
+          <OButton
             v-if="!tool.synthetic"
-            class="thread-tool-row__view text-text-secondary"
+            variant="ghost-muted"
+            size="icon-chip"
+            icon-left="open-in-new"
+            class="thread-tool-row__view"
+            :aria-label="t('traces.threadToolCalls.openSpanDetails')"
             @click.stop="emit('span-selected', tool.span_id)"
-            :title="t('traces.threadToolCalls.openSpanDetails')"
           >
-            <OIcon name="open-in-new" size="xs" />
-          </button>
+            <OTooltip :content="t('traces.threadToolCalls.openSpanDetails')" />
+          </OButton>
         </div>
 
         <div
           v-if="expandedTools.has(tool.span_id)"
           class="thread-tool-body bg-surface-base border-border-default border-t border-dashed"
         >
-          <BehindThisStep v-if="explain(tool.span_id)" :step="explain(tool.span_id)!" />
-          <div class="thread-tool-body__section">
+          <div
+            v-if="failed(tool)"
+            class="thread-tool-body__section"
+            :data-test="`thread-tool-error-type-${tool.span_id}`"
+          >
+            <div class="thread-tool-body__label text-text-secondary">
+              {{ t("traces.threadToolCalls.errorType") }}
+            </div>
+            <div class="thread-tool-body__pre border-border-default text-text-heading">
+              <span
+                v-if="toolErrorType(tool)"
+                class="thread-tool-body__error text-status-error-text"
+                >{{ toolErrorType(tool) }}</span
+              >
+              <span v-else class="text-text-secondary">—</span>
+            </div>
+          </div>
+          <div class="thread-tool-body__section" data-test="thread-tool-arguments">
             <div class="thread-tool-body__label text-text-secondary">
               {{ t("traces.threadToolCalls.arguments") }}
             </div>
-            <pre
-              class="thread-tool-body__pre bg-surface-base border-border-default text-text-body border"
-              >{{ formatToolPayload(toolArgs(tool)) }}</pre>
+            <div class="thread-tool-body__pre border-border-default text-text-heading">
+              <template v-if="payloads.get(tool.span_id)?.args">
+                <div v-for="(line, i) in payloads.get(tool.span_id)!.args" :key="i">
+                  <span class="thread-tool-body__key text-text-link">{{ line.key + ": " }}</span
+                  ><span class="text-text-heading">{{ line.value }}</span>
+                </div>
+              </template>
+              <template v-else>{{ formatToolPayload(toolArgs(tool)) }}</template>
+            </div>
           </div>
-          <div class="thread-tool-body__section">
+          <div class="thread-tool-body__section" data-test="thread-tool-result">
             <div class="thread-tool-body__label text-text-secondary">
               {{ t("traces.threadToolCalls.result") }}
-              <span v-if="tool.span_status === 'ERROR'" class="text-error-600">
-                · {{ t("traces.error") }}
-              </span>
             </div>
-            <pre
-              class="thread-tool-body__pre bg-surface-base border-border-default text-text-body border"
-              >{{ shownResult(tool) }}</pre>
-            <button
-              v-if="resultLines(tool).length > RESULT_LINES && !fullResults.has(tool.span_id)"
-              type="button"
-              class="text-2xs text-text-link mt-1 hover:underline"
+            <div class="thread-tool-body__pre border-border-default text-text-heading">
+              <template v-if="payloads.get(tool.span_id)?.result">
+                <div v-for="(line, i) in shownResultLines(tool.span_id)" :key="i">
+                  <span class="thread-tool-body__key text-text-link">{{ line.key + ": " }}</span
+                  ><span class="text-text-heading">{{ line.value }}</span>
+                </div>
+                <div v-if="resultCut(tool)">…</div>
+              </template>
+              <template v-else>{{ shownResult(tool) }}</template>
+            </div>
+            <OButton
+              v-if="resultCut(tool)"
+              variant="link"
+              class="text-2xs mt-1 self-start"
               :data-test="`thread-tool-show-json-${tool.span_id}`"
               @click="showFullResult(tool.span_id)"
             >
-              {{ t("traces.threadToolCalls.showJson", { n: resultLines(tool).length }) }}
-            </button>
+              {{ t("traces.threadToolCalls.showJson", { n: resultLineCount(tool) }) }}
+            </OButton>
           </div>
+          <BehindThisStep v-if="explain(tool.span_id)" :step="explain(tool.span_id)!" />
         </div>
       </div>
     </div>
@@ -118,12 +166,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { inject, ref, watch } from "vue";
+import { computed, inject, ref, watch } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OBadge from "@/lib/core/Badge/OBadge.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { getInputRaw, getOutputRaw } from "./threadView.utils";
 import BehindThisStep from "./BehindThisStep.vue";
 import { REQUEST_TIMELINE_KEY, stepToExplain } from "./timeAttribution";
+import {
+  firstPayloadLines,
+  payloadLineCount,
+  payloadLines,
+  toolErrorType,
+  type PayloadLine,
+} from "./toolPayload";
 import { formatTimeWithSuffix } from "@/utils/zincutils";
 
 const props = defineProps<{
@@ -131,6 +189,8 @@ const props = defineProps<{
   toolCalls: any[];
   /** Start behind the "N tool calls · Show calls" pill (Session Detail collapsed body). */
   collapsed?: boolean;
+  /** Only the failed calls: the thread's Errors filter. */
+  failedOnly?: boolean;
 }>();
 const emit = defineEmits<{ (e: "span-selected", spanId: string): void }>();
 
@@ -160,6 +220,14 @@ watch(
   { immediate: true },
 );
 
+function failed(tool: { span_status?: unknown }): boolean {
+  return tool.span_status === "ERROR";
+}
+
+const shownCalls = computed(() =>
+  props.failedOnly ? props.toolCalls.filter(failed) : props.toolCalls,
+);
+
 function toolName(tool: any): string {
   return tool.tool_name || tool.gen_ai_tool_name || tool.operation_name || "";
 }
@@ -172,9 +240,24 @@ function summaryLine(tool: any): string {
   return formatToolPayload(toolArgs(tool)).replace(/\s+/g, " ").slice(0, 160);
 }
 
+function resultPayload(tool: Record<string, unknown>): unknown {
+  return getOutputRaw(tool) || tool.gen_ai_tool_call_result;
+}
+
+// Parsed once per call list, not on every render of every row.
+const payloads = computed(
+  () =>
+    new Map<string, { args?: PayloadLine[]; result?: PayloadLine[] }>(
+      shownCalls.value.map((tool) => [
+        tool.span_id,
+        { args: payloadLines(toolArgs(tool)), result: payloadLines(resultPayload(tool)) },
+      ]),
+    ),
+);
+
 function resultText(tool: any): string {
   return (
-    formatToolPayload(getOutputRaw(tool) || tool.gen_ai_tool_call_result) ||
+    formatToolPayload(resultPayload(tool)) ||
     tool.status_message ||
     // A call with no tool span never had a result recorded; it did not return nothing.
     (tool.synthetic ? t("traces.threadToolCalls.noResult") : t("traces.threadToolCalls.empty"))
@@ -183,6 +266,20 @@ function resultText(tool: any): string {
 
 function resultLines(tool: any): string[] {
   return resultText(tool).split("\n");
+}
+
+function resultLineCount(tool: { span_id: string }): number {
+  const lines = payloads.value.get(tool.span_id)?.result;
+  return lines ? payloadLineCount(lines) : resultLines(tool).length;
+}
+
+function resultCut(tool: { span_id: string }): boolean {
+  return resultLineCount(tool) > RESULT_LINES && !fullResults.value.has(tool.span_id);
+}
+
+function shownResultLines(spanId: string): PayloadLine[] {
+  const lines = payloads.value.get(spanId)?.result ?? [];
+  return fullResults.value.has(spanId) ? lines : firstPayloadLines(lines, RESULT_LINES);
 }
 
 function shownResult(tool: any): string {
@@ -303,48 +400,20 @@ function formatToolPayload(value: unknown): string {
   }
 }
 
-/* The tool-call thread's identity accent — a distinct green with its own
-   semantic tokens (--color-tool-thread-accent / -text), deliberately not the
-   orange dag-node-tool role nor a status green. Local aliases keep the many
-   color-mix consumers below terse; the -text token flips in dark on its own. */
-.thread-tools-thread {
-  --tt-accent: var(--color-tool-thread-accent);
-  --tt-accent-text: var(--color-tool-thread-accent-text);
-}
-
-.thread-tool {
-  /* eslint-disable-next-line local/no-hardcoded-px -- hairline: a 1-device-pixel tool row divider must not scale with text or it smears at fractional zoom */
-  border-bottom: 1px solid color-mix(in srgb, var(--tt-accent) 15%, transparent);
-  background: color-mix(in srgb, var(--tt-accent) 4%, transparent);
-  transition: background 120ms ease;
-
-  &:last-child {
-    border-bottom: none;
-  }
-}
-
-.thread-tool--open {
-  background: color-mix(in srgb, var(--tt-accent) 10%, transparent);
-}
-
+/* Dash0-style rows: a bar on the left says how the call ended; only a failed one colours its name. */
 .thread-tool-row {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.45rem 0.5rem 0.45rem 0.75rem;
+  padding: 0.45rem 0.5rem 0.45rem 0.25rem;
+  border-radius: var(--radius-default);
   font-size: var(--text-xs);
   cursor: pointer;
   transition: background 120ms ease;
 
   &:hover {
-    background: color-mix(in srgb, var(--tt-accent) 12%, transparent);
+    background: color-mix(in srgb, var(--color-text-body) 5%, transparent);
   }
-}
-
-.thread-tool-row__caret {
-  font-size: var(--text-2xs);
-  width: 0.75rem;
-  text-align: center;
 }
 
 .thread-tool-row__icon {
@@ -358,60 +427,14 @@ function formatToolPayload(value: unknown): string {
 
 .thread-tool-row__name {
   font-family: var(--font-mono);
-  color: var(--tt-accent-text);
   font-weight: 500;
 }
 
-.thread-tool-row__view {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.375rem;
-  height: 1.375rem;
-  border-radius: 0.25rem;
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  line-height: 1;
-  flex-shrink: 0;
-  transition: all 120ms ease;
-
-  &:hover {
-    background: color-mix(in srgb, var(--tt-accent) 18%, transparent);
-    color: var(--tt-accent-text);
-  }
-}
-
-.thread-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.1rem 0.5rem;
-  border-radius: var(--radius-full);
-  font-size: var(--text-3xs);
-  font-weight: 600;
-  letter-spacing: 0.03rem;
-  font-family: var(--font-mono);
-  white-space: nowrap;
-}
-
-.thread-pill--ok {
-  background: color-mix(in srgb, var(--color-success-600) 10%, transparent);
-  /* eslint-disable-next-line local/no-hardcoded-px -- hairline: a 1-device-pixel pill border must not scale with text or it smears at fractional zoom */
-  border: 1px solid color-mix(in srgb, var(--color-success-600) 25%, transparent);
-}
-
-.thread-pill--error {
-  background: color-mix(in srgb, var(--color-error-600) 10%, transparent);
-  /* eslint-disable-next-line local/no-hardcoded-px -- hairline: a 1-device-pixel pill border must not scale with text or it smears at fractional zoom */
-  border: 1px solid color-mix(in srgb, var(--color-error-600) 25%, transparent);
-}
-
 .thread-tool-body {
-  padding: 0.5rem 0.75rem 0.75rem;
+  padding: 0.75rem 0.875rem;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.75rem;
 }
 
 .thread-tool-body__section {
@@ -422,61 +445,30 @@ function formatToolPayload(value: unknown): string {
 
 .thread-tool-body__label {
   font-size: var(--text-3xs);
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.06rem;
+  text-transform: uppercase;
 }
 
 .thread-tool-body__pre {
   margin: 0;
   padding: 0.5rem 0.625rem;
+  /* eslint-disable-next-line local/no-hardcoded-px -- hairline: a 1-device-pixel panel border must not scale with text or it smears at fractional zoom */
+  border-width: 1px;
+  border-style: solid;
   border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--color-text-body) 4%, transparent);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  line-height: 1.45;
+  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 17.5rem;
   overflow: auto;
 }
 
-/* ─── dark mode overrides ─────────────────────────────────────────────────
-   Only what genuinely differs in dark: the accent text step, the slightly
-   stronger accent washes (a translucent tint over a dark surface needs more
-   alpha to read), and the lighter status steps. The row/caret text colours
-   are gone from here — --color-text-secondary is already theme-paired. */
-.dark .thread-tools-thread {
-  /* --tt-accent-text flips via its own token (--color-tool-thread-accent-text). */
-  .thread-tool {
-    background: color-mix(in srgb, var(--tt-accent) 6%, transparent);
-    border-bottom-color: color-mix(in srgb, var(--tt-accent) 20%, transparent);
-  }
-}
-
-.dark .thread-tools-thread .thread-tool--open {
-  background: color-mix(in srgb, var(--tt-accent) 14%, transparent);
-}
-
-.dark .thread-tools-thread {
-  .thread-tool-row {
-    &:hover {
-      background: color-mix(in srgb, var(--tt-accent) 16%, transparent);
-    }
-  }
-}
-
-.dark .thread-tools-thread .thread-tool-row__view:hover {
-  background: color-mix(in srgb, var(--tt-accent) 22%, transparent);
-}
-
-.dark .thread-tools-thread {
-  .thread-pill--ok {
-    background: color-mix(in srgb, var(--color-success-500) 14%, transparent);
-    border-color: color-mix(in srgb, var(--color-success-500) 30%, transparent);
-  }
-
-  .thread-pill--error {
-    background: color-mix(in srgb, var(--color-error-400) 14%, transparent);
-    border-color: color-mix(in srgb, var(--color-error-400) 30%, transparent);
-  }
+.thread-tool-body__key,
+.thread-tool-body__error {
+  font-weight: 600;
 }
 </style>

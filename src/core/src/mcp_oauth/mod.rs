@@ -61,6 +61,7 @@ use url::Url;
 #[cfg(feature = "enterprise")]
 pub use self::check::check;
 pub use self::check::{McpCaller, ServiceAccountCaller, check_in};
+use crate::authz::unavailable::AuthzUnavailable;
 
 pub const ACCESS_READ: u8 = grant::ACCESS_READ;
 pub const ACCESS_ROLE: u8 = grant::ACCESS_ROLE;
@@ -246,13 +247,14 @@ async fn admit_with<P, Fut>(
 ) -> anyhow::Result<Result<Admitted, Refusal>>
 where
     P: FnOnce(String, String, UserRole) -> Fut,
-    Fut: Future<Output = bool>,
+    Fut: Future<Output = Result<bool, AuthzUnavailable>>,
 {
     let (user, role) = match member(org, user_id, reads, now).await? {
         Ok(member) => member,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    if !permitted(org.to_string(), user.email.clone(), role.clone()).await {
+    // An outage is an `Err` callers answer with 503, never `NoMcpAccess`.
+    if !permitted(org.to_string(), user.email.clone(), role.clone()).await? {
         return Ok(Err(Refusal::NoMcpAccess));
     }
     let mut policy = policy::user_policy_by(org, user_id, &user.email, reads).await?;
@@ -380,13 +382,21 @@ fn prune_roles(now: i64) {
 /// The permission POST `{org}/mcp` checks, through the RBAC call its route makes, so consent
 /// follows that row wherever it moves.
 #[cfg(feature = "enterprise")]
-async fn may_call_mcp(org: String, email: String, role: UserRole) -> bool {
+async fn may_call_mcp(
+    org: String,
+    email: String,
+    role: UserRole,
+) -> Result<bool, AuthzUnavailable> {
     holds_on_mcp(&org, &email, role, false, None).await
 }
 
 #[cfg(not(feature = "enterprise"))]
-async fn may_call_mcp(_org: String, _email: String, _role: UserRole) -> bool {
-    true
+async fn may_call_mcp(
+    _org: String,
+    _email: String,
+    _role: UserRole,
+) -> Result<bool, AuthzUnavailable> {
+    Ok(true)
 }
 
 /// `permission` on the object the `{org}/mcp` row names, or the row's own POST mapping for
@@ -398,11 +408,11 @@ async fn holds_on_mcp(
     role: UserRole,
     is_external: bool,
     permission: Option<&str>,
-) -> bool {
+) -> Result<bool, AuthzUnavailable> {
     match mcp_question(org, permission) {
-        Some(auth) if auth.bypass_check => true,
-        Some(auth) => crate::authz::check_permissions(email, auth, role, is_external).await,
-        None => false,
+        Some(auth) if auth.bypass_check => Ok(true),
+        Some(auth) => crate::authz::try_check_permissions(email, auth, role, is_external).await,
+        None => Ok(false),
     }
 }
 
@@ -440,24 +450,33 @@ pub fn grant_check_asked(org: &str, route: &crate::auth::AuthExtractor) -> bool 
 }
 
 /// Whether `user_id` holds `PUT` on the org's MCP permission, which write tools need; `None`
-/// when the user cannot be loaded.
+/// when the user cannot be loaded. An OpenFGA outage is `Err`, not hidden tools.
 #[cfg(feature = "enterprise")]
-pub async fn may_write_tools(org: &str, user_id: &str) -> Option<bool> {
+pub async fn try_may_write_tools(
+    org: &str,
+    user_id: &str,
+) -> Result<Option<bool>, AuthzUnavailable> {
     let Some(user) = crate::users::get_user(Some(org), user_id).await else {
         log::warn!("[MCP] {user_id} not found in {org}; MCP write tools stay hidden");
-        return None;
+        return Ok(None);
     };
-    Some(holds_on_mcp(org, &user.email, user.role, user.is_external, Some("PUT")).await)
+    Ok(Some(
+        holds_on_mcp(org, &user.email, user.role, user.is_external, Some("PUT")).await?,
+    ))
 }
 
 #[cfg(not(feature = "enterprise"))]
-pub async fn may_write_tools(_org: &str, _user_id: &str) -> Option<bool> {
-    Some(true)
+pub async fn try_may_write_tools(
+    _org: &str,
+    _user_id: &str,
+) -> Result<Option<bool>, AuthzUnavailable> {
+    Ok(Some(true))
 }
 
-/// `may_write_tools` for an admitted member, from the role `admit` read on the primary.
+/// `try_may_write_tools` for an admitted member, from the role `admit` read on the primary.
+/// An outage is `Err`, so a grant is never narrowed to read-only by it.
 #[cfg(feature = "enterprise")]
-pub async fn may_write(org: &str, admitted: &Admitted) -> bool {
+pub async fn may_write(org: &str, admitted: &Admitted) -> Result<bool, AuthzUnavailable> {
     let role = admitted.role.clone();
     holds_on_mcp(
         org,
@@ -470,8 +489,8 @@ pub async fn may_write(org: &str, admitted: &Admitted) -> bool {
 }
 
 #[cfg(not(feature = "enterprise"))]
-pub async fn may_write(_org: &str, _admitted: &Admitted) -> bool {
-    true
+pub async fn may_write(_org: &str, _admitted: &Admitted) -> Result<bool, AuthzUnavailable> {
+    Ok(true)
 }
 
 /// The issue-time check `/oauth/token` runs before every issue, and B3's grant check wraps.
@@ -909,8 +928,9 @@ mod tests {
     /// The RBAC answer stands in for OpenFGA, which unit tests run without.
     #[tokio::test]
     async fn consent_needs_the_mcp_permission() {
-        let rbac =
-            |_org: String, _email: String, role: UserRole| async move { role != UserRole::Viewer };
+        let rbac = |_org: String, _email: String, role: UserRole| async move {
+            Ok(role != UserRole::Viewer)
+        };
         for (role, want) in [
             (UserRole::Viewer, Err(Refusal::NoMcpAccess)),
             (UserRole::Editor, Ok(())),

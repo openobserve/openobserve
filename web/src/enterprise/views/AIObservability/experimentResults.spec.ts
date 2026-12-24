@@ -14,13 +14,18 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi } from "vitest";
+
+const { mockTraceTimeRanges } = vi.hoisted(() => ({ mockTraceTimeRanges: vi.fn() }));
+vi.mock("@/services/search", () => ({
+  default: { get_trace_time_ranges: mockTraceTimeRanges },
+}));
 import type { ExperimentResultSlot } from "@/services/llm-experiments.service";
 import {
   experimentScoreSummaryValue,
   experimentScoreValue,
   experimentTraceLocation,
-  filterExperimentResultSlots,
   openExperimentTrace,
+  openLocatedExperimentTrace,
 } from "./experimentResults";
 
 describe("experiment score formatting", () => {
@@ -42,20 +47,6 @@ describe("experiment score formatting", () => {
     );
   });
 });
-
-function slot(overrides: Partial<ExperimentResultSlot>): ExperimentResultSlot {
-  return {
-    rowId: "row-1",
-    logicalId: "case-1",
-    trialIndex: 0,
-    input: null,
-    expectedOutput: null,
-    taskStatus: "pending",
-    execution: null,
-    scores: [],
-    ...overrides,
-  };
-}
 
 describe("experiment result slot filtering", () => {
   it("builds an internal trace target without mutating the Experiment route", () => {
@@ -85,64 +76,43 @@ describe("experiment result slot filtering", () => {
       "noopener,noreferrer",
     );
   });
-  it("keeps pinned order and renders a completed task with a pending score once", () => {
-    const completedWithPendingScore = slot({
-      rowId: "row-b",
-      taskStatus: "ok",
-      execution: { rowId: "row-b", status: "ok" } as ExperimentResultSlot["execution"],
-      scores: [{ scorerId: "quality", scorerVersion: 1, status: "in_progress", score: null }],
-    });
-    const pending = slot({ rowId: "row-a" });
+});
 
-    expect(filterExperimentResultSlots([completedWithPendingScore, pending], "all")).toEqual([
-      completedWithPendingScore,
-      pending,
-    ]);
+describe("SDK experiment traces", () => {
+  const execution = { traceId: "trace-1", timestamp: 4_000_000_000 };
+  const resolve = vi.fn((location: { query: { stream: string } }) => ({
+    href: `/web/traces?stream=${location.query.stream}`,
+  }));
+  const fakeTab = () => ({ opener: {} as unknown, location: { href: "" } }) as unknown as Window;
+
+  it("opens the trace in the stream the customer's app wrote it to", async () => {
+    mockTraceTimeRanges.mockResolvedValueOnce({
+      data: {
+        results: [{ trace_id: "trace-1", stream: "app_traces", status: "found" }],
+        partial_coverage: false,
+      },
+    });
+    const tab = fakeTab();
+    const open = vi.fn(() => tab);
+
+    await openLocatedExperimentTrace("acme", execution, resolve, open);
+
+    expect(mockTraceTimeRanges).toHaveBeenCalledWith({
+      org_identifier: "acme",
+      trace_ids: ["trace-1"],
+      hint_ts: 4_000_000_000,
+    });
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    expect(tab.opener).toBeNull();
+    expect(tab.location.href).toBe("/web/traces?stream=app_traces");
   });
 
-  it("filters execution and score skip reasons including placeholders", () => {
-    const noReference = slot({
-      taskStatus: "skipped",
-      execution: { skipReason: "no_reference" } as ExperimentResultSlot["execution"],
-    });
-    const noTrace = slot({
-      rowId: "row-2",
-      taskStatus: "ok",
-      scores: [
-        {
-          scorerId: "trace",
-          scorerVersion: 1,
-          status: "skipped",
-          score: { skip_reason: "no_trace" },
-        },
-      ],
-    });
-    const error = slot({ rowId: "row-3", taskStatus: "error" });
+  it("falls back to the evaluator stream when the trace is not located", async () => {
+    mockTraceTimeRanges.mockRejectedValueOnce(new Error("boom"));
+    const tab = fakeTab();
 
-    expect(filterExperimentResultSlots([noReference, noTrace, error], "no_reference")).toEqual([
-      noReference,
-    ]);
-    expect(filterExperimentResultSlots([noReference, noTrace, error], "no_trace")).toEqual([
-      noTrace,
-    ]);
-    expect(filterExperimentResultSlots([noReference, noTrace, error], "error")).toEqual([error]);
-  });
+    await openLocatedExperimentTrace("acme", execution, resolve, () => tab);
 
-  it("classifies an ok execution with a failed scorer as error", () => {
-    const scorerError = slot({
-      taskStatus: "ok",
-      execution: { rowId: "row-1", status: "ok" } as ExperimentResultSlot["execution"],
-      scores: [
-        {
-          scorerId: "quality",
-          scorerVersion: 1,
-          status: "error",
-          score: { status: "error", error_message: "scorer exhausted retries" },
-        },
-      ],
-    });
-
-    expect(filterExperimentResultSlots([scorerError], "error")).toEqual([scorerError]);
-    expect(filterExperimentResultSlots([scorerError], "ok")).toEqual([]);
+    expect(tab.location.href).toBe("/web/traces?stream=_evaluator");
   });
 });
