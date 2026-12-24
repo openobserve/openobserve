@@ -106,6 +106,12 @@ describe("SearchResult ANSI log lines", () => {
     expect(cell("body-1").classes().join(" ")).not.toContain("whitespace-pre");
   });
 
+  it("leaves the HTML of a plain cell untouched when wrap is off", async () => {
+    await show(["body"], false);
+    expect(cell("body-0").element.textContent).toBe("  LOG  one   two");
+    expect(cell("body-1").element.textContent).toBe(PLAIN.body);
+  });
+
   it("copies the whole record from source and plain text from an ANSI field", () => {
     const { logLineCopyText } = wrapper.vm;
     expect(logLineCopyText("source", ANSI, ANSI)).toBeUndefined();

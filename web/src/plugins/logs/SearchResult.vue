@@ -598,7 +598,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     #[`cell-${col.id}`]="{ row, value }"
                   >
                     <span
-                      v-if="logsCellHtml(col.id, row)"
+                      v-if="logsCellHtml(col.id, row, value)"
                       class="log-cell-html"
                       :class="[
                         severityFieldTextClass(col.id, value),
@@ -607,7 +607,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :data-test="
                         col.id === logsTimestampCol ? 'log-row-timestamp-value' : undefined
                       "
-                      v-html="logsCellHtml(col.id, row)"
+                      v-html="logsCellHtml(col.id, row, value)"
                     />
                     <span
                       v-else
@@ -3225,13 +3225,14 @@ export default defineComponent({
       return m;
     });
     const logsRowIndex = (row: any): number => logsHitIndexMap.value.get(row) ?? -1;
-    const logsCellHtml = (columnId: string, row: any): string | null => {
+    const logsCellHtml = (columnId: string, row: any, value?: unknown): string | null => {
       // The highlight cache is keyed by row position in the current hits, which stale rows no longer match.
       if (showStaleRows.value) return null;
       const idx = logsRowIndex(row);
       if (idx < 0) return null;
       const html = (processedResults.value as any)[`${columnId}_${idx}`];
-      return html ? fitToRow(html) : null;
+      if (!html) return null;
+      return logLineText(columnId, row, value) === null ? html : fitToRow(html);
     };
 
     const reprocessLogsHighlight = (clearCache: boolean) => {
