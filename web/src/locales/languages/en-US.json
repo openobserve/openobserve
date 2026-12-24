@@ -23781,7 +23781,7 @@
     "environments": {
       "newButton": "New Environment",
       "capReached": "A check can target at most {cap} environments.",
-      "cardEmpty": "No environments yet. Create them under Synthetics → Variables.",
+      "cardEmpty": "No environments yet. Create them under Synthetics → Environments & Variables.",
       "cardLocked": "Selected by a user with access. You can't change it — the check keeps running there.",
       "cardTitle": "Environments",
       "checksCount": "Unused | {count} check | {count} checks",
