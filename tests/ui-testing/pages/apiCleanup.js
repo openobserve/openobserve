@@ -361,6 +361,17 @@ class APICleanup {
         testLogger.warn('Stream schema did not register in time', { streamName, maxWaitMs });
     }
 
+    /** Creates a logs stream by ingesting one row and waits for its schema; the row need not be searchable. */
+    async createLogStreamWithRow(streamName) {
+        const response = await this._fetch(`${ingestBase(this.baseUrl)}/api/${this.org}/${streamName}/_json`, {
+            method: 'POST',
+            headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+            body: JSON.stringify([{ level: 'info', message: 'e2e prefill seed row' }])
+        });
+        if (!response.ok) throw new Error(`createLogStreamWithRow: HTTP ${response.status} — ${await response.text()}`);
+        await this.waitForStreamSchema(streamName);
+    }
+
     /**
      * Fetch all alert templates (prebuilt + custom).
      * @returns {Promise<Array>} Array of template objects

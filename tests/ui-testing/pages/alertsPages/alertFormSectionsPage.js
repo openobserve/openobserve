@@ -38,6 +38,7 @@ export class AlertFormSectionsPage {
         this.page = page;
         this.conditions = new FilterBuilderDriver(page, 'alert-conditions');
         this.l = {
+            formBody: '[data-test="add-alert-form-body"]',
             sectionLocked: (id) => `[data-test="add-alert-section-${id}-locked"]`,
             sectionTitle: (id) => `[data-test="add-alert-section-${id}-title"]`,
             chip: (id) => `[data-test="add-alert-intent-${id}"]`,
@@ -539,6 +540,49 @@ export class AlertFormSectionsPage {
         await expect(this.page.locator(this.l.orgMenuList)).toBeVisible({ timeout: 10000 });
         await this.page.keyboard.press('Escape');
         await expect(this.page.locator(this.l.orgMenuList)).toBeHidden({ timeout: 10000 });
+    }
+
+    /** Holds the stream list and schema answers until release() so a prefill stays loading; whenHeld() resolves once a request is waiting. */
+    async holdStreamLoads() {
+        let release;
+        const gate = new Promise((resolve) => { release = resolve; });
+        let held = 0;
+        const handler = async (route) => {
+            held += 1;
+            await gate;
+            await route.continue();
+        };
+        await this.page.route(/\/api\/[^/]+\/streams(\?.*)?$/, handler);
+        await this.page.route(/\/api\/[^/]+\/streams\/[^/]+\/schema/, handler);
+        const stop = async () => {
+            await this.page.unroute(/\/api\/[^/]+\/streams(\?.*)?$/, handler);
+            await this.page.unroute(/\/api\/[^/]+\/streams\/[^/]+\/schema/, handler);
+        };
+        const whenHeld = () => expect.poll(() => held, { timeout: 30000, message: 'the prefill never asked for the held stream data' }).toBeGreaterThan(0);
+        return { release: () => release(), whenHeld, stop };
+    }
+
+    /** Opens the header name editor and commits `name` with Enter, without waiting for the form body. */
+    async commitHeaderName(name) {
+        const trigger = this.page.locator(ALERT_FORM.nameTrigger);
+        await expect(trigger).toBeVisible({ timeout: 15000 });
+        await trigger.click();
+        const input = this.page.locator(ALERT_FORM.nameInput);
+        await input.fill(name);
+        await input.press('Enter');
+        await expect(input).toHaveCount(0, { timeout: 5000 });
+        await expect(this.page.locator(ALERT_FORM.nameValue)).toHaveText(name, { timeout: 5000 });
+    }
+
+    /** While a prefill loads, only the header stays live: the body is inert and Save is disabled. */
+    async expectPrefillLocked() {
+        await expect(this.page.locator(ALERT_FORM.submit).first()).toHaveAttribute('aria-disabled', 'true', { timeout: 15000 });
+        await expect(this.page.locator(this.l.formBody)).toHaveAttribute('inert', '', { timeout: 5000 });
+    }
+
+    async expectPrefillUnlocked() {
+        await expect(this.page.locator(this.l.formBody)).not.toHaveAttribute('inert', /.*/, { timeout: 30000 });
+        await expect(this.page.locator(ALERT_FORM.submit).first()).not.toHaveAttribute('aria-disabled', 'true', { timeout: 30000 });
     }
 
     /** The form's address before a step that must not leave it. */
