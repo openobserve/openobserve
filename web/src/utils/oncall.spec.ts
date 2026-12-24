@@ -38,6 +38,7 @@ import {
   addPhoneStep,
   matchNumberOf,
   pairingPolls,
+  deviceTestResultKey,
   pairingRefusalOf,
   apiErrorMessage,
   apiErrorStatus,
@@ -2691,6 +2692,19 @@ describe("addPhoneStep", () => {
     );
     expect(pairingRefusalOf({ response: { data: { message: "boom" } } })).toBeNull();
     expect(pairingRefusalOf(new Error("network"))).toBeNull();
+  });
+
+  it.each([
+    ["accepted", "oncall.deviceTestSent"],
+    ["unavailable", "oncall.deviceTestUnavailable"],
+    ["license_expired", "oncall.deviceTestLicenseExpired"],
+    ["rate_limited", "oncall.deviceTestRateLimited"],
+    ["token_invalid", "oncall.deviceTestTokenInvalid"],
+    ["not_sent", "oncall.deviceTestNotSent"],
+    ["constructor", "oncall.deviceTestNotSent"],
+    [undefined, "oncall.deviceTestNotSent"],
+  ])("says what the relay status %s means for a test", (status, want) => {
+    expect(deviceTestResultKey(status)).toBe(want);
   });
 
   it("accepts only a two-digit match number from 10 to 99", () => {
