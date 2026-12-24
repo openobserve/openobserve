@@ -16,7 +16,7 @@
 import { describe, expect, it } from "vitest";
 
 import { absentMetrics, type DbmRowMetrics } from "./instanceMetrics";
-import { healthScalar, healthSortValue } from "./healthScalar";
+import { healthScalar } from "./healthScalar";
 
 const rowMetrics = (over: Partial<DbmRowMetrics> = {}): DbmRowMetrics => ({
   state: "matched",
@@ -97,66 +97,5 @@ describe("healthScalar", () => {
   // carries none at all.
   it("reports absent when there are no metrics on the row at all", () => {
     expect(healthScalar(undefined).state).toBe("absent");
-  });
-});
-
-// ── the sort ─────────────────────────────────────────────────────────────────
-//
-// Descending is "most saturated first". The one rule that is not obvious: an
-// instance whose health is UNKNOWN must not be hidden at the bottom of that
-// sort. A fleet page whose answer to "which needs attention" buries every
-// unreadable instance below every healthy one is the failure this whole slice
-// is about.
-
-describe("healthSortValue", () => {
-  it("ranks a more saturated instance above a less saturated one", () => {
-    const hot = healthSortValue(
-      rowMetrics({ saturation: { state: "measured", used: 95, limit: 100, ratio: 0.95 } }),
-    );
-    const calm = healthSortValue(rowMetrics());
-    expect(hot).toBeGreaterThan(calm);
-  });
-
-  // Unknown health outranks every measured healthy instance under a descending
-  // sort. "I cannot see this instance" is a finding, not a clean bill.
-  it("sorts an instance with no reading ABOVE every measured one", () => {
-    const unknown = healthSortValue(absentMetrics("unmatched", "no-receiver"));
-    const saturated = healthSortValue(
-      rowMetrics({ saturation: { state: "measured", used: 100, limit: 100, ratio: 1 } }),
-    );
-    expect(unknown).toBeGreaterThan(saturated);
-  });
-
-  it("sorts an over-limit instance above every measured one below the limit", () => {
-    const over = healthSortValue(
-      rowMetrics({ saturation: { state: "measured", used: 150, limit: 100, ratio: 1.5 } }),
-    );
-    const under = healthSortValue(
-      rowMetrics({ saturation: { state: "measured", used: 99, limit: 100, ratio: 0.99 } }),
-    );
-    expect(over).toBeGreaterThan(under);
-    // ...and still below unknown, which remains the top of the column.
-    expect(healthSortValue(absentMetrics("no-data", null))).toBeGreaterThan(over);
-  });
-
-  // A MySQL instance can never produce a ratio, so ranking it by its raw count
-  // would put a 400-connection MySQL host above a Postgres host at 99% of its
-  // limit — comparing a count with a share. It joins the unknowns instead.
-  it("sorts a count with no published limit with the unknowns, not by its count", () => {
-    const mysql = healthSortValue(
-      rowMetrics({ saturation: { state: "no-limit", used: 400, limit: null, ratio: null } }),
-    );
-    const unknown = healthSortValue(absentMetrics("no-data", null));
-    expect(mysql).toBe(unknown);
-  });
-
-  it("gives every row a finite number, so the comparator cannot produce NaN", () => {
-    for (const value of [
-      healthSortValue(rowMetrics()),
-      healthSortValue(absentMetrics("no-data", null)),
-      healthSortValue(undefined),
-    ]) {
-      expect(Number.isFinite(value)).toBe(true);
-    }
   });
 });

@@ -20,6 +20,7 @@ import { defineComponent } from "vue";
 import i18n from "@/locales";
 import slack from "@/services/slack";
 import SlackSelfHostedWizard from "./SlackSelfHostedWizard.vue";
+import SecretPicker from "@/components/secrets/SecretPicker.vue";
 import {
   FAKE_APP_TOKEN,
   FAKE_CONFIG_ACCESS_TOKEN,
@@ -437,6 +438,30 @@ describe("SlackSelfHostedWizard Step 2", () => {
         command: "/o2",
       }),
     );
+  });
+
+  it("offers the secret picker only on the client secret and saves it as a reference", async () => {
+    const w = await toStep2();
+    await w.find('[data-test="slack-wizard-manual"]').trigger("click");
+    await flushPromises();
+    const pickers = w.findAllComponents(SecretPicker);
+    expect(pickers.map((p) => p.props("dataTest"))).toEqual(["slack-wizard-client-secret-picker"]);
+    pickers[0].vm.$emit("pick", "SLACK_CLIENT");
+    await w.find('[data-test="slack-wizard-client-id"] input').setValue("1.2");
+    await w.find('[data-test="slack-wizard-create-form"]').trigger("submit");
+    await vi.waitFor(() =>
+      expect(slack.createInstallation).toHaveBeenCalledWith(
+        "acme",
+        expect.objectContaining({ client_secret: "{{secrets.SLACK_CLIENT}}" }),
+      ),
+    );
+  });
+
+  it("says a typed reference can't go in the configuration token", async () => {
+    const w = await toStep2();
+    await w.find('[data-test="slack-wizard-config-token"] input').setValue("{{secrets.CFG}}");
+    await flushPromises();
+    expect(w.text()).toContain("This field can't hold a secret.");
   });
 
   it("issue 3608: the slash command follows the app name until the user types one, and both reach Slack", async () => {

@@ -79,20 +79,6 @@ export function liveChatStatus(
   return settled ? chatStatusOf({ ...row, activeTurn: false }, turn) : status;
 }
 
-/** A failed chat is at rest, so only a chat that still answers or waits is in progress. */
-export function isInProgress(status: ChatStatus | null): boolean {
-  return status === "needs_you" || status === "answering";
-}
-
-/** In-progress chats first, each set keeping its own order. */
-export function inProgressFirst<T>(
-  rows: readonly T[],
-  statusOf: (row: T) => ChatStatus | null,
-): T[] {
-  const live = rows.filter((row) => isInProgress(statusOf(row)));
-  return [...live, ...rows.filter((row) => !isInProgress(statusOf(row)))];
-}
-
 /** The title a rename starts from: a cut title's trailing ellipsis is display, not part of the name. */
 export function editableTitle(title: string): string {
   return title.replace(/\s*(…|\.\.\.)\s*$/u, "");

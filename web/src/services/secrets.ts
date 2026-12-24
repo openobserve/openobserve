@@ -37,19 +37,28 @@ export interface SecretItem {
   locator: string;
   version: string;
   json_key: string;
-  allowed_hosts: string[];
   created_by: string;
   updated_by: string;
   created_at: number;
   updated_at: number;
   has_value: boolean;
   used_by: SecretUsedBy;
+  /** Whether the caller may put this secret in a ref; listing it needs a different right. */
+  can_use: boolean;
+  /** Absent from an older server; treated as false, so the row hides the action. */
+  can_update?: boolean;
+  can_delete?: boolean;
+}
+
+export interface SecretListResponse {
+  secrets: SecretItem[];
+  /** Whether the caller may create a secret; absent means yes. */
+  can_create?: boolean;
 }
 
 export interface CreateSecretRequest {
   name: string;
   description: string;
-  allowed_hosts: string[];
   local?: { value: string };
   pointer?: { backend_id: string; locator: string; version: string; json_key: string };
 }
@@ -57,7 +66,6 @@ export interface CreateSecretRequest {
 /** Absent keys keep their value; name, source and backend_id are never sent. */
 export interface UpdateSecretRequest {
   description?: string;
-  allowed_hosts?: string[];
   value?: string;
   locator?: string;
   version?: string;
@@ -115,7 +123,7 @@ const backend = (org: string, id: string) => `${backends(org)}/${encodeURICompon
 const quiet = { silentForbidden: true };
 
 const secrets = {
-  list: (org: string) => http().get<{ secrets: SecretItem[] }>(base(org), quiet),
+  list: (org: string) => http().get<SecretListResponse>(base(org), quiet),
   create: (org: string, body: CreateSecretRequest) => http().post(base(org), body, quiet),
   update: (org: string, id: string, body: UpdateSecretRequest) =>
     http().put(one(org, id), body, quiet),

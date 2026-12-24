@@ -184,7 +184,6 @@ export default defineComponent({
     const organization = ref({});
     const showAddOrganizationDialog = ref(false);
     const showJoinOrganizationDialog = ref(false);
-    const showOrgAPIKeyDialog = ref(false);
     const organizationAPIKey = ref("");
     const filterQuery = toRef(
       useListViewState("iam-organizations", { filterQuery: "" }),
@@ -363,23 +362,6 @@ export default defineComponent({
             //     (v) =>
             //       v.user_id === store.state.currentuser.id && v.role === "admin",
             //   );
-
-            //   // If invited, pass props to inviteTeam function
-            //   // if (
-            //   //   router.currentRoute.value.query.action === "invite" &&
-            //   //   data.identifier === router.currentRoute.value.query.id
-            //   // ) {
-            //   //   const props = {
-            //   //     row: {
-            //   //       id: data.id,
-            //   //       name: data.name,
-            //   //       identifier: data.identifier,
-            //   //       role: data.role,
-            //   //       member_lists: [],
-            //   //     },
-            //   //   };
-            //   //   inviteTeam(props);
-            //   // }
 
             //   const role = memberrole.length ? memberrole[0].role : "member";
 
@@ -568,7 +550,6 @@ export default defineComponent({
       t,
       store,
       router,
-      config,
       loading,
       forbidden,
       lastUpdatedAt,
@@ -579,7 +560,6 @@ export default defineComponent({
       isCurrentOrganization,
       showAddOrganizationDialog,
       showJoinOrganizationDialog,
-      showOrgAPIKeyDialog,
       organizationAPIKey,
       addOrganization,
       getOrganizations,
@@ -588,10 +568,8 @@ export default defineComponent({
       hideAddOrgDialog,
       onDrawerOpenChange,
       renameOrganization,
-      canDeleteOrg,
       deleteOrganization,
       toBeUpdatedOrganization,
-      switchOrganization,
       switchToCreatedOrganization,
     };
   },

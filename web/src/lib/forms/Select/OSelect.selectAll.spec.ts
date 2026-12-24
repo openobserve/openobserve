@@ -74,6 +74,44 @@ describe("OSelect allSelectedLabel", () => {
     }
   });
 
+  it("tells the Select all row apart from ticking the last option by hand", async () => {
+    await open({ modelValue: ["p1", "p2"] });
+    (document.body.querySelector('[data-test-value="p3"]') as HTMLElement).click();
+    await flushPromises();
+    expect(wrapper.emitted("update:modelValue")?.at(-1)?.[0]).toEqual(["p1", "p2", "p3"]);
+    expect(wrapper.emitted("select-all")).toBeUndefined();
+
+    (document.body.querySelector('[data-test="o-select-all"]') as HTMLElement).click();
+    await flushPromises();
+    expect(wrapper.emitted("update:modelValue")?.at(-1)?.[0]).toEqual(["p1", "p2", "p3"]);
+    expect(wrapper.emitted("select-all")).toHaveLength(1);
+  });
+
+  it("does not report select-all when the row clears a full selection", async () => {
+    await open({ modelValue: ["p1", "p2", "p3"] });
+    (document.body.querySelector('[data-test="o-select-all"]') as HTMLElement).click();
+    await flushPromises();
+    expect(wrapper.emitted("update:modelValue")?.at(-1)?.[0]).toEqual([]);
+    expect(wrapper.emitted("select-all")).toBeUndefined();
+  });
+
+  it("reads and toggles the Select all row by selectAllChecked when a consumer sets it", async () => {
+    await open({ modelValue: ["p1", "p2", "p3"], selectAllChecked: false });
+    const master = document.body.querySelector('[data-test="o-select-all"]') as HTMLElement;
+    expect(master.getAttribute("aria-checked")).toBe("mixed");
+
+    master.click();
+    await flushPromises();
+    expect(wrapper.emitted("select-all")).toHaveLength(1);
+
+    await wrapper.setProps({ selectAllChecked: true });
+    expect(master.getAttribute("aria-checked")).toBe("true");
+    master.click();
+    await flushPromises();
+    expect(wrapper.emitted("update:modelValue")?.at(-1)?.[0]).toEqual([]);
+    expect(wrapper.emitted("select-all")).toHaveLength(1);
+  });
+
   it("unchecking one option after a full selection emits the remaining explicit list", async () => {
     await open({ modelValue: ["p1", "p2", "p3"], allSelectedLabel: "All panels" });
     (document.body.querySelector('[data-test-value="p2"]') as HTMLElement).click();

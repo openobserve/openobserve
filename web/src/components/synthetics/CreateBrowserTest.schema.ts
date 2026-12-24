@@ -67,13 +67,6 @@ export const makeBrowserCheckGateSchema = (t: Translate) =>
     url: httpUrlOrTemplate(t),
   });
 
-export type BrowserCheckGateForm = z.infer<ReturnType<typeof makeBrowserCheckGateSchema>>;
-
-export const browserCheckGateDefaults = (): BrowserCheckGateForm => ({
-  name: "",
-  url: "",
-});
-
 export const makeBrowserCheckSaveSchema = (t: Translate) =>
   z
     .object({
@@ -217,5 +210,3 @@ export const makeBrowserCheckSaveSchema = (t: Translate) =>
         }
       }
     });
-
-export type BrowserCheckSaveForm = z.infer<ReturnType<typeof makeBrowserCheckSaveSchema>>;

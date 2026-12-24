@@ -1,10 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  validateTemplateBody,
-  getTemplateValidationErrorMessage,
-  PLACEHOLDER_SYNTAX_DOCS,
-  TEMPLATE_EXAMPLES,
-} from "./validation";
+import { validateTemplateBody } from "./validation";
 
 describe("validateTemplateBody", () => {
   describe("Basic placeholder tests", () => {
@@ -186,76 +181,5 @@ describe("validateTemplateBody", () => {
       expect(result.valid).toBe(true);
       expect(result.transformed).toBe('{"value": 0}');
     });
-  });
-});
-
-describe("getTemplateValidationErrorMessage", () => {
-  it("should return user-friendly error message", () => {
-    const message = getTemplateValidationErrorMessage();
-    expect(message).toContain("Please enter valid JSON");
-    expect(message).toContain("Placeholders");
-    expect(message).toContain("{value}");
-    expect(message).toContain('"{name}"');
-  });
-});
-
-describe("PLACEHOLDER_SYNTAX_DOCS", () => {
-  it("should have documentation for numeric placeholders", () => {
-    expect(PLACEHOLDER_SYNTAX_DOCS.numeric).toBeDefined();
-    expect(PLACEHOLDER_SYNTAX_DOCS.numeric.syntax).toBe("{placeholder}");
-  });
-
-  it("should have documentation for string placeholders", () => {
-    expect(PLACEHOLDER_SYNTAX_DOCS.string).toBeDefined();
-    expect(PLACEHOLDER_SYNTAX_DOCS.string.syntax).toBe('"{placeholder}"');
-  });
-
-  it("should have documentation for special syntax", () => {
-    expect(PLACEHOLDER_SYNTAX_DOCS.special).toBeDefined();
-    expect(PLACEHOLDER_SYNTAX_DOCS.special.example).toContain("rows:10");
-  });
-
-  it("should have documentation for arrays", () => {
-    expect(PLACEHOLDER_SYNTAX_DOCS.arrays).toBeDefined();
-    expect(PLACEHOLDER_SYNTAX_DOCS.arrays.syntax).toContain("[{item}");
-  });
-
-  it("should have documentation for nested structures", () => {
-    expect(PLACEHOLDER_SYNTAX_DOCS.nested).toBeDefined();
-    expect(PLACEHOLDER_SYNTAX_DOCS.nested.example).toContain("metrics");
-  });
-});
-
-describe("TEMPLATE_EXAMPLES", () => {
-  it("should have valid example templates", () => {
-    expect(TEMPLATE_EXAMPLES.length).toBeGreaterThan(0);
-
-    TEMPLATE_EXAMPLES.forEach((example) => {
-      expect(example.name).toBeDefined();
-      expect(example.template).toBeDefined();
-      expect(example.description).toBeDefined();
-
-      // Each example should be valid
-      const result = validateTemplateBody(example.template);
-      expect(result.valid).toBe(true);
-    });
-  });
-
-  it("should have simple alert example", () => {
-    const simpleAlert = TEMPLATE_EXAMPLES.find((e) => e.name === "Simple Alert");
-    expect(simpleAlert).toBeDefined();
-    expect(simpleAlert?.template).toContain("{alert_name}");
-  });
-
-  it("should have metrics array example", () => {
-    const metricsArray = TEMPLATE_EXAMPLES.find((e) => e.name === "Metrics Array");
-    expect(metricsArray).toBeDefined();
-    expect(metricsArray?.template).toContain("__name__");
-  });
-
-  it("should have complex nested example", () => {
-    const complexNested = TEMPLATE_EXAMPLES.find((e) => e.name === "Complex Nested");
-    expect(complexNested).toBeDefined();
-    expect(complexNested?.template).toContain("metrics");
   });
 });

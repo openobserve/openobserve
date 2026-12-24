@@ -201,6 +201,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #actions>
         <template v-if="incidentDetails">
           <OButton
+            v-if="autoResolveShown"
+            variant="outline"
+            size="sm"
+            icon-left="build"
+            data-test="incident-autoresolve-triage"
+            @click="triageWithAutoResolve"
+          >
+            {{
+              autoResolveLiveRunId
+                ? t("autoresolve.incident.viewRun")
+                : t("autoresolve.incident.triage")
+            }}
+          </OButton>
+          <OButton
             v-if="incidentDetails.status === 'open'"
             variant="primary"
             size="sm"
@@ -338,6 +352,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :incident-events="analysisCaseId ? null : rcaIncidentEvents"
               :from-case="rcaFromCase"
               :linked-cases="rcaLinkedCases"
+              :autoresolve-compose="autoResolveCompose"
               @trigger-rca="triggerRca"
               @cancel-rca="cancelRca"
               @view-run="viewRcaRun"
@@ -613,21 +628,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                     </li>
                                   </ul>
                                 </OPopover>
-                                <OTooltip
+                                <OButton
                                   v-if="mapBuilt"
-                                  :content="tracesLockedReason"
-                                  :disabled="!tracesLocked"
+                                  variant="ghost-primary"
+                                  size="xs"
+                                  data-test="incident-overview-service-graph"
+                                  @click="openServiceGraph"
+                                  >{{ t("alerts.incidents.overview.serviceGraph") }}</OButton
                                 >
-                                  <OButton
-                                    variant="ghost-primary"
-                                    size="xs"
-                                    :icon-left="tracesLocked ? 'lock' : undefined"
-                                    :aria-disabled="tracesLocked || undefined"
-                                    data-test="incident-overview-service-graph"
-                                    @click="openServiceGraph"
-                                    >{{ t("alerts.incidents.overview.serviceGraph") }}</OButton
-                                  >
-                                </OTooltip>
                               </span>
                             </dd>
                           </template>
@@ -1294,6 +1302,7 @@ import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import {
   defineComponent,
+  nextTick,
   ref,
   watch,
   computed,
@@ -1868,11 +1877,9 @@ export default defineComponent({
 
     // Metrics and Traces stay empty for a finding, so only incidents with alerts show them.
     const { openMap, mapBuilt } = useMapIncidentNav();
-    const { locked: tracesLocked, lockedReason: tracesLockedReason } = useLicenseLock("traces");
-    // The Service map reads the service graph, which is licensed with Traces.
-    const serviceMapShown = computed(() => mapBuilt && !tracesLocked.value);
+    const { locked: tracesLocked } = useLicenseLock("traces");
     const shownTabs = computed<IncidentTab[]>(() => {
-      const tabs = serviceMapShown.value
+      const tabs = mapBuilt
         ? tabOrder.value
         : tabOrder.value.filter((tab) => tab !== "serviceGraph");
       return isFinding.value
@@ -1943,7 +1950,7 @@ export default defineComponent({
     };
     const openServiceGraph = () => {
       const [first] = services.value;
-      if (tracesLocked.value || !first) return;
+      if (!first) return;
       void openMap(incidentDetails.value ?? undefined);
     };
     // The service dimension is the Services affected row, so it is not listed twice.
@@ -2096,6 +2103,38 @@ export default defineComponent({
     // J5: this routed page hands Ask to MainLayout; a new chat with the analysis attached.
     const askAboutRca = (payload: RcaAskPayload) => emit("sendToAiChat", payload);
 
+    // No answer means AutoResolve is off or refused the person, and then nothing of it is drawn.
+    const autoResolveShown = computed(() => !!autoresolveResponse.data.value);
+    const autoResolveLiveRunId = computed(() => {
+      const run = autoresolveResponse.data.value?.run;
+      return run?.live ? run.run_id : null;
+    });
+    const autoResolveCompose = ref(0);
+    const autoResolveComposeAsked = ref(false);
+    // The section mounts with the loaded incident's Analysis tab, so a request waits for both.
+    watch(
+      () => autoResolveComposeAsked.value && !loading.value && !!incidentDetails.value,
+      async (ready) => {
+        if (!ready) return;
+        autoResolveComposeAsked.value = false;
+        activeTab.value = "incidentAnalysis";
+        await nextTick();
+        autoResolveCompose.value++;
+      },
+    );
+    const triageWithAutoResolve = () => {
+      const runId = autoResolveLiveRunId.value;
+      if (!runId) {
+        autoResolveComposeAsked.value = true;
+        return;
+      }
+      void router.push({
+        name: "autoresolveRun",
+        params: { id: runId },
+        query: { org_identifier: incidentOrgId.value },
+      });
+    };
+
     // A run that starts or ends adds an AI event to the Activity timeline.
     watch([() => rcaSummary.value?.run_id, () => rcaSummary.value?.state], () => {
       timelineRefreshTrigger.value++;
@@ -2114,30 +2153,6 @@ export default defineComponent({
         }
       }
       return Array.from(sources);
-    });
-
-    // Correlation Type
-    const correlationType = computed(() => {
-      if (!incidentDetails.value?.correlation_reason) return "Unknown";
-
-      // The correlation_reason field contains the type
-      const reason = incidentDetails.value.correlation_reason.toLowerCase();
-      if (reason.includes("temporal")) {
-        return "Temporal";
-      } else if (reason.includes("spatial")) {
-        return "Spatial";
-      }
-      return incidentDetails.value.correlation_reason;
-    });
-
-    const correlationTooltip = computed(() => {
-      const type = correlationType.value;
-      if (type === "Temporal") {
-        return t("alerts.incidents.correlationTooltipTemporal");
-      } else if (type === "Spatial") {
-        return t("alerts.incidents.correlationTooltipSpatial");
-      }
-      return t("alerts.incidents.correlationTooltipDefault");
     });
 
     // Fetch correlated telemetry streams
@@ -2490,13 +2505,13 @@ export default defineComponent({
           if (incidentIdFromUrl.trim().length > 0) {
             // `?tab=<tab>` opens the page on that tab (`incidentAnalysis` from the list's AI analysis cell).
             // The key is consumed once: dropping it keeps a later reload on the tab the user chose.
-            const { tab, ...restQuery } = router.currentRoute.value.query;
+            const { tab, autoresolve, ...restQuery } = router.currentRoute.value.query;
             // The page is reused across incidents, so another incident opens on the first tab.
             if (previousId && previousId !== incidentIdFromUrl) activeTab.value = tabOrder.value[0];
-            if (tab !== undefined) {
-              if (isIncidentTab(tab)) {
-                activeTab.value = tab;
-              }
+            if (isIncidentTab(tab)) activeTab.value = tab;
+            // `?autoresolve=new` asks for the AutoResolve new-run box; it is consumed once, like `tab`.
+            if (autoresolve === "new") autoResolveComposeAsked.value = true;
+            if (tab !== undefined || autoresolve !== undefined) {
               void router.replace({ query: restQuery });
             }
             loadDetails(incidentIdFromUrl);
@@ -3012,7 +3027,6 @@ export default defineComponent({
       shownServices,
       moreServices,
       tracesLocked,
-      tracesLockedReason,
       serviceRoute,
       mapBuilt,
       openServiceGraph,
@@ -3079,6 +3093,10 @@ export default defineComponent({
       cancelRca,
       resumeRca,
       askAboutRca,
+      autoResolveShown,
+      autoResolveLiveRunId,
+      autoResolveCompose,
+      triageWithAutoResolve,
       isDarkMode,
       activeTab,
       tabOrder,
@@ -3102,9 +3120,6 @@ export default defineComponent({
       ftsFields,
       incidentContextData,
       externalSources,
-      correlationType,
-      correlationTooltip,
-      getSemanticGroupDisplayName,
       refreshCorrelation,
       correlationLocked,
       correlationLockedReason,
@@ -3114,7 +3129,6 @@ export default defineComponent({
       resolveIncident,
       reopenIncident,
       isEditingTitle,
-      cancelTitleEdit,
       saveTitleEdit,
       triggerRca,
       editableStatus,
@@ -3131,7 +3145,6 @@ export default defineComponent({
       findingEndUs,
       shownTabs,
       findingFactsShown,
-      dimensionRows,
       tableTriggers,
       getStatusLabel,
       formatPeriod,

@@ -189,5 +189,5 @@ export const usePlaylistPage = (options: UsePlaylistPageOptions) => {
 
   const position = computed(() => ({ index, count }));
 
-  return { active, missing, leaving, position, reportMissing, reportError, stop };
+  return { active, missing, leaving, position, reportMissing, reportError };
 };

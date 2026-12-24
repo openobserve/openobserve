@@ -440,6 +440,7 @@ pub async fn get_roles(
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
         (status = 400, description = "Invalid role name, permission or user id; nothing is applied if any entry is invalid", content_type = "application/json", body = ()),
+        (status = 404, description = "No role of this name exists; nothing is applied", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -461,7 +462,7 @@ pub async fn update_role(
     ) {
         return MetaHttpResponse::bad_request(msg);
     }
-    match o2_openfga::authorizer::roles::update_role(
+    let updated = o2_openfga::authorizer::roles::update_existing_role(
         &org_id,
         &role_id,
         update_role.add,
@@ -469,11 +470,8 @@ pub async fn update_role(
         update_role.add_users,
         update_role.remove_users,
     )
-    .await
-    {
-        Ok(_) => MetaHttpResponse::ok("Role updated successfully"),
-        Err(e) => failure_response(&e, "Failed to update role"),
-    }
+    .await;
+    role_update_response(updated)
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -1573,6 +1571,17 @@ fn failure_response(e: &anyhow::Error, failure: &str) -> Response {
 }
 
 #[cfg(feature = "enterprise")]
+fn role_update_response(updated: Result<(), anyhow::Error>) -> Response {
+    match updated {
+        Ok(()) => MetaHttpResponse::ok("Role updated successfully"),
+        Err(e) if e.is::<o2_openfga::authorizer::roles::RoleNotFound>() => {
+            MetaHttpResponse::not_found("Role not found")
+        }
+        Err(e) => failure_response(&e, "Failed to update role"),
+    }
+}
+
+#[cfg(feature = "enterprise")]
 fn is_storable_name(object_type: &str, org_id: &str, name: &str) -> bool {
     // Shape only: an empty name was storable before, so such a role or group must stay deletable.
     o2_openfga::authorizer::is_valid_tuple_object(&format!("{object_type}:{org_id}/{name}"))
@@ -1790,6 +1799,22 @@ mod tests {
             let resp = update_role(Path(("test_org".to_string(), "test_role".to_string()))).await;
             assert_eq!(extract_status_code(&resp), StatusCode::FORBIDDEN);
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn an_update_of_a_missing_role_is_a_404_and_other_failures_a_500() {
+        let missing =
+            super::role_update_response(Err(o2_openfga::authorizer::roles::RoleNotFound.into()));
+        assert_eq!(extract_status_code(&missing), StatusCode::NOT_FOUND);
+        assert_eq!(response_json(missing).await["message"], "Role not found");
+        let failed = super::role_update_response(Err(anyhow::anyhow!("400 from OpenFGA")));
+        assert_eq!(
+            extract_status_code(&failed),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        let updated = super::role_update_response(Ok(()));
+        assert_eq!(extract_status_code(&updated), StatusCode::OK);
     }
 
     #[tokio::test]

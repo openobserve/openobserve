@@ -123,6 +123,7 @@ export class MetricsBuilderPage {
         this.dashboardDropdownOptions = page.locator('[data-test="dashboard-dropdown-dashboard-selection-option"]');
 
         this.tabDropdown = page.locator('[data-test="dashboard-dropdown-tab-selection"]');
+        this.tabSelectionTrigger = page.locator('[data-test="dashboard-dropdown-tab-selection-trigger"]');
         this.tabDropdownPopover = page.locator('[data-test="dashboard-dropdown-tab-selection-popover"]');
         this.tabDropdownOptions = page.locator('[data-test="dashboard-dropdown-tab-selection-option"]');
 
@@ -158,8 +159,12 @@ export class MetricsBuilderPage {
         // Step value `-field` variant (OInput inner native input)
         this.stepValueFieldInput = page.locator('[data-test="dashboard-promql-builder-step-value-field"]');
 
-        // Dashboard dropdown OInput inner input
-        this.dashboardDropdownFieldInput = page.locator('[data-test="dashboard-dropdown-dashboard-selection-field"]').first();
+        this.dashboardDropdownFieldInput = page.locator('[data-test="dashboard-dropdown-dashboard-selection-search"]').first();
+        this.dashboardSelectionTrigger = page.locator('[data-test="dashboard-dropdown-dashboard-selection-trigger"]');
+
+        this.addQueryTabBtn = page.locator('[data-test="dashboard-panel-query-tab-add"]');
+        this.addFormulaTabBtn = page.locator('[data-test="dashboard-panel-query-tab-add-formula"]');
+        this.queryTabs = page.locator('[role="tab"][data-test^="dashboard-panel-query-tab-"]');
 
         // New dashboard name input `-field` variant
         this.newDashboardNameFieldInput = page.locator('[data-test="add-dashboard-name-field"]').first();
@@ -298,6 +303,18 @@ export class MetricsBuilderPage {
             return true;
         }
         return false;
+    }
+
+    /** Adds a query tab, or a formula tab, and waits until it is the active tab. */
+    async addQueryTab({ formula = false } = {}) {
+        const button = formula ? this.addFormulaTabBtn : this.addQueryTabBtn;
+        const index = await this.queryTabs.count();
+        const added = this.page.locator(`[data-test="dashboard-panel-query-tab-${index}"]`);
+        await expect(async () => {
+            // A click landing while the editor's blur re-lays out the toolbar is dropped; re-click only while the tab is still missing.
+            if (await this.queryTabs.count() === index) await button.click();
+            await expect(added).toHaveAttribute('data-state', 'active', { timeout: 3000 });
+        }).toPass({ timeout: 20000 });
     }
 
     /**
@@ -998,6 +1015,8 @@ export class MetricsBuilderPage {
      */
     async clickDashboardAdd() {
         if (!await this.dashboardAddBtn.isVisible({ timeout: 3000 })) return false;
+        // Add is refused, with the dialog left open, until the picked dashboard's tabs have loaded.
+        await expect(this.tabSelectionTrigger).toHaveAttribute('data-test-selected-value', /.+/, { timeout: 30000 });
         // Add-to-Dashboard primary button is disabled until folder + dashboard
         // + tab are picked; poll until the disabled state clears, otherwise the
         // click is a no-op and the drawer never closes.
@@ -1343,33 +1362,37 @@ export class MetricsBuilderPage {
             await this.folderDropdown.click();
             await this.folderPopover.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
             const option = this.page.locator(`[data-test="index-dropdown-stream_type-option"][data-test-value="${folderName}"]`).first();
-            if (await option.isVisible({ timeout: 3000 }).catch(() => false)) {
+            // The folder list can still be loading when the menu opens, and a menu left open covers the dashboard dropdown.
+            if (await option.waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false)) {
                 await option.click();
                 await this.folderPopover.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
                 return true;
             }
+            await this.page.keyboard.press('Escape');
         }
         return false;
     }
 
     /**
      * Select a dashboard from the dashboard dropdown in Add to Dashboard dialog
-     * @param {string} dashboardName
+     * @param {string} dashboardName - option value, i.e. the dashboard id
+     * @param {string} [searchText] - dashboard title to type into the search box; omitted means no search
      */
-    async selectDashboardInDialog(dashboardName) {
-        if (await this.dashboardDropdown.isVisible({ timeout: 5000 }).catch(() => false)) {
-            await this.dashboardDropdown.click();
+    async selectDashboardInDialog(dashboardName, searchText) {
+        const dropdownShown = await this.dashboardDropdown.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false);
+        if (dropdownShown) {
+            await this.dashboardSelectionTrigger.click();
             await this.dashboardDropdownPopover.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
 
-            // OSelect popover search: Ctrl+A → Backspace → fill
-            if (await this.dashboardDropdownFieldInput.isVisible({ timeout: 1500 }).catch(() => false)) {
+            // OSelect filters by label, not by the id in data-test-value, so only a title may be typed.
+            if (searchText && await this.dashboardDropdownFieldInput.waitFor({ state: 'visible', timeout: 1500 }).then(() => true, () => false)) {
                 await this.dashboardDropdownFieldInput.press('ControlOrMeta+a').catch(() => {});
                 await this.dashboardDropdownFieldInput.press('Backspace').catch(() => {});
-                await this.dashboardDropdownFieldInput.fill(dashboardName);
+                await this.dashboardDropdownFieldInput.fill(searchText);
             }
 
             const option = this.page.locator(`[data-test="dashboard-dropdown-dashboard-selection-option"][data-test-value="${dashboardName}"]`).first();
-            if (await option.isVisible({ timeout: 3000 }).catch(() => false)) {
+            if (await expect(option).toBeVisible({ timeout: 10000 }).then(() => true, () => false)) {
                 await option.click();
                 await this.dashboardDropdownPopover.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
                 return true;
@@ -1400,8 +1423,8 @@ export class MetricsBuilderPage {
         // Now click the tab dropdown normally
         await this.tabDropdown.click();
         await this.tabDropdownPopover.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
-        const option = this.page.locator(`[data-test="dashboard-dropdown-tab-selection-option"][data-test-value="${tabName}"]`).first();
-        if (await option.isVisible({ timeout: 3000 }).catch(() => false)) {
+        const option = this.tabDropdownOptions.filter({ hasText: tabName }).first();
+        if (await option.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false)) {
             await option.click();
             await this.tabDropdownPopover.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
             return true;

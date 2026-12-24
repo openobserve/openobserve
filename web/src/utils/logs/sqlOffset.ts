@@ -19,15 +19,3 @@ export function isOffsetOnlyLimit(
 ) {
   return limit?.seperator === "offset" && Array.isArray(limit.value) && limit.value.length === 1;
 }
-
-const TRAILING_OFFSET = /\s+OFFSET\s+(\d+)\s*;?\s*$/i;
-const TRAILING_LIMIT = /\blimit\s+\d+\s*$/i;
-
-/** Splits a trailing OFFSET off a query with no LIMIT; the count of its rows must not skip rows. */
-export function splitTrailingOffset(sql: string): { sql: string; offset: number } {
-  const match = TRAILING_OFFSET.exec(sql);
-  if (!match) return { sql, offset: 0 };
-  const rest = sql.slice(0, match.index);
-  if (TRAILING_LIMIT.test(rest)) return { sql, offset: 0 };
-  return { sql: rest, offset: Number(match[1]) };
-}

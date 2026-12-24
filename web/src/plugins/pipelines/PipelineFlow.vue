@@ -54,19 +54,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @dragleave="onDragLeave"
     class="basic-flow"
   >
-    <!-- <template #edge-button="buttonEdgeProps">
-      <EdgeWithButton
-        :id="buttonEdgeProps.id"
-        :source-x="buttonEdgeProps.sourceX"
-        :source-y="buttonEdgeProps.sourceY"
-        :target-x="buttonEdgeProps.targetX"
-        :target-y="buttonEdgeProps.targetY"
-        :source-position="buttonEdgeProps.sourcePosition"
-        :target-position="buttonEdgeProps.targetPosition"
-        :marker-end="buttonEdgeProps.markerEnd"
-        :style="buttonEdgeProps.style"
-      />
-    </template> -->
     <template #edge-custom="customEdgeProps">
       <FlowEdge
         :id="customEdgeProps.id"
@@ -170,11 +157,7 @@ import type { VueFlowStore } from "@vue-flow/core";
 import { ControlButton } from "@vue-flow/controls";
 import FlowControls from "@/components/flow/FlowControls.vue";
 // import vueFlowConfig from "./vueFlowConfig";
-// Shared, token-driven canvas styling — the SAME file the workflow canvas
-// imports, so the two canvases cannot drift. It owns the vue-flow node chrome
-// and the input/default/output role colours (including their dark variants);
-// PipelineEditor.vue used to carry a private copy of those rules, which is why
-// the two editors' nodes rendered differently in dark mode.
+// Token-driven canvas styling: vue-flow node chrome and the input/default/output role colours.
 import "@/components/flow/flow-canvas.css";
 import CustomNode from "./CustomNode.vue";
 import FlowEdge from "@/components/flow/FlowEdge.vue";
@@ -202,7 +185,6 @@ export default {
   setup() {
     const { t } = useI18nTyped();
     const {
-      onDragStart,
       onDragOver,
       onDrop,
       onDragLeave,
@@ -306,7 +288,6 @@ export default {
 
     return {
       pipelineObj,
-      onDragStart,
       onDragOver,
       onDrop,
       onDragLeave,

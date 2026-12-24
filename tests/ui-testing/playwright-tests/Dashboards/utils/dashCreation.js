@@ -401,24 +401,17 @@ export async function cleanupTestDashboard(page, pm, dashboardName) {
  *
  * @param {import('@playwright/test').Page} page - Playwright page
  * @param {import('../../pages/page-manager.js')} pm - PageManager instance
- * @param {string} suffix - unique per-test dashboard-name suffix
+ * @param {string} dashboardName - unique per-test name, chosen by the caller so it can clean up on failure
  * @returns {Promise<string>} the created dashboard name
  */
-export async function createLoadedDashboardWithPanel(page, pm, suffix) {
-  const dashboardName = `RefreshCancel_${suffix}_${Date.now()}`;
-
+export async function createLoadedDashboardWithPanel(page, pm, dashboardName) {
   await pm.dashboardList.menuItem("dashboards-item");
   await waitForDashboardPage(page);
   await pm.dashboardCreate.waitForDashboardUIStable();
   await pm.dashboardCreate.createDashboard(dashboardName);
 
   await waitForEmptyDashboardReady(page, dashboardName);
-  await addSimplePanel(pm, "Panel1");
-
-  await pm.dashboardVariablesScoped.getAnyPanel(0).waitFor({ state: "visible", timeout: 15000 });
-  await pm.dashboardVariablesScoped.waitForDashboardReady();
-  await safeWaitForNetworkIdle(page, { timeout: 5000 });
-  await pm.dashboardVariablesScoped.waitForPanelIdle("Panel1");
+  await addLoadedPanel(page, pm, "Panel1");
 
   return dashboardName;
 }
@@ -467,4 +460,14 @@ export async function addSimplePanel(pm, panelName, options = {}) {
   }
 
   testLogger.info('Simple panel added', { panelName, saved: save });
+}
+
+/** Saves an addSimplePanel panel (same options), then waits until it has rendered and its query settled. */
+export async function addLoadedPanel(page, pm, panelName, options = {}) {
+  await addSimplePanel(pm, panelName, { ...options, save: true });
+
+  await pm.dashboardVariablesScoped.getAnyPanel(0).waitFor({ state: "visible", timeout: 15000 });
+  await pm.dashboardVariablesScoped.waitForDashboardReady();
+  await safeWaitForNetworkIdle(page, { timeout: 5000 });
+  await pm.dashboardVariablesScoped.waitForPanelIdle(panelName);
 }

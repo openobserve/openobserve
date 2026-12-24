@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   buildRoleModules,
-  GROUP_ORDER,
+  GROUP_LABEL_KEYS,
   GROUP_ORDER_V2,
   matchModule,
   MODULE_COPY,
@@ -105,14 +105,6 @@ describe("buildRoleModules - grouping", () => {
     });
   });
 
-  it("groups workflows with pipelines", () => {
-    const modules = buildRoleModules([
-      { key: "workflows", parent: "workflow_folder", has_entities: true },
-    ]);
-    expect(modules[0].group).toBe("pipelines");
-    expect(modules[0].icon).toBe("schema");
-  });
-
   // Synthetic Environments arrived after the group map was written; unmapped, it would sit under Other.
   it("groups prompt protected labels with LLM observability", () => {
     const modules = buildRoleModules([{ key: "prompt_label", parent: "", has_entities: false }]);
@@ -124,6 +116,15 @@ describe("buildRoleModules - grouping", () => {
     const modules = buildRoleModules([{ key: "prompt", parent: "", has_entities: false }]);
     expect(modules[0].group).toBe("llmObservability");
     expect(modules[0].icon).toBe("edit-note");
+  });
+
+  it("groups secrets and external vaults with cipher keys", () => {
+    const modules = buildRoleModules([
+      { key: "cipher_keys", parent: "", has_entities: true },
+      { key: "secrets", parent: "", has_entities: true },
+      { key: "secret_backends", parent: "", has_entities: true },
+    ]);
+    expect(modules.map((m) => m.group)).toEqual(["data", "data", "data"]);
   });
 
   it("groups synthetic environments with monitoring", () => {
@@ -196,7 +197,7 @@ describe("buildRoleModules - assistant groups", () => {
     expect(GROUP_ORDER_V2).toContain("fleet");
     expect(GROUP_ORDER_V2.indexOf("fleet")).toBe(GROUP_ORDER_V2.indexOf("access") - 1);
     expect(new Set(GROUP_ORDER_V2)).toEqual(
-      new Set([...GROUP_ORDER.filter((group) => group !== "ai"), "assistant", "llmObservability"]),
+      new Set(Object.keys(GROUP_LABEL_KEYS).filter((group) => group !== "ai")),
     );
   });
 
@@ -279,7 +280,7 @@ describe("task words", () => {
   it("keys every task-word list by a resource with a known group", () => {
     const keys = Object.keys(TASK_WORDS);
 
-    keys.forEach((key) => expect(GROUP_ORDER).toContain(moduleGroup(key)));
+    keys.forEach((key) => expect([...GROUP_ORDER_V2, "ai"]).toContain(moduleGroup(key)));
     expect(keys.filter((key) => moduleGroup(key) === "other").sort()).toEqual([
       "alert_calibration",
       "query_history",

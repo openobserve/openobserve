@@ -272,7 +272,6 @@ export function createTreeVisualizationEngine() {
 
   /**
    * Get health-based color using the same thresholds as ServiceGraph
-   * Reuses exact color logic from convertServiceGraphToTree
    */
   const getHealthColor = (errorRate: number, isDarkMode: boolean): string => {
     const colors = {
@@ -505,16 +504,3 @@ export function createTreeVisualizationEngine() {
     getHealthColor,
   };
 }
-
-/**
- * Placeholder tree-options API for ServiceGraph.vue — not yet implemented.
- */
-export const createLegacyTreeOptions = (
-  graphData: { nodes: any[]; edges: any[] },
-  _layoutType: string = "horizontal",
-  _isDarkMode: boolean = true,
-) => {
-  throw new Error(
-    "Legacy tree options not yet implemented - use convertServiceGraphToTree for now",
-  );
-};

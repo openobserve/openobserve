@@ -175,9 +175,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :icon-right="tab.locked ? 'lock' : undefined"
                         :tooltip="tab.locked ? anomalyLockedReason : undefined"
                         :title="lgUp || tab.locked ? undefined : tab.label"
+                        :aria-label="tab.label"
                         :data-test="`alert-list-tab-${tab.value}`"
                       >
-                        <span class="@max-[52rem]/alert-toolbar:hidden">{{ tab.label }}</span>
+                        <span
+                          :class="
+                            tab.value === activeTab ? '' : '@max-[52rem]/alert-toolbar:hidden'
+                          "
+                          >{{ tab.label }}</span
+                        >
                       </OToggleGroupItem>
                     </template>
                   </OToggleGroup>
@@ -809,6 +815,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       v-bind="alertDoor(row, 'troubleshoot')"
                       appearance="menu-item"
                     />
+                    <AlertListAutoResolveAction
+                      v-if="alertAutoResolve.shown"
+                      triage
+                      v-bind="alertAutoResolve.action(row)"
+                      @open="alertAutoResolve.open(row, 'triage')"
+                    />
                     <ODropdownItem
                       class="md:hidden"
                       :disabled="rowAnomalyLocked(row)"
@@ -1079,12 +1091,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ t("alerts.searchAllFoldersAction") }}
                     </OButton>
                     <OButton
+                      v-if="!stateFilters.length && alertStarterRef?.aiReady"
+                      variant="outline"
+                      size="md"
+                      icon-left="assistant-spark"
+                      data-test="alert-list-empty-create-with-ai"
+                      @click="alertStarterRef.askAssistant($event.currentTarget as HTMLElement)"
+                    >
+                      {{ t("alertStarter.shell.createWithAi") }}
+                    </OButton>
+                    <OButton
                       v-if="!stateFilters.length"
                       variant="outline"
                       size="md"
                       icon-left="add"
                       data-test="alert-list-empty-new-alert"
-                      @click="showAddUpdateFn({})"
+                      @click="startFromEmptyState"
                     >
                       {{ t("emptyState.noAlerts.action") }}
                     </OButton>
@@ -1150,7 +1172,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <template v-else-if="!listFiltered" #actions>
                     <OButton
                       v-if="showAlertLibrary"
-                      variant="primary"
+                      variant="outline"
                       size="lg"
                       icon-left="menu-book"
                       data-test="alert-list-empty-alert-library"
@@ -1159,12 +1181,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ t("alerts.alertLibrary") }}
                     </OButton>
                     <OButton
-                      v-if="!showAlertLibrary"
-                      variant="primary"
+                      v-if="alertStarterRef?.aiReady"
+                      variant="outline"
+                      size="lg"
+                      icon-left="assistant-spark"
+                      data-test="alert-list-empty-create-with-ai"
+                      @click="alertStarterRef.askAssistant($event.currentTarget as HTMLElement)"
+                    >
+                      {{ t("alertStarter.shell.createWithAi") }}
+                    </OButton>
+                    <OButton
+                      :variant="showAlertLibrary ? 'outline' : 'primary'"
                       size="lg"
                       icon-left="add"
                       data-test="alert-list-empty-new-alert"
-                      @click="startNewAlert"
+                      @click="startFromEmptyState"
                     >
                       {{ t("emptyState.noAlerts.action") }}
                     </OButton>
@@ -1176,16 +1207,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @click="importAlert"
                     >
                       {{ t("alerts.importAlert") }}
-                    </OButton>
-                    <OButton
-                      v-if="showAlertLibrary"
-                      variant="outline"
-                      size="lg"
-                      icon-left="add"
-                      data-test="alert-list-empty-new-alert"
-                      @click="startNewAlert"
-                    >
-                      {{ t("emptyState.noAlerts.action") }}
                     </OButton>
                   </template>
                   <template v-if="showSetupSteps" #extra>
@@ -1573,8 +1594,7 @@ import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import analytics from "@/services/product_analytics";
 import config from "@/aws-exports";
 import ImportAlert from "@/components/alerts/ImportAlert.vue";
-import { getImageURL, getUUID, verifyOrganizationStatus } from "@/utils/zincutils";
-import { copyToClipboard } from "@/utils/clipboard";
+import { getUUID } from "@/utils/zincutils";
 import { useReo } from "@/services/reodotdev_analytics";
 import type { Alert } from "@/ts/interfaces/index";
 import type { OnCallTeam } from "@/ts/interfaces/oncall";
@@ -1641,6 +1661,7 @@ import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
+import { isAuthzOutageError } from "@/utils/authzOutage";
 import { useFeatureLock, useLicenseLock } from "@/composables/useFeatureLock";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import { announcePolite } from "@/lib/feedback/RegionStatus/announcer";
@@ -1673,8 +1694,6 @@ import { useAiDashboardEvents, type AiDashboardEvent } from "@/composables/useAi
 
 // The toolbar turns icon-only once the list beside a pinned assistant is narrower than this.
 const COMPACT_TOOLBAR_MAIN_REM = 68;
-
-// import alertList from "./alerts";
 
 const ALERT_STATE_KEYS = [
   "active",
@@ -1868,7 +1887,6 @@ export default defineComponent({
       isLowerBound ? `≥${count}` : String(count);
 
     const confirmDelete = ref<boolean>(false);
-    const splitterModel = ref(200);
     const showForm = ref(false);
     const indexOptions = ref([]);
     const schemaList = ref([]);
@@ -1919,9 +1937,6 @@ export default defineComponent({
     );
 
     const showImportAlertDialog = ref(false);
-    const showHistoryDrawer = ref(false);
-    const selectedHistoryAlertId = ref("");
-    const selectedHistoryAlertName = ref("");
     const referenceDrawerOpen = ref(false);
     const referenceAlertId = ref("");
     const referenceRows = ref<CompositeAlertReference[]>([]);
@@ -1974,7 +1989,6 @@ export default defineComponent({
     const toBeClonestreamType = ref("");
     const toBeClonestreamName = ref("");
     const streamTypes = ref(["logs", "metrics", "traces"]);
-    const streamNames: Ref<string[]> = ref([]);
     const alertStateLoadingMap: Ref<{ [key: string]: boolean }> = ref({});
     const folders = ref([
       {
@@ -3320,7 +3334,8 @@ export default defineComponent({
             filteredResults.value = [];
           }
         }
-        if (!forbidden.value) {
+        // An outage already raised the shared outage toast; a second toast would only repeat it.
+        if (!forbidden.value && !isAuthzOutageError(error)) {
           toast({
             variant: "error",
             message: t("toastMessages.alerts.errorWhilePullingAlerts"),
@@ -3370,16 +3385,13 @@ export default defineComponent({
       return false;
     };
 
-    const getAlertById = async (id: string, folderId: string) => {
+    const getAlertById = async (id: string, folderId?: string) => {
       const dismiss = toast({
         variant: "loading",
         message: t("toastMessages.alerts.pleaseWaitWhileLoadingAlert"),
         timeout: 0,
       });
       try {
-        // Cached for the editor-open path only. The read-modify-write in
-        // WorkflowLinkAlertsDialog deliberately still goes straight to the
-        // service — a stale alert there would overwrite someone else's edit.
         const org = store.state.selectedOrganization.identifier;
         const data = await fetchAlertRead(queryClient, org, alertDetailQuery(org, id, folderId));
         dismiss();
@@ -3748,11 +3760,22 @@ export default defineComponent({
         const alertId = router.currentRoute.value.query.alert_id as string;
         editFolderId.value = String(router.currentRoute.value.query.folder ?? "");
         try {
-          const alert = await getAlertById(alertId, editFolderId.value || activeFolderId.value);
-          // A link without ?folder= edits the alert in its own folder, not the one on screen.
-          editFolderId.value ||= String(alert?.folder_id ?? alert?.folderId ?? "");
+          // Without ?folder= the read names no folder, as /alerts/edit/<id> does: the sidebar's is not the alert's.
+          const alert = await getAlertById(alertId, editFolderId.value || undefined);
           if (!(await divertSloAlert(alert))) {
-            showAddUpdateFn({ row: alert });
+            // A link without ?folder= edits, saves and returns to the alert's own folder, as /alerts/edit/<id> does.
+            const ownFolder = editFolderId.value
+              ? ""
+              : String(alert?.folder_id || alert?.folderId || "");
+            if (ownFolder) editFolderId.value = ownFolder;
+            await showAddUpdateFn({ row: alert });
+            // Only once the URL names it: the folder-list watcher resets a folder the URL does not name.
+            if (ownFolder && ownFolder !== activeFolderId.value) {
+              activeFolderId.value = ownFolder;
+              // The folder watcher skips a folder the URL already names, so its list is loaded here.
+              await getAlertsByFolderId(store, ownFolder);
+              filterAlertsByTab();
+            }
           }
         } catch (error: any) {
           console.error("AlertList: Failed to load alert", error);
@@ -3836,7 +3859,7 @@ export default defineComponent({
         })
         .catch((err: { response?: { status?: number } }) => {
           destinationsRead.value = false;
-          if (err?.response?.status === 403) return;
+          if (err?.response?.status === 403 || isAuthzOutageError(err)) return;
           toast({
             variant: "error",
             message: t("toastMessages.alerts.errorWhileFetchingDestinations"),
@@ -3864,7 +3887,7 @@ export default defineComponent({
         })
         .catch((err: { response?: { status?: number } }) => {
           templatesRead.value = false;
-          if (err?.response?.status === 403) return;
+          if (err?.response?.status === 403 || isAuthzOutageError(err)) return;
           toast({
             variant: "error",
             message: t("toastMessages.alerts.errorWhileFetchingTemplates"),
@@ -4058,6 +4081,7 @@ export default defineComponent({
           await showSavedAlert(folderIdToBeCloned.value);
         } catch (e: any) {
           dismiss();
+          if (isAuthzOutageError(e)) return;
           if (e?.response?.status === 403) {
             showForm.value = false;
             return;
@@ -4104,6 +4128,7 @@ export default defineComponent({
           await showSavedAlert(folderIdToBeCloned.value);
         } catch (e: any) {
           dismiss();
+          if (isAuthzOutageError(e)) return;
           if (e?.response?.status === 403) {
             showForm.value = false;
             return;
@@ -4186,6 +4211,7 @@ export default defineComponent({
           })
           .catch((e: any) => {
             dismiss();
+            if (isAuthzOutageError(e)) return;
             if (e.response?.status == 403) {
               showForm.value = false;
               isSubmitting.value = false;
@@ -4374,7 +4400,7 @@ export default defineComponent({
           }
         })
         .catch((err) => {
-          if (err.response?.status == 403) {
+          if (err.response?.status == 403 || isAuthzOutageError(err)) {
             return;
           }
           if (err.response?.status === 409 && err.response?.data?.code === "child_referenced") {
@@ -4400,20 +4426,6 @@ export default defineComponent({
       if (anomalyRowLocked(props?.row)) return;
       selectedDelete.value = props.row;
       confirmDelete.value = true;
-    };
-    const filterColumns = (options: any[], val: String, update: Function) => {
-      let filteredOptions: any[] = [];
-      if (val === "") {
-        update(() => {
-          filteredOptions = [...options];
-        });
-        return filteredOptions;
-      }
-      update(() => {
-        const value = val.toLowerCase();
-        filteredOptions = options.filter((column: any) => column.toLowerCase().indexOf(value) > -1);
-      });
-      return filteredOptions;
     };
     const updateStreamName = (selectedOption: any) => {
       toBeClonestreamName.value = selectedOption;
@@ -4445,9 +4457,6 @@ export default defineComponent({
         })
         .catch(() => Promise.reject())
         .finally(() => (isFetchingStreams.value = false));
-    };
-    const filterStreams = (val: string, update: any) => {
-      streamNames.value = filterColumns(indexOptions.value, val, update);
     };
 
     // Confirmed writes only, found by id at settle time, since a refresh mid-write replaces the row objects.
@@ -4611,6 +4620,9 @@ export default defineComponent({
     // New alert opens the starter; with the button locked away, the form opens as before.
     const startNewAlert = () =>
       alertStarterRef.value ? alertStarterRef.value.openStarter() : showAddUpdateFn({});
+    // The empty state already lists the other ways to start, so its New alert goes straight to the form.
+    const startFromEmptyState = () =>
+      anomalyTabLicenseLocked.value ? showAddUpdateFn({}) : openNewAlertForm();
 
     let justAddedTimer: ReturnType<typeof setTimeout> | undefined;
     // Client paging: the first marked row's page is found in the table's own sort order.
@@ -4663,28 +4675,6 @@ export default defineComponent({
       router.push({
         name: "alertLibrary",
         query: { org_identifier: store.state.selectedOrganization.identifier },
-      });
-    };
-
-    const goToAlertInsights = () => {
-      router.push({
-        name: "alertInsights",
-        query: {
-          org_identifier: store.state.selectedOrganization.identifier,
-          folder: activeFolderId.value,
-          tab: activeTab.value,
-        },
-      });
-    };
-
-    const goToAlertHistory = () => {
-      router.push({
-        name: "alertHistory",
-        query: {
-          org_identifier: store.state.selectedOrganization.identifier,
-          folder: activeFolderId.value,
-          tab: activeTab.value,
-        },
       });
     };
 
@@ -4780,7 +4770,7 @@ export default defineComponent({
           await getAlertsFn(store, activeFolderId.value, "", true, "", true);
         }
       } catch (error: any) {
-        if (error?.response?.status === 403) return;
+        if (error?.response?.status === 403 || isAuthzOutageError(error)) return;
         toast({
           variant: "error",
           message: error?.response?.data?.message || t("alerts.messages.triggerAlertFailed"),
@@ -4800,7 +4790,7 @@ export default defineComponent({
           message: t("toastMessages.alerts.retrainingTriggered"),
         });
       } catch (error: any) {
-        if (error?.response?.status === 403) return;
+        if (error?.response?.status === 403 || isAuthzOutageError(error)) return;
         toast({
           variant: "error",
           message: error?.response?.data?.message || t("alerts.messages.triggerRetrainingFailed"),
@@ -4833,6 +4823,8 @@ export default defineComponent({
         }
         await getAlertsByFolderId(store, newVal);
         filterAlertsByTab();
+        // A folder set while this one reloaded (an old edit link's own folder) is newer; don't restore this one over it.
+        if (activeFolderId.value != newVal) return;
       }
       // When restoring state from a prior navigation, skip clearing search filters
       if (isRestoringState.value) {
@@ -4919,11 +4911,6 @@ export default defineComponent({
       }
       activeFolderToMove.value = rowFolderId(row);
     };
-
-    // A delete inside the dependency popover — reload the current folder's alerts
-    // so the table drops the removed row.
-    // Forced: a cached reload would paint the deleted alert straight back.
-    const onDependencyDeleted = () => getAlertsFn(store, activeFolderId.value, "", true, "", true);
 
     const updateAcrossFolders = async (activeFolderId: any, selectedFolderId: any) => {
       //here we are fetching the alerts of the selected folder first and then fetching the alerts of the active folder
@@ -5252,14 +5239,21 @@ export default defineComponent({
           ),
         );
         // Only when every folder's request failed is it the request's error; otherwise those rows count as failed.
-        const rejected = results.find((r) => r.status === "rejected");
-        if (rejected && results.every((r) => r.status === "rejected")) throw rejected.reason;
+        const rejected = results.filter((r) => r.status === "rejected");
+        if (rejected.length && rejected.length === results.length) {
+          const ordinary = rejected.find((r) => !isAuthzOutageError(r.reason));
+          throw (ordinary ?? rejected[0]).reason;
+        }
         const refused = new Set<string>();
+        let needsErrorToast = false;
         results.forEach((result, i) => {
           const ids =
             result.status === "fulfilled"
               ? (result.value?.data?.unsuccessful ?? [])
               : groups[i][1].map((a: any) => a.alert_id);
+          if (ids.length && (result.status === "fulfilled" || !isAuthzOutageError(result.reason))) {
+            needsErrorToast = true;
+          }
           for (const id of ids) refused.add(String(id));
         });
         failed = alertsToToggle.filter((a: any) => refused.has(String(a.alert_id)));
@@ -5274,7 +5268,7 @@ export default defineComponent({
           leftRows.map((row: any) => String(row.name)),
           isResuming,
         );
-        if (failed.length) {
+        if (failed.length && needsErrorToast) {
           const params = { failed: failed.length, total: alertsToToggle.length };
           failureMessage = isResuming
             ? t("alerts.rowAction.bulkResumeFailed", params, alertsToToggle.length)
@@ -5283,7 +5277,7 @@ export default defineComponent({
       } catch (error: any) {
         failed = alertsToToggle;
         console.error(`Error ${action}ing alerts:`, error);
-        if (error?.response?.status !== 403)
+        if (error?.response?.status !== 403 && !isAuthzOutageError(error))
           failureMessage = isResuming
             ? t("toastMessages.alerts.errorResumingAlerts")
             : t("toastMessages.alerts.errorPausingAlerts");
@@ -5493,15 +5487,11 @@ export default defineComponent({
       muteDialogOpen,
       muteSelection,
       muteAndRefresh,
-      openMuteDialog,
-      oncallEnabled,
       oncallTeamName,
       lgUp,
-      raw,
       t,
       store,
       router,
-      onDependencyDeleted,
       columns,
       recencyLevel,
       alertRowClass,
@@ -5555,10 +5545,9 @@ export default defineComponent({
       oTableRef,
       addAlert,
       isUpdated,
-      showAddUpdateFn,
       alertStarterRef,
       openNewAlertForm,
-      startNewAlert,
+      startFromEmptyState,
       editFolderId,
       editorKey,
       handleActionQuery,
@@ -5577,14 +5566,9 @@ export default defineComponent({
       toBeClonestreamType,
       toBeClonestreamName,
       streamTypes,
-      filterColumns,
-      filterStreams,
-      streamNames,
       submitForm,
-      schemaList,
       indexOptions,
       streams,
-      isFetchingStreams,
       loading,
       fetching,
       tableKeepsRows,
@@ -5592,12 +5576,9 @@ export default defineComponent({
       forbidden,
       isSubmitting,
       filterQuery,
-      getImageURL,
       activeTab,
       destinations,
-      verifyOrganizationStatus,
       folders,
-      splitterModel,
       alertStateLoadingMap,
       showRunOutcome,
       realtimeChipOf,
@@ -5631,8 +5612,6 @@ export default defineComponent({
       importAlert,
       showAlertLibrary,
       goToAlertLibrary,
-      goToAlertInsights,
-      goToAlertHistory,
       getTemplates,
       refreshTemplates,
       exportAlert,
@@ -5664,7 +5643,6 @@ export default defineComponent({
       triggerExpand,
       formatGroupCount,
       allSelectedAlerts,
-      copyToClipboard,
       openMenu,
       getAlertsFn,
       multipleExportAlert,
@@ -5672,9 +5650,6 @@ export default defineComponent({
       tabs,
       alertTabs,
       filterAlertsByTab,
-      showHistoryDrawer,
-      selectedHistoryAlertId,
-      selectedHistoryAlertName,
       refreshImportedAlerts,
       folderIdToBeCloned,
       updateFolderIdToBeCloned,

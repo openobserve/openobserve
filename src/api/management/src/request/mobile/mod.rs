@@ -2071,6 +2071,8 @@ pub(crate) mod tests {
     /// A2b-R6: the gates, then the web's password check; nothing is issued on any refusal.
     #[tokio::test]
     async fn test_login_refusals_in_order() {
+        type Check = fn() -> Result<TokenValidationResponse, AuthError>;
+
         let req = login_request("ana@o2.ai", "i_1", "k1");
         let closed = LoginGates {
             native_login: false,
@@ -2080,7 +2082,6 @@ pub(crate) mod tests {
             root_only_refused: true,
             ..OPEN
         };
-        type Check = fn() -> Result<TokenValidationResponse, AuthError>;
         let locked: Check = || {
             Err(AuthError::Locked {
                 retry_after_secs: 42,

@@ -16,6 +16,7 @@
 import { describe, expect, it } from "vitest";
 import {
   blankCredentialUrls,
+  blankSecretLists,
   blankRedactedPaths,
   changedRedactedPaths,
   isSecretKeyName,
@@ -411,5 +412,42 @@ describe("blankCredentialUrls", () => {
       values: { remote: "", plain: "https://api.test/run" },
       count: 3,
     });
+  });
+});
+
+describe("secret refs in drafts", () => {
+  it("keeps a ref-only list value and blanks one with literal text", () => {
+    const data = {
+      headers: [
+        { key: "X-Api-Key", value: "{{secrets.API_KEY}}" },
+        { key: "Authorization", value: "Bearer {{secrets.TOKEN}}" },
+        { key: "X-Mixed", value: "sk-1 {{secrets.TOKEN}}" },
+        { key: "X-Plain", value: "literal" },
+      ],
+    };
+    expect(blankSecretLists(data, ["/headers"])).toEqual(["/headers/2/value", "/headers/3/value"]);
+    expect(data.headers.map((h) => h.value)).toEqual([
+      "{{secrets.API_KEY}}",
+      "Bearer {{secrets.TOKEN}}",
+      "",
+      "",
+    ]);
+  });
+
+  it("keeps a ref-only value under a secret-looking key", () => {
+    const { data, paths } = redactDraftSecrets({
+      password: "{{secrets.DB_PASSWORD}}",
+      api_key: "sk-1 {{secrets.KEY}}",
+    });
+    expect(data).toEqual({ password: "{{secrets.DB_PASSWORD}}", api_key: "" });
+    expect(paths).toEqual(["/api_key"]);
+  });
+
+  it("blanks literal text glued to a ref", () => {
+    const data = { headers: [{ key: "X-Glued", value: "LITERAL{{secrets.TOKEN}}" }] };
+    expect(blankSecretLists(data, ["/headers"])).toEqual(["/headers/0/value"]);
+    const { data: draft, paths } = redactDraftSecrets({ token: "LITERAL{{secrets.TOKEN}}" });
+    expect(draft).toEqual({ token: "" });
+    expect(paths).toEqual(["/token"]);
   });
 });

@@ -831,5 +831,3 @@ export function decisionCopy(t: TranslateFn, locale: string) {
     count: (n: number): I18nText => countText(n, locale),
   };
 }
-
-export type DecisionCopy = ReturnType<typeof decisionCopy>;

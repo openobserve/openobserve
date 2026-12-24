@@ -956,8 +956,6 @@ const { getStream, getStreams } = useStreams(t);
 const { registerAiChatHandler, removeAiChatHandler } = useAiChat();
 let parser: any;
 
-const streamOptions = ref([]);
-
 const notificationMsgValue = ref("");
 
 const getColumns = computed(() => {
@@ -1019,7 +1017,6 @@ const form: any = inject(FORM_CONTEXT_KEY);
 // reads only; every write goes through setTrigger/setAggregation/form.setFieldValue.
 const triggerData = form.useStore((s: any) => s.values.trigger_condition ?? {});
 const aggregationData = form.useStore((s: any) => s.values.query_condition?.aggregation ?? null);
-const delayCondition = form.useStore((s: any) => s.values.delay);
 
 // The frequency (minutes) and period controls are composite "number + unit"
 // fields wrapped in a shared w-fit/overflow-hidden border, so their OFormInput
@@ -2037,10 +2034,6 @@ onBeforeUnmount(() => {
   document.removeEventListener("fullscreenchange", updateFullscreenStatus);
 });
 
-const focusQueryEditor = () => {
-  queryEditorPlaceholderFlag.value = false;
-};
-
 const copyLogToClipboard = (log: any, copyAsJson: boolean = true) => {
   const copyData = copyAsJson ? JSON.stringify(log) : log;
   copyToClipboard(copyData, t, {
@@ -2227,14 +2220,9 @@ defineExpose({
   tabOptions,
   // Reactive form-owned slices exposed for tests/behaviour.
   form,
-  triggerData,
-  aggregationData,
   _isAggregationEnabled,
   groupByErrors,
   updateFrequency,
-  updateCron,
-  updateAggregation,
-  addGroupByColumn,
   deleteGroupByColumn,
   updateQueryValue,
   query,
@@ -2249,7 +2237,6 @@ defineExpose({
   streamFields,
   getStreamFields,
   selectedStreamName,
-  streamOptions,
   filteredStreams,
   streams,
   selectedStreamType,
@@ -2265,16 +2252,12 @@ defineExpose({
   loading,
   sideBarSplitterModel,
   previewPromqlQueryRef,
-  focusQueryEditor,
   expandedLogs,
   copyLogToClipboard,
   copyToClipboard,
   updateDelay,
-  delayCondition,
   isFullscreen,
   handleFullScreen,
-  effectiveKeywords,
-  effectiveSuggestions,
   streamsLoading,
   functionsList,
   selectedFunction,

@@ -587,18 +587,6 @@ export function serverCardOf(
   };
 }
 
-/** The card the running turn still waits on, from the record or this browser's copy; `null` once answered, decided here or past its own expiry. */
-export function waitingCardOf(
-  detail: Pick<ChatDetail, "active_turn" | "pending_approval" | "approvals" | "turns">,
-  turnId: string,
-  messages: ChatMessage[],
-  cached: ChatMessage[] | undefined,
-  annotations: Record<string, BlockAnnotation>,
-  now: number,
-): { turnId: string; card: ApprovalBlockData } | null {
-  return waitingCardsOf(detail, turnId, messages, cached, annotations, now)[0] ?? null;
-}
-
 /** Every card the turn still waits on, in the order asked: one turn can queue several writes. */
 export function waitingCardsOf(
   detail: Pick<ChatDetail, "active_turn" | "pending_approval" | "approvals" | "turns">,

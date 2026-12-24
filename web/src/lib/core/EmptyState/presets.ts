@@ -270,20 +270,6 @@ export const emptyStatePresets = {
       },
     ],
   },
-  "no-workflows": {
-    illustration: "pipeline",
-    variant: "create",
-    titleKey: "emptyState.noWorkflows.title",
-    descriptionKey: "emptyState.noWorkflows.description",
-    actions: [
-      {
-        id: "create",
-        icon: "add",
-        titleKey: "emptyState.noWorkflows.action",
-        descriptionKey: "emptyState.noWorkflows.actionDesc",
-      },
-    ],
-  },
 
   // --- no ingestion / no data flowing in -----------------------------------
   "no-streams": {
@@ -1209,7 +1195,6 @@ export const presetNouns: Partial<Record<EmptyStatePresetName, string>> = {
   "no-patterns": "emptyState.nouns.patterns",
   "no-dashboards": "emptyState.nouns.dashboards",
   "no-pipelines": "emptyState.nouns.pipelines",
-  "no-workflows": "emptyState.nouns.workflows",
   "no-prompts": "emptyState.nouns.prompts",
   "no-prompts-in-folder": "emptyState.nouns.prompts",
   "no-functions": "emptyState.nouns.functions",

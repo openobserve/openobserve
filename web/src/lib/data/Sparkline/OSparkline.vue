@@ -100,8 +100,6 @@ const sizeClasses: Record<NonNullable<SparklineProps["size"]>, string> = {
   md: "h-16",
 };
 
-// Matches OCoverageMeter's tone map, so a sparkline and the coverage read-out
-// beside it never disagree about what "warning" looks like.
 const toneClasses: Record<NonNullable<SparklineProps["tone"]>, string> = {
   default: "text-accent",
   success: "text-status-success-text",

@@ -65,20 +65,6 @@ export const ALL_MODULES_ICON: IconName = "checklist";
 /** Stream types are type-level children of `stream`, opened from the Streams module like folders. */
 export const STREAM_PARENT_KEY = "stream";
 
-export const GROUP_ORDER: ModuleGroupId[] = [
-  "data",
-  "dashboards",
-  "alerting",
-  "pipelines",
-  "monitoring",
-  "security",
-  "ai",
-  "fleet",
-  "access",
-  "platform",
-  "other",
-];
-
 /** The assistant's own modules sit next to alerting; LLM observability stays with the data tools. */
 export const GROUP_ORDER_V2: ModuleGroupId[] = [
   "data",
@@ -128,6 +114,8 @@ const GROUP_OF: Record<string, ModuleGroupId> = {
   logs_cache: "data",
   re_patterns: "data",
   cipher_keys: "data",
+  secrets: "data",
+  secret_backends: "data",
   search_jobs: "data",
   search_inspector: "data",
   service_streams: "data",
@@ -146,8 +134,6 @@ const GROUP_OF: Record<string, ModuleGroupId> = {
   autoresolve: "alerting",
   pipeline: "pipelines",
   function: "pipelines",
-  workflow_folder: "pipelines",
-  workflows: "pipelines",
   synthetic_folder: "monitoring",
   synthetics: "monitoring",
   downtime_folder: "alerting",
@@ -230,7 +216,6 @@ export const TASK_WORDS: Record<string, string[]> = {
   downtime_folder: ["downtime", "mute", "silence", "maintenance"],
   function: ["vrl", "transform", "parse"],
   pipeline: ["pipeline", "ingest", "route", "transform"],
-  workflow_folder: ["workflow", "automation"],
   rumtoken: ["rum", "browser", "frontend", "token"],
   sourcemaps: ["sourcemap", "javascript", "stack trace"],
   synthetic_folder: ["synthetics", "uptime", "probe", "http test"],
@@ -314,8 +299,6 @@ const ICON_OF: Record<string, IconName> = {
   autoresolve: "bolt",
   pipeline: "lan",
   function: "function",
-  workflow_folder: "schema",
-  workflows: "schema",
   synthetic_folder: "radar",
   synthetics: "radar",
   downtime_folder: "notifications-paused",

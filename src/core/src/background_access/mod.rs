@@ -731,7 +731,8 @@ pub async fn guard_write(
     }
     crate::authz::authorize_query_sources(user_id, sources)
         .await
-        .map_err(|denied| crate::authz::stream_access_forbidden(org_id, &denied))
+        .map_err(|denied| crate::authz::stream_access_forbidden(org_id, &denied))?;
+    guard_security_sources(user_id, sources).await
 }
 
 /// `load` runs only under RBAC; a failed load checks nothing, so the action's own read answers.
@@ -781,7 +782,11 @@ pub async fn try_denial_message(
         return Ok(None);
     }
     match crate::authz::authorize_query_sources(user_id, sources).await {
-        Ok(()) => Ok(None),
+        Ok(()) => Ok(
+            crate::security::try_security_gate_on_sources(user_id, sources)
+                .await?
+                .map(|stream| crate::security::security_source_refusal(&stream)),
+        ),
         Err(denied) => match denied.outage() {
             Some(err) => Err(err),
             None => Ok(Some(crate::authz::stream_access_message(org_id, &denied))),
@@ -932,14 +937,27 @@ async fn guard_loaded_with(
         return Ok(());
     }
     match load.await {
-        Ok(Some(sources)) => crate::authz::authorize_with(checker, user_id, &sources)
-            .await
-            .map_err(|denied| crate::authz::stream_access_forbidden(org_id, &denied)),
+        Ok(Some(sources)) => {
+            crate::authz::authorize_with(checker, user_id, &sources)
+                .await
+                .map_err(|denied| crate::authz::stream_access_forbidden(org_id, &denied))?;
+            guard_security_sources(user_id, &sources).await
+        }
         Ok(None) => Ok(()),
         Err(e) => {
             log::warn!("[background_access] {org_id}: source load failed, left to the action: {e}");
             Ok(())
         }
+    }
+}
+
+/// The Security gate on the sources a user saves or dry-runs; scheduled runs never come here.
+#[cfg(feature = "enterprise")]
+async fn guard_security_sources(user_id: &str, sources: &[QuerySource]) -> Result<(), Response> {
+    let answer = crate::security::try_security_gate_on_sources(user_id, sources).await;
+    match crate::authz::security_gate_response(answer) {
+        Some(refused) => Err(refused),
+        None => Ok(()),
     }
 }
 
@@ -1256,13 +1274,15 @@ fn variable_query_sources(
         }]
     };
     match PromVariableQuery::parse(query) {
-        PromVariableQuery::Reads(expr) => panel_query_sources(
-            org_id,
-            expr,
-            QueryLanguage::PromQl,
-            StreamType::Metrics,
-            values,
-        ),
+        PromVariableQuery::Reads(expr) | PromVariableQuery::LabelValues { selector: expr, .. } => {
+            panel_query_sources(
+                org_id,
+                expr,
+                QueryLanguage::PromQl,
+                StreamType::Metrics,
+                values,
+            )
+        }
         PromVariableQuery::EveryMetric => {
             unparseable("the lookup spans every metric, so no stream can be checked")
         }

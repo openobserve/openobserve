@@ -765,7 +765,16 @@ mod tests {
                 offset: 0,
                 siem,
             };
-            let page = body(list_incidents(Path(org.clone()), Query(query), caller()).await).await;
+            let page = body(
+                list_incidents(
+                    Path(org.clone()),
+                    Query(query),
+                    caller(),
+                    Default::default(),
+                )
+                .await,
+            )
+            .await;
             for item in page["incidents"].as_array().unwrap() {
                 let id = item["id"].as_str().unwrap();
                 assert_eq!(
@@ -799,7 +808,15 @@ mod tests {
         }
         for id in [&case, &created.incident_id] {
             use crate::request::alerts::incidents::get_incident;
-            let detail = body(get_incident(Path((org.clone(), id.clone())), caller()).await).await;
+            let detail = body(
+                get_incident(
+                    Path((org.clone(), id.clone())),
+                    caller(),
+                    axum::http::HeaderMap::new(),
+                )
+                .await,
+            )
+            .await;
             assert_eq!(
                 detail["linked_ids"],
                 serde_json::json!(want[id.as_str()]),
@@ -809,7 +826,11 @@ mod tests {
             assert_eq!(cases, (id == &case).then_some(&no_cases), "detail {id}");
         }
         let path = Path((org.clone(), created.incident_id.clone()));
-        let opened = crate::request::alerts::incidents::get_incident(path, caller());
+        let opened = crate::request::alerts::incidents::get_incident(
+            path,
+            caller(),
+            axum::http::HeaderMap::new(),
+        );
         let opened = body(opened.await).await;
         assert_eq!(
             (&opened["title"], &opened["severity"]),

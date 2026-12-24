@@ -102,13 +102,14 @@
         >
           <div class="flex flex-col gap-3">
             <div>
-              <OFormInput
+              <SecretValueFormInput
                 name="apiKey"
-                type="password"
                 :label="t('onlineEvals.provider.apiKeyLabel')"
                 :required="mode === 'create' && apiKeyRequired"
                 size="sm"
                 :placeholder="t('onlineEvals.provider.apiKeyPlaceholder')"
+                :destination-url="formValues.endpoint"
+                :suggested-name="suggestSecretName(formValues.name || 'provider', 'api_key')"
                 data-test="provider-form-api-key-input"
               >
                 <template #tooltip>
@@ -121,7 +122,7 @@
                     </template>
                   </OTooltip>
                 </template>
-              </OFormInput>
+              </SecretValueFormInput>
             </div>
           </div>
         </OFormSection>
@@ -202,6 +203,8 @@ import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
+import SecretValueFormInput from "@/components/secrets/SecretValueFormInput.vue";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";

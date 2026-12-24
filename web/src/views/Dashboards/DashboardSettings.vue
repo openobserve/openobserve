@@ -117,7 +117,7 @@ import OTabPanel from "@/lib/navigation/Tabs/OTabPanel.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
 import { computed, defineComponent, ref, watch } from "vue";
 import { useStore } from "vuex";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute } from "vue-router";
 import { useI18nTyped } from "@/types/i18n";
 import GeneralSettings from "../../components/dashboards/settings/GeneralSettings.vue";
 import VariableSettings from "../../components/dashboards/settings/VariableSettings.vue";
@@ -161,7 +161,6 @@ export default defineComponent({
   setup(props, { emit }) {
     const store = useStore();
     const { t } = useI18nTyped();
-    const router = useRouter();
     const route = useRoute();
     const activeTab = ref<DashboardSettingsTab>("generalSettings");
     const templates = ref([]);
@@ -240,7 +239,6 @@ export default defineComponent({
     return {
       t,
       store,
-      router,
       splitterModel,
       isMobile,
       activeTab,

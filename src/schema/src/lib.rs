@@ -186,7 +186,8 @@ pub async fn save_stream_settings(
     mut settings: StreamSettings,
 ) -> std::result::Result<SavedStreamSettings, StreamSettingsError> {
     validate_stream_settings(org_id, stream_name, stream_type, &mut settings)?;
-    let schema = infra::schema::get(org_id, stream_name, stream_type)
+    // The cache lags a merge made just before this save, which would drop the new field from UDS.
+    let schema = infra::schema::get_from_db(org_id, stream_name, stream_type)
         .await
         .map_err(|_| StreamSettingsError::NotFound("stream not found".to_string()))?;
     let saved =
@@ -205,7 +206,7 @@ pub async fn save_stream_settings(
 /// the unconditional cache insert in `handle_diff_schema`, the read and the insert are not atomic:
 /// a write or delete that commits in between, and that the watcher has already applied, can be
 /// overwritten here until the stream's next write. Other nodes catch up only through the watcher.
-async fn refresh_local_stream_cache(org_id: &str, stream_name: &str, stream_type: StreamType) {
+pub async fn refresh_local_stream_cache(org_id: &str, stream_name: &str, stream_type: StreamType) {
     let schema = match infra::schema::get_from_db(org_id, stream_name, stream_type).await {
         Ok(schema) => schema,
         Err(e) => {
@@ -749,7 +750,6 @@ pub async fn check_for_schema(
         inferred_schema.fields.len(),
     )?;
 
-    let mut need_insert_new_latest = false;
     let is_new = schema.schema().fields().is_empty();
     if !is_new {
         let (is_schema_changed, field_datatype_delta) =
@@ -783,16 +783,6 @@ pub async fn check_for_schema(
                 Some(inferred_schema),
             ));
         }
-        if !field_datatype_delta.is_empty() {
-            // check if the min_ts < current_version_created_at
-            let schema_metadata = schema.schema().metadata();
-            if let Some(start_dt) = schema_metadata.get("start_dt") {
-                let created_at = start_dt.parse().unwrap_or_default();
-                if record_ts <= created_at {
-                    need_insert_new_latest = true;
-                }
-            }
-        }
     }
 
     // slow path
@@ -811,21 +801,6 @@ pub async fn check_for_schema(
         is_schema_changed: false,
         types_delta: None,
     });
-
-    // if need_insert_new_latest, create a new version with start_dt = now
-    if need_insert_new_latest {
-        _ = handle_diff_schema(
-            org_id,
-            stream_name,
-            stream_type,
-            is_new,
-            &inferred_schema,
-            now_micros(),
-            stream_schema_map,
-            is_derived,
-        )
-        .await?;
-    }
 
     Ok((ret, Some(inferred_schema)))
 }
@@ -1009,6 +984,42 @@ pub async fn handle_diff_schema(
         is_schema_changed: true,
         types_delta: Some(field_datatype_delta),
     }))
+}
+
+/// [db::schema::merge] for a stream's first schema; records the stream if this call created it.
+pub async fn merge_new_stream_schema(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    schema: &Schema,
+    min_ts: Option<i64>,
+) -> Result<bool> {
+    let merged =
+        db::schema::merge_with_change(org_id, stream_name, stream_type, schema, min_ts).await?;
+    let created = matches!(merged, Some((_, _, infra::schema::MergeChange::Created)));
+    #[cfg(feature = "enterprise")]
+    if created {
+        use infra::schema::MergeChange::Created;
+        record_schema_change(org_id, stream_type, stream_name, Created, &[], None);
+    }
+    Ok(created)
+}
+
+/// [db::schema::update_setting]; records the stream if this call created it.
+pub async fn update_stream_metadata(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    metadata: HashMap<String, String>,
+) -> Result<bool> {
+    let created =
+        db::schema::update_setting_with_change(org_id, stream_name, stream_type, metadata).await?;
+    #[cfg(feature = "enterprise")]
+    if created {
+        use infra::schema::MergeChange::Created;
+        record_schema_change(org_id, stream_type, stream_name, Created, &[], None);
+    }
+    Ok(created)
 }
 
 // Generate filtered schema for UDS (User Defined Schema)
@@ -1812,6 +1823,47 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_stream_created_outside_the_schema_check_is_recorded_once() {
+        infra::db::create_table().await.unwrap();
+        let org = format!("created_once_{}", config::utils::time::now_micros());
+        let schema = Schema::new(vec![Field::new("value", DataType::Float64, true)]);
+        let metadata = || HashMap::from([("prom_metadata".to_string(), "{}".to_string())]);
+        #[cfg(feature = "enterprise")]
+        let capture = audit::capture_changes();
+        // JSON metrics and profiles merge a first schema; OTLP and remote write set metadata first.
+        for (name, stream_type, by_metadata) in [
+            ("json", StreamType::Metrics, false),
+            ("profiles", StreamType::Profiles, false),
+            ("otlp_and_prom", StreamType::Metrics, true),
+        ] {
+            for first in [true, false] {
+                let created = if by_metadata {
+                    update_stream_metadata(&org, name, stream_type, metadata()).await
+                } else {
+                    merge_new_stream_schema(&org, name, stream_type, &schema, Some(1)).await
+                };
+                assert_eq!(created.unwrap(), first, "{name} first={first}");
+                #[cfg(feature = "enterprise")]
+                {
+                    let got: Vec<_> = capture
+                        .take()
+                        .into_iter()
+                        .map(|row| (row.user_email, row.v2.action, row.v2.object_id))
+                        .collect();
+                    let want = first.then(|| {
+                        (
+                            "job:ingestion".to_string(),
+                            Some(config::meta::audit::ChangeAction::Create),
+                            Some(format!("{stream_type}/{name}")),
+                        )
+                    });
+                    assert_eq!(got, Vec::from_iter(want), "{name} first={first}");
+                }
+            }
+        }
+    }
+
     /// The loser of a create race must adopt the winner's schema, not keep its empty one.
     #[tokio::test]
     async fn test_check_for_schema_adopts_schema_another_writer_created() {
@@ -1902,6 +1954,49 @@ mod tests {
                 .unwrap()
                 .enable_distinct_fields
         );
+    }
+
+    /// A field merged just before the save is not in this node's cache until the watcher runs.
+    #[tokio::test]
+    async fn test_save_stream_settings_keeps_uds_field_merged_before_the_save() {
+        let (org_id, stream_type) = ("uds_merge_org", StreamType::Logs);
+        let stream_name = format!("uds_merge_{}", now_micros());
+        let fields = |names: &[&str]| {
+            Schema::new(
+                names
+                    .iter()
+                    .map(|name| Field::new(*name, DataType::Utf8, true))
+                    .collect::<Vec<_>>(),
+            )
+        };
+
+        infra::db::create_table().await.unwrap();
+        infra::schema::merge(
+            org_id,
+            &stream_name,
+            stream_type,
+            &fields(&["a", "b"]),
+            None,
+        )
+        .await
+        .unwrap();
+        infra::schema::get_cache(org_id, &stream_name, stream_type)
+            .await
+            .unwrap();
+        infra::schema::merge(org_id, &stream_name, stream_type, &fields(&["c"]), None)
+            .await
+            .unwrap();
+
+        let settings = StreamSettings {
+            defined_schema_fields: vec!["a".to_string(), "b".to_string(), "c".to_string()],
+            ..Default::default()
+        };
+        let saved = save_stream_settings(org_id, &stream_name, stream_type, settings)
+            .await
+            .unwrap();
+
+        let uds = &saved.settings.defined_schema_fields;
+        assert!(uds.iter().any(|field| field == "c"), "{uds:?}");
     }
 
     #[test]

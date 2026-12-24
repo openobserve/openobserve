@@ -36,7 +36,6 @@ export const EXPERIMENT_ROW_SOURCES = ["trace", "annotation", "manual"] as const
 
 /** Task kinds authored in the create form. `sdk` is reported by customer code. */
 export const EXPERIMENT_TASK_TYPES = ["inline_prompt", "prompt_ref", "remote"] as const;
-export type ExperimentTaskType = (typeof EXPERIMENT_TASK_TYPES)[number];
 
 const requiredText = (message: string) =>
   z.string().refine((val) => val.trim().length > 0, { message });

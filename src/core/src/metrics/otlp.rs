@@ -434,7 +434,7 @@ pub async fn handle_otlp_request(
                     log::info!(
                         "Metadata for stream {org_id}/metrics/{metric_name} needs to be updated"
                     );
-                    if let Err(e) = db::schema::update_setting(
+                    if let Err(e) = ::schema::update_stream_metadata(
                         org_id,
                         &metric_name,
                         StreamType::Metrics,
@@ -642,12 +642,11 @@ pub async fn handle_otlp_request(
         #[cfg(feature = "enterprise")]
         let json_data = {
             let mut json_data = json_data;
-            ingest::apply_redaction(org_id, &local_metric_name, &mut json_data).await;
-            // Every row, or one batch carries two hash formulas and splits a series in two.
+            // A pipeline, UDS trimming or flattening changed labels after the first hash. Every
+            // row, or one batch carries two hash formulas and splits a series in two.
             for (record, _) in json_data.iter_mut() {
-                let redacted =
-                    super::signature_without_labels(record, METRICS_HASH_EXCLUDED_LABELS);
-                record.insert(HASH_LABEL.to_string(), json::Value::Number(redacted.into()));
+                let hash = super::signature_without_labels(record, METRICS_HASH_EXCLUDED_LABELS);
+                record.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
             }
             json_data
         };
@@ -4367,24 +4366,14 @@ mod tests {
             .partial_success
             .unwrap_or_default();
 
-        let bounded =
-            infra::file_list::stream_key_violation("test_org_id", StreamType::Metrics, &long_name)
-                .is_some();
-        if bounded {
-            assert_eq!(partial.rejected_data_points, 2);
-            assert!(
-                partial.error_message.starts_with("Stream name too long"),
-                "{}",
-                partial.error_message
-            );
-        } else {
-            assert_eq!(partial.rejected_data_points, 0);
-        }
-        assert!(infra::schema::exists("test_org_id", StreamType::Metrics, "test_key_len_ok").await);
-        assert_eq!(
-            infra::schema::exists("test_org_id", StreamType::Metrics, &long_name).await,
-            !bounded
+        assert_eq!(partial.rejected_data_points, 2);
+        assert!(
+            partial.error_message.starts_with("Stream name too long"),
+            "{}",
+            partial.error_message
         );
+        assert!(infra::schema::exists("test_org_id", StreamType::Metrics, "test_key_len_ok").await);
+        assert!(!infra::schema::exists("test_org_id", StreamType::Metrics, &long_name).await);
     }
 
     /// Nanosecond timestamps now, just past the oldest allowed and just past the newest allowed.

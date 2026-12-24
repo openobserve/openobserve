@@ -15,6 +15,7 @@
 
 use std::{fmt, str::FromStr};
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -50,7 +51,6 @@ pub fn decode_mcp_header_value(value: &str) -> Option<String> {
     else {
         return Some(value.to_string());
     };
-    use base64::Engine as _;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(inner)
         .ok()?;
@@ -68,6 +68,8 @@ pub enum MCPMethod {
     ServerDiscover,
     /// notifications/initialized — sent by client after initialize, no response expected
     NotificationsInitialized,
+    /// notifications/cancelled — the client gave up on an in-flight request
+    NotificationsCancelled,
 }
 
 impl MCPMethod {
@@ -79,12 +81,16 @@ impl MCPMethod {
             Self::ToolsCall => "tools/call",
             Self::ServerDiscover => "server/discover",
             Self::NotificationsInitialized => "notifications/initialized",
+            Self::NotificationsCancelled => "notifications/cancelled",
         }
     }
 
     /// Returns true if this method is a JSON-RPC notification (no response expected)
     pub fn is_notification(&self) -> bool {
-        matches!(self, Self::NotificationsInitialized)
+        matches!(
+            self,
+            Self::NotificationsInitialized | Self::NotificationsCancelled
+        )
     }
 }
 
@@ -99,17 +105,22 @@ impl FromStr for MCPMethod {
             "tools/call" => Ok(Self::ToolsCall),
             "server/discover" => Ok(Self::ServerDiscover),
             "notifications/initialized" => Ok(Self::NotificationsInitialized),
+            "notifications/cancelled" => Ok(Self::NotificationsCancelled),
             _ => Err(format!("'{s}' is not a valid MCP method")),
         }
     }
 }
 
-/// Which tools a caller may list, find and run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Whether a run token's scope admits `method` on `path` (relative to `/api`, from the org on).
+pub type RunScope = fn(&str, &str) -> bool;
+
+/// Which tools a caller may list, find and run; compare variants with `matches!`, as a run's
+/// scope is a function pointer.
+#[derive(Debug, Clone, Copy)]
 pub enum ToolAccess {
     Any,
-    /// An AutoResolve run's token: it may only read.
-    ReadOnly,
+    /// An AutoResolve run's token: only the reads its scope admits.
+    ReadOnly(RunScope),
     /// A person without `PUT` on the org's MCP permission: only tools whose `x-o2-mcp` states
     /// `enabled` and `readOnlyHint` true.
     RoleReadOnly,
@@ -118,10 +129,11 @@ pub enum ToolAccess {
 }
 
 impl ToolAccess {
-    /// Whether the caller may list, find and name the tool; a run token is refused at the call.
+    /// Whether the caller may list, find and name the tool.
     pub fn allows(self, tool: &str) -> bool {
         match self {
-            Self::Any | Self::ReadOnly => true,
+            Self::Any => true,
+            Self::ReadOnly(in_scope) => crate::tools::run_may_call(tool, in_scope),
             Self::RoleReadOnly | Self::GrantReadOnly => {
                 config::utils::mcp_marker::read_only_tool_method(tool).is_some()
             }

@@ -73,4 +73,6 @@ export interface ComboboxSlots {
   label?(): unknown;
   /** Slot for a tooltip icon next to the label */
   tooltip?(): unknown;
+  /** Replaces the open list's "No options found" line, as OSelect's `empty` slot does. */
+  empty?(): unknown;
 }

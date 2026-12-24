@@ -32,7 +32,7 @@ use infra::{
     org_lifecycle::OrgLifecycleGuard,
     table::{org_cleanup_tasks, organizations},
 };
-use sea_orm::{ConnectionTrait, TransactionTrait};
+use sea_orm::TransactionTrait;
 
 #[cfg(feature = "cloud")]
 use crate::{org_domain_ownership, org_domain_requests};
@@ -653,6 +653,7 @@ async fn execute_step(
         }
         if step == "drain_deleted_files_final" {
             delete_org_storage_providers(org_id).await?;
+            delete_org_secret_store(org_id).await?;
             // Last: the provider rows are encrypted under the org DEK, and a node may load them.
             delete_org_cipher_keys(org_id)
                 .await
@@ -895,6 +896,21 @@ async fn delete_org_storage_providers(org_id: &str) -> Result<(), anyhow::Error>
         .map_err(|e| anyhow::anyhow!("drain_deleted_files_final/org_storage_providers: {e}"))
 }
 
+/// After the providers: a provider key ref resolves through these rows until its last drain ends.
+async fn delete_org_secret_store(org_id: &str) -> Result<(), anyhow::Error> {
+    use infra::table::{org_secret_backends, org_secrets, secret_ref_validations};
+    org_secrets::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("drain_deleted_files_final/org_secrets: {e}"))?;
+    secret_ref_validations::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("drain_deleted_files_final/secret_ref_validations: {e}"))?;
+    org_secret_backends::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("drain_deleted_files_final/org_secret_backends: {e}"))?;
+    Ok(())
+}
+
 /// Delete every downtime through the db layer, so caches, regions and OpenFGA tuples drop it.
 async fn delete_org_downtimes(org_id: &str) -> Result<(), anyhow::Error> {
     crate::db::downtimes::delete_by_org(org_id).await
@@ -953,136 +969,6 @@ async fn delete_org_cipher_keys(org_id: &str) -> Result<(), anyhow::Error> {
 async fn delete_org_sourcemaps(org_id: &str) -> Result<(), anyhow::Error> {
     crate::db::sourcemaps::delete_by_org(org_id).await?;
     Ok(())
-}
-
-/// Tombstones go out first: once the rows are gone nothing is left to build them from.
-async fn delete_org_workflow_http_triggers(org_id: &str) -> Result<(), anyhow::Error> {
-    #[cfg(feature = "enterprise")]
-    emit_org_trigger_tombstones(org_id).await?;
-    let gone = delete_org_workflow_rows(get_orm_client_rw().await, org_id).await?;
-    #[cfg(feature = "enterprise")]
-    forget_org_triggers(org_id, &gone).await;
-    #[cfg(not(feature = "enterprise"))]
-    drop(gone);
-    Ok(())
-}
-
-/// After the delete: a cache reload before it would find the rows and keep them for the TTL.
-#[cfg(feature = "enterprise")]
-async fn forget_org_triggers(org_id: &str, trigger_ids: &[String]) {
-    for trigger_id in trigger_ids {
-        if let Err(e) = crate::db::workflow_http_triggers::forget_local(trigger_id).await {
-            log::warn!(
-                "[OrgCleanup] org '{org_id}': cache of trigger {trigger_id} not evicted: {e}"
-            );
-        }
-    }
-}
-
-#[cfg(feature = "enterprise")]
-async fn emit_org_trigger_tombstones(org_id: &str) -> Result<(), anyhow::Error> {
-    let snapshots = org_trigger_tombstones(
-        get_orm_client_rw().await,
-        org_id,
-        config::utils::time::now_micros(),
-        &config::get_cluster_name(),
-    )
-    .await?;
-    for snapshot in &snapshots {
-        // Not retried: a region whose org row is gone refuses the org's hooks anyway.
-        if let Err(e) = crate::db::workflow_http_triggers::emit_prepared(snapshot).await {
-            log::warn!(
-                "[OrgCleanup] org '{org_id}': tombstone of trigger {} not sent: {e}",
-                snapshot.trigger.id
-            );
-        }
-    }
-    Ok(())
-}
-
-/// Version + 1, now and the local cluster outrank the stored row, so every receiver applies it.
-#[cfg(feature = "enterprise")]
-async fn org_trigger_tombstones<C: ConnectionTrait>(
-    db: &C,
-    org_id: &str,
-    now_us: i64,
-    local_cluster: &str,
-) -> Result<Vec<infra::table::workflow_http_triggers::TriggerSnapshot>, anyhow::Error> {
-    use infra::table::workflow_http_triggers::{
-        self as http_triggers, AuthMode, CredentialKind, CredentialState, ReplicatedCredential,
-        ReplicatedTrigger, TriggerSnapshot,
-    };
-
-    let mut snapshots = Vec::new();
-    for trigger in http_triggers::list_by_org(db, org_id).await? {
-        let Some(auth_mode) = AuthMode::parse(&trigger.auth_mode) else {
-            log::warn!(
-                "[OrgCleanup] trigger {} has an unknown auth mode, no tombstone",
-                trigger.id
-            );
-            continue;
-        };
-        let credentials = http_triggers::list_credentials(db, &trigger.id)
-            .await?
-            .into_iter()
-            .filter_map(|credential| {
-                Some(ReplicatedCredential {
-                    kind: CredentialKind::parse(&credential.kind)?,
-                    state: CredentialState::Revoked,
-                    revoked_at: credential.revoked_at.or(Some(now_us)),
-                    updated_at: now_us,
-                    secret: None,
-                    id: credential.id,
-                    display_prefix: credential.display_prefix,
-                    token_sha256: credential.token_sha256,
-                    expires_at: credential.expires_at,
-                    created_by: credential.created_by,
-                    created_at: credential.created_at,
-                })
-            })
-            .collect();
-        snapshots.push(TriggerSnapshot {
-            version: trigger.version + 1,
-            origin_cluster: local_cluster.to_string(),
-            deleted: true,
-            trigger: ReplicatedTrigger {
-                id: trigger.id,
-                org_id: trigger.org_id,
-                workflow_id: trigger.workflow_id,
-                enabled: trigger.enabled,
-                auth_mode,
-                max_body_bytes: trigger.max_body_bytes,
-                rate_limit_per_minute: trigger.rate_limit_per_minute,
-                created_by: trigger.created_by,
-                created_at: trigger.created_at,
-                updated_at: now_us,
-                deleted_at: trigger.deleted_at.or(Some(now_us)),
-            },
-            credentials,
-        });
-    }
-    Ok(snapshots)
-}
-
-async fn delete_org_workflow_rows<C: ConnectionTrait>(
-    db: &C,
-    org_id: &str,
-) -> Result<Vec<String>, anyhow::Error> {
-    use infra::{
-        secrets::SecretOwnerKind,
-        table::{llm_secrets, workflow_http_trigger_requests, workflow_http_triggers},
-    };
-
-    let trigger_ids = workflow_http_triggers::list_by_org(db, org_id)
-        .await?
-        .into_iter()
-        .map(|trigger| trigger.id)
-        .collect();
-    workflow_http_trigger_requests::delete_by_org(db, org_id).await?;
-    workflow_http_triggers::delete_by_org(db, org_id).await?;
-    llm_secrets::delete_by_org_owner_kind(db, org_id, SecretOwnerKind::WorkflowTrigger.as_str())
-        .await?;
-    Ok(trigger_ids)
 }
 
 /// Per report through the db layer, its ownership tuple first, so a retry still finds the row.
@@ -1323,20 +1209,52 @@ async fn delete_org_pipelines(org_id: &str) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+async fn delete_autoresolve_children(org_id: &str) -> Result<(), anyhow::Error> {
+    use infra::table::{
+        autoresolve_corrections, autoresolve_run_connections, autoresolve_runs, autoresolve_steps,
+    };
+
+    autoresolve_runs::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/autoresolve_runs: {e}"))?;
+    autoresolve_run_connections::delete_by_org(org_id)
+        .await
+        .map_err(|e| {
+            anyhow::anyhow!("step_delete_db_resources/autoresolve_run_connections: {e}")
+        })?;
+    autoresolve_steps::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/autoresolve_steps: {e}"))?;
+    autoresolve_corrections::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/autoresolve_corrections: {e}"))?;
+    Ok(())
+}
+
+async fn delete_scorers_and_eval_jobs(org_id: &str) -> Result<(), anyhow::Error> {
+    use infra::table::{online_eval_jobs, scorers};
+
+    scorers::delete_all_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/scorers: {e}"))?;
+    online_eval_jobs::delete_all_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/online_eval_jobs: {e}"))?;
+    Ok(())
+}
+
 async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     #[cfg(feature = "cloud")]
     use infra::table::trial_quota_usage;
     use infra::table::{
         ai_memory, alert_acks, alert_calibration, alert_incidents, alert_leases, anomaly_detection,
-        autoresolve, autoresolve_corrections, autoresolve_run_connections, autoresolve_runs,
-        autoresolve_steps, compactor_manual_jobs, distinct_values, external_alerts, gen_ai_agents,
+        autoresolve, compactor_manual_jobs, distinct_values, external_alerts, gen_ai_agents,
         incident_events, incident_integrations, llm_eval, llm_prompts, llm_secrets, oncall_teams,
-        online_eval_jobs, org_ai_toolsets, org_secret_backends, org_secrets, org_telephony,
-        providers, query_history, ratelimit, rca_runs, rca_steering, re_pattern,
-        re_pattern_stream_map, rum_pa, score_configs, scorers, search_queue, slack_alert_messages,
-        slo, slo_backfill_jobs, slo_budget, slos, status_pages, synthetics_agents,
-        synthetics_checks, synthetics_environments, synthetics_locations, synthetics_probe_tokens,
-        synthetics_variables, timed_annotations, workflows,
+        org_ai_toolsets, org_telephony, providers, query_history, ratelimit, rca_runs,
+        rca_steering, re_pattern, re_pattern_stream_map, rum_pa, score_configs, search_queue,
+        slack_alert_messages, slo, slo_backfill_jobs, slo_budget, slos, status_pages,
+        synthetics_agents, synthetics_checks, synthetics_environments, synthetics_locations,
+        synthetics_probe_tokens, synthetics_variables, timed_annotations,
     };
 
     // FK-constrained children must be deleted before their parents.
@@ -1396,20 +1314,7 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     autoresolve::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/autoresolve: {e}"))?;
-    autoresolve_runs::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/autoresolve_runs: {e}"))?;
-    autoresolve_run_connections::delete_by_org(org_id)
-        .await
-        .map_err(|e| {
-            anyhow::anyhow!("step_delete_db_resources/autoresolve_run_connections: {e}")
-        })?;
-    autoresolve_steps::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/autoresolve_steps: {e}"))?;
-    autoresolve_corrections::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/autoresolve_corrections: {e}"))?;
+    delete_autoresolve_children(org_id).await?;
     // downtimes.folder_id has a FK (downtimes_folder_fk) → folders.id.
     delete_org_downtimes(org_id)
         .await
@@ -1455,24 +1360,13 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     score_configs::delete_all_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/score_configs: {e}"))?;
-    scorers::delete_all_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/scorers: {e}"))?;
-    online_eval_jobs::delete_all_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/online_eval_jobs: {e}"))?;
+    delete_scorers_and_eval_jobs(org_id).await?;
     providers::delete_all_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/providers: {e}"))?;
     synthetics_probe_tokens::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics_probe_tokens: {e}"))?;
-    org_secrets::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_secrets: {e}"))?;
-    org_secret_backends::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_secret_backends: {e}"))?;
     llm_secrets::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/llm_secrets: {e}"))?;
@@ -1508,7 +1402,7 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     anomaly_detection::models::delete_by_org(get_orm_client_rw().await, org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/anomaly_detection_models: {e}"))?;
-    // These tables also hold restrictive folder FKs; drafts reference workflows.
+    // This table also holds a restrictive folder FK.
     anomaly_detection::config::delete_by_org(get_orm_client_rw().await, org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/anomaly_detection_config: {e}"))?;
@@ -1532,23 +1426,6 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     infra::storage::del_org_prefix_strict(org_id, &format!("synthetics/{org_id}/"))
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics_artifacts: {e}"))?;
-    delete_org_workflow_http_triggers(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/workflow_http_triggers: {e}"))?;
-    workflows::delete_children_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/workflow_children: {e}"))?;
-    workflows::delete_drafts_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/workflow_drafts: {e}"))?;
-    workflows::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/workflows: {e}"))?;
-    // Org-scoped, so a retry after the rows are gone still reaches every node.
-    #[cfg(feature = "enterprise")]
-    crate::db::workflows::evict_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/workflows_cache: {e}"))?;
     let cert_hostnames = status_pages::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/status_pages: {e}"))?;
@@ -2617,8 +2494,6 @@ mod tests {
             "anomaly_detection::config::delete_by_org(",
         ),
         ("synthetics", "synthetics_checks::delete_by_org(org_id)"),
-        ("workflows", "workflows::delete_by_org(org_id)"),
-        ("workflow_drafts", "workflows::delete_drafts_by_org(org_id)"),
         ("downtimes", "delete_org_downtimes(org_id)"),
     ];
 
@@ -2638,7 +2513,7 @@ mod tests {
     ];
 
     /// Every infra and db-layer source the org-deletion program touches, by path under `src/`.
-    const TEARDOWN_SOURCES: [(&str, &str); 95] = [
+    const TEARDOWN_SOURCES: [(&str, &str); 94] = [
         (
             "db/src/alerts/alert.rs",
             include_str!("../../../db/src/alerts/alert.rs"),
@@ -2731,10 +2606,6 @@ mod tests {
             include_str!("../../../db/src/teardown.rs"),
         ),
         ("db/src/user.rs", include_str!("../../../db/src/user.rs")),
-        (
-            "db/src/workflows.rs",
-            include_str!("../../../db/src/workflows.rs"),
-        ),
         (
             "infra/src/db/mod.rs",
             include_str!("../../../infra/src/db/mod.rs"),
@@ -2838,6 +2709,10 @@ mod tests {
         (
             "infra/src/table/org_secrets.rs",
             include_str!("../../../infra/src/table/org_secrets.rs"),
+        ),
+        (
+            "infra/src/table/secret_ref_validations.rs",
+            include_str!("../../../infra/src/table/secret_ref_validations.rs"),
         ),
         (
             "infra/src/table/dashboards.rs",
@@ -3002,10 +2877,6 @@ mod tests {
         (
             "infra/src/table/users.rs",
             include_str!("../../../infra/src/table/users.rs"),
-        ),
-        (
-            "infra/src/table/workflows.rs",
-            include_str!("../../../infra/src/table/workflows.rs"),
         ),
     ];
 
@@ -5953,8 +5824,6 @@ mod tests {
             "ai_memory::delete_by_org(org_id)",
             "llm_secrets::delete_by_org(org_id)",
             "org_ai_toolsets::delete_by_org(org_id)",
-            "org_secret_backends::delete_by_org(org_id)",
-            "org_secrets::delete_by_org(org_id)",
             "providers::delete_all_by_org(org_id)",
             "synthetics_checks::delete_by_org(org_id)",
             "synthetics_variables::delete_by_org(",
@@ -5978,6 +5847,17 @@ mod tests {
             .find("delete_org_cipher_keys(org_id)")
             .expect("step 850 deletes the cipher keys");
         assert!(providers < keys, "the keys went before the provider rows");
+        let secrets = final_drain
+            .find("delete_org_secret_store(org_id)")
+            .expect("step 850 deletes the secret store rows");
+        assert!(
+            providers < secrets && secrets < keys,
+            "the secrets must outlive the providers and go before the DEK they are sealed under"
+        );
+        assert!(
+            !db_resources_step().contains("org_secrets::delete_by_org("),
+            "step 300 deletes the secrets a provider key ref needs for the final drain"
+        );
         const { assert!(ORDER_DELETE_DB_RESOURCES < ORDER_DRAIN_DELETED_FILES_FINAL) };
     }
 
@@ -6077,7 +5957,8 @@ mod tests {
         panic!("no table marker above FK line: {}", lines[at]);
     }
 
-    /// Source tables of every non-cascading FK into `target`, across all OSS migrations.
+    /// Source tables of every non-cascading FK into `target`, across all OSS migrations, less the
+    /// tables some migration drops.
     fn restrictive_fk_sources(target: &str) -> std::collections::BTreeSet<String> {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../infra/src/table/migration");
         let ident = format!(
@@ -6100,6 +5981,7 @@ mod tests {
             .filter_map(|l| l.trim().strip_prefix("table: \""))
             .map(|l| l.trim_end_matches("\",").to_string())
             .collect();
+        let dropped = dropped_tables(&sources);
         let mut referencing = std::collections::BTreeSet::new();
         for src in &sources {
             let lines: Vec<&str> = src.lines().collect();
@@ -6118,11 +6000,36 @@ mod tests {
                         .is_some_and(|next| next.contains("ForeignKeyAction::Cascade")),
                 };
                 if (sea_query_fk || sql_fk.is_some()) && !cascades {
-                    referencing.extend(fk_source_tables(&lines, at, &spec_tables));
+                    referencing.extend(
+                        fk_source_tables(&lines, at, &spec_tables)
+                            .into_iter()
+                            .filter(|table| !dropped.contains(table)),
+                    );
                 }
             }
         }
         referencing
+    }
+
+    /// A literal `DROP TABLE IF EXISTS <name>`, or each name in the `TABLES` list of a migration
+    /// that drops its entries with `DROP TABLE {table}`.
+    fn dropped_tables(sources: &[String]) -> std::collections::BTreeSet<String> {
+        let mut dropped = std::collections::BTreeSet::new();
+        for src in sources {
+            dropped.extend(
+                src.split("DROP TABLE IF EXISTS ")
+                    .skip(1)
+                    .filter_map(|rest| rest.split(['"', ' ', ';']).find(|name| !name.is_empty()))
+                    .map(str::to_string),
+            );
+            if src.contains("DROP TABLE {table}")
+                && let Some(list) = src.split("const TABLES").nth(1)
+            {
+                let list = list.split("];").next().unwrap_or_default();
+                dropped.extend(list.split('"').skip(1).step_by(2).map(str::to_string));
+            }
+        }
+        dropped
     }
 
     #[test]
@@ -6139,10 +6046,6 @@ mod tests {
             (
                 "anomaly_detection::models::delete_by_org(",
                 "anomaly_detection::config::delete_by_org(",
-            ),
-            (
-                "workflows::delete_children_by_org(org_id)",
-                "workflows::delete_by_org(org_id)",
             ),
             (
                 "synthetics_checks::delete_by_org(org_id)",
@@ -6241,7 +6144,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_db_resources_step_clears_both_secret_store_tables() {
+    async fn test_secret_store_rows_outlive_a_restart_between_step_300_and_the_final_drain() {
         use infra::table::{org_secret_backends, org_secrets};
         use sea_orm::ConnectionTrait;
         if !meta_store().await {
@@ -6253,9 +6156,9 @@ mod tests {
         for sql in [
             format!(
                 "INSERT INTO org_secrets (id, org_id, name, description, source, ciphertext, \
-                 backend_id, locator, version, json_key, allowed_hosts, created_by, updated_by, \
-                 created_at, updated_at) VALUES ('{secret}', '{org}', 'TOKEN', '', 'local', 'c', \
-                 '', '', '', '', '[]', 'u', 'u', 1, 1)"
+                 backend_id, locator, version, json_key, created_by, updated_by, created_at, \
+                 updated_at) VALUES ('{secret}', '{org}', 'TOKEN', '', 'local', 'c', '', '', '', \
+                 '', 'u', 'u', 1, 1)"
             ),
             format!(
                 "INSERT INTO org_secret_backends (id, org_id, name, provider, auth_mode, config, \
@@ -6265,13 +6168,50 @@ mod tests {
         ] {
             conn.execute_unprepared(&sql).await.unwrap();
         }
+        let rows = || async {
+            (
+                org_secrets::list(conn, &org).await.unwrap().len(),
+                org_secret_backends::list(conn, &org).await.unwrap().len(),
+            )
+        };
+        let step = "drain_deleted_files_final";
+        let waiting = DrainPass {
+            pending: true,
+            ..Default::default()
+        };
+        let before_restart = PendingRowsCleanup {
+            passes: std::sync::Mutex::new(vec![waiting]),
+        };
+        let after_restart = PendingRowsCleanup {
+            passes: std::sync::Mutex::new(vec![]),
+        };
+
         run_db_resources_step(&org).await;
-        assert!(org_secrets::list(conn, &org).await.unwrap().is_empty());
-        assert!(
-            org_secret_backends::list(conn, &org)
-                .await
-                .unwrap()
-                .is_empty()
+        let after_300 = rows().await;
+        let first = execute_step(&org, &org, step, &before_restart)
+            .await
+            .unwrap();
+        let while_draining = rows().await;
+        let resumed = execute_step(&org, &org, step, &after_restart)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            after_300,
+            (1, 1),
+            "step 300 deleted the secrets the drain needs"
+        );
+        assert_eq!(first, StepOutcome::Retry(waiting));
+        assert_eq!(
+            while_draining,
+            (1, 1),
+            "a secret went while objects were queued"
+        );
+        assert_eq!(resumed, StepOutcome::Done);
+        assert_eq!(
+            rows().await,
+            (0, 0),
+            "step 850 left secret store rows behind"
         );
     }
 
@@ -6624,218 +6564,5 @@ mod tests {
             gate < whole,
             "only a user the transaction removed loses every tuple"
         );
-    }
-
-    mod workflow_teardown {
-        use infra::{
-            secrets::{self, SecretOwnerKind},
-            table::{
-                entity::{
-                    llm_secrets, workflow_http_trigger_credentials as credentials,
-                    workflow_http_trigger_requests as requests, workflow_http_triggers as triggers,
-                },
-                workflow_http_trigger_requests::{self as ledger, NewHookRequest},
-                workflow_http_triggers as http_triggers,
-            },
-        };
-        use sea_orm::{
-            ColumnTrait, ConnectOptions, Database, DatabaseConnection, EntityTrait, PaginatorTrait,
-            QueryFilter,
-        };
-
-        use super::{super::*, SOURCE, position_of};
-
-        const NOW: i64 = 1_760_000_000_000_000;
-
-        /// One connection: separate connections to `sqlite::memory:` are separate databases.
-        async fn db() -> DatabaseConnection {
-            let mut opts = ConnectOptions::new("sqlite::memory:".to_string());
-            opts.max_connections(1);
-            let db = Database::connect(opts).await.unwrap();
-            http_triggers::create_tables_for_tests(&db).await.unwrap();
-            infra::table::workflows::create_tables_for_tests(&db)
-                .await
-                .unwrap();
-            db
-        }
-
-        async fn seed_trigger(db: &DatabaseConnection, org: &str) {
-            let trigger_id = format!("t-{org}");
-            http_triggers::insert_trigger(
-                db,
-                triggers::Model {
-                    id: trigger_id.clone(),
-                    org_id: org.to_string(),
-                    workflow_id: format!("wf-{org}"),
-                    enabled: true,
-                    auth_mode: "signature".to_string(),
-                    max_body_bytes: 1_048_576,
-                    rate_limit_per_minute: 60,
-                    created_by: "a@x.io".to_string(),
-                    created_at: NOW - 10,
-                    updated_at: NOW - 10,
-                    version: 3,
-                    origin_cluster: "r2".to_string(),
-                    deleted_at: None,
-                    last_invoked_at: None,
-                    rejections: None,
-                },
-            )
-            .await
-            .unwrap();
-            let credential_id = format!("c-{org}");
-            let prepared =
-                secrets::prepared_for_tests(org, SecretOwnerKind::WorkflowTrigger, &credential_id);
-            let secret_ref = secrets::insert_prepared(db, prepared)
-                .await
-                .unwrap()
-                .metadata
-                .secret_ref;
-            http_triggers::insert_credential(
-                db,
-                credentials::Model {
-                    id: credential_id,
-                    trigger_id: trigger_id.clone(),
-                    org_id: org.to_string(),
-                    kind: "signing_secret".to_string(),
-                    display_prefix: "whsec_abcd…wxyz".to_string(),
-                    token_sha256: None,
-                    secret_ref: Some(secret_ref),
-                    state: "active".to_string(),
-                    expires_at: None,
-                    revoked_at: None,
-                    created_by: "a@x.io".to_string(),
-                    created_at: NOW - 10,
-                    updated_at: NOW - 10,
-                    last_used_at: None,
-                },
-            )
-            .await
-            .unwrap();
-            let request = NewHookRequest {
-                trigger_id,
-                org_id: org.to_string(),
-                workflow_id: format!("wf-{org}"),
-                run_id: format!("run-{org}"),
-                idem_key: None,
-                body_sha256: "cd".repeat(32),
-                body_bytes: 2,
-                content_type: None,
-                meta: "{}".to_string(),
-                credential_id: format!("c-{org}"),
-                credential_prefix: "whsec_abcd…wxyz".to_string(),
-                caller_ip: "203.0.113.7".to_string(),
-                received_at: NOW,
-            };
-            ledger::enqueue(db, request, "{}".to_string())
-                .await
-                .unwrap();
-        }
-
-        async fn hook_rows(db: &DatabaseConnection, org: &str) -> [u64; 4] {
-            [
-                triggers::Entity::find()
-                    .filter(triggers::Column::OrgId.eq(org))
-                    .count(db)
-                    .await
-                    .unwrap(),
-                credentials::Entity::find()
-                    .filter(credentials::Column::OrgId.eq(org))
-                    .count(db)
-                    .await
-                    .unwrap(),
-                requests::Entity::find()
-                    .filter(requests::Column::OrgId.eq(org))
-                    .count(db)
-                    .await
-                    .unwrap(),
-                llm_secrets::Entity::find()
-                    .filter(llm_secrets::Column::OrgId.eq(org))
-                    .filter(llm_secrets::Column::OwnerKind.eq("workflow_trigger"))
-                    .count(db)
-                    .await
-                    .unwrap(),
-            ]
-        }
-
-        #[tokio::test]
-        async fn org_delete_removes_workflow_http_trigger_rows_and_secrets() {
-            let db = db().await;
-            seed_trigger(&db, "gone").await;
-            seed_trigger(&db, "kept").await;
-            assert_eq!(hook_rows(&db, "gone").await, [1, 1, 1, 1]);
-
-            let gone = delete_org_workflow_rows(&db, "gone").await.unwrap();
-            assert_eq!(
-                gone,
-                ["t-gone"],
-                "the deleted triggers are named for eviction"
-            );
-            assert_eq!(hook_rows(&db, "gone").await, [0, 0, 0, 0]);
-            assert_eq!(hook_rows(&db, "kept").await, [1, 1, 1, 1]);
-        }
-
-        #[test]
-        fn the_db_resources_step_deletes_the_orgs_workflow_http_triggers() {
-            assert!(
-                position_of("delete_org_workflow_http_triggers(org_id)")
-                    < position_of("workflows::delete_children_by_org(org_id)"),
-                "the trigger rows go before the workflows they start"
-            );
-            let helper = SOURCE
-                .find("async fn delete_org_workflow_http_triggers")
-                .expect("the helper is defined in this file");
-            let body = &SOURCE[helper..];
-            let body = &body[..body.find("\n}\n").unwrap()];
-            assert!(
-                body.find("emit_org_trigger_tombstones(org_id)").unwrap()
-                    < body.find("delete_org_workflow_rows(").unwrap(),
-                "tombstones are emitted while the rows still exist"
-            );
-            assert!(
-                body.contains("#[cfg(feature = \"enterprise\")]\n    emit_org_trigger_tombstones"),
-                "the super-cluster emit exists only in enterprise builds"
-            );
-            assert!(
-                body.find("delete_org_workflow_rows(").unwrap()
-                    < body.find("forget_org_triggers(org_id, &gone)").unwrap(),
-                "caches are evicted after the delete, so no reload finds the rows again"
-            );
-        }
-
-        #[cfg(feature = "enterprise")]
-        #[tokio::test]
-        async fn org_delete_emits_a_deleted_snapshot_per_trigger_before_deleting() {
-            let db = db().await;
-            seed_trigger(&db, "gone").await;
-            seed_trigger(&db, "kept").await;
-            let snapshots = org_trigger_tombstones(&db, "gone", NOW, "r1")
-                .await
-                .unwrap();
-            assert_eq!(snapshots.len(), 1);
-            let snapshot = &snapshots[0];
-            assert_eq!(snapshot.trigger.id, "t-gone");
-            assert!(snapshot.deleted);
-            assert_eq!(snapshot.version, 4, "local version + 1");
-            assert_eq!(snapshot.trigger.updated_at, NOW);
-            assert_eq!(snapshot.trigger.deleted_at, Some(NOW));
-            assert_eq!(snapshot.origin_cluster, "r1");
-            let local = http_triggers::get(&db, "t-gone").await.unwrap().unwrap();
-            assert!(
-                snapshot.supersedes(Some(&local)),
-                "a receiver holding the local row applies it"
-            );
-            assert_eq!(snapshot.credentials.len(), 1);
-            assert_eq!(
-                snapshot.credentials[0].state,
-                http_triggers::CredentialState::Revoked
-            );
-            assert_eq!(snapshot.credentials[0].secret, None);
-            assert_eq!(
-                hook_rows(&db, "gone").await,
-                [1, 1, 1, 1],
-                "nothing deleted yet"
-            );
-        }
     }
 }

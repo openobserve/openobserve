@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { isOffsetOnlyLimit, splitTrailingOffset } from "@/utils/logs/sqlOffset";
+import { isOffsetOnlyLimit } from "@/utils/logs/sqlOffset";
 
 describe("isOffsetOnlyLimit", () => {
   it("is true for the parser's OFFSET-only shape", () => {
@@ -38,40 +38,5 @@ describe("isOffsetOnlyLimit", () => {
     ).toBe(false);
     expect(isOffsetOnlyLimit(null)).toBe(false);
     expect(isOffsetOnlyLimit(undefined)).toBe(false);
-  });
-});
-
-describe("splitTrailingOffset", () => {
-  it("removes a trailing OFFSET and returns its value", () => {
-    expect(splitTrailingOffset('SELECT * FROM "s" ORDER BY _timestamp DESC OFFSET 5')).toEqual({
-      sql: 'SELECT * FROM "s" ORDER BY _timestamp DESC',
-      offset: 5,
-    });
-  });
-
-  it("is case-insensitive and ignores a trailing semicolon", () => {
-    expect(splitTrailingOffset('select * from "s" offset 12 ;')).toEqual({
-      sql: 'select * from "s"',
-      offset: 12,
-    });
-  });
-
-  it("leaves a query without a trailing OFFSET alone", () => {
-    expect(splitTrailingOffset('SELECT * FROM "s" LIMIT 10')).toEqual({
-      sql: 'SELECT * FROM "s" LIMIT 10',
-      offset: 0,
-    });
-    expect(splitTrailingOffset("")).toEqual({ sql: "", offset: 0 });
-  });
-
-  it("leaves a LIMIT with OFFSET alone, since that query has no count request", () => {
-    const sql = 'SELECT * FROM "s" LIMIT 10 OFFSET 5';
-    expect(splitTrailingOffset(sql)).toEqual({ sql, offset: 0 });
-  });
-
-  it("does not touch an OFFSET inside a subquery or literal", () => {
-    const sql = "SELECT * FROM (SELECT * FROM s OFFSET 3) AS t";
-    expect(splitTrailingOffset(sql)).toEqual({ sql, offset: 0 });
-    expect(splitTrailingOffset("SELECT 'a offset 4' FROM s").offset).toBe(0);
   });
 });

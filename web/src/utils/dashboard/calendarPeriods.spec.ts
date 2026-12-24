@@ -17,7 +17,6 @@ import { describe, expect, it, vi } from "vitest";
 import { gt } from "@/types/i18n";
 import {
   buildCalendarToken,
-  describePeriod,
   formatCalendarLabel,
   formatCalendarTooltip,
   parseCalendarToken,
@@ -474,23 +473,6 @@ describe("calendarPeriods", () => {
     });
   });
 
-  describe("describePeriod", () => {
-    it("spells out a calendar token as its dates and zone and leaves a rolling period as is", () => {
-      localStorage.setItem("timezone", "UTC");
-      try {
-        vi.useFakeTimers({ toFake: ["Date"] });
-        vi.setSystemTime(NOW);
-        expect(describePeriod("calendar:day:-1")).toBe(
-          "2026/10/07 00:00:00 - 2026/10/07 23:59:59 (UTC)",
-        );
-        expect(describePeriod("15m")).toBe("15m");
-      } finally {
-        vi.useRealTimers();
-        localStorage.removeItem("timezone");
-      }
-    });
-  });
-
   describe("contiguity", () => {
     it.each([
       ["calendar:day:-1", "calendar:day:0"],
@@ -509,6 +491,21 @@ describe("calendarPeriods", () => {
   });
 
   describe("formatCalendarTooltip", () => {
+    it("defaults the zone and clock, and is null for a rolling period", () => {
+      localStorage.setItem("timezone", "UTC");
+      try {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(NOW);
+        expect(formatCalendarTooltip("calendar:day:-1")).toBe(
+          "2026/10/07 00:00:00 - 2026/10/07 23:59:59 (UTC)",
+        );
+        expect(formatCalendarTooltip("15m")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+        localStorage.removeItem("timezone");
+      }
+    });
+
     it("ends at now for the current period", () => {
       expect(formatCalendarTooltip("calendar:month:0", IST, NOW)).toBe(
         "2026/10/01 00:00:00 - 2026/10/08 08:30:00 (Asia/Calcutta)",

@@ -13,8 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { formatToDateOnly } from "@/utils/date";
-
 /** One feed row: a lone event, or every step of one run folded together where the run began. */
 export type ActivityRow<E> =
   { kind: "event"; event: E } | { kind: "run"; key: string; steps: E[]; ordinal: number };
@@ -40,25 +38,6 @@ export const getActivityAvatarColor = (username: string): string => {
   const firstChar = username.charAt(0).toUpperCase();
   const charCode = firstChar.charCodeAt(0);
   return AVATAR_COLORS[charCode % AVATAR_COLORS.length];
-};
-
-/** "just now" / "5 minutes ago" / ... from a microsecond timestamp. */
-export const formatActivityRelativeTime = (timestampMicros: number): string => {
-  const now = Date.now();
-  const diff = now - timestampMicros / 1000;
-
-  if (diff < 60000) return "just now";
-
-  const minutes = Math.floor(diff / 60000);
-  if (diff < 3600000) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
-
-  const hours = Math.floor(diff / 3600000);
-  if (diff < 86400000) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
-
-  const days = Math.floor(diff / 86400000);
-  if (diff < 604800000) return `${days} day${days === 1 ? "" : "s"} ago`;
-
-  return formatToDateOnly(timestampMicros);
 };
 
 /** Rows in feed order; events sharing a run key fold into one run row, numbered in the order runs began. */

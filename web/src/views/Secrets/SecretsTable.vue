@@ -67,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="secrets-empty-state"
         @action="(id?: string) => id === 'clear-filters' && (search = '')"
       >
-        <template v-if="!search" #actions>
+        <template v-if="!search && canCreate" #actions>
           <EmptyStateActionCard
             icon="key"
             :label="t('secrets.addSecret')"
@@ -113,21 +113,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </template>
 
-    <template #cell-hosts="{ row }">
-      <div class="flex min-w-0 items-center gap-1.5">
-        <span class="text-text-body min-w-0 truncate font-mono text-sm">{{
-          row.allowed_hosts[0] ?? "—"
-        }}</span>
-        <OTooltip v-if="row.allowed_hosts.length > 1" :content="raw(row.allowed_hosts.join(', '))">
-          <span
-            class="text-text-secondary shrink-0 text-xs"
-            :data-test="`secrets-row-${row.name}-more-hosts`"
-            >{{ t("secrets.moreHosts", { count: row.allowed_hosts.length - 1 }) }}</span
-          >
-        </OTooltip>
-      </div>
-    </template>
-
     <template #cell-used_by="{ row }">
       <span :class="usedByCount(row) ? 'text-text-body' : 'text-text-muted'" class="tabular-nums">{{
         usedByCount(row) || "—"
@@ -163,7 +148,6 @@ import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import { provideTableForbiddenState } from "@/lib/core/Table/tableForbiddenState";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { SecretBackend, SecretItem } from "@/services/secrets";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { matchesSearch, sourceLabel, usedByCount } from "./secretStore";
@@ -173,11 +157,12 @@ const props = defineProps<{
   loading: boolean;
   forbidden: boolean;
   failed: boolean;
-  /** Null when the backends list was refused; pointer rows then read "Cloud secret". */
+  /** Null when the backends list was refused; pointer rows then read "External vault". */
   backends: SecretBackend[] | null;
   fetching: boolean;
   /** Epoch ms of the last successful read, for the refresh button's age label. */
   lastRunAt: number;
+  canCreate: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -199,12 +184,7 @@ provideTableForbiddenState({
 
 const visibleRows = computed(() =>
   props.rows.filter((r) =>
-    matchesSearch(search.value, [
-      r.name,
-      r.description,
-      String(sourceLabel(t, r, props.backends)),
-      ...r.allowed_hosts,
-    ]),
+    matchesSearch(search.value, [r.name, r.description, String(sourceLabel(t, r, props.backends))]),
   ),
 );
 
@@ -237,14 +217,6 @@ const columns = computed<OTableColumnDef<SecretItem>[]>(() => [
     size: 150,
   },
   {
-    id: "hosts",
-    header: t("secrets.colAllowedHosts"),
-    resizable: true,
-    hideable: true,
-    size: 200,
-    meta: { cellOverflowTooltip: false },
-  },
-  {
     id: "used_by",
     header: t("secrets.colUsedBy"),
     hideable: true,
@@ -269,6 +241,7 @@ const rowActions = computed<OTableRowAction<SecretItem>[]>(() => [
     label: t("common.edit"),
     icon: "edit",
     onSelect: (row) => emit("edit", row),
+    visible: (row) => row.can_update === true,
     dataTest: (row) => `secrets-row-${row.name}-edit`,
   },
   {
@@ -276,6 +249,7 @@ const rowActions = computed<OTableRowAction<SecretItem>[]>(() => [
     label: t("common.delete"),
     icon: "delete",
     onSelect: (row) => emit("delete", row),
+    visible: (row) => row.can_delete === true,
     dataTest: (row) => `secrets-row-${row.name}-delete`,
   },
 ]);

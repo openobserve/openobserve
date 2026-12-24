@@ -23,6 +23,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import AutoResolveRemoveLinkDialog from "@/components/autoresolve/AutoResolveRemoveLinkDialog.vue";
 import { relativeTimeText } from "@/lib/core/Table/cells/relativeTime";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 
 // vi.mock is hoisted above the imports, so its factory has to load the helper itself.
 vi.mock("@/services/autoresolve", async (importOriginal) => {
@@ -34,7 +35,10 @@ vi.mock("@/services/alerts", async (importOriginal) => {
   return overlayServiceMock(await importOriginal(), { default: { listByFolderId: vi.fn() } });
 });
 
-import autoresolve, { type AutoResolveSaved } from "@/services/autoresolve";
+import autoresolve, {
+  type AutoResolveSaved,
+  type AutoResolveSummary,
+} from "@/services/autoresolve";
 import alerts from "@/services/alerts";
 import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
 import AutoResolveSavedStartsFrom from "@/components/autoresolve/AutoResolveSavedStartsFrom.vue";
@@ -53,7 +57,7 @@ const router = createRouter({
 
 const PageLayoutStub = {
   props: ["title", "back", "icon"],
-  template: "<div><slot name='actions' /><slot /></div>",
+  template: "<div><slot name='actions' /><slot name='actions-overflow' /><slot /></div>",
 };
 
 const FIRES = autoresolveSavedTrigger({ id: "t-fires" });
@@ -85,6 +89,13 @@ const UNSEEN = autoresolveSavedTrigger({
   alert_hidden: true,
 });
 const SAVED = autoresolveSaved({ triggers: [FIRES, SUGGESTED, PAUSED, DELETED] });
+const SAVED_BY_ME = autoresolveSaved({
+  triggers: [FIRES, DELETED],
+  connections: [
+    { id: "c1", name: "Cluster" },
+    { id: "c8", name: "Old pager", removed: true },
+  ],
+});
 
 const ALERTS = [
   { alert_id: "a-5xx", name: "Gateway 5xx", is_real_time: false },
@@ -106,7 +117,7 @@ let wrapper: VueWrapper | undefined;
 
 const mountView = async (
   saved: AutoResolveSaved = SAVED,
-  summary: { slack_approval_available?: boolean; has_slack_channel?: boolean } = {},
+  summary: Partial<AutoResolveSummary> = {},
 ) => {
   // Only the first read answers, so what the page shows after a change is the change's own answer.
   service.getSaved.mockReturnValue(new Promise(() => {}));
@@ -176,6 +187,34 @@ describe("AutoResolveSavedView", () => {
     expect(row("t-unseen").find(sel("remove")).exists()).toBe(false);
     expect(row("t-deleted").find(sel("alert-name")).text()).toBe("Alert deleted");
     expect(row("t-deleted").find(sel("remove")).exists()).toBe(true);
+  });
+
+  it.each([
+    [
+      "an MCP the person may not change through",
+      autoresolveSaved({
+        connections: [
+          { id: "c1", name: "Cluster" },
+          { id: "c9", name: "Deploys" },
+        ],
+      }),
+      "To delete this, you need permission to make changes through the Deploys MCP.",
+    ],
+    [
+      "an alert the person cannot see",
+      autoresolveSaved({ triggers: [FIRES, UNSEEN] }),
+      "To delete this, you need permission to update every alert it starts from.",
+    ],
+    ["every right, and an MCP that was removed", SAVED_BY_ME, null],
+  ])("Delete is held, with the reason, by %s", async (_case, saved, reason) => {
+    const mine = [{ id: "c1", name: "Cluster", can_approve: true }];
+    const w = await mountView(saved, { connections: mine });
+
+    const remove = w.get('[data-test="autoresolve-saved-delete"]');
+    expect(remove.attributes("disabled")).toBe(reason === null ? undefined : "");
+    const held = w.get('[data-test="autoresolve-saved-delete-wrap"]').findComponent(OTooltip);
+    expect(held.exists()).toBe(reason !== null);
+    if (reason !== null) expect(held.props("content")).toBe(reason);
   });
 
   it("an AutoResolve without links says a person starts it and offers Add an alert", async () => {

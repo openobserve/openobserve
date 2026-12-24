@@ -20,7 +20,6 @@ use arrow_schema::DataType;
 use config::{
     ALL_VALUES_COL_NAME,
     cluster::LOCAL_NODE,
-    datafusion::request::FlightSearchRequest,
     meta::{
         inverted_index::IndexOptimizeMode,
         search::{RawStreams, ScanStats},
@@ -42,6 +41,7 @@ use rayon::slice::ParallelSliceMut;
 
 use super::{index::IndexPlan, plan::StreamSource, redaction::ScanRedaction};
 use crate::{
+    datafusion::request::FlightSearchRequest,
     file_match::match_file,
     grpc::{QueryParams, storage, wal},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},

@@ -152,8 +152,14 @@ const correlateOnce = (org: string, id: LiveIdentity) => {
 };
 
 // A stream without filters can't be scoped to the service, so it is never queried.
-const firstScoped = (streams: StreamInfo[] | undefined) =>
-  streams?.find((s) => Object.keys(s.filters ?? {}).length > 0);
+// _correlate order is random and filters fit only their stream: a service-keeping source wins, the row's own first.
+const scopedFor = (streams: StreamInfo[] | undefined, own: string[]) => {
+  const scoped = (streams ?? []).filter((s) => Object.keys(s.filters ?? {}).length > 0);
+  const kept = scoped.filter((s) => !s.dropped_dimensions?.includes("service"));
+  const ownIn = (pool: StreamInfo[]) =>
+    own.map((name) => pool.find((s) => s.stream_name === name)).find(Boolean);
+  return ownIn(kept) ?? kept[0] ?? ownIn(scoped) ?? scoped[0];
+};
 
 const blank = (signal: LiveChartSignal): ChartState => ({
   status: "loading",
@@ -230,9 +236,10 @@ export const useServiceCharts = (row: Ref<CoverageRow | null>, range: Ref<ChartR
   const resolveSources = async (id: LiveIdentity): Promise<Sources> => {
     const answer = await correlateOnce(org(), id);
     if (!answer || answer.service_name !== id.serviceName) return {};
+    const own = (kind: ChartSource) => id.streams.filter((s) => s.type === kind).map((s) => s.name);
     const [traces, logs] = await Promise.all([
-      schemaOf("traces", firstScoped(answer.related_streams?.traces), id),
-      schemaOf("logs", firstScoped(answer.related_streams?.logs), id),
+      schemaOf("traces", scopedFor(answer.related_streams?.traces, own("traces")), id),
+      schemaOf("logs", scopedFor(answer.related_streams?.logs, own("logs")), id),
     ]);
     return { traces, logs };
   };
@@ -390,7 +397,7 @@ export const useServiceCharts = (row: Ref<CoverageRow | null>, range: Ref<ChartR
   };
 
   // The equality filters each source's charts read, for the pages the drawer opens.
-  const scopes = shallowRef<Partial<Record<ChartSource, RouteScope>>>({});
+  const scopes = shallowRef<Partial<Record<ChartSource, RouteScope & { stream: string }>>>({});
   const traceStream = shallowRef<string | undefined>();
 
   const load = async () => {
@@ -422,6 +429,7 @@ export const useServiceCharts = (row: Ref<CoverageRow | null>, range: Ref<ChartR
               [
                 kind,
                 {
+                  stream: src.name,
                   filters: Object.fromEntries(
                     Object.entries(src.filters).filter((e): e is [string, string] => e[1] !== null),
                   ),

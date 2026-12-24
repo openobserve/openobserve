@@ -890,7 +890,6 @@ export default defineComponent({
       onTimezoneChange();
     }
 
-    const filteredTimezone: any = ref(timezoneOptions);
     const isTimezoneSelectOpen = ref(false);
 
     // longOffset throws on engines that lack it, so the label falls back to no offset.
@@ -1092,8 +1091,6 @@ export default defineComponent({
 
     const datetimeBtn = ref(null);
 
-    const displayValue = ref("");
-
     /**
      * The label as of the last APPLY, which is what the trigger button shows.
      * With `autoApply` off, a selection only takes effect when the user presses
@@ -1104,10 +1101,6 @@ export default defineComponent({
     const appliedDisplayValue = ref("");
 
     const datePayload = ref({});
-
-    const dateLocale = {
-      daysShort: ["S", "M", "T", "W", "T", "F", "S"],
-    };
 
     const calendarMinDate = computed(() => {
       if (props.disableRelative && props.minDate) return props.minDate;
@@ -2160,25 +2153,6 @@ export default defineComponent({
       return pasteText(text);
     };
 
-    const timezoneFilterFn = (val: string, update: (cb: () => void) => void) => {
-      filteredTimezone.value = filterColumns(timezoneOptions, val, update);
-    };
-
-    const filterColumns = (options: any[], val: String, update: Function) => {
-      let filteredOptions: any[] = [];
-      if (val === "") {
-        update(() => {
-          filteredOptions = [...options];
-        });
-        return filteredOptions;
-      }
-      update(() => {
-        const value = val.toLowerCase();
-        filteredOptions = options.filter((column: any) => column.toLowerCase().includes(value));
-      });
-      return filteredOptions;
-    };
-
     const optionsFn = (date: string) => {
       const formattedDate = calendarMaxDate.value;
       if (props.disableRelative) {
@@ -2546,12 +2520,6 @@ export default defineComponent({
       }
     };
 
-    const showOnlyAbsolute = () => {
-      if (props.disableRelative) {
-        setDateType("absolute");
-      }
-    };
-
     const onHide = () => {
       emit("hide");
     };
@@ -2864,7 +2832,6 @@ export default defineComponent({
       commitTypedReading,
       capRolling,
       onApplyClick,
-      openFromShortcut,
       zone,
       locale,
       intlLocale,
@@ -2891,29 +2858,23 @@ export default defineComponent({
       applyAndClose,
       pendingDay,
       calendarToken,
-      calendarTooltip,
       triggerTooltip,
       refreshTooltipNow,
       saveDate,
-      onBeforeShow,
       selectedType,
       selectedTime,
       selectedDate,
       relativePeriod,
       relativeValue,
       getPeriodLabel,
-      displayValue,
       triggerLabel,
       copyRange,
       pasteRange,
       onPickerPaste,
       refresh,
-      dateLocale,
       resetTime,
       onTimezoneChange,
       timezone,
-      filteredTimezone,
-      timezoneFilterFn,
       setCustomDate,
       setSavedDate,
       optionsFn,
@@ -2932,8 +2893,6 @@ export default defineComponent({
       relativePeriodsMaxValue,
       relativePeriodsSelect,
       computeRelativePeriod,
-      onBeforeHide,
-      showOnlyAbsolute,
       onShow,
       onHide,
       calendarMinDate,

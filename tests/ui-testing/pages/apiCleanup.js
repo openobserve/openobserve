@@ -2,7 +2,7 @@ const http = require('http');
 const https = require('https');
 const fetch = require('node-fetch');
 const testLogger = require('../playwright-tests/utils/test-logger.js');
-const { getAuthHeaders, getOrgIdentifier, isCloudEnvironment } = require('../playwright-tests/utils/cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, getUserEmail, isCloudEnvironment } = require('../playwright-tests/utils/cloud-auth.js');
 const { ingestBase } = require('../playwright-tests/utils/ingest-url.js');
 
 // node-fetch v2 keep-alive pooling + gzip decompression is the root cause of
@@ -19,7 +19,7 @@ class APICleanup {
         this._page = page;
         this.baseUrl = process.env.ZO_BASE_URL;
         this.org = getOrgIdentifier();
-        this.email = process.env.ZO_ROOT_USER_EMAIL || process.env.ALPHA1_USER_EMAIL;
+        this.email = getUserEmail();
         this.password = process.env.ZO_ROOT_USER_PASSWORD || process.env.ALPHA1_USER_PASSWORD;
         // Use centralized auth headers (cloud: email:passcode, self-hosted: email:password)
         const headers = getAuthHeaders();
@@ -70,6 +70,15 @@ class APICleanup {
             }
         }
         return fetch(url, { ...options, compress: false, agent: selectAgent });
+    }
+
+    /** Alpha shards run as users 1-3 but only user 1 sweeps, so any of their objects counts as test-owned, narrowed (never widened) by `namePatterns`. */
+    _isTestOwned(owner, name, namePatterns = []) {
+        const owners = [getUserEmail(), process.env.ZO_ROOT_USER_EMAIL, process.env.ALPHA1_USER_EMAIL, process.env.ALPHA1_USER_EMAIL_2, process.env.ALPHA1_USER_EMAIL_3]
+            .filter(Boolean)
+            .map(e => e.trim().toLowerCase());
+        if (!owners.includes(String(owner || '').trim().toLowerCase())) return false;
+        return namePatterns.length === 0 || namePatterns.some(p => p.test(name || ''));
     }
 
     /**
@@ -1056,13 +1065,12 @@ class APICleanup {
 
     /**
      * Publish a public link on a dashboard.
-     * @param {{expiresAt?: number}} [options] - Expiry in microseconds since epoch
-     * @returns {Promise<{id: string, name: string, dashboardId: string}>}
+     * @param {{expiresAt?: number, ranges?: object[], defaultRange?: object}} [options] - Expiry in microseconds since epoch; ranges default to the past hour
+     * @returns {Promise<{id: string, name: string, dashboardId: string, slug: string}>}
      */
-    async createPublicLink(dashboardId, name, { expiresAt = null } = {}) {
-        const range = { type: 'relative', secs: 3600 };
+    async createPublicLink(dashboardId, name, { expiresAt = null, ranges = [{ type: 'relative', secs: 3600 }], defaultRange = ranges[0] } = {}) {
         const payload = {
-            name, visibility: 'public', time_range: { ranges: [range], default: range },
+            name, visibility: 'public', time_range: { ranges, default: defaultRange },
             frozen_variables: {}, refresh_secs: 300, ...(expiresAt ? { expires_at: expiresAt } : {}),
         };
         const response = await this._fetch(`${this.baseUrl}/api/${this.org}/dashboards/${dashboardId}/public_links`, {
@@ -1072,7 +1080,7 @@ class APICleanup {
         });
         if (!response.ok) throw new Error(`createPublicLink: HTTP ${response.status} — ${await response.text()}`);
         const link = await response.json();
-        return { id: link.id, name, dashboardId };
+        return { id: link.id, name, dashboardId, slug: link.slug };
     }
 
     async pausePublicLink(dashboardId, linkId) {
@@ -1089,6 +1097,29 @@ class APICleanup {
             headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
         });
         if (!response.ok) testLogger.error('Failed to delete public link', { linkId, status: response.status });
+    }
+
+    /** Deletes every public link of one dashboard, so none outlives the dashboard it was made on. */
+    async deleteDashboardPublicLinks(dashboardId) {
+        const response = await this._fetch(`${this.baseUrl}/api/${this.org}/dashboards/${dashboardId}/public_links`, {
+            method: 'GET',
+            headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+        });
+        if (!response.ok) return testLogger.error('Failed to list public links', { dashboardId, status: response.status });
+        for (const link of (await response.json()).list || []) await this.deletePublicLink(dashboardId, link.id);
+    }
+
+    /** Deletes the org's public links whose name matches any of `patterns` (RegExp). */
+    async cleanupPublicLinks(patterns) {
+        let links = [];
+        try {
+            links = await this.listPublicLinksStrict();
+        } catch (error) {
+            return testLogger.error('Failed to list public links for cleanup', { error: error.message });
+        }
+        const matching = links.filter((link) => patterns.some((pattern) => pattern.test(link.name || '')));
+        for (const link of matching) await this.deletePublicLink(link.dashboard_id, link.id);
+        testLogger.info('Public link cleanup completed', { deleted: matching.length });
     }
 
     /** Every public link of the org with its server-derived status; throws on a failed call. */
@@ -1111,8 +1142,43 @@ class APICleanup {
         return groups;
     }
 
+    /** Link counts per Public links quick filter card; a live link with a `needs_attention` range counts as attention, as the UI does. */
+    async publicLinkCardCounts() {
+        const links = await this.listPublicLinksStrict();
+        const liveIds = links.filter((link) => link.status === 'live').map((link) => link.id);
+        let attention = new Set();
+        if (liveIds.length) {
+            const response = await this._fetch(`${this.baseUrl}/api/${this.org}/public_dashboards/status?ids=${liveIds.map(encodeURIComponent).join(',')}`, {
+                method: 'GET',
+                headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+            });
+            if (!response.ok) throw new Error(`publicLinkCardCounts: HTTP ${response.status} — ${await response.text()}`);
+            const reports = (await response.json()).list || [];
+            attention = new Set(reports.filter((r) => (r.ranges || []).some((range) => range.state === 'needs_attention')).map((r) => r.link_id));
+        }
+        const count = (status) => links.filter((link) => link.status === status).length;
+        return {
+            live: liveIds.filter((id) => !attention.has(id)).length,
+            'not-viewed': count('not_viewed'),
+            paused: count('paused'),
+            attention: liveIds.filter((id) => attention.has(id)).length,
+            expired: count('expired'),
+            all: links.length,
+        };
+    }
+
     async publicLinkStatus(linkId) {
         return (await this.listPublicLinksStrict()).find((link) => link.id === linkId)?.status ?? null;
+    }
+
+    // The server turns public dashboards off when ZO_DISK_CACHE_ENABLED=false, which hides every public-link control.
+    async publicDashboardsEnabled() {
+        const response = await this._fetch(`${this.baseUrl}/api/${this.org}/config`, {
+            method: 'GET',
+            headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+        });
+        if (!response.ok) throw new Error(`publicDashboardsEnabled: HTTP ${response.status} — ${await response.text()}`);
+        return (await response.json()).public_dashboards_enabled !== false;
     }
 
     /**
@@ -1660,20 +1726,19 @@ class APICleanup {
     }
 
     /**
-     * Clean up all reports owned by the automation test user
-     * Deletes all reports where owner matches ZO_ROOT_USER_EMAIL
+     * Clean up reports owned by any automation test user
+     * @param {Array<RegExp>} namePatterns - Optional: only test-user reports whose name matches one of these
      */
-    async cleanupReports() {
-        testLogger.info('Starting reports cleanup', { owner: this.email });
+    async cleanupReports(namePatterns = []) {
+        testLogger.info('Starting reports cleanup', { owner: this.email, namePatterns: namePatterns.map(p => p.source) });
 
         try {
             // Fetch all reports
             const reports = await this.fetchReports();
             testLogger.info('Fetched reports', { total: reports.length });
 
-            // Filter reports owned by automation user
-            const ownedReports = reports.filter(r => r.owner === this.email);
-            testLogger.info('Found reports owned by automation user', { count: ownedReports.length });
+            const ownedReports = reports.filter(r => this._isTestOwned(r.owner, r.name, namePatterns));
+            testLogger.info('Found test reports', { count: ownedReports.length });
 
             if (ownedReports.length === 0) {
                 testLogger.info('No reports to clean up');
@@ -1818,20 +1883,19 @@ class APICleanup {
     }
 
     /**
-     * Clean up all dashboards owned by the automation test user
-     * Deletes dashboards from the 'default' folder where owner matches ZO_ROOT_USER_EMAIL
+     * Clean up 'default'-folder dashboards owned by any automation test user
+     * @param {Array<RegExp>} titlePatterns - Optional: only test-user dashboards whose title matches one of these
      */
-    async cleanupDashboards() {
-        testLogger.info('Starting dashboard cleanup', { owner: this.email });
+    async cleanupDashboards(titlePatterns = []) {
+        testLogger.info('Starting dashboard cleanup', { owner: this.email, titlePatterns: titlePatterns.map(p => p.source) });
 
         try {
             // Fetch dashboards from default folder
             const dashboards = await this.fetchDashboardsInFolder('default');
             testLogger.info('Fetched dashboards', { total: dashboards.length });
 
-            // Filter dashboards owned by automation user
-            const ownedDashboards = dashboards.filter(d => d.owner === this.email);
-            testLogger.info('Found dashboards owned by automation user', { count: ownedDashboards.length });
+            const ownedDashboards = dashboards.filter(d => this._isTestOwned(d.owner, d.title, titlePatterns));
+            testLogger.info('Found test dashboards', { count: ownedDashboards.length });
 
             if (ownedDashboards.length === 0) {
                 testLogger.info('No dashboards to clean up');
@@ -3038,7 +3102,13 @@ class APICleanup {
             'editor_create_test_',    // RBAC editor create test alerts (orphaned)
             'editor_delete_test_',    // RBAC editor delete test alerts (orphaned)
             'pw_lib_',                // alert-library.spec.js (Alert Library e2e installed alerts)
-            'e2e_alertlist_'          // dashboard-config-alert-list.spec.js (alert list panel fixtures)
+            'e2e_alertlist_',         // dashboard-config-alert-list.spec.js (alert list panel fixtures)
+            'ack_detail_', 'ack_groups_', 'ack_incident_', 'ack_list_',  // alert-ack.spec.js (utils/alert-ack-mute-helpers.js)
+            'mute_detail_', 'mute_groups_', 'mute_list_',                // alert-mute.spec.js
+            'qm_clear_', 'qm_dialog_', 'qm_group_',                      // alert-mute.spec.js quick mute
+            'dt_extend_', 'dt_group_',                                   // downtimes-group.spec.js
+            'e2e_dt_',                // Downtimes/*.spec.js realtime alerts
+            'e2e_14796_'              // alerts-14796-destination-usage*.spec.js
         ];
 
         try {
@@ -3053,6 +3123,7 @@ class APICleanup {
 
             const allFolders = await this.fetchAlertFolders();
             testLogger.info('Fetched all alert folders', { total: allFolders.length });
+            const refusedAlerts = [];
 
             for (const folder of allFolders) {
                 // Fetch all alerts in this folder
@@ -3079,13 +3150,19 @@ class APICleanup {
                             deletedAlerts++;
                             testLogger.debug('Deleted alert', { alertId: alert.alert_id, name: alert.name });
                         } else {
-                            testLogger.warn('Failed to delete alert', {
-                                alertId: alert.alert_id,
-                                name: alert.name,
-                                result: alertDeleteResult
-                            });
+                            refusedAlerts.push({ alert, folderId: folder.folderId });
                         }
                     }
+                }
+            }
+
+            // A child alert is refused while its composite parent exists, so retry once after the parents are gone.
+            for (const { alert, folderId } of refusedAlerts) {
+                const retryResult = await this.deleteAlert(alert.alert_id, folderId);
+                if (retryResult.code === 200) {
+                    deletedAlerts++;
+                } else {
+                    testLogger.warn('Failed to delete alert', { alertId: alert.alert_id, name: alert.name, result: retryResult });
                 }
             }
 

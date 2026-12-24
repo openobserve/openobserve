@@ -519,13 +519,14 @@
               </div>
 
               <div v-if="formValues.authType === 'bearer'">
-                <OFormInput
+                <SecretValueFormInput
                   name="authBearerToken"
                   :label="t('onlineEvals.scorer.remoteAuth.tokenLabel')"
                   :placeholder="t('onlineEvals.scorer.remoteAuth.bearerTokenPlaceholder')"
                   size="sm"
                   required
-                  type="password"
+                  :destination-url="formValues.remoteEndpoint"
+                  :suggested-name="suggestSecretName(formValues.name || 'scorer', 'token')"
                   data-test="scorer-form-remote-auth-bearer-token"
                 >
                   <template #tooltip>
@@ -534,7 +535,7 @@
                       max-width="20rem"
                     />
                   </template>
-                </OFormInput>
+                </SecretValueFormInput>
               </div>
 
               <div
@@ -552,13 +553,14 @@
                   />
                 </div>
                 <div>
-                  <OFormInput
+                  <SecretValueFormInput
                     name="authBasicPassword"
                     :label="t('onlineEvals.scorer.remoteAuth.passwordLabel')"
                     :placeholder="t('onlineEvals.scorer.remoteAuth.basicPasswordPlaceholder')"
                     size="sm"
                     required
-                    type="password"
+                    :destination-url="formValues.remoteEndpoint"
+                    :suggested-name="suggestSecretName(formValues.name || 'scorer', 'password')"
                     data-test="scorer-form-remote-auth-basic-password"
                   >
                     <template #tooltip>
@@ -567,7 +569,7 @@
                         max-width="20rem"
                       />
                     </template>
-                  </OFormInput>
+                  </SecretValueFormInput>
                 </div>
               </div>
 
@@ -586,13 +588,14 @@
                   />
                 </div>
                 <div>
-                  <OFormInput
+                  <SecretValueFormInput
                     name="authApiKeyToken"
                     :label="t('onlineEvals.scorer.remoteAuth.tokenLabel')"
                     :placeholder="t('onlineEvals.scorer.remoteAuth.apiKeyTokenPlaceholder')"
                     size="sm"
                     required
-                    type="password"
+                    :destination-url="formValues.remoteEndpoint"
+                    :suggested-name="suggestSecretName(formValues.name || 'scorer', 'api_key')"
                     data-test="scorer-form-remote-auth-apikey-token"
                   >
                     <template #tooltip>
@@ -601,7 +604,7 @@
                         max-width="20rem"
                       />
                     </template>
-                  </OFormInput>
+                  </SecretValueFormInput>
                 </div>
               </div>
             </div>
@@ -640,10 +643,16 @@
                       :placeholder="t('onlineEvals.scorer.remoteHeaders.keyPlaceholder')"
                       :data-test="`scorer-form-remote-header-key-${idx}`"
                     />
-                    <OFormInput
+                    <SecretRefFormInput
                       :name="`customHeaders[${idx}].value`"
-                      size="sm"
+                      kind="text"
+                      :destination-url="formValues.remoteEndpoint"
+                      :header-names="formValues.customHeaders.map((h) => h.key)"
                       :placeholder="t('onlineEvals.scorer.remoteHeaders.valuePlaceholder')"
+                      :aria-label="t('onlineEvals.scorer.remoteHeaders.colValue')"
+                      :suggested-name="
+                        suggestSecretName(formValues.name || 'scorer', header.key || 'header')
+                      "
                       :data-test="`scorer-form-remote-header-value-${idx}`"
                     />
                     <OButton
@@ -803,6 +812,9 @@ import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
 import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import SecretValueFormInput from "@/components/secrets/SecretValueFormInput.vue";
+import SecretRefFormInput from "@/components/secrets/SecretRefFormInput.vue";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
@@ -1008,6 +1020,7 @@ function buildScorerTestPayload(): ScorerTestPayload {
       : {}),
     scorer,
     inputVariables: { ...scorerTestInputs.value },
+    ...(props.mode === "edit" && props.row ? { entityId: entityId(props.row) } : {}),
   };
 }
 

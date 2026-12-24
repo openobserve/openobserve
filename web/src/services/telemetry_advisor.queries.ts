@@ -18,6 +18,7 @@ import { MEDIUM_STALE_TIME, NORMAL_STALE_TIME } from "@/composables/query/cacheP
 import telemetryAdvisor, {
   type AdvisorStreamType,
   type FieldParams,
+  type FindingView,
   type FindingParams,
   type IgnoreBody,
   type ApplyBody,
@@ -60,6 +61,28 @@ export const advisorFindingsQuery = (org: string, params: FindingParams) =>
     staleTime: MEDIUM_STALE_TIME,
   });
 
+const FINDINGS_PAGE = 500;
+export const MAX_FINDING_PAGES = 20;
+
+/** Every open finding, paged at the server's cap; a stream's findings are grouped client-side. */
+export const advisorAllFindingsQuery = (org: string) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.findings(org, { all: true }),
+    queryFn: async ({ signal }) => {
+      const items: FindingView[] = [];
+      let total = 0;
+      for (let page = 1; page <= MAX_FINDING_PAGES; page++) {
+        const params = { sort: "volume", order: "desc", page, page_size: FINDINGS_PAGE } as const;
+        const { data } = await telemetryAdvisor.findings(org, params, signal);
+        items.push(...data.items);
+        total = data.total;
+        if (!data.items.length || items.length >= total) break;
+      }
+      return { items, total };
+    },
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
 export const advisorStreamsQuery = (org: string, params: StreamParams) =>
   queryOptions({
     queryKey: telemetryAdvisorKeys.streams(org, { ...params }),
@@ -99,6 +122,14 @@ export const advisorPatternsQuery = (org: string, stream: string) =>
   queryOptions({
     queryKey: telemetryAdvisorKeys.patterns(org, stream),
     queryFn: async ({ signal }) => (await telemetryAdvisor.patterns(org, stream, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+export const advisorLabelMergeQuery = (org: string, stream: string, labels: string[]) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.labelMerge(org, stream, labels),
+    queryFn: async ({ signal }) =>
+      (await telemetryAdvisor.labelMerge(org, stream, labels, signal)).data,
     staleTime: MEDIUM_STALE_TIME,
   });
 
@@ -168,7 +199,7 @@ export const trackRuleMutation = (org: string) =>
 
 export const stopTrackingMutation = (org: string) =>
   mutationOptions({
-    mutationFn: (id: string) => telemetryAdvisor.stopTracking(org, id),
+    mutationFn: async (id: string) => (await telemetryAdvisor.stopTracking(org, id)).data,
     meta: {
       invalidates: [telemetryAdvisorKeys.rules(org)],
       awaitInvalidation: true,

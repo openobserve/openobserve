@@ -16,6 +16,7 @@
 import { inject, provide, reactive, watch, type InjectionKey } from "vue";
 import { getLoadedDashboardVersion } from "@/utils/commons";
 import type { AddSettingVariableForm } from "./AddSettingVariable.schema";
+import type { AnnotationSourceFormValues } from "./AnnotationSourceForm.schema";
 import type { GeneralSettingsForm } from "./GeneralSettings.schema";
 
 export type DashboardSettingsTab =
@@ -44,10 +45,17 @@ export interface TabRenameDraft {
   name: string;
 }
 
+export interface AnnotationSourceDraft {
+  /** The source being edited, or null for a new one. */
+  sourceId: string | null;
+  values: AnnotationSourceFormValues;
+}
+
 export interface DashboardSettingsSections {
   general: GeneralSettingsDraft | null;
   variable: VariableEditDraft | null;
   tabRename: TabRenameDraft | null;
+  annotation: AnnotationSourceDraft | null;
 }
 
 export type DashboardSettingsSectionKey = keyof DashboardSettingsSections;
@@ -70,6 +78,7 @@ interface StoredDashboardSettings {
   defaultRefreshInterval?: number | string;
   variables?: { list?: unknown[]; showDynamicFilters?: boolean };
   tabs?: { tabId: string; name: string }[];
+  annotationSources?: unknown[];
 }
 
 export interface DashboardSettingsDraftContext {
@@ -87,12 +96,18 @@ export interface DashboardSettingsDraftContext {
   reset: () => void;
 }
 
-const SECTION_ORDER: DashboardSettingsSectionKey[] = ["general", "variable", "tabRename"];
+const SECTION_ORDER: DashboardSettingsSectionKey[] = [
+  "general",
+  "variable",
+  "tabRename",
+  "annotation",
+];
 
 const SECTION_TAB: Record<DashboardSettingsSectionKey, DashboardSettingsTab> = {
   general: "generalSettings",
   variable: "variableSettings",
   tabRename: "tabSettings",
+  annotation: "annotationSettings",
 };
 
 // A section that never finishes loading (fetch error) must not hold the leave dialog's Save forever.
@@ -118,9 +133,14 @@ export const createDashboardSettingsDraftContext = (
 ): DashboardSettingsDraftContext => {
   const savers = new Map<DashboardSettingsSectionKey, DashboardSettingsSectionSave>();
   const state = reactive({
-    pending: { general: null, variable: null, tabRename: null } as DashboardSettingsSections,
+    pending: {
+      general: null,
+      variable: null,
+      tabRename: null,
+      annotation: null,
+    } as DashboardSettingsSections,
     restoreRevision: 0,
-    ready: { general: false, variable: false, tabRename: false } as Record<
+    ready: { general: false, variable: false, tabRename: false, annotation: false } as Record<
       DashboardSettingsSectionKey,
       boolean
     >,
@@ -187,6 +207,7 @@ export const createDashboardSettingsDraftContext = (
       state.pending.general = plainCopy(draft.general ?? null);
       state.pending.variable = plainCopy(draft.variable ?? null);
       state.pending.tabRename = plainCopy(draft.tabRename ?? null);
+      state.pending.annotation = plainCopy(draft.annotation ?? null);
       state.restoreRevision++;
       openTab(draft.tab ?? "generalSettings");
     },
@@ -196,6 +217,7 @@ export const createDashboardSettingsDraftContext = (
       state.pending.general = null;
       state.pending.variable = null;
       state.pending.tabRename = null;
+      state.pending.annotation = null;
     },
   };
   return context;
@@ -231,5 +253,7 @@ export const dashboardSettingsBase = (
       tabId: tab.tabId,
       name: tab.name,
     })),
+    // Left out when empty, so drafts stored before sources were tracked still match their dashboard.
+    ...(source.annotationSources?.length ? { annotationSources: source.annotationSources } : {}),
   };
 };

@@ -331,7 +331,7 @@ const props = defineProps<{
   pickOnly?: boolean;
   /** A row click emits `pick` for the host form to fill, instead of routing to a new form. */
   fillHere?: boolean;
-  /** The folder a row opens its new form in; "default" when unset. */
+  /** The folder a row opens its new form in and its dry run is checked against; "default" when unset. */
   folder?: string;
 }>();
 
@@ -363,7 +363,7 @@ const { entries, ready, busy, failed, streamsByType, load } = useLibraryReadines
 const showSkeleton = useDelayedFlag(busy);
 const { openAlertCreation } = useAlertCreation();
 const scopeData = useStarterScopeOptions();
-const dryRun = useLibraryDryRun(org);
+const dryRun = useLibraryDryRun(org, () => props.folder);
 
 const search = ref("");
 const localScope = ref<StarterScope>({ kind: "all" });
@@ -880,7 +880,7 @@ const entriesById = (ids: string[]): AlertLibraryEntry[] => {
   return entries.value.filter((entry) => wanted.has(entry.id));
 };
 
-defineExpose({ entriesById, apply: applyDetail, hasNote });
+defineExpose({ entriesById, apply: applyDetail });
 
 onMounted(() => load());
 </script>

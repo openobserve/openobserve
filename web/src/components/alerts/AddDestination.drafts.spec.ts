@@ -19,6 +19,7 @@ import { defineComponent, h, nextTick } from "vue";
 import { RouterView, createMemoryHistory, createRouter, type Router } from "vue-router";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
+import config from "@/aws-exports";
 import destinationService from "@/services/alert_destination";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import {
@@ -28,6 +29,7 @@ import {
 } from "@/utils/drafts/editorDraftStore";
 import { byTest, click, clickLeave, clickRestore, pressEscape } from "@/test/unit/helpers/draftDom";
 import { fillField } from "@/test/unit/helpers/fillField";
+import { queryClient } from "@/composables/query/queryClient";
 import AddDestination from "./AddDestination.vue";
 
 vi.mock("@/services/alert_destination", async (importOriginal) => {
@@ -46,11 +48,15 @@ vi.mock("@/services/users", () => ({
     getRoles: vi.fn().mockResolvedValue({ data: [] }),
   },
 }));
+vi.mock("@/services/secrets", () => ({
+  default: { list: vi.fn().mockResolvedValue({ data: { secrets: [] } }), create: vi.fn() },
+}));
 vi.mock("@/services/reodotdev_analytics", () => ({ useReo: () => ({ track: vi.fn() }) }));
 
 interface DestinationForm {
   state: { values: Record<string, unknown> & { apiHeaders: { key: string; value: string }[] } };
   setFieldValue: (k: string, v: unknown) => void;
+  handleSubmit: () => Promise<void>;
 }
 
 const newScope: EditorDraftScope = {
@@ -97,8 +103,12 @@ const EditorRoute = defineComponent({
   },
 });
 
-const mountEditor = async (props: Record<string, unknown> = {}) => {
+const mountEditor = async (props: Record<string, unknown> = {}, revision = '"r0"') => {
   editorProps = props;
+  vi.mocked(destinationService.getWithRevision).mockResolvedValue({
+    destination: props.destination as Record<string, unknown>,
+    revision,
+  });
   router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -129,10 +139,11 @@ const mountEditor = async (props: Record<string, unknown> = {}) => {
   await flushPromises();
 };
 
-const remount = async (props: Record<string, unknown> = {}) => {
+const remount = async (props: Record<string, unknown> = {}, revision?: string) => {
   wrapper?.unmount();
   wrapper = null;
-  await mountEditor(props);
+  queryClient.clear();
+  await mountEditor(props, revision);
 };
 
 const form = () =>
@@ -174,6 +185,7 @@ describe("AddDestination drafts", () => {
   afterEach(() => {
     wrapper?.unmount();
     wrapper = null;
+    config.isEnterprise = "false";
   });
 
   it("never writes header values or the webhook URL to storage", async () => {
@@ -342,6 +354,29 @@ describe("AddDestination drafts", () => {
     expect(byTest("editor-draft-credentials-not-saved")).not.toBeNull();
   });
 
+  it("does not ask for a ServiceNow password again once the draft signs in with an API key", async () => {
+    config.isEnterprise = "true";
+    await mountEditor();
+    await edit({
+      destination_type: "servicenow",
+      name: "snow_new",
+      credentials: {
+        instanceUrl: "https://acme.service-now.com/api/now/table/incident",
+        authMethod: "api_key",
+        password: "hunter2",
+      },
+    });
+    window.dispatchEvent(new Event("pagehide"));
+
+    await remount();
+    click("editor-draft-continue");
+    await flushPromises();
+    form().setFieldValue("credentials.apiKeySecret", "{{secrets.SN_KEY}}");
+    await form().handleSubmit();
+    await flushPromises();
+    expect(destinationService.create).toHaveBeenCalledOnce();
+  });
+
   it("never writes a secret credential whose name does not say so", async () => {
     await mountEditor();
     await edit({
@@ -379,6 +414,89 @@ describe("AddDestination drafts", () => {
     const values = form().state.values;
     expect(values.credentials).toMatchObject({ password: "hunter2", assignmentGroup: "sre" });
     expect(values.apiHeaders).toEqual([{ key: "X-Region", value: "eu-west" }]);
+  });
+
+  it("a continued edit draft saves with the ETag it was written against", async () => {
+    await mountEditor({ destination: { ...serviceNow } });
+    await edit({ apiHeaders: [{ key: "X-Region", value: "us-east" }] });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(readEditorDraft(editScope)?.revision).toBe('"r0"');
+
+    await remount({ destination: { ...serviceNow } }, '"r1"');
+    const editor = wrapper!.findComponent(AddDestination).vm as unknown as {
+      revisionToSend: () => string | undefined;
+    };
+    expect(editor.revisionToSend()).toBe('"r1"');
+    click("editor-draft-continue");
+    await flushPromises();
+    expect(editor.revisionToSend()).toBe('"r0"');
+  });
+
+  it("after a 412 reload, leaving with no further edit keeps no draft and does not ask", async () => {
+    const hook = {
+      name: "ops_hook",
+      type: "http",
+      url: "https://example.com/hook-v1",
+      method: "post",
+      template: "plain_http",
+      headers: {},
+    };
+    await mountEditor({ destination: { ...hook } });
+    vi.mocked(destinationService.getWithRevision).mockResolvedValue({
+      destination: { ...hook, url: "https://example.com/hook-v2" },
+      revision: '"r1"',
+    });
+    vi.mocked(destinationService.update).mockRejectedValueOnce({
+      response: { status: 412, data: { code: 412, message: "changed" } },
+    });
+    await edit({ method: "put" });
+    await form().handleSubmit();
+    await vi.waitFor(() => expect(form().state.values.url).toBe("https://example.com/hook-v2"));
+    await flushPromises();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(readEditorDraft({ ...newScope, entityId: "ops_hook" })).toBeNull();
+
+    await wrapper!.get('[data-test="add-destination-cancel-btn"]').trigger("click");
+    await flushPromises();
+    expect(byTest("editor-draft-leave-dialog")).toBeNull();
+    expect(emitted.cancel).toBe(1);
+  });
+
+  it("a draft's revision does not make a read-only copy saveable", async () => {
+    await mountEditor({ destination: { ...serviceNow } });
+    await edit({ apiHeaders: [{ key: "X-Region", value: "us-east" }] });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(readEditorDraft(editScope)?.revision).toBe('"r0"');
+
+    await remount({ destination: { ...serviceNow } }, "");
+    const editor = wrapper!.findComponent(AddDestination).vm as unknown as {
+      revisionToSend: () => string | undefined;
+    };
+    click("editor-draft-continue");
+    await flushPromises();
+    expect(editor.revisionToSend()).toBeUndefined();
+    expect(byTest("add-destination-submit-btn")?.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("keeps a header value that only names secrets, and still blanks a literal one", async () => {
+    await mountEditor();
+    await fillCustomWebhook();
+    await edit({
+      url: "https://hooks.example.com/notify/v2",
+      apiHeaders: [
+        { key: "Authorization", value: "Bearer {{secrets.API_TOKEN}}" },
+        { key: "X-Routing-Key", value: "Bearer abc" },
+      ],
+    });
+    window.dispatchEvent(new Event("pagehide"));
+
+    const draft = readEditorDraft<{ apiHeaders: { value: string }[] }>(newScope);
+    expect(draft?.data.apiHeaders.map((h) => h.value)).toEqual([
+      "Bearer {{secrets.API_TOKEN}}",
+      "",
+    ]);
+    expect(draft?.redactedPaths).not.toContain("/apiHeaders/0/value");
+    expect(draft?.redactedPaths).toContain("/apiHeaders/1/value");
   });
 
   it("drafts a name filled with no key or pointer event, and Cancel asks", async () => {

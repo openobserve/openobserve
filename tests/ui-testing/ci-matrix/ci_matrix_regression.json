@@ -149,7 +149,9 @@
       "dashboard-17515-flame-graph-panel.spec.js",
       "dashboard-3803-alert-list-panel.spec.js",
       "dashboard-3294-bar-gauge-view-logs.spec.js",
-      "dashboard-10458-tooltip-bucket-time.spec.js"
+      "dashboard-10458-tooltip-bucket-time.spec.js",
+      "dashboard-17055-breakdown-series.spec.js",
+      "dashboard-17055-exports-links-defaults.spec.js"
     ],
     "disabled": []
   },
@@ -307,7 +309,8 @@
       "logs-17418-add-to-dashboard-chart-switch.spec.js",
       "logs-17216-capped-value-list-hint.spec.js",
       "logs-17324-field-names-next-to-brackets.spec.js",
-      "logs-17546-histogram-partition-buckets.spec.js"
+      "logs-17546-histogram-partition-buckets.spec.js",
+      "logs-source-original-spinner.spec.js"
     ],
     "disabled": []
   },
@@ -415,9 +418,10 @@
     "run_files": [
       "k8s-16300-events-flatten-level.spec.js",
       "k8s-16778-cluster-picker-and-presets.spec.js",
+      "k8s-18223-events-in-team-stream.spec.js",
       "dbm-16278-one-row-per-server.spec.js"
     ],
     "disabled": [],
-    "_comment": "Infrastructure bug-fix regressions (Kubernetes explorer, Database Monitoring). The Kubernetes specs seed k8s_events in their own org, because the stream name is fixed per org; the Database Monitoring spec serves its db_totals rows through page.route, because real rows appear only after the 15-minute rollup."
+    "_comment": "Infrastructure bug-fix regressions (Kubernetes explorer, Database Monitoring). The Kubernetes specs seed k8s_events or a team-named *_k8s_events stream in their own org, because the stream name is fixed per org; the Database Monitoring spec serves its db_totals rows through page.route, because real rows appear only after the 15-minute rollup."
   }
 ]

@@ -74,8 +74,8 @@ export const GATE_PREDICATES: Record<string, (c: NavGateContext) => boolean> = {
   telemetryAdvisor: (c) => c.isEnterprise && c.telemetryAdvisorEnabled,
   // `autoresolve_enabled` already folds in the licence and the deployment flag, so a locked licence hides it.
   autoresolve: (c) => c.isEnterprise && c.autoresolveEnabled,
-  // Only enterprise builds register the map's route (cloud builds may not); the map is licensed with Traces.
-  incidentMap: (c) => c.isEnterprise && featureState(c.features, "traces") !== "locked",
+  // Only enterprise builds register the map's route (cloud builds may not); it needs no traces.
+  incidentMap: (c) => c.isEnterprise,
 };
 
 /**
@@ -430,7 +430,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
     titleKey: "menu.data",
     icon: "database",
     parentLink: "/streams",
-    absorbs: ["streams", "pipeline", "ingestion", "workflows"],
+    absorbs: ["streams", "pipeline", "ingestion"],
     // Data follows the Reliability tile — after Infra, which names the same
     // anchor and is declared ahead of it. This is load-bearing: without it Data
     // lands at its own first absorbed item (pipeline/streams), near the TOP of
@@ -446,20 +446,6 @@ export const NAV_GROUPS: NavGroupDef[] = [
         requires: "pipeline",
         gate: "streamPipelines",
         feature: "pipelines",
-      },
-      // Sits with Pipelines — the two are the same kind of thing (a flow canvas)
-      // and share the canvas code. `requires` keys off the top-level entry
-      // MainLayout always keeps present now (locked when the edition doesn't
-      // unlock it, hidden only when an allowed edition's own runtime flag is
-      // off) — `gate: "workflows"` mirrors that locked state here too, so the
-      // flyout child dims instead of silently navigating to the placeholder.
-      {
-        titleKey: "menu.workflows",
-        icon: "schema",
-        name: "workflows",
-        requires: "workflows",
-        gate: "workflows",
-        feature: "workflows",
       },
       { titleKey: "function.header", icon: "function", name: "functionList", requires: "pipeline" },
       {
@@ -481,6 +467,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
         requires: "streams",
         gate: "telemetryAdvisor",
         activeOnRoutes: ["telemetryAdvisorSettings"],
+        beta: true,
       },
       // Lit on the config editor too, which is its own route rather than a tab of /fleet.
       {

@@ -78,6 +78,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
           <template #empty>
             <OEmptyState
+              v-if="loadFailed"
+              size="hero"
+              preset="load-error"
+              data-test="alert-sources-load-error"
+              @action="refreshAll"
+            />
+            <OEmptyState
+              v-else
               size="hero"
               preset="no-alert-sources"
               :filtered="!!filterQuery"
@@ -335,7 +343,7 @@ import { alertSourcesQuery } from "@/services/alert_sources.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import { defineComponent, getCurrentInstance } from "vue";
 import { useStore } from "vuex";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { useI18nTyped } from "@/types/i18n";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -428,17 +436,18 @@ export default defineComponent({
       },
     ]);
 
-    return { store, t, raw };
+    return { store, t };
   },
   data() {
     return {
       loading: false,
+      loadFailed: false,
       // Request in flight with rows still on screen — the refresh button's
       // spinner. `loading` is the skeleton, for a cold read only.
       fetching: false,
       forbidden: false as ForbiddenState,
       lastUpdatedAt: null as number | null,
-      filterQuery: "",
+      filterQuery: String(this.$route?.query.search ?? ""),
       showAddDrawer: false,
       editTargetIntegration: undefined as AlertSourceIntegration | undefined,
       integrations: [] as AlertSourceIntegration[],
@@ -626,6 +635,7 @@ export default defineComponent({
         this.loading = cached === undefined;
         this.fetching = true;
         this.forbidden = false;
+        this.loadFailed = false;
         // Options API, so this reads imperatively rather than through useQuery.
         // TODO: move to `useQuery` when this component moves to `setup()`.
         if (force) {
@@ -641,6 +651,8 @@ export default defineComponent({
       } catch (e: any) {
         this.forbidden = forbiddenState(e);
         if (!this.forbidden) {
+          // Rows still on screen stay usable; only an empty list becomes the load-error state.
+          this.loadFailed = !this.integrations.length;
           toast({ variant: "error", message: this.t("alert_sources.error") });
         }
       } finally {

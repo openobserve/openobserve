@@ -542,11 +542,6 @@ export default defineComponent({
       });
     });
 
-    const onDeletePanel = async (panelId: any) => {
-      await deletePanel(store, route.query.dashboard, panelId, route.query.folder ?? "default");
-      await loadDashboard();
-    };
-
     return {
       currentDashboardData,
       t,
@@ -562,7 +557,6 @@ export default defineComponent({
       versionsEnabled,
       versionScope,
       onDataZoom,
-      onDeletePanel,
       onVariablesManagerReady,
       showDashboardSettingsDialog,
       openSettingsDialog,

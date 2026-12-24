@@ -39,6 +39,7 @@ const toast = vi.fn();
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: (...a: any[]) => toast(...a) }));
 
 import RemoteTaskFormPage from "./RemoteTaskFormPage.vue";
+import SecretPicker from "@/components/secrets/SecretPicker.vue";
 
 const report = { rawRequest: "{}", statusCode: 200, latencyMs: 42 };
 
@@ -389,6 +390,18 @@ describe("RemoteTaskFormPage — test connection", () => {
     await flushPromises();
   }
 
+  it("does not send a Test whose bearer token holds ref text", async () => {
+    const wrapper = mountForm();
+    await flushPromises();
+    await fillValid(wrapper, { authType: "bearer", token: "{{secrets.TASK_TOKEN}}" });
+
+    await runTest(wrapper);
+
+    expect(testCandidate).not.toHaveBeenCalled();
+    expect((wrapper.vm as any).testState).toBe("failed");
+    expect((wrapper.vm as any).testError).toBeTruthy();
+  });
+
   it("tests the form as it stands, saving nothing", async () => {
     testCandidate.mockResolvedValue({ verified: true, report });
     const wrapper = mountForm();
@@ -605,5 +618,27 @@ describe("RemoteTaskFormPage — test connection", () => {
 
       expect((wrapper.vm as any).testError).toBe(message);
     });
+  });
+});
+
+describe("RemoteTaskFormPage — secret refs", () => {
+  const refused = "This field can't hold a secret.";
+
+  it.each([
+    ["bearer", "token"],
+    ["api_key_header", "token"],
+    ["basic", "password"],
+  ])("offers no picker on %s auth and refuses a typed ref", async (authType, field) => {
+    const wrapper = mountForm();
+    await fillValid(wrapper, {
+      authType,
+      authHeaderName: "X-Api-Key",
+      username: "svc",
+      [field]: "{{secrets.TASK_TOKEN}}",
+    });
+    expect(wrapper.findComponent(SecretPicker).exists()).toBe(false);
+    await submit(wrapper);
+    expect(create).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain(refused);
   });
 });

@@ -17,14 +17,22 @@ import { ref } from "vue";
 import { describe, expect, it, vi } from "vitest";
 import type { AdvisorSummary } from "@/services/telemetry_advisor";
 
-vi.mock("@/composables/useListViewState", () => ({ useListViewState: () => ({}) }));
 import { runNotices } from "./advisorStatus";
-import { dailySeries, formatShare, groupSql, groupTotal, keepTop, toGroups } from "./advisorFormat";
+import {
+  dailySeries,
+  formatShare,
+  groupSql,
+  groupTotal,
+  keepTop,
+  mergeChange,
+  rowsSql,
+  toGroups,
+} from "./advisorFormat";
 import { configureRedaction, patternNameFor, type OrgPattern } from "./advisorRedaction";
 import {
+  listTabBefore,
   openBreakdown,
   patternWhere,
-  streamSettingsLocation,
   subTabFor,
   subTabsOf,
   valueWhere,
@@ -117,20 +125,27 @@ describe("format", () => {
   });
 });
 
+describe("label merge", () => {
+  it("shows the change in series as a whole signed percentage", () => {
+    expect(mergeChange(64, 32)).toBe("−50%");
+    expect(mergeChange(64, 64)).toBe("0%");
+    expect(mergeChange(3, 1)).toBe("−67%");
+    expect(mergeChange(0, 0)).toBe("—");
+  });
+});
+
 describe("routes and links", () => {
-  it("opens a stream's settings on Configuration only when asked, for Shorten retention", () => {
-    expect(streamSettingsLocation("o", "logs", "app", "configuration")).toEqual({
-      name: "logstreams",
-      query: { org_identifier: "o", dialog: "app", dialog_tab: "configuration" },
-    });
-    expect(streamSettingsLocation("o", "logs", "app")).toEqual({
-      name: "logstreams",
-      query: { org_identifier: "o", dialog: "app" },
-    });
+  it("names the list tab the previous address shows, or the fallback for any other page", () => {
+    expect(listTabBefore("/advisor?org_identifier=o&tab=applied", "logs")).toBe("applied");
+    expect(listTabBefore("/advisor?org_identifier=o", "logs")).toBe("overview");
+    expect(listTabBefore("/advisor?tab=logs&stream=app", "metrics")).toBe("metrics");
+    expect(listTabBefore("/logs?tab=applied", "traces")).toBe("traces");
+    expect(listTabBefore(null, "logs")).toBe("logs");
   });
 
-  it("shows an unused log stream only its usage and sensitive tabs", () => {
+  it("shows an unused log stream its usage and sensitive tabs, and fields when it has too many", () => {
     expect(subTabsOf("logs", true)).toEqual(["usage", "sensitive"]);
+    expect(subTabsOf("logs", true, true)).toEqual(["usage", "fields", "sensitive"]);
     expect(subTabsOf("logs", false)).toEqual([
       "usage",
       "fields",
@@ -262,5 +277,17 @@ describe("openBreakdown", () => {
       { kind: "sensitive_field", count: 2, sub: "sensitive" },
       { kind: "index_add", count: 1, sub: "index" },
     ]);
+  });
+});
+
+describe("rowsSql", () => {
+  it("reads the rows a rule drops and the rows it keeps, newest first", () => {
+    const columns = ["message", "_timestamp", 'we"ird'];
+    expect(rowsSql("app", columns, "a = 1", false, "_timestamp")).toBe(
+      'SELECT "_timestamp", "message", "we""ird" FROM "app" WHERE (a = 1) ORDER BY "_timestamp" DESC',
+    );
+    expect(rowsSql("app", [], "a = 1", true, "_timestamp")).toBe(
+      'SELECT "_timestamp" FROM "app" WHERE (a = 1) IS NOT TRUE ORDER BY "_timestamp" DESC',
+    );
   });
 });

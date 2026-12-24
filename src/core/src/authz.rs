@@ -1379,8 +1379,8 @@ impl StreamReadAnswer {
 #[cfg(any(feature = "enterprise", test))]
 type SharedAnswers<K, V> = std::sync::Mutex<HashMap<K, Arc<tokio::sync::OnceCell<V>>>>;
 
-/// Checks stream permissions: `None` when allowed, 403 when denied, 503 when OpenFGA cannot
-/// answer.
+/// Checks the stream grant and the Security data gate: `None` when allowed, 403 when denied, 503
+/// when OpenFGA cannot answer.
 #[cfg(feature = "enterprise")]
 pub async fn check_stream_permissions(
     stream_name: &str,
@@ -1389,7 +1389,31 @@ pub async fn check_stream_permissions(
     stream_type: &StreamType,
     permission_resource_type: StreamPermissionResourceType,
 ) -> Option<Response> {
-    match try_check_stream_permissions(
+    if let Some(denied) = check_stream_grant(
+        stream_name,
+        org_id,
+        user_id,
+        stream_type,
+        permission_resource_type,
+    )
+    .await
+    {
+        return Some(denied);
+    }
+    check_security_gate(org_id, user_id, &[(stream_name, *stream_type)]).await
+}
+
+/// [`check_stream_permissions`] without the Security data gate, for callers that gate a whole
+/// query once with [`check_security_gate`].
+#[cfg(feature = "enterprise")]
+pub async fn check_stream_grant(
+    stream_name: &str,
+    org_id: &str,
+    user_id: &str,
+    stream_type: &StreamType,
+    permission_resource_type: StreamPermissionResourceType,
+) -> Option<Response> {
+    match try_check_stream_grant(
         stream_name,
         org_id,
         user_id,
@@ -1410,9 +1434,78 @@ pub async fn check_stream_permissions(
     }
 }
 
+/// Refuses `streams` when one is a Security source and the user lacks Security read.
+#[cfg(feature = "enterprise")]
+pub async fn check_security_gate(
+    org_id: &str,
+    user_id: &str,
+    streams: &[(&str, StreamType)],
+) -> Option<Response> {
+    security_gate_response(crate::security::try_security_gate(org_id, user_id, streams).await)
+}
+
+/// [`check_security_gate`] on settings the caller already holds, such as a schema it returns.
+#[cfg(feature = "enterprise")]
+pub async fn check_security_gate_on_settings(
+    org_id: &str,
+    user_id: &str,
+    sources: &[(&str, crate::security::HeldSetting<'_>)],
+) -> Option<Response> {
+    security_gate_response(
+        crate::security::try_security_gate_on_settings(org_id, user_id, sources).await,
+    )
+}
+
+/// The response for a Security gate answer: none when it passes, 403 or 503 otherwise.
+#[cfg(feature = "enterprise")]
+pub fn security_gate_response(
+    answer: Result<Option<String>, AuthzUnavailable>,
+) -> Option<Response> {
+    match answer {
+        Ok(None) => None,
+        Ok(Some(stream)) => Some(MetaHttpResponse::forbidden(
+            crate::security::security_source_refusal(&stream),
+        )),
+        Err(err) => {
+            list::record_error_denial(err.reason);
+            Some(unavailable::unavailable_response(
+                unavailable::SITE_PERMISSION_CHECK,
+                err,
+            ))
+        }
+    }
+}
+
 /// [`check_stream_permissions`] as a typed answer, for callers that filter instead of respond.
 #[cfg(feature = "enterprise")]
 pub async fn try_check_stream_permissions(
+    stream_name: &str,
+    org_id: &str,
+    user_id: &str,
+    stream_type: &StreamType,
+    permission_resource_type: StreamPermissionResourceType,
+) -> Result<bool, AuthzUnavailable> {
+    if !try_check_stream_grant(
+        stream_name,
+        org_id,
+        user_id,
+        stream_type,
+        permission_resource_type,
+    )
+    .await?
+    {
+        return Ok(false);
+    }
+    Ok(
+        crate::security::try_security_gate(org_id, user_id, &[(stream_name, *stream_type)])
+            .await?
+            .is_none(),
+    )
+}
+
+/// The stream grant alone, without the Security data gate.
+#[cfg(feature = "enterprise")]
+pub async fn try_check_stream_grant(
     stream_name: &str,
     org_id: &str,
     user_id: &str,

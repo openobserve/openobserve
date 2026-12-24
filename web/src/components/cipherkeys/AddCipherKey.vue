@@ -30,7 +30,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div class="create-cipher-form flex min-h-0 flex-1 flex-col">
       <!-- One OForm owns every field across the stepper; the pinned bar's Save submits it. -->
       <OForm :form="form" v-slot="{ isSubmitting }" class="flex min-h-0 flex-1 flex-col">
-        <div class="min-h-0 flex-1 overflow-auto px-4 py-3">
+        <div
+          class="min-h-0 flex-1 overflow-auto px-4 py-3"
+          :inert="isLoadingKey || undefined"
+          :aria-busy="isLoadingKey ? 'true' : undefined"
+          data-test="add-cipher-key-form-body"
+        >
           <div class="flex w-full max-w-5xl flex-col gap-4">
             <OFormSection variant="plain" :title="t('cipherKey.sectionKey')">
               <OFormInput
@@ -119,6 +124,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OSaveBar
           mode="create"
           class="shrink-0 px-4"
+          :save-disabled="isLoadingKey"
           data-test="add-cipher-key-footer"
           save-data-test="add-cipher-key-save-btn"
           cancel-data-test="add-cipher-key-cancel-btn"
@@ -140,6 +146,7 @@ import AddEncryptionMechanism from "@/components/cipherkeys/AddEncryptionMechani
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
 import { useEditorDraft } from "@/composables/useEditorDraft";
 import CipherKeysService from "@/services/cipher_keys";
+import { refErrorText } from "@/components/secrets/secretRefs";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm, type FormFieldPath } from "@/lib/forms/Form/useOForm";
@@ -163,6 +170,8 @@ const router = useRouter();
 const store = useStore();
 
 const isUpdatingCipherKey = ref(false);
+// An edit is locked from the first render until the saved key is in the form.
+const isLoadingKey = ref(router.currentRoute.value.query.action === "edit");
 const step = ref(1);
 // Continue advances the stepper by running a real form submit; this flag tells
 // the @submit handler to advance instead of save (footer Save / Enter saves).
@@ -369,7 +378,11 @@ const cipherKeyDraft = useEditorDraft<AddCipherKeyForm>({
 onMounted(async () => {
   // Baseline for the cancel diff; edit mode re-snapshots after the record loads.
   originalData.value = JSON.stringify(form.state.values ?? addCipherKeyDefaults());
-  if (await loadCipherKey()) await cipherKeyDraft.start();
+  try {
+    if (await loadCipherKey()) await cipherKeyDraft.start();
+  } finally {
+    isLoadingKey.value = false;
+  }
 });
 
 /** Ends a successful save: the leave dialog's Save stays on the page, any other save closes it. */
@@ -397,6 +410,7 @@ const continueToStep2 = async () => {
 // @submit fires only when the whole schema passes. For a Continue submit we just
 // advance the stepper; for a footer Save / Enter submit we create or update.
 const onFormSubmit = async (value: AddCipherKeyForm) => {
+  if (isLoadingKey.value) return;
   if (pendingContinue.value) {
     step.value = 2;
     return;
@@ -407,6 +421,13 @@ const onFormSubmit = async (value: AddCipherKeyForm) => {
   } else {
     await createCipherKey(value);
   }
+};
+
+// The access boundary reports a plain 403; it skips a refused secret ref, so that one is shown here.
+const toastSaveFailure = (error: any) => {
+  const refRefusal = refErrorText(t, error?.response?.data?.secret_error);
+  if (!refRefusal && error?.status === 403) return;
+  toast({ variant: "error", message: refRefusal ?? error?.response?.data?.message });
 };
 
 const createCipherKey = async (value: AddCipherKeyForm) => {
@@ -434,9 +455,7 @@ const createCipherKey = async (value: AddCipherKeyForm) => {
     finishSave();
   } catch (error: any) {
     dismiss();
-    if (error.status != 403) {
-      toast({ variant: "error", message: error.response?.data?.message });
-    }
+    toastSaveFailure(error);
   }
 };
 
@@ -468,9 +487,7 @@ const updateCipherKey = async (value: AddCipherKeyForm) => {
     finishSave();
   } catch (error: any) {
     dismiss();
-    if (error.status != 403) {
-      toast({ variant: "error", message: error.response?.data?.message });
-    }
+    toastSaveFailure(error);
   }
 };
 
@@ -483,9 +500,6 @@ defineExpose({
   step,
   isUpdatingCipherKey,
   storeType,
-  cipherKeyTypes,
-  getTypeLabel,
   continueToStep2,
-  closeEditor,
 });
 </script>

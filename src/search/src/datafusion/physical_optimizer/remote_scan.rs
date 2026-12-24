@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-use config::{datafusion::request::Request, meta::cluster::NodeInfo};
+use config::meta::cluster::NodeInfo;
 use datafusion::{
     common::{
         Result, TableReference,
@@ -42,17 +42,18 @@ use crate::{
         distributed::remote_scan::{node::RemoteScanNodes, remote_scan_exec::RemoteScanExec},
         physical_optimizer::{
             broadcast_join::{broadcast_join_rewrite, should_use_broadcast_join},
-            context::{RemoteScanContext, StreamingAggregationContext},
+            context::RemoteScanContext,
             enrichment::{enrichment_broadcast_join_rewrite, should_use_enrichment_broadcast_join},
             utils::is_place_holder_or_empty,
         },
         physical_plan::empty_exec::NewEmptyExec,
+        request::PartitionRequest,
     },
     sql::Sql,
 };
 
 pub fn generate_remote_scan_rules(
-    req: &Request,
+    req: &PartitionRequest,
     sql: &Sql,
     context: RemoteScanContext,
 ) -> Arc<dyn PhysicalOptimizerRule + Send + Sync> {
@@ -97,7 +98,7 @@ pub struct RemoteScanRule {
 
 impl RemoteScanRule {
     pub fn new(
-        req: Request,
+        req: PartitionRequest,
         nodes: Vec<Arc<dyn NodeInfo>>,
         file_id_lists: HashMap<TableReference, Vec<Vec<i64>>>,
         equal_keys: HashMap<TableReference, Vec<KvItem>>,
@@ -108,7 +109,7 @@ impl RemoteScanRule {
         let single_node_optimizer_enable = config::get_config()
             .search
             .feature_single_node_optimize_enabled
-            && !StreamingAggregationContext::enabled(&req);
+            && req.streaming_aggs.is_none();
         let remote_scan_nodes = RemoteScanNodes::new(
             req,
             nodes,
@@ -131,7 +132,7 @@ impl RemoteScanRule {
     ) -> Self {
         use tracing_opentelemetry::OpenTelemetrySpanExt;
         let remote_scan_nodes = RemoteScanNodes::new(
-            Request::default(),
+            PartitionRequest::default(),
             vec![],
             file_id_lists,
             HashMap::new(),
@@ -947,7 +948,7 @@ mod tests {
         });
     }
 
-    // Follows Sql::resolve, which declares the files' order only for plain scans.
+    // Follows Sql::new, which declares the files' order only for plain scans.
     fn sort_order_for(sql: &str) -> crate::datafusion::sort_order::FileSortOrder {
         crate::datafusion::sort_order::FileSortOrder::from_sorted_by_time(
             !config::utils::sql::is_complex_query(sql).unwrap(),
@@ -977,7 +978,7 @@ mod tests {
             .map(|_| Arc::new(config::meta::cluster::Node::default()) as Arc<dyn NodeInfo>)
             .collect();
         let remote_scan_nodes = Arc::new(RemoteScanNodes::new(
-            Request::default(),
+            PartitionRequest::default(),
             nodes,
             file_id_lists,
             HashMap::new(),

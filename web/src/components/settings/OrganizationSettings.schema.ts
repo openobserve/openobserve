@@ -37,6 +37,8 @@ export const makeOrganizationSettingsSchema = (t: (_key: string) => string) => {
     // CrossLinkManager is a composite custom control — kept bare and merged at
     // submit; optional so it never blocks.
     crossLinks: z.array(z.any()).optional(),
+    // The AutoObserve mode saves through its own route; see AutoObserveModeSection.
+    aoMode: z.enum(["advise", "ask", "auto", "full"]).optional(),
     // Data retention defaults: `default` and `types[]`, saved in the same request.
     ...makeDataRetentionDefaultsSchema(t).shape,
   });

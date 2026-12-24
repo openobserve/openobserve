@@ -3,6 +3,7 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
+const { getUserEmail } = require('../utils/cloud-auth.js');
 const {
   uniq, simpleAlert, createAlertForId, getAlert, deleteAlerts, seedAlertFixturesOnce,
 } = require('../utils/alerts-api-helpers.js');
@@ -10,7 +11,7 @@ const {
   MINUTE_MS, usFromNow, createTemporaryAlert, setCreatesIncident, listLeases, activeLease, endLease, keepLease,
 } = require('../utils/alert-lease-helpers.js');
 
-const ROOT = process.env.ZO_ROOT_USER_EMAIL;
+const ROOT = getUserEmail();
 const REASON = 'checkout stopped receiving data';
 
 test.describe.configure({ mode: 'parallel' });

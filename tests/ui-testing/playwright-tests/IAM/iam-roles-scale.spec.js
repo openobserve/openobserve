@@ -17,7 +17,7 @@ const PageManager = require('../../pages/page-manager.js');
 const { openNavFlyoutChild } = require('../../pages/commonActions.js');
 const testLogger = require('../utils/test-logger.js');
 const {
-    ns, req, listRoles, createRole, setRolePerms, getPerms, makeTracker, uniq, org, rbacEnabled,
+    ns, req, listRoles, createRole, setRolePerms, getPerms, makeTracker, uniq, org,
 } = require('./iam-fixtures.js');
 
 // This file's own namespace. Every artifact it creates lives under it, and its
@@ -82,7 +82,9 @@ test.describe('IAM · Edit Role · scale and layout', { tag: '@enterprise' }, ()
     test.beforeEach(async ({ page }) => {
         await navigateToBase(page);
         pm = new PageManager(page);
-        test.skip(!(await rbacEnabled(page)), 'RBAC is off (OSS build)');
+        const cfg = await req(page, 'GET', '/config');
+        expect(cfg.status, 'GET /config must answer before RBAC can be judged off').toBe(200);
+        test.skip(cfg.body.rbac_enabled !== true, `RBAC is off on this server (build_type=${cfg.body.build_type})`);
         await openNavFlyoutChild(page, 'iam');
         await pm.rolesPage.rolesTab.waitFor({ state: 'visible', timeout: 30000 });
     });
@@ -101,7 +103,7 @@ test.describe('IAM · Edit Role · scale and layout', { tag: '@enterprise' }, ()
             permission: 'AllowGet',
         }));
         const put = await setRolePerms(page, name, grants);
-        test.skip(put.status >= 400, `the API refused a ${BULK}-grant role: ${put.status}`);
+        expect(put.status, `the API refused a ${BULK}-grant role: ${JSON.stringify(put.body)}`).toBeLessThan(400);
         await expect
             .poll(async () => (await getPerms(page, name)).length, { timeout: 60000 })
             .toBe(BULK);
@@ -136,7 +138,7 @@ test.describe('IAM · Edit Role · scale and layout', { tag: '@enterprise' }, ()
         // a loss in the others.
         const grants = MIXED_RESOURCES.map((r) => ({ object: obj(r), permission: 'AllowList' }));
         const put = await setRolePerms(page, name, grants);
-        test.skip(put.status >= 400, `the API refused the mixed role: ${put.status}`);
+        expect(put.status, `the API refused the mixed role: ${JSON.stringify(put.body)}`).toBeLessThan(400);
         const stored = (await getPerms(page, name)).length;
         expect(stored, 'the mixed fixture stored nothing').toBeGreaterThan(0);
 

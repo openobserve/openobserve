@@ -93,6 +93,17 @@ describe("AnnouncementBannerList", () => {
     return wrapper;
   };
 
+  it("does not read the announcement config while another org is selected", async () => {
+    store.state.selectedOrganization.identifier = "acme";
+    try {
+      await mountList();
+
+      expect(service.getConfig).not.toHaveBeenCalled();
+    } finally {
+      store.state.selectedOrganization.identifier = "_meta";
+    }
+  });
+
   it("marks each banner live, scheduled or ended", async () => {
     await mountList();
 

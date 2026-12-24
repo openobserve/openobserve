@@ -35,15 +35,20 @@ import { durationParts } from "./curated/resolve";
 import { useCuratedPage } from "./curated/useCuratedPage";
 import { hostsPage } from "./curated/packs/hosts.page";
 import { GROUP } from "./curated/types";
+import { formatAge } from "./kubernetes2/kubernetesModel";
+import HostPlaceBadges from "./HostPlaceBadges.vue";
+import { cloudName, hostDate, hostStatusLabel, hostStatusVariant, osName } from "./hostsFormat";
+import type { HostRow, HostStatus } from "./hostsModel";
+import type { HostLinkNotice, HostLinkState } from "./useHostLink";
 
 const props = defineProps<{
   /** The series key every panel filters on — the collector's hostname (a pod name on a DaemonSet). */
   hostName: string;
   /** Heading text: the node name, matching the Host column. Falls back to hostName when absent. */
   displayName?: string | null;
-  status?: string;
-  /** The row's os_type — renders as a header chip when present (design 4.8). */
-  osType?: string | null;
+  status: HostStatus;
+  /** The host's row in the list; null while the list holds none. */
+  row?: HostRow | null;
   /** Time range (microseconds) the Hosts page picker held when the row opened. */
   range: { from: number; to: number };
   /**
@@ -51,6 +56,24 @@ const props = defineProps<{
    * behind a live fleet would otherwise render un-badged (§5.3, §7.3).
    */
   lastSeenUs?: number | null;
+  /** The end of the list's time range, µs: the last-seen age counts from here. */
+  endUs?: number;
+  /** "looking" while an old link is resolved; "missing" shows a message instead of charts. */
+  state?: HostLinkState;
+  /** Why the charted host has no row in the list. */
+  notice?: HostLinkNotice | null;
+  /** The pod that took over from the one charted here. */
+  newerPod?: string | null;
+  /** The pod in the link, when the time range no longer holds it. */
+  missingPod?: string | null;
+  /** Another machine ran a pod of the charted name. */
+  sharedPod?: boolean;
+  /** Where the charted pod's samples start, only when an earlier pod proves it is a start. */
+  podStartUs?: number | null;
+  /** The start of the range the list was read for, µs, which the page's picker may already have left. */
+  listedFromUs?: number;
+  /** A Kubernetes node's cloud may still be on its way. */
+  settling?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -214,41 +237,101 @@ const onDateChange = (date: { startTime: number; endTime: number; userChangedVal
   // The payload is a snapshot; the picker is the source of truth, so seed from it first.
   drawerRange.value = { from: date.startTime, to: date.endTime };
   // DateTime replays on mount with userChangedValue:false — "do not fetch" (DateTime.vue contract).
-  if (date.userChangedValue === false) return;
+  if (date.userChangedValue === false || !charting.value) return;
   void resolveMetrics(false);
 };
 
-onMounted(() => void resolveMetrics(false));
+const charting = computed(() => (props.state ?? "ready") === "ready");
+
+onMounted(() => charting.value && void resolveMetrics(false));
 
 // A ?host= edit while open reuses this instance, so the panels must be rebuilt for the new host.
-watch(
-  () => props.hostName,
-  () => void resolveMetrics(true),
-);
+watch([() => props.hostName, charting], () => {
+  if (charting.value) void resolveMetrics(true);
+});
 
 // The list is still in flight at mount, so without this the late last-seen never engages the badge override.
 watch(
   () => props.lastSeenUs,
   (next, prev) => {
-    if (next == null || next === prev) return;
+    if (next == null || next === prev || !charting.value) return;
     void resolveMetrics(false);
   },
 );
 
-const statusVariant = computed(() =>
-  props.status === "ACTIVE"
-    ? "success-soft"
-    : props.status === "INACTIVE"
-      ? "default-soft"
-      : "amber-soft",
-);
-const statusLabel = computed(() =>
-  props.status === "ACTIVE"
-    ? t("infra.hosts.statusActive")
-    : props.status === "INACTIVE"
-      ? t("infra.hosts.statusInactive")
-      : t("infra.hosts.statusUnknown"),
-);
+const timezone = computed(() => store.state.timezone ?? "UTC");
+
+const facts = computed(() => {
+  const { row, lastSeenUs: seen } = props;
+  const age = seen == null ? "" : formatAge((props.endUs ?? props.range.to) - seen);
+  return [
+    {
+      id: "last-seen",
+      label: t("infra.hosts.columnLastSeen"),
+      value:
+        seen == null
+          ? ""
+          : t("infra.hosts.lastSeenAt", {
+              age: raw(age),
+              date: raw(hostDate(seen, timezone.value)),
+            }),
+    },
+    {
+      id: "cloud",
+      label: t("infra.hosts.cloud"),
+      value: row?.cloud
+        ? cloudName(row.cloud)
+        : !row || (props.settling && row.kubernetes)
+          ? null
+          : t("infra.hosts.notReported"),
+    },
+    { id: "size", label: t("infra.hosts.machineSize"), value: row?.machineSize },
+    { id: "region", label: t("infra.hosts.region"), value: row?.region },
+    { id: "instance", label: t("infra.hosts.instanceId"), value: row?.instanceId },
+    { id: "cluster", label: t("infra.hosts.cluster"), value: row?.cluster },
+    {
+      id: "pod",
+      label: t("infra.hosts.collectorPod"),
+      value: row?.kubernetes ? props.hostName : null,
+    },
+  ].filter((fact) => fact.value);
+});
+
+// Before the list's range the pod may have earlier samples that nobody looked for.
+const podStart = computed(() => {
+  const { podStartUs: start, listedFromUs: listedFrom } = props;
+  const { from, to } = drawerRange.value;
+  if (start == null || listedFrom == null || start <= from || start >= to) return null;
+  return from >= listedFrom - 60_000_000 ? hostDate(start, timezone.value) : null;
+});
+
+const notes = computed(() => {
+  if (!charting.value) return [];
+  const out = [];
+  if (props.newerPod)
+    out.push({
+      id: "newer-pod",
+      text: t("infra.hosts.newerPodNote", { pod: raw(props.newerPod) }),
+    });
+  if (props.missingPod)
+    out.push({
+      id: "missing-pod",
+      text: t("infra.hosts.missingPodNote", { pod: raw(props.missingPod) }),
+    });
+  if (props.sharedPod) out.push({ id: "shared-pod", text: t("infra.hosts.sharedPodNote") });
+  if (props.notice === "unlisted")
+    out.push({ id: "unlisted", text: t("infra.hosts.hostUnlistedNote") });
+  if (props.notice === "unchecked")
+    out.push({ id: "unchecked", text: t("infra.hosts.hostUncheckedNote") });
+  if (props.notice === "pod-unchecked")
+    out.push({ id: "pod-unchecked", text: t("infra.hosts.podUncheckedNote") });
+  if (podStart.value)
+    out.push({
+      id: "pod-start",
+      text: t("infra.hosts.podStartNote", { time: raw(podStart.value) }),
+    });
+  return out;
+});
 </script>
 
 <template>
@@ -261,14 +344,29 @@ const statusLabel = computed(() =>
     @update:open="(open: boolean) => !open && emit('close')"
   >
     <div class="flex h-full flex-col">
-      <div class="flex items-center justify-between gap-2 pb-2">
-        <div class="flex items-center gap-2">
-          <OTag :variant="statusVariant" size="sm">{{ statusLabel }}</OTag>
-          <OTag v-if="osType" variant="default-soft" size="sm" data-test="host-drawer-os-chip">{{
-            raw(osType)
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <OTag :variant="hostStatusVariant(status)" size="sm">{{
+            t(hostStatusLabel(status))
           }}</OTag>
+          <OTag
+            v-if="row?.os_type"
+            variant="default-soft"
+            size="sm"
+            data-test="host-drawer-os-chip"
+            >{{ osName(row.os_type) }}</OTag
+          >
+          <HostPlaceBadges
+            v-if="row"
+            :cloud="row.cloud"
+            :kubernetes="row.kubernetes"
+            size="sm"
+            cloud-data-test="host-drawer-cloud-chip"
+            kubernetes-data-test="host-drawer-kubernetes-chip"
+          />
         </div>
         <DateTime
+          v-if="state !== 'missing'"
           ref="dateTimePicker"
           auto-apply
           menu-align="end"
@@ -279,9 +377,45 @@ const statusLabel = computed(() =>
         />
       </div>
 
-      <div class="border-border-default min-h-0 flex-1 overflow-y-auto border-t pt-2">
+      <dl v-if="facts.length" class="flex flex-wrap gap-x-6 gap-y-2 pb-3">
         <div
-          v-if="curated.face.value === 'unknown' && curated.loadError.value"
+          v-for="fact in facts"
+          :key="fact.id"
+          class="min-w-0"
+          :data-test="`host-drawer-${fact.id}`"
+        >
+          <dt class="text-text-secondary text-xs">{{ fact.label }}</dt>
+          <dd class="text-sm break-all">{{ raw(fact.value ?? "") }}</dd>
+        </div>
+      </dl>
+
+      <div class="border-border-default min-h-0 flex-1 overflow-y-auto border-t pt-2">
+        <OBanner
+          v-for="note in notes"
+          :key="note.id"
+          class="mb-2"
+          variant="info"
+          dense
+          :content="note.text"
+          :data-test="`host-drawer-${note.id}`"
+        />
+        <div
+          v-if="state === 'looking'"
+          class="flex justify-center py-6"
+          data-test="host-drawer-looking"
+        >
+          <OSpinner size="md" />
+        </div>
+        <OText
+          v-else-if="state === 'missing'"
+          tag="p"
+          variant="meta"
+          class="py-6"
+          data-test="host-drawer-not-found"
+          >{{ t("infra.hosts.hostNotFound") }}</OText
+        >
+        <div
+          v-else-if="curated.face.value === 'unknown' && curated.loadError.value"
           class="flex flex-col items-center gap-2 py-6"
         >
           <OText variant="meta">{{ t("infra.curated.pageError") }}</OText>

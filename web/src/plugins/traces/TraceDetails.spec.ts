@@ -424,6 +424,56 @@ describe("TraceDetails", () => {
       expect(wrapper.find('[data-test="trace-details-search-next-btn"]').exists()).toBe(false);
     });
 
+    describe("Enter in the search field", () => {
+      const pressEnter = (init: KeyboardEventInit = {}) =>
+        wrapper
+          .get('[data-test="trace-details-search-input"] input')
+          .trigger("keydown", { key: "Enter", ...init });
+
+      const treeMethods = () => mountOptions.global.stubs["trace-tree"].methods;
+
+      const showMatches = async (count: number, tab = "waterfall") => {
+        wrapper.vm.activeTab = tab;
+        wrapper.vm.searchResults = count;
+        await flushPromises();
+      };
+
+      it("moves to the next match once", async () => {
+        await showMatches(5);
+        await pressEnter();
+        expect(treeMethods().nextMatch).toHaveBeenCalledTimes(1);
+        expect(treeMethods().prevMatch).not.toHaveBeenCalled();
+      });
+
+      it("moves to the previous match once with Shift", async () => {
+        await showMatches(5);
+        await pressEnter({ shiftKey: true });
+        expect(treeMethods().prevMatch).toHaveBeenCalledTimes(1);
+        expect(treeMethods().nextMatch).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["there are no matches", 0, {}],
+        ["the key is held down", 5, { repeat: true }],
+        ["an IME composition is being confirmed", 5, { isComposing: true }],
+        ["the key event belongs to an IME", 5, { keyCode: 229 }],
+      ])("does not move when %s", async (_case, count, init) => {
+        await showMatches(count);
+        await pressEnter(init);
+        await pressEnter({ ...init, shiftKey: true });
+        expect(treeMethods().nextMatch).not.toHaveBeenCalled();
+        expect(treeMethods().prevMatch).not.toHaveBeenCalled();
+      });
+
+      it("stays silent on a tab without the span tree", async () => {
+        await showMatches(5, "dag");
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        await pressEnter();
+        await pressEnter({ shiftKey: true });
+        expect(warn).not.toHaveBeenCalled();
+      });
+    });
+
     it("should show search navigation buttons when there are results", async () => {
       // Search is a waterfall-view affordance — it is hidden on the flame-graph,
       // map and thread tabs.
@@ -701,6 +751,86 @@ describe("TraceDetails", () => {
       await wrapper.setProps({ shortcutsActive: false });
       expect(manager.getById("traceNextSpan-0")).toBeUndefined();
       expect(manager.getScope()).not.toBe("trace-detail");
+    });
+  });
+
+  describe("Spans whose parents form a loop", () => {
+    const template = tracesMockData.tracesDetails.traceSpans.hits[0];
+    const base = template.start_time;
+    const span = (spanId: string, parentId: string, offsetMs: number) => ({
+      ...template,
+      span_id: spanId,
+      reference_parent_span_id: parentId,
+      start_time: base + offsetMs * 1_000_000,
+      end_time: base + (offsetMs + 50) * 1_000_000,
+      _start_time_ns: String(base + offsetMs * 1_000_000),
+      _end_time_ns: String(base + (offsetMs + 50) * 1_000_000),
+    });
+
+    async function rowsOf(spanListProp: Record<string, unknown>[]) {
+      wrapper.unmount();
+      wrapper = mount(TraceDetails, {
+        ...mountOptions,
+        props: {
+          mode: "embedded",
+          traceIdProp: "loop-trace-id",
+          streamNameProp: "test-stream",
+          spanListProp,
+        },
+      });
+      await flushPromises();
+      return wrapper.vm.spanPositionList.map((row: any) => [row.spanId, row.depth]);
+    }
+
+    it("shows the loop's earliest span as a root beside the trace's own root", async () => {
+      expect(await rowsOf([span("A", "B", 2), span("B", "A", 1), span("C", "gone", 0)])).toEqual([
+        ["C", 0],
+        ["B", 0],
+        ["A", 1],
+      ]);
+    });
+
+    it("opens a trace whose spans are all in one loop", async () => {
+      expect(await rowsOf([span("A", "C", 0), span("B", "A", 1), span("C", "B", 2)])).toEqual([
+        ["A", 0],
+        ["B", 1],
+        ["C", 2],
+      ]);
+    });
+
+    it("shows a span that names itself as its parent once", async () => {
+      expect(await rowsOf([span("A", "A", 0), span("B", "A", 1)])).toEqual([
+        ["A", 0],
+        ["B", 1],
+      ]);
+    });
+
+    it("keeps an earlier child of a loop span under its parent", async () => {
+      expect(await rowsOf([span("child", "B", 0), span("A", "B", 1), span("B", "A", 2)])).toEqual([
+        ["A", 0],
+        ["B", 1],
+        ["child", 2],
+      ]);
+    });
+
+    it("gives each of two loops its own root", async () => {
+      expect(
+        await rowsOf([span("A", "B", 0), span("B", "A", 1), span("X", "Y", 2), span("Y", "X", 3)]),
+      ).toEqual([
+        ["A", 0],
+        ["B", 1],
+        ["X", 0],
+        ["Y", 1],
+      ]);
+    });
+
+    it("opens a loop thousands of spans long", async () => {
+      const size = 3000;
+      const rows = await rowsOf(
+        Array.from({ length: size }, (_, i) => span(`s${i}`, `s${(i + size - 1) % size}`, i)),
+      );
+      expect(rows).toHaveLength(size);
+      expect(rows[0]).toEqual(["s0", 0]);
     });
   });
 

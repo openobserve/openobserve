@@ -17,8 +17,10 @@ import { reactive } from "vue";
 import type {
   ConditionGroup,
   ConditionTerm,
+  CountQuery,
   FindingView,
   RuleKind,
+  RulePath,
   RuleTarget,
   StoredFigures,
 } from "@/services/telemetry_advisor";
@@ -50,8 +52,13 @@ const SYMBOLS: readonly string[] = ["=", "!=", ">", ">=", "<", "<="];
 export const isWordOperator = (op: string): op is WordOperator =>
   (RULE_OPERATORS as readonly string[]).includes(op) && !SYMBOLS.includes(op);
 
+/** The Advisor made the change itself, so it can also turn the rule off. */
+export const writtenByAdvisor = (path: RulePath): path is "pipeline" | "fleet" =>
+  path === "pipeline" || path === "fleet";
+
 const NO_VALUE: RuleOperator[] = ["is_null", "is_not_null", "is_empty", "is_not_empty"];
 const LIST: RuleOperator[] = ["in", "not_in"];
+const REGEX: RuleOperator[] = ["re_match", "re_not_match"];
 /** A quantity at or under this share of its week-before level counts as gone. */
 export const NEAR_ZERO = 0.01;
 /** Rows outside the rule falling by more than this share are flagged as possible collateral. */
@@ -64,6 +71,8 @@ export interface EditableTerm {
   column: string;
   operator: RuleOperator;
   value: string;
+  /** The user left the value box, so an empty one may now say so. */
+  visited?: boolean;
 }
 
 /** The drawer every Drop button opens; one rule at a time. */
@@ -71,23 +80,54 @@ export const dropRequest = reactive<{
   open: boolean;
   target: RuleTarget | null;
   pattern: string | null;
+  reason: string | null;
 }>({
   open: false,
   target: null,
   pattern: null,
+  reason: null,
 });
 
-/** `pattern` is the log pattern template the condition was built from, if any. */
-export function openDrop(target: RuleTarget, pattern: string | null = null) {
+/** `pattern` is the template the condition was built from; `reason` is the evidence of the finding. */
+export function openDrop(
+  target: RuleTarget,
+  pattern: string | null = null,
+  reason: string | null = null,
+) {
   dropRequest.pattern = pattern;
+  dropRequest.reason = reason;
   dropRequest.target = target;
   dropRequest.open = true;
 }
 
 export const takesValue = (operator: RuleOperator) => !NO_VALUE.includes(operator);
 
-export const isComplete = (term: EditableTerm) =>
-  !!term.column.trim() && (!takesValue(term.operator) || !!term.value.trim());
+/** A list of only commas holds no value, and the server refuses it. */
+export const needsValue = (term: EditableTerm) =>
+  takesValue(term.operator) &&
+  !(LIST.includes(term.operator) ? term.value.replaceAll(",", "") : term.value).trim();
+
+export const isComplete = (term: EditableTerm) => !!term.column.trim() && !needsValue(term);
+
+/** The term a preview's "invalid regex" refusal is about; null for any other message or when unclear. */
+export function regexErrorOf(
+  message: string | undefined,
+  terms: EditableTerm[],
+): { index: number; detail: string } | null {
+  const [, column, engine] =
+    /Condition on '([\s\S]*?)': invalid regex: ([\s\S]+)$/.exec(message ?? "") ?? [];
+  if (!engine) return null;
+  const candidates = terms.flatMap((term, i) =>
+    REGEX.includes(term.operator) && term.column.trim() === column ? [i] : [],
+  );
+  // The engine quotes the pattern on its own line, which tells two regexes on one field apart.
+  const index =
+    candidates.find((i) => engine.includes(`\n    ${terms[i].value}\n`)) ??
+    (candidates.length === 1 ? candidates[0] : undefined);
+  if (index === undefined) return null;
+  const detail = (engine.trim().split("\n").at(-1) ?? "").trim().replace(/^error:\s*/, "");
+  return { index, detail };
+}
 
 export function toCondition(terms: EditableTerm[]): ConditionGroup {
   return {
@@ -244,10 +284,17 @@ export interface Effect {
 const perDay = (n: number, start: number, end: number) =>
   end > start ? (n * DAY_MICROS) / (end - start) : 0;
 
-/** What the counts cannot tell: whether a search was cut short, and whether Fleet rolled the change out. */
+/** The last hour of a count's span, or all of a shorter one. */
+export const lastHour = (query: CountQuery): CountQuery => ({
+  ...query,
+  start_time: Math.max(query.start_time, query.end_time - HOUR_MICROS),
+});
+
+/** What the two counts cannot tell; `recent` is the last hour of `after`, which judges a merge. */
 export interface Evidence {
   partial?: boolean;
   rolledOut?: boolean;
+  recent?: Measured;
 }
 
 /** The state of a 1a rule from its two counts; a whole stream gone silent is not a rule at work. */
@@ -258,8 +305,13 @@ export function effectOf(
   unitBytes: number | null,
   evidence: Evidence = {},
 ): Effect {
-  const beforePerDay = perDay(before.quantity, before.startTime, before.endTime);
-  const afterPerDay = perDay(after.quantity, after.startTime, after.endTime);
+  const wantedGone = perDay(before.quantity, before.startTime, before.endTime);
+  const stillThere = perDay(after.quantity, after.startTime, after.endTime);
+  const totalBefore = perDay(before.total, before.startTime, before.endTime);
+  const totalAfter = perDay(after.total, after.startTime, after.endTime);
+  const merge = kind === "aggregation";
+  // Merged rows stay under fewer labels, so what a merge saves is the fall of all rows.
+  const [beforePerDay, afterPerDay] = merge ? [totalBefore, totalAfter] : [wantedGone, stillThere];
   const base: Effect = {
     state: "not_in_effect",
     beforePerDay,
@@ -269,18 +321,26 @@ export function effectOf(
   };
   if (evidence.partial) return { ...base, state: "incomplete" };
   if (after.endTime - after.startTime < HOUR_MICROS) return { ...base, state: "too_early" };
-  if (beforePerDay <= 0) return { ...base, state: "no_baseline" };
-  const gone = afterPerDay <= beforePerDay * NEAR_ZERO;
+  if (wantedGone <= 0) return { ...base, state: "no_baseline" };
+  // Rows that arrive without the labels prove a merge works, whatever arrived before its restart.
+  // The other kinds only see rows missing, which one hour can show by chance.
+  const recent = evidence.recent ?? after;
+  const gone = merge
+    ? recent.quantity <= recent.total * NEAR_ZERO
+    : stillThere <= wantedGone * NEAR_ZERO;
   if (!gone) return base;
-  const totalBefore = perDay(before.total, before.startTime, before.endTime);
-  const totalAfter = perDay(after.total, after.startTime, after.endTime);
   // A metric stream that stops looks the same as a sender that broke, unless Fleet shows the change.
-  const silent = kind === "stream" ? !evidence.rolledOut : totalAfter <= totalBefore * NEAR_ZERO;
+  // A merge can leave under one row in a hundred, so only no row at all means it stopped.
+  const quiet = merge ? recent.total === 0 : totalAfter <= totalBefore * NEAR_ZERO;
+  const silent = kind === "stream" ? !evidence.rolledOut : quiet;
   if (silent) return { ...base, state: "unknown" };
   const effect: Effect = {
     ...base,
     state: "in_effect",
-    savedBytesPerDay: unitBytes == null ? null : (beforePerDay - afterPerDay) * unitBytes,
+    savedBytesPerDay:
+      unitBytes == null || afterPerDay >= beforePerDay
+        ? null
+        : (beforePerDay - afterPerDay) * unitBytes,
   };
   if (kind === "rows") {
     const othersBefore = totalBefore - beforePerDay;

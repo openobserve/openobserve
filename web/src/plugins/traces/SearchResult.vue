@@ -475,6 +475,7 @@ import { formatRefreshFailed } from "@/utils/formatters";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import EmptyStateActionCard from "@/lib/core/EmptyState/EmptyStateActionCard.vue";
 import { allNullColumns } from "@/utils/traces/tracesSqlErrors";
+import { isGroupableField } from "@/utils/traces/tracesGroups";
 import { useExemplarTraceLookup } from "@/composables/dashboard/useExemplarTraceLookup";
 import type { TraceVerdict } from "@/ts/interfaces/exemplars";
 import { traceQueryWindow } from "@/utils/rum/traceWindow";
@@ -786,7 +787,7 @@ export default defineComponent({
     };
 
     const getDashboardData = () => {
-      metricsDashboardRef?.value?.loadDashboard();
+      metricsDashboardRef?.value?.loadDashboard?.();
     };
 
     // -----------------------------------------------------------------------
@@ -906,7 +907,8 @@ export default defineComponent({
       ...new Set(
         (searchObj.data.stream.selectedStreamFields ?? [])
           .filter((field: any) => !field.label && field.name)
-          .map((field: any) => String(field.name)),
+          .map((field: any) => String(field.name))
+          .filter((name: string) => isGroupableField(name, store.state.zoConfig)),
       ),
     ]);
 
@@ -1068,15 +1070,15 @@ export default defineComponent({
     }
 
     function openDrillDown() {
-      metricsDashboardRef.value?.openDrillDown();
+      metricsDashboardRef.value?.openDrillDown?.();
     }
 
     function cancelDrillDown() {
-      metricsDashboardRef.value?.cancelDrillDown();
+      metricsDashboardRef.value?.cancelDrillDown?.();
     }
 
     function closeDrillDown() {
-      metricsDashboardRef.value?.closeDrillDown();
+      metricsDashboardRef.value?.closeDrillDown?.();
     }
 
     const toggleFieldList = () => {

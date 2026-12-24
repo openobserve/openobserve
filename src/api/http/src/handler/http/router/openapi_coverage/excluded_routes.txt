@@ -5,6 +5,11 @@
 GET /.well-known/oauth-authorization-server | OAuth discovery document for MCP agents, not an API
 GET /.well-known/oauth-protected-resource | OAuth discovery document for MCP agents, not an API
 GET /.well-known/oauth-protected-resource/{*resource_path} | OAuth discovery document for MCP agents, not an API
+GET /api/_meta/support_sessions | backend of the staff root-session pages, not a public API
+POST /api/_meta/support_sessions | backend of the staff root-session pages, not a public API
+DELETE /api/_meta/support_sessions/{id} | backend of the staff root-session pages, not a public API
+POST /api/_meta/support_sessions/{id}/approve | backend of the staff root-session pages, not a public API
+POST /api/_meta/support_sessions/{id}/start | backend of the staff root-session pages, not a public API
 GET /api/invites | backend of the cloud org invitation and member pages, not a public API
 DELETE /api/invites/{token} | backend of the cloud org invitation and member pages, not a public API
 ANY /api/v1/mobile | 404 fallback for unknown mobile app paths
@@ -18,6 +23,7 @@ POST /api/slack/events | third-party callback from Slack
 POST /api/slack/interactions | third-party callback from Slack
 POST /api/status_pages_public/{slug}/auth | browser-only password gate that sets a cookie
 POST /api/v2/{org_id}/ai/memory/agent_edits | internal write-back of o2-ai, needs the turn credential and the internal secret; rate-limit skip list
+POST /api/v2/{org_id}/ai/toolsets/evaluate | internal decision o2-ai asks for before a toolset tool runs, needs the turn credential and the internal secret; rate-limit skip list
 GET /api/v2/{org_id}/alerts/charts/render | signed image URL embedded in notifications, not an API
 GET /api/v2/{org_id}/alerts/incidents/{incident_id}/events | timeline and comments of the incident detail page, not a public API
 POST /api/v2/{org_id}/alerts/incidents/{incident_id}/events/comment | timeline and comments of the incident detail page, not a public API
@@ -41,8 +47,6 @@ POST /api/v2/{org_id}/downtimes/{downtime_id}/test | test notification button of
 GET /api/v2/{org_id}/oncall/ack | browser-only HTML page behind an emailed link
 POST /api/v2/{org_id}/oncall/ack | browser-only form post of the HTML ack page
 POST /api/v2/{org_id}/oncall/ack/voice/{token} | third-party voice provider callback
-POST /api/v2/{org_id}/workflows/hooks/{trigger_id} | third-party callback authenticated by a workflow endpoint credential
-GET /api/v2/{org_id}/workflows/hooks/{trigger_id}/runs/{run_id} | run status for that third-party callback, same credential
 GET /api/{org_id}/ | wire-compatibility handshake used by log shipper agents
 HEAD /api/{org_id}/ | wire-compatibility handshake used by log shipper agents
 GET /api/{org_id}/_data_stream/{name} | wire-compatibility handshake used by log shipper agents
@@ -80,6 +84,7 @@ POST /api/{org_id}/advisor/run | backend of the Telemetry Advisor UI, not a publ
 GET /api/{org_id}/advisor/streams | backend of the Telemetry Advisor UI, not a public API
 POST /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/analyse | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/fields | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/label-merge | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/patterns | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/usage | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/value-fields | backend of the Telemetry Advisor UI, not a public API
@@ -128,12 +133,19 @@ PATCH /api/{org_id}/ai/shares/{share_id} | backend of the AI assistant pages and
 DELETE /api/{org_id}/ai/shares/{share_id} | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/_discover | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/_resync | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/toolsets/oauth/redirect_uri | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/toolsets/shared_apps/available | backend of the AI assistant pages and chat panel, not a public API
+PUT /api/{org_id}/ai/toolsets/shared_apps/{preset_id} | backend of the AI assistant pages and chat panel, not a public API
+DELETE /api/{org_id}/ai/toolsets/shared_apps/{preset_id} | backend of the AI assistant pages and chat panel, not a public API
 PUT /api/{org_id}/ai/toolsets/{id}/memory | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/{id}/memory/revert | backend of the AI assistant pages and chat panel, not a public API
 GET /api/{org_id}/ai/toolsets/{id}/memory/revisions | backend of the AI assistant pages and chat panel, not a public API
 GET /api/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id} | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/accept | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/discard | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/{id}/oauth/disconnect | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/{id}/oauth/exchange | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/{id}/oauth/start | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/{id}/test | backend of the AI assistant pages and chat panel, not a public API
 GET /api/{org_id}/ai_factory/attribution | hidden single-customer feature (AI Factory), not a public API
 GET /api/{org_id}/ai_factory/dashboards/{name} | hidden single-customer feature (AI Factory), not a public API
@@ -228,6 +240,7 @@ GET /api/{org_id}/security/access | backend of the Security (SIEM) pages, not a 
 GET /api/{org_id}/security/allowlists | backend of the Security (SIEM) pages, not a public API
 DELETE /api/{org_id}/security/allowlists/{list_id} | backend of the Security (SIEM) pages, not a public API
 PUT /api/{org_id}/security/allowlists/{list_id} | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/assignees | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/audit | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/cases | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/cases/bulk | backend of the Security (SIEM) pages, not a public API
@@ -248,6 +261,8 @@ POST /api/{org_id}/security/entities | backend of the Security (SIEM) pages, not
 POST /api/{org_id}/security/entities/detail | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/entities/graph | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/events/search | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/lists/{table}/indicators | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/lists/{table}/indicators/remove | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/sightings | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/sweep | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/validate | backend of the Security (SIEM) pages, not a public API
@@ -259,6 +274,7 @@ POST /api/{org_id}/security/sources/classify | backend of the Security (SIEM) pa
 POST /api/{org_id}/security/sources/match | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/sources/types | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/sources/{stream_name}/attach | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sources/{stream_name}/columns | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/sources/{stream_name}/detach | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/sources/{stream_name}/include | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/sources/{stream_name}/schema | backend of the Security (SIEM) pages, not a public API
@@ -367,15 +383,7 @@ GET /api/{org_id}/traces/service_graph/edge/history | service graph edge trend r
 GET /api/{org_id}/v1/opamp | OpAMP agent protocol
 POST /api/{org_id}/v1/opamp | OpAMP agent protocol
 POST /api/{org_id}/v1development/profiles | second mount of POST /api/{org_id}/v1/profiles
-DELETE /api/{org_id}/workflows/{id}/http_trigger | backend of the HTTP trigger settings of the workflow editor
-GET /api/{org_id}/workflows/{id}/http_trigger | backend of the HTTP trigger settings of the workflow editor
-PUT /api/{org_id}/workflows/{id}/http_trigger | backend of the HTTP trigger settings of the workflow editor
-POST /api/{org_id}/workflows/{id}/http_trigger/credentials | backend of the HTTP trigger settings of the workflow editor
-DELETE /api/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id} | backend of the HTTP trigger settings of the workflow editor
-GET /api/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id}/secret | backend of the HTTP trigger settings of the workflow editor
-POST /api/{org_id}/workflows/{id}/http_trigger/test | backend of the HTTP trigger settings of the workflow editor
 GET /auth/login | browser-only login redirect
-GET /auth/presigned-url | presigned login link of the sign-in flow, not an API
 GET /config/ | unauthenticated bootstrap of the browser login page
 GET /config/dex_login | browser-only SSO redirect
 GET /config/dex_refresh | browser-only SSO token refresh

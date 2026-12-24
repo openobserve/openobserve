@@ -456,16 +456,6 @@ export default defineComponent({
       },
     });
 
-    const geoNameLabel = computed({
-      get: () => dashboardPanelData.data.config?.name_label || "name",
-      set: (value: string) => {
-        if (!dashboardPanelData.data.config) {
-          dashboardPanelData.data.config = {};
-        }
-        dashboardPanelData.data.config.name_label = value;
-      },
-    });
-
     const geoWeightLabel = computed({
       get: () => dashboardPanelData.data.config?.weight_label || "weight",
       set: (value: string) => {
@@ -693,7 +683,6 @@ export default defineComponent({
       geoLatLabel,
       geoLonLabel,
       geoWeightLabel,
-      geoNameLabel,
       mapsNameLabel,
       mapsMapType,
       tableAggregations,

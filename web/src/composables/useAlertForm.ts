@@ -134,12 +134,14 @@ import {
 import { createAlertsContextProvider, contextRegistry } from "@/composables/contextProviders";
 import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { isAuthzOutageError } from "@/utils/authzOutage";
 import { invalidateSiemDetections } from "@/composables/security/useSiemDetections";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import { shownFieldMeta } from "@/composables/alerts/shownFieldError";
 import { isIngestArtifact } from "@/composables/alerts/useStreamDiscovery";
 import { anomalySchedule, compareRule } from "@/utils/alerts/alertIntents";
 import { makeAddAlertSchema, defaultAddAlertMeta } from "@/components/alerts/AddAlert.schema";
+import { useAlertAutoResolvePicks } from "@/components/alerts/useAlertAutoResolvePicks";
 import type { AlertSectionId } from "@/components/alerts/alertFormSections";
 import {
   anomalyBandWidthPrefill,
@@ -219,8 +221,6 @@ export const defaultAlertValue: any = () => {
     // 0 = fire immediately.
     pending_period_sec: 0,
     destinations: [],
-    // Enterprise-only: workflows linked to this alert (run when it fires).
-    workflows: [],
     template: "",
     context_attributes: [],
     enabled: true,
@@ -762,6 +762,11 @@ export function useAlertForm(
   /** Write a single (possibly nested, dot/bracket-path) field into the ONE form. */
   const setF = (path: string, value: any): void => form.setFieldValue(path as any, value);
 
+  // The page sets this for a name the user typed, so a prefill can tell it from the auto-namer's.
+  const nameTyped = ref(false);
+  // A prefill name that landed under a typed one; the header takes it if the user backs out of typing.
+  const heldPrefillName = ref("");
+
   /** Reset the whole form (edit-prefill / post-save reset) to a complete alert
    *  object, re-seeding the form-only extras (logGroupBy / _meta). */
   const resetForm = (obj: any): void => form.reset(withFormExtras(obj));
@@ -937,23 +942,42 @@ export function useAlertForm(
   const prefillSource = ref<string | null>(null);
   // The service and check an AutoObserve draft was built for, remembered once it is saved.
   const prefillMeta = ref<Record<string, unknown> | null>(null);
+  const autoResolvePicks = useAlertAutoResolvePicks(() => ({
+    id: beingUpdated.value ? String(formData.value?.id ?? "") : "",
+    createsIncident: formData.value?.creates_incident === true,
+    isRealTime: formData.value?.is_real_time ?? "false",
+  }));
+  /** The alert's targets plus the AutoResolves that run when it fires, which count as a target. */
+  const withAutoResolves = <T extends object>(alert: T) => ({
+    ...alert,
+    autoresolves: autoResolvePicks.reaching,
+  });
   // An AutoObserve draft must reach a person: a target of its own, or an incident that pages on-call.
   const autoObserveDraft = computed(
     () => prefillSource.value === AUTOOBSERVE_SOURCE && !beingUpdated.value,
   );
   const reachGap = computed(() => incidentReachGap(store.state.zoConfig));
   const destinationRequired = computed(
-    () => autoObserveDraft.value && !(formData.value?.creates_incident && reachGap.value === null),
+    () =>
+      autoObserveDraft.value &&
+      !(
+        formData.value?.creates_incident &&
+        // A real-time alert opens no incident, whatever a hidden creates_incident still holds.
+        String(formData.value?.is_real_time) !== "true" &&
+        reachGap.value === null
+      ),
   );
   const silentAutoObserveDraft = computed(
-    () => autoObserveDraft.value && !reachesSomeone(formData.value ?? {}, store.state.zoConfig),
+    () =>
+      autoObserveDraft.value &&
+      !reachesSomeone(withAutoResolves(formData.value ?? {}), store.state.zoConfig),
   );
   /** A draft with no target of its own that still reaches on-call through its incident. */
   const viaIncidentDraft = computed(
     () =>
       autoObserveDraft.value &&
       !silentAutoObserveDraft.value &&
-      !hasDeliveryTarget(formData.value ?? {}),
+      !hasDeliveryTarget(withAutoResolves(formData.value ?? {})),
   );
   const currentFolder = (): string =>
     String(
@@ -1011,6 +1035,8 @@ export function useAlertForm(
   const anomalyLoadStatus = ref<"idle" | "loaded" | "missing" | "failed">("idle");
   // Late async seeding (timezone from the stored offset) that must land before the form counts as loaded.
   let pendingSeeding: Promise<unknown> = Promise.resolve();
+  // A load that outlives the page must not toast or register the alerts AI context on the next one.
+  let unmounted = false;
   let resolveFormReady: () => void = () => {};
   /** Resolves once the mounted form holds the item it opened with (edit, prefill or anomaly load). */
   const formReady = new Promise<void>((resolve) => {
@@ -1193,9 +1219,15 @@ export function useAlertForm(
 
     const run = ++streamFieldsRun;
     streamFieldsLoading.value = true;
-    const streamsData: any = await getStream(stream_name, formData.value.stream_type, true).finally(
-      () => {
-        if (run === streamFieldsRun) streamFieldsLoading.value = false;
+    const streamsData: any = await getStream(stream_name, formData.value.stream_type, true).catch(
+      (error: unknown) => {
+        // The last stream's fields would describe this one, such as a gauge read as a histogram.
+        if (run === streamFieldsRun) {
+          originalStreamFields.value = [];
+          filteredColumns.value = [];
+          streamFieldsLoading.value = false;
+        }
+        throw error;
       },
     );
     // A slower answer for a stream picked before this one is stale.
@@ -1230,6 +1262,8 @@ export function useAlertForm(
 
     originalStreamFields.value = [...streamCols];
     filteredColumns.value = [...streamCols];
+    // Not before the fields are in, or a waiting chip reads the last stream's.
+    streamFieldsLoading.value = false;
 
     // In SQL mode, generate a starter query when the editor is still empty
     if (
@@ -1628,7 +1662,6 @@ export function useAlertForm(
         incident_title_template: source.creates_incident
           ? String(source.incident_title_template ?? "").trim() || undefined
           : undefined,
-        workflows: source.workflows ?? [],
         priority: source.priority ?? null,
         tags: source.tags ?? [],
         composite_condition: source.composite_condition,
@@ -2024,10 +2057,6 @@ export function useAlertForm(
     setF("warning_destinations", destinations);
   };
 
-  const updateWorkflows = (workflows: any[]) => {
-    setF("workflows", workflows);
-  };
-
   const updateTab = (tab: string) => {
     setF("query_condition.type", tab);
   };
@@ -2113,10 +2142,16 @@ export function useAlertForm(
       });
       return;
     }
-    if (err.response?.status !== HTTP_FORBIDDEN) {
+    if (err.response?.status !== HTTP_FORBIDDEN && !isAuthzOutageError(err)) {
+      const data = err.response?.data;
+      const serverText = data?.message || data?.error || (typeof data === "string" ? data : "");
       toast({
         variant: "error",
-        message: err.response?.data?.message || err.response?.data?.error || err.response?.data,
+        message:
+          raw(serverText) ||
+          (err.response
+            ? t("alerts.messages.saveFailedWithStatus", { status: raw(err.response.status) })
+            : t("alerts.messages.saveFailedNoResponse")),
       });
     }
   };
@@ -2152,7 +2187,9 @@ export function useAlertForm(
     })();
     const target = saveTargetNow();
     const savedDraft = autoObserveDraft.value ? prefillMeta.value : null;
-    if (parsed && blockSilentDraft(parsed)) return;
+    // A real-time alert starts no AutoResolve, so its picks are never written.
+    const realTime = parsed?.is_real_time === true || parsed?.is_real_time === "true";
+    if (parsed && blockSilentDraft(realTime ? parsed : withAutoResolves(parsed))) return;
     if (parsed && (await blockAddedDraft(parsed, target))) return;
     if (!props.isUpdated && blockMovedSave(target)) return;
     const saveContext: SaveAlertContext = {
@@ -2166,6 +2203,7 @@ export function useAlertForm(
       },
       handleAlertError,
       editVersion,
+      autoResolvePicks,
     };
 
     // The JSON check awaits the streams list too, so the org and folder are checked again right before the write.
@@ -2230,22 +2268,14 @@ export function useAlertForm(
 
     isLoadingPrefill.value = true;
     try {
-      // Mutate a LOCAL working copy, then seed the ONE form with a single
-      // resetForm (Rule ③ — `formData` is a readonly read-view).
-      const data: any = cloneDeep(formData.value);
-
-      if (prefill.name) data.name = prefill.name;
-
-      data.stream_type = prefill.streamType || data.stream_type;
-      data.stream_name = prefill.streamName;
-
       if (prefill.streamName) {
         // Seed the form's stream fields first so updateStreams fetches the right
         // schema (it reads them off the form); resetForm below re-seeds anyway.
-        setF("stream_type", data.stream_type);
-        setF("stream_name", data.stream_name);
+        if (prefill.streamType) setF("stream_type", prefill.streamType);
+        setF("stream_name", prefill.streamName);
         // A stream this org has not ingested yet has no schema; the rest of the prefill still applies.
         await Promise.resolve(updateStreams(false)).catch(() => undefined);
+        if (unmounted) return;
       }
 
       let sql = prefill.sql ?? "";
@@ -2255,6 +2285,7 @@ export function useAlertForm(
         prefill.queryType !== "promql" && !(prefill.queryType === "custom" && prefill.conditions);
       if (seedsSql && sql && sqlHaving) {
         if (!parser) await importSqlParser();
+        if (unmounted) return;
         sql = addHavingClauseToQuery(
           sql,
           sqlHaving.column,
@@ -2263,10 +2294,17 @@ export function useAlertForm(
           parser,
         );
       }
+      // The form stays editable during the waits above, so it is copied only now to keep those edits.
+      const data: any = cloneDeep(form.state.values);
+      const typedName = nameTyped.value ? data.name : "";
       const seeded = seedFormFromPrefill(data, prefill, {
         sql,
         floorMinutes: Math.max(1, Math.ceil(minAutoRefreshInterval() / 60)),
       });
+      // Realtime runs the builder only, and the user can pick it during the waits above.
+      if (data.is_real_time === "true") data.query_condition.type = "custom";
+      if (typedName?.trim()) data.name = typedName;
+      heldPrefillName.value = nameTyped.value ? (prefill.name ?? "") : "";
       if (seeded.aggregation) isAggregationEnabled.value = true;
       if (seeded.vrl) showVrlFunction.value = true;
 
@@ -2295,6 +2333,7 @@ export function useAlertForm(
         previewAlertRef.value.refreshData();
       }
     } catch (error) {
+      if (unmounted) return;
       console.error("Error applying alert prefill:", error);
       toast({
         variant: "error",
@@ -2857,7 +2896,7 @@ export function useAlertForm(
     if ((await validateSqlBeforeSave()) === "blocked") return false;
 
     const payload = getAlertPayload();
-    const sendsNowhere = !hasDeliveryTarget(payload);
+    const sendsNowhere = !hasDeliveryTarget(withAutoResolves(payload));
 
     const dismiss = toast({
       variant: "loading",
@@ -2874,8 +2913,10 @@ export function useAlertForm(
     }
 
     if (beingUpdated.value) {
+      const saveOrg = store.state.selectedOrganization.identifier;
+      const plan = await autoResolvePicks.prepare(String(payload.id), saveOrg);
       callAlert = alertsService.update_by_alert_id(
-        store.state.selectedOrganization.identifier,
+        saveOrg,
         payload,
         activeFolderId.value,
         editVersion.value,
@@ -2884,9 +2925,10 @@ export function useAlertForm(
       // isSubmitting) spans the whole request — otherwise the Save button
       // re-enables in the same tick and repeat clicks fire duplicate saves.
       const request = callAlert
-        .then((res: { data: any }) => {
+        .then(async (res: { data: any }) => {
           editVersion.value = versionAfterSave(res);
           invalidateSiemDetections();
+          await autoResolvePicks.apply(String(payload.id), saveOrg, plan);
           emit("update:list", activeFolderId.value);
           addAlertForm.value?.resetValidation();
           dismiss();
@@ -2899,6 +2941,7 @@ export function useAlertForm(
           showSaveWarnings(res);
         })
         .catch((err: any) => {
+          autoResolvePicks.abort();
           dismiss();
           handleAlertError(err);
         });
@@ -2921,12 +2964,14 @@ export function useAlertForm(
         return false;
       }
       payload.folder_id = target.folder;
+      const plan = await autoResolvePicks.prepare("", target.org);
       callAlert = alertsService.create_by_alert_id(target.org, payload, target.folder);
 
       // Same as the update branch: returned below so isSubmitting spans the request.
       const request = callAlert
-        .then((res: { data: any }) => {
+        .then(async (res: { data: any }) => {
           invalidateSiemDetections();
+          await autoResolvePicks.apply(String(res?.data?.id ?? ""), target.org, plan);
           emit("update:list", activeFolderId.value);
           addAlertForm.value?.resetValidation();
           dismiss();
@@ -2940,6 +2985,7 @@ export function useAlertForm(
           showSaveWarnings(res);
         })
         .catch((err: any) => {
+          autoResolvePicks.abort();
           dismiss();
           handleAlertError(err);
         });
@@ -2963,7 +3009,7 @@ export function useAlertForm(
   // saveAnomalyDetection). The anomaly schema branch is pass-through, so this is
   // still reached in anomaly mode and delegates correctly.
   const performSave = async () => {
-    if (blockSilentDraft(formData.value)) return;
+    if (blockSilentDraft(withAutoResolves(formData.value ?? {}))) return;
     const held = hooks.heldSaveSection?.();
     if (held) {
       hooks.showSection?.(held);
@@ -3026,13 +3072,7 @@ export function useAlertForm(
       // The composite GET names it `folderId`.
       const ownFolder = data.folder_id || data.folderId;
       if (!props.folderId && !folderQuery && ownFolder) activeFolderId.value = ownFolder;
-      // Guard the enterprise workflows link: the edited alert is expected to
-      // carry `workflows` (v2 GET returns it, serde-defaulted to []), but if a
-      // partially-populated row is ever passed, default it so an edit-save can't
-      // silently wipe existing links. Must run AFTER the swap above, which
-      // replaces every key on `data`.
-      if (!Array.isArray(data.workflows)) data.workflows = [];
-      // Same guard: the full swap above drops any key the GET omitted, and an undefined list
+      // The full swap above drops any key the GET omitted, and an undefined list
       // would make the edit-save wipe the override.
       if (!Array.isArray(data.recovery_destinations)) data.recovery_destinations = [];
       if (!Array.isArray(data.warning_destinations)) data.warning_destinations = [];
@@ -3392,6 +3432,7 @@ export function useAlertForm(
           store.state.selectedOrganization.identifier,
           routeAnomalyId,
         );
+        if (unmounted) return;
         const data = res.data;
         const histInterval = parseAnomalyInterval(data.histogram_interval, 5, "m");
         const sched = parseAnomalyInterval(data.schedule_interval, 1, "h");
@@ -3466,6 +3507,7 @@ export function useAlertForm(
         anomalyLoadStatus.value = "loaded";
         if (data.stream_type) await updateStreams(false);
       } catch (error: unknown) {
+        if (unmounted) return;
         if (anomalyLoadStatus.value === "idle") {
           anomalyLoadStatus.value = isNotFoundError(error) ? "missing" : "failed";
         }
@@ -3481,6 +3523,7 @@ export function useAlertForm(
     try {
       // Initialize form data (replaces created() hook)
       await initializeFormData();
+      if (unmounted) return;
 
       // Pre-set anomaly mode
       if (router.currentRoute.value.name === "addAnomalyDetection") {
@@ -3492,6 +3535,7 @@ export function useAlertForm(
     } finally {
       resolveFormReady();
     }
+    if (unmounted) return;
 
     // Set up alerts context provider
     const alertsProvider = createAlertsContextProvider(
@@ -3506,6 +3550,7 @@ export function useAlertForm(
   });
 
   onUnmounted(() => {
+    unmounted = true;
     debouncedGenerateSql.cancel();
     debouncedSyncStreamFromPromql.cancel();
     contextRegistry.unregister("alerts");
@@ -3628,6 +3673,8 @@ export function useAlertForm(
     form,
     visibleFieldMeta,
     setF,
+    nameTyped,
+    heldPrefillName,
     resetForm,
 
     // Methods
@@ -3673,7 +3720,6 @@ export function useAlertForm(
     updateDestinations,
     updateRecoveryDestinations,
     updateWarningDestinations,
-    updateWorkflows,
     updateTab,
     handleGoToSqlEditor,
     clearMultiWindows,
@@ -3687,6 +3733,7 @@ export function useAlertForm(
     applyFieldPatch,
     handleSave,
     destinationRequired,
+    autoResolvePicks,
     silentAutoObserveDraft,
     viaIncidentDraft,
     reachGap,

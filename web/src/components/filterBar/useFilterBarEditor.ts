@@ -113,7 +113,7 @@ const CUSTOM_FIELD_KEY = "\u0000custom-field";
 const GROUP_KEY = "\u0000group";
 const EXTRA_KEY_PREFIX = "extra-";
 const PROMQL_LABEL_NAME = /^[A-Za-z_]\w*$/;
-// Engine pages take dotted payload paths (a workflow's `meta.severity`), so SQL names allow what the shorthand parser does.
+// Engine pages take dotted payload paths (`meta.severity`), so SQL names allow what the shorthand parser does.
 const SQL_FIELD_NAME = /^[A-Za-z_@][\w.@-]*$/;
 const EXACT_VALUE_OPERATORS = new Set<FilterOperatorId>(["eq", "neq", "in", "not_in"]);
 // Pattern and text operators take any text on a number column, so only these compare against a number.
@@ -1072,10 +1072,6 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
     options.commit(removeNode(tree.value, id, openGroupId.value));
   }
 
-  function setPendingConnector(connector: FilterConnector) {
-    pendingConnector.value = connector;
-  }
-
   const perGroup = computed(() => config.value.connectors === "per-group");
 
   /** Only offered where dropping the brackets leaves the filter meaning the same. */
@@ -1111,7 +1107,6 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
     draft,
     editingId,
     editPart,
-    pendingConnector,
     openGroupId,
     caretBeforeId,
     caretIndex,
@@ -1136,7 +1131,6 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
     editCondition,
     removeCondition,
     startGroup,
-    closeGroup,
     leaveGroups,
     addIn,
     addAfter,
@@ -1148,13 +1142,11 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
     toggleConnector,
     toggleNegate,
     togglePendingConnector,
-    setPendingConnector,
     nextConnector,
     atConditionLimit,
     valuesAtLimit,
     fieldEmptyText,
     valueHint,
-    arityOf,
     reset,
   };
 }

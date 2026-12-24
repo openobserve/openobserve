@@ -138,7 +138,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { defineComponent, ref } from "vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
-import { useRouter } from "vue-router";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
@@ -164,7 +163,6 @@ export default defineComponent({
   setup(_props, { emit }) {
     const { t } = useI18nTyped();
     const store = useStore();
-    const router = useRouter();
 
     const jsonString = ref("");
     const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -299,8 +297,6 @@ export default defineComponent({
 
     return {
       t,
-      store,
-      router,
       jsonString,
       fileInputRef,
       isImporting,

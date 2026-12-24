@@ -104,13 +104,19 @@ describe("toolPicker", () => {
     expect(toolState(next, create)).toBe("write");
   });
 
-  it("prefills a row saved without allowed_tools as today's behaviour", () => {
+  it("prefills a row saved without allowed_tools as today's behaviour, writes spelled out", () => {
     const l = prefillFromDiscovery({ allowed: null, blocked: null, write: null }, tools);
     expect(l).toEqual({
       allowed: ["search_logs", "create_monitor", "wipe_index"],
       blocked: null,
-      write: null,
+      write: ["create_monitor"],
     });
+    // Every tool read-only: an explicit empty list, so the row is saved as read-only.
+    const reads = prefillFromDiscovery({ allowed: null, blocked: null, write: null }, [
+      search,
+      wipe,
+    ]);
+    expect(reads.write).toEqual([]);
     const kept = prefillFromDiscovery(lists({ allowed: ["search_logs"], write: [] }), tools);
     expect(kept).toEqual(lists({ allowed: ["search_logs"], write: [] }));
     // An allowlist without write_tools gets the writes the picker shows (the readOnlyHint rule).

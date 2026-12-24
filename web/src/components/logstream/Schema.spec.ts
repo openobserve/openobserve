@@ -287,6 +287,34 @@ describe("Schema Component Tests", () => {
       expect(doc_time_max).toMatch(plain);
     });
 
+    it("shows the stats once the stream has them", () => {
+      expect(wrapper.vm.hasStats).toBe(true);
+      expect(wrapper.find('[data-test="schema-stats-pending"]').exists()).toBe(false);
+    });
+
+    it("shows no stats yet, not the 1970 epoch, while a new stream's stats are 0", async () => {
+      wrapper.vm.indexData.name = "test-stream";
+      wrapper.vm.indexData.stats = {
+        ...wrapper.vm.indexData.stats,
+        original_doc_time_min: 0,
+        original_doc_time_max: 0,
+        doc_time_min: "1970-01-01 00:00:00",
+        doc_time_max: "1970-01-01 00:00:00",
+        doc_num: 0,
+      };
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-test="schema-stats-pending"]').text()).toBe("No stats yet");
+      expect(wrapper.text()).not.toContain("1970");
+    });
+
+    it("claims no stats only after the stream has loaded", async () => {
+      wrapper.vm.indexData.name = "test-stream";
+      wrapper.vm.indexData.stats = {};
+      await wrapper.vm.$nextTick();
+      expect(wrapper.vm.statsLoaded).toBe(false);
+      expect(wrapper.find('[data-test="schema-stats-pending"]').exists()).toBe(false);
+    });
+
     it("should compute hasUserDefinedSchema correctly", () => {
       // Initially false
       expect(wrapper.vm.hasUserDefinedSchema).toBe(false);
@@ -447,6 +475,20 @@ describe("Schema Component Tests", () => {
       expect(wrapper.vm.sdrConflict({ name: "ingested", type: "Int64" })).toBeUndefined();
       expect(wrapper.vm.sdrConflict({ name: "observed", type: "Int64" })).toBeUndefined();
       expect(wrapper.vm.isStringFieldType("LargeUtf8")).toBe(true);
+    });
+
+    it.each([
+      ["logs", true],
+      ["traces", true],
+      ["metrics", false],
+      ["profiles", false],
+    ])("shows the SDR column on %s: %s", (streamType, shown) => {
+      const w = mount(LogStream, {
+        props: { modelValue: { name: "test-stream", stream_type: streamType } },
+        global: { provide: { store }, plugins: [i18n], stubs: { ODrawer: ODrawerStub } },
+      }) as any;
+      expect(w.vm.columns.some((c: any) => c.id === "patterns")).toBe(shown);
+      w.unmount();
     });
 
     // Test 18: updateDefinedSchemaFields function - removing fields
@@ -4173,6 +4215,38 @@ describe("Schema Component Tests", () => {
 
       expect(mockUpdateSettings).toHaveBeenCalled();
       expect(mockUpdateSettings.mock.calls[0][3]).not.toHaveProperty("index_all_values");
+    });
+  });
+
+  describe("initialTab", () => {
+    const mountOn = async (extra: Record<string, unknown>) => {
+      const stream = {
+        name: "tab-stream",
+        stream_type: "logs",
+        storage_type: "s3",
+        schema: [{ name: "_timestamp", type: "Int64" }],
+        settings: { extended_retention_days: [] },
+        pattern_associations: [],
+      };
+      mockGetStream.mockResolvedValue(stream);
+      const w = mount(LogStream, {
+        props: { modelValue: stream, ...extra },
+        global: { provide: { store }, plugins: [i18n], stubs: { ODrawer: ODrawerStub } },
+      });
+      await flushPromises();
+      return w;
+    };
+
+    it("opens on the tab the caller asks for", async () => {
+      const w = await mountOn({ initialTab: "configuration" });
+      expect(w.vm.activeMainTab).toBe("configuration");
+      w.unmount();
+    });
+
+    it("opens on Schema settings when no tab is asked for and the address names none", async () => {
+      const w = await mountOn({});
+      expect(w.vm.activeMainTab).toBe("schemaSettings");
+      w.unmount();
     });
   });
 });

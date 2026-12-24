@@ -48,7 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="add-alert-header-title"
               @update:model-value="onHeaderNameInput"
               @commit="onHeaderNameCommit"
-              @cancel="alertAutoName.onCommit"
+              @cancel="settleHeaderName"
             />
           </template>
 
@@ -248,7 +248,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </div>
 
-      <div :key="draftFormKey" class="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto">
+      <!-- The prefill replaces the query and its settings, so only the header stays editable until it lands. -->
+      <div
+        :key="draftFormKey"
+        class="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto"
+        :inert="isFormLocked || undefined"
+        :aria-busy="isFormLocked ? 'true' : undefined"
+        data-test="add-alert-form-body"
+      >
         <div
           class="flex min-h-0 min-w-0 shrink grow basis-5xl flex-col max-lg:flex-none lg:max-w-5xl"
         >
@@ -413,7 +420,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             :dropdown-style="STREAM_MENU"
                             class="w-80! max-w-full min-w-0"
                             :disabled="beingUpdated || anomalyEditMode || !formData.stream_type"
-                            @update:model-value="updateStreamFields($event)"
+                            @update:model-value="onStreamPick"
                           >
                             <template #option="{ option }">
                               <AlertStreamOption :option="option" />
@@ -459,6 +466,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :sentence="showsSentence"
                   @apply="applyIntent"
                   @pending="onIntentPending"
+                  @reload-columns="reloadStreamFields"
                   @scratch="startFromScratch"
                   @update:period="setLookBack"
                   @threshold="onSentenceThreshold"
@@ -834,8 +842,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :warningDestinations="formData.warning_destinations"
                   :formattedDestinations="getFormattedDestinations"
                   :destinationObjects="destinations"
-                  :workflows="formData.workflows"
                   :destinationRequired="destinationRequired"
+                  :autoResolvePicks="autoResolvePicks"
                   @update:trigger="updateTriggerCondition"
                   @update:aggregation="updateAggregation"
                   @update:isAggregationEnabled="(val) => (isAggregationEnabled = val)"
@@ -844,7 +852,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @update:recoveryDestinations="updateRecoveryDestinations"
                   @update:warningDestinations="updateWarningDestinations"
                   @refresh:destinations="refreshDestinations"
-                  @update:workflows="updateWorkflows"
                 />
                 <div
                   v-show="!isAnomalyMode"
@@ -1014,7 +1021,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       >
                         <OIcon name="edit" size="lg" class="opacity-20" />
                         <span class="text-text-secondary text-center text-sm font-medium">
-                          {{ intentStartRef?.loadingText ?? t("alerts.intent.previewWaits") }}
+                          {{
+                            intentStartRef?.loadingText ??
+                            intentStartRef?.fieldsFailedText ??
+                            t("alerts.intent.previewWaits")
+                          }}
                         </span>
                       </div>
                       <PreviewAlert
@@ -1195,7 +1206,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="add-alert-submit-btn"
           variant="primary"
           size="sm-action"
-          :loading="isSubmitting || saveAwaitsCheck || (isAnomalyMode && anomalySaving)"
+          :loading="
+            isSubmitting || saveAwaitsCheck || isFormLocked || (isAnomalyMode && anomalySaving)
+          "
           :disabled="silentAutoObserveDraft"
           class="min-w-28"
           @click="saveAlert"
@@ -1235,6 +1248,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :selected="[]"
       pick-only
       fill-here
+      :folder="activeFolderId as string"
       :note-to="libraryDetail ? null : libraryNote"
       v-model:scope="libraryScope"
       @pick="pickFromLibrary"
@@ -1684,11 +1698,13 @@ export default defineComponent({
         if (!queryHeld.value) return undefined;
         toast({
           variant: "error",
-          message: alertForm.t(
-            pendingIntent.value || intentStartRef.value?.needsChoice
-              ? "alerts.messages.finishChoiceBeforeSaving"
-              : "alerts.messages.fixPromqlErrorBeforeSaving",
-          ),
+          message:
+            intentStartRef.value?.fieldsFailedText ??
+            alertForm.t(
+              pendingIntent.value || intentStartRef.value?.needsChoice
+                ? "alerts.messages.finishChoiceBeforeSaving"
+                : "alerts.messages.fixPromqlErrorBeforeSaving",
+            ),
         });
         return "watch";
       },
@@ -1711,7 +1727,11 @@ export default defineComponent({
     };
     // The handoff waits for the restore choice, so a draft decides before any patch lands.
     onMounted(async () => {
-      await alertEditorDraft.start({ keepStored: props.draftKept });
+      try {
+        await alertEditorDraft.start({ keepStored: props.draftKept });
+      } finally {
+        isLoadingAnomaly.value = false;
+      }
       // Its patch is an unsaved change, so the values before it are what Discard goes back to.
       await calibrationHandoff.run(() => {
         if (!unsaved.baseline.value) unsaved.takeBaseline();
@@ -1821,6 +1841,7 @@ export default defineComponent({
     // Null means no report yet, so a saved expression is not called invalid while that check runs.
     const compositeValidation = ref<{ valid: boolean } | null>(null);
     const { silentAutoObserveDraft, destinationRequired, viaIncidentDraft, reachGap } = alertForm;
+    const { autoResolvePicks } = alertForm;
     // Save was pressed while the first check still ran, so it goes on when the check ends.
     const saveAwaitsCheck = ref(false);
     const onCompositeValidation = (value: { valid: boolean }) => {
@@ -1929,7 +1950,7 @@ export default defineComponent({
     const libraryScopePick = ref<StarterScope | null>(null);
     watch(libraryOpen, () => (libraryScopePick.value = null));
     const libraryDetail = ref<AlertLibraryEntry | null>(null);
-    const libraryPane = ref<{ apply: () => Promise<void>; hasNote: boolean } | null>(null);
+    const libraryPane = ref<{ apply: () => Promise<void> } | null>(null);
     const libraryNote = ref<HTMLElement | null>(null);
     watch(libraryOpen, (open) => {
       if (!open) libraryDetail.value = null;
@@ -2094,8 +2115,12 @@ export default defineComponent({
       visitedSections.value = new Set([...visitedSections.value, left, ...passed.map((x) => x.id)]);
     });
 
+    // Unlike a prefill, a saved anomaly replaces its name and folder too, so it reads as an edit from first paint.
+    const isLoadingAnomaly = ref(!!alertForm.router.currentRoute.value.params?.anomaly_id);
+    const isFormLocked = computed(() => alertForm.isLoadingPrefill.value || isLoadingAnomaly.value);
     const isEditing = computed(
-      () => alertForm.beingUpdated.value || alertForm.anomalyEditMode.value,
+      () =>
+        alertForm.beingUpdated.value || alertForm.anomalyEditMode.value || isLoadingAnomaly.value,
     );
 
     // Filled by template refs after mount; until then every step renders its slices inline.
@@ -2184,6 +2209,11 @@ export default defineComponent({
       enabled: () => isEditingAlert.value,
       ready: alertForm.formReady,
     });
+    const unsavedChanges = computed(() =>
+      autoResolvePicks.change
+        ? [...unsaved.changes.value, autoResolvePicks.change]
+        : unsaved.changes.value,
+    );
     const readVersion = async () => {
       const res = await alertsService.get_by_alert_id(
         store.state.selectedOrganization.identifier,
@@ -2222,6 +2252,7 @@ export default defineComponent({
       onEnabledSaved,
     });
     const discardChanges = async () => {
+      autoResolvePicks.discard();
       const saved = unsaved.baseline.value;
       if (!saved) return;
       const { [AGGREGATION_ENABLED_FIELD]: aggregationEnabled, ...base } = saved;
@@ -2301,6 +2332,11 @@ export default defineComponent({
       formData: alertForm.formData,
       destinationObjects: computed(() => props.destinations as AlertDestinationObjects),
       anomalyConfig: alertForm.anomalyConfig,
+      autoResolves: computed(() =>
+        autoResolvePicks.selected.map(
+          (id) => autoResolvePicks.options.find((option) => option.value === id)?.label ?? raw(id),
+        ),
+      ),
       isAggregationEnabled: alertForm.isAggregationEnabled,
       queryFailed: computed(
         () => sqlCheckFailed.value || alertForm.previewAlertRef.value?.queryFailed === true,
@@ -2413,7 +2449,10 @@ export default defineComponent({
         const anomaly = alertForm.anomalyConfig.value ?? {};
         return !!anomaly.alert_enabled && !anomaly.alert_destination_ids?.length;
       }
-      return !reachesSomeone(alertForm.formData.value ?? {}, store.state.zoConfig);
+      return !reachesSomeone(
+        { ...alertForm.formData.value, autoresolves: autoResolvePicks.reaching },
+        store.state.zoConfig,
+      );
     });
 
     const tierContext = computed(() =>
@@ -2533,6 +2572,7 @@ export default defineComponent({
       thresholdGuide: shallowRef(null),
       conditionWaits,
       previewStatus: activeEvaluationStatus,
+      autoResolves: computed(() => autoResolvePicks.reaching),
     });
 
     // An enabled alert checking at least daily should have recent checks; none is then a problem.
@@ -2682,6 +2722,7 @@ export default defineComponent({
 
     // Saving a nameless alert names it from what it watches instead of stopping on the name.
     const saveAlert = async () => {
+      if (isFormLocked.value) return;
       nameDue.value = true;
       await nextTick();
       if (!String(alertForm.form.state.values.name ?? "").trim()) alertAutoName.resetToAuto();
@@ -2689,11 +2730,23 @@ export default defineComponent({
     };
     const onHeaderNameInput = (name: string) => {
       alertForm.setF("name", name);
+      alertForm.nameTyped.value = true;
       alertAutoName.markManual();
+    };
+    // Escape restores the old name through the input handler, so only the auto-namer knows whose it is.
+    const settleHeaderName = (name: string) => {
+      alertAutoName.onCommit(name);
+      const prefillName = alertForm.heldPrefillName.value;
+      alertForm.heldPrefillName.value = "";
+      if (prefillName && alertAutoName.isAuto.value) {
+        alertForm.setF("name", prefillName);
+        alertAutoName.markManual();
+      }
+      alertForm.nameTyped.value = !alertAutoName.isAuto.value;
     };
     // The header has no field of its own to leave, so committing it shows the name's error.
     const onHeaderNameCommit = () => {
-      alertAutoName.onCommit(alertForm.formData.value?.name ?? "");
+      settleHeaderName(alertForm.formData.value?.name ?? "");
       revealFieldErrors(alertForm.form, ["name"]);
       void showNameError();
     };
@@ -2886,9 +2939,10 @@ export default defineComponent({
     });
 
     const showSql = ref(false);
-    // A realtime alert checks each event as it arrives and runs no SQL.
+    // A realtime alert checks each event as it arrives and runs no SQL; without a stream there is none yet.
     const showsSqlPeek = computed(
       () =>
+        !!alertForm.formData.value.stream_name &&
         alertForm.formData.value.is_real_time !== "true" &&
         !alertForm.isAnomalyMode.value &&
         !isCompositeMode.value &&
@@ -3065,8 +3119,9 @@ export default defineComponent({
       pendingIntent.value = intent;
     };
     const intentStartRef = ref<{
-      choose: (id: IntentId) => Promise<void>;
+      choose: (id: IntentId, restored?: boolean) => Promise<void>;
       loadingText: I18nText | null;
+      fieldsFailedText: I18nText | null;
       needsChoice: boolean;
     } | null>(null);
     // Each event and Count events watch the same filter, so a new Alert Type moves the pick to its own starter.
@@ -3153,6 +3208,34 @@ export default defineComponent({
         alertForm.setF("query_condition.sql", starterSql);
       },
     );
+    // The chip the user pressed, while the form is still the query it wrote; a query of the user's own has none.
+    const pressedIntent = (): IntentId | null => {
+      if (pendingIntent.value) return pendingIntent.value;
+      const fill = showsSentence.value ? currentIntent.value?.fill : undefined;
+      const query = alertForm.formData.value.query_condition;
+      return fill && holdsFill(fill, { query, aggregated: alertForm.isAggregationEnabled.value })
+        ? fill.intent
+        : null;
+    };
+    // Another stream picked in the list keeps the chip and fills it afresh; the watcher above drops the old picks.
+    const onStreamPick = async (stream: unknown) => {
+      const chip = pressedIntent();
+      const byHand = builtByHand.value;
+      const fields = alertForm.updateStreamFields(stream);
+      const keepChip = async () => {
+        await nextTick();
+        if (!chip) {
+          builtByHand.value = byHand || builtByHand.value;
+          return;
+        }
+        // The fields decide the query, so the chip waits for them and stays waiting if they fail.
+        await intentStartRef.value?.choose(chip, true);
+      };
+      await Promise.all([fields, keepChip()]);
+    };
+    // The chip says when this fails too, so nothing is left to report here.
+    const reloadStreamFields = () =>
+      alertForm.updateStreamFields(alertForm.formData.value.stream_name).catch(() => undefined);
     // Whether a metric is a counter or a histogram decides what its query reads as, so an edit waits for both lists.
     const savedQueryReady = computed(() => {
       const fd = alertForm.formData.value;
@@ -3228,6 +3311,8 @@ export default defineComponent({
       setLookBack,
       onIntentPending,
       onAlertTypePick,
+      onStreamPick,
+      reloadStreamFields,
       startFromScratch,
       openExistingAlert,
       ...alertForm,
@@ -3239,7 +3324,6 @@ export default defineComponent({
       jsonDock,
       onStarterCreated,
       confirmLeave: () => alertEditorDraft.draft.confirmLeave(),
-      alertAutoName,
       headerModeLabel,
       isAnomalyDetectionEnabled,
       anomalyNoticeBadge,
@@ -3267,6 +3351,7 @@ export default defineComponent({
       sectionScrollRef,
       activeSection,
       isEditing,
+      isFormLocked,
       sectionLockedText,
       watchRows,
       showSql,
@@ -3291,7 +3376,7 @@ export default defineComponent({
       editAlertId,
       editFolderId,
       editHeader,
-      unsavedChanges: unsaved.changes,
+      unsavedChanges,
       discardChanges,
       railVerdict,
       firesOnSave,
@@ -3306,6 +3391,7 @@ export default defineComponent({
       nameFieldError,
       onHeaderNameInput,
       onHeaderNameCommit,
+      settleHeaderName,
       anomalyLicenseLocked,
       activeFolderName,
       goBackToAlertsList,
@@ -3320,6 +3406,7 @@ export default defineComponent({
       updateCompositeDraft,
       silentAutoObserveDraft,
       destinationRequired,
+      autoResolvePicks,
       viaIncidentDraft,
       reachGap,
       openOncallSetup,

@@ -5,7 +5,7 @@
     v-if="currentDialog"
     v-model:open="currentDialog.open"
     data-test="confirm-dialog-provider"
-    size="sm"
+    :size="currentDialog.warning?.length ? 'md' : 'sm'"
     :title="currentDialog.title"
     :primary-button-label="currentDialog.confirmLabel || t('common.ok')"
     :secondary-button-label="
@@ -40,10 +40,22 @@
       </ul>
     </div>
     <div v-else class="text-center">{{ currentDialog.message }}</div>
+    <OBanner
+      v-if="currentDialog.warning?.length"
+      variant="warning"
+      icon="warning"
+      class="mt-4 text-start"
+      data-test="confirm-dialog-provider-warning"
+    >
+      <div class="flex flex-col gap-1.5">
+        <p v-for="line in currentDialog.warning" :key="line" class="m-0">{{ line }}</p>
+      </div>
+    </OBanner>
   </ODialog>
 </template>
 
 <script setup lang="ts">
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import { useI18nTyped } from "@/types/i18n";

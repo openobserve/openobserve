@@ -68,7 +68,7 @@ const {
   createOwnershipRuleExpectingStatus,
   deleteTeamExpectingStatus,
 } = require('../utils/oncall-seed-ext.js');
-const { getAuthHeaders } = require('../utils/cloud-auth.js');
+const { getAuthHeaders, isCloudEnvironment } = require('../utils/cloud-auth.js');
 const { DEFAULT_TEAM_LOCK, acquireOrgLock } = require('../utils/oncall-org-lock.js');
 
 const PREFIX = 'e2e_oncall_routing';
@@ -301,6 +301,7 @@ test.describe('On-call routing rules', {
   test('TS-12.03 an ownership rule created in the editor round-trips and routes a real signal', {
     tag: ['@P0'],
   }, async ({ page }, testInfo) => {
+    test.skip(isCloudEnvironment(), 'Needs extra org members, and cloud refuses POST /users (members join by invite)');
     const f = await seedPageableFixture(page, testInfo, 'crud');
 
     await pm.oncallRoutingPage.goto(ORG);
@@ -497,6 +498,7 @@ test.describe('On-call routing rules', {
   test('TS-12.04 a rule\'s hit count and health verdict track a real firing', {
     tag: ['@P1'],
   }, async ({ page }, testInfo) => {
+    test.skip(isCloudEnvironment(), 'Needs extra org members, and cloud refuses POST /users (members join by invite)');
     // A real firing has to clear ingestion, the scheduler and the ladder; the
     // 3-minute default is for screens, not for this.
     test.setTimeout(600_000);
@@ -659,6 +661,7 @@ test.describe('On-call routing rules', {
     test('TS-14.01/TS-14.02 an unmatched signal defaults where a team is nominated, and reaches the queue where none is', {
       tag: ['@P0'],
     }, async ({ page }, testInfo) => {
+      test.skip(isCloudEnvironment(), 'Needs extra org members, and cloud refuses POST /users (members join by invite)');
       const f = await seedPageableFixture(page, testInfo, 'default');
 
       // Nothing auto-creates a default. Waking a fallback team for a service they
@@ -756,6 +759,7 @@ test.describe('On-call routing rules', {
     test('TS-14.03 a signal that only defaulted is recorded as defaulted, and a claimed one is not recorded at all', {
       tag: ['@P1'],
     }, async ({ page }, testInfo) => {
+      test.skip(isCloudEnvironment(), 'Needs extra org members, and cloud refuses POST /users (members join by invite)');
       // A real firing clears ingestion, the scheduler and the ladder; added to, not set, so beforeEach's lock wait is kept.
       test.setTimeout(testInfo.timeout - testInfo.project.timeout + 900_000);
       const f = await seedPageableFixture(page, testInfo, 'owned');

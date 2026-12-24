@@ -41,6 +41,10 @@ import SecurityNewDetectionDialog, {
   type NewDetectionPreset,
 } from "@/components/security/SecurityNewDetectionDialog.vue";
 import SecurityDetectionExceptions from "@/components/security/SecurityDetectionExceptions.vue";
+import SecurityDetectionAutoResolve from "@/components/security/SecurityDetectionAutoResolve.vue";
+import AlertListAutoResolveChip from "@/components/alerts/AlertListAutoResolveChip.vue";
+import { useDetectionAutoResolve } from "@/composables/security/useDetectionAutoResolve";
+import type { AlertAutoResolveTarget } from "@/utils/autoresolve/alertAutoResolve";
 import SecurityTuningDrawer from "@/components/security/SecurityTuningDrawer.vue";
 import alertsService from "@/services/alerts";
 import {
@@ -77,6 +81,13 @@ const orgId = computed(() => store.state.selectedOrganization?.identifier ?? "")
 const { confirm } = useConfirmDialog();
 // Creating, editing and running detections is authoring (POST); deleting one is admin (DELETE).
 const { loaded: accessLoaded, canAuthor, canAdmin } = useSecurityAccess();
+const {
+  shown: autoResolveShown,
+  savedFor: autoResolvesOf,
+  confirmDelete: confirmAutoResolveDelete,
+} = useDetectionAutoResolve(canAuthor);
+/** The detection drawer is wider than the other Security drawers, so its seven tabs fit at 1440 px. */
+const DRAWER_WIDTH = 56;
 
 const {
   rows,
@@ -418,11 +429,16 @@ async function toggleRule(row: Row) {
 async function deleteRule(row: Row) {
   const alert = row.entry.alert;
   if (!alert.id || !canAdmin.value) return;
-  const ok = await confirm({
-    title: t("siem.detections.deleteTitle"),
-    message: t("siem.detections.deleteMessage", { name: alert.name }),
-    confirmLabel: t("siem.detections.delete"),
-  });
+  const ok = await confirmAutoResolveDelete(
+    [{ alertId: String(alert.id), title: row.title }],
+    (warning) =>
+      confirm({
+        title: t("siem.detections.deleteTitle"),
+        message: t("siem.detections.deleteMessage", { name: alert.name }),
+        confirmLabel: t("siem.detections.delete"),
+        warning,
+      }),
+  );
   if (!ok) return;
   try {
     await alertsService.delete_by_alert_id(orgId.value, alert.id, alert.folder_id);
@@ -507,11 +523,16 @@ async function bulkToggle(enable: boolean) {
 async function bulkDelete() {
   const rows = selectedRows.value.filter((r) => r.entry.alert.id);
   if (!canAdmin.value || !rows.length) return;
-  const ok = await confirm({
-    title: t("siem.detections.bulk.deleteTitle", { n: rows.length }, rows.length),
-    message: t("siem.detections.bulk.deleteMessage", { n: rows.length }, rows.length),
-    confirmLabel: t("siem.detections.delete"),
-  });
+  const ok = await confirmAutoResolveDelete(
+    rows.map((r) => ({ alertId: String(r.entry.alert.id), title: r.title })),
+    (warning) =>
+      confirm({
+        title: t("siem.detections.bulk.deleteTitle", { n: rows.length }, rows.length),
+        message: t("siem.detections.bulk.deleteMessage", { n: rows.length }, rows.length),
+        confirmLabel: t("siem.detections.delete"),
+        warning,
+      }),
+  );
   if (!ok) return;
   bulkBusy.value = true;
   try {
@@ -546,6 +567,11 @@ function openDrawer(row: Row) {
   if (!selectedId.value) analytics.track("security_detail_opened", { view: "detections" });
   selectedId.value = row.id;
   router.replace({ query: { ...route.query, detection: row.id } });
+}
+/** The list's AutoResolve chip opens the drawer on what it counts. */
+function openResponse(row: Row) {
+  drawerTab.value = "response";
+  openDrawer(row);
 }
 function closeDrawer() {
   selectedId.value = null;
@@ -659,7 +685,22 @@ const drawerTabs = computed<RecordTab[]>(() => [
         },
       ]
     : []),
+  ...(autoResolveShown.value
+    ? [{ name: "response", label: t("siem.cases.tab.response"), icon: "auto-fix-high" as const }]
+    : []),
 ]);
+
+// A detection opens cases unless its alert says otherwise; the list row may not carry the flag.
+const autoResolveTarget = computed<AlertAutoResolveTarget | null>(() => {
+  const alert = selected.value?.entry.alert;
+  if (!alert?.id) return null;
+  return {
+    id: String(alert.id),
+    name: String(alert.name ?? ""),
+    creates_incident: alert.creates_incident !== false,
+    unsupported: !!alert.is_real_time || alert.alert_type === "Composite",
+  };
+});
 
 const drawerFacts = computed<RecordFact[]>(() => {
   const row = selected.value;
@@ -1027,6 +1068,13 @@ watch(orgId, () => void refresh());
             >
               <OTooltip :content="t('siem.detections.notifyFailingHint')" />
             </OIcon>
+            <AlertListAutoResolveChip
+              v-if="autoResolveShown"
+              detection
+              :saved="autoResolvesOf(row.entry.alert)"
+              data-test="security-detections-autoresolve-chip"
+              @open="openResponse(row)"
+            />
           </div>
         </template>
         <template #cell-stream="{ row }">
@@ -1119,6 +1167,7 @@ watch(orgId, () => void refresh());
       :index="selectedIndex"
       :total="filtered.length"
       :share-url="shareUrl"
+      :width="DRAWER_WIDTH"
       data-test="security-detection-drawer"
       @close="closeDrawer"
       @prev="step(-1)"
@@ -1337,6 +1386,14 @@ watch(orgId, () => void refresh());
           :attributes="selected.entry.alert.context_attributes"
           :can-author="canAuthor"
           @saved="onUpdated"
+        />
+      </template>
+
+      <template #tab-response>
+        <SecurityDetectionAutoResolve
+          v-if="autoResolveTarget"
+          :alert="autoResolveTarget"
+          :can-act="canAuthor"
         />
       </template>
 

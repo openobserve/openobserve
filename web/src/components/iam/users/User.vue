@@ -19,7 +19,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <OPageLayout
     :title="t('iam.basicUsers')"
-    :subtitle="t('user.subtitle', { org: store.state.selectedOrganization?.label ?? '' })"
+    :subtitle="
+      t('user.subtitle', {
+        org:
+          store.state.selectedOrganization?.label ||
+          store.state.selectedOrganization?.name ||
+          store.state.selectedOrganization?.identifier ||
+          '',
+      })
+    "
     icon="person"
     bleed
   >
@@ -109,6 +117,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
           <template #empty>
             <OEmptyState
+              v-if="loadFailed && !rows.length"
+              size="hero"
+              preset="load-error"
+              data-test="iam-users-load-error"
+              @action="refreshUsers"
+            />
+            <OEmptyState
+              v-else
               size="hero"
               preset="no-users"
               :filtered="!!(filterQuery || roleFilters.length)"
@@ -333,7 +349,7 @@ import OnCallLeaveImpactNote from "@/components/oncall/OnCallLeaveImpactNote.vue
 import oncallService from "@/services/oncall";
 import type { OnCallLeaveImpact } from "@/ts/interfaces/oncall";
 import { splitInviteEmails } from "@/components/iam/users/MemberInvitation.schema";
-import { getImageURL, verifyOrganizationStatus, maskText, validateEmail } from "@/utils/zincutils";
+import { getImageURL, maskText, validateEmail } from "@/utils/zincutils";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import EmptyStateActionCard from "@/lib/core/EmptyState/EmptyStateActionCard.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
@@ -384,7 +400,6 @@ export default defineComponent({
       updateOrgSettingsMutation(store.state.selectedOrganization.identifier),
     );
     const selectedUser: any = ref({});
-    const orgData: any = ref(store.state.selectedOrganization);
     const isUpdated: any = ref(false);
     const { usersState } = usePermissions();
     const isEnterprise = ref(false);
@@ -416,31 +431,11 @@ export default defineComponent({
 
     onBeforeMount(async () => {
       isEnterprise.value = config.isEnterprise == "true";
-      await Promise.all([getOrgMembers(), getVerifiedDomains()]);
+      // A failed member load must not skip role loading, or Retry recovers rows with empty role pickers.
+      await Promise.all([getOrgMembers().catch(() => {}), getVerifiedDomains()]);
       updateUserActions();
       await getRoles();
       await getCustomRoles();
-
-      // if (config.isCloud == "true") {
-      // columns.value.push({
-      //   name: "status",
-      //   field: "status",
-      //   label: t("user.status"),
-      //   align: "left",
-      // });
-      // }
-
-      // if (
-      //   (isEnterprise.value && isCurrentUserInternal.value) ||
-      //   !isEnterprise.value
-      // ) {
-      //   columns.value.push({
-      //     name: "actions",
-      //     field: "actions",
-      //     label: t("user.actions"),
-      //     align: "left",
-      //   });
-      // }
 
       updateUserActions();
 
@@ -792,10 +787,8 @@ export default defineComponent({
       return tiles;
     });
 
-    const userEmail: any = ref("");
     const options = ref<{ label: I18nText; value: string }[]>([]);
     const customRoles = ref<string[]>([]);
-    const selectedRole = ref();
     const currentUserRole = ref("");
     const deleteUserEmail = ref("");
     let revokeInviteToken = "";
@@ -867,6 +860,7 @@ export default defineComponent({
     const fetching = ref(false);
     const lastUpdatedAt = ref<number | null>(null);
     const forbidden = ref<ForbiddenState>(false);
+    const loadFailed = ref(false);
     // The ?email= deep link opens the edit dialog, so it is latched — the
     // cached paint and the fresh one must not open it twice.
     let deepLinkOpened = false;
@@ -955,6 +949,7 @@ export default defineComponent({
       loading.value = !warm;
       fetching.value = true;
       forbidden.value = false;
+      loadFailed.value = false;
       return new Promise((resolve, reject) => {
         (force
           ? queryClient
@@ -1024,6 +1019,7 @@ export default defineComponent({
             dismiss();
             forbidden.value = forbiddenState(err);
             if (!forbidden.value) {
+              loadFailed.value = true;
               toast({
                 variant: "error",
                 message: t("iam.user.failedToLoadUsers", {
@@ -1040,19 +1036,6 @@ export default defineComponent({
           });
       });
     };
-
-    // const showAddUserBtn = computed(() => {
-    //   if (isEnterprise.value) {
-    //     return (
-    //       isCurrentUserInternal.value &&
-    //       (currentUserRole.value == "admin" || currentUserRole.value == "root")
-    //     );
-    //   } else {
-    //     return (
-    //       currentUserRole.value == "admin" || currentUserRole.value == "root"
-    //     );
-    //   }
-    // });
 
     const updateUserActions = () => {
       usersState.users.forEach((member: any) => {
@@ -1075,22 +1058,6 @@ export default defineComponent({
       }
     };
 
-    // const shouldAllowEdit = (user: any) => {
-    //   if (isEnterprise.value) {
-    //     return (
-    //       isCurrentUserInternal.value &&
-    //       !user.isExternal &&
-    //       (currentUserRole.value == "root" ||
-    //         (currentUserRole.value == "admin" && user.role !== "root"))
-    //     );
-    //   } else {
-    //     return (
-    //       user.isLoggedinUser ||
-    //       currentUserRole.value == "root" ||
-    //       (currentUserRole.value == "admin" && user.role !== "root")
-    //     );
-    //   }
-    // };
     const shouldAllowEdit = (user: any) => {
       // Allow editing for root users only if the current user is root
       if (user.role?.toLowerCase() === "root") {
@@ -1237,20 +1204,6 @@ export default defineComponent({
       },
     );
 
-    const toggleExpand = (row: any) => {
-      if (!row.showGroups) {
-        row.showGroups = true;
-        fetchUserGroups(row.email);
-        fetchUserRoles(row.email);
-      } else {
-        row.showGroups = false;
-      }
-    };
-    const forceCloseRow = (row: any) => {
-      if (row.showGroups) {
-        row.showGroups = false;
-      }
-    };
     const fetchUserGroups = (userEmail: any) => {
       const orgId = store.state.selectedOrganization.identifier;
       usersService.getUserGroups(orgId, userEmail).then((response) => {
@@ -1784,14 +1737,13 @@ export default defineComponent({
       store,
       config,
       isBuiltinRole,
-      toCamelCase,
       usersState,
       columns,
       loading,
       fetching,
       lastUpdatedAt,
       forbidden,
-      orgData,
+      loadFailed,
       confirmDelete,
       deleteUserEmail,
       deleteUser,
@@ -1800,7 +1752,6 @@ export default defineComponent({
       blockUser,
       blockUserEmail,
       leaveImpact,
-      confirmBlockAction,
       confirmRevoke,
       revokeInvite,
       revokeInviteEmail,
@@ -1828,22 +1779,16 @@ export default defineComponent({
       showUpdateUserDialog,
       filterQuery,
       fetchUserGroups,
-      toggleExpand,
-      forceCloseRow,
-      userEmail,
-      selectedRole,
       options,
       customRoles,
       currentUserRole,
       updateUserRole,
       getImageURL,
-      verifyOrganizationStatus,
       isEnterprise,
       isCurrentUserInternal,
       getRoles,
       getCustomRoles,
       getInvitedMembers,
-      updateUserActions,
       shouldAllowEdit,
       shouldAllowChangeRole,
       shouldAllowDelete,

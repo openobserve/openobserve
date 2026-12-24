@@ -124,10 +124,8 @@ export const useRoleScopes = (deps: ScopeDeps) => {
 
   return {
     typeScope,
-    everyStreamScope,
     streamTypeKeys,
     moduleScopes,
-    underHiddenParent,
     folderScopes,
     streamTypeScopes,
   };

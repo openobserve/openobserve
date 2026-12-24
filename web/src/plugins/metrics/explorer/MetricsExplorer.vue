@@ -681,7 +681,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="metrics-workspace-empty-grid"
           />
 
-          <!-- Every card checked so far is empty but candidates remain: not a verdict, so no remedies, just Show more below. -->
+          <div
+            v-else-if="!gridItems.length && grid.hasMore.value && grid.showingMore.value"
+            class="flex h-3/5 flex-col items-center justify-center gap-2.5 opacity-80"
+            data-test="metrics-explorer-scanning"
+          >
+            <OSpinner size="lg" />
+            <span>{{ t("metrics.explorer.scanning") }}</span>
+          </div>
+
+          <!-- Every card checked so far is empty but candidates remain and no look-ahead walk is running: not a verdict, so no remedies, just Show more below. -->
           <OEmptyState
             v-else-if="!gridItems.length && grid.hasMore.value"
             size="block"
@@ -848,6 +857,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @add-filter="onBreakdownAddFilter"
     />
 
+    <OEmptyState
+      v-else-if="mode === 'visualize' && visualizeLoadFailed"
+      class="min-h-0 flex-1"
+      size="block"
+      preset="load-error"
+      data-test="metrics-visualize-load-error"
+      @action="retryVisualize"
+    />
+
     <!-- VISUALIZE mode — the query-driven workspace. Mounts the constrained
          pageType="metrics" PanelEditor (same engine as the metrics editor route),
          where the user writes PromQL and builds a chart. Keyed on mode so it
@@ -880,6 +898,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- Convert to dashboard: adds every pinned metric as its own panel. Reuses
          the metrics AddToDashboard dialog in its multi-panel mode. -->
     <AddToDashboard
+      v-if="convertDialogMounted"
       v-model:open="convertDialogOpen"
       :dashboard-panel-data="{ data: {} }"
       :panels="convertPanels"
@@ -888,7 +907,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  defineComponent,
+  onBeforeUnmount,
+  onErrorCaptured,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import type { AcceptableValue } from "reka-ui";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import useNotifications from "@/composables/useNotifications";
@@ -937,8 +965,6 @@ import useBreakpoint from "@/composables/useBreakpoint";
 
 import ShareButton from "@/components/common/ShareButton.vue";
 import MetricCard from "./MetricCard.vue";
-import MetricsVisualize from "./MetricsVisualize.vue";
-import AddToDashboard from "../AddToDashboard.vue";
 import PrefixFilterPanel from "./PrefixFilterPanel.vue";
 import LabelFilterBar from "./LabelFilterBar.vue";
 import FunctionConfigDialog from "./FunctionConfigDialog.vue";
@@ -989,6 +1015,16 @@ import { operandStreamsOf, type MetricCard as MetricCardModel } from "@/utils/me
 import analytics from "@/services/product_analytics";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
+import { lazyPartRetry } from "@/utils/lazyPartRetry";
+
+// Visualize mode only: keeps the panel editor off the Explore first load.
+const MetricsVisualize = defineAsyncComponent({
+  loader: () => import("./MetricsVisualize.vue"),
+  loadingComponent: PanelChartPlaceholder,
+  delay: 0,
+});
+// Mounted on first open: the folder picker and its icon set stay off the first load.
+const AddToDashboard = defineAsyncComponent(() => import("../AddToDashboard.vue"));
 
 /**
  * Card min width; drives the responsive column count.
@@ -1126,7 +1162,6 @@ export default defineComponent({
         ? total.toLocaleString()
         : `${shown.toLocaleString()} of ${total.toLocaleString()}`;
     };
-    const resultCountLabel = computed(() => countText(grid.filteredCards.value.length));
     // Written once per settled sweep, never decremented card by card; the total is unknown, not 0, until the list first loads.
     const listSettled = ref(grid.cards.value.length > 0);
     watch(
@@ -1757,7 +1792,9 @@ export default defineComponent({
 
     // The mounted Visualize pane — the toolbar's refresh drives its runQuery in
     // visualize mode.
-    const visualizeRef = ref<any>(null);
+    const visualizeRef = ref<InstanceType<typeof import("./MetricsVisualize.vue").default> | null>(
+      null,
+    );
     const isVisualizePending = computed(
       () => mode.value === "visualize" && (visualizeRef.value?.isRunQueryPending ?? false),
     );
@@ -1778,7 +1815,10 @@ export default defineComponent({
     });
 
     const visualizeBlob = computed(() => {
-      const pd = visualizeRef.value?.dashboardPanelData;
+      // While the lazy pane loads, its seed is the chart.
+      const pd =
+        visualizeRef.value?.dashboardPanelData ??
+        (visualizeSeed.value && { data: visualizeSeed.value });
       if (!pd?.data?.queries?.[0]?.query) return "";
       return encodeMetricsConfig(getMetricsConfig(pd));
     });
@@ -2136,6 +2176,7 @@ export default defineComponent({
     // re-derives against the dashboard's own range.
     const convertPanels = ref<any[]>([]);
     const convertDialogOpen = ref(false);
+    const convertDialogMounted = ref(false);
 
     const openConvertToDashboard = () => {
       const byName = new Map(grid.cards.value.map((c) => [c.name, c]));
@@ -2157,6 +2198,7 @@ export default defineComponent({
       }
       if (!panels.length) return;
       convertPanels.value = panels;
+      convertDialogMounted.value = true;
       convertDialogOpen.value = true;
     };
 
@@ -2533,7 +2575,7 @@ export default defineComponent({
       // re-derives its own window from `selectedDate` inside runQuery, so there
       // is nothing to refresh here but the chart itself.
       if (mode.value === "visualize") {
-        visualizeRef.value?.runQuery?.();
+        callVisualize("refresh", (pane) => pane.runQuery?.());
         return;
       }
 
@@ -2571,10 +2613,75 @@ export default defineComponent({
     /** The auto-refresh timer. Keeps the no-data set; see onRefresh. */
     const onRefreshTick = () => onRefresh({ manual: false });
 
+    // Pane calls made while its chunk loads (Run, Refresh, a history pick) are kept, the latest of each kind in order, and replayed when the pane is ready.
+    type PaneCall = (pane: NonNullable<typeof visualizeRef.value>) => unknown;
+    const queuedVisualize = new Map<"run" | "refresh" | "history", PaneCall>();
+    const callVisualize = (kind: "run" | "refresh" | "history", call: PaneCall) => {
+      if (visualizeRef.value?.onUserRun) {
+        call(visualizeRef.value);
+        return;
+      }
+      if (mode.value !== "visualize") return;
+      // A refresh right after a Run, or after the run a seeded pane makes on mount, would only repeat it.
+      const last = [...queuedVisualize.keys()].at(-1) ?? (visualizeSeed.value ? "run" : "");
+      if (kind === "refresh" && last === "run") return;
+      queuedVisualize.delete(kind);
+      queuedVisualize.set(kind, call);
+    };
+    watch(
+      () => visualizeRef.value?.onUserRun,
+      async (onUserRun) => {
+        if (!onUserRun || !queuedVisualize.size) return;
+        const calls = [...queuedVisualize.values()];
+        queuedVisualize.clear();
+        // A task, not a tick: the pane's own first run must start before the queued calls.
+        await new Promise((resolve) => setTimeout(resolve));
+        // One at a time: a history pick hands its time range over before the next run reads it.
+        for (const call of calls) {
+          const pane = visualizeRef.value;
+          if (pane?.onUserRun) await call(pane);
+        }
+      },
+      { flush: "post" },
+    );
+    const runVisualize = (...extra: true[]) =>
+      callVisualize("run", (pane) => pane.onUserRun?.(selectedDate.value, ...extra));
+    // A failed pane chunk (offline, or removed by a deploy) shows the load error instead of an endless placeholder and drops the queued calls.
+    const visualizeLoadFailed = ref(false);
+    const visualizeRetry = lazyPartRetry();
+    onErrorCaptured((_err, instance) => {
+      const type = instance?.$.type;
+      if (type === AddToDashboard) {
+        convertDialogOpen.value = false;
+        convertDialogMounted.value = false;
+        showErrorNotification(t("emptyState.loadError.reloadPage"));
+      }
+      if (type !== MetricsVisualize) return;
+      visualizeLoadFailed.value = true;
+      queuedVisualize.clear();
+      visualizeRetry.failed(type);
+    });
+    const retryVisualize = () => {
+      visualizeRetry.retry(MetricsVisualize);
+      visualizeLoadFailed.value = false;
+    };
+    watch(mode, (m) => {
+      if (m !== "visualize") {
+        queuedVisualize.clear();
+        // The pane clears its seed on mount; left before that, the old chart would open on the next visit.
+        onVisualizeSeedConsumed();
+      }
+      visualizeLoadFailed.value = false;
+    });
+    // A re-seeded remount in the same mode loads the pane again.
+    watch(visualizeMount, () => {
+      queuedVisualize.clear();
+      visualizeLoadFailed.value = false;
+    });
+
     /** An explicit Run in Visualize — the only Visualize run that writes history. */
-    const onVisualizeRun = () => visualizeRef.value?.onUserRun?.(selectedDate.value);
-    const onVisualizeRunWithoutCache = () =>
-      visualizeRef.value?.onUserRun?.(selectedDate.value, true);
+    const onVisualizeRun = () => runVisualize();
+    const onVisualizeRunWithoutCache = () => runVisualize(true);
 
     const historyDrawerRef = ref<InstanceType<typeof QueryHistoryDrawer> | null>(null);
     // One editor takes one query, so multi-query rows stay out of its clock rows.
@@ -2590,7 +2697,9 @@ export default defineComponent({
       timeRange: SelectedDate;
       run?: boolean;
     }) => {
-      visualizeRef.value?.applyPanelData?.(entry.metricsData, entry.timeRange, entry.run !== false);
+      callVisualize("history", (pane) =>
+        pane.applyPanelData?.(entry.metricsData, entry.timeRange, entry.run !== false),
+      );
       track("metrics_explorer_history_loaded");
     };
 
@@ -2744,7 +2853,6 @@ export default defineComponent({
     return {
       raw,
       t,
-      store,
       grid,
       scrollRef,
       dateTimePickerRef,
@@ -2755,7 +2863,6 @@ export default defineComponent({
       rowsOfCards,
       virtualizer,
       onDataScope,
-      visibleCards,
       gridItems,
       gridVisible,
       settledCount,
@@ -2770,12 +2877,10 @@ export default defineComponent({
       detailSchemasPending,
       onDetailOverviewStatus,
       showLoading,
-      resultCountLabel,
       rails,
       selectRail,
       railHasSelection,
       clearActiveRail,
-      onClearAllFilters,
       selectedTypesArray,
       onSelectedTypesChange,
       typeSearch,
@@ -2802,7 +2907,6 @@ export default defineComponent({
       isMobile,
       modeOptions,
       currentModeOption,
-      noDataHiddenLabel,
       noMatchDescription,
       noMatchActions,
       onEmptyStateAction,
@@ -2825,6 +2929,7 @@ export default defineComponent({
       panelRateWindowFor,
       convertPanels,
       convertDialogOpen,
+      convertDialogMounted,
       onSelect,
       detailMetric,
       detailTab,
@@ -2856,6 +2961,8 @@ export default defineComponent({
       onVisualizeSeedConsumed,
       visualizeMount,
       visualizeRef,
+      visualizeLoadFailed,
+      retryVisualize,
       isVisualizePending,
       visualizeRunTooltip,
       isAutoRunAvailable,

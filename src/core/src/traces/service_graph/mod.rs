@@ -17,6 +17,8 @@
 //! topology API reads them back with PromQL.
 
 pub mod api;
+#[cfg(feature = "enterprise")]
+mod incidents;
 pub mod v4;
 
 pub use api::{get_current_topology, get_edge_history};

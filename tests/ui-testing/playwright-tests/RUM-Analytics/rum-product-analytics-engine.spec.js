@@ -10,7 +10,7 @@ const NOW = Date.now();
 let facts = null;
 
 test.describe('RUM Product Analytics on the real engine', () => {
-  test.describe.configure({ mode: 'serial' });
+  test.describe.configure({ mode: 'default' });
   test.use({ timezoneId: 'UTC' });
 
   test.beforeAll(async ({ browser }) => {
@@ -61,13 +61,16 @@ test.describe('RUM Product Analytics on the real engine', () => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
     const { a, b, c } = facts.funnel;
     const funnel = encodeDef({ s: [['p', a], ['c', b], ['p', c]], u: 'sessions', w: 'session' });
-    await pa.goto('funnels', { app: facts.appId, period: '7d', funnel });
+    // s1..s6 start one and two days back; a 7d preset over the shared Cloud _rumdata outlasts the 30 s load wait.
+    const from = (NOW - 2 * DAY_MS - 4 * HOUR_MS) * 1000;
+    const to = (NOW - DAY_MS + 2 * HOUR_MS) * 1000;
+    await pa.goto('funnels', { app: facts.appId, from, to, funnel });
     await pa.expectFunnelCounts(facts.funnel.counts);
     await expect(pa.funnelOrderLabel).toHaveAttribute('aria-label', 'In order (other events allowed between)');
 
     // B then A: s4 (B,A,B) and s5 (B,A) both reach A after B; s1 and s2 do not.
     const reversed = encodeDef({ s: [['c', b], ['p', a]], u: 'sessions', w: 'session' });
-    await pa.goto('funnels', { app: facts.appId, period: '7d', funnel: reversed });
+    await pa.goto('funnels', { app: facts.appId, from, to, funnel: reversed });
     await pa.expectFunnelCounts([4, 2]);
   });
 

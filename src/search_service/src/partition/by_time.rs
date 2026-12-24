@@ -17,7 +17,7 @@
 
 use config::{
     get_config,
-    meta::{search::RawStreams, sql::OrderBy},
+    meta::sql::OrderBy,
     utils::time::{now_micros, second_micros},
 };
 
@@ -78,14 +78,13 @@ pub(crate) async fn time_ordered_partitions(
     trace_id: &str,
     ctx: &PartitionSqlContext,
     planned: Option<&SearchInput>,
-    raw_streams: &RawStreams,
     step: i64,
 ) -> (Vec<RowsPartition>, Option<RowsCacheKey>) {
     let (window, order) = (ctx.sql.time_range, ctx.sql_order_by);
     let lookup = match planned {
         Some(planned) => {
             let is_descending = order == OrderBy::Desc;
-            RowsCacheKey::lookup(&ctx.sql, is_descending, planned, raw_streams, step).await
+            RowsCacheKey::lookup(&ctx.sql, is_descending, planned, step).await
         }
         None => None,
     };

@@ -29,6 +29,9 @@
 
       <div
         class="grid min-h-0 flex-1 grid-cols-[minmax(0,1.6fr)_minmax(20rem,0.9fr)] gap-0 overflow-hidden max-[68.75rem]:grid-cols-1"
+        :inert="isLoadingTask || undefined"
+        :aria-busy="isLoadingTask ? 'true' : undefined"
+        data-test="ai-remote-task-form-body"
       >
         <div class="flex min-h-0 min-w-0 flex-col gap-2 overflow-auto p-2">
           <!-- Identity -->
@@ -132,16 +135,16 @@
                 data-test="ai-remote-task-form-auth-header-input"
               />
 
-              <OFormInput
+              <SecretValueFormInput
                 v-if="authType === 'bearer' || authType === 'api_key_header'"
                 name="token"
-                type="password"
                 revealable
                 :label="t('aiObservability.remoteTasks.form.tokenLabel')"
                 :placeholder="t('aiObservability.remoteTasks.form.tokenPlaceholder')"
                 size="sm"
                 :disabled="mode === 'edit'"
                 :required="mode === 'create'"
+                refuses-refs
                 data-test="ai-remote-task-form-token-input"
               />
 
@@ -159,14 +162,14 @@
                   />
                 </div>
                 <div class="min-w-0 flex-1">
-                  <OFormInput
+                  <SecretValueFormInput
                     name="password"
-                    type="password"
                     revealable
                     :label="t('aiObservability.remoteTasks.form.passwordLabel')"
                     size="sm"
                     :disabled="mode === 'edit'"
                     :required="mode === 'create'"
+                    refuses-refs
                     data-test="ai-remote-task-form-password-input"
                   />
                 </div>
@@ -473,7 +476,7 @@
           type="submit"
           variant="primary"
           size="sm-action"
-          :loading="isSubmitting && submitIntent === 'publish'"
+          :loading="isLoadingTask || (isSubmitting && submitIntent === 'publish')"
           data-test="ai-remote-task-form-submit-btn"
           @click="submitIntent = 'publish'"
         >
@@ -498,6 +501,7 @@ import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
+import SecretValueFormInput from "@/components/secrets/SecretValueFormInput.vue";
 import OFormTextarea from "@/lib/forms/Input/OFormTextarea.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
@@ -534,8 +538,10 @@ import {
   parseSampleMetadata,
   placeholderToken,
 } from "./remoteTaskContent";
+import { refusedFieldText } from "@/components/secrets/secretRefs";
 import {
   makeRemoteTaskSchema,
+  refRefusedFields,
   remoteTaskFormDefaults,
   remoteTaskToFormValues,
   toCreatePayload,
@@ -557,6 +563,8 @@ const store = useStore();
 const orgId = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
 const routeEntityId = computed<string>(() => String(route.params.id ?? ""));
 const mode = computed<"create" | "edit">(() => (routeEntityId.value ? "edit" : "create"));
+// An edit is locked from the first render until the saved task is in the form.
+const isLoadingTask = ref(mode.value === "edit");
 
 const pageTitle = computed<I18nText>(() =>
   mode.value === "edit"
@@ -604,6 +612,7 @@ const form = useOForm<RemoteTaskFormValues>({
 const submitIntent = ref<"publish" | "draft">("publish");
 
 function onSubmit(values: RemoteTaskFormValues) {
+  if (isLoadingTask.value) return;
   if (taskDraft.pendingReentries().some((path) => secretInUse(path, values))) {
     toast({ variant: "error", message: t("common.editorDraft.reenterBeforeSave") });
     return;
@@ -776,6 +785,11 @@ async function runCandidateTest() {
       return;
     }
     const values = form.state.values as RemoteTaskFormValues;
+    if (refRefusedFields(values).length) {
+      testState.value = "failed";
+      testError.value = refusedFieldText(t);
+      return;
+    }
     const result = await remoteTasksService.testCandidate(orgId.value, {
       ...toCreatePayload(values),
       ...currentSample(),
@@ -1093,7 +1107,11 @@ const taskDraft = useEditorDraft<RemoteTaskFormValues>({
 });
 
 onMounted(async () => {
-  if (mode.value === "edit" && !(await loadForEdit())) return;
-  await taskDraft.start();
+  try {
+    if (mode.value === "edit" && !(await loadForEdit())) return;
+    await taskDraft.start();
+  } finally {
+    isLoadingTask.value = false;
+  }
 });
 </script>
