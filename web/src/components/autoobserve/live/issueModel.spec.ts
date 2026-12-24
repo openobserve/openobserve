@@ -27,6 +27,7 @@ import {
   issueLogsEndMs,
   issueSparkPoints,
   issueEndUs,
+  issueKindLabel,
   issueMeta,
   issueNext,
   issueSparkMarkers,
@@ -136,6 +137,7 @@ describe("issueMeta", () => {
     expect(String(issueNext(gt, zone, service, T0))).toBe(
       "Nothing to do now: the error rate is back to usual.",
     );
+    expect(String(issueKindLabel(gt, service.finding.kind))).toBe("Error rate rose sharply");
   });
 
   it("a resolved incident with no recorded return shows only its start", () => {

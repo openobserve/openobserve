@@ -70,6 +70,7 @@ const FINDING_TITLE: Record<string, I18nKey> = {
   stream_silence: "alerts.incidents.findingKind.stream_silence",
   stream_drop: "alerts.incidents.findingKind.stream_drop",
   stream_rise: "alerts.incidents.findingKind.stream_rise",
+  [SERVICE_ERRORS_KIND]: "alerts.incidents.findingKind.service_errors",
 };
 
 const CARD_KIND: Record<string, UnfoldKind> = { logs: "log", traces: "trace", metrics: "metric" };

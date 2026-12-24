@@ -279,6 +279,14 @@ describe("LiveIssueBody", () => {
       expect(w.get(sel("autoobserve-issue-tab-analysis")).attributes("autofocus")).toBeUndefined();
     });
 
+    it("a service finding draws no stream chart or blast radius and keeps the timeline", async () => {
+      const finding = { ...item().finding, kind: "service_errors", stream_type: "traces" };
+      const w = await mountBody(item({ finding: { ...finding, stream_name: "default" } }));
+      expect(w.findComponent({ name: "IssueSignal" }).exists()).toBe(false);
+      expect(w.find(sel("autoobserve-issue-blast")).exists()).toBe(false);
+      expect(w.find(sel("autoobserve-issue-timeline")).exists()).toBe(true);
+    });
+
     it.each([
       ["context off: the older content only", false, true, null, [null, false, "below", "below"]],
       [

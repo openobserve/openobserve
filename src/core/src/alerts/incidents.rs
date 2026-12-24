@@ -5499,7 +5499,8 @@ async fn correlate_finding(
         evaluated_severity: None,
         title_inputs: None,
         labels: None,
-        case_title: None,
+        // The finding title already names its service; the alert title would add " on <service>".
+        case_title: Some(f.title.clone()),
         siem_case_window: None,
         case_options: None,
         security_case: false,
@@ -10892,8 +10893,16 @@ mod tests {
                 .await
                 .unwrap();
             assert_ne!(drop, unscoped, "another kind");
-            assert_eq!(incidents_of(&org).await.len(), 4);
-            assert_eq!(pager.pages(), 4);
+            let entity = Some(("s7", "default/s7"));
+            let errors = FindingIncident {
+                dimensions: finding_dimensions("service_errors", "traces", "default", entity),
+                ..member(&org, "service_errors", 7, ONSET)
+            };
+            let errors = open(&errors, &pager).await.unwrap();
+            assert_ne!(errors, drop, "another kind");
+            assert_eq!(title_of(&org, &errors).await, "s7 error rate rose sharply");
+            assert_eq!(incidents_of(&org).await.len(), 5);
+            assert_eq!(pager.pages(), 5);
         }
 
         #[tokio::test]

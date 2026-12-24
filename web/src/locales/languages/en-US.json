@@ -31722,8 +31722,8 @@
       "logs": {
         "title": "See {stream}'s rows in Logs",
         "titleMany": "See {stream} and {count} more streams in Logs",
-        "descOpen": "Opens Logs from an hour before the incident started up to now. Correlated logs need an alert, and AutoObserve opened this incident from the stream itself.",
-        "descEnded": "Opens Logs from an hour before the incident started to an hour after it ended. Correlated logs need an alert, and AutoObserve opened this incident from the stream itself."
+        "descOpen": "Opens Logs from an hour before the incident started up to now. Correlated logs need an alert, and AutoObserve opened this incident itself.",
+        "descEnded": "Opens Logs from an hour before the incident started to an hour after it ended. Correlated logs need an alert, and AutoObserve opened this incident itself."
       },
       "confidence": {
         "label": "Confidence",
@@ -31810,7 +31810,7 @@
       "noCause": "No cause found yet.",
       "noCauseOff": "No cause yet: AI analysis isn't turned on for this server, so nothing looked for one.",
       "noCauseRunning": "No cause yet: the analysis is still running.",
-      "triggersNote": "AutoObserve raised these firings from the streams themselves, so they have no alert rule to open.",
+      "triggersNote": "AutoObserve raised these firings itself, so they have no alert rule to open.",
       "usual": {
         "line": "Usual level",
         "band": "Usual range",
