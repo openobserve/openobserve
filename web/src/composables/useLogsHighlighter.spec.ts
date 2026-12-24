@@ -99,6 +99,8 @@ vi.mock("@/composables/useLogs/searchState", () => ({
 // Mock vue reactivity
 vi.mock("vue", () => ({
   ref: vi.fn((value) => ({ value })),
+  shallowRef: vi.fn((value) => ({ value })),
+  triggerRef: vi.fn(),
   computed: vi.fn((fn) => ({ value: fn() })),
   watch: vi.fn(),
   getCurrentInstance: vi.fn(() => null),

@@ -29,7 +29,6 @@ export const capabilitiesQuery = (org: string, enabled = true) =>
     queryKey: assistantKeys.capabilities(org),
     queryFn: () => assistant.capabilities(org),
     staleTime: SESSION_STALE_TIME,
-    refetchOnWindowFocus: true,
     retry: false,
     enabled: enabled && !!org,
   });

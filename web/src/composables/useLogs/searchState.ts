@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { reactive, ref, type Ref, nextTick } from "vue";
+import { markRaw, reactive, ref, shallowRef, toRaw, type Ref, nextTick } from "vue";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { gt, raw, type I18nText } from "@/types/i18n";
@@ -266,7 +266,7 @@ const streamSchemaFieldsIndexMapping = ref<{ [key: string]: number }>({});
 const schemaRequestToken = ref(0);
 
 // Values seen in the current results, for autocomplete; shared because one composable fills it and the page reads it.
-const fieldValues = ref<Record<string, Set<unknown>>>({});
+const fieldValues = shallowRef<Record<string, Set<unknown>>>({});
 
 // Emptied in place: the query editor keeps a reference to this object between its debounced updates.
 const clearFieldValues = (): void => {
@@ -331,43 +331,60 @@ export const searchState = () => {
       );
       resetTransient(searchObj as unknown as Record<string, unknown>);
 
-      // Initialize data with default histogram structure
-      searchObj.data = JSON.parse(
-        JSON.stringify({
-          ...JSON.parse(JSON.stringify(state.data)),
-          queryResults: {},
-          sortedQueryResults: [],
-          histogram: {
-            xData: [],
-            yData: [],
-            breakdownField: null,
-            breakdownSeries: null,
-            chartParams: {
-              title: "",
-              titleParts: null,
-              unparsed_x_data: [],
-              timezone: "",
-            },
-            errorMsg: "",
-            errorCode: 0,
-            errorDetail: "",
+      // Clone only non-result fields; result arrays stay raw to avoid multi-MB JSON round-trips.
+      const rawData = toRaw(state.data);
+      const {
+        queryResults: savedQueryResults,
+        sortedQueryResults: savedSortedResults,
+        histogram: savedHistogram,
+        ...restData
+      } = rawData;
+      searchObj.data = {
+        ...JSON.parse(JSON.stringify(restData)),
+        queryResults: {},
+        sortedQueryResults: [],
+        histogram: {
+          xData: [],
+          yData: [],
+          breakdownField: null,
+          breakdownSeries: null,
+          chartParams: {
+            title: "",
+            titleParts: null,
+            unparsed_x_data: [],
+            timezone: "",
           },
-        }),
-      );
+          errorMsg: "",
+          errorCode: 0,
+          errorDetail: "",
+        },
+      };
 
       await nextTick();
 
-      // Restore cached query results and histogram data
-      searchObj.data.queryResults = JSON.parse(JSON.stringify(state.data.queryResults));
-      searchObj.data.sortedQueryResults = JSON.parse(JSON.stringify(state.data.sortedQueryResults));
+      const rawQueryResults = toRaw(savedQueryResults);
+      searchObj.data.queryResults =
+        rawQueryResults && typeof rawQueryResults === "object"
+          ? {
+              ...rawQueryResults,
+              ...(Array.isArray(rawQueryResults.hits)
+                ? { hits: markRaw([...rawQueryResults.hits]) }
+                : {}),
+              ...(Array.isArray(rawQueryResults.aggs)
+                ? { aggs: markRaw([...rawQueryResults.aggs]) }
+                : {}),
+            }
+          : {};
+      const rawSortedResults = toRaw(savedSortedResults);
+      searchObj.data.sortedQueryResults = Array.isArray(rawSortedResults)
+        ? markRaw([...rawSortedResults])
+        : [];
       searchObj.data.resultGrid.pageRequest = null;
       searchObj.data.resultGrid.pageLoad = null;
       searchObj.data.resultGrid.hitsSettled = true;
-      // Restore histogram — breakdownSeries was serialized as an entries array
-      // (Map is not JSON-serializable), so reconstruct the Map here.
-      const savedBreakdown = state.data.histogram.breakdownSeries;
+      const savedBreakdown = savedHistogram?.breakdownSeries;
       searchObj.data.histogram = {
-        ...JSON.parse(JSON.stringify({ ...state.data.histogram, breakdownSeries: null })),
+        ...JSON.parse(JSON.stringify({ ...savedHistogram, breakdownSeries: null })),
         breakdownSeries: Array.isArray(savedBreakdown) ? new Map(savedBreakdown) : null,
       };
 

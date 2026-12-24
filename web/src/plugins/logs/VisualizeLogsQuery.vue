@@ -162,7 +162,6 @@ export default defineComponent({
       async () => {
         chartData.value = JSON.parse(JSON.stringify(visualizeChartData.value));
       },
-      { deep: true },
     );
 
     // Handle chart type change with validation

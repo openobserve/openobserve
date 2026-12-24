@@ -243,6 +243,16 @@ export default defineComponent({
     const token = ref("");
     const activatedOrgId = ref("");
     let pollInterval: ReturnType<typeof setInterval> | null = null;
+    let pollVisibilityCleanup: (() => void) | null = null;
+
+    const stopPolling = () => {
+      if (pollInterval) {
+        clearInterval(pollInterval);
+        pollInterval = null;
+      }
+      pollVisibilityCleanup?.();
+      pollVisibilityCleanup = null;
+    };
 
     // Helper to get cookie value
     const getCookie = (name: string): string | null => {
@@ -271,9 +281,7 @@ export default defineComponent({
     });
 
     onUnmounted(() => {
-      if (pollInterval) {
-        clearInterval(pollInterval);
-      }
+      stopPolling();
     });
 
     const fetchOrganizations = async () => {
@@ -348,10 +356,19 @@ export default defineComponent({
     };
 
     const startPolling = (orgId: string, customerIdentifier: string, orgLabel: string) => {
+      stopPolling();
       let attempts = 0;
+      let inFlight = false;
+      let missedWhileHidden = false;
       const maxAttempts = 60; // 5 minutes at 5 second intervals
 
-      pollInterval = setInterval(async () => {
+      const checkStatus = async () => {
+        if (inFlight) return;
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+          missedWhileHidden = true;
+          return;
+        }
+        inFlight = true;
         attempts++;
 
         try {
@@ -360,7 +377,7 @@ export default defineComponent({
           const status = response.data.status;
 
           if (status === "active") {
-            if (pollInterval) clearInterval(pollInterval);
+            stopPolling();
             state.value = "success";
 
             // Update selected org in store
@@ -372,17 +389,33 @@ export default defineComponent({
             useLocalOrganization(orgData);
             store.dispatch("setSelectedOrganization", orgData);
           } else if (status === "payment_failed") {
-            if (pollInterval) clearInterval(pollInterval);
+            stopPolling();
             state.value = "payment_failed";
           } else if (attempts >= maxAttempts) {
-            if (pollInterval) clearInterval(pollInterval);
+            stopPolling();
             state.value = "error";
             errorMessage.value = t("billing.activationTimeoutContactSupport");
           }
         } catch (error) {
           console.error("Poll error:", error);
+        } finally {
+          inFlight = false;
         }
-      }, 5000);
+      };
+
+      if (typeof document !== "undefined") {
+        const onVisibilityChange = () => {
+          if (document.visibilityState === "visible" && missedWhileHidden) {
+            missedWhileHidden = false;
+            void checkStatus();
+          }
+        };
+        document.addEventListener("visibilitychange", onVisibilityChange);
+        pollVisibilityCleanup = () =>
+          document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+
+      pollInterval = setInterval(() => void checkStatus(), 5000);
     };
 
     const goToDashboard = () => {

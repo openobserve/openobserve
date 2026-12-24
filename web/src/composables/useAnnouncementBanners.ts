@@ -131,6 +131,7 @@ export function useAnnouncementBanners() {
   const nowTick = ref(0);
   let pollTimer: ReturnType<typeof setInterval> | undefined;
   let boundaryTimer: ReturnType<typeof setTimeout> | undefined;
+  let missedWhileHidden = false;
 
   const isEnterprise = computed(() => config.isEnterprise === "true");
   const orgIdentifier = computed(() => store.state.selectedOrganization?.identifier);
@@ -250,9 +251,27 @@ export function useAnnouncementBanners() {
     writeDismissed(dismissedIds.value);
   };
 
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "visible" && missedWhileHidden) {
+      missedWhileHidden = false;
+      void fetchBanners();
+    }
+  };
+
   const start = () => {
+    if (pollTimer) clearInterval(pollTimer);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
     void fetchBanners();
-    pollTimer = setInterval(() => void fetchBanners(), POLL_INTERVAL_MS);
+    pollTimer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        missedWhileHidden = true;
+        return;
+      }
+      void fetchBanners();
+    }, POLL_INTERVAL_MS);
   };
 
   // Switching orgs changes which banners apply, so refetch rather than carrying
@@ -270,6 +289,9 @@ export function useAnnouncementBanners() {
 
   onScopeDispose(() => {
     if (pollTimer) clearInterval(pollTimer);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
     clearBoundaryTimer();
     unsubscribeWrites();
   });

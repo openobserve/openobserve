@@ -26,11 +26,6 @@ import {
 } from "./colorPalette";
 import { chartColor } from "../chartTheme";
 
-// Mock d3-scale
-vi.mock("d3-scale", () => ({
-  scaleLinear: vi.fn().mockReturnValue(vi.fn().mockReturnValue("#ff0000")),
-}));
-
 describe("Color Palette Utils", () => {
   describe("ColorModeWithoutMinMax enum", () => {
     it("should have correct enum values", () => {
@@ -417,7 +412,7 @@ describe("Color Palette Utils", () => {
         mockTheme,
       );
 
-      expect(result).toBe("#ff0000"); // Mocked d3 scale result
+      expect(result).toMatch(/^#[0-9a-f]{6}$/i);
     });
 
     it("should handle empty series name", () => {

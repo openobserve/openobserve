@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { ref } from "vue";
+import { ref, shallowRef } from "vue";
 import { gt } from "@/types/i18n";
 import type { SearchRequestPayload } from "@/ts/interfaces";
 import authService from "@/services/auth";
@@ -66,10 +66,10 @@ type TraceRecord = {
   requestData: any;
 };
 
-const traceMap = ref<Record<string, TraceRecord>>({});
+const traceMap = shallowRef<Record<string, TraceRecord>>({});
 const activeStreamId = ref<string | null>(null);
-const streamConnections = ref<Record<string, ReadableStreamDefaultReader<Uint8Array>>>({});
-const abortControllers = ref<Record<string, AbortController>>({});
+const streamConnections = shallowRef<Record<string, ReadableStreamDefaultReader<Uint8Array>>>({});
+const abortControllers = shallowRef<Record<string, AbortController>>({});
 const errorOccurred = ref(false);
 
 type StreamResponseType =

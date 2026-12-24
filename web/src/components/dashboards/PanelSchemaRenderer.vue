@@ -2081,7 +2081,8 @@ export default defineComponent({
 
     watch(
       [
-        data,
+        // Shallow-copy tracks element assignments on the reactive array without traversing rows.
+        () => (Array.isArray(data.value) ? [...data.value] : data.value),
         () => store?.state?.theme,
         () => store?.state?.timezone,
         panelAnnotations,
@@ -2112,20 +2113,14 @@ export default defineComponent({
               panelIdx >= 0 &&
               panelIdx < perQueryFields.length
             ) {
-              const maxAttributesIndex = queryData.reduce(
-                (
-                  maxIndex: string | number | any,
-                  obj: {},
-                  currentIndex: any,
-                  array: Array<Record<string, unknown>>,
-                ) => {
-                  const numAttributes = Object.keys(obj).length;
-                  const maxNumAttributes = Object.keys(array[maxIndex]).length;
-                  return numAttributes > maxNumAttributes ? currentIndex : maxIndex;
-                },
-                0,
-              );
-              perQueryFields[panelIdx] = Object.keys(queryData[maxAttributesIndex]);
+              let maxKeys = Object.keys(queryData[0]);
+              for (let ri = 1; ri < queryData.length; ri++) {
+                const keys = Object.keys(queryData[ri]);
+                if (keys.length > maxKeys.length) {
+                  maxKeys = keys;
+                }
+              }
+              perQueryFields[panelIdx] = maxKeys;
             }
           }
           emit("updated:vrlFunctionFieldList", perQueryFields);
@@ -2178,7 +2173,6 @@ export default defineComponent({
           }
         }
       },
-      { deep: true },
     );
 
     // Watch loading to bookend each streaming session.

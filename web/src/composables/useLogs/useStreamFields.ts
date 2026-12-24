@@ -15,7 +15,15 @@
 
 import { inferResultFieldType } from "@/utils/logs/resultFieldType";
 import { CancelledError } from "@tanstack/vue-query";
-import { effectScope, getCurrentScope, nextTick, onScopeDispose, ref, type EffectScope } from "vue";
+import {
+  effectScope,
+  getCurrentScope,
+  nextTick,
+  onScopeDispose,
+  ref,
+  toRaw,
+  type EffectScope,
+} from "vue";
 import { byString } from "@/utils/json";
 import { useI18nTyped, raw } from "@/types/i18n";
 import { useStore } from "vuex";
@@ -183,7 +191,7 @@ export const useStreamFields = () => {
 
   const updateFieldValues = () => {
     try {
-      const hits = searchObj.data.queryResults.hits;
+      const hits = toRaw(searchObj.data.queryResults.hits);
 
       // Background capture into IndexedDB — must run BEFORE the loop below,
       // which has an early `return` on excluded fields that would otherwise
@@ -203,27 +211,24 @@ export const useStreamFields = () => {
         );
       }
 
-      const excludedFields = [store.state.zoConfig.timestamp_column, "log", "msg"];
-      // searchObj.data.queryResults.hits.forEach((item: { [x: string]: any }) => {
+      const excludedFields = new Set([store.state.zoConfig.timestamp_column, "log", "msg"]);
+      if (fieldValues.value === undefined) {
+        fieldValues.value = {};
+      }
+      const valuesMap = fieldValues.value;
       for (const item of hits) {
-        // Create set for each field values and add values to corresponding set
-        // Object.keys(item).forEach((key) => {
         for (const key of Object.keys(item)) {
-          if (excludedFields.includes(key)) {
+          if (excludedFields.has(key)) {
             continue;
           }
 
-          if (fieldValues.value === undefined) {
-            fieldValues.value = {};
+          let set = valuesMap[key];
+          if (set === undefined) {
+            set = new Set();
+            valuesMap[key] = set;
           }
 
-          if (fieldValues.value[key] == undefined) {
-            fieldValues.value[key] = new Set();
-          }
-
-          if (!fieldValues.value[key].has(item[key])) {
-            fieldValues.value[key].add(item[key]);
-          }
+          set.add(item[key]);
         }
       }
     } catch (e: any) {

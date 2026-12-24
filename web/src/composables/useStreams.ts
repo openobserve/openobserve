@@ -18,7 +18,7 @@ import {
   recordLoadedStream,
 } from "@/components/commandPalette/useRecentlyViewed";
 import { CancelledError } from "@tanstack/vue-query";
-import { streamNameListQuery } from "@/services/stream.queries";
+import { streamNameListQuery, streamPageQuery, streamSchemaQuery } from "@/services/stream.queries";
 import { streamKeys } from "@/services/stream.querykeys";
 import { queryClient } from "@/composables/query/queryClient";
 import { useStore } from "vuex";
@@ -223,23 +223,15 @@ const useStreams = (t: TranslateFn) => {
               })
             : () => {};
 
-          const pageResponse = StreamService.nameList(
-            store.state.selectedOrganization.identifier,
-            _streamType,
-            schema,
-            offset,
-            limit,
-            keyword,
-            sort,
-            asc,
-          );
-          pageResponse
-            .then((res: any) => {
+          const org = store.state.selectedOrganization.identifier;
+          queryClient
+            .fetchQuery(streamPageQuery(org, _streamType, { offset, limit, keyword, sort, asc }))
+            .then((res) => {
               const streamData = {
                 name: streamType,
-                list: res.data.list,
+                list: res.list,
                 schema: false,
-                total: res.data.total,
+                total: res.total,
               };
               dismiss();
               resolve(streamData);
@@ -278,6 +270,7 @@ const useStreams = (t: TranslateFn) => {
       void (async () => {
         if (!streamName || !streamType) {
           resolve(null);
+          return;
         }
 
         // The type's list has to be in hand before indexing into it, and asking
@@ -287,6 +280,7 @@ const useStreams = (t: TranslateFn) => {
           await getStreams(streamType, false);
         } catch (e: any) {
           reject(toStreamError(e));
+          return;
         }
 
         try {
@@ -307,9 +301,22 @@ const useStreams = (t: TranslateFn) => {
                 const prefetched = force
                   ? undefined
                   : takePrefetchedSchema(org, streamType, streamName);
-                const _stream: any = await (prefetched ??
-                  StreamService.schema(org, streamName, streamType));
-                const fetched = removeSchemaFields(_stream.data);
+                let schemaData: any;
+                if (prefetched) {
+                  schemaData = (await prefetched).data;
+                } else {
+                  if (force) {
+                    await queryClient.invalidateQueries({
+                      queryKey: streamKeys.schema(org, streamType, streamName),
+                      exact: true,
+                      refetchType: "none",
+                    });
+                  }
+                  schemaData = await queryClient.fetchQuery(
+                    streamSchemaQuery(org, streamName, streamType),
+                  );
+                }
+                const fetched = removeSchemaFields(schemaData);
                 if (!storeFetchedSchema(org, streamType, streamName, fetched)) {
                   return resolve(fetched);
                 }
@@ -416,8 +423,10 @@ const useStreams = (t: TranslateFn) => {
             // If schema is requested but not present, fetch and update it.
             if (schema && !hasSchema) {
               const org = store.state.selectedOrganization.identifier;
-              const fetchedStream = await StreamService.schema(org, streamName, streamType);
-              const fetched = removeSchemaFields(fetchedStream.data);
+              const fetchedData = await queryClient.fetchQuery(
+                streamSchemaQuery(org, streamName, streamType),
+              );
+              const fetched = removeSchemaFields(fetchedData);
               if (!storeFetchedSchema(org, streamType, streamName, fetched)) return fetched;
             }
           }

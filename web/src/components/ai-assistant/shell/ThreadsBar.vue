@@ -179,10 +179,8 @@ const SIGNAL = {
   idle: null,
 } as const;
 
-// Open, the bar re-reads the open incidents every minute; collapsed, its pills refresh every five.
+// Open, the bar re-reads the open incidents every minute; collapsed, it stops polling.
 const INCIDENT_REFRESH_OPEN_MS = 60_000;
-
-const INCIDENT_REFRESH_COLLAPSED_MS = 300_000;
 
 const props = withDefaults(defineProps<ThreadsBarProps>(), { chatOpen: false });
 
@@ -210,7 +208,7 @@ const incidentsOn = computed(
 const openIncidents = useQuery(() => ({
   ...incidentsQuery(org.value, "open", INCIDENT_PAGE, 0),
   enabled: !!org.value && incidentsOn.value,
-  refetchInterval: expanded.value ? INCIDENT_REFRESH_OPEN_MS : INCIDENT_REFRESH_COLLAPSED_MS,
+  refetchInterval: expanded.value ? INCIDENT_REFRESH_OPEN_MS : (false as const),
 }));
 // An empty incidents column collapses to one line, so the threads get the panel.
 const liveIncidents = computed(() => incidentsOn.value && incidents.value.shown.length > 0);

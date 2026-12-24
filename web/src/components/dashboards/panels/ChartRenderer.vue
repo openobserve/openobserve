@@ -380,6 +380,12 @@ export default defineComponent({
     // The options the watcher last drew, and whether only their graphic was merged since a full draw.
     let drawn: DrawnOptions | null = null;
     let graphicMerged = false;
+    // Cached series array avoids serializing chart.getOption() on every crosshair hover tick.
+    let cachedSeries: any[] | null = null;
+    const syncCachedSeries = (options: any) => {
+      const series = options?.series;
+      cachedSeries = Array.isArray(series) && series.length > 0 ? series : null;
+    };
     const store = useStore();
     const { isDark } = useTheme();
 
@@ -407,6 +413,7 @@ export default defineComponent({
       hoverSyncDrawn = false;
       drawn = null;
       graphicMerged = false;
+      cachedSeries = null;
     };
 
     // ECharts redraws the whole chart on resize even at the same size, and every new option resizes first.
@@ -421,16 +428,19 @@ export default defineComponent({
       chart?.resize();
     };
 
-    const windowResizeEventCallback = async () => {
-      try {
-        await nextTick();
-        await nextTick();
-        resizeToBox();
-        applySvgPrintViewBox();
-      } catch (e) {
-        console.error("Error during resizing", e);
-      }
-    };
+    const windowResizeEventCallback = throttle(
+      async () => {
+        try {
+          await nextTick();
+          resizeToBox();
+          applySvgPrintViewBox();
+        } catch (e) {
+          console.error("Error during resizing", e);
+        }
+      },
+      100,
+      { leading: true, trailing: true },
+    );
 
     // print-only: viewBox lets print CSS scale the SVG to the narrower page instead of clipping it (ECharts' SVG renderer omits it)
     const applySvgPrintViewBox = () => {
@@ -1056,13 +1066,14 @@ export default defineComponent({
           const seriesIndex = params?.batch?.[0]?.seriesIndex;
           const dataIndex = Math.max(params?.batch?.[0]?.dataIndex, 0);
 
-          // set current hovered series name in state
-          if (chart?.getOption()?.series[seriesIndex]?.data[dataIndex]) {
+          const series = cachedSeries ?? (chart?.getOption()?.series as any[]);
+          const datum = series?.[seriesIndex]?.data?.[dataIndex];
+          if (datum) {
             throttledSetHoveredSeriesIndex(
               dataIndex,
               seriesIndex,
               props?.data?.extras?.panelId || -1,
-              chart?.getOption()?.series[seriesIndex]?.data[dataIndex][0],
+              datum[0],
             );
           }
         }
@@ -1110,13 +1121,14 @@ export default defineComponent({
               })),
             });
           }
-        }
-        //else if daatazoom then emit dataZoom event
-        else if (chart?.getOption()?.dataZoom) {
-          emit("updated:chart", {
-            start: chart?.getOption()?.dataZoom[0]?.startValue || 0,
-            end: chart?.getOption()?.dataZoom[0]?.endValue || 0,
-          });
+        } else {
+          const dataZoom = chart?.getOption()?.dataZoom;
+          if (dataZoom) {
+            emit("updated:chart", {
+              start: dataZoom[0]?.startValue || 0,
+              end: dataZoom[0]?.endValue || 0,
+            });
+          }
         }
       });
       chart?.on("click", function (params: any) {
@@ -1190,10 +1202,10 @@ export default defineComponent({
             ),
           );
         } else if (followsHoveredPanel) {
-          // need to check index should not be greater than series length
+          const series = cachedSeries ?? (chart?.getOption()?.series as any[]) ?? [];
           const hoveredSeriesIndex =
             props.data.extras?.crosshairSeriesIndex ??
-            (chart?.getOption()?.series.length > hoveredSeriesState?.value?.seriesIndex
+            (series.length > hoveredSeriesState?.value?.seriesIndex
               ? hoveredSeriesState?.value?.seriesIndex
               : 0);
           let hoveredSeriesDataIndex = hoveredSeriesState?.value?.dataIndex;
@@ -1203,17 +1215,12 @@ export default defineComponent({
               ? new Date(hoveredSeriesState.value?.hoveredTime)
               : hoveredSeriesState.value?.hoveredTime;
 
-          // if hovered series dataindex is not there
-          // or check hovered time is not at the same index in the current chart (ie if at same index then not need to find nearest index)
+          const seriesData = series[hoveredSeriesIndex]?.data;
           if (
-            !chart?.getOption()?.series[hoveredSeriesIndex]?.data[hoveredSeriesDataIndex] ||
-            chart?.getOption()?.series[hoveredSeriesIndex]?.data[hoveredSeriesDataIndex][0] !=
-              hoveredTime
+            !seriesData?.[hoveredSeriesDataIndex] ||
+            seriesData[hoveredSeriesDataIndex][0] != hoveredTime
           ) {
-            hoveredSeriesDataIndex = findNearestIndex(
-              chart?.getOption()?.series[hoveredSeriesIndex]?.data ?? [],
-              hoveredTime,
-            );
+            hoveredSeriesDataIndex = findNearestIndex(seriesData ?? [], hoveredTime);
           }
 
           chart?.dispatchAction({
@@ -1293,6 +1300,7 @@ export default defineComponent({
         const notMerge = props.data?.notMerge !== undefined ? props.data.notMerge : true;
         const lazyUpdate = props.data?.lazyUpdate !== undefined ? props.data.lazyUpdate : true;
         chart?.setOption(chartOptions(options), { lazyUpdate, notMerge });
+        syncCachedSeries(options);
         awaitPaint();
         chart?.setOption({ animation: true }, { lazyUpdate: true });
       } catch (e: any) {
@@ -1348,6 +1356,7 @@ export default defineComponent({
             lazyUpdate: true,
             notMerge: true,
           });
+          syncCachedSeries(props?.data?.options);
           awaitPaint();
           chartInitialSetUp();
         }
@@ -1387,12 +1396,6 @@ export default defineComponent({
     onMounted(async () => {
       try {
         await nextTick();
-        await nextTick();
-        await nextTick();
-        await nextTick();
-        await nextTick();
-        await nextTick();
-        await nextTick();
         const theme = isDark.value ? "dark" : "light";
         if (chartRef.value) {
           cleanupChart();
@@ -1411,6 +1414,7 @@ export default defineComponent({
           lazyUpdate: true,
           notMerge: true,
         });
+        syncCachedSeries(props?.data?.options);
         awaitPaint();
         chartInitialSetUp();
       } catch (e: any) {
@@ -1423,6 +1427,7 @@ export default defineComponent({
     onUnmounted(() => {
       // Clean up event listeners
       window.removeEventListener("resize", windowResizeEventCallback);
+      windowResizeEventCallback.cancel();
 
       // Clean up the zero-size re-init observer
       zeroSizeReinitObserver?.disconnect();
@@ -1694,13 +1699,8 @@ export default defineComponent({
     onActivated(async () => {
       try {
         await nextTick();
-        await nextTick();
-        await nextTick();
-        await nextTick();
-        await nextTick();
-        await nextTick();
-        await nextTick();
         createChart();
+        syncCachedSeries(props?.data?.options);
       } catch (e: any) {
         emit("error", {
           message: e,
@@ -1742,7 +1742,7 @@ export default defineComponent({
     );
 
     watch(
-      () => props.data.options,
+      () => props.data?.options,
       async () => {
         try {
           await nextTick();
@@ -1782,21 +1782,18 @@ export default defineComponent({
               graphicMerged = false;
             }
             drawn = chart ? next : null;
+            syncCachedSeries(options);
             awaitPaint();
           } catch (error) {
             console.error("Error during setOption", error);
           }
 
-          // we need that toolbox datazoom button initially selected
-          // for that we required to dispatch an event
-          // while dispatching an event we need to pass a datazoomselectactive as true
-          // this action is available in the echarts docs in list of brush actions
           chart?.dispatchAction({
             type: "takeGlobalCursor",
             key: "dataZoomSelect",
             dataZoomSelectActive: true,
           });
-          windowResizeEventCallback();
+          applySvgPrintViewBox();
         } catch (e: any) {
           emit("error", {
             message: e,
@@ -1804,7 +1801,6 @@ export default defineComponent({
           });
         }
       },
-      { deep: true },
     );
     return {
       chartRef,

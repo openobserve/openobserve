@@ -19,7 +19,7 @@
         data-test="search-history-wrap-content-btn"
         variant="ghost"
         size="icon"
-        class="border-card-glass-border! rounded-default! m-0 flex! h-6! min-h-6! w-[1.45rem]! items-center! justify-center! border-[0.0626rem]! border-solid! p-0! backdrop-blur-[0.625rem]! [transition:all_0.2s_ease]"
+        class="border-card-glass-border! rounded-default! m-0 flex! h-6! min-h-6! w-[1.45rem]! items-center! justify-center! border-[0.0626rem]! border-solid! p-0! transition-colors duration-200"
         :class="
           wrapText
             ? 'bg-theme-accent! text-white hover:opacity-85'

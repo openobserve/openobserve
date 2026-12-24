@@ -16,6 +16,7 @@
 import type { I18nText } from "@/types/i18n";
 import type { TraceTimeRange } from "@/ts/interfaces/traces/traceTimeRange.types";
 
+import { markRaw } from "vue";
 import { createStore } from "vuex";
 import { useLocalOrganization, useLocalCurrentUser, useLocalTimezone } from "../utils/zincutils";
 import streams from "./streams";
@@ -359,7 +360,8 @@ const store = createStore({
      * stale and refetch on every render.
      */
     setAlertLibraryManifest(state, payload) {
-      state.alertLibrary.manifest = payload;
+      state.alertLibrary.manifest =
+        payload && typeof payload === "object" ? markRaw(payload) : payload;
       state.alertLibrary.lastFetched = Date.now();
     },
     /**
@@ -369,7 +371,8 @@ const store = createStore({
      * @param payload - { id: '<pack>/<name>', file: alertJson }
      */
     setAlertLibraryFile(state, payload) {
-      state.alertLibrary.fileCache[payload.id] = payload.file;
+      state.alertLibrary.fileCache[payload.id] =
+        payload.file && typeof payload.file === "object" ? markRaw(payload.file) : payload.file;
     },
     /**
      * Drop cached library data. Mutates IN PLACE and deliberately leaves
@@ -389,7 +392,7 @@ const store = createStore({
      * Set GitHub dashboard gallery cache
      */
     setGithubDashboardGallery(state, payload) {
-      state.githubDashboardGallery.dashboards = payload;
+      state.githubDashboardGallery.dashboards = Array.isArray(payload) ? markRaw(payload) : payload;
       state.githubDashboardGallery.lastFetched = Date.now();
     },
     /**
@@ -397,7 +400,8 @@ const store = createStore({
      * @param payload - { key: 'folderPath/fileName', json: dashboardJson }
      */
     setDashboardJsonCache(state, payload) {
-      state.githubDashboardGallery.dashboardJsonCache[payload.key] = payload.json;
+      state.githubDashboardGallery.dashboardJsonCache[payload.key] =
+        payload.json && typeof payload.json === "object" ? markRaw(payload.json) : payload.json;
     },
   },
   actions: {

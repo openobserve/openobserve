@@ -16,6 +16,7 @@
 export * from "@/utils/auth";
 export * from "@/utils/storage";
 export * from "@/utils/formatters";
+export { convertUnixToDateFormat } from "@/utils/date";
 export * from "@/utils/timezone";
 export * from "@/utils/uuid";
 export * from "@/utils/queryUtils";

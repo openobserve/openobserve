@@ -40,10 +40,34 @@ import {
   type PropType,
   type Ref,
 } from "vue";
-import * as echarts from "echarts";
+import { throttle } from "lodash-es";
+import * as echarts from "echarts/core";
+import type { ECElementEvent } from "echarts/core";
 import { useI18nTyped } from "@/types/i18n";
 
-// Import all components and renderers once for generic usage
+import {
+  BarChart,
+  LineChart,
+  PieChart,
+  ScatterChart,
+  EffectScatterChart,
+  RadarChart,
+  TreeChart,
+  TreemapChart,
+  GraphChart,
+  GaugeChart,
+  FunnelChart,
+  ParallelChart,
+  SankeyChart,
+  BoxplotChart,
+  CandlestickChart,
+  HeatmapChart,
+  LinesChart,
+  PictorialBarChart,
+  ThemeRiverChart,
+  SunburstChart,
+  CustomChart,
+} from "echarts/charts";
 import {
   TitleComponent,
   TooltipComponent,
@@ -51,7 +75,21 @@ import {
   ToolboxComponent,
   LegendComponent,
   DataZoomComponent,
+  DatasetComponent,
+  PolarComponent,
+  RadarComponent,
+  VisualMapComponent,
+  MarkPointComponent,
+  MarkLineComponent,
+  MarkAreaComponent,
+  GraphicComponent,
+  SingleAxisComponent,
+  CalendarComponent,
+  BrushComponent,
+  TimelineComponent,
+  AriaComponent,
 } from "echarts/components";
+import { LabelLayout, UniversalTransition } from "echarts/features";
 import { CanvasRenderer, SVGRenderer } from "echarts/renderers";
 
 import DOMPurify from "dompurify";
@@ -60,27 +98,56 @@ import { useTheme } from "@/composables/useTheme";
 import { currentDevicePixelRatio, useChartPixelRatio } from "@/composables/useDevicePixelRatio";
 import { getColorPalette } from "@/utils/dashboard/colorPalette";
 
-// Register necessary components.
-// echarts' subpath type decls (echarts/components, echarts/renderers) resolve to
-// a separate copy of EChartsExtensionInstaller than the full "echarts" package,
-// so these installers are structurally incompatible only at the type level —
-// cast at this 3rd-party boundary to the exact param type of echarts.use.
 echarts.use([
+  BarChart,
+  LineChart,
+  PieChart,
+  ScatterChart,
+  EffectScatterChart,
+  RadarChart,
+  TreeChart,
+  TreemapChart,
+  GraphChart,
+  GaugeChart,
+  FunnelChart,
+  ParallelChart,
+  SankeyChart,
+  BoxplotChart,
+  CandlestickChart,
+  HeatmapChart,
+  LinesChart,
+  PictorialBarChart,
+  ThemeRiverChart,
+  SunburstChart,
+  CustomChart,
   TitleComponent,
   TooltipComponent,
   GridComponent,
   ToolboxComponent,
   LegendComponent,
   DataZoomComponent,
+  DatasetComponent,
+  PolarComponent,
+  RadarComponent,
+  VisualMapComponent,
+  MarkPointComponent,
+  MarkLineComponent,
+  MarkAreaComponent,
+  GraphicComponent,
+  SingleAxisComponent,
+  CalendarComponent,
+  BrushComponent,
+  TimelineComponent,
+  AriaComponent,
+  LabelLayout,
+  UniversalTransition,
   CanvasRenderer,
   SVGRenderer,
-] as unknown as Parameters<typeof echarts.use>[0]);
+]);
 
-// Custom-chart option object. It is user-authored ECharts config that may carry
-// callbacks and an `o2_events` map, so its shape is intentionally open.
 type CustomChartData = Record<string, unknown> & {
   extras?: { panelId?: string | number };
-  o2_events?: Record<string, (params: echarts.ECElementEvent, chart: echarts.EChartsType) => void>;
+  o2_events?: Record<string, (params: ECElementEvent, chart: echarts.EChartsType) => void>;
 };
 
 // Injected cross-panel hover state (provided by the dashboard grid).
@@ -181,9 +248,7 @@ export default defineComponent({
           for (const event in o2Events) {
             if (typeof o2Events[event] !== "function") continue;
             chart.off(event);
-            chart.on(event, (params) =>
-              o2Events[event](params as echarts.ECElementEvent, boundChart),
-            );
+            chart.on(event, (params) => o2Events[event](params as ECElementEvent, boundChart));
           }
         }
       } catch (e) {
@@ -211,10 +276,14 @@ export default defineComponent({
       zeroSizeReinitObserver.observe(chartRef.value);
     }
 
-    const handleResize = async () => {
-      await nextTick();
-      chart?.resize();
-    };
+    const handleResize = throttle(
+      async () => {
+        await nextTick();
+        chart?.resize();
+      },
+      100,
+      { leading: true, trailing: true },
+    );
 
     // A panel or drawer can change size without a window resize, so the chart follows its own box.
     let sizeObserver: ResizeObserver | null = null;
@@ -242,9 +311,8 @@ export default defineComponent({
     watch(
       () => props.data,
       async () => {
-        await initChart(); // Re-initialize chart when option change
+        await initChart();
       },
-      { deep: true },
     );
     watch(isDark, () => initChart());
     const { pixelated: fractionalPixelRatio, sync: syncPixelRatio } = useChartPixelRatio(
@@ -259,6 +327,7 @@ export default defineComponent({
       chart?.dispose();
       chart = null;
       window.removeEventListener("resize", handleResize);
+      handleResize.cancel();
     });
 
     return { chartRef, fractionalPixelRatio, handleMouseOver, handleMouseLeave };

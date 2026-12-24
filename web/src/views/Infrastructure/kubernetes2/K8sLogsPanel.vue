@@ -30,7 +30,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import searchService from "@/services/search";
+import { streamSqlQuery } from "@/composables/useStreamingSql";
 import useStreams from "@/composables/useStreams";
 import { b64DecodeUnicodeSafe } from "@/utils/formatters";
 import { timestampToTimezoneDate } from "@/utils/timezone";
@@ -83,6 +83,8 @@ const live = ref(!absolute.value);
 const scroller = ref<HTMLElement | null>(null);
 let pinned = true;
 let timer: ReturnType<typeof setInterval> | null = null;
+let controller: AbortController | null = null;
+let missedWhileHidden = false;
 let inFlight = false;
 let unresolved = false;
 
@@ -135,52 +137,73 @@ async function resolve() {
   );
 }
 
-async function fetchLines() {
+async function fetchLines(signal: AbortSignal) {
   if (!link.value) return;
   const params = link.value.route.query;
   const stream = String(params.stream);
   const filter = String(params.query);
   // Uncached on purpose: this is a live tail, so a cached page would show stale lines.
-  const res: any = await searchService.search(
-    {
-      org_identifier: props.orgId,
-      query: {
-        query: {
-          sql: logsSql(stream, b64DecodeUnicodeSafe(filter)),
-          start_time: props.range.start,
-          end_time: absolute.value ? props.range.end : Date.now() * 1000,
-          from: 0,
-          size: LOG_LINE_LIMIT,
-        },
-      },
-      page_type: "logs",
-    },
-    "ui",
-  );
-  lines.value = parseLogHits(res?.data?.hits ?? []);
+  const hits = await streamSqlQuery({
+    orgId: props.orgId,
+    sql: logsSql(stream, b64DecodeUnicodeSafe(filter)),
+    startTime: props.range.start,
+    endTime: absolute.value ? props.range.end : Date.now() * 1000,
+    from: 0,
+    size: LOG_LINE_LIMIT,
+    pageType: "logs",
+    searchType: "ui",
+    useCache: false,
+    signal,
+  });
+  if (signal.aborted) return;
+  lines.value = parseLogHits(hits);
 }
 
 async function load() {
+  controller?.abort();
+  const ctrl = new AbortController();
+  controller = ctrl;
   failed.value = false;
   inFlight = true;
   try {
     if (!link.value && !unresolved) {
       await resolve();
+      if (ctrl.signal.aborted) return;
       unresolved = !link.value;
     }
-    await fetchLines();
+    await fetchLines(ctrl.signal);
   } catch {
+    if (ctrl.signal.aborted) return;
     failed.value = true;
   } finally {
-    inFlight = false;
-    loading.value = false;
-    nextTick(pinToEnd);
+    if (controller === ctrl) {
+      controller = null;
+      inFlight = false;
+      loading.value = false;
+      nextTick(pinToEnd);
+    }
   }
 }
 
 // Overlapping searches can land out of order and flash stale lines; a failed stream resolution is not retried until the target or range changes.
 const poll = () => {
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+    missedWhileHidden = true;
+    return;
+  }
   if (!inFlight && !unresolved) load();
+};
+
+const onVisibilityChange = () => {
+  if (
+    document.visibilityState === "visible" &&
+    missedWhileHidden &&
+    live.value &&
+    !absolute.value
+  ) {
+    missedWhileHidden = false;
+    poll();
+  }
 };
 
 const startPolling = () => {
@@ -190,6 +213,7 @@ const startPolling = () => {
 const stopPolling = () => {
   if (timer) clearInterval(timer);
   timer = null;
+  missedWhileHidden = false;
 };
 
 const openInLogs = () => {
@@ -224,10 +248,20 @@ watch(
 );
 
 onMounted(() => {
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
   load();
   startPolling();
 });
-onBeforeUnmount(stopPolling);
+onBeforeUnmount(() => {
+  stopPolling();
+  controller?.abort();
+  controller = null;
+  if (typeof document !== "undefined") {
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+  }
+});
 </script>
 
 <template>

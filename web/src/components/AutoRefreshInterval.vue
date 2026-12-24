@@ -299,17 +299,43 @@ export default defineComponent({
       resetTimers();
     });
 
-    const resetTimers = () => {
-      // first reset the current interval callback
-      clearInterval(intervalInstance);
+    let missedWhileHidden = false;
 
-      // return if the interval value is zero
+    const onVisibilityChange = () => {
+      if (
+        document.visibilityState === "visible" &&
+        missedWhileHidden &&
+        selectedValue.value > 0 &&
+        props.trigger
+      ) {
+        missedWhileHidden = false;
+        emit("trigger");
+      }
+    };
+
+    const detachVisibility = () => {
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
+
+    const resetTimers = () => {
+      clearInterval(intervalInstance);
+      detachVisibility();
+      missedWhileHidden = false;
+
       if (selectedValue.value == 0 || !props.trigger) {
         return;
       }
 
-      // if we have the value, continue and set the interval
+      if (typeof document !== "undefined") {
+        document.addEventListener("visibilitychange", onVisibilityChange);
+      }
       intervalInstance = window?.setInterval(() => {
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+          missedWhileHidden = true;
+          return;
+        }
         emit("trigger");
       }, selectedValue.value * 1000);
     };
@@ -325,10 +351,14 @@ export default defineComponent({
 
     onDeactivated(() => {
       clearInterval(intervalInstance);
+      detachVisibility();
+      missedWhileHidden = false;
     });
 
     onUnmounted(() => {
       clearInterval(intervalInstance);
+      detachVisibility();
+      missedWhileHidden = false;
     });
 
     return {

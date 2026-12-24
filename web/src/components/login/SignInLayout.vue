@@ -20,7 +20,7 @@ import { useStore } from "vuex";
 import config from "@/aws-exports";
 import { useTheme } from "@/composables/useTheme";
 import { useI18nTyped } from "@/types/i18n";
-import { getImageURL } from "@/utils/zincutils";
+import { getImageURL } from "@/utils/pathUtils";
 
 withDefaults(defineProps<{ title?: string; wide?: boolean }>(), { title: "", wide: false });
 

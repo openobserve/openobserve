@@ -309,7 +309,11 @@ export const fleetFlowQuery = (org: string, window: FleetFlowWindow) =>
     queryKey: fleetKeys.flow(org, window),
     queryFn: async (): Promise<FleetPipelines> => (await fleet.getPipelines(org, window)).data,
     staleTime: LIVE_STALE_TIME,
-    refetchInterval: FLOW_POLL_MS,
+    refetchInterval: (query) => {
+      if (query.state.error) return false;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
+      return FLOW_POLL_MS;
+    },
   });
 
 // Every fleet write shows the server's own message, a 403 included, so each call site toasts its failure.

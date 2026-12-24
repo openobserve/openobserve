@@ -536,14 +536,6 @@ export function formatUtcWindowsInTz(
 }
 
 /**
- * Re-exported, not reimplemented: `@/utils/zincutils` barrels this module, so
- * this is how the many `import { convertUnixToDateFormat } from "@/utils/zincutils"`
- * call sites resolve. The implementation lives in `@/utils/date` — there is
- * exactly one.
- */
-export { convertUnixToDateFormat } from "@/utils/date";
-
-/**
  * Compact duration for a MICROSECOND span, e.g. `4m 12s`.
  *
  * Lives here, not in `utils/oncall.ts`, because "how long has this been open"

@@ -798,6 +798,7 @@ import { draftSignOutForced } from "@/utils/drafts/draftSession";
 import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
 import { useDraftLabel } from "@/components/common/drafts/useDraftLabel";
 import { useLoading } from "@/composables/useLoading";
+import { formatInTimeZone } from "date-fns-tz";
 import { isEqual } from "lodash-es";
 import { panelRefreshTargets } from "@/utils/dashboard/customChartRun";
 import { findPanelById } from "@/utils/dashboard/findPanel";
@@ -982,8 +983,6 @@ export default defineComponent({
     // and we'll receive a reference to it via the @variablesManagerReady event
     const variablesManager = ref(null);
 
-    let moment: any = () => {};
-
     const folderNameFromFolderId = computed(() => {
       if (store.state.organizationData.folders.length === 0) {
         return "";
@@ -994,11 +993,6 @@ export default defineComponent({
         )?.name ?? "default"
       );
     });
-
-    const importMoment = async () => {
-      const momentModule: any = await import("moment-timezone");
-      moment = momentModule.default;
-    };
 
     const scheduledReports = ref([]);
     const isLoadingReports = ref(false);
@@ -1041,8 +1035,7 @@ export default defineComponent({
       return runId.value;
     };
 
-    onBeforeMount(async () => {
-      await importMoment();
+    onBeforeMount(() => {
       setTimeString();
     });
 
@@ -1311,14 +1304,13 @@ export default defineComponent({
     });
 
     const setTimeString = () => {
-      if (!moment()) return;
-      timeString.value = ` ${moment(currentTimeObj.value?.start_time?.getTime() / 1000)
-        .tz(store.state.timezone)
-        .format("YYYY/MM/DD HH:mm")}
+      const startMs = currentTimeObj.value?.start_time?.getTime();
+      const endMs = currentTimeObj.value?.end_time?.getTime();
+      if (startMs == null || endMs == null) return;
+      const tz = store.state.timezone || "UTC";
+      timeString.value = ` ${formatInTimeZone(new Date(startMs / 1000), tz, "yyyy/MM/dd HH:mm")}
               -
-               ${moment(currentTimeObj.value?.end_time?.getTime() / 1000)
-                 .tz(store.state.timezone)
-                 .format("YYYY/MM/DD HH:mm")}
+               ${formatInTimeZone(new Date(endMs / 1000), tz, "yyyy/MM/dd HH:mm")}
 
                   `;
     };

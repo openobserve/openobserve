@@ -1,32 +1,31 @@
-import { editor, languages } from "monaco-editor/esm/vs/editor/editor.api";
+import type * as MonacoApi from "monaco-editor/esm/vs/editor/editor.api";
 import { vrlLanguageDefinition } from "@/utils/query/vrlLanguageDefinition";
 import { loadPromqlLanguage } from "@/utils/query/promqlLanguageDefinition";
 
-let languagesRegistered = false;
+let monacoApi: typeof MonacoApi | null = null;
+let registerPromise: Promise<typeof MonacoApi> | null = null;
 
-const registerLanguages = async () => {
-  if (languagesRegistered) return;
-  // The first Monaco call freezes its services, so editor contributions must register before it or editors lose suggest.
-  await import("monaco-editor/esm/vs/editor/editor.all.js");
+const registerLanguages = async (): Promise<typeof MonacoApi> => {
+  if (monacoApi) return monacoApi;
+  registerPromise ??= (async () => {
+    const api = await import("monaco-editor/esm/vs/editor/editor.api");
+    // The first Monaco call freezes its services, so editor contributions must register before it or editors lose suggest.
+    await import("monaco-editor/esm/vs/editor/editor.all.js");
 
-  // Monaco has no built-in PromQL — register the official grammar.
-  languages.register({ id: "promql" });
-  const promql = await loadPromqlLanguage();
-  languages.setMonarchTokensProvider("promql", promql.language as any);
-  languages.setLanguageConfiguration("promql", promql.languageConfiguration as any);
+    api.languages.register({ id: "promql" });
+    const promql = await loadPromqlLanguage();
+    api.languages.setMonarchTokensProvider("promql", promql.language as any);
+    api.languages.setLanguageConfiguration("promql", promql.languageConfiguration as any);
 
-  // Register VRL
-  languages.register({ id: "vrl" });
-  languages.setMonarchTokensProvider("vrl", vrlLanguageDefinition as any);
+    api.languages.register({ id: "vrl" });
+    api.languages.setMonarchTokensProvider("vrl", vrlLanguageDefinition as any);
 
-  // Load standard languages (SQL, JSON, etc.)
-  // We explicitly import SQL contribution for ensuring it's available
-  await import("monaco-editor/esm/vs/basic-languages/sql/sql.contribution.js");
+    await import("monaco-editor/esm/vs/basic-languages/sql/sql.contribution.js");
 
-  // You might want to add other language contributions here if needed
-  // await import("monaco-editor/esm/vs/basic-languages/python/python.contribution.js");
-
-  languagesRegistered = true;
+    monacoApi = api;
+    return api;
+  })();
+  return registerPromise;
 };
 
 /** Escape a plain string for safe insertion into an HTML context. */
@@ -49,7 +48,7 @@ const TOKEN_CLASS: Record<string, string> = {
   comment: "text-query-syntax-comment",
 };
 
-const tokensToHtml = (query: string, lang: string): string => {
+const tokensToHtml = (editor: typeof MonacoApi.editor, query: string, lang: string): string => {
   const lines = editor.tokenize(query, lang);
   return query
     .split(/\r\n|\r|\n/)
@@ -70,14 +69,14 @@ const tokensToHtml = (query: string, lang: string): string => {
 export const colorizeQuery = async (query: string, language: string): Promise<string> => {
   if (!query) return "";
 
-  await registerLanguages();
+  const { editor } = await registerLanguages();
 
   const lang = language.toLowerCase();
 
   try {
     // Awaited only so the lazily loaded grammar is ready before the synchronous tokenize.
     await editor.colorize(query, lang, {});
-    return tokensToHtml(query, lang);
+    return tokensToHtml(editor, query, lang);
   } catch (e) {
     // Monaco failed — fall back to plain escaped text so the caller can
     // safely render via v-html without XSS risk (GHSA-hx23-g7m8-h76j class).

@@ -28,6 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import { defineComponent, ref, onMounted, watch, onUnmounted, nextTick } from "vue";
+import { throttle } from "lodash-es";
 
 import L from "leaflet";
 import "@/utils/dashboard/leaflet-echarts/index";
@@ -119,11 +120,14 @@ export default defineComponent({
       lmap.on("zoomend", onZoomEnd);
     };
 
-    const windowResizeEventCallback = async () => {
-      await nextTick();
-      await nextTick();
-      chart?.resize();
-    };
+    const windowResizeEventCallback = throttle(
+      async () => {
+        await nextTick();
+        chart?.resize();
+      },
+      100,
+      { leading: true, trailing: true },
+    );
 
     const applyOptions = () => {
       if (!chart) return;
@@ -165,12 +169,6 @@ export default defineComponent({
 
     onMounted(async () => {
       await nextTick();
-      await nextTick();
-      await nextTick();
-      await nextTick();
-      await nextTick();
-      await nextTick();
-      await nextTick();
       if (chartRef.value) {
         chart = echarts.init(chartRef.value, undefined, {
           devicePixelRatio: currentDevicePixelRatio(),
@@ -182,6 +180,7 @@ export default defineComponent({
     });
     onUnmounted(() => {
       window.removeEventListener("resize", windowResizeEventCallback);
+      windowResizeEventCallback.cancel();
       getLeaflet()?.off();
       if (chart) {
         chart?.dispose();
@@ -189,13 +188,12 @@ export default defineComponent({
     });
 
     watch(
-      () => props.data.options,
+      () => props.data?.options,
       async () => {
         await nextTick();
         chart?.resize();
         applyOptions();
       },
-      { deep: true },
     );
     return { chartRef, fractionalPixelRatio };
   },

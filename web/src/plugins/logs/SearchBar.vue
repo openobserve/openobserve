@@ -2931,7 +2931,7 @@ export default defineComponent({
       (fields) => {
         if (fields != undefined && fields.length) updateFieldKeywords(fields);
       },
-      { immediate: true, deep: true },
+      { immediate: true },
     );
 
     watch(
@@ -2948,7 +2948,7 @@ export default defineComponent({
           searchSchedulerJob.value = true;
         }
       },
-      { immediate: true, deep: true },
+      { immediate: true },
     );
     watch(
       () => searchObj.meta.functionEditorPlaceholderFlag,
@@ -2970,7 +2970,7 @@ export default defineComponent({
           }
         }
       },
-      { immediate: true, deep: true },
+      { immediate: true },
     );
     watch(
       () => searchObj.meta.showHistogram,
@@ -2984,14 +2984,14 @@ export default defineComponent({
           searchObj.loadingHistogram = false;
         }
       },
-      { immediate: true, deep: true },
+      { immediate: true },
     );
     watch(
       () => searchObj.data.stream.functions,
       (funs) => {
         if (funs.length) updateFunctionKeywords(funs);
       },
-      { immediate: true, deep: true },
+      { immediate: true },
     );
 
     onBeforeUnmount(() => {

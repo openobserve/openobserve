@@ -974,7 +974,7 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
                default, the accent (full-height) while hovering it or resizing. -->
           <div
             :class="[
-              'rounded-full transition-all duration-150',
+              'rounded-full transition-colors duration-150',
               header.column.getIsResizing()
                 ? 'bg-table-resize-handle h-full w-0.5'
                 : 'bg-border-default group-hover/resizer:bg-table-resize-handle h-4 w-px group-hover/resizer:h-full group-hover/resizer:w-0.5',
@@ -1391,7 +1391,7 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
                default, the accent (full-height) while hovering it or resizing. -->
           <div
             :class="[
-              'rounded-full transition-all duration-150',
+              'rounded-full transition-colors duration-150',
               header.column.getIsResizing()
                 ? 'bg-table-resize-handle h-full w-0.5'
                 : 'bg-border-default group-hover/resizer:bg-table-resize-handle h-4 w-px group-hover/resizer:h-full group-hover/resizer:w-0.5',

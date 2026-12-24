@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import useDragAndDrop from "./useDnD";
-import { ref, computed, type PropType } from "vue";
+import { ref, computed, onBeforeUnmount, type PropType } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
@@ -232,6 +232,13 @@ const handleActionButtonsLeave = () => {
     showButtons.value = false;
   }, 200);
 };
+
+onBeforeUnmount(() => {
+  if (hideButtonsTimeout) {
+    window.clearTimeout(hideButtonsTimeout);
+    hideButtonsTimeout = null;
+  }
+});
 
 // Handle delete tooltip show/hide
 

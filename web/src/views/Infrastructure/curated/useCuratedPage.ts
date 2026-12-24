@@ -28,7 +28,7 @@ import {
 import { useStore } from "vuex";
 import type { FieldAlias } from "@/services/service_streams";
 import useStreams from "@/composables/useStreams";
-import searchService from "@/services/search";
+import { streamSqlQuery } from "@/composables/useStreamingSql";
 import { loadSemanticGroups, clearSemanticGroupsCacheForOrg } from "@/utils/semanticGroupsCache";
 import { workloadStateFromNames, type WorkloadState } from "@/composables/useWorkloadDetection";
 import { gt, raw } from "@/types/i18n";
@@ -521,24 +521,18 @@ export function useCuratedPage(
       const resolved = walk.stream;
 
       try {
-        const response: any = await searchService.search(
-          {
-            org_identifier: args.orgId,
-            query: {
-              query: {
-                // Author-controlled and list-validated today; escaped so a stream name carrying a quote cannot break out.
-                sql: `SELECT COUNT(*) as zo_count FROM "${resolved.replace(/"/g, '""')}" WHERE (${group.probe!.sqlFilter})`,
-                start_time: args.start,
-                end_time: args.end,
-                from: 0,
-                size: 1,
-              },
-            },
-            page_type: "logs",
-          },
-          "ui",
-        );
-        const count = Number(response?.data?.hits?.[0]?.zo_count ?? 0);
+        const hits = await streamSqlQuery({
+          orgId: args.orgId,
+          // Author-controlled and list-validated today; escaped so a stream name carrying a quote cannot break out.
+          sql: `SELECT COUNT(*) as zo_count FROM "${resolved.replace(/"/g, '""')}" WHERE (${group.probe!.sqlFilter})`,
+          startTime: args.start,
+          endTime: args.end,
+          from: 0,
+          size: 1,
+          pageType: "logs",
+          searchType: "ui",
+        });
+        const count = Number(hits[0]?.zo_count ?? 0);
         settle(group.id, {
           stream: resolved,
           passed: count > 0,

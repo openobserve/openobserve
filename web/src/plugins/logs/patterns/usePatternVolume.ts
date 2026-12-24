@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { ref, watch, type Ref } from "vue";
-import searchService from "@/services/search";
+import { streamSqlQuery } from "@/composables/useStreamingSql";
 import { extractWhereClause } from "@/utils/query/sqlUtils";
 import type { I18nKey } from "@/types/i18n";
 import {
@@ -182,35 +182,22 @@ export async function fetchPatternVolume(
     `FROM "${ctx.streamName}" WHERE ${where} ` +
     `GROUP BY zo_key ORDER BY zo_key`;
 
-  const response: any = await searchService.search(volumeSearchPayload(ctx, sql, 500), "ui");
-
-  const hits: any[] = response?.data?.hits ?? [];
+  const hits = await streamSqlQuery({
+    orgId: ctx.orgId,
+    sql,
+    startTime: ctx.startUs,
+    endTime: ctx.endUs,
+    from: 0,
+    size: 500,
+    pageType: "logs",
+    searchType: "ui",
+    queryFn: ctx.queryFn ?? undefined,
+    regions: ctx.regions,
+    clusters: ctx.clusters,
+  });
   return {
     buckets: bucketizeHistogram(hits, ctx.startUs, ctx.endUs, intervalSecs),
     intervalSecs,
-  };
-}
-
-/**
- * Build a search payload that runs in the SAME scope the patterns were
- * extracted in. Dropping the VRL function, action, or region/cluster selection
- * would silently count a different population than the one being described.
- */
-function volumeSearchPayload(ctx: PatternVolumeContext, sql: string, size: number) {
-  return {
-    org_identifier: ctx.orgId,
-    query: {
-      query: {
-        sql,
-        start_time: ctx.startUs,
-        end_time: ctx.endUs,
-        size,
-        ...(ctx.queryFn ? { query_fn: ctx.queryFn } : {}),
-      },
-      ...(ctx.regions?.length ? { regions: ctx.regions } : {}),
-      ...(ctx.clusters?.length ? { clusters: ctx.clusters } : {}),
-    },
-    page_type: "logs",
   };
 }
 
@@ -420,8 +407,20 @@ export async function fetchWindowTotal(ctx: PatternVolumeContext): Promise<numbe
   const sql =
     `SELECT count(*) AS zo_cnt FROM "${ctx.streamName}"` + (baseWhere ? ` WHERE ${baseWhere}` : "");
   try {
-    const response: any = await searchService.search(volumeSearchPayload(ctx, sql, 1), "ui");
-    const value = Number(response?.data?.hits?.[0]?.zo_cnt);
+    const hits = await streamSqlQuery({
+      orgId: ctx.orgId,
+      sql,
+      startTime: ctx.startUs,
+      endTime: ctx.endUs,
+      from: 0,
+      size: 1,
+      pageType: "logs",
+      searchType: "ui",
+      queryFn: ctx.queryFn ?? undefined,
+      regions: ctx.regions,
+      clusters: ctx.clusters,
+    });
+    const value = Number(hits[0]?.zo_cnt);
     return Number.isFinite(value) ? value : null;
   } catch {
     return null;

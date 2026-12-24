@@ -1292,12 +1292,10 @@ export default defineComponent({
       // Node tooltips are ECharts' own; an edge's call numbers need this element.
       const tooltipEl = document.createElement("div");
       const isDarkInit = isDark.value;
-      /* eslint-disable local/no-hardcoded-px -- raw cssText string for the ECharts tooltip chrome: backdrop blur, hairline border and drop shadow are optical effects, not text-relative lengths */
+      /* eslint-disable local/no-hardcoded-px -- raw cssText string for the ECharts tooltip chrome: hairline border and drop shadow are optical effects, not text-relative lengths */
       tooltipEl.style.cssText = `
         position: absolute; pointer-events: none; z-index: 9999;
-        background: ${isDarkInit ? "rgba(22, 22, 26, 0.90)" : "rgba(255, 255, 255, 0.88)"};
-        backdrop-filter: blur(24px) saturate(180%);
-        -webkit-backdrop-filter: blur(24px) saturate(180%);
+        background: ${isDarkInit ? "rgba(22, 22, 26, 0.96)" : "rgba(255, 255, 255, 0.96)"};
         border: 1px solid ${isDarkInit ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.06)"};
         border-radius: 0.875rem;
         display: none;

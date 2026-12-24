@@ -225,17 +225,39 @@ watch(
 );
 
 let pollTimer: ReturnType<typeof setInterval> | undefined;
+let missedWhileHidden = false;
+
+const onVisibilityChange = () => {
+  if (document.visibilityState === "visible" && missedWhileHidden && isPaused.value) {
+    missedWhileHidden = false;
+    reloadLicenseState();
+  }
+};
 
 const stopPolling = () => {
   if (pollTimer !== undefined) clearInterval(pollTimer);
   pollTimer = undefined;
+  missedWhileHidden = false;
+  if (typeof document !== "undefined") {
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+  }
 };
 
 watch(
   isPaused,
   (paused) => {
     stopPolling();
-    if (paused) pollTimer = setInterval(reloadLicenseState, LICENSE_BANNER_POLL_MS);
+    if (!paused) return;
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    pollTimer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        missedWhileHidden = true;
+        return;
+      }
+      reloadLicenseState();
+    }, LICENSE_BANNER_POLL_MS);
   },
   { immediate: true },
 );

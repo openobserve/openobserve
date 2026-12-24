@@ -118,7 +118,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -248,7 +248,13 @@ const correlate = (span: any, onFail: () => void) =>
 
 type Correlated = { service: CriticalService; data: Awaited<ReturnType<typeof correlate>> };
 
-async function loadLogs(correlated: Correlated[], from: number, to: number, onFail: () => void) {
+async function loadLogs(
+  correlated: Correlated[],
+  from: number,
+  to: number,
+  onFail: () => void,
+  signal: AbortSignal,
+) {
   const ts = store.state.zoConfig.timestamp_column || "_timestamp";
   const seen = new Set<string>();
   const queries = correlated.flatMap(({ service, data }) =>
@@ -278,6 +284,7 @@ async function loadLogs(correlated: Correlated[], from: number, to: number, onFa
               query: { sql, start_time: from, end_time: to, from: 0, size: LOG_LINES / 2 },
             },
             page_type: "logs",
+            signal,
           })
           .then((res) =>
             (res?.data?.hits ?? []).map((hit: any): LogTick => {
@@ -292,7 +299,7 @@ async function loadLogs(correlated: Correlated[], from: number, to: number, onFa
             }),
           )
           .catch(() => {
-            onFail();
+            if (!signal.aborted) onFail();
             return [] as LogTick[];
           });
       });
@@ -317,6 +324,7 @@ async function loadMetric(
   from: number,
   to: number,
   onFail: () => void,
+  signal: AbortSignal,
 ) {
   const metrics = data?.related_streams.metrics ?? [];
   const type = service.span.db_system || service.span.db_system_name ? "db" : "service";
@@ -334,6 +342,7 @@ async function loadMetric(
       start_time: from,
       end_time: to,
       step: `${Math.max(1, Math.ceil((to - from) / 30_000_000))}s`,
+      signal,
     });
     const points = (res?.data?.data?.result?.[0]?.values ?? [])
       .map(([sec, value]: [number, string]) => [Number(sec) * 1_000_000, Number(value)])
@@ -347,13 +356,19 @@ async function loadMetric(
       max: Math.max(...points.map(([, value]) => value)),
     } satisfies Lane;
   } catch {
-    onFail();
+    if (!signal.aborted) onFail();
     return null;
   }
 }
 
 /** Healthy, restarted or OOMKilled from kube-state-metrics, the data the Kubernetes pages read. */
-async function loadPod(pod: string, from: number, to: number, onFail: () => void) {
+async function loadPod(
+  pod: string,
+  from: number,
+  to: number,
+  onFail: () => void,
+  signal: AbortSignal,
+) {
   const matchers = {
     ksm: `pod="${escapeLabel(pod)}"`,
     kubelet: `k8s_pod_name="${escapeLabel(pod)}"`,
@@ -366,11 +381,13 @@ async function loadPod(pod: string, from: number, to: number, onFail: () => void
         start_time: from - POD_PAD_US,
         end_time: to + POD_PAD_US,
         step: "15s",
+        signal,
       }),
       searchService.metrics_query({
         org_identifier: org(),
         query: encodeURIComponent(queryText("P3", matchers)),
         end_time: to + POD_PAD_US,
+        signal,
       }),
     ]);
     const series = restarts?.data?.data?.result ?? [];
@@ -387,14 +404,18 @@ async function loadPod(pod: string, from: number, to: number, onFail: () => void
       atUs,
     } satisfies Lane;
   } catch {
-    onFail();
+    if (!signal.aborted) onFail();
     return null;
   }
 }
 
 let generation = 0;
+let controller: AbortController | null = null;
 
 async function load() {
+  controller?.abort();
+  const ctrl = new AbortController();
+  controller = ctrl;
   const current = ++generation;
   lanes.value = [];
   status.value = "idle";
@@ -419,17 +440,24 @@ async function load() {
         correlate(service.span, onFail).then((data) => ({ service, data })),
       ),
     ),
-    Promise.all(pods.map((pod) => loadPod(pod, from, to, onFail))),
+    Promise.all(pods.map((pod) => loadPod(pod, from, to, onFail, ctrl.signal))),
   ]);
+  if (ctrl.signal.aborted || current !== generation) return;
   const [logLane, metricLanes] = await Promise.all([
-    loadLogs(correlated, from, to + 1, onFail),
-    Promise.all(correlated.map((c) => loadMetric(c, from, to, onFail))),
+    loadLogs(correlated, from, to + 1, onFail, ctrl.signal),
+    Promise.all(correlated.map((c) => loadMetric(c, from, to, onFail, ctrl.signal))),
   ]);
-  if (current !== generation) return;
+  if (controller === ctrl) controller = null;
+  if (ctrl.signal.aborted || current !== generation) return;
   lanes.value = [logLane, ...podLanes, ...metricLanes].filter((lane): lane is Lane => !!lane);
   status.value = lanes.value.length ? "ready" : failed ? "failed" : "empty";
   for (const lane of podLanes) if (lane) emit("pod-state", { pod: lane.pod, state: lane.state });
 }
+
+onBeforeUnmount(() => {
+  controller?.abort();
+  controller = null;
+});
 
 // Load More appends spans; the first span id and count say the set changed.
 const loadKey = computed(

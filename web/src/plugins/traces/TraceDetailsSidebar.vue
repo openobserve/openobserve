@@ -1056,7 +1056,7 @@ import { useEnqueueTarget } from "@/enterprise/components/AIObservability/useEnq
 import type { Span } from "@/ts/interfaces/traces/span.types";
 import llmPromptsService from "@/services/llm-prompts.service";
 import { aiPromptsRoute } from "@/views/AIObservability/promptRoutes";
-import searchService from "@/services/search";
+import { streamSqlQuery } from "@/composables/useStreamingSql";
 import {
   correlationWindow,
   quoteSqlIdentifier,
@@ -1597,16 +1597,10 @@ export default defineComponent({
       })),
     );
 
-    watch(
-      [() => props.span, () => store.state.timezone],
-      () => {
-        tags.value = {};
-        spanDetails.value = getFormattedSpanDetails();
-      },
-      {
-        deep: true,
-      },
-    );
+    watch([() => props.span, () => store.state.timezone], () => {
+      tags.value = {};
+      spanDetails.value = getFormattedSpanDetails();
+    });
 
     const tagColumns = [
       {
@@ -1988,7 +1982,6 @@ export default defineComponent({
         });
       },
       {
-        deep: true,
         immediate: true,
       },
     );
@@ -2096,8 +2089,13 @@ export default defineComponent({
       return { key, org, stream, service, operation, startTime, endTime };
     });
 
+    let opStatsController: AbortController | null = null;
+
     const fetchOperationStats = async (req: OperationStatsRequest) => {
       if (req.key in operationStatsCache.value || pendingOperationStats.has(req.key)) return;
+      opStatsController?.abort();
+      const ctrl = new AbortController();
+      opStatsController = ctrl;
       pendingOperationStats.add(req.key);
       const sql =
         "SELECT COUNT(*) AS n, " +
@@ -2109,14 +2107,18 @@ export default defineComponent({
         `WHERE service_name = ${quoteSqlLiteral(req.service)} ` +
         `AND operation_name = ${quoteSqlLiteral(req.operation)}`;
       try {
-        const res = await searchService.search({
-          org_identifier: req.org,
-          query: {
-            query: { sql, start_time: req.startTime, end_time: req.endTime, from: 0, size: 1 },
-          },
-          page_type: "traces",
+        const hits = await streamSqlQuery({
+          orgId: req.org,
+          sql,
+          startTime: req.startTime,
+          endTime: req.endTime,
+          from: 0,
+          size: 1,
+          pageType: "traces",
+          signal: ctrl.signal,
         });
-        const hit = res?.data?.hits?.[0];
+        if (ctrl.signal.aborted) return;
+        const hit = hits[0];
         operationStatsCache.value[req.key] = hit
           ? {
               n: Number(hit.n),
@@ -2127,8 +2129,9 @@ export default defineComponent({
             }
           : null;
       } catch {
-        operationStatsCache.value[req.key] = null;
+        if (!ctrl.signal.aborted) operationStatsCache.value[req.key] = null;
       } finally {
+        if (opStatsController === ctrl) opStatsController = null;
         pendingOperationStats.delete(req.key);
       }
     };
@@ -2302,12 +2305,16 @@ export default defineComponent({
       };
     });
 
+    let spanProfileController: AbortController | null = null;
+
     const probeProfileStream = async (
       req: SpanProfileRequest,
       stream: string,
+      signal: AbortSignal,
     ): Promise<SpanProfileMatch | null> => {
       try {
         const schema = await queryClient.fetchQuery(streamSchemaQuery(req.org, stream, "profiles"));
+        if (signal.aborted) return null;
         const fields = new Set(
           (schema?.schema || schema?.fields || []).map((f: { name: string }) => f.name),
         );
@@ -2320,14 +2327,17 @@ export default defineComponent({
           `SELECT ${columns}, COUNT(*) AS c FROM ${quoteSqlIdentifier(stream)} ` +
           `WHERE trace_id = ${quoteSqlLiteral(req.traceId)} ` +
           `AND span_id = ${quoteSqlLiteral(req.spanId)} GROUP BY ${columns}`;
-        const res = await searchService.search({
-          org_identifier: req.org,
-          query: {
-            query: { sql, start_time: req.startTime, end_time: req.endTime, from: 0, size: 100 },
-          },
-          page_type: "profiles",
+        const hits: Record<string, unknown>[] = await streamSqlQuery({
+          orgId: req.org,
+          sql,
+          startTime: req.startTime,
+          endTime: req.endTime,
+          from: 0,
+          size: 100,
+          pageType: "profiles",
+          signal,
         });
-        const hits: Record<string, unknown>[] = res?.data?.hits ?? [];
+        if (signal.aborted) return null;
         const hit = hits.find((h) => String(h.profile_type).toLowerCase() === "cpu") ?? hits[0];
         if (!hit) return null;
         return {
@@ -2341,15 +2351,18 @@ export default defineComponent({
       }
     };
 
-    const findSpanProfile = async (req: SpanProfileRequest) => {
+    const findSpanProfile = async (req: SpanProfileRequest, signal: AbortSignal) => {
       const list = await queryClient.fetchQuery(streamNameListQuery(req.org, "profiles"));
+      if (signal.aborted) return undefined;
       const streams = list
         .map((item: Record<string, unknown>) => String(item.name ?? item.stream_name ?? ""))
         .filter(Boolean);
       for (let i = 0; i < streams.length; i += PROFILE_LINK_CONCURRENCY) {
-        if (spanProfileRequest.value?.key !== req.key) return undefined;
+        if (signal.aborted || spanProfileRequest.value?.key !== req.key) return undefined;
         const batch = streams.slice(i, i + PROFILE_LINK_CONCURRENCY);
-        const matches = await Promise.all(batch.map((s: string) => probeProfileStream(req, s)));
+        const matches = await Promise.all(
+          batch.map((s: string) => probeProfileStream(req, s, signal)),
+        );
         const match = matches.find(Boolean);
         if (match) return match;
       }
@@ -2358,17 +2371,28 @@ export default defineComponent({
 
     const detectSpanProfile = async (req: SpanProfileRequest) => {
       if (req.key in spanProfileCache.value || pendingSpanProfiles.has(req.key)) return;
+      spanProfileController?.abort();
+      const ctrl = new AbortController();
+      spanProfileController = ctrl;
       pendingSpanProfiles.add(req.key);
       try {
-        const match = await findSpanProfile(req);
+        const match = await findSpanProfile(req, ctrl.signal);
         // An abandoned probe proved nothing, so it must not cache a miss.
-        if (match !== undefined) spanProfileCache.value[req.key] = match;
+        if (!ctrl.signal.aborted && match !== undefined) spanProfileCache.value[req.key] = match;
       } catch {
-        spanProfileCache.value[req.key] = null;
+        if (!ctrl.signal.aborted) spanProfileCache.value[req.key] = null;
       } finally {
+        if (spanProfileController === ctrl) spanProfileController = null;
         pendingSpanProfiles.delete(req.key);
       }
     };
+
+    onUnmounted(() => {
+      opStatsController?.abort();
+      opStatsController = null;
+      spanProfileController?.abort();
+      spanProfileController = null;
+    });
 
     watch(
       spanProfileRequest,
@@ -2877,7 +2901,6 @@ export default defineComponent({
           loadCorrelation();
         }
       },
-      { deep: true },
     );
 
     // Load correlation data when user clicks on correlation tabs

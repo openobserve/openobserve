@@ -594,57 +594,47 @@ export default {
       previewId.value = getUUID();
     });
 
+    let menuListenersAttached = false;
+    const handleOutsideClick = (e: MouseEvent) => {
+      // Guard on the menu itself: its items close it via their own handlers.
+      if (!(e.target as HTMLElement).closest(".context-menu")) {
+        showMenu.value = false;
+      }
+    };
+    const handleContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (target.closest(".log_json_content")) {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const selection = window.getSelection()?.toString().trim() || "";
+        selectedText.value = selection;
+
+        const windowWidth = window.innerWidth;
+        const menuWidth = 220;
+        const wouldOverflow = e.clientX + menuWidth > windowWidth;
+
+        menuX.value = wouldOverflow ? e.clientX - menuWidth - 5 : e.clientX + 15;
+        menuY.value = e.clientY + 15;
+
+        showMenu.value = true;
+      }
+    };
+
     onMounted(() => {
-      // Handler for closing menu on outside click
-      //because when user clicks on the log content with right click, the context menu is shown and when user clicks outside the log content, the context menu is closed
-      const handleOutsideClick = (e: MouseEvent) => {
-        // Guard on the menu itself: its items close it via their own handlers.
-        if (!(e.target as HTMLElement).closest(".context-menu")) {
-          showMenu.value = false;
-        }
-      };
-      //this is used to show the context menu when user right clicks on the log content
-      // Handler for context menu using event delegation
-      const handleContextMenu = (e: MouseEvent) => {
-        // Only handle right clicks on the log content area
-        const target = e.target as HTMLElement;
-        if (target.closest(".log_json_content")) {
-          e.preventDefault();
-          e.stopPropagation();
-
-          const selection = window.getSelection()?.toString().trim() || "";
-          selectedText.value = selection;
-
-          // Get window width
-          const windowWidth = window.innerWidth;
-          // Context menu width (from CSS) plus some padding
-          const menuWidth = 220;
-          // Calculate if menu would overflow
-          const wouldOverflow = e.clientX + menuWidth > windowWidth;
-
-          // Position menu to the left if it would overflow, otherwise to the right
-          menuX.value = wouldOverflow ? e.clientX - menuWidth - 5 : e.clientX + 15;
-          menuY.value = e.clientY + 15;
-
-          showMenu.value = true;
-        }
-      };
-
-      // Add event listeners
       if (config.isEnterprise == "true" && store.state.zoConfig.ai_enabled) {
         window.addEventListener("click", handleOutsideClick);
         window.addEventListener("contextmenu", handleContextMenu);
+        menuListenersAttached = true;
       }
+    });
 
-      // Cleanup
-      //this is used to remove the event listeners when the component is unmounted
-      //it is used to avoid memory leaks
-      onUnmounted(() => {
-        if (config.isEnterprise == "true" && store.state.zoConfig.ai_enabled) {
-          window.removeEventListener("click", handleOutsideClick);
-          window.removeEventListener("contextmenu", handleContextMenu);
-        }
-      });
+    onUnmounted(() => {
+      if (menuListenersAttached) {
+        window.removeEventListener("click", handleOutsideClick);
+        window.removeEventListener("contextmenu", handleContextMenu);
+        menuListenersAttached = false;
+      }
     });
 
     const getOriginalData = async () => {
@@ -709,11 +699,13 @@ export default {
         multiStreamFields.value.includes(key));
 
     const updateMultiStreamFields = () => {
+      const nextFields: string[] = [];
       searchObj.data.stream.selectedStreamFields.forEach((item: any) => {
         if (item.streams?.length == searchObj.data.stream.selectedStream.length) {
-          multiStreamFields.value.push(item.name);
+          nextFields.push(item.name);
         }
       });
+      multiStreamFields.value = nextFields;
     };
 
     watch(activeTab, async () => {
@@ -727,9 +719,6 @@ export default {
       () => searchObj.data.stream.selectedStreamFields,
       () => {
         updateMultiStreamFields();
-      },
-      {
-        deep: true,
       },
     );
 

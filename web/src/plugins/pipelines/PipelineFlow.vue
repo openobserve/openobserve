@@ -149,7 +149,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { ref, onMounted, watch, computed } from "vue";
+import { ref, onMounted, onBeforeUnmount, watch, computed } from "vue";
 import type { Ref } from "vue";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { VueFlow, useVueFlow } from "@vue-flow/core";
@@ -224,6 +224,7 @@ export default {
     );
     const showEdgeHelpNotification = ref(false);
     let notificationTimeout: ReturnType<typeof setTimeout> | null = null;
+    let fitTimeout: ReturnType<typeof setTimeout> | null = null;
 
     // `viewport` is the live canvas transform; the empty-canvas start node
     // reads its zoom so it renders at the same scale as real nodes.
@@ -263,17 +264,28 @@ export default {
         vueFlowRef.value.fitView({ padding: 1 });
       }
     };
+    const scheduleFitToNodes = () => {
+      if (fitTimeout) clearTimeout(fitTimeout);
+      fitTimeout = setTimeout(() => {
+        fitTimeout = null;
+        fitToNodes();
+      }, 100);
+    };
     onMounted(async () => {
-      setTimeout(fitToNodes, 100);
+      scheduleFitToNodes();
     });
     // < lg a loaded pipeline (a new object, not a node pushed by the user) re-fits: desktop-saved coordinates land off-screen.
     const { lgUp } = useBreakpoint();
     watch(
       () => pipelineObj.currentSelectedPipeline,
       (pipeline) => {
-        if (!lgUp.value && pipeline?.nodes?.length) setTimeout(fitToNodes, 100);
+        if (!lgUp.value && pipeline?.nodes?.length) scheduleFitToNodes();
       },
     );
+    onBeforeUnmount(() => {
+      if (notificationTimeout) clearTimeout(notificationTimeout);
+      if (fitTimeout) clearTimeout(fitTimeout);
+    });
 
     function resetTransform() {
       setViewport({ x: 0, y: 0, zoom: 1 });

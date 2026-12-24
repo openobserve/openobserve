@@ -43,6 +43,36 @@ vi.mock("@/services/search", async (importOriginal) => {
   });
 });
 
+vi.mock("@/composables/useStreamingSearch", () => ({
+  default: () => ({
+    fetchQueryDataWithHttpStream: async (req: any, handlers: any) => {
+      try {
+        const res: any = await searchService.search(
+          { org_identifier: req.org_id, query: req.queryReq, page_type: req.pageType },
+          req.searchType,
+        );
+        handlers.data(req, {
+          type: "search_response_hits",
+          content: { results: { hits: res?.data?.hits ?? [] } },
+        });
+        handlers.complete(req, {});
+      } catch (e: any) {
+        handlers.error(req, {
+          content:
+            e instanceof Error && !("response" in e)
+              ? e
+              : {
+                  message: e?.message,
+                  status: e?.response?.status ?? e?.status,
+                  ...(e?.response?.data ?? {}),
+                },
+        });
+      }
+    },
+    cancelStreamQueryBasedOnRequestId: () => {},
+  }),
+}));
+
 // Stream discovery: defaults to the constant with no indexed range, so
 // existing tests keep their `from "default"` shape and the caller's window;
 // individual tests override to a custom stream or a real range.
@@ -734,7 +764,7 @@ describe("useTraceCorrelation", () => {
           await gates[id];
           return createMockSearchResponse([createMockBackendSpan({ span_id: `span-${id[0]}` })]);
         };
-        for (let i = 0; i < 4; i++) vi.mocked(searchService.search).mockImplementationOnce(answer);
+        vi.mocked(searchService.search).mockImplementation(answer);
       }
 
       function gate() {
