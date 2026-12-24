@@ -6,7 +6,9 @@ import { createStore } from "vuex";
 import { createMemoryHistory, createRouter } from "vue-router";
 import i18n from "@/locales";
 import {
+  CALLER_EXPR,
   buildAgentClimbFilter,
+  costTracesSql,
   errorDetailExpr,
   failureErrorsSql,
   failureTracesSql,
@@ -31,8 +33,6 @@ vi.mock("@/services/search", () => ({
 }));
 vi.mock("@/composables/useStreams", () => ({ default: () => ({ getStream: vi.fn() }) }));
 import AgentSignalDetailPanel from "./AgentSignalDetailPanel.vue";
-
-const CALLER_EXPR = "COALESCE(c.gen_ai_agent_name, c.service_name)";
 
 describe("AgentSignalDetailPanel trace links", () => {
   const OTableStub = {
@@ -141,27 +141,145 @@ describe("errorDetailExpr", () => {
   });
 });
 
+const bot = { name: "bot" };
+
 describe("failure drill-down SQL", () => {
-  const joins = 'LEFT JOIN "s" AS p1 ON c.reference_parent_span_id = p1.span_id';
   const detail = "COALESCE(NULLIF(c.status_message, ''))";
 
   it("counts distinct error spans per message, not joined rows", () => {
-    const sql = failureErrorsSql("s", joins, "1=1", detail);
+    const sql = failureErrorsSql("s", bot, detail);
     expect(sql).toContain("COUNT(DISTINCT c.span_id) AS occurrences");
     expect(sql).not.toContain("COUNT(*)");
   });
 
   it("counts distinct error spans per trace, not joined rows", () => {
-    const sql = failureTracesSql("s", joins, "1=1");
+    const sql = failureTracesSql("s", bot);
     expect(sql).toContain("COUNT(DISTINCT c.span_id) AS spans");
     expect(sql).not.toContain("COUNT(*)");
   });
 
   it("counts a loop's distinct tool spans per trace, so a re-exported trace is not multiplied", () => {
-    const sql = loopTracesSql("s", joins, "1=1", "o'k");
+    const sql = loopTracesSql("s", bot, "o'k");
     expect(sql).toContain("COUNT(DISTINCT c.span_id) AS repeats");
     expect(sql).toContain("c.gen_ai_tool_name = 'o''k'");
     expect(sql).not.toContain("COUNT(*)");
+  });
+});
+
+describe("drill-down ancestor climb", () => {
+  const detail = "COALESCE(NULLIF(c.status_message, ''))";
+  const scoped = { ...bot, env: "prod", version: UNSET };
+  const queries = {
+    errors: failureErrorsSql("llm", bot, detail),
+    traces: failureTracesSql("llm", bot),
+    loop: loopTracesSql("llm", bot, "search"),
+  };
+
+  it("resolves the owning agent over four ancestors, then the service", () => {
+    expect(CALLER_EXPR).toBe(
+      "COALESCE(c.gen_ai_agent_name, p1.gen_ai_agent_name, p2.gen_ai_agent_name, p3.gen_ai_agent_name, p4.gen_ai_agent_name, c.service_name)",
+    );
+  });
+
+  it.each(Object.entries(queries))(
+    "reads the %s query's ancestors once from the listed traces, not the stream per level",
+    (_, sql) => {
+      expect(sql).not.toMatch(/JOIN "llm" AS p\d/);
+      expect(sql.match(/LEFT JOIN "llm_spans" AS p\d/g)).toHaveLength(4);
+      expect(sql).toContain(
+        'LEFT JOIN "llm_spans" AS p1 ON c.reference_parent_span_id = p1.span_id AND c.trace_id = p1.trace_id',
+      );
+      expect(sql).toContain(
+        'LEFT JOIN "llm_spans" AS p4 ON p3.reference_parent_span_id = p4.span_id AND c.trace_id = p4.trace_id',
+      );
+      expect(sql).not.toMatch(/p\d\.trace_id = p\d\.trace_id/);
+      // The spans stay on the left: the server can keep one right-hand row per join key.
+      expect(sql).toMatch(
+        /FROM "llm" AS s JOIN \(SELECT c\.trace_id FROM "llm" AS c WHERE .+ GROUP BY c\.trace_id\) AS t ON s\.trace_id = t\.trace_id\) SELECT/,
+      );
+      // The listed spans, their traces and those traces' spans: three reads of the stream.
+      expect(sql.match(/(FROM|JOIN) "llm" /g)).toHaveLength(3);
+    },
+  );
+
+  it.each(Object.entries(queries))("copies the %s query's ancestor strings to Utf8", (_, sql) => {
+    for (const column of ["trace_id", "span_id", "reference_parent_span_id", "gen_ai_agent_name"])
+      expect(sql).toContain(`arrow_cast(s.${column}, 'Utf8') AS ${column}`);
+    expect(sql.match(/arrow_cast\(/g)).toHaveLength(4);
+  });
+
+  it.each([
+    [queries.errors, "c.span_status = 'ERROR'"],
+    [queries.traces, "c.span_status = 'ERROR'"],
+    [queries.loop, "c.gen_ai_tool_name = 'search' AND c.gen_ai_operation_name = 'execute_tool'"],
+  ])("narrows the traces to listed spans without an own agent (%#)", (sql, listed) => {
+    expect(sql).toContain(
+      `WHERE ${listed} AND c.gen_ai_agent_name IS NULL GROUP BY c.trace_id) AS t`,
+    );
+    expect(sql).toContain(`FROM "llm" AS c WHERE ${listed}) AS c LEFT JOIN "llm_spans" AS p1`);
+    expect(sql).toContain(`c.trace_id = p4.trace_id WHERE ${CALLER_EXPR} = 'bot'`);
+  });
+
+  // Without the DISTINCT the server keeps all ancestors in memory for the first join, not these spans.
+  it.each([
+    ["errors", queries.errors, `, ${detail} AS message`],
+    ["traces", queries.traces, ""],
+    ["loop", queries.loop, ""],
+  ])("joins the ancestors to the distinct listed spans in the %s query", (_, sql, message) => {
+    if (message) expect(sql).toMatch(/SELECT c\.message AS message, .+ GROUP BY c\.message ORDER/);
+    expect(sql).toContain(
+      `FROM (SELECT DISTINCT c.trace_id, c.span_id, c.reference_parent_span_id, c.gen_ai_agent_name, c.service_name${message} FROM "llm" AS c WHERE `,
+    );
+  });
+
+  it.each([
+    ["errors", failureErrorsSql("llm", scoped, detail)],
+    ["traces", failureTracesSql("llm", scoped)],
+    ["loop", loopTracesSql("llm", scoped, "search")],
+  ])(
+    "scopes the %s query's trace ids to the variant and leaves the ancestors unscoped",
+    (_, sql) => {
+      const variant =
+        "(c.gen_ai_agent_version IS NULL OR c.gen_ai_agent_version = '') AND c.gen_ai_agent_env = 'prod'";
+      const [cte, outer] = sql.split(" AS t ON ");
+      expect(cte).toContain(`${variant} AND c.gen_ai_agent_name IS NULL GROUP BY c.trace_id)`);
+      expect(outer).toContain(`${variant}) AS c LEFT JOIN`);
+      expect(sql).not.toMatch(/\b[sp]\d?\.gen_ai_agent_(version|env)/);
+    },
+  );
+});
+
+describe("drill-down for an unknown agent", () => {
+  const unknown = { env: "prod", version: "2.3.0" };
+  const listed = {
+    errors: failureErrorsSql("llm", unknown, "c.status_message"),
+    traces: failureTracesSql("llm", unknown),
+    loop: loopTracesSql("llm", unknown, "search"),
+  };
+
+  it.each(Object.entries(listed))(
+    "reads the %s query's spans without ancestors, keeps the variant and never names the agent column",
+    (_, sql) => {
+      expect(sql).toMatch(/^SELECT /);
+      expect(sql).not.toContain("JOIN");
+      expect(sql).not.toContain("gen_ai_agent_name");
+      expect(sql).toContain("c.gen_ai_agent_version = '2.3.0' AND c.gen_ai_agent_env = 'prod'");
+    },
+  );
+});
+
+describe("cost drill-down SQL", () => {
+  // The sum repeats a cost per duplicate ancestor, so the query stays the four direct joins.
+  const joins =
+    'LEFT JOIN "llm" AS p1 ON c.reference_parent_span_id = p1.span_id AND c.trace_id = p1.trace_id LEFT JOIN "llm" AS p2 ON p1.reference_parent_span_id = p2.span_id AND p1.trace_id = p2.trace_id LEFT JOIN "llm" AS p3 ON p2.reference_parent_span_id = p3.span_id AND p2.trace_id = p3.trace_id LEFT JOIN "llm" AS p4 ON p3.reference_parent_span_id = p4.span_id AND p3.trace_id = p4.trace_id';
+
+  it.each([
+    [{ ...bot, version: "2" }, `${CALLER_EXPR} = 'bot' AND c.gen_ai_agent_version = '2'`],
+    [{}, "1=1"],
+  ])("joins the stream itself once per level (%#)", (agent, where) => {
+    expect(costTracesSql("llm", agent)).toBe(
+      `SELECT c.trace_id AS trace_id, ROUND(SUM(c.gen_ai_usage_cost), 4) AS cost, SUM(c.gen_ai_usage_total_tokens) AS tokens FROM "llm" AS c ${joins} WHERE ${where} AND c.gen_ai_usage_cost IS NOT NULL GROUP BY c.trace_id ORDER BY cost DESC LIMIT 50`,
+    );
   });
 });
 
@@ -219,10 +337,10 @@ describe("AgentSignalDetailPanel — late responses", () => {
       () =>
         h("button", slots.default?.()),
   });
-  const loopRow = (agent: string, tool: string) => ({
+  const loopRow = (agent: string, tool: string, agentRaw: string | null = agent) => ({
     signalType: "loop" as const,
     agent,
-    agentRaw: agent,
+    agentRaw,
     tool,
   });
   const hits = (traceId: string) => ({ data: { hits: [{ trace_id: traceId, repeats: 12 }] } });
@@ -232,7 +350,14 @@ describe("AgentSignalDetailPanel — late responses", () => {
     const current = Promise.withResolvers<unknown>();
     mockSearch.mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise);
     const wrapper = mount(AgentSignalDetailPanel, {
-      props: { open: false, row: null, sourceStream: "default", explainable: true },
+      props: {
+        open: false,
+        row: null,
+        sourceStream: "default",
+        explainable: true,
+        agentEnv: "prod",
+        agentVersion: "2.3.0",
+      },
       global: {
         plugins: [
           i18n,
@@ -256,6 +381,11 @@ describe("AgentSignalDetailPanel — late responses", () => {
     expect(previousCall.signal.aborted).toBe(true);
     // The request must keep our traceparent, or the server cancels an id it never saw.
     expect(previousCall.cancel_by_traceparent).toBe(true);
+    // The drawer reads the ancestors from the narrowed spans, not from the stream itself.
+    expect(previousCall.query.query.sql).toContain('LEFT JOIN "default_spans" AS p1');
+    expect(previousCall.query.query.sql).toContain(
+      "c.gen_ai_agent_version = '2.3.0' AND c.gen_ai_agent_env = 'prod'",
+    );
     const previousTraceId = previousCall.traceparent.split("-")[1];
     expect(mockDeleteRunning).toHaveBeenCalledWith("test-org", [previousTraceId]);
     const explainButton = () => wrapper.find('[data-test="agent-signal-detail-explain"]');
@@ -275,5 +405,13 @@ describe("AgentSignalDetailPanel — late responses", () => {
     expect(sent).not.toContain("research-trace");
     // The drawer closes so the chat panel beneath it shows the answer.
     expect(wrapper.emitted("update:open")?.at(-1)).toEqual([false]);
+
+    mockSearch.mockResolvedValueOnce(hits("orphan-trace"));
+    await wrapper.setProps({ row: loopRow("(unknown agent)", "web_search", null) });
+    await flushPromises();
+    // No agent to match, so neither the display name nor the agent column reaches the SQL.
+    expect(mockSearch.mock.lastCall?.[0].query.query.sql).not.toMatch(
+      /unknown agent|gen_ai_agent_name/,
+    );
   });
 });
