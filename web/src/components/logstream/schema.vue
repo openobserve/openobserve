@@ -40,7 +40,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div class="flex items-center gap-1.5">
           <template v-if="hasStats">
             <span
-              class="text-3xs rounded-default text-text-secondary bg-surface-subtle px-1.5 py-0.5 font-medium"
+              class="text-3xs rounded-default text-text-secondary bg-surface-subtle px-1.5 py-0.5 font-medium max-lg:hidden"
             >
               {{ displayTimezone }}
             </span>
@@ -167,7 +167,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
               </div>
             </div>
-            <div class="flex min-h-0 w-full flex-1 gap-2">
+            <div class="flex min-h-0 w-full flex-1 gap-2 max-md:min-h-160">
               <!--  left section(includes tabs and schema settings) -->
               <div
                 class="rounded-default bg-surface-base border-border-default flex h-full min-h-0 w-full flex-col overflow-hidden border p-2"
@@ -235,9 +235,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         >
                       </div>
                     </div>
-                    <div class="flex w-full items-center justify-between py-2">
-                      <div class="flex items-center">
-                        <div class="app-tabs-container">
+                    <div
+                      class="flex w-full items-center justify-between py-2 max-lg:flex-wrap max-lg:gap-2"
+                    >
+                      <div class="flex max-w-full items-center">
+                        <div class="app-tabs-container min-w-0">
                           <OToggleGroup
                             v-if="isSchemaUDSEnabled"
                             data-test="schema-fields-tabs"
@@ -282,12 +284,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         </div>
                       </div>
 
-                      <div class="flex items-center gap-2">
+                      <div class="flex items-center gap-2 max-lg:min-w-40 max-lg:flex-1">
                         <OSearchInput
                           data-test="schema-field-search-input"
                           v-model="filterField"
                           data-cy="schema-index-field-search-input"
-                          class="no-border o2-search-input ms-auto"
+                          class="no-border o2-search-input ms-auto max-lg:min-w-0 max-lg:flex-1"
                           :placeholder="t('logStream.searchFieldOrIndexType')"
                         />
                         <OButton
@@ -743,9 +745,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
                   <div
                     v-if="indexData.schema.length > 0"
-                    class="flex items-center justify-between max-md:flex-wrap max-md:gap-y-1"
+                    class="flex items-center justify-between max-lg:flex-wrap max-lg:gap-y-1"
                   >
-                    <div class="flex items-center gap-2 max-md:flex-wrap">
+                    <div class="flex items-center gap-2 max-lg:flex-wrap">
                       <i18n-t
                         v-if="activeMainTab == 'schemaSettings'"
                         keypath="logStream.fieldsSelected"

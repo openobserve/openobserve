@@ -68,7 +68,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <!-- Results Returned -->
           <div class="stat-tile">
             <div
-              class="rounded-default bg-surface-base border-border-default flex h-28 flex-col justify-between border p-3 max-md:h-auto max-md:items-center max-md:gap-1 max-md:p-1.5"
+              class="rounded-default bg-surface-base border-border-default flex h-28 flex-col justify-between border p-3 max-md:h-auto max-md:items-center max-md:gap-1 max-md:p-1.5 md:max-lg:h-full md:max-lg:min-h-28 md:max-lg:gap-1 md:@max-4xl/page:h-full md:@max-4xl/page:min-h-28"
             >
               <div class="flex items-start justify-between">
                 <div class="font-small text-text-label text-base max-md:hidden">
@@ -104,7 +104,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <!-- Events Scanned -->
           <div class="stat-tile">
             <div
-              class="rounded-default bg-surface-base border-border-default flex h-28 flex-col justify-between border p-3 max-md:h-auto max-md:items-center max-md:gap-1 max-md:p-1.5"
+              class="rounded-default bg-surface-base border-border-default flex h-28 flex-col justify-between border p-3 max-md:h-auto max-md:items-center max-md:gap-1 max-md:p-1.5 md:max-lg:h-full md:max-lg:min-h-28 md:max-lg:gap-1 md:@max-4xl/page:h-full md:@max-4xl/page:min-h-28"
             >
               <div class="flex items-start justify-between">
                 <div class="font-small text-text-label text-base max-md:hidden">
@@ -140,7 +140,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <!-- Time Taken -->
           <div class="stat-tile">
             <div
-              class="rounded-default bg-surface-base border-border-default flex h-28 flex-col justify-between border p-3 max-md:h-auto max-md:items-center max-md:gap-1 max-md:p-1.5"
+              class="rounded-default bg-surface-base border-border-default flex h-28 flex-col justify-between border p-3 max-md:h-auto max-md:items-center max-md:gap-1 max-md:p-1.5 md:max-lg:h-full md:max-lg:min-h-28 md:max-lg:gap-1 md:@max-4xl/page:h-full md:@max-4xl/page:min-h-28"
             >
               <div class="flex items-start justify-between">
                 <div class="font-small text-text-label text-base max-md:hidden">
@@ -199,7 +199,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <!-- Trace ID -->
           <div class="stat-tile">
             <div
-              class="rounded-default bg-surface-base border-border-default flex h-28 flex-col justify-between border p-3 max-md:h-auto max-md:items-center max-md:gap-1 max-md:p-1.5"
+              class="rounded-default bg-surface-base border-border-default flex h-28 flex-col justify-between border p-3 max-md:h-auto max-md:items-center max-md:gap-1 max-md:p-1.5 md:max-lg:h-full md:max-lg:min-h-28 md:max-lg:gap-1 md:@max-4xl/page:h-full md:@max-4xl/page:min-h-28"
             >
               <div class="flex items-start justify-between">
                 <div class="font-small text-text-label text-base max-md:hidden">
@@ -251,7 +251,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <!-- View Query -->
           <div class="stat-tile">
             <div
-              class="rounded-default bg-surface-base border-border-default flex h-28 flex-col items-center justify-center border p-3 transition-all max-md:h-full max-md:p-1.5"
+              class="rounded-default bg-surface-base border-border-default flex h-28 flex-col items-center justify-center border p-3 transition-all max-md:h-full max-md:p-1.5 md:max-lg:h-full md:max-lg:min-h-28 md:max-lg:gap-1 md:@max-4xl/page:h-full md:@max-4xl/page:min-h-28"
               :class="
                 hasNoData
                   ? 'cursor-not-allowed opacity-50'
