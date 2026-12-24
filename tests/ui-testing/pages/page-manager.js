@@ -26,6 +26,7 @@ import DashboardQueryCancelPage from "./dashboardPages/dashboard-query-cancel";
 import DashboardPanelValidationPage from "./dashboardPages/dashboard-panel-validation";
 import DashboardListSearchPage from "./dashboardPages/dashboard-list-search";
 import DashboardTreemap from "./dashboardPages/dashboard-treemap.js";
+import DashboardHeatmap from "./dashboardPages/dashboard-heatmap.js";
 import DashboardLogsPanel from "./dashboardPages/dashboard-logs-panel.js";
 import DashboardLegendsCopy from "./dashboardPages/dashboard-legends-copy";
 import DashboardFilter from "./dashboardPages/dashboard-filter";
@@ -233,6 +234,7 @@ class PageManager {
     this.dashboardFavorites = new DashboardFavorites(page);
     this.dashboardPanelActions = new DashboardactionPage(page);
     this.dashboardTreemap = new DashboardTreemap(page);
+    this.dashboardHeatmap = new DashboardHeatmap(page);
     this.dashboardLogsPanel = new DashboardLogsPanel(page);
     this.dashboardPanelConfigs = new DashboardPanelConfigs(page);
     this.dashboardPanelEdit = new DashboardPanel(page);
