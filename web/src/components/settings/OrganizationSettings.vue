@@ -120,6 +120,8 @@
         :loading="!settingsLoaded"
       />
 
+      <AutoObserveModeSection v-if="showAutoObserveMode" class="mt-4" :save-error="aoSaveError" />
+
       <template v-if="store.state.zoConfig?.enable_cross_linking">
         <OSeparator class="mt-6 mb-4" />
         <CrossLinkManager
@@ -137,7 +139,7 @@
           :loaded="settingsLoaded"
           data-test="organization-settings-save-bar"
           save-data-test="add-alert-submit-btn"
-          @discard="discardCrossLinks"
+          @discard="discardUnheldEdits"
         />
       </Teleport>
     </OForm>
@@ -146,13 +148,17 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { orgSettingsQuery, updateOrgSettingsMutation } from "@/services/organizations.queries";
-import { useMutation, useQueryClient } from "@tanstack/vue-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { useOrgId } from "@/composables/query";
 import { useStore } from "vuex";
 import CrossLinkManager from "@/components/cross-linking/CrossLinkManager.vue";
 import DataRetentionDefaults from "@/components/settings/DataRetentionDefaults.vue";
+import AutoObserveModeSection from "@/components/settings/AutoObserveModeSection.vue";
+import { isAutoObserveEnabled } from "@/components/autoobserve/autoObserveGate";
+import type { AutoObserveMode } from "@/services/autoobserve";
+import { autoobserveModeQuery, setAutoobserveModeMutation } from "@/services/autoobserve.queries";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
@@ -193,6 +199,20 @@ const organizationSettingsSchema = makeOrganizationSettingsSchema(t);
 const showRedInsights = config.isEnterprise == "true";
 const showDataRetentionDefaults = config.isEnterprise == "true";
 
+const showAutoObserve = computed(() =>
+  isAutoObserveEnabled(config.isEnterprise, store.state?.zoConfig),
+);
+const aoQuery = useQuery(() => ({
+  ...autoobserveModeQuery(orgId.value),
+  enabled: showAutoObserve.value,
+}));
+// A server without the mode route answers null, which hides the section.
+const showAutoObserveMode = computed(() => showAutoObserve.value && aoQuery.data.value !== null);
+const setAoMode = useMutation(() => setAutoobserveModeMutation(orgId.value));
+// The read a mode edit was made on: its revision makes a save over a newer change answer stale.
+const aoBase = ref<{ mode: AutoObserveMode; revision: number } | null>(null);
+const aoSaveError = ref<I18nText | null>(null);
+
 const savedSettings = computed(() => store.state?.organizationData?.organizationSettings);
 const settingsLoaded = computed(() => !!savedSettings.value);
 const orgName = computed(() => store.state?.selectedOrganization?.label ?? "");
@@ -208,6 +228,7 @@ const organizationSettingsDefaults = computed((): OrganizationSettingsForm => {
     redInsightsEnabled: s?.red_insights_enabled ?? false,
     aiRcaThreadToolOutput: s?.ai_rca_thread_tool_output ?? false,
     ...toRetentionFormValues(s?.data_retention),
+    aoMode: aoBase.value?.mode ?? "auto",
   };
 });
 
@@ -256,13 +277,53 @@ function discardCrossLinks() {
   crossLinks.value = savedCrossLinks.value;
 }
 
+function discardUnheldEdits() {
+  discardCrossLinks();
+  aoSaveError.value = null;
+  adoptLatestAoMode();
+}
+
 useLeaveGuard(() => changes.value > 0, {
   count: () => changes.value,
   onDiscard: () => {
     discardFormChanges(form);
-    discardCrossLinks();
+    discardUnheldEdits();
   },
 });
+
+// The bar's count reads the defaults untracked, so writing the value makes it compare again.
+function setSavedAoMode(mode: AutoObserveMode, value: unknown = mode) {
+  const saved = { ...(form.options.defaultValues as OrganizationSettingsForm), aoMode: mode };
+  form.update({ ...form.options, defaultValues: saved });
+  form.setFieldValue("aoMode", value as AutoObserveMode, { dontUpdateMeta: true });
+}
+
+// The mode watcher skips a view that lands under an edit, so a Discard adopts the latest one.
+function adoptLatestAoMode() {
+  const fresh = aoQuery.data.value;
+  if (!fresh) return;
+  aoBase.value = { mode: fresh.mode, revision: fresh.revision };
+  setSavedAoMode(fresh.mode);
+}
+
+watch(orgId, () => {
+  aoBase.value = null;
+  aoSaveError.value = null;
+});
+
+watch(
+  () => aoQuery.data.value,
+  (fresh) => {
+    if (!fresh) return;
+    const base = aoBase.value;
+    const edited = !!base && form.state.values.aoMode !== base.mode;
+    // A mode saved elsewhere under an unsaved edit keeps the old revision, so Save answers stale.
+    if (edited && fresh.mode !== base.mode) return;
+    aoBase.value = { mode: fresh.mode, revision: fresh.revision };
+    if (!edited) setSavedAoMode(fresh.mode);
+  },
+  { immediate: true },
+);
 
 // Saved values that arrive or change under the page replace only what the user has not edited.
 watch(organizationSettingsDefaults, (saved) => {
@@ -273,7 +334,51 @@ watch(savedCrossLinks, (saved, previous) => {
   if (JSON.stringify(crossLinks.value) === JSON.stringify(previous)) crossLinks.value = saved;
 });
 
+// True when the mode is saved; a failure stays on the section's row and leaves the edit unsaved.
+async function saveAoMode(mode: AutoObserveMode, revision: number): Promise<boolean> {
+  const org = orgId.value;
+  aoSaveError.value = null;
+  try {
+    const view = await setAoMode.mutateAsync({ mode, revision });
+    if (orgId.value !== org) return true;
+    aoBase.value = { mode: view.mode, revision: view.revision };
+    setSavedAoMode(view.mode, form.state.values.aoMode);
+    analytics.track("autoobserve_mode_saved", { mode: view.mode });
+    return true;
+  } catch (e: any) {
+    if (orgId.value === org) {
+      aoSaveError.value =
+        raw(e?.response?.data?.message) || t("settings.autoobserveMode.saveFailed");
+    }
+    return false;
+  }
+}
+
 const saveOrgSettings = async (value: OrganizationSettingsForm) => {
+  const org = orgId.value;
+  const base = aoBase.value;
+  const aoMode = value.aoMode as AutoObserveMode | undefined;
+  const aoChanged = showAutoObserveMode.value && !!base && !!aoMode && aoMode !== base.mode;
+  if (!aoChanged) return saveGeneralSettings(value);
+  const othersChanged = changes.value > 1;
+  const aoSaved = await saveAoMode(aoMode, base.revision);
+  // The settings write follows the selected org, so after a switch these values have nowhere to go.
+  if (orgId.value !== org) return;
+  if (othersChanged) {
+    await saveGeneralSettings(value, aoSaved ? value : { ...value, aoMode: base.mode });
+    // The rebase put the saved mode back; a failed mode write keeps the edit as a change.
+    if (!aoSaved && form.state.values.aoMode === base.mode) {
+      form.setFieldValue("aoMode", aoMode);
+    }
+  } else if (aoSaved) {
+    toast({ message: t("settings.organizationSettings.settingsUpdated"), variant: "success" });
+  }
+};
+
+const saveGeneralSettings = async (
+  value: OrganizationSettingsForm,
+  saved: OrganizationSettingsForm = value,
+) => {
   const savedOrg = store.state?.selectedOrganization?.identifier;
   // Held as sent: links edited while the request is pending are not saved yet.
   const sentCrossLinks = crossLinks.value;
@@ -329,7 +434,7 @@ const saveOrgSettings = async (value: OrganizationSettingsForm) => {
     }
 
     store.dispatch("setOrganizationSettings", updatedSettings);
-    rebaseSavedValues(form, value, value);
+    rebaseSavedValues(form, saved, value);
 
     toast({
       message: t("settings.organizationSettings.settingsUpdated"),

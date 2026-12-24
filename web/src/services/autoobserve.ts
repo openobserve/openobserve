@@ -354,6 +354,37 @@ export interface AutoObserveIncidentList {
   items: AutoObserveIncidentItem[];
 }
 
+export type AutoObserveMode = "advise" | "ask" | "auto" | "full";
+
+export type AutoObservePauseVia = "web" | "slack" | "api";
+
+// Times are Unix microseconds; names are null when the org knows no name for the person.
+export interface AutoObserveModePause {
+  by: string;
+  by_name: string | null;
+  at: number;
+  via: AutoObservePauseVia;
+  reason: string | null;
+}
+
+// open_asks and applying are null when the answering node cannot count fixes.
+export interface AutoObserveModeView {
+  mode: AutoObserveMode;
+  effective_mode: AutoObserveMode;
+  paused: AutoObserveModePause | null;
+  mode_set_by: string | null;
+  mode_set_by_name: string | null;
+  mode_set_at: number | null;
+  revision: number;
+  available: boolean;
+  spans_regions: boolean;
+  can_change_mode: boolean;
+  can_pause: boolean;
+  open_asks: number | null;
+  applying: number | null;
+  already?: boolean;
+}
+
 const autoobserve = {
   coverage: (org: string, view: AutoObserveCoverageView) =>
     http().get<AutoObserveCoverage>(`/api/v2/${org}/autoobserve/coverage`, {
@@ -379,6 +410,26 @@ const autoobserve = {
     http().put<AutoObservePagingSettings>(`/api/v2/${org}/autoobserve/settings/paging`, body, {
       silentForbidden: true,
     }),
+  modeSettings: (org: string) =>
+    http().get<AutoObserveModeView>(`/api/${org}/settings/autoobserve`, {
+      silentForbidden: true,
+      silentAuthzUnavailable: true,
+    }),
+  // The section prints every write failure itself, a refusal included.
+  setMode: (org: string, body: { mode: AutoObserveMode; revision: number }) =>
+    http().put<AutoObserveModeView>(`/api/${org}/settings/autoobserve`, body, {
+      silentForbidden: true,
+    }),
+  pauseChanges: (org: string, body: { reason?: string }) =>
+    http().post<AutoObserveModeView>(`/api/${org}/settings/autoobserve/pause`, body, {
+      silentForbidden: true,
+    }),
+  resumeChanges: (org: string) =>
+    http().post<AutoObserveModeView>(
+      `/api/${org}/settings/autoobserve/resume`,
+      {},
+      { silentForbidden: true },
+    ),
 };
 
 export default autoobserve;
