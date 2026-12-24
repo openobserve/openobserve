@@ -1111,7 +1111,8 @@ async fn check_and_create_org(
             Err(AuthError::NotFound("Organization not found".to_string()))
         } else if is_root_user(user_id)
             && ingestion_routes::is_ingestion_write(method, path, route)
-            && openobserve_core::organization::check_and_create_org(org_id)
+            // boxed so that its ~18 KB future is not part of every authenticated request
+            && Box::pin(openobserve_core::organization::check_and_create_org(org_id))
                 .await
                 .inspect_err(|error| {
                     log::warn!("Failed to auto-create organization '{org_id}': {error}");
@@ -4581,5 +4582,12 @@ CN5lTowpVXP2OIiiNTGa75Fj
                 );
             }
         }
+    }
+
+    #[test]
+    fn check_and_create_org_future_stays_small() {
+        let future = check_and_create_org("u", &Method::GET, "/default/logs", None);
+        let size = std::mem::size_of_val(&future);
+        assert!(size <= 4096, "future grew to {size} bytes");
     }
 }
