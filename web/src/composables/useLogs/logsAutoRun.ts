@@ -456,15 +456,13 @@ function createLogsAutoRun() {
     if (!gen || gen.id !== generationId || gen.surface !== "logs") return;
     const window = requestWindow(payload.queryReq) ?? signatureWindow(gen.signature, nowUs());
     if (!window) return;
-    const { query } = (payload.queryReq ?? {}) as { query?: { query_fn?: string } };
     const run: LogsRunSettled = {
       reasons,
       signature: gen.signature,
       startUs: window.startUs,
       endUs: window.endUs,
       partial: error === null && searchObj().data.queryResults?.is_partial === true,
-      // A VRL may have dropped the whole first page while later pages still have rows.
-      noResults: error === null && !query?.query_fn && hasNoHits(searchObj().data.queryResults),
+      noResults: error === null && hasNoHits(searchObj().data.queryResults),
       error,
     };
     runSettledListeners.forEach((listener) => {
@@ -814,8 +812,13 @@ function createLogsAutoRun() {
 }
 
 // A run that settled without writing any rows, as opposed to one whose result is still unknown.
-const hasNoHits = (results: { hits?: unknown; total?: unknown } | undefined): boolean =>
-  Array.isArray(results?.hits) && results.hits.length === 0 && !(Number(results?.total) > 0);
+const hasNoHits = (
+  results: { hits?: unknown; total?: unknown; page_rows?: unknown } | undefined,
+): boolean =>
+  Array.isArray(results?.hits) &&
+  results.hits.length === 0 &&
+  !(Number(results?.total) > 0) &&
+  !(Number(results?.page_rows) > 0);
 
 export type LogsAutoRun = ReturnType<typeof createLogsAutoRun>;
 

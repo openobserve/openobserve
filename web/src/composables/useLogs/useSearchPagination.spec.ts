@@ -29,13 +29,13 @@ const createMockState = () => ({
         scan_size: 0,
         took: 0,
         pagination: [],
-        page_full: false,
+        page_rows: 0,
       },
       resultGrid: { currentPage: 1 },
     },
     meta: {
       jobId: "",
-      resultGrid: { rowsPerPage: 100 },
+      resultGrid: { rowsPerPage: 100, showPagination: true },
       refreshInterval: 0,
     },
   },
@@ -108,10 +108,10 @@ describe("useSearchPagination", () => {
 
     it("offers the next page of a full page whatever was counted, and none after a short one", () => {
       const { queryResults, resultGrid } = mockState.searchObj.data;
-      const page = (currentPage: number, pageFull: boolean, hits: number, counted: number) => {
+      const page = (currentPage: number, pageRows: number, hits: number, counted: number) => {
         mockState.searchObj.meta.resultGrid.rowsPerPage = 50;
         resultGrid.currentPage = currentPage;
-        queryResults.page_full = pageFull;
+        queryResults.page_rows = pageRows;
         queryResults.hits = Array.from({ length: hits }, (_, i) => ({ id: i })) as any;
         queryResults.aggs = [{ zo_sql_key: "key1", zo_sql_num: counted }];
         pagination.refreshPagination();
@@ -119,16 +119,20 @@ describe("useSearchPagination", () => {
       };
 
       // The VRL dropped 48 of the 50 rows, and the count is missing or too small.
-      expect(page(1, true, 2, 0)).toEqual([50, 2]);
-      expect(page(3, true, 2, 100)).toEqual([150, 4]);
-      expect(page(3, true, 50, 2392)).toEqual([2392, 13]);
-      expect(page(3, false, 20, 100)).toEqual([120, 3]);
-      expect(page(3, false, 0, 100)).toEqual([100, 3]);
+      expect(page(1, 50, 2, 0)).toEqual([50, 2]);
+      expect(page(3, 50, 2, 100)).toEqual([150, 4]);
+      expect(page(3, 50, 50, 2392)).toEqual([2392, 13]);
+      expect(page(3, 20, 40, 100)).toEqual([120, 3]);
+      expect(page(3, 0, 0, 100)).toEqual([100, 3]);
 
       // A live tick always shows the newest page.
       mockState.searchObj.meta.refreshInterval = 5;
-      expect(page(1, true, 50, 0)).toEqual([0, 0]);
+      expect(page(1, 50, 50, 0)).toEqual([0, 0]);
       mockState.searchObj.meta.refreshInterval = 0;
+
+      // A LIMIT search has no pages, however many rows it returns.
+      mockState.searchObj.meta.resultGrid.showPagination = false;
+      expect(page(1, 100, 100, 0)).toEqual([0, 0]);
     });
 
     it("should limit pagination to currentPage + 10", () => {

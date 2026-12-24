@@ -103,7 +103,7 @@ pub(super) fn merge_chunk(merged: &mut Option<Response>, chunk: Response, stream
 
     if !streaming_aggs {
         acc.hits.append(&mut other.hits);
-        acc.page_full |= other.page_full;
+        acc.page_rows = other.page_rows;
         acc.cached_ratio = acc.cached_ratio.max(other.cached_ratio);
         acc.result_cache_ratio = acc.result_cache_ratio.max(other.result_cache_ratio);
     }
@@ -218,6 +218,7 @@ fn merge_query_result(multi: &mut Response, res: Response, per_query: bool) {
     multi.total = multi.total.max(res.total);
     multi.from = res.from;
     multi.size += res.size;
+    multi.page_rows += res.page_rows;
     multi.scan_files += res.scan_files;
     multi.columns.extend(res.columns);
     multi.cached_ratio += res.cached_ratio;
@@ -231,8 +232,6 @@ fn merge_query_result(multi: &mut Response, res: Response, per_query: bool) {
     } else {
         multi.hits.extend(res.hits);
     }
-
-    multi.page_full |= res.page_full;
 
     if res.is_partial {
         multi.is_partial = true;
@@ -372,7 +371,7 @@ mod tests {
         let mut second = chunk(vec![json!({"a": 2}), json!({"a": 3})], 50);
         second.function_error = vec!["range clamped".to_string()];
         second.is_partial = true;
-        second.page_full = true;
+        second.page_rows = 3;
         second.work_group = Some("short".to_string());
         merge_chunk(&mut merged, second.clone(), false);
         merge_chunk(&mut merged, second, false);
@@ -382,7 +381,8 @@ mod tests {
             (5, 5, 200, 30)
         );
         assert_eq!(res.work_group.as_deref(), Some("short"));
-        assert!(res.is_partial && res.page_full);
+        assert!(res.is_partial);
+        assert_eq!(res.page_rows, 3);
         assert_eq!(res.function_error, vec!["range clamped"]);
 
         let mut merged = None;

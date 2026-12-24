@@ -68,9 +68,8 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
       resetHistogramWithError(errMsg, -1);
     }
 
-    // A VRL can drop every row of a page while later pages still have some.
-    const ranWithVrl = !!searchObj.data.customDownloadQueryObj?.query?.query_fn;
-    if (!searchObj.data.queryResults?.hits?.length && !ranWithVrl) {
+    // A page can lose every row it found to the VRL while later pages still have some.
+    if (!searchObj.data.queryResults?.hits?.length && !searchObj.data.queryResults?.page_rows) {
       return;
     }
 

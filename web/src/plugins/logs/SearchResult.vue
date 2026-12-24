@@ -2797,9 +2797,7 @@ export default defineComponent({
     const hasResultRows = computed(() => (searchObj.data.queryResults?.hits?.length ?? 0) > 0);
     const emptyPage = computed(() => emptyPageReason(searchObj));
     // First paint has nothing to show, so the skeleton is right; once rows exist we switch to `streaming` so partial results stay on screen.
-    const isResultsSkeleton = computed(
-      () => (searchObj.loading || emptyPage.value === "counting") && !hasResultRows.value,
-    );
+    const isResultsSkeleton = computed(() => searchObj.loading && !hasResultRows.value);
     const isResultsStreaming = computed(() => searchObj.loading && hasResultRows.value);
     const { showLoader: showResultsLoader, scannedSize } = useResultsLoadingIndicator(
       searchObj,

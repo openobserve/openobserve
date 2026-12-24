@@ -383,10 +383,10 @@ pub struct Response {
     pub function_error: Vec<String>,
     #[serde(default)]
     pub is_partial: bool,
-    /// The search found enough rows to fill the requested `size`, so a next page may exist. Counts
-    /// rows before the VRL, so `hits` can hold fewer.
+    /// Rows of the requested page the search has found so far. `hits` can hold fewer, because
+    /// all-NULL rows and rows the VRL drops are taken out after the page is cut.
     #[serde(default)]
-    pub page_full: bool,
+    pub page_rows: usize,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub histogram_interval: Option<i64>, // seconds, for histogram
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -602,7 +602,7 @@ impl Response {
             trace_id: "".to_string(),
             function_error: Vec::new(),
             is_partial: false,
-            page_full: false,
+            page_rows: 0,
             histogram_interval: None,
             new_start_time: None,
             new_end_time: None,
@@ -635,6 +635,7 @@ impl Response {
         if from >= self.total as i64 {
             self.hits = Vec::new();
             self.total = 0;
+            self.page_rows = 0;
             return;
         }
 
@@ -645,6 +646,7 @@ impl Response {
             .take(size as usize)
             .cloned()
             .collect();
+        self.page_rows = self.hits.len();
     }
 
     pub fn add_hit(&mut self, hit: json::Value) {
@@ -2208,6 +2210,7 @@ mod tests {
         assert_eq!(response.hits.len(), 2);
         assert_eq!(response.hits[0]["id"], 2);
         assert_eq!(response.hits[1]["id"], 3);
+        assert_eq!(response.page_rows, 2);
 
         // Test pagination beyond total
         response.pagination(10, 5);

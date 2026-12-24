@@ -18,23 +18,21 @@ import { emptyPageReason } from "@/utils/logs/emptyPageReason";
 
 describe("emptyPageReason", () => {
   it("tells a page the VRL emptied from one past the last row and from a search without rows", () => {
-    const reason = (currentPage: number, total: number, query_fn?: string, counting = false) =>
+    const reason = (currentPage: number, page_rows: number, query_fn?: string) =>
       emptyPageReason({
         loading: false,
-        loadingHistogram: counting,
-        meta: { resultGrid: { rowsPerPage: 50 } },
         data: {
-          queryResults: { hits: [], total },
+          queryResults: { hits: [], page_rows },
           customDownloadQueryObj: { query: { query_fn } },
           resultGrid: { currentPage },
         },
       });
 
-    expect(reason(1, 0, "LmEgPSAx", true)).toBe("counting");
-    expect(reason(1, 180, "LmEgPSAx")).toBe("dropped");
+    expect(reason(1, 20, "LmEgPSAx")).toBe("dropped");
     expect(reason(1, 0, "LmEgPSAx")).toBeNull();
+    expect(reason(1, 20)).toBe("empty");
     expect(reason(1, 0)).toBeNull();
-    expect(reason(3, 100, "LmEgPSAx")).toBe("end");
-    expect(reason(3, 100)).toBe("end");
+    expect(reason(3, 0, "LmEgPSAx")).toBe("empty");
+    expect(reason(3, 0)).toBe("empty");
   });
 });

@@ -698,6 +698,7 @@ describe("useSearchResponseHandler", () => {
             total: 1000,
             took: 50,
             scan_size: 5000,
+            page_rows: 30,
           },
         },
       };
@@ -706,6 +707,11 @@ describe("useSearchResponseHandler", () => {
 
       expect(mockSearchPartitionMap["trace-2"]).toBeDefined();
       expect(mockSearchPartitionMap["trace-2"].partition).toBe(1);
+
+      // Each partition carries the count of the whole page so far.
+      response.content.results = { ...response.content.results, page_rows: 100 };
+      responseHandler.handleSearchResponse(payload as any, response as any);
+      expect(mockState.searchObj.data.queryResults.page_rows).toBe(100);
     });
 
     it("should handle histogram_response_hits", () => {

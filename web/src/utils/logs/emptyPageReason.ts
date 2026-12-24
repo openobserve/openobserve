@@ -13,17 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-/** Why a page the pager can reach has no rows; null while rows load or when the search found none. */
-export function emptyPageReason(searchObj: any): "counting" | "dropped" | "end" | null {
+/** Why a page the pager can reach shows no rows; null while they load or when the search found none. */
+export function emptyPageReason(searchObj: any): "dropped" | "empty" | null {
   const { queryResults, customDownloadQueryObj, resultGrid } = searchObj.data;
   if (searchObj.loading || queryResults?.hits?.length !== 0) return null;
 
-  const rowsBefore = (resultGrid.currentPage - 1) * searchObj.meta.resultGrid.rowsPerPage;
-  if (customDownloadQueryObj?.query?.query_fn) {
-    if (queryResults.total > rowsBefore) return "dropped";
-    if (searchObj.loadingHistogram) return "counting";
-  }
-
-  // A last page that is exactly full still offers a next one.
-  return rowsBefore > 0 ? "end" : null;
+  // Rows can also go because every column is NULL, so only a VRL search blames the VRL.
+  if (queryResults.page_rows > 0 && customDownloadQueryObj?.query?.query_fn) return "dropped";
+  return queryResults.page_rows > 0 || resultGrid.currentPage > 1 ? "empty" : null;
 }

@@ -255,7 +255,7 @@ describe("useHistogram Composable", () => {
     it("leaves the total open when the histogram failed and only a full page is known", () => {
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
       mockState.searchObj.data.queryResults.total = 100;
-      mockState.searchObj.data.queryResults.page_full = true;
+      mockState.searchObj.data.queryResults.page_rows = 100;
       mockState.searchObj.data.histogram.errorMsg = "Error# 500";
 
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ end: 100, total: "100+" });
@@ -275,7 +275,7 @@ describe("useHistogram Composable", () => {
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
       mockState.searchObj.data.queryResults.aggs = [{ zo_sql_num: 7400000 }];
       mockState.searchObj.data.queryResults.total = 7400000;
-      mockState.searchObj.data.queryResults.page_full = true;
+      mockState.searchObj.data.queryResults.page_rows = 100;
 
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ end: 100, total: "7.4M" });
 
@@ -317,7 +317,7 @@ describe("useHistogram Composable", () => {
       mockState.searchObj.data.queryResults.aggs = undefined as any;
       mockState.searchObj.data.queryResults.total = 0;
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
-      mockState.searchObj.data.queryResults.page_full = true;
+      mockState.searchObj.data.queryResults.page_rows = 100;
 
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ end: 100, total: "100+" });
     });

@@ -100,7 +100,10 @@ export const useHistogram = () => {
       }
 
       // A full page means more events may exist, unless a drawn histogram counted them all.
-      const { page_full: pageFull, aggs } = searchObj.data.queryResults;
+      const { page_rows: pageRows, aggs } = searchObj.data.queryResults;
+      // A search job already knows all its rows.
+      const pageFull =
+        searchObj.meta.jobId == "" && pageRows >= searchObj.meta.resultGrid.rowsPerPage;
       const histogramDrawn =
         searchObj.meta.showHistogram && !searchObj.data.histogram?.errorMsg && !!aggs?.length;
       if (searchObj.meta.resultGrid.showPagination && pageFull && !histogramDrawn) {

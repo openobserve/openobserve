@@ -278,12 +278,15 @@ export const useSearchResponseHandler = () => {
     }
 
     if (searchObj.data.queryResults) {
-      searchObj.data.queryResults.page_full = response.content.results.page_full;
+      searchObj.data.queryResults.page_rows = response.content.results.page_rows;
       searchObj.data.queryResults.time_offset = response.content?.time_offset;
     }
 
-    // A chunk whose rows the VRL dropped sends no hits, which would refresh it.
-    refreshPagination(true);
+    if (!isPagination) {
+      searchObj.data.queryResults.pagination = [];
+    }
+
+    if (isPagination) refreshPagination(true);
   };
 
   const handleHistogramStreamingHits = (

@@ -24,7 +24,6 @@ const createMockState = () => ({
     data: {
       stream: { selectedStream: ["stream1"] },
       queryResults: { hits: [], aggs: [], histogram_interval: 0 },
-      customDownloadQueryObj: { query: {} as { query_fn?: string } },
       histogramQuery: { query: { sql: "SELECT * FROM stream1" } },
     },
     meta: {
@@ -202,7 +201,7 @@ describe("useSearchHistogramManager", () => {
 
       // The VRL may have dropped the page while later pages still have rows.
       buildWebSocketPayload.mockReturnValue({ queryReq: { query: {} }, traceId: "t" });
-      mockState.searchObj.data.customDownloadQueryObj.query.query_fn = "LmEgPSAx";
+      mockState.searchObj.data.queryResults = { hits: [], page_rows: 50 };
       await histogramManager.processHistogramRequest(
         queryReq,
         buildWebSocketPayload,

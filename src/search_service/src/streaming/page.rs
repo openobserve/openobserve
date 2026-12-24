@@ -18,7 +18,8 @@ use config::{
     utils::sql::is_explain_query,
 };
 
-/// The `from`/`size` page a request asks for, counted across partitions in rows before the VRL.
+/// The `from`/`size` page a request asks for, counted across partitions in the rows the search
+/// returns, before all-NULL rows and rows the VRL drops are taken out.
 pub(crate) struct Pagination {
     /// Rows the page asks for; only positive sizes cap the page.
     pub(crate) req_size: i64,
@@ -98,12 +99,7 @@ impl Pagination {
 
     /// Never true under streaming aggs, whose rows only count once the last partition merges.
     pub(crate) fn is_full(&self) -> bool {
-        self.is_filled_by(self.curr_res_size)
-    }
-
-    /// Whether `rows` rows fill the page; a search without a page is never full.
-    pub(crate) fn is_filled_by(&self, rows: i64) -> bool {
-        self.req_size > 0 && rows >= self.req_size
+        self.req_size > 0 && self.curr_res_size >= self.req_size
     }
 }
 
