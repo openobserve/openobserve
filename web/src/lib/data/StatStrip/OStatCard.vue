@@ -435,9 +435,11 @@ const trendClass = computed(() =>
           >
             <OTooltip :content="subTooltip || sub" />
           </OIcon>
-          <OTruncatedText v-else-if="sub" class="text-text-label text-2xs max-lg:hidden">{{
-            sub
-          }}</OTruncatedText>
+          <OTruncatedText
+            v-else-if="sub"
+            class="text-text-label text-2xs shrink-999 max-lg:hidden"
+            >{{ sub }}</OTruncatedText
+          >
         </div>
         <span
           v-if="icon || slots.icon"

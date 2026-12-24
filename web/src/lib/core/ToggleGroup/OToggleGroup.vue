@@ -372,6 +372,8 @@ provide(TOGGLE_GROUP_CONTEXT_KEY, context);
         'relative inline-flex items-stretch',
         orientation === 'vertical' ? 'flex-col' : 'flex-row',
         'bg-toggle-track-bg rounded-default p-0.5',
+        orientation !== 'vertical' &&
+          'max-md:max-w-full max-md:overflow-x-auto @max-4xl/page:max-w-full @max-4xl/page:overflow-x-auto',
       ]"
       v-bind="dragListeners"
       @update:model-value="

@@ -73,6 +73,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :overflow-first="overflowFirst"
           :title-min-width="titleMinWidth"
           :trail-min-width="trailMinWidth"
+          :trail-below="trailBelow"
+          :fold-narrow="foldNarrow"
           :heading-tag="ownHeadingTag"
         >
           <template v-if="!!slots.title" #title><slot name="title" /></template>
@@ -264,6 +266,10 @@ const props = withDefaults(
     titleMinWidth?: boolean | "content";
     /** Forwarded to OPageHeader: in a wrapping row the title and its trail keep 24rem. */
     trailMinWidth?: boolean;
+    /** Forwarded to OPageHeader: in a wrapping row the trail takes its own line under the title. */
+    trailBelow?: boolean;
+    /** Forwarded to OPageHeader: folds #actions-overflow on every narrow page. */
+    foldNarrow?: boolean;
     // Body
     bleed?: boolean;
     padY?: boolean;
@@ -288,6 +294,8 @@ const props = withDefaults(
     overflowFirst: false,
     titleMinWidth: false,
     trailMinWidth: false,
+    trailBelow: false,
+    foldNarrow: false,
     bleed: false,
     padY: false,
     scroll: false,

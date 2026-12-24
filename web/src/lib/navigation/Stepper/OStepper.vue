@@ -242,7 +242,7 @@ function triggerClasses(step: StepRegistration): string {
       />
       <p
         v-if="sortedSteps.length > 1 && activePosition > 0"
-        class="text-text-secondary m-0 pb-2 text-xs md:hidden"
+        class="text-text-secondary m-0 px-2 pb-2 text-xs md:hidden"
         data-test="o-stepper-count"
       >
         {{ t("components.stepper.stepOf", { current: activePosition, total: sortedSteps.length })

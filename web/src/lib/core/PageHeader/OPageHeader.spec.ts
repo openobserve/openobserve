@@ -41,7 +41,8 @@ vi.mock("@/composables/useAccessStore", async (importOriginal) => {
 });
 
 const Status = defineComponent({ setup: () => () => h("button", { "data-test": "status" }) });
-const ROW_FLOORS = ["md:max-lg:min-w-40", "max-md:min-w-24"];
+// The status shares the title block, so the phone floor is wider than a plain title's 6rem.
+const ROW_FLOORS = ["md:max-lg:min-w-40", "max-md:min-w-40"];
 
 let wrapper: VueWrapper | null = null;
 
@@ -197,6 +198,39 @@ describe("OPageHeader with a status", () => {
     expect(className).toContain("md:@max-4xl/page:min-w-96");
     expect(className).toContain("md:max-lg:min-w-96");
     expect(className).not.toContain("md:@max-4xl/page:min-w-40");
+  });
+
+  it("gives the trail its own line under the title in a wrapping row when asked", () => {
+    const className = trailBlock({ trailBelow: true });
+    expect(className).toContain("max-lg:basis-full");
+    expect(className).toContain("@max-4xl/page:basis-full");
+    expect(trailBlock({})).not.toContain("max-lg:basis-full");
+  });
+
+  it("folds the secondary actions on a narrow page only when asked, and on every phone", async () => {
+    const header = (props: Record<string, unknown>) =>
+      mount(OPageHeader, {
+        props: { title: raw("Models"), ...props },
+        slots: { "actions-overflow": "<button data-test='extra'>Sync</button>" },
+        global: { plugins: [i18n, createRouter({ history: createMemoryHistory(), routes: [] })] },
+      });
+    const folded = (w: VueWrapper) => w.find('[data-test="app-page-header-more-btn"]').exists();
+    mobile.value = false;
+    lgUp.value = false;
+    const asked = header({ foldNarrow: true });
+    const plain = header({});
+    expect(folded(asked)).toBe(true);
+    expect(folded(plain)).toBe(false);
+    lgUp.value = true;
+    await flushPromises();
+    expect(folded(asked)).toBe(false);
+    expect(asked.find('[data-test="extra"]').exists()).toBe(true);
+    mobile.value = true;
+    await flushPromises();
+    expect(folded(plain)).toBe(true);
+    asked.unmount();
+    plain.unmount();
+    mobile.value = false;
   });
 
   it("puts the actions on their own line below xl only when asked", () => {
