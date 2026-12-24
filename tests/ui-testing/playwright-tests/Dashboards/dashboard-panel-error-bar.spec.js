@@ -7,7 +7,7 @@ import fs from "fs";
 import path from "path";
 import PageManager from "../../pages/page-manager";
 import { ingestion } from "./utils/dashIngestion.js";
-import { setupTestDashboard } from "./utils/dashCreation.js";
+import { openStackedPanelWithoutBreakdown } from "./utils/panelErrorHelpers.js";
 import { generateDashboardName } from "./utils/configPanelHelpers.js";
 const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 
@@ -25,16 +25,15 @@ test.afterEach(async ({ page }) => {
   dashboardName = undefined;
 });
 
-// The editor seeds one x and one y field; a stacked chart also needs a breakdown, so Apply reports an error.
-async function openStackedPanelWithoutBreakdown(page, pm) {
-  await setupTestDashboard(page, pm, dashboardName);
-  await pm.dashboardCreate.addPanel();
-  await pm.chartTypeSelector.selectChartType("stacked");
-  await pm.chartTypeSelector.selectStreamType("logs");
-  await pm.chartTypeSelector.selectStream(STREAM);
-  await pm.dashboardPanelActions.addPanelName("Error clear panel");
-  await pm.dashboardPanelActions.applyDashboardBtn();
-  await expect(pm.dashboardPanelValidation.editorErrors).toHaveText(STACKED_ERROR);
+const PANEL_NAME = "Error clear panel";
+
+function openStackedPanel(page, pm) {
+  return openStackedPanelWithoutBreakdown(page, pm, {
+    dashboardName,
+    stream: STREAM,
+    panelName: PANEL_NAME,
+    expectedError: STACKED_ERROR,
+  });
 }
 
 test.describe("Panel editor errors follow the chart type", () => {
@@ -49,7 +48,7 @@ test.describe("Panel editor errors follow the chart type", () => {
     { tag: ["@dashboardPanelErrorBar", "@dashboards", "@P1", "@all"] },
     async ({ page }) => {
       const pm = new PageManager(page);
-      await openStackedPanelWithoutBreakdown(page, pm);
+      await openStackedPanel(page, pm);
 
       await pm.chartTypeSelector.selectChartType("line");
 
@@ -65,7 +64,7 @@ test.describe("Panel editor errors follow the chart type", () => {
     { tag: ["@dashboardPanelErrorBar", "@dashboards", "@P1", "@all"] },
     async ({ page }) => {
       const pm = new PageManager(page);
-      await openStackedPanelWithoutBreakdown(page, pm);
+      await openStackedPanel(page, pm);
 
       await pm.chartTypeSelector.selectChartType("custom_chart");
       await pm.dashboardPage.setCustomChartCode(SAFE_CUSTOM_CHART);
@@ -76,7 +75,7 @@ test.describe("Panel editor errors follow the chart type", () => {
 
       await expect(page).not.toHaveURL(/\/add_panel/);
       await expect(pm.dashboardPanelValidation.panelContainers).toHaveCount(1);
-      await expect(page.getByText("Error clear panel")).toBeVisible();
+      await expect(pm.dashboardPanelValidation.panelByTitle(PANEL_NAME)).toBeVisible();
     },
   );
 
@@ -85,7 +84,7 @@ test.describe("Panel editor errors follow the chart type", () => {
     { tag: ["@dashboardPanelErrorBar", "@dashboards", "@P2", "@all"] },
     async ({ page }) => {
       const pm = new PageManager(page);
-      await openStackedPanelWithoutBreakdown(page, pm);
+      await openStackedPanel(page, pm);
 
       await pm.chartTypeSelector.selectChartType("area-stacked");
       await expect(pm.dashboardPanelValidation.editorErrors).toHaveCount(0);
