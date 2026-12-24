@@ -36,11 +36,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @on:date-change="updateDateTime"
       />
     </Teleport>
-    <!-- A phone header only has room for the title and the date, so the filters become a toolbar row in the body. -->
-    <Teleport to="#o2-page-actions" defer :disabled="isMobile">
+    <!-- A narrow header only has room for the title and the date, so the filters become a toolbar row in the body. -->
+    <Teleport to="#o2-page-actions" defer :disabled="narrowPage">
       <div
         :class="
-          isMobile
+          narrowPage
             ? 'px-page-edge border-border-default flex items-center gap-2 border-b py-2'
             : 'contents'
         "
@@ -462,7 +462,7 @@ import { useI18nTyped } from "@/types/i18n";
 import * as dateUtils from "@/utils/date";
 import DateTime from "@/components/DateTime.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
-import useBreakpoint from "@/composables/useBreakpoint";
+import useNarrowPage from "@/composables/useNarrowPage";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -485,7 +485,7 @@ import type { OTableColumnDef, OTableExposed } from "@/lib/core/Table/OTable.typ
 
 const { t } = useI18nTyped();
 const store = useStore();
-const { isMobile } = useBreakpoint();
+const narrowPage = useNarrowPage();
 
 // Data
 const loading = ref(false);

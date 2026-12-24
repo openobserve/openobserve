@@ -1,5 +1,7 @@
 <template>
-  <div class="pipeline-view-tooltip o2-scroll-container rounded-default h-75 w-125 overflow-auto">
+  <div
+    class="pipeline-view-tooltip o2-scroll-container rounded-default h-75 w-125 max-w-[calc(100vw-2rem)] overflow-auto"
+  >
     <VueFlow
       ref="vueFlowRef"
       v-model:nodes="lockedNodes"

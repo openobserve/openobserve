@@ -41,7 +41,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="telemetry-advisor-services-table"
       >
         <template #toolbar>
-          <div class="min-w-0 flex-1 max-md:min-w-40">
+          <div class="min-w-0 flex-1 max-md:min-w-32">
             <OSearchInput
               v-model="search"
               class="w-full"

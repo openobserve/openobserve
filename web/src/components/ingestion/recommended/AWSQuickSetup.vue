@@ -86,7 +86,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           <div class="min-h-0 overflow-hidden">
             <div class="mt-3">
-              <div class="grid grid-cols-4 gap-x-4 gap-y-2">
+              <div class="grid grid-cols-4 gap-x-4 gap-y-2 max-md:grid-cols-2">
                 <div v-for="service in QUICK_SETUP_SERVICES" :key="service.flag">
                   <OCheckbox
                     v-model="enabledServices"

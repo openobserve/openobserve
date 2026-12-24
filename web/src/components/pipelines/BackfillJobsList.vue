@@ -22,11 +22,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          tick — needed because #o2-page-actions is created by the parent shell
          (Functions.vue) which may not have fully rendered when this component
          mounts on initial page load. -->
-    <!-- A phone header only has room for the title, so the filters become a toolbar row in the body. -->
-    <Teleport to="#o2-page-actions" defer :disabled="isMobile">
+    <!-- A narrow header only has room for the title, so the filters become a toolbar row in the body. -->
+    <Teleport to="#o2-page-actions" defer :disabled="narrowPage">
       <div
         :class="
-          isMobile
+          narrowPage
             ? 'px-page-edge border-border-default flex flex-wrap items-center gap-2 border-b py-2'
             : 'contents'
         "
@@ -37,7 +37,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :placeholder="t('common.status')"
           clearable
           searchable
-          class="w-37.5 max-md:w-32"
+          :class="narrowPage ? 'min-w-32 flex-1' : 'w-37.5'"
           data-test="status-filter"
         />
         <OSelect
@@ -48,7 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :placeholder="t('pipeline.pipelineLabel')"
           clearable
           searchable
-          class="w-62.5 max-md:w-auto max-md:min-w-32 max-md:flex-1"
+          :class="narrowPage ? 'min-w-32 flex-1' : 'w-62.5'"
           data-test="pipeline-filter"
         />
         <OButton variant="outline" size="sm" @click="clearFilters" data-test="clear-filters-btn">
@@ -394,7 +394,7 @@ import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
-import useBreakpoint from "@/composables/useBreakpoint";
+import useNarrowPage from "@/composables/useNarrowPage";
 import OTableColumnToggle from "@/lib/core/Table/sub-components/OTableColumnToggle.vue";
 import useExternalColumnToggle from "@/composables/useExternalColumnToggle";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
@@ -413,7 +413,7 @@ import type { ButtonVariant } from "@/lib/core/Button/OButton.types";
 
 const store = useStore();
 const { t } = useI18nTyped();
-const { isMobile } = useBreakpoint();
+const narrowPage = useNarrowPage();
 
 // Refs
 const qTableRef = ref();
@@ -469,6 +469,7 @@ const columns: OTableColumnDef[] = [
     sortable: true,
     hideable: true,
     size: COL.streamName,
+    minSize: 180,
     meta: { align: "left", flex: true },
   },
   {
@@ -486,7 +487,7 @@ const columns: OTableColumnDef[] = [
     accessorKey: "progress_percent",
     sortable: true,
     hideable: true,
-    size: 400,
+    size: 260,
     meta: { align: "left" },
   },
   {

@@ -38,7 +38,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </FeatureLockExempt>
       <OSelect
-        v-if="lgUp && !isRUMPage && tokenOptions.length > 0"
+        v-if="!narrowPage && !isRUMPage && tokenOptions.length > 0"
         ref="tokenSelectRef"
         v-model="selectedTokenName"
         data-test="ingestion-token-select"
@@ -93,8 +93,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- Pull the strip left (cancel the header's px-4) so the first tab lines
              up with the vertical sub-nav (Kubernetes/…) in the section below. -->
       <div class="-ms-3 w-full">
-        <!-- Below lg the token picker sits above the tabs so the title, search and token button share one row. -->
-        <div v-if="!lgUp && !isRUMPage && tokenOptions.length > 0" class="ms-3 pb-2">
+        <!-- On a narrow page the token picker sits above the tabs so the title, search and token button share one row. -->
+        <div v-if="narrowPage && !isRUMPage && tokenOptions.length > 0" class="ms-3 pb-2">
           <OSelect
             ref="tokenSelectRef"
             v-model="selectedTokenName"
@@ -243,6 +243,7 @@ import { getImageURL } from "@/utils/zincutils";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
+import useNarrowPage from "@/composables/useNarrowPage";
 import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
 import { searchIngestionItems } from "@/utils/ingestionSearchIndex";
 import { awsIntegrations, type AWSIntegration } from "@/utils/awsIntegrations";
@@ -265,7 +266,8 @@ export default defineComponent({
     FeatureLockExempt,
   },
   setup() {
-    const { isMobile, lgUp } = useBreakpoint();
+    const { isMobile } = useBreakpoint();
+    const narrowPage = useNarrowPage();
     const { t } = useI18nTyped();
     const store = useStore();
     const router: any = useRouter();
@@ -637,7 +639,7 @@ export default defineComponent({
 
     return {
       isMobile,
-      lgUp,
+      narrowPage,
       t,
       store,
       router,
