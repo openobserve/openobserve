@@ -19,9 +19,11 @@
           }}
         </span>
       </template>
-      <div class="flex min-h-0 flex-1 gap-0 overflow-hidden max-[68.75rem]:flex-col">
+      <div
+        class="flex min-h-0 flex-1 gap-0 overflow-hidden max-[68.75rem]:flex-col max-[68.75rem]:overflow-y-auto @max-4xl/page:flex-col @max-4xl/page:overflow-y-auto max-[68.75rem]:[&>*]:flex-none max-[68.75rem]:[&>*]:overflow-visible @max-4xl/page:[&>*]:flex-none @max-4xl/page:[&>*]:overflow-visible"
+      >
         <div
-          class="p-page-edge flex min-h-0 min-w-0 flex-[6.5] flex-col gap-3 overflow-auto max-[68.75rem]:flex-[1_1_auto] [&_textarea]:max-h-50 [&_textarea]:overflow-y-auto"
+          class="p-page-edge flex min-h-0 min-w-0 flex-[6.5] flex-col gap-3 overflow-auto max-[68.75rem]:flex-[1_1_auto] @max-4xl/page:flex-[1_1_auto] [&_textarea]:max-h-50 [&_textarea]:overflow-y-auto"
         >
           <!-- Details — job identity only. Kept separate from Evaluation Target
              so each heading actually describes its fields: naming the job and
@@ -123,7 +125,9 @@
             data-test="job-form-sampling-section"
           >
             <div class="flex flex-col gap-3">
-              <div class="grid grid-cols-2 gap-3.5 max-[68.75rem]:grid-cols-1">
+              <div
+                class="grid grid-cols-2 gap-3.5 max-[68.75rem]:grid-cols-1 @max-4xl/page:grid-cols-1"
+              >
                 <div>
                   <OFormSelect
                     name="samplingMode"
@@ -205,7 +209,9 @@
             data-test="job-form-completion-section"
           >
             <div class="flex flex-col gap-3">
-              <div class="grid grid-cols-2 gap-3.5 max-[68.75rem]:grid-cols-1">
+              <div
+                class="grid grid-cols-2 gap-3.5 max-[68.75rem]:grid-cols-1 @max-4xl/page:grid-cols-1"
+              >
                 <div>
                   <OFormInput
                     name="idleWindowSecs"

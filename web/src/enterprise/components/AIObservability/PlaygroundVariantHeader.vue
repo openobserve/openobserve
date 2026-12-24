@@ -10,13 +10,13 @@
 -->
 <template>
   <div
-    class="flex min-w-0 items-center gap-1.5"
+    class="flex min-w-0 items-center gap-1.5 max-md:flex-wrap max-md:justify-end"
     :data-test="`ai-playground-variant-header-${label}`"
   >
     <!-- One grower, not two. A bare spacer beside a `flex-1` select splits the
          free space between them, which stalled the select at half the room it
          could have used and showed the other half as a gap. -->
-    <div class="flex min-w-0 flex-1 items-center gap-1.5">
+    <div class="flex min-w-0 flex-1 items-center gap-1.5 max-md:basis-full">
       <!-- Flexible with a ceiling, not a fixed width: four benches share the
            strip, and a rigid 12.5rem plus the actions overflows a column at its
            min-width. It grows to the same size when there is room. -->
@@ -24,7 +24,7 @@
            the trigger a native tooltip carrying the untruncated pair, which is
            what a narrow bench column needs. -->
       <OSelect
-        class="max-w-50 min-w-0 flex-1"
+        class="max-w-50 min-w-0 flex-1 max-md:max-w-none"
         :model-value="selectedKey"
         :options="modelOptions"
         :placeholder="t('aiObservability.playground.modelPlaceholder')"

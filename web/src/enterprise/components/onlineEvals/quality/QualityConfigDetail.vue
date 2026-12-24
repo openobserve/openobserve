@@ -51,7 +51,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="quality-detail-loading"
     >
       <div
-        class="px-page-edge border-border-default grid shrink-0 grid-cols-2 gap-2.5 border-b py-2 max-lg:grid-cols-1"
+        class="px-page-edge border-border-default grid shrink-0 grid-cols-2 gap-2.5 border-b py-2 max-lg:grid-cols-1 @max-4xl/page:grid-cols-1"
       >
         <OSkeleton v-for="card in 2" :key="card" type="rect" class="h-62 w-full" />
       </div>
@@ -96,7 +96,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template v-else>
       <!-- Two equal cards with the LLM Insights chart height; they stack below lg. -->
       <div
-        class="px-page-edge border-border-default grid shrink-0 grid-cols-2 gap-2.5 border-b py-2 max-lg:grid-cols-1"
+        class="px-page-edge border-border-default grid shrink-0 grid-cols-2 gap-2.5 border-b py-2 max-lg:grid-cols-1 @max-4xl/page:grid-cols-1"
       >
         <LLMPanelCard
           class="min-w-0"

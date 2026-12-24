@@ -76,7 +76,7 @@
       <AiCancelGate keep-mounted data-test="agent-behavior-cancelled">
         <AgentBehaviorPanel
           ref="panelRef"
-          class="min-h-0 flex-1"
+          class="min-h-0 flex-1 overflow-y-auto"
           :scope-ready="scopeReady"
           :source-stream="scopeReady ? effectiveStream : ''"
           :agent-filter="agentFilter"

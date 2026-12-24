@@ -462,6 +462,17 @@ describe("AIObservabilityShell — section rail on a tablet", () => {
     expect(window.localStorage.getItem("o2-ai-rail-collapsed")).toBeNull();
   });
 
+  it("folds the rail on a laptop too, once the open assistant narrows the page", async () => {
+    atWidth(1280);
+    const main = document.createElement("main");
+    main.setAttribute("data-test", "main-content");
+    main.getBoundingClientRect = () => ({ width: 700 }) as DOMRect;
+    document.body.append(main);
+    const wrapper = await mountShell();
+    main.remove();
+    expect(railCollapsed(wrapper)).toBe(true);
+  });
+
   it("keeps the remembered open rail on a desktop", async () => {
     atWidth(1440);
     const wrapper = await mountShell();

@@ -33,9 +33,11 @@
         </span>
       </template>
 
-      <div class="flex min-h-0 flex-1 gap-0 overflow-hidden max-[68.75rem]:flex-col">
+      <div
+        class="flex min-h-0 flex-1 gap-0 overflow-hidden max-[68.75rem]:flex-col max-[68.75rem]:overflow-y-auto @max-4xl/page:flex-col @max-4xl/page:overflow-y-auto max-[68.75rem]:[&>*]:flex-none max-[68.75rem]:[&>*]:overflow-visible @max-4xl/page:[&>*]:flex-none @max-4xl/page:[&>*]:overflow-visible"
+      >
         <div
-          class="flex min-h-0 min-w-0 flex-[6.5] flex-col gap-2 overflow-auto p-2 max-[68.75rem]:flex-[1_1_auto]"
+          class="flex min-h-0 min-w-0 flex-[6.5] flex-col gap-2 overflow-auto p-2 max-[68.75rem]:flex-[1_1_auto] @max-4xl/page:flex-[1_1_auto]"
         >
           <!-- Identity — what this run IS: its name, what it measures, and the
              dataset it is pinned to. The dataset lives here because nothing

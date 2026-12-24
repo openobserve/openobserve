@@ -30,6 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     icon="table-chart"
     bleed
     :scroll="false"
+    overflow-first
   >
     <template #actions>
       <OButton
@@ -42,37 +43,38 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ t("aiObservability.experiments.newButton") }}
       </OButton>
-      <div v-else class="flex items-center gap-2">
-        <OButton
-          variant="outline"
-          size="sm"
-          icon-left="play-arrow"
-          :disabled="!dataset"
-          data-test="ai-dataset-detail-try-playground"
-          @click="openPlayground"
-        >
-          {{ t("aiObservability.datasets.detail.tryInPlayground") }}
-        </OButton>
-        <OButton
-          variant="outline"
-          size="sm"
-          :disabled="!dataset"
-          data-test="ai-dataset-detail-upload-csv"
-          icon-left="file-import"
-          @click="openCsvImport"
-        >
-          {{ t("aiObservability.datasets.detail.csvImport.button") }}
-        </OButton>
-        <OButton
-          variant="primary"
-          size="sm"
-          :disabled="!dataset"
-          data-test="ai-dataset-detail-add-item"
-          @click="openAddItem"
-        >
-          {{ t("aiObservability.datasets.detail.addItem.button") }}
-        </OButton>
-      </div>
+      <OButton
+        v-else
+        variant="primary"
+        size="sm"
+        :disabled="!dataset"
+        data-test="ai-dataset-detail-add-item"
+        @click="openAddItem"
+      >
+        {{ t("aiObservability.datasets.detail.addItem.button") }}
+      </OButton>
+    </template>
+    <template v-if="activeTab !== 'experiments'" #actions-overflow>
+      <OButton
+        variant="outline"
+        size="sm"
+        icon-left="play-arrow"
+        :disabled="!dataset"
+        data-test="ai-dataset-detail-try-playground"
+        @click="openPlayground"
+      >
+        {{ t("aiObservability.datasets.detail.tryInPlayground") }}
+      </OButton>
+      <OButton
+        variant="outline"
+        size="sm"
+        :disabled="!dataset"
+        data-test="ai-dataset-detail-upload-csv"
+        icon-left="file-import"
+        @click="openCsvImport"
+      >
+        {{ t("aiObservability.datasets.detail.csvImport.button") }}
+      </OButton>
     </template>
 
     <template #subnav>

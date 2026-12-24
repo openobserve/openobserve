@@ -36,6 +36,8 @@
       >
         {{ t("aiObservability.experiments.detail.retryFailed") }}
       </OButton>
+    </template>
+    <template #actions-overflow>
       <OButton
         v-if="detail?.experiment.task.type === 'inline_prompt'"
         size="sm"

@@ -39,7 +39,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         size="sm"
         data-test="job-form-budget-enabled"
       />
-      <div v-if="budgetEnabled" class="grid grid-cols-2 gap-3.5 max-[68.75rem]:grid-cols-1">
+      <div
+        v-if="budgetEnabled"
+        class="grid grid-cols-2 gap-3.5 max-[68.75rem]:grid-cols-1 @max-4xl/page:grid-cols-1"
+      >
         <OFormInput
           name="dailyBudgetUsd"
           :label="t('evalSpend.budget.label')"

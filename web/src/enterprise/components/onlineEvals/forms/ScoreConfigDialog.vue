@@ -96,7 +96,7 @@
           <div
             v-for="type in DATA_TYPES"
             :key="type"
-            class="sc-dtype-radio rounded-default min-w-0 flex-1 border transition-[border-color,background] duration-120"
+            class="sc-dtype-radio rounded-default min-w-0 flex-1 border transition-[border-color,background] duration-120 max-md:basis-full"
             :class="[
               formValues.dataType === type
                 ? 'border-accent bg-card-bg-tint'
@@ -139,6 +139,7 @@
             type="number"
             size="sm"
             field-width="xs"
+            class="max-md:min-w-0 max-md:flex-1"
             data-test="score-config-min-input"
           />
           <span class="text-text-secondary text-2xs">{{
@@ -149,6 +150,7 @@
             type="number"
             size="sm"
             field-width="xs"
+            class="max-md:min-w-0 max-md:flex-1"
             data-test="score-config-max-input"
           />
         </div>

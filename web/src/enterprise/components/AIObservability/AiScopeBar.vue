@@ -48,7 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           v-if="showStream"
           :data-test="`${dataTest}-stream-selector`"
-          class="w-64 flex-shrink-0"
+          class="w-64 flex-shrink-0 max-md:min-w-35 max-md:flex-1"
         >
           <OSkeleton type="text" v-if="showStreamSkeleton && !streamsLoaded" class="h-8.5 w-full" />
           <OSelect
@@ -74,7 +74,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template v-else>
         <OSkeleton v-if="agentSkeleton && !agentsLoaded" type="text" class="h-8.5 w-64" />
         <template v-else>
-          <div class="w-40 flex-shrink-0">
+          <div class="w-40 flex-shrink-0 max-md:min-w-35 max-md:flex-1">
             <OSelect
               :model-value="envValue"
               :label="t('aiObservability.scope.env')"
@@ -87,7 +87,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @update:model-value="onEnvPick"
             />
           </div>
-          <div class="w-64 flex-shrink-0" :data-test="`${dataTest}-agent-selector`">
+          <div
+            class="w-64 flex-shrink-0 max-md:min-w-35 max-md:flex-1"
+            :data-test="`${dataTest}-agent-selector`"
+          >
             <OSelect
               ref="agentSelectRef"
               :model-value="pickedName"
@@ -102,7 +105,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @update:model-value="onAgentPick"
             />
           </div>
-          <div v-if="showVersion" class="w-40 flex-shrink-0">
+          <div v-if="showVersion" class="w-40 flex-shrink-0 max-md:min-w-35 max-md:flex-1">
             <OSelect
               :model-value="selectedVersion"
               :label="t('aiObservability.scope.version')"
@@ -115,7 +118,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @update:model-value="onVersionPick"
             />
           </div>
-          <div v-if="agentStreamOptions.length > 1" class="w-56 flex-shrink-0">
+          <div
+            v-if="agentStreamOptions.length > 1"
+            class="w-56 flex-shrink-0 max-md:min-w-35 max-md:flex-1"
+          >
             <OSelect
               :model-value="shownStream"
               :label="t('aiObservability.scope.stream')"
@@ -133,7 +139,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
 
     <template v-else>
-      <div v-if="showStream" :data-test="`${dataTest}-stream-selector`" class="w-56 flex-shrink-0">
+      <div
+        v-if="showStream"
+        :data-test="`${dataTest}-stream-selector`"
+        class="w-56 flex-shrink-0 max-md:min-w-35 max-md:flex-1"
+      >
         <OSkeleton type="text" v-if="showStreamSkeleton && !streamsLoaded" class="h-8.5 w-full" />
         <OSelect
           v-else
@@ -148,7 +158,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </div>
 
-      <div class="w-64 flex-shrink-0" :data-test="`${dataTest}-agent-selector`">
+      <div
+        class="w-64 flex-shrink-0 max-md:min-w-35 max-md:flex-1"
+        :data-test="`${dataTest}-agent-selector`"
+      >
         <!-- A locked page never loads agents, so the lock goes before the loading skeleton. -->
         <OTooltip
           v-if="agentLocked"
@@ -184,7 +197,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </template>
 
-    <div v-if="envShown && !cascadeRow" class="w-40 flex-shrink-0">
+    <div v-if="envShown && !cascadeRow" class="w-40 flex-shrink-0 max-md:min-w-35 max-md:flex-1">
       <OSelect
         :model-value="envValue"
         :label="t('aiObservability.scope.env')"
