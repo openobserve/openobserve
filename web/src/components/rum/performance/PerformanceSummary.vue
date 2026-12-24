@@ -180,10 +180,6 @@ export default defineComponent({
   },
   emits: ["variablesManagerReady"],
   setup(props, { emit }) {
-    // onMounted(async () => {
-    //   await loadDashboard();
-    // });
-
     const performanceChartsRef = ref(null);
     const isLoading: Ref<boolean[]> = ref([]);
 
@@ -197,7 +193,6 @@ export default defineComponent({
       presentFields,
       platforms,
       showEmptyState,
-      wasFiltered,
       ensureRumSchema,
     } = useRumPerformanceTab(overviewDashboard, pageRange);
 
@@ -409,7 +404,6 @@ export default defineComponent({
       retrySchema,
       schemaResolved,
       showEmptyState,
-      wasFiltered,
       goBackToDashboardList,
       addPanelData,
       t,

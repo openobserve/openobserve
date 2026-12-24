@@ -1946,7 +1946,7 @@ export default defineComponent({
     const libraryScopePick = ref<StarterScope | null>(null);
     watch(libraryOpen, () => (libraryScopePick.value = null));
     const libraryDetail = ref<AlertLibraryEntry | null>(null);
-    const libraryPane = ref<{ apply: () => Promise<void>; hasNote: boolean } | null>(null);
+    const libraryPane = ref<{ apply: () => Promise<void> } | null>(null);
     const libraryNote = ref<HTMLElement | null>(null);
     watch(libraryOpen, (open) => {
       if (!open) libraryDetail.value = null;
@@ -3316,7 +3316,6 @@ export default defineComponent({
       jsonDock,
       onStarterCreated,
       confirmLeave: () => alertEditorDraft.draft.confirmLeave(),
-      alertAutoName,
       headerModeLabel,
       isAnomalyDetectionEnabled,
       anomalyNoticeBadge,

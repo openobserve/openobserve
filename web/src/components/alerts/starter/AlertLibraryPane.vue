@@ -880,7 +880,7 @@ const entriesById = (ids: string[]): AlertLibraryEntry[] => {
   return entries.value.filter((entry) => wanted.has(entry.id));
 };
 
-defineExpose({ entriesById, apply: applyDetail, hasNote });
+defineExpose({ entriesById, apply: applyDetail });
 
 onMounted(() => load());
 </script>

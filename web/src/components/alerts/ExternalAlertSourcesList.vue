@@ -343,7 +343,7 @@ import { alertSourcesQuery } from "@/services/alert_sources.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import { defineComponent, getCurrentInstance } from "vue";
 import { useStore } from "vuex";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { useI18nTyped } from "@/types/i18n";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -436,7 +436,7 @@ export default defineComponent({
       },
     ]);
 
-    return { store, t, raw };
+    return { store, t };
   },
   data() {
     return {

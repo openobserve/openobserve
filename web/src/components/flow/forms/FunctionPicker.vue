@@ -293,5 +293,5 @@ const submit = async () => {
   return { name: values.selectedFunction, after_flatten: !!values.afterFlattening };
 };
 
-defineExpose({ submit, createNewFunction, form });
+defineExpose({ submit, form });
 </script>
