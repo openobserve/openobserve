@@ -188,7 +188,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </template>
                   </OToggleGroup>
                   <!-- flex-1 is basis-0, so below lg the full-width basis is what wraps the input before its scope chips spill. -->
-                  <div class="min-w-0 flex-1 md:min-w-48 md:max-lg:basis-full">
+                  <div class="min-w-0 flex-1 md:min-w-72 md:max-lg:basis-full">
                     <OInput
                       v-model="dynamicQueryModel"
                       :placeholder="
@@ -241,7 +241,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :options="availableTags"
                     :placeholder="t('alerts.tagFilter')"
                     data-test="alert-list-tag-filter"
-                    class="min-w-0 md:w-52"
+                    class="min-w-0 max-md:order-1 max-md:basis-full md:w-52"
                   />
                   <OStatStrip
                     :items="summaryStats"

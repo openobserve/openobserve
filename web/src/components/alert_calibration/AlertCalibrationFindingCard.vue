@@ -165,7 +165,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </ul>
       </div>
 
-      <div v-if="lagLists.length" class="grid gap-3 lg:grid-cols-2">
+      <div v-if="lagLists.length" class="grid gap-3 lg:grid-cols-2 lg:@max-4xl/page:grid-cols-1">
         <div
           v-for="list in lagLists"
           :key="list.column"

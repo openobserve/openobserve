@@ -128,8 +128,8 @@
         :title="t('alerts.runbook')"
         data-test="alerts-alertdetail-runbook"
       >
-        <!-- Icons only on a phone, so the header's actions stay on one row. -->
-        <span class="max-sm:hidden">{{ t("alerts.runbook") }}</span>
+        <!-- Icons only on a narrow page, so the header's actions leave the alert's name its room. -->
+        <span class="max-lg:sr-only @max-4xl/page:sr-only">{{ t("alerts.runbook") }}</span>
       </OButton>
       <OTooltip
         v-if="!unavailable && autoResolve.shown"
@@ -143,10 +143,13 @@
             icon-left="build"
             :disabled="!!triageBlocked"
             :aria-label="t('alerts.autoresolve.triage')"
+            class="max-lg:min-w-0! max-lg:px-3! @max-4xl/page:min-w-0! @max-4xl/page:px-3!"
             data-test="alerts-alertdetail-autoresolve-triage"
             @click="autoResolve.open(autoResolveRow, 'triage')"
           >
-            <span class="max-sm:hidden">{{ t("alerts.autoresolve.triage") }}</span>
+            <span class="max-lg:sr-only @max-4xl/page:sr-only">{{
+              t("alerts.autoresolve.triage")
+            }}</span>
           </OButton>
         </span>
       </OTooltip>

@@ -33,6 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             dataTest: 'add-alert-back-btn',
           }"
           title-overflow="visible"
+          :trail-below="isEditing"
         >
           <!-- The one place the name is set; a saved alert keeps its name. -->
           <template #title>
@@ -1083,7 +1084,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <div
-        class="border-border-default flex shrink-0 items-center justify-end gap-2 border-t px-3 py-2.5"
+        class="border-border-default flex shrink-0 items-center justify-end gap-2 border-t px-3 py-2.5 max-md:flex-wrap"
         data-test="add-alert-footer"
       >
         <div class="me-auto flex min-w-0 flex-1 items-center gap-4">
@@ -1191,6 +1192,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OInlineNotice
           v-else-if="nobodyTold && !silentAutoObserveDraft"
           variant="warning"
+          class="max-md:basis-full"
           :text="t('alertStarter.whoToTell.nobodyTold')"
           data-test="add-alert-nobody-told"
         />
