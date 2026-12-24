@@ -2099,12 +2099,16 @@ export function usePanelDrilldown({
           // always, go to view dashboard page
           currentUrl += "/dashboards/view?";
 
-          // if pass all variables in url
-          currentUrl += drilldownData.data.passAllVariables
-            ? new URLSearchParams(passedQuery).toString()
-            : "";
-
           const url = new URL(currentUrl);
+
+          // The router holds a repeated key as an array, and new URLSearchParams(query) would join it into one value.
+          if (drilldownData.data.passAllVariables) {
+            Object.entries(passedQuery).forEach(([key, value]) => {
+              (Array.isArray(value) ? value : [value]).forEach((item) =>
+                url.searchParams.append(key, item),
+              );
+            });
+          }
 
           // set variables provided by user
           drilldownData.data.variables.forEach((variable: any) => {
