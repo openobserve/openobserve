@@ -17,11 +17,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="search-bar-component flex h-full flex-col pb-px" id="searchBarComponent">
     <div
-      class="border-border-default lg:h-toolbar-row m-0! flex w-full items-center justify-between border-b p-1.5 max-lg:flex-wrap max-lg:gap-y-1"
+      class="border-border-default lg:h-toolbar-row m-0! flex w-full items-center justify-between border-b p-1.5 max-lg:flex-wrap max-lg:gap-y-1 max-md:gap-x-2"
+      :class="tightToolbar ? 'h-auto! flex-wrap gap-y-1' : ''"
     >
       <div
         ref="toolbarLeftRef"
-        class="flex min-w-0 flex-1 flex-row items-center gap-2 max-lg:w-full max-lg:flex-none max-lg:flex-wrap max-lg:gap-y-1"
+        class="flex min-w-0 flex-1 flex-row items-center gap-2 max-lg:flex-wrap max-lg:gap-y-1 max-md:-order-1 max-md:min-w-[calc(100%-2.75rem)] md:max-lg:w-full md:max-lg:flex-none"
+        :class="tightToolbar ? 'w-full flex-none' : ''"
       >
         <!-- Clips its overflow so More, a shrink-0 sibling, is never clipped. -->
         <div
@@ -358,14 +360,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- Right toolbar — persistent wrapper so toolbarRightRef is always observable -->
       <div
         ref="toolbarRightRef"
-        class="flex flex-shrink-0 items-center max-lg:w-full max-lg:justify-end"
+        class="ms-auto flex flex-shrink-0 items-center max-lg:w-full max-lg:justify-end"
+        :class="
+          searchObj.meta.searchMode !== 'service-graph' &&
+          searchObj.meta.searchMode !== 'services-catalog'
+            ? 'max-md:contents'
+            : ''
+        "
       >
         <div
           v-if="
             searchObj.meta.searchMode !== 'service-graph' &&
             searchObj.meta.searchMode !== 'services-catalog'
           "
-          class="flex items-center gap-2 max-lg:w-full max-lg:flex-wrap max-lg:justify-end max-lg:gap-y-1"
+          class="flex items-center gap-2 max-lg:w-full max-lg:flex-wrap max-lg:justify-end max-lg:gap-y-1 max-md:contents"
         >
           <OPageHeaderStatus />
           <OTag
@@ -527,7 +535,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <template #trigger>
               <OButton
                 data-test="traces-search-bar-more-actions-btn"
-                class="hover:bg-interactive-hover-bg! size-[2.125rem]!"
+                class="hover:bg-interactive-hover-bg! size-[2.125rem]! max-md:-order-1"
                 variant="outline"
                 size="icon-toolbar"
               >
@@ -927,6 +935,7 @@ import config from "@/aws-exports";
 import { useToolbarResponsive } from "@/composables/useToolbarResponsive";
 import { useToolbarPins } from "@/composables/useToolbarPins";
 import useBreakpoint from "@/composables/useBreakpoint";
+import { useMainWidth } from "@/composables/useMainWidth";
 import useSqlSuggestions from "@/composables/useSuggestions";
 import { pageValuesSetting, pageValuesWindow } from "@/composables/fieldValueStore";
 import { applyFilterTerm, removeFieldCondition } from "@/utils/traces/filterUtils";
@@ -2102,6 +2111,12 @@ export default defineComponent({
       { flush: "pre" },
     );
     const { lgUp } = useBreakpoint();
+    // Under this width a laptop's one-row toolbar cuts the view switch, so it wraps as it does below lg.
+    const TIGHT_TOOLBAR_PX = 760;
+    const mainWidthPx = useMainWidth();
+    const tightToolbar = computed(
+      () => lgUp.value && mainWidthPx.value > 0 && mainWidthPx.value < TIGHT_TOOLBAR_PX,
+    );
     const { isPinned, togglePin } = useToolbarPins("traces");
 
     const isSearchMode = computed(
@@ -2278,6 +2293,7 @@ export default defineComponent({
       drillDownBlockedReason,
       activeView,
       isSearchMode,
+      tightToolbar,
       isPinned,
       togglePin,
       showPinnedMetrics,
