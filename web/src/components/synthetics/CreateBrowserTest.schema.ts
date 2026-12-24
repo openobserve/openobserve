@@ -25,7 +25,7 @@ import type { AssertionKind } from "@/types/synthetics";
  * the step it is about — "Selector is required" on a twenty-step journey is a
  * scavenger hunt.
  */
-type Translate = (_key: string, _params?: Record<string, unknown>) => string;
+export type Translate = (_key: string, _params?: Record<string, unknown>) => string;
 
 /** The locator bundle, as it sits on an editor step. */
 const compositePartSchema = z.object({ value: z.string(), relation: z.string().optional() });
@@ -52,12 +52,15 @@ const isPlainHttpUrl = (value: string): boolean => {
   }
 };
 
-/** The Navigate-step rule: a plain http(s) URL, or a template the server's `check_http_url` accepts. */
-const httpUrlOrTemplate = (t: Translate) =>
+/** A plain http(s) URL or, once it holds `{{`, a template: `new URL` alone would pass a malformed one. */
+export const httpUrlOrTemplate = (
+  t: Translate,
+  requiredMessage = t("synthetics.validation.urlRequired"),
+) =>
   z
     .string()
-    .min(1, t("synthetics.validation.urlRequired"))
-    .refine((v) => isPlainHttpUrl(v) || (v.includes("{{") && isHttpUrlTemplate(v)), {
+    .min(1, requiredMessage)
+    .refine((v) => (v.includes("{{") ? isHttpUrlTemplate(v) : isPlainHttpUrl(v)), {
       message: t("synthetics.validation.urlInvalid"),
     });
 

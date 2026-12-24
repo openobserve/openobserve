@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// Synthetics create — HTTP; the protocol flow has no client-side validation, so 400s land in a toast.
+// Synthetics create — HTTP.
 
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
@@ -89,33 +89,29 @@ test.describe('Synthetics create — HTTP', { tag: ['@synthetics', '@all'] }, ()
     ]);
   });
 
-  test('server rejects missing name, target and locations', { tag: ['@P1'] }, async ({ page }, testInfo) => {
+  test('the form marks a missing name, target and locations and does not save', { tag: ['@P1'] }, async ({ page }, testInfo) => {
     const name = uniqueName('invalid', testInfo);
-    testLogger.info('Opening the HTTP create form without a name');
+    testLogger.info('Saving a blank HTTP form');
     await pm.syntheticsCreatePage.gotoCreate(ORG, 'http');
+    await pm.syntheticsCreatePage.expectSaveBlockedBy(['name', 'target', 'locations']);
     await pm.syntheticsCreatePage.fillTarget('https://example.com');
     await pm.syntheticsCreatePage.selectLocation(locationId);
 
     testLogger.info('Verifying save without a name is rejected');
-    const noName = await pm.syntheticsCreatePage.saveCapturingResponse();
-    expect(noName.status).toBe(400);
-    await pm.syntheticsCreatePage.expectToast('name: must not be empty');
+    // Typing a name clears the first save's error, so only a new save can show it again.
+    await pm.syntheticsCreatePage.fillName(name);
+    await pm.syntheticsCreatePage.fillName('');
+    await pm.syntheticsCreatePage.expectSaveBlockedBy(['name']);
 
     testLogger.info('Verifying save without a target is rejected');
     await pm.syntheticsCreatePage.fillName(name);
     await pm.syntheticsCreatePage.fillTarget('');
-    const noTarget = await pm.syntheticsCreatePage.saveCapturingResponse();
-    expect(noTarget.status).toBe(400);
-    await pm.syntheticsCreatePage.expectToast('target');
+    await pm.syntheticsCreatePage.expectSaveBlockedBy(['target']);
 
     testLogger.info('Verifying save without a location is rejected');
     await pm.syntheticsCreatePage.fillTarget('https://example.com');
     await pm.syntheticsCreatePage.deselectLocation(locationId);
-    const noLocation = await pm.syntheticsCreatePage.saveCapturingResponse();
-    expect(noLocation.status).toBe(400);
-    await pm.syntheticsCreatePage.expectToast('locations');
-
-    expect(await findCheckByName(page, name)).toBeNull();
+    await pm.syntheticsCreatePage.expectSaveBlockedBy(['locations']);
   });
 
   test('cancelling a dirty form asks before leaving', { tag: ['@P1'] }, async ({ page }, testInfo) => {
