@@ -4,8 +4,6 @@ const PageManager = require('../../../pages/page-manager.js');
 const { createReportViaApi } = require('../../../pages/reportsPages/reportCreation.js');
 
 const LIST_API = /\/api\/v2\/[^/]+\/reports(\?.*)?$/;
-const LOAD_ERROR = '[data-test="report-list-load-error"]';
-const RETRY_ACTION = '[data-test="o2-empty-state-action-retry"]';
 
 test.describe("Reports list load error (#18393)", () => {
   let pm;
@@ -40,15 +38,14 @@ test.describe("Reports list load error (#18393)", () => {
 
     await pm.reportsPage.navigateToReports();
 
-    // Retries on the 500 delay the error state, hence the long timeout.
-    await expect(page.locator(LOAD_ERROR)).toBeVisible({ timeout: 40000 });
+    await pm.reportsPage.expectListLoadError();
     await expect(pm.reportsPage.reportRow(reportName)).toHaveCount(0);
 
     await page.unroute(LIST_API);
-    await page.locator(LOAD_ERROR).locator(RETRY_ACTION).click();
+    await pm.reportsPage.retryListLoad();
 
     await pm.reportsPage.expectReportListed(reportName);
-    await expect(page.locator(LOAD_ERROR)).toHaveCount(0);
+    await pm.reportsPage.expectNoListLoadError();
   });
 
   test("a successful but empty list shows no load error", {
@@ -62,7 +59,7 @@ test.describe("Reports list load error (#18393)", () => {
 
     await pm.reportsPage.navigateToReports();
 
-    await expect(page.locator('[data-test="o2-empty-state"]').first()).toBeVisible({ timeout: 20000 });
-    await expect(page.locator(LOAD_ERROR)).toHaveCount(0);
+    await pm.reportsPage.expectListEmptyState();
+    await pm.reportsPage.expectNoListLoadError();
   });
 });
