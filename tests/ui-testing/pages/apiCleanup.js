@@ -960,6 +960,37 @@ class APICleanup {
     }
 
     /**
+     * Create a pipeline from a full payload.
+     * @param {object} payload - Pipeline body
+     * @returns {Promise<string>} The new pipeline id
+     */
+    async createPipelineFromPayload(payload) {
+        const res = await this._fetch(`${this.baseUrl}/api/${this.org}/pipelines`, {
+            method: 'POST',
+            headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) throw new Error(`createPipelineFromPayload: HTTP ${res.status} — ${await res.text()}`);
+        return (await res.json()).id;
+    }
+
+    /**
+     * Create a composite alert in a folder from a full payload.
+     * @param {string} folderId
+     * @param {object} payload - Composite alert body
+     * @returns {Promise<string>} The new alert id
+     */
+    async createCompositeAlert(folderId, payload) {
+        const res = await this._fetch(`${this.baseUrl}/api/v2/${this.org}/alerts?folder=${folderId}`, {
+            method: 'POST',
+            headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) throw new Error(`createCompositeAlert: HTTP ${res.status} — ${await res.text()}`);
+        return (await res.json()).id;
+    }
+
+    /**
      * Delete a single pipeline
      * @param {string} pipelineId - The pipeline ID
      * @returns {Promise<Object>} Deletion result
