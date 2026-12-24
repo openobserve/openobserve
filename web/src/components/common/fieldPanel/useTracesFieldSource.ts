@@ -87,7 +87,7 @@ export interface TracesFieldSourceOptions {
 export interface TracesFieldSource extends FieldPanelSource {
   /** Fetches every open field again once the page has the new stream's fields and query. */
   refreshOpenFieldValues: () => void;
-  /** Records the query a run sends, so open fields can be compared with it, and stops every refresh. */
+  /** Records the query a run sends, so open fields can be compared with it. */
   noteRun: (run?: { manual?: boolean }) => void;
   /** Called once the noted run brought results: every count from before the latest manual run is stale. */
   landRun: () => void;
@@ -471,7 +471,6 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
       fromPerField.value[name] = request.offset;
       keywordPerField.value[name] = request.keyword;
     },
-    cancelRequest: cancelFieldStream,
   });
   const { clearStatus } = counts;
 
@@ -602,12 +601,10 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     }
   };
 
-  // Traces has no auto-refresh runs, so every run stops a refresh for the query before it.
   const noteRun = ({ manual = false } = {}) => {
     lastRun.value = liveContext();
     runUnsettled = true;
     if (manual) manualRuns++;
-    counts.stopRecounts();
   };
 
   // An auto run that replaced a manual one before it finished still brings rows newer than the user's click.

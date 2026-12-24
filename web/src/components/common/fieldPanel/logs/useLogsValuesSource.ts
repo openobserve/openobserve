@@ -51,7 +51,7 @@ export interface LogsValuesSource {
   valuesRequest: (field: PanelField) => ValuesRequest;
   /** The text the field's list is filtered by. */
   valueSearchTerm: (name: string) => string;
-  /** Records what a starting run asks and returns the run's id; nothing reads it until that run succeeds. Any run but a tick stops every refresh. */
+  /** Records what a starting run asks and returns the run's id; nothing reads it until that run succeeds. */
   noteRun: (run?: RunOrigin) => number;
   /** The run with this id brought results: it becomes the last run and, unless it was an auto-refresh tick, marks each open field read from another query or before the user's own run. */
   markStaleFields: (id: number) => void;
@@ -195,7 +195,6 @@ export function useLogsValuesSource(deps: LogsValuesDeps): LogsValuesSource {
       pinnedWholeStream.value[name] = request.wholeStream;
       pinnedManualRun[name] = request.manualRun;
     },
-    cancelRequest: cancelFieldStream,
     askedNothing: (name) => !payloadsPerField.value[name]?.length,
   });
 
@@ -338,7 +337,6 @@ export function useLogsValuesSource(deps: LogsValuesDeps): LogsValuesSource {
   );
 
   const noteRun = ({ tick = false, manual = false }: RunOrigin = {}) => {
-    if (!tick) counts.stopRecounts();
     let context: RunContext | null;
     try {
       context = liveContext();

@@ -196,7 +196,7 @@ describe("Logs Index: field counts follow the grid runs", { timeout: 30000 }, ()
     if (landed) expect(markStaleFields).toHaveBeenCalledWith(lastNoted());
   });
 
-  it("stops a field's refresh when the user runs a search, and marks its old counts", async () => {
+  it("lets a field's refresh finish when a search starts, and marks it once that search lands", async () => {
     const { fieldSource, searchObj } = wrapper.vm;
     const message = { name: "message", isSchemaField: true, showValues: true, streams: ["app"] };
     const answer = (key: string) => {
@@ -219,11 +219,14 @@ describe("Logs Index: field counts follow the grid runs", { timeout: 30000 }, ()
     expect(fieldSource.valuesStatus(message)).toBe("stale");
     fieldSource.refreshValues("message");
     expect(fieldSource.valuesStatus(message)).toBe("refreshing");
-    wrapper.vm.autoRun.engine.requestRun("explicit");
+    wrapper.vm.autoRun.engine.requestRun("run");
     await vi.waitFor(() => expect(searchHits()).toHaveLength(3));
+    expect(fieldSource.valuesStatus(message)).toBe("refreshing");
+    await answer("new");
+    expect(fieldSource.fieldValues.value.message.values).toEqual([{ key: "new", count: 1 }]);
+    expect(fieldSource.valuesStatus(message)).toBeNull();
+    await deliver();
     expect(fieldSource.valuesStatus(message)).toBe("stale");
-    await answer("late");
-    expect(fieldSource.fieldValues.value.message.values).toEqual([{ key: "old", count: 1 }]);
   });
 
   it("notes an auto-refresh tick as one, and a run the user starts as theirs", async () => {

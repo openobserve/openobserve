@@ -122,7 +122,7 @@ describe("DurationPercentilesBody", () => {
     expect(percentilesMock.fetchPercentiles).toHaveBeenCalledTimes(1);
   });
 
-  it("stops a refresh without asking again when the request goes back to the numbers shown", async () => {
+  it("asks nothing again when the request goes back to the numbers shown", async () => {
     wrapper = mount(DurationPercentilesBody, { props: { request: request() } });
     percentilesMock.fetchPercentiles.mock.calls[0][1]();
     await wrapper.setProps({ request: request({ whereClause: "a = 1" }) });
@@ -157,25 +157,6 @@ describe("DurationPercentilesBody", () => {
     expect(wrapper.emitted("load-state")).toEqual([
       [{ isLoading: true, hasValues: true, errMsg: "" }],
     ]);
-  });
-
-  it("stops loading when its field turns failed on the same request, not when the request changed too", async () => {
-    wrapper = mount(DurationPercentilesBody, {
-      props: { request: request(), status: "refreshing" },
-    });
-    state.isLoading.value = true;
-    percentilesMock.cancelFetch.mockClear();
-    percentilesMock.fetchPercentiles.mockClear();
-    await wrapper.setProps({ status: "failed" });
-    expect(percentilesMock.cancelFetch).toHaveBeenCalledTimes(1);
-    expect(percentilesMock.fetchPercentiles).not.toHaveBeenCalled();
-    expect(state.errMsg.value).toBe("Failed to load percentiles");
-    await wrapper.setProps({ status: "refreshing", request: request({ attempt: 1 }) });
-    percentilesMock.cancelFetch.mockClear();
-    percentilesMock.fetchPercentiles.mockClear();
-    await wrapper.setProps({ status: "failed", request: request({ attempt: 2 }) });
-    expect(percentilesMock.cancelFetch).toHaveBeenCalledTimes(1);
-    expect(percentilesMock.fetchPercentiles).toHaveBeenCalledTimes(1);
   });
 
   it("marks old numbers without a line of its own, with the spinner only while there are none", async () => {

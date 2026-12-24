@@ -126,7 +126,7 @@ let shownKey: string | null = null;
 function load() {
   cancelFetch();
   const key = requestKey();
-  // A refresh that failed or was stopped goes back to the request whose numbers are still shown.
+  // A failed refresh goes back to the request whose numbers are still shown.
   if (key === shownKey) {
     errMsg.value = "";
     return;
@@ -161,15 +161,7 @@ function emitFilter(op: ">=" | "<=", value: number | null) {
 onMounted(load);
 
 // Compared by value: the parent builds a fresh request object on every render.
-// A failed status on the same request means a run stopped this load, which the request alone cannot tell.
-watch([requestKey, () => props.status], ([key, status], [oldKey]) => {
-  if (key !== oldKey) {
-    load();
-  } else if (status === "failed" && isLoading.value) {
-    cancelFetch();
-    errMsg.value = t("traces.failedToLoadPercentiles");
-  }
-});
+watch(requestKey, load);
 
 onBeforeUnmount(cancelFetch);
 </script>
