@@ -1,8 +1,15 @@
 // Backs dashboard-custom-chart-context.spec.js (openobserve#15825).
 import { expect } from "@playwright/test";
 import { ORG, createDashboard } from "../../playwright-tests/utils/dashboard-auto-run-fixtures.js";
+import {
+  VARIABLE,
+  customChartPanel,
+  rowLayout,
+  namespaceVariable,
+} from "../../playwright-tests/utils/custom-chart-fixtures.js";
 
 const RENDER_TIMEOUT = 30000;
+const SINGLE_PANEL_ID = "p_chart";
 
 export default class DashboardCustomChart {
   // Shares PageManager's DashboardAutoRun, whose run tracking starts in openDashboardWith.
@@ -41,6 +48,21 @@ export default class DashboardCustomChart {
     this.autoRun.trackRuns();
     await this.autoRun.openDashboard(ORG(), id, panels.map((panel) => panel.id), period);
     return id;
+  }
+
+  /** Opens a dashboard with one custom chart, whose search key is "chart", and returns that chart. */
+  async openDashboardWithOneChart(name) {
+    await this.openDashboardWith({
+      name,
+      panels: [customChartPanel(SINGLE_PANEL_ID, "chart", { layout: rowLayout(0) })],
+      variables: [namespaceVariable()],
+    });
+    return this.panelChart(SINGLE_PANEL_ID);
+  }
+
+  async selectNamespaceWithoutApplying(namespace) {
+    await this.autoRun.scopedVariables.changeVariableValue(VARIABLE, { optionText: namespace });
+    await this.autoRun.expectRefreshVariant("pending");
   }
 
   async setStoredTimezone(timezone) {

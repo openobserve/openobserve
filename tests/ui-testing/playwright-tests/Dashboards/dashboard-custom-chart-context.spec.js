@@ -50,23 +50,9 @@ test.describe('Custom chart context', { tag: ['@dashboards', '@customChartContex
     await deleteCreatedDashboards();
   });
 
-  async function openOneChart(name) {
-    await customChart.openDashboardWith({
-      name,
-      panels: [customChartPanel('p_chart', 'chart', { layout: rowLayout(0) })],
-      variables: [namespaceVariable()],
-    });
-    return customChart.panelChart('p_chart');
-  }
-
-  async function applyNamespace() {
-    await pm.dashboardVariablesScoped.changeVariableValue(VARIABLE, { optionText: NAMESPACE });
-    await autoRun.expectRefreshVariant('pending');
-  }
-
   test('chart code gets the variables, queried time range, timezone and theme', { tag: ['@smoke', '@P0'] }, async () => {
     await customChart.setStoredTimezone('Asia/Tokyo');
-    const chart = await openOneChart('cc_context');
+    const chart = await customChart.openDashboardWithOneChart('cc_context');
 
     await customChart.expectContext(chart, { variables: { [VARIABLE]: null }, timezone: 'Asia/Tokyo', theme: 'light' });
     await customChart.expectHasData(chart);
@@ -76,11 +62,11 @@ test.describe('Custom chart context', { tag: ['@dashboards', '@customChartContex
   });
 
   test('a variable reaches the chart code only once it is applied', { tag: ['@P0'] }, async () => {
-    const chart = await openOneChart('cc_variable');
+    const chart = await customChart.openDashboardWithOneChart('cc_variable');
     await customChart.expectContext(chart, { variables: { [VARIABLE]: null } });
     const runs = await autoRun.settledRunCount('chart');
 
-    await applyNamespace();
+    await customChart.selectNamespaceWithoutApplying(NAMESPACE);
     await autoRun.expectNoNewRun('chart', runs);
     await customChart.expectContext(chart, { variables: { [VARIABLE]: null } });
 
@@ -90,7 +76,7 @@ test.describe('Custom chart context', { tag: ['@dashboards', '@customChartContex
   });
 
   test('chart code cannot change the context', { tag: ['@P1'] }, async () => {
-    const chart = await openOneChart('cc_read_only');
+    const chart = await customChart.openDashboardWithOneChart('cc_read_only');
 
     await customChart.expectContextUnchangedByChartCode(chart);
   });
@@ -154,16 +140,16 @@ test.describe('Custom chart context', { tag: ['@dashboards', '@customChartContex
     await customChart.expectTimeRangeOfLastSearch(first, 'first');
     await autoRun.expectNoNewRun('second', secondRuns);
 
-    await applyNamespace();
+    await customChart.selectNamespaceWithoutApplying(NAMESPACE);
     await autoRun.clickRefresh();
     await customChart.expectContext(first, { variables: { [VARIABLE]: NAMESPACE } });
     await customChart.expectContext(second, { variables: { [VARIABLE]: NAMESPACE } });
   });
 
   test('the full screen chart gets the applied variables and the theme', { tag: ['@P1'] }, async () => {
-    const chart = await openOneChart('cc_fullscreen');
+    const chart = await customChart.openDashboardWithOneChart('cc_fullscreen');
     await customChart.expectContext(chart, { variables: { [VARIABLE]: null } });
-    await applyNamespace();
+    await customChart.selectNamespaceWithoutApplying(NAMESPACE);
     await autoRun.clickRefresh();
     await customChart.expectContext(chart, { variables: { [VARIABLE]: NAMESPACE } });
     await pm.themePage.switchToDarkMode();
@@ -175,7 +161,7 @@ test.describe('Custom chart context', { tag: ['@dashboards', '@customChartContex
   });
 
   test('the panel editor preview gets the context and follows the theme', { tag: ['@P1'] }, async () => {
-    const chart = await openOneChart('cc_editor');
+    const chart = await customChart.openDashboardWithOneChart('cc_editor');
     await customChart.expectHasData(chart);
 
     await pm.dashboardPanelEdit.editPanel('p_chart');
