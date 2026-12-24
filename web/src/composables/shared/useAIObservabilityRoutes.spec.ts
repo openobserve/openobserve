@@ -34,6 +34,9 @@ describe("useAIObservabilityRouteChildren — online evaluations gate", () => {
       "aiQueues",
       "aiQueueDetail",
       "aiQueueWorkbench",
+      "aiDatasets",
+      "aiDatasetDetail",
+      "aiPlayground",
       "aiExperiments",
       "aiExperimentCreate",
       "aiExperimentCompare",
@@ -42,9 +45,6 @@ describe("useAIObservabilityRouteChildren — online evaluations gate", () => {
       "aiRemoteTaskCreate",
       "aiRemoteTaskEdit",
       "aiRemoteTaskDetail",
-      "aiDatasets",
-      "aiDatasetDetail",
-      "aiPlayground",
       // `/providers` is registered only with evaluations on.
       "llmProviders",
     ]);
