@@ -30,6 +30,7 @@ use datafusion::{
     prelude::create_udf,
     sql::sqlparser::parser::ParserError,
 };
+use itertools::Either;
 
 /// The name of the time_range UDF given to DataFusion.
 pub const TIME_RANGE_UDF_NAME: &str = "time_range";
@@ -58,28 +59,28 @@ pub fn time_range_expr_impl(args: &[ColumnarValue]) -> datafusion::error::Result
         ));
     }
 
-    let args = ColumnarValue::values_to_arrays(args)?;
+    // Only the arrays go through the length check, so a constant bound is not expanded per row.
+    let arrays = args
+        .iter()
+        .filter(|arg| matches!(arg, ColumnarValue::Array(_)))
+        .cloned()
+        .collect::<Vec<_>>();
+    let arrays = ColumnarValue::values_to_arrays(&arrays)?;
+    let len = arrays.first().map_or(1, |array| array.len());
 
     // 1. cast both arguments to be aligned with the signature
-    let base = as_int64_array(&args[0])?;
-    let min = as_string_array(&args[1])?;
-    let max = as_string_array(&args[2])?;
+    let base = args[0].to_array(len)?;
+    let base = as_int64_array(&base)?;
+    let min = parse_bounds(&args[1], len)?;
+    let max = parse_bounds(&args[2], len)?;
 
     // 2. perform the computation
-    let array = zip(base.iter(), zip(min.iter(), max.iter()))
+    let array = zip(base.iter(), zip(min, max))
         .map(|(base, val)| {
             match (base, val) {
                 // in arrow, any value can be null.
                 // Here we decide to make our UDF to return null when either argument is null.
                 (Some(base), (Some(min), Some(max))) => {
-                    let min = match time::parse_str_to_timestamp_micros(min) {
-                        Ok(v) => v,
-                        Err(_) => return None,
-                    };
-                    let max = match time::parse_str_to_timestamp_micros(max) {
-                        Ok(v) => v,
-                        Err(_) => return None,
-                    };
                     let result = if min > 0 && max > 0 {
                         base >= min && base < max
                     } else if min > 0 {
@@ -101,6 +102,21 @@ pub fn time_range_expr_impl(args: &[ColumnarValue]) -> datafusion::error::Result
     Ok(ColumnarValue::from(Arc::new(array) as ArrayRef))
 }
 
+/// Yields one bound per row, `None` if invalid or NULL. A constant is parsed once per batch, so
+/// `0` (now) is the same instant for every row.
+fn parse_bounds(
+    arg: &ColumnarValue,
+    len: usize,
+) -> datafusion::error::Result<impl Iterator<Item = Option<i64>>> {
+    let parse = |v: Option<&str>| v.and_then(|v| time::parse_str_to_timestamp_micros(v).ok());
+    Ok(match arg {
+        ColumnarValue::Scalar(v) => {
+            Either::Left(std::iter::repeat_n(parse(v.try_as_str().flatten()), len))
+        }
+        ColumnarValue::Array(array) => Either::Right(as_string_array(array)?.iter().map(parse)),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use datafusion::{
@@ -109,6 +125,7 @@ mod tests {
             datatypes::{Field, Schema},
             record_batch::RecordBatch,
         },
+        common::ScalarValue,
         datasource::MemTable,
         prelude::SessionContext,
     };
@@ -158,6 +175,77 @@ mod tests {
         } else {
             panic!("expected array result");
         }
+    }
+
+    #[test]
+    fn test_time_range_impl_constant_bounds_match_column_bounds() {
+        let start = "2021-01-01T00:00:00.000Z";
+        let end = "2021-01-02T00:00:00.000Z";
+        let micros = |v| time::parse_str_to_timestamp_micros(v).unwrap();
+        let base: ArrayRef = Arc::new(Int64Array::from(vec![
+            Some(micros(start) - 1),
+            Some(micros(start)),
+            None,
+            Some(micros(end) - 1),
+            Some(micros(end)),
+        ]));
+        let (t, f, n) = (Some(true), Some(false), None);
+        for (min, max, expected) in [
+            (Some(start), Some(end), [f, t, n, t, f]),
+            (Some(start), Some("-1"), [f, t, n, t, t]),
+            (Some("-1"), Some(end), [t, t, n, t, f]),
+            (Some("-1"), Some("-1"), [t, t, n, t, t]),
+            (Some("not a time"), Some(end), [n; 5]),
+            (Some(start), None, [n; 5]),
+        ] {
+            let scalars = [min, max].map(|v| ScalarValue::Utf8(v.map(str::to_string)));
+            let arrays = scalars.clone().map(|v| v.to_array_of_size(5).unwrap());
+            for bounds in [
+                scalars.map(ColumnarValue::Scalar),
+                arrays.map(ColumnarValue::Array),
+            ] {
+                let [min_arg, max_arg] = bounds;
+                let args = [ColumnarValue::Array(base.clone()), min_arg, max_arg];
+                let out = time_range_expr_impl(&args).unwrap().into_array(5).unwrap();
+                assert_eq!(
+                    out.as_any().downcast_ref::<BooleanArray>().unwrap(),
+                    &BooleanArray::from_iter(expected),
+                    "{min:?} {max:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_time_range_impl_mixed_array_lengths_error() {
+        let base = |len: i64| ColumnarValue::Array(Arc::new(Int64Array::from_iter_values(0..len)));
+        let bounds = |len| ColumnarValue::Array(Arc::new(StringArray::from(vec!["-1"; len])));
+        let scalar = || ColumnarValue::Scalar(ScalarValue::from("-1"));
+        for args in [
+            [base(2), bounds(1), scalar()],
+            [base(2), scalar(), bounds(1)],
+            [base(1), bounds(2), scalar()],
+            [base(2), bounds(2), bounds(3)],
+            [
+                ColumnarValue::Scalar(ScalarValue::Int64(Some(1))),
+                bounds(2),
+                bounds(1),
+            ],
+        ] {
+            let err = time_range_expr_impl(&args).unwrap_err().to_string();
+            assert!(err.contains("mixed length"), "{err}");
+        }
+    }
+
+    #[test]
+    fn test_time_range_constant_zero_bound_is_one_now_per_batch() {
+        let zero = ColumnarValue::Scalar(ScalarValue::from("0"));
+        let before = time::now_micros();
+        let bounds = parse_bounds(&zero, 100_000).unwrap().collect::<Vec<_>>();
+        let after = time::now_micros();
+        let now = bounds[0].unwrap();
+        assert!((before..=after).contains(&now));
+        assert_eq!(bounds, vec![Some(now); 100_000]);
     }
 
     #[tokio::test]
