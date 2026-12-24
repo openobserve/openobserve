@@ -51,7 +51,7 @@ use o2_enterprise::enterprise::{
         page_routing::{catalogue, cohort_dimensions, compatible, stream_dimensions},
         paging_enabled_for,
         plugins::stream::{PageSubject, cohort_title, finding_id, page_subject},
-        ports::{ActionRefused, InvestigationPort, Recovery},
+        ports::{ActionRefused, InvestigationPort, Recovery, ResolveOutcome},
     },
     slack::insights::copy::reason_word,
 };
@@ -99,9 +99,9 @@ impl InvestigationPort for IncidentInvestigation {
     }
 
     /// Incidents off opened nothing, so there is nothing to resolve.
-    async fn resolve(&self, recovery: &Recovery) -> anyhow::Result<bool> {
+    async fn resolve(&self, recovery: &Recovery) -> anyhow::Result<ResolveOutcome> {
         if !incidents_enabled() {
-            return Ok(false);
+            return Ok(ResolveOutcome::NotFound);
         }
         let (org, subject) = (recovery.org.clone(), recovery_subject(recovery));
         let (at, back) = (recovery.signal_at, recovery.recovered_at);
@@ -328,6 +328,21 @@ pub fn finding_incident(s: &PageSubject, org: &str, records: &[ServiceRecord]) -
 pub fn recovery_subject(r: &Recovery) -> String {
     let id = finding_id(&r.org, &r.decision_kind, &r.entity_id);
     format!("{SUBJECT_PREFIX}{id}")
+}
+
+/// What a finding's page routes on: its streams' dims, plus its own service, which a trace stream
+/// that several services share leaves out.
+pub async fn page_dimensions(
+    org: &str,
+    streams: &[(String, String)],
+    service: Option<&str>,
+) -> HashMap<String, String> {
+    let mut dims = cohort_dimensions(org, streams).await;
+    if let Some(service) = service {
+        let key = config::meta::oncall::SERVICE_DIMENSION;
+        dims.insert(key.to_string(), service.to_string());
+    }
+    dims
 }
 
 /// The org's AutoObserve incidents, newest first, with whether paging is on for it.
@@ -578,13 +593,18 @@ pub async fn note_issue_decision(org: String, change: Change, view: DecisionView
 }
 
 /// Z3: data came back while a person holds the incident; one note per episode of its firings.
-pub async fn note_kept_open(org: &str, incident_id: &str, back_us: i64) -> anyhow::Result<()> {
+pub async fn note_kept_open(
+    org: &str,
+    incident_id: &str,
+    back_us: i64,
+    kind: Option<&str>,
+) -> anyhow::Result<()> {
     let links = infra::table::alert_incidents::get_incident_alerts(incident_id).await?;
     let events = infra::table::incident_events::get(org, incident_id).await?;
     if noted_since_last_firing(&links, &events) {
         return Ok(());
     }
-    note_decision(org, incident_id, &kept_open_line(back_us)).await
+    note_decision(org, incident_id, &kept_open_line(back_us, kind)).await
 }
 
 /// The incident holding the issue's own firing; the finding's other incidents are other episodes.
@@ -604,10 +624,15 @@ pub fn recovery_of(org: &str, issue: &IssueRef, items: &[AutoObserveIncident]) -
     }
 }
 
-pub(crate) fn kept_open_line(back_us: i64) -> String {
+/// `kind` is the incident's finding kind: a service finding recovers when its errors settle.
+pub(crate) fn kept_open_line(back_us: i64, kind: Option<&str>) -> String {
+    let back = match kind {
+        Some(k) if decision_kinds::SERVICE.contains(&k) => "The error rate has been back to usual",
+        _ => "Data is back",
+    };
     match chrono::DateTime::from_timestamp_micros(back_us) {
-        Some(at) => format!("Data is back since {} UTC. {KEPT_OPEN}", at.format("%H:%M")),
-        None => format!("Data is back. {KEPT_OPEN}"),
+        Some(at) => format!("{back} since {} UTC. {KEPT_OPEN}", at.format("%H:%M")),
+        None => format!("{back}. {KEPT_OPEN}"),
     }
 }
 
@@ -904,7 +929,7 @@ async fn page_view(
         PageOutcome::Unrouted
     } else if now - item.incident.created_at < PAGE_PENDING_US {
         PageOutcome::Pending
-    } else if routes_nowhere(org, &item.members).await? {
+    } else if routes_nowhere(org, &item.members, item.finding.service.as_deref()).await? {
         PageOutcome::Unrouted
     } else {
         PageOutcome::Failed
@@ -959,13 +984,17 @@ async fn spent_page(org: &str, budgeted: &BudgetedPage) -> anyhow::Result<Option
 }
 
 /// Routing decided now, for an incident whose queue sample a later page of its path replaced.
-async fn routes_nowhere(org: &str, members: &[MemberView]) -> anyhow::Result<bool> {
+async fn routes_nowhere(
+    org: &str,
+    members: &[MemberView],
+    service: Option<&str>,
+) -> anyhow::Result<bool> {
     let streams: Vec<(String, String)> = members
         .iter()
         .filter_map(|m| Some((m.stream_type.clone()?, m.stream_name.clone()?)))
         .collect();
     let team = autoobserve_page_team(org).await?;
-    let dimensions = cohort_dimensions(org, &streams).await;
+    let dimensions = page_dimensions(org, &streams, service).await;
     let routed =
         o2_enterprise::enterprise::oncall::routing::decide(org, team.as_deref(), &dimensions)
             .await?;
@@ -1670,6 +1699,26 @@ mod tests {
         assert_eq!((item.finding.kind, item.finding.id.as_str()), (None, "c"));
     }
 
+    #[test]
+    fn the_kept_open_note_says_what_came_back_for_the_finding_kind() {
+        let back = 1_762_300_900_000_000;
+        for (kind, said) in [
+            (
+                Some(decision_kinds::STREAM_SILENCE),
+                "Data is back since 00:01 UTC.",
+            ),
+            (None, "Data is back since 00:01 UTC."),
+            (
+                Some(decision_kinds::SERVICE_ERRORS),
+                "The error rate has been back to usual since 00:01 UTC.",
+            ),
+        ] {
+            let line = kept_open_line(back, kind);
+            assert!(line.starts_with(said), "{kind:?}: {line}");
+            assert!(line.ends_with(KEPT_OPEN), "{kind:?}");
+        }
+    }
+
     #[tokio::test]
     async fn a_recovery_names_the_subject_its_page_opened_and_incidents_off_resolve_nothing() {
         let recovery = Recovery {
@@ -1689,11 +1738,19 @@ mod tests {
         let resolved = IncidentInvestigation.resolve(&recovery).await;
         if incidents_enabled() {
             assert!(
-                !matches!(resolved, Ok(true)),
+                !matches!(
+                    resolved,
+                    Ok(ResolveOutcome::Resolved | ResolveOutcome::Kept)
+                ),
                 "no incident holds this firing"
             );
         } else {
-            assert!(!resolved.unwrap(), "incidents off resolve nothing");
+            let found = resolved.unwrap();
+            assert_eq!(
+                found,
+                ResolveOutcome::NotFound,
+                "incidents off resolve nothing"
+            );
         }
     }
 }

@@ -31185,7 +31185,7 @@
       "leads": {
         "coverage": "What AutoObserve does when a service has no alert for a signal it should watch.",
         "alerts": "What AutoObserve does when an alert's settings make it noisy or silent.",
-        "investigation": "Who is paged when a watched stream stops, and how incidents are analyzed.",
+        "investigation": "Who is paged when a watched stream stops or a service's error rate rises sharply, and how incidents are analyzed.",
         "channels": "Where AutoObserve tells you what it found."
       },
       "modes": {
@@ -32147,7 +32147,7 @@
       },
       "empty": {
         "title": "Nothing has paged anyone",
-        "desc": "When a stream stops or its volume changes sharply, its incident and analysis show here."
+        "desc": "When a stream stops or a service's error rate rises sharply, its incident and analysis show here."
       },
       "emptyOff": {
         "title": "Paging is off",
@@ -32215,8 +32215,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises show on the AutoObserve home as findings and never page.",
+      "label": "Page on-call when a stream stops or a service's error rate rises sharply",
+      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises in a stream's volume show on the AutoObserve home as findings and never page.",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32372,10 +32372,10 @@
       "s1": "I look through the data you already send and find the services in it. A new service shows up after my next check; you don't need to add it.",
       "s2Title": "I learn what normal looks like",
       "s2": "I learn how much data each stream normally sends from 14 days of its history. Until a stream has that history, I say it is still learning and don't judge it.",
-      "s3Title": "I page only when a stream stops",
-      "s3": "When a stream stops sending data, I open an incident and, if paging is on, page the on-call team that owns the service. Sharp drops and rises show as findings and never page. Smaller things wait for the daily digest.",
+      "s3Title": "I page only when a stream stops or a service's error rate rises sharply",
+      "s3": "When a stream stops sending data or a service's error rate rises sharply, I open an incident and, if paging is on, page the on-call team that owns the service. Sharp drops and rises in a stream's volume show as findings and never page. Smaller things wait for the daily digest.",
       "s4Title": "I say what happened",
-      "s4": "Every incident says what stopped and since when. With AI analysis on, it also carries a best read on why.",
+      "s4": "Every incident says what stopped or which service's errors rose, and since when. With AI analysis on, it also carries a best read on why.",
       "s5Title": "You decide what changes",
       "s5": "I suggest alerts for what nothing watches and fixes for alerts that can't fire. Nothing changes until you review and apply it, and you can undo what you applied."
     },
