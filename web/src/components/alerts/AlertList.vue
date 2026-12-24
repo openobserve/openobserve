@@ -1594,8 +1594,7 @@ import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import analytics from "@/services/product_analytics";
 import config from "@/aws-exports";
 import ImportAlert from "@/components/alerts/ImportAlert.vue";
-import { getImageURL, getUUID, verifyOrganizationStatus } from "@/utils/zincutils";
-import { copyToClipboard } from "@/utils/clipboard";
+import { getUUID } from "@/utils/zincutils";
 import { useReo } from "@/services/reodotdev_analytics";
 import type { Alert } from "@/ts/interfaces/index";
 import type { OnCallTeam } from "@/ts/interfaces/oncall";
@@ -1888,7 +1887,6 @@ export default defineComponent({
       isLowerBound ? `≥${count}` : String(count);
 
     const confirmDelete = ref<boolean>(false);
-    const splitterModel = ref(200);
     const showForm = ref(false);
     const indexOptions = ref([]);
     const schemaList = ref([]);
@@ -1939,9 +1937,6 @@ export default defineComponent({
     );
 
     const showImportAlertDialog = ref(false);
-    const showHistoryDrawer = ref(false);
-    const selectedHistoryAlertId = ref("");
-    const selectedHistoryAlertName = ref("");
     const referenceDrawerOpen = ref(false);
     const referenceAlertId = ref("");
     const referenceRows = ref<CompositeAlertReference[]>([]);
@@ -1994,7 +1989,6 @@ export default defineComponent({
     const toBeClonestreamType = ref("");
     const toBeClonestreamName = ref("");
     const streamTypes = ref(["logs", "metrics", "traces"]);
-    const streamNames: Ref<string[]> = ref([]);
     const alertStateLoadingMap: Ref<{ [key: string]: boolean }> = ref({});
     const folders = ref([
       {
@@ -4433,20 +4427,6 @@ export default defineComponent({
       selectedDelete.value = props.row;
       confirmDelete.value = true;
     };
-    const filterColumns = (options: any[], val: String, update: Function) => {
-      let filteredOptions: any[] = [];
-      if (val === "") {
-        update(() => {
-          filteredOptions = [...options];
-        });
-        return filteredOptions;
-      }
-      update(() => {
-        const value = val.toLowerCase();
-        filteredOptions = options.filter((column: any) => column.toLowerCase().indexOf(value) > -1);
-      });
-      return filteredOptions;
-    };
     const updateStreamName = (selectedOption: any) => {
       toBeClonestreamName.value = selectedOption;
     };
@@ -4477,9 +4457,6 @@ export default defineComponent({
         })
         .catch(() => Promise.reject())
         .finally(() => (isFetchingStreams.value = false));
-    };
-    const filterStreams = (val: string, update: any) => {
-      streamNames.value = filterColumns(indexOptions.value, val, update);
     };
 
     // Confirmed writes only, found by id at settle time, since a refresh mid-write replaces the row objects.
@@ -4698,28 +4675,6 @@ export default defineComponent({
       router.push({
         name: "alertLibrary",
         query: { org_identifier: store.state.selectedOrganization.identifier },
-      });
-    };
-
-    const goToAlertInsights = () => {
-      router.push({
-        name: "alertInsights",
-        query: {
-          org_identifier: store.state.selectedOrganization.identifier,
-          folder: activeFolderId.value,
-          tab: activeTab.value,
-        },
-      });
-    };
-
-    const goToAlertHistory = () => {
-      router.push({
-        name: "alertHistory",
-        query: {
-          org_identifier: store.state.selectedOrganization.identifier,
-          folder: activeFolderId.value,
-          tab: activeTab.value,
-        },
       });
     };
 
@@ -4956,11 +4911,6 @@ export default defineComponent({
       }
       activeFolderToMove.value = rowFolderId(row);
     };
-
-    // A delete inside the dependency popover — reload the current folder's alerts
-    // so the table drops the removed row.
-    // Forced: a cached reload would paint the deleted alert straight back.
-    const onDependencyDeleted = () => getAlertsFn(store, activeFolderId.value, "", true, "", true);
 
     const updateAcrossFolders = async (activeFolderId: any, selectedFolderId: any) => {
       //here we are fetching the alerts of the selected folder first and then fetching the alerts of the active folder
@@ -5537,15 +5487,11 @@ export default defineComponent({
       muteDialogOpen,
       muteSelection,
       muteAndRefresh,
-      openMuteDialog,
-      oncallEnabled,
       oncallTeamName,
       lgUp,
-      raw,
       t,
       store,
       router,
-      onDependencyDeleted,
       columns,
       recencyLevel,
       alertRowClass,
@@ -5599,10 +5545,8 @@ export default defineComponent({
       oTableRef,
       addAlert,
       isUpdated,
-      showAddUpdateFn,
       alertStarterRef,
       openNewAlertForm,
-      startNewAlert,
       startFromEmptyState,
       editFolderId,
       editorKey,
@@ -5622,14 +5566,9 @@ export default defineComponent({
       toBeClonestreamType,
       toBeClonestreamName,
       streamTypes,
-      filterColumns,
-      filterStreams,
-      streamNames,
       submitForm,
-      schemaList,
       indexOptions,
       streams,
-      isFetchingStreams,
       loading,
       fetching,
       tableKeepsRows,
@@ -5637,12 +5576,9 @@ export default defineComponent({
       forbidden,
       isSubmitting,
       filterQuery,
-      getImageURL,
       activeTab,
       destinations,
-      verifyOrganizationStatus,
       folders,
-      splitterModel,
       alertStateLoadingMap,
       showRunOutcome,
       realtimeChipOf,
@@ -5676,8 +5612,6 @@ export default defineComponent({
       importAlert,
       showAlertLibrary,
       goToAlertLibrary,
-      goToAlertInsights,
-      goToAlertHistory,
       getTemplates,
       refreshTemplates,
       exportAlert,
@@ -5709,7 +5643,6 @@ export default defineComponent({
       triggerExpand,
       formatGroupCount,
       allSelectedAlerts,
-      copyToClipboard,
       openMenu,
       getAlertsFn,
       multipleExportAlert,
@@ -5717,9 +5650,6 @@ export default defineComponent({
       tabs,
       alertTabs,
       filterAlertsByTab,
-      showHistoryDrawer,
-      selectedHistoryAlertId,
-      selectedHistoryAlertName,
       refreshImportedAlerts,
       folderIdToBeCloned,
       updateFolderIdToBeCloned,

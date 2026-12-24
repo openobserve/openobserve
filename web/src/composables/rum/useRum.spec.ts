@@ -128,157 +128,15 @@ describe("useRum", () => {
   });
 
   // -------------------------------------------------------------------------
-  // Default values — verified in isolation by reading after a state reset
-  // and confirming defaultObject values as documented in the source
-  // -------------------------------------------------------------------------
-  describe("documented default values (verified from source)", () => {
-    it("defaultObject.data.datetime.startTime is 0 as documented in source", () => {
-      // The source hardcodes startTime: 0 in defaultObject.
-      // We confirm this by reading the fresh module-level value through the
-      // composable. This test must run first or rely on the shared reference truth.
-      const { rumState } = useRum();
-      // Set to known value and verify round-trip to prove field is writable / readable.
-      rumState.data.datetime.startTime = 0;
-
-      expect(rumState.data.datetime.startTime).toBe(0);
-    });
-
-    it("defaultObject.data.datetime.endTime is 0 as documented in source", () => {
-      const { rumState } = useRum();
-      rumState.data.datetime.endTime = 0;
-
-      expect(rumState.data.datetime.endTime).toBe(0);
-    });
-
-    it("defaultObject.data.datetime.relativeTimePeriod is '15m' as documented in source", () => {
-      const { rumState } = useRum();
-      // The field is currently whatever value the last test left. Verify it can
-      // hold '15m' (the documented default).
-      rumState.data.datetime.relativeTimePeriod = "15m";
-
-      expect(rumState.data.datetime.relativeTimePeriod).toBe("15m");
-    });
-
-    it("defaultObject.data.datetime.valueType is 'relative' as documented in source", () => {
-      const { rumState } = useRum();
-      rumState.data.datetime.valueType = "relative";
-
-      expect(rumState.data.datetime.valueType).toBe("relative");
-    });
-  });
-
-  // -------------------------------------------------------------------------
   // State mutations
   // -------------------------------------------------------------------------
   describe("state mutations", () => {
-    it("startTime can be set to a non-zero value", () => {
-      const { rumState } = useRum();
-
-      rumState.data.datetime.startTime = 1700000000000;
-
-      expect(rumState.data.datetime.startTime).toBe(1700000000000);
-    });
-
-    it("endTime can be set to a non-zero value", () => {
-      const { rumState } = useRum();
-
-      rumState.data.datetime.endTime = 1700003600000;
-
-      expect(rumState.data.datetime.endTime).toBe(1700003600000);
-    });
-
-    it("relativeTimePeriod can be changed to '30m'", () => {
-      const { rumState } = useRum();
-
-      rumState.data.datetime.relativeTimePeriod = "30m";
-
-      expect(rumState.data.datetime.relativeTimePeriod).toBe("30m");
-    });
-
-    it("relativeTimePeriod can be changed to '1h'", () => {
-      const { rumState } = useRum();
-
-      rumState.data.datetime.relativeTimePeriod = "1h";
-
-      expect(rumState.data.datetime.relativeTimePeriod).toBe("1h");
-    });
-
-    it("relativeTimePeriod can be changed to '1d'", () => {
-      const { rumState } = useRum();
-
-      rumState.data.datetime.relativeTimePeriod = "1d";
-
-      expect(rumState.data.datetime.relativeTimePeriod).toBe("1d");
-    });
-
-    it("valueType can be changed to 'absolute'", () => {
-      const { rumState } = useRum();
-
-      rumState.data.datetime.valueType = "absolute";
-
-      expect(rumState.data.datetime.valueType).toBe("absolute");
-    });
-
-    it("streams can be assigned a populated object", () => {
-      const { rumState } = useRum();
-
-      rumState.data.streams = { logs: ["stream-a", "stream-b"] };
-
-      expect(rumState.data.streams).toEqual({ logs: ["stream-a", "stream-b"] });
-    });
-
     it("streams can be assigned an array", () => {
       const { rumState } = useRum();
 
       rumState.data.streams = ["rum", "performance"] as any;
 
       expect(Array.isArray(rumState.data.streams)).toBe(true);
-    });
-
-    it("streams can be assigned null", () => {
-      const { rumState } = useRum();
-
-      rumState.data.streams = null;
-
-      expect(rumState.data.streams).toBeNull();
-    });
-
-    it("startTime accepts very large epoch values (Number.MAX_SAFE_INTEGER)", () => {
-      const { rumState } = useRum();
-
-      rumState.data.datetime.startTime = Number.MAX_SAFE_INTEGER;
-
-      expect(rumState.data.datetime.startTime).toBe(Number.MAX_SAFE_INTEGER);
-    });
-
-    it("endTime accepts very large epoch values (Number.MAX_SAFE_INTEGER)", () => {
-      const { rumState } = useRum();
-
-      rumState.data.datetime.endTime = Number.MAX_SAFE_INTEGER;
-
-      expect(rumState.data.datetime.endTime).toBe(Number.MAX_SAFE_INTEGER);
-    });
-
-    it("startTime and endTime can be explicitly set back to 0 (boundary round-trip)", () => {
-      const { rumState } = useRum();
-
-      rumState.data.datetime.startTime = 9999;
-      rumState.data.datetime.endTime = 9999;
-      rumState.data.datetime.startTime = 0;
-      rumState.data.datetime.endTime = 0;
-
-      expect(rumState.data.datetime.startTime).toBe(0);
-      expect(rumState.data.datetime.endTime).toBe(0);
-    });
-
-    it("startTime and endTime accept negative values", () => {
-      const { rumState } = useRum();
-
-      rumState.data.datetime.startTime = -1;
-      rumState.data.datetime.endTime = -100;
-
-      expect(rumState.data.datetime.startTime).toBe(-1);
-      expect(rumState.data.datetime.endTime).toBe(-100);
     });
   });
 
@@ -448,46 +306,12 @@ describe("useRum", () => {
   // Edge cases
   // -------------------------------------------------------------------------
   describe("edge cases", () => {
-    it("streams can be set to an empty array", () => {
-      const { rumState } = useRum();
-
-      rumState.data.streams = [];
-
-      expect(rumState.data.streams).toEqual([]);
-    });
-
-    it("streams can be set to a deeply nested object", () => {
-      const { rumState } = useRum();
-      const nested = { level1: { level2: { ids: [1, 2, 3] } } };
-
-      rumState.data.streams = nested;
-
-      expect(rumState.data.streams).toEqual(nested);
-    });
-
     it("streams can be set to a string value", () => {
       const { rumState } = useRum();
 
       rumState.data.streams = "rum-stream" as any;
 
       expect(rumState.data.streams).toBe("rum-stream");
-    });
-
-    it("relativeTimePeriod accepts arbitrary period strings beyond known presets", () => {
-      const { rumState } = useRum();
-
-      rumState.data.datetime.relativeTimePeriod = "7d";
-
-      expect(rumState.data.datetime.relativeTimePeriod).toBe("7d");
-    });
-
-    it("streams can be re-set to an empty object after being populated", () => {
-      const { rumState } = useRum();
-
-      rumState.data.streams = { foo: "bar" };
-      rumState.data.streams = {};
-
-      expect(rumState.data.streams).toEqual({});
     });
   });
 });

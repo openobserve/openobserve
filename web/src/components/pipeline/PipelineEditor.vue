@@ -25,6 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="outline"
           size="icon-sm"
           class="hideOnPrintMode"
+          :disabled="isLoadingPipeline"
           data-test="pipeline-json-edit-btn"
           @click="openJsonEditor"
           icon-left="code"
@@ -42,7 +43,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="add-pipeline-save-btn"
           variant="primary"
           size="sm-action"
-          :loading="isPipelineSaving"
+          :loading="isPipelineSaving || isLoadingPipeline"
           :disabled="isPipelineSaving"
           @click="savePipeline()"
           >{{ t("common.save") }}</OButton
@@ -65,7 +66,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            table): a fixed-width flush rail on the left and a fluid pane on the
            right. Both sides are h-full off the flex row, so the editor fills
            whatever the shell gives it instead of guessing at viewport maths. -->
-      <div class="flex min-h-0 flex-1">
+      <div
+        class="flex min-h-0 flex-1"
+        :inert="isLoadingPipeline || undefined"
+        :aria-busy="isLoadingPipeline ? 'true' : undefined"
+        data-test="pipeline-editor-body"
+      >
         <NodePalette
           v-if="pipelineObj.showNodePalette"
           v-show="!pipelineObj.dialog.show || pipelineObj.dialog.name != 'query'"
@@ -588,6 +594,17 @@ let editPipelineId = (() => {
   const route = router.currentRoute.value;
   return route.name === "pipelineEditor" && route.query.id ? String(route.query.id) : null;
 })();
+// The canvas may already show the list's copy, so an edit is locked until the saved pipeline replaces it.
+const isLoadingPipeline = ref(!!editPipelineId);
+let openCount = 0;
+/** Locks an edit while it opens; only the latest open unlocks, so a late answer for another pipeline cannot. */
+const lockWhileOpening = () => {
+  const opened = ++openCount;
+  isLoadingPipeline.value = !!editPipelineId;
+  return () => {
+    if (opened === openCount) isLoadingPipeline.value = false;
+  };
+};
 let serverPipeline: PipelineDraftContent | null = null;
 let pipelineLoaded: Promise<boolean> = Promise.resolve(false);
 
@@ -730,9 +747,14 @@ watch(
     editPipelineId = name === "pipelineEditor" && typeof id === "string" ? id : null;
     resetPipelineData();
     pipelineObj.isEditPipeline = !!editPipelineId;
-    const found = editPipelineId ? await getPipeline() : name === "createPipeline";
-    if (!found) return;
-    await pipelineDraft.start();
+    const unlock = lockWhileOpening();
+    try {
+      const found = editPipelineId ? await getPipeline() : name === "createPipeline";
+      if (!found) return;
+      await pipelineDraft.start();
+    } finally {
+      unlock();
+    }
     const current = router.currentRoute.value;
     if (
       current.name !== "createPipeline" ||
@@ -753,9 +775,14 @@ const { getSelectedEdges, removeEdges } = useVueFlow();
 onMounted(async () => {
   window.addEventListener("beforeunload", beforeUnloadHandler);
   // Drafts apply after the reset/load above, so a continued draft is never overwritten by them.
+  const unlock = lockWhileOpening();
   void pipelineLoaded.then(async (found) => {
-    if (!found) return;
-    await pipelineDraft.start();
+    try {
+      if (!found) return;
+      await pipelineDraft.start();
+    } finally {
+      unlock();
+    }
     const route = router.currentRoute.value;
     if (route.name !== "createPipeline" || typeof route.query.palette_intent !== "string") return;
     const query = { ...route.query };
@@ -766,6 +793,7 @@ onMounted(async () => {
 
   // Add keyboard handler for edge deletion
   const handleKeydown = (event: KeyboardEvent) => {
+    if (isLoadingPipeline.value) return;
     if (event.key === "Delete" || event.key === "Backspace") {
       const selectedEdges = getSelectedEdges.value;
 
@@ -941,6 +969,7 @@ const resetDialog = () => {
 
 /** Resolves true once the pipeline is saved; `navigate: false` keeps the user on the page. */
 const savePipeline = async ({ navigate = true }: { navigate?: boolean } = {}): Promise<boolean> => {
+  if (isLoadingPipeline.value) return false;
   // Name validation is owned by the OForm schema. handleSubmit runs the schema
   // over the form values — this works even in edit mode / the JSON-editor path
   // where the teleported field isn't mounted — and reveals the inline error on

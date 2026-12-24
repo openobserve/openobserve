@@ -437,6 +437,9 @@ pub struct PaginatedResponse {
     pub trace_id: String,
     #[serde(skip_serializing_if = "String::is_empty", default)]
     pub function_error: String,
+    /// Whether the search behind the page was cut short; `None` where the list does not report it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub is_partial: Option<bool>,
 }
 
 /// Iterator for Streaming response of search `Response`

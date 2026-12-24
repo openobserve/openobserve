@@ -842,7 +842,6 @@ export default defineComponent({
       }
     };
 
-    const maxRecordToReturn = ref<number>(100);
     const selectedPerPage = ref<number>(viewState.pageSize);
     const selectedEnrichmentTable = ref<any>(null);
     const selectedFilter = ref<string>(viewState.filter);
@@ -1167,7 +1166,6 @@ export default defineComponent({
       if (!filterQuery.value) return rows;
       return filterData(rows, filterQuery.value);
     });
-    const hasVisibleRows = computed(() => visibleRows.value.length > 0);
 
     useShortcuts([
       {
@@ -1201,13 +1199,11 @@ export default defineComponent({
       refreshList,
       perPageOptionsList,
       selectedPerPage,
-      addLookupTable,
       deleteLookupTable,
       isUpdated,
       showAddUpdateFn,
       showDeleteDialogFn,
       changePagination,
-      maxRecordToReturn,
       showAddJSTransformDialog,
       formKey,
       delete: "delete",
@@ -1221,7 +1217,6 @@ export default defineComponent({
       selectedEnrichmentTable,
       getTimeRange,
       visibleRows,
-      hasVisibleRows,
       confirmBulkDelete,
       selectedEnrichmentTables,
       selectedEnrichmentTableIds,

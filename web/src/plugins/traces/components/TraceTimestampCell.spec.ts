@@ -32,10 +32,6 @@ describe("TraceTimestampCell", () => {
   });
 
   describe("rendering", () => {
-    it("should render without errors", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render the timestamp container", () => {
       expect(wrapper.find('[data-test="trace-row-timestamp"]').exists()).toBe(true);
     });

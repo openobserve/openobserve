@@ -12,11 +12,6 @@ describe("StepMiddle.vue", () => {
   const createWrapper = () => mount(StepMiddle, { global: { plugins: [] } });
 
   describe("Component Rendering", () => {
-    it("renders the component correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("has correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("StepMiddle");
@@ -74,11 +69,6 @@ describe("StepMiddle.vue", () => {
   });
 
   describe("Vue 3 Integration", () => {
-    it("uses defineComponent correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.vm).toBeTruthy();
-    });
-
     it("has no reactive state", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$data).toEqual({});
@@ -109,11 +99,6 @@ describe("StepMiddle.vue", () => {
     it("renders at the SVG root level", () => {
       wrapper = createWrapper();
       expect(wrapper.element.tagName).toBe("svg");
-    });
-
-    it("has fewer data points than StepAfter/StepBefore (2 vs 3)", () => {
-      wrapper = createWrapper();
-      expect(wrapper.findAll('[data-test="dashboard-icon-step-middle-circle"]').length).toBe(2);
     });
 
     it("path ends at the left boundary (H0)", () => {

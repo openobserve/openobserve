@@ -210,40 +210,6 @@ describe("TestFunction.vue Branch Coverage", () => {
       expect(isEnabled).toBe(true);
     });
 
-    it("should cover expand state conditional branches", async () => {
-      const wrapper = mount(TestFunction, {
-        props: defaultProps,
-        global: {
-          plugins: [mockI18n],
-          provide: {
-            store: mockStore,
-          },
-          stubs: {
-            "query-editor": true,
-            DateTime: true,
-            FullViewContainer: true,
-          },
-        },
-      });
-
-      const vm = wrapper.vm as any;
-
-      // Branch: expandState.query (line 54)
-      vm.expandState.query = true;
-      expect(vm.expandState.query).toBe(true);
-
-      vm.expandState.query = false;
-      expect(vm.expandState.query).toBe(false);
-
-      // Branch: expandState.events (line 223)
-      vm.expandState.events = true;
-      expect(vm.expandState.events).toBe(true);
-
-      // Branch: expandState.output (line 275)
-      vm.expandState.output = true;
-      expect(vm.expandState.output).toBe(true);
-    });
-
     it("should cover output message conditional branches", async () => {
       const wrapper = mount(TestFunction, {
         props: defaultProps,
@@ -539,53 +505,6 @@ describe("TestFunction.vue Branch Coverage", () => {
       await vm.processTestResults(results);
       expect(vm.expandState.query).toBe(false);
       expect(vm.expandState.output).toBe(true);
-    });
-
-    it("should cover edge case branches", async () => {
-      mount(TestFunction, {
-        props: defaultProps,
-        global: {
-          plugins: [mockI18n],
-          provide: {
-            store: mockStore,
-          },
-          stubs: {
-            "query-editor": true,
-            DateTime: true,
-            FullViewContainer: true,
-          },
-        },
-      });
-
-      // Branch: editorLine === "},") modification (line 694-696)
-      const testEditorLine = "},";
-      const modifiedLine = testEditorLine === "}," ? "}" : testEditorLine;
-      expect(modifiedLine).toBe("}");
-
-      // Branch: isMatch condition (line 704)
-      let isMatch = true;
-      const testCondition = true;
-      if (!testCondition) {
-        isMatch = false;
-      }
-      expect(isMatch).toBe(true);
-
-      // Branch: startLine !== -1 (line 711)
-      const startLine = 0; // Found match
-      if (startLine !== -1) {
-        const endLine = startLine + 3;
-        expect(endLine).toBe(3);
-      }
-
-      // Branch: event.event || event.events (line 615)
-      const eventWithEvent = { event: { data: "test" } };
-      const eventWithEvents = { events: { data: "test" } };
-
-      const result1 = eventWithEvent.event || (eventWithEvent as any).events;
-      const result2 = (eventWithEvents as any).event || eventWithEvents.events;
-
-      expect(result1).toEqual({ data: "test" });
-      expect(result2).toEqual({ data: "test" });
     });
   });
 

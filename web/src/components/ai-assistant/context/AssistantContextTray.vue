@@ -274,8 +274,6 @@ function focusChip(id: string | null): void {
     ?.focus();
 }
 
-defineExpose({ focusLast: () => chipButtons().at(-1)?.focus() });
-
 function openQueryOf(chip: ContextChip) {
   const sid = props.sid;
   const org = sid ? store.state.sessions[sid]?.org : null;

@@ -57,11 +57,6 @@ describe("Falco.vue", () => {
     });
   };
 
-  it("should render the component", () => {
-    const wrapper = mountComponent();
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should render CredentialCodeBlock component", () => {
     const wrapper = mountComponent();
     expect(wrapper.find('[data-test="copy-content-stub"]').exists()).toBe(true);

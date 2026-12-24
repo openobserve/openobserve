@@ -29,6 +29,9 @@
 
       <div
         class="grid min-h-0 flex-1 grid-cols-[minmax(0,1.6fr)_minmax(20rem,0.9fr)] gap-0 overflow-hidden max-[68.75rem]:grid-cols-1"
+        :inert="isLoadingTask || undefined"
+        :aria-busy="isLoadingTask ? 'true' : undefined"
+        data-test="ai-remote-task-form-body"
       >
         <div class="flex min-h-0 min-w-0 flex-col gap-2 overflow-auto p-2">
           <!-- Identity -->
@@ -473,7 +476,7 @@
           type="submit"
           variant="primary"
           size="sm-action"
-          :loading="isSubmitting && submitIntent === 'publish'"
+          :loading="isLoadingTask || (isSubmitting && submitIntent === 'publish')"
           data-test="ai-remote-task-form-submit-btn"
           @click="submitIntent = 'publish'"
         >
@@ -560,6 +563,8 @@ const store = useStore();
 const orgId = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
 const routeEntityId = computed<string>(() => String(route.params.id ?? ""));
 const mode = computed<"create" | "edit">(() => (routeEntityId.value ? "edit" : "create"));
+// An edit is locked from the first render until the saved task is in the form.
+const isLoadingTask = ref(mode.value === "edit");
 
 const pageTitle = computed<I18nText>(() =>
   mode.value === "edit"
@@ -607,6 +612,7 @@ const form = useOForm<RemoteTaskFormValues>({
 const submitIntent = ref<"publish" | "draft">("publish");
 
 function onSubmit(values: RemoteTaskFormValues) {
+  if (isLoadingTask.value) return;
   if (taskDraft.pendingReentries().some((path) => secretInUse(path, values))) {
     toast({ variant: "error", message: t("common.editorDraft.reenterBeforeSave") });
     return;
@@ -1101,7 +1107,11 @@ const taskDraft = useEditorDraft<RemoteTaskFormValues>({
 });
 
 onMounted(async () => {
-  if (mode.value === "edit" && !(await loadForEdit())) return;
-  await taskDraft.start();
+  try {
+    if (mode.value === "edit" && !(await loadForEdit())) return;
+    await taskDraft.start();
+  } finally {
+    isLoadingTask.value = false;
+  }
 });
 </script>

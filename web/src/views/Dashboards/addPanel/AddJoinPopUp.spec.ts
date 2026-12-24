@@ -236,13 +236,6 @@ describe("AddJoinPopUp", () => {
     expect(wrapper.vm.localJoinType).toBeDefined();
   });
 
-  it("filters stream options based on search", async () => {
-    // Test stream filtering functionality
-    // Component handles stream filtering internally
-    await wrapper.vm.$nextTick();
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("handles empty conditions array", () => {
     // Test with empty conditions
     const emptyWrapper = mount(AddJoinPopUp, {
@@ -311,12 +304,6 @@ describe("AddJoinPopUp", () => {
     });
 
     expect(multiCondWrapper.props().modelValue.conditions.length).toBe(2);
-  });
-
-  it("displays join summary", () => {
-    // The component should show join summary
-    // Component may or may not show preview based on conditions
-    expect(wrapper.exists()).toBe(true);
   });
 
   it("handles different operation types", async () => {

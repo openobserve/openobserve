@@ -161,11 +161,6 @@ describe("SettingsIndex.vue", () => {
   };
 
   describe("Component Initialization", () => {
-    it("should render component correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("AppSettings");
@@ -578,20 +573,6 @@ describe("SettingsIndex.vue", () => {
       wrapper = createWrapper({ zoConfig: { meta_org: "_meta" } });
 
       expect(mockPush).toHaveBeenCalledWith(expect.objectContaining({ path: "/settings/general" }));
-    });
-  });
-
-  describe("Template Rendering", () => {
-    it("should render without errors", () => {
-      mockRouter.currentRoute.value.name = "general";
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should render settings header via SectionRail", () => {
-      mockRouter.currentRoute.value.name = "general";
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
     });
   });
 

@@ -2174,6 +2174,18 @@ describe("usePanelDrilldown", () => {
       openSpy.mockRestore();
     });
 
+    it("opens the new tab with each value of a multi-select variable under its own key", async () => {
+      const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+      const deps = dashboardDrilldown(true);
+      Object.assign(deps.route.query, { "var-host": ["web-1", "web-2"] });
+
+      await clickAndDrill(deps);
+
+      const url = new URL(String(openSpy.mock.calls[0][0]));
+      expect(url.searchParams.getAll("var-host")).toEqual(["web-1", "web-2"]);
+      openSpy.mockRestore();
+    });
+
     it("navigates in place with the variables but not the source View Panel's panelId", async () => {
       const deps = dashboardDrilldown(false);
 

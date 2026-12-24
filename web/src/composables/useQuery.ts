@@ -119,18 +119,6 @@ const useQuery = () => {
         // This avoids catastrophic backtracking by using a simpler state-based approach
         whereClause = addSpacesToOperators(whereClause);
 
-        // const parsedSQL = whereClause.split(" ");
-        // searchObj.data.stream.selectedStreamFields.forEach((field: any) => {
-        //   parsedSQL.forEach((node: any, index: any) => {
-        //     if (node == field.name) {
-        //       node = node.replaceAll('"', "");
-        //       parsedSQL[index] = '"' + node + '"';
-        //     }
-        //   });
-        // });
-
-        // whereClause = parsedSQL.join(" ");
-
         parsedParams.whereClause = whereClause;
       }
 

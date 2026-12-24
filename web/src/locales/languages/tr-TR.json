@@ -839,7 +839,7 @@
     "timeAmount": "Süre miktarı",
     "timeUnit": "Süre birimi",
     "unitFor": "{label} birimi",
-    "queryEditorAriaLabel": "Sorgu düzenleyici. Sonraki denetime geçmek için Escape tuşuna basın.",
+    "queryEditorAriaLabel": "Sorgu düzenleyici. Sonraki denetime geçmek için Escape tuşuna basın. Öneriler açıksa Escape tuşuna iki kez basın.",
     "queryEditorEscapeAction": "Odağı sonraki denetime taşı",
     "inlineEdit": {
       "autoHint": "Yeniden adlandırmak için tıklayın. Siz yapana kadar bu ad, yapılandırmanızdan oluşturulur ve siz değiştirdikçe güncel kalır."

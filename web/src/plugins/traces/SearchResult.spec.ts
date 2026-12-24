@@ -426,6 +426,23 @@ describe("SearchResult", () => {
       });
     });
 
+    it("offers no internal field to group by, and keeps one already grouped", async () => {
+      (mockSearchObj.data.stream as any).selectedStreamFields = [
+        { name: "_timestamp" },
+        { name: "_all" },
+        { name: "_o2_ingest_ts" },
+        { name: "service_name" },
+        { name: "trace_id" },
+        { name: "start_time" },
+      ];
+      (mockSearchObj.meta as any).groupBy = "_o2_ingest_ts";
+      await remount();
+      expect(groupBy().props()).toMatchObject({
+        modelValue: "_o2_ingest_ts",
+        fields: ["service_name", "trace_id", "start_time"],
+      });
+    });
+
     it("are hidden in SQL mode and in the Traces view", async () => {
       (mockSearchObj.meta as any).sqlMode = true;
       await flushPromises();
@@ -537,10 +554,6 @@ describe("SearchResult", () => {
       await flushPromises();
       expect(countText()).toContain("Spans Found");
     });
-  });
-
-  it("should mount SearchResult component", () => {
-    expect(wrapper.exists()).toBe(true);
   });
 
   it("should render the main container with correct data-test attribute", () => {
@@ -815,10 +828,6 @@ describe("SearchResult", () => {
     it("should have getDashboardData method", () => {
       expect(wrapper.vm.getDashboardData).toBeDefined();
       expect(typeof wrapper.vm.getDashboardData).toBe("function");
-    });
-
-    it("should have metricsDashboardRef available", () => {
-      expect(wrapper.vm.metricsDashboardRef).toBeDefined();
     });
   });
 

@@ -191,12 +191,6 @@ describe("License.vue", () => {
   });
 
   describe("Component Mounting", () => {
-    it("should mount successfully", () => {
-      vi.mocked(licenseServer.get_license).mockResolvedValue(createAxiosResponse(mockLicenseData));
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should show loading spinner while fetching license data", async () => {
       vi.mocked(licenseServer.get_license).mockImplementation(
         () =>
@@ -471,10 +465,6 @@ describe("License.vue", () => {
     it('should display "Unlimited" in usage section', () => {
       // For unlimited license, the component displays a disclaimer instead of "Unlimited" text
       // Check that the disclaimer is displayed
-      expect(wrapper.text()).toContain("Usage shows 0% for unlimited plans");
-    });
-
-    it("should show disclaimer for unlimited plans", () => {
       expect(wrapper.text()).toContain("Usage shows 0% for unlimited plans");
     });
   });
@@ -1055,13 +1045,6 @@ describe("License.vue", () => {
     it("should enable primary button when license key exists", () => {
       const dialog = wrapper.findComponent(ODialogStub);
       expect(dialog.props("primaryButtonDisabled")).toBe(false);
-    });
-
-    it("should show full license key in modal", async () => {
-      wrapper.vm.showLicenseKeyModal = true;
-      await wrapper.vm.$nextTick();
-
-      expect(wrapper.vm.showLicenseKeyModal).toBe(true);
     });
 
     it("should copy license key to clipboard when click:primary is emitted", async () => {

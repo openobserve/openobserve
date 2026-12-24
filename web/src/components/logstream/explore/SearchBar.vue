@@ -118,7 +118,6 @@ export default defineComponent({
     const router = useRouter();
     const { t } = useI18nTyped();
     const store = useStore();
-    const btnRefreshInterval = ref(null);
 
     const { searchObj } = searchState();
     const queryEditorRef = ref(null);
@@ -126,11 +125,8 @@ export default defineComponent({
     const functionOptions = ref(searchObj.data.transforms);
 
     const functionModel: string = ref(null);
-    const fnEditorRef: any = ref(null);
-    const confirmDialogVisible: boolean = ref(false);
     const query = ref("");
 
-    let confirmCallback;
     let fnEditorobj: any = null;
 
     onBeforeMount(() => {
@@ -192,13 +188,8 @@ export default defineComponent({
       t,
       store,
       router,
-      fnEditorRef,
-      fnEditorobj,
       searchObj,
       queryEditorRef,
-      btnRefreshInterval,
-      confirmDialogVisible,
-      confirmCallback,
       refreshTimes: searchObj.config.refreshTimes,
       updateQueryValue,
       updateDateTime,

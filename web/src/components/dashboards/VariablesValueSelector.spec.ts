@@ -816,32 +816,6 @@ describe("VariablesValueSelector", () => {
       expect(constantVariable.type).toBe("constant");
     });
 
-    it("should build correct query context", async () => {
-      const vm = wrapper.vm as any;
-      const regionVariable = vm.variablesData.values.find((v: any) => v.name === "region");
-
-      // Ensure variable is in a state that allows loading
-      regionVariable.isLoading = false;
-      regionVariable.isVariablePartialLoaded = true;
-      regionVariable.isVariableLoadingPending = false;
-
-      // Clear any previous calls
-      mockStreamingComposable.fetchQueryDataWithHttpStream.mockClear();
-
-      // Mock the streaming to simulate successful call
-      mockStreamingComposable.fetchQueryDataWithHttpStream.mockImplementation(
-        (payload: any, handlers: any) => {
-          handlers.complete(payload, { type: "end" });
-        },
-      );
-
-      // buildQueryContext is private, test through loadVariableOptions
-      await vm.loadVariableOptions(regionVariable);
-
-      // Verify streaming was called (which means query context was built)
-      expect(mockStreamingComposable.fetchQueryDataWithHttpStream).toHaveBeenCalled();
-    });
-
     it("should include search text in query context", async () => {
       const vm = wrapper.vm as any;
       const regionVariable = vm.variablesData.values.find((v: any) => v.name === "region");
@@ -1354,22 +1328,6 @@ describe("VariablesValueSelector", () => {
 
       // Verify component is unmounted
       expect(wrapper.exists()).toBe(false);
-    });
-
-    it("should handle streaming response data", async () => {
-      const { isStreamingEnabled } = await import("@/utils/zincutils");
-      vi.mocked(isStreamingEnabled).mockReturnValue(true);
-
-      wrapper = createWrapper();
-      await nextTick();
-
-      const vm = wrapper.vm as any;
-      const regionVariable = vm.variablesData.values.find((v: any) => v.name === "region");
-
-      // Test streaming functionality through loadVariableOptions
-      await vm.loadVariableOptions(regionVariable);
-
-      expect(mockStreamingComposable.fetchQueryDataWithHttpStream).toHaveBeenCalled();
     });
 
     it("should handle streaming completion events", async () => {

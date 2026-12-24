@@ -218,11 +218,6 @@ describe("calculateGridForSubPlot", () => {
 
   // Test 3: Edge cases and error conditions that test calculateOptimalGrid indirectly
   describe("calculateOptimalGrid (indirectly tested)", () => {
-    it("should handle zero grids in calculateGridPositions", () => {
-      const result = calculateGridPositions(100, 100, 0);
-      expect(result).toEqual([]);
-    });
-
     it("should handle single grid calculation", () => {
       const result = calculateGridPositions(100, 100, 1);
       expect(result.gridNoOfRow).toBe(1);

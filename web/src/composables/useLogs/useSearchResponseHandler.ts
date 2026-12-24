@@ -589,12 +589,6 @@ export const useSearchResponseHandler = () => {
     }
   };
 
-  // const refreshPagination = (regenerateFlag: boolean = false) => {
-  //   // This would typically call a pagination composable
-  //   // For now, it's a placeholder
-  //   console.log("Refreshing pagination", regenerateFlag);
-  // };
-
   return {
     handleSearchResponse,
     handleStreamingHits,

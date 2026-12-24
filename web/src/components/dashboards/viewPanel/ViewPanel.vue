@@ -282,7 +282,6 @@
 import {
   defineComponent,
   ref,
-  toRaw,
   nextTick,
   watch,
   reactive,
@@ -778,8 +777,6 @@ export default defineComponent({
     });
     onUnmounted(stopAutoCommit);
 
-    const currentDashboard = toRaw(store.state.currentSelectedDashboard);
-
     const loadDashboard = async () => {
       let data = JSON.parse(
         JSON.stringify(
@@ -1061,11 +1058,8 @@ export default defineComponent({
       isCancelShown,
       refreshVariant,
       refreshOptionsVariant,
-      setTimeForVariables,
       dateTimeForVariables,
-      updateDateTime,
       goBack,
-      currentDashboard,
       dashboardPanelData,
       panelTitle,
       chartData,

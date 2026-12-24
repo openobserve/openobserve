@@ -66,11 +66,6 @@ describe("ResumePipelineDialog", () => {
     wrapper?.unmount();
   });
 
-  it("should mount ResumePipelineDialog component", () => {
-    expect(wrapper).toBeTruthy();
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should have correct props", () => {
     expect(wrapper.props("title")).toBe("Resume Pipeline");
     expect(wrapper.props("lastPausedAt")).toBe(1672574400);

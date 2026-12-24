@@ -282,7 +282,6 @@ export default defineComponent({
     return {
       t,
       raw,
-      store,
       locationFormRef,
       locationFormSchema,
       locationFormDefaults,

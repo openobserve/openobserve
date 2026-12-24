@@ -34,11 +34,6 @@ describe("TraceStatusCell", () => {
     });
 
   describe("rendering", () => {
-    it("mounts without errors", () => {
-      wrapper = mount_({ errors: 0 });
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders the status pill container", () => {
       wrapper = mount_({ errors: 0 });
       expect(wrapper.find('[data-test="trace-row-status-pill"]').exists()).toBe(true);

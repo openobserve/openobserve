@@ -932,7 +932,7 @@ fn deployment_disabled() -> Option<Response> {
     (!engine_enabled()).then(|| MetaHttpResponse::not_found(DISABLED_MESSAGE))
 }
 
-fn engine_enabled() -> bool {
+pub(crate) fn engine_enabled() -> bool {
     #[cfg(test)]
     if let Some(on) = tests::ENGINE_ON.with(std::cell::Cell::get) {
         return on;
@@ -1256,7 +1256,7 @@ async fn try_alert_allows(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::atomic::Ordering;
 
     use axum::{
@@ -1278,7 +1278,7 @@ mod tests {
 
     thread_local! {
         /// The deployment switch as this test's thread sees it; None reads the config.
-        pub(super) static ENGINE_ON: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+        pub(crate) static ENGINE_ON: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
         /// The RBAC answer for a mark change on this test's thread; None asks RBAC.
         pub(super) static MAY_CHANGE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     }

@@ -85,9 +85,6 @@ export const usePagination = () => {
         showCancelSearchNotification(t);
         return;
       }
-      // if (searchObj.meta.jobId != "") {
-      //   searchObj.meta.resultGrid.rowsPerPage = queryReq.query.size;
-      // }
       const parsedSQL: any = fnParsedSQL(searchObj.data.query);
 
       if (isInitialRequest) {
@@ -386,14 +383,6 @@ export const usePagination = () => {
           }
 
           await processPostPaginationData();
-
-          // searchObj.data.functionError = "";
-          // if (
-          //   res.data.hasOwnProperty("function_error") &&
-          //   res.data.function_error
-          // ) {
-          //   searchObj.data.functionError = res.data.function_error;
-          // }
 
           searchObj.loading = false;
           searchObjDebug["paginatedDataReceivedEndTime"] = performance.now();
@@ -799,7 +788,6 @@ export const usePagination = () => {
     getPaginatedData,
     refreshPartitionPagination,
     refreshJobPagination,
-    sortResponse,
   };
 };
 

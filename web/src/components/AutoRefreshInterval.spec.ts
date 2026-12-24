@@ -63,11 +63,6 @@ describe("AutoRefreshInterval", () => {
     });
   };
 
-  it("should mount AutoRefreshInterval component", () => {
-    wrapper = createWrapper();
-    expect(wrapper).toBeTruthy();
-  });
-
   it("should have correct component name", () => {
     wrapper = createWrapper();
     expect(wrapper.vm.$options.name).toBe("AutoRefreshInterval");
@@ -77,11 +72,6 @@ describe("AutoRefreshInterval", () => {
     wrapper = createWrapper({ modelValue: 5, trigger: true });
     expect(wrapper.props("modelValue")).toBe(5);
     expect(wrapper.props("trigger")).toBe(true);
-  });
-
-  it("should render without errors", () => {
-    wrapper = createWrapper();
-    expect(wrapper.exists()).toBe(true);
   });
 
   it("should expose necessary properties from setup", () => {

@@ -839,7 +839,7 @@
     "timeAmount": "Số lượng thời gian",
     "timeUnit": "Đơn vị thời gian",
     "unitFor": "{label} đơn vị",
-    "queryEditorAriaLabel": "Trình soạn truy vấn. Nhấn Escape để chuyển sang điều khiển tiếp theo.",
+    "queryEditorAriaLabel": "Trình chỉnh sửa truy vấn. Nhấn Escape để chuyển đến điều khiển tiếp theo. Nếu gợi ý đang mở, nhấn Escape hai lần.",
     "queryEditorEscapeAction": "Di chuyển tiêu điểm đến điều khiển tiếp theo",
     "inlineEdit": {
       "autoHint": "Nhấp để đổi tên. Cho đến khi bạn đổi tên, tên này được tạo từ cấu hình của bạn và sẽ cập nhật theo khi bạn thay đổi."

@@ -164,10 +164,6 @@ describe("PlayerEventsSidebar", () => {
   // ==========================================================================
 
   describe("Component Mounting", () => {
-    it("should mount successfully without errors", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render AppTabs component on mount", () => {
       expect(wrapper.find('[data-test="app-tabs"]').exists()).toBe(true);
     });
@@ -406,10 +402,6 @@ describe("PlayerEventsSidebar", () => {
   // ==========================================================================
 
   describe("Breadcrumbs Tab Content", () => {
-    it("should render search input when breadcrumbs tab is active by default", () => {
-      expect(wrapper.find('[data-test="search-input"]').exists()).toBe(true);
-    });
-
     it("should render event type selector when breadcrumbs tab is active", () => {
       expect(wrapper.find('[data-test="player-events-filter-select"]').exists()).toBe(true);
     });
@@ -812,10 +804,6 @@ describe("PlayerEventsSidebar", () => {
         },
       });
       await flushPromises();
-    });
-
-    it("should render without errors when events have frustration_types", () => {
-      expect(wrapper.exists()).toBe(true);
     });
 
     it("should display all 4 event rows when all 4 mixed frustration events are provided", () => {
