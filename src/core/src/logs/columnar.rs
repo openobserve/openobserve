@@ -579,7 +579,8 @@ impl<'c, 'de> RecordState<'c, 'de> {
     }
 
     /// Takes a non-empty array or a too-deep object as the string flattening turns it into.
-    fn push_stringified(&mut self, value: json::Value) -> usize {
+    fn push_stringified(&mut self, mut value: json::Value) -> usize {
+        json::drop_zero_sign(&mut value);
         let bytes = estimate_json_bytes(&value);
         self.push_leaf(Leaf::Str(Cow::Owned(value.to_string())));
         bytes
@@ -849,7 +850,13 @@ impl<'c, 'de> RecordState<'c, 'de> {
                 self.fallback = true;
                 return Ok(0);
             }
-            return Ok(self.push_leaf(Leaf::Num(Num::Text(text))));
+            // the JSON path reads `-0` as `0` when it flattens
+            let num = if text == "-0" {
+                Num::I64(0)
+            } else {
+                Num::Text(text)
+            };
+            return Ok(self.push_leaf(Leaf::Num(num)));
         }
         self.nested_top |= depth == 1;
         let Some(first) = first else {
@@ -1351,6 +1358,8 @@ mod tests {
             format!(r#"[{{"_timestamp":{TS},"message":null,"obj":{{}},"level":"debug"}}]"#),
             format!(r#"[{{"_timestamp":{TS},"NAÏVE":"u","_original":"skip me","ok":false}}]"#),
             format!(r#"[{{"_timestamp":{},"ratio":1e3}}]"#, TS / 1_000_000),
+            format!(r#"[{{"_timestamp":{TS},"status":-0,"bytes":-0,"ratio":-0}}]"#),
+            format!(r#"[{{"_timestamp":{TS},"tags":[-0,{{"b":-0}}],"k8s":{{"labels":[-0]}}}}]"#),
         ];
         for body in &bodies {
             assert_same_as_json_path(&schema, body, 3);
@@ -1613,7 +1622,9 @@ mod tests {
                 panic!("{text}");
             };
             let num = match (parsed.as_u64(), parsed.as_i64()) {
-                _ if text.contains(['.', 'e', 'E']) => Num::Text(Cow::Borrowed(text)),
+                _ if text == "-0" || text.contains(['.', 'e', 'E']) => {
+                    Num::Text(Cow::Borrowed(text))
+                }
                 (Some(u), _) if !text.starts_with('-') => Num::U64(u),
                 (_, Some(i)) => Num::I64(i),
                 _ => Num::Text(Cow::Borrowed(text)),

@@ -3350,9 +3350,10 @@ fn validated_detection_function(
 fn normalize_request_filters(
     filters: Option<serde_json::Value>,
 ) -> Result<Option<serde_json::Value>> {
-    let Some(value) = filters else {
+    let Some(mut value) = filters else {
         return Ok(None);
     };
+    config::utils::json::drop_zero_sign(&mut value);
     match value {
         serde_json::Value::Array(ref entries) => {
             validate_filter_operators(entries)?;
@@ -5204,6 +5205,11 @@ mod tests {
             Some(empty)
         );
         assert_eq!(normalize_request_filters(None).unwrap(), None);
+        let [negative, zero] = ["-0", "0"].map(|n| {
+            let body = format!(r#"[{{"field":"code","operator":"=","value":{n}}}]"#);
+            normalize_request_filters(serde_json::from_str(&body).unwrap()).unwrap()
+        });
+        assert_eq!(negative, zero);
     }
 
     #[test]

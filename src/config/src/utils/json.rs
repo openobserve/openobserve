@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use itertools::Itertools;
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 pub use serde_json::{
     Error, Map, Number, Value, from_slice, from_str, from_value, json, to_string, to_value, to_vec,
 };
@@ -255,6 +255,24 @@ pub fn canonicalize_floats(value: &mut Value) {
         Value::Object(map) => map.values_mut().for_each(canonicalize_floats),
         _ => {}
     }
+}
+
+/// Reads the integer `-0` as `0` at any depth.
+pub fn drop_zero_sign(value: &mut Value) {
+    match value {
+        // serde_json keeps the sign as text, which would split one value into two keys or labels
+        Value::Number(n) if n.as_str() == "-0" => *n = 0.into(),
+        Value::Array(items) => items.iter_mut().for_each(drop_zero_sign),
+        Value::Object(map) => map.values_mut().for_each(drop_zero_sign),
+        _ => {}
+    }
+}
+
+/// A field's JSON value, read through [`drop_zero_sign`].
+pub fn deserialize_value<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
+    let mut value = Value::deserialize(deserializer)?;
+    drop_zero_sign(&mut value);
+    Ok(value)
 }
 
 /// Rewrites spec-valid empty OTLP `AnyValue` shapes that opentelemetry-proto 0.32 rejects.
@@ -566,6 +584,18 @@ mod tests {
         assert_eq!(
             get_string_value(&Value::Array(vec![Value::String("test".to_string())])),
             "[\"test\"]"
+        );
+    }
+
+    #[test]
+    fn drop_zero_sign_changes_only_the_integer_zero() {
+        let mut value: Value =
+            from_str(r#"{"a":-0,"b":[-0,{"c":-0}],"d":-0.0,"e":-0e+1,"f":"-0","g":-1,"h":0}"#)
+                .unwrap();
+        drop_zero_sign(&mut value);
+        assert_eq!(
+            value.to_string(),
+            r#"{"a":0,"b":[0,{"c":0}],"d":-0.0,"e":-0e+1,"f":"-0","g":-1,"h":0}"#
         );
     }
 
