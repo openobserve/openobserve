@@ -60,7 +60,7 @@ impl SearchContextBuilder {
     }
 
     pub async fn build(self, req: &PartitionRequest, sql: &Arc<Sql>) -> Result<SessionContext> {
-        let analyzer_rules = generate_analyzer_rules(sql);
+        let analyzer_rules = generate_analyzer_rules();
         let optimizer_rules = generate_optimizer_rules(req, sql);
         let physical_optimizer_rules = generate_physical_optimizer_rules(req, sql, self.contexts);
         let mut ctx = DataFusionContextBuilder::new()

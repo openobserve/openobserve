@@ -330,7 +330,6 @@ pub(crate) mod tests {
             histogram_offset: Some(0),
             sorted_by_time: false,
             raw_streams: Default::default(),
-            hidden_rows: Vec::new(),
         });
         SearchContextBuilder::new()
             .build(&PartitionRequest::default(), &sql)

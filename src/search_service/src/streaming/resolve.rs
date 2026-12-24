@@ -75,13 +75,6 @@ impl ResolvedSearch {
 
         resolve_input(input).await;
         sql.raw_streams = input.raw_streams.clone().unwrap_or_default();
-        // Boxed, so the row filter adds a pointer, not its future, to every search's state.
-        Box::pin(crate::siem_rows::hide_rows(
-            &input.org_id,
-            input.user_id.as_deref(),
-            &mut sql,
-        ))
-        .await?;
 
         Ok(Self {
             sql: Arc::new(sql),

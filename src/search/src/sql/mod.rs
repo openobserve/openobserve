@@ -16,7 +16,7 @@
 pub mod histogram;
 use std::sync::{Arc, LazyLock as Lazy};
 
-use arrow_schema::{DataType, Field, FieldRef};
+use arrow_schema::{DataType, Field};
 use config::{
     ALL_VALUES_COL_NAME, TIMESTAMP_COL_NAME, get_config,
     meta::{
@@ -43,7 +43,6 @@ use sqlparser::{
     parser::Parser,
 };
 
-pub use crate::datafusion::optimizer::analyzer::hidden_rows::HiddenRows;
 use crate::{
     datafusion::physical_optimizer::sdr_redact,
     sql::{
@@ -80,8 +79,6 @@ pub struct Sql {
     pub schemas: HashMap<TableReference, Arc<SchemaCache>>,
     /// Protected streams this query reads unredacted, so their index fields stay usable.
     pub raw_streams: RawStreams,
-    /// Rows every scan of a stream drops for this reader; resolved where the search arrives.
-    pub hidden_rows: Vec<HiddenRows>,
 
     /// table name -> the field names the query reads.
     pub columns: HashMap<TableReference, HashSet<String>>,
@@ -115,53 +112,14 @@ impl Sql {
         }
     }
 
-    /// The search-time redaction and hidden rows this query reads under, which every cache key
-    /// it uses carries.
+    /// The search-time redaction this query reads under, which every cache key it uses carries.
     pub fn redaction_digest(&self) -> Option<String> {
-        let redaction = sdr_redact::redaction_digest(
+        sdr_redact::redaction_digest(
             &self.org_id,
             self.stream_type,
             &self.stream_names,
             Some(&self.raw_streams),
-        );
-        if self.hidden_rows.is_empty() {
-            return redaction;
-        }
-        let hidden: Vec<String> = self.hidden_rows.iter().map(HiddenRows::digest).collect();
-        let hidden = format!("hide={}", hidden.join(";"));
-        Some(match redaction {
-            Some(redaction) => format!("{redaction};{hidden}"),
-            None => hidden,
-        })
-    }
-
-    /// Hides `hidden` from every scan of its stream; `columns`, the stored fields its predicate
-    /// reads, join the scan schema, which `new` cut to the columns the query names.
-    pub fn hide_rows(&mut self, hidden: HiddenRows, columns: &[FieldRef]) {
-        let tables: Vec<TableReference> = self
-            .schemas
-            .keys()
-            .filter(|table| {
-                table.stream_name() == hidden.stream
-                    && table.get_stream_type(self.stream_type) == hidden.stream_type
-            })
-            .cloned()
-            .collect();
-        for table in tables {
-            let Some(schema) = self.schemas.get(&table) else {
-                continue;
-            };
-            let mut fields = schema.schema().fields().to_vec();
-            for column in columns {
-                if schema.field_with_name(column.name()).is_none() {
-                    fields.push(column.clone());
-                }
-            }
-            let widened = Schema::new(fields).with_metadata(schema.schema().metadata().clone());
-            let widened = HashMap::from([(table.clone(), Arc::new(SchemaCache::new(widened)))]);
-            self.schemas.extend(finalize_schemas(&widened));
-        }
-        self.hidden_rows.push(hidden);
+        )
     }
 
     /// The request-level rewrite, run before the cache key and partitions are made: histogram
@@ -338,7 +296,6 @@ impl Sql {
             stream_names,
             schemas: final_schemas,
             raw_streams: RawStreams::default(),
-            hidden_rows: Vec::new(),
             columns,
             aliases,
             equal_items: partition_column_visitor.equal_items,
