@@ -113,7 +113,6 @@ export default defineComponent({
 
     return {
       t,
-      store,
       showDeprecationWarning,
       dismissWarning,
     };

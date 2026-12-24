@@ -10,7 +10,6 @@ import {
   SELECT_STAR_ALLOWED_CHART_TYPES,
   AGGREGATION_REQUIRED_CHART_TYPES,
   type PanelEditorPageType,
-  type PanelEditorConfig,
   type PanelEditorProps,
 } from "./panelEditor";
 
@@ -423,31 +422,6 @@ describe("panelEditor types and utilities", () => {
   });
 
   describe("Type guards and validation", () => {
-    it("PanelEditorConfig should have all required properties", () => {
-      const config: PanelEditorConfig = {
-        showQueryEditor: true,
-        showQueryBuilder: true,
-        showVariablesSelector: true,
-        showLastRefreshedTime: true,
-        showOutdatedWarning: true,
-        showAddToDashboardButton: true,
-        showQueryTypeSelector: true,
-        showGeneratedQueryDisplay: true,
-        hideChartPreview: false,
-      };
-
-      // All properties should be booleans
-      expect(typeof config.showQueryEditor).toBe("boolean");
-      expect(typeof config.showQueryBuilder).toBe("boolean");
-      expect(typeof config.showVariablesSelector).toBe("boolean");
-      expect(typeof config.showLastRefreshedTime).toBe("boolean");
-      expect(typeof config.showOutdatedWarning).toBe("boolean");
-      expect(typeof config.showAddToDashboardButton).toBe("boolean");
-      expect(typeof config.showQueryTypeSelector).toBe("boolean");
-      expect(typeof config.showGeneratedQueryDisplay).toBe("boolean");
-      expect(typeof config.hideChartPreview).toBe("boolean");
-    });
-
     it("PanelEditorPageType should accept valid page types", () => {
       const validTypes: PanelEditorPageType[] = ["dashboard", "metrics", "logs", "build"];
 

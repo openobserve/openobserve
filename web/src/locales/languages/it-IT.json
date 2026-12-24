@@ -784,7 +784,7 @@
     "timeAmount": "Quantità di tempo",
     "timeUnit": "Unità di tempo",
     "unitFor": "{label} unità",
-    "queryEditorAriaLabel": "Editor di query. Premi Escape per passare al controllo successivo.",
+    "queryEditorAriaLabel": "Editor di query. Premi Esc per passare al controllo successivo. Se i suggerimenti sono aperti, premi Esc due volte.",
     "queryEditorEscapeAction": "Sposta il focus al controllo successivo",
     "inlineEdit": {
       "autoHint": "Fai clic per rinominare. Finché non lo fai, questo nome viene generato dalla tua configurazione e si aggiorna man mano che la modifichi."

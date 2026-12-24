@@ -221,7 +221,6 @@ export function usePaidOverageConsent() {
     acknowledgementChecked,
     isSubmitting: readonly(isSubmitting),
     errorMessage: readonly(errorMessage),
-    missingOrganizations,
     canEnable,
     showInChat,
     showInDialog,

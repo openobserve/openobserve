@@ -784,7 +784,7 @@
     "timeAmount": "時間の値",
     "timeUnit": "時間の単位",
     "unitFor": "{label} 単位",
-    "queryEditorAriaLabel": "クエリエディタ。Escape キーを押すと次のコントロールに移動します。",
+    "queryEditorAriaLabel": "クエリエディター。次のコントロールへ移動するには Escape を押します。候補が開いている場合は、Escape を2回押します。",
     "queryEditorEscapeAction": "フォーカスを次のコントロールに移動",
     "inlineEdit": {
       "autoHint": "クリックして名前を変更します。変更しない限り、この名前は設定から生成され、変更に応じて更新されます。"

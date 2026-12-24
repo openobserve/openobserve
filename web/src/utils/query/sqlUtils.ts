@@ -215,10 +215,6 @@ export const addLabelToSQlQuery = async (
   } else {
     let pattern: SqlAstNode | undefined;
     switch (operator) {
-      // case "Contains":
-      //   operator = "LIKE";
-      //   value = "%" + escapeSingleQuotes(value) + "%";
-      //   break;
       case "Not Contains":
         operator = "NOT LIKE";
         pattern = likePatternNode(`%${value}%`);

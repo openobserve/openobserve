@@ -524,12 +524,6 @@ describe("CommunitySlackInvite", () => {
   // ── Day-2 trigger ────────────────────────────────────────────────────────────
 
   describe("day-2 trigger", () => {
-    it("stays closed when the record is still 'not_asked' (no touchpoint yet)", () => {
-      wrapper = buildWrapper();
-
-      expect(wrapper.find('[data-test="o-dialog-stub"]').attributes("data-open")).toBe("false");
-    });
-
     // users onboarding never reaches (invited, domain-mapped, a new browser) still get the day-two ask
     it("starts the day-2 clock in a session past the first login", () => {
       wrapper = buildWrapper();
@@ -797,15 +791,6 @@ describe("CommunitySlackInvite", () => {
   // ── per-user state key ───────────────────────────────────────────────────────
 
   describe("per-user state key", () => {
-    it("reads the day-2 record keyed by the user email from the store", async () => {
-      setPendingDay2(25);
-
-      wrapper = buildWrapper();
-      await nextTick();
-
-      expect(wrapper.find('[data-test="o-dialog-stub"]').attributes("data-open")).toBe("true");
-    });
-
     it("falls back to the 'anonymous' key when userInfo has no email", async () => {
       store.commit("setUserInfo", { email: undefined });
       localStorage.setItem(

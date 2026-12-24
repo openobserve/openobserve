@@ -75,10 +75,6 @@ describe("AIIntegrations", () => {
   });
 
   describe("initial render", () => {
-    it("should mount successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render the search input", () => {
       expect(wrapper.find('[data-test="ai-integrations-search-input"]').exists()).toBe(true);
     });

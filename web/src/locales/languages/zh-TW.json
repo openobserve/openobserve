@@ -784,7 +784,7 @@
     "timeAmount": "時間量",
     "timeUnit": "時間單位",
     "unitFor": "{label} 單位",
-    "queryEditorAriaLabel": "查詢編輯器。按 Escape 移至下一個控制項。",
+    "queryEditorAriaLabel": "查詢編輯器。按 Escape 移至下一個控制項。若建議清單已開啟，請按兩次 Escape。",
     "queryEditorEscapeAction": "將焦點移至下一個控制項",
     "inlineEdit": {
       "autoHint": "按一下以重新命名。在您重新命名前，此名稱會根據您的組態產生，並在您變更時更新。"

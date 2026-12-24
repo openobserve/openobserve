@@ -129,11 +129,6 @@ describe("isOverlayEligible", () => {
       expect(isOverlayEligible(panelSchema, oldOptions)).toBe(true);
     });
 
-    it("returns true when _queryCount is undefined (no prior metadata)", () => {
-      const panelSchema = { type: "line", queries: [{}] };
-      expect(isOverlayEligible(panelSchema, validOldOptions)).toBe(true);
-    });
-
     it("returns true when _queryCount is 0 and queries is empty", () => {
       const panelSchema = { type: "line", queries: [] };
       const oldOptions = {

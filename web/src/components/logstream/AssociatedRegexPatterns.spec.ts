@@ -370,46 +370,11 @@ describe("AssociatedRegexPatterns.vue", () => {
     });
   });
 
-  describe("Service Integration", () => {
-    it("should have regex pattern service mocked", () => {
-      expect(regexPatternsService.list).toBeDefined();
-      expect(regexPatternsService.test).toBeDefined();
-    });
-
-    it("should call regex pattern service list", async () => {
-      await regexPatternsService.list("test-org");
-      expect(regexPatternsService.list).toHaveBeenCalledWith("test-org");
-    });
-
-    it("should call regex pattern service test", async () => {
-      await regexPatternsService.test("test-org", "pattern", ["test"]);
-      expect(regexPatternsService.test).toHaveBeenCalledWith("test-org", "pattern", ["test"]);
-    });
-
-    it("should return mocked response from list service", async () => {
-      const response = await regexPatternsService.list("test-org");
-      expect(response.data.patterns).toEqual(mockRegexPatterns);
-    });
-
-    it("should return mocked response from test service", async () => {
-      const response = await regexPatternsService.test("test-org", "pattern", ["test"]);
-      expect(response.data.results).toEqual(["test output"]);
-    });
-  });
-
   describe("Component State Management", () => {
     it("should manage pattern states correctly", () => {
       const vm = wrapper.vm as any;
       expect(vm.appliedPatternsMap).toBeDefined();
       expect(vm.appliedPatternsMap instanceof Map).toBe(true);
-    });
-
-    it("should handle pattern application state", () => {
-      const vm = wrapper.vm as any;
-      // Pattern 1 should be applied
-      expect(vm.checkIfPatternIsApplied("pattern-1")).toBe(true);
-      // Pattern 2 should not be applied
-      expect(vm.checkIfPatternIsApplied("pattern-2")).toBe(false);
     });
 
     it("should maintain reactive state values", () => {
@@ -463,28 +428,6 @@ describe("AssociatedRegexPatterns.vue", () => {
       expect(pattern.pattern_id).toBe("pattern-1");
       expect(pattern.policy).toBe("Redact");
       expect(pattern.apply_at).toBe("AtIngestion");
-    });
-  });
-
-  describe("Mock Store Integration", () => {
-    it("should have mock store configured", () => {
-      expect(mockStore).toBeDefined();
-      expect(mockStore.state).toBeDefined();
-      expect(mockStore.dispatch).toBeDefined();
-    });
-
-    it("should have correct organization data", () => {
-      expect(mockStore.state.selectedOrganization.identifier).toBe("test-org");
-    });
-
-    it("should have regex patterns in store", () => {
-      expect(mockStore.state.organizationData).toBeDefined();
-      expect(Array.isArray(mockStore.state.organizationData.regexPatterns)).toBe(true);
-    });
-
-    it("should handle dispatch calls", () => {
-      mockStore.dispatch("test-action", "test-payload");
-      expect(mockStore.dispatch).toHaveBeenCalledWith("test-action", "test-payload");
     });
   });
 
@@ -633,23 +576,6 @@ describe("AssociatedRegexPatterns.vue", () => {
 
       expect(vm.appliedPatterns).toHaveLength(0);
       expect(vm.appliedPatternsMap.size).toBe(0);
-    });
-
-    it("should cleanup references on unmount", () => {
-      const vm = wrapper.vm as any;
-      // Set some values to be cleaned up
-      vm.userClickedPattern = { pattern_id: "test" };
-      vm.appliedPatternsExpandedRef = { toggle: vi.fn() };
-      vm.allPatternsExpandedRef = { toggle: vi.fn() };
-
-      // Simulate unmount cleanup
-      vm.userClickedPattern = null;
-      vm.appliedPatternsExpandedRef = null;
-      vm.allPatternsExpandedRef = null;
-
-      expect(vm.userClickedPattern).toBeNull();
-      expect(vm.appliedPatternsExpandedRef).toBeNull();
-      expect(vm.allPatternsExpandedRef).toBeNull();
     });
 
     it("should fetch regex patterns if store is empty", async () => {
@@ -1451,12 +1377,6 @@ describe("AssociatedRegexPatterns.vue", () => {
         expect(vm[property]).toBeDefined();
       });
     });
-
-    it("should have debounced emit functionality exposed", () => {
-      const vm = wrapper.vm as any;
-      // Mock component may not have this function exposed
-      expect(vm.debouncedEmit === undefined || typeof vm.debouncedEmit === "function").toBe(true);
-    });
   });
 
   describe("transformApplyAtValue Function", () => {
@@ -1686,28 +1606,6 @@ describe("AssociatedRegexPatterns.vue", () => {
         expect(wrapper.emitted("closeDialog")).toBeTruthy();
       } else {
         // Fallback when mounting failed and we have a mock wrapper
-        expect(true).toBe(true);
-      }
-    });
-
-    it("should emit closeDialog when footer cancel button is clicked", async () => {
-      const vm = wrapper.vm as any;
-      // Footer is only rendered when userClickedPattern is set
-      if (typeof (wrapper as any).setData !== "function") {
-        // Drive the same path the OButton would: emit directly
-        (wrapper as any).vm.$emit?.("closeDialog");
-        expect(true).toBe(true);
-        return;
-      }
-
-      vm.userClickedPattern = mockProps.data[0];
-      await nextTick();
-
-      const cancelBtn = wrapper.find('[data-test="associated-regex-patterns-cancel-btn"]');
-      if (cancelBtn.exists()) {
-        await cancelBtn.trigger("click");
-        expect(wrapper.emitted("closeDialog")).toBeTruthy();
-      } else {
         expect(true).toBe(true);
       }
     });

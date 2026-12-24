@@ -570,7 +570,6 @@ import { hasSavedMatches } from "@/composables/starterPacks/useBrowserMatches";
 import { packCatalogOrg, packCatalogState } from "@/composables/starterPacks/usePackCatalog";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
-import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 
 import { getImageURL } from "@/utils/zincutils";
 import { featureLockedPath, menuState } from "@/utils/featureGate";
@@ -639,7 +638,6 @@ export default defineComponent({
     ODropdown,
     ODropdownItem,
     ODropdownSeparator,
-    ODropdownGroup,
   },
   props: {
     // Store instance
@@ -969,7 +967,6 @@ export default defineComponent({
       isDark,
       t,
       raw,
-      featureName,
       getImageURL,
       enterpriseButtonText,
       ingestionQuotaPercentage,

@@ -185,7 +185,6 @@ export default {
   setup() {
     const { t } = useI18nTyped();
     const {
-      onDragStart,
       onDragOver,
       onDrop,
       onDragLeave,
@@ -289,7 +288,6 @@ export default {
 
     return {
       pipelineObj,
-      onDragStart,
       onDragOver,
       onDrop,
       onDragLeave,

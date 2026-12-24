@@ -96,7 +96,6 @@ export function useOverviewSignals(cluster: Ref<string | null>, refreshNonce: Re
     alertsLoading: computed(() => !alertsLock.locked.value && alerts.isPending.value),
     alertsAvailable: computed(() => !alertsLock.locked.value && !alerts.isError.value),
     firingAlerts,
-    incidentsEnabled,
     incidentsLocked: computed(
       () =>
         incidentsAccess.value.allowed &&

@@ -784,7 +784,7 @@
     "timeAmount": "Durée",
     "timeUnit": "Unité de temps",
     "unitFor": "Unité de {label}",
-    "queryEditorAriaLabel": "Éditeur de requête. Appuyez sur Échap pour passer au contrôle suivant.",
+    "queryEditorAriaLabel": "Éditeur de requêtes. Appuyez sur Échap pour passer au contrôle suivant. Si des suggestions sont ouvertes, appuyez deux fois sur Échap.",
     "queryEditorEscapeAction": "Déplacer le focus vers le contrôle suivant",
     "inlineEdit": {
       "autoHint": "Cliquez pour renommer. Tant que vous ne le faites pas, ce nom est généré à partir de votre configuration et se met à jour lorsque vous la changez."

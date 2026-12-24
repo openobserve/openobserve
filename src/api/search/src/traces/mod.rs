@@ -236,7 +236,7 @@ pub async fn traces_write(
     tag = "Traces",
     operation_id = "GetLatestTraces",
     summary = "Get recent trace data",
-    description = "Retrieves the most recent trace data from a specific stream within a time range. Returns trace summaries including trace IDs, span counts, service names, and timing information. You can filter results and control pagination to analyze distributed system performance and identify bottlenecks or errors in your applications.",
+    description = "Retrieves the most recent trace data from a specific stream within a time range. Returns trace summaries including trace IDs, span counts, service names, and timing information. Use filters and pagination to narrow the results. If is_partial is true, the trace search, summary or service breakdown returned incomplete data. A time index lookup failure alone does not set this flag.",
     security(
         ("Authorization"= [])
     ),
@@ -255,6 +255,7 @@ pub async fn traces_write(
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = LatestTracesAnswer, example = json!({
             "took": 155,
+            "is_partial": false,
             "hits": [
                 {
                     "trace_id": "12345678",
@@ -342,6 +343,7 @@ pub async fn get_latest_traces(
         list::TraceListResult::Empty(response) => return MetaHttpResponse::json(response),
         list::TraceListResult::Complete(batch) => batch,
     };
+    let is_partial = batch.is_partial;
     let traces = batch.into_sorted_items(plan.sort);
     let time = start.elapsed().as_secs_f64();
     record_latest_traces_metrics(&org_id, "200", time);
@@ -355,7 +357,8 @@ pub async fn get_latest_traces(
             .map(|trace| json::to_value(trace).unwrap())
             .collect(),
         trace_id,
-        function_error: plan.options.range_error.clone(),
+        function_error: plan.options.range_error,
+        is_partial: Some(is_partial),
     })
 }
 
@@ -367,7 +370,7 @@ pub async fn get_latest_traces(
     tag = "Traces",
     operation_id = "GetLatestTracesStream",
     summary = "Stream recent trace data",
-    description = "Streams the most recent trace data from a specific stream within a time range using HTTP/2 server-sent events. Results are returned progressively as each time partition is processed, reducing time-to-first-result for large time ranges. With sort_by=duration, ranking across partitions is approximate; each page is sorted by full trace duration.",
+    description = "Streams the most recent trace data from a specific stream within a time range using HTTP/2 server-sent events. Check is_partial in search_response_metadata events. Once a trace search, summary or service breakdown returns incomplete data, the flag stays true for subsequent pages. A final empty page can report a partial result before the stream ends. With sort_by=duration, ranking across partitions is approximate; each page is sorted by full trace duration.",
     security(
         ("Authorization"= [])
     ),
@@ -489,6 +492,12 @@ fn record_latest_traces_metrics(org_id: &str, status: &str, elapsed: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_paginated_lists_do_not_claim_completeness() {
+        let body = json::to_value(PaginatedResponse::default()).unwrap();
+        assert!(body.get("is_partial").is_none());
+    }
 
     #[test]
     fn test_filter_handlers_authorize_the_sql_they_run() {

@@ -784,7 +784,7 @@
     "timeAmount": "Wartość czasu",
     "timeUnit": "Jednostka czasu",
     "unitFor": "Jednostka {label}",
-    "queryEditorAriaLabel": "Edytor zapytań. Naciśnij Escape, aby przejść do następnego elementu sterującego.",
+    "queryEditorAriaLabel": "Edytor zapytań. Naciśnij Escape, aby przejść do następnego elementu sterującego. Jeśli sugestie są otwarte, naciśnij Escape dwukrotnie.",
     "queryEditorEscapeAction": "Przenieś fokus do następnego elementu sterującego",
     "inlineEdit": {
       "autoHint": "Kliknij, aby zmienić nazwę. Dopóki tego nie zrobisz, nazwa ta jest generowana z Twojej konfiguracji i aktualizuje się w miarę jej zmian."

@@ -839,7 +839,6 @@ export default defineComponent({
       rbacLockedReason,
       changePassword,
       formEmail,
-      formRole,
       formRoleLabel,
       formCustomRole,
       formPassword,
@@ -856,11 +855,8 @@ export default defineComponent({
       isPwd,
       isNewPwd,
       isOldPwd,
-      organizationOptions,
       getImageURL,
-      loadingOrganizations,
       logout_confirm,
-      loggedInUserEmail,
       filterdOption,
       config,
       filterFn(val: any, update: any) {
@@ -886,11 +882,6 @@ export default defineComponent({
       await assistantSignOut({ forced: true });
       // The user's own password changed, so the old session is over whatever an open editor answers.
       void signOutThroughLeaveGuards(this.$router, this.store, { forced: true });
-    },
-  },
-  computed: {
-    combinedRoles() {
-      return [...this.roles, ...this.customRoles];
     },
   },
 });

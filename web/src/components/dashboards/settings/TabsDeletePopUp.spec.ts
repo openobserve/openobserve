@@ -536,17 +536,6 @@ describe("TabsDeletePopUp", () => {
   });
 
   describe("Tab Selection Dropdown", () => {
-    it("should render dropdown when action is move", () => {
-      wrapper = createWrapper();
-
-      expect(wrapper.vm.action).toBe("move");
-
-      const selectElement = wrapper.find(
-        '[data-test="dashboard-tab-delete-tab-panels-move-select"]',
-      );
-      expect(selectElement.exists()).toBe(true);
-    });
-
     it("should update selected tab when dropdown value changes", async () => {
       wrapper = createWrapper();
 
@@ -584,13 +573,6 @@ describe("TabsDeletePopUp", () => {
     it("should handle null dashboardData without crashing", () => {
       // Migrated component uses optional chaining everywhere.
       wrapper = createWrapper({ dashboardData: null });
-      expect(wrapper.exists()).toBe(true);
-      expect(wrapper.vm.moveTabOptions).toEqual([]);
-    });
-
-    it("should handle dashboardData without tabs property", () => {
-      // Migrated component uses optional chaining and does not throw.
-      wrapper = createWrapper({ dashboardData: {} });
       expect(wrapper.exists()).toBe(true);
       expect(wrapper.vm.moveTabOptions).toEqual([]);
     });

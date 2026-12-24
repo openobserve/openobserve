@@ -70,11 +70,6 @@ async function mountComp(props: Record<string, any> = {}, provide: Record<symbol
 }
 
 describe("AnomalyAlerting - rendering", () => {
-  it("renders without errors", async () => {
-    const w = await mountComp();
-    expect(w.exists()).toBe(true);
-  });
-
   it("renders the alert_enabled toggle", async () => {
     const w = await mountComp();
     expect(w.find('[data-test="anomaly-alert-enabled"]').exists()).toBe(true);

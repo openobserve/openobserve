@@ -784,7 +784,7 @@
     "timeAmount": "Zeitdauer",
     "timeUnit": "Zeiteinheit",
     "unitFor": "{label} Einheit",
-    "queryEditorAriaLabel": "Abfrage-Editor. Drücken Sie Escape, um zum nächsten Steuerelement zu wechseln.",
+    "queryEditorAriaLabel": "Abfrageeditor. Drücken Sie Escape, um zum nächsten Steuerelement zu wechseln. Wenn Vorschläge geöffnet sind, drücken Sie zweimal Escape.",
     "queryEditorEscapeAction": "Fokus zum nächsten Steuerelement verschieben",
     "inlineEdit": {
       "autoHint": "Zum Umbenennen klicken. Bis Sie das tun, wird dieser Name aus Ihrer Konfiguration generiert und passt sich bei Änderungen an."

@@ -391,7 +391,6 @@ import {
   onBeforeMount,
 } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { useRouter } from "vue-router";
 import useDashboardPanelData from "../../../composables/dashboard/useDashboardPanel";
 import QueryTypeSelector from "../addPanel/QueryTypeSelector.vue";
 import usePromqlSuggestions from "@/composables/usePromqlSuggestions";
@@ -463,13 +462,7 @@ export default defineComponent({
     OBanner,
   },
   emits: ["searchdata", "run-query"],
-  methods: {
-    searchData() {
-      this.$emit("searchdata");
-    },
-  },
   setup() {
-    const router = useRouter();
     const { t } = useI18nTyped();
     const { showErrorNotification, showPositiveNotification } = useNotifications();
     const store = useStore();
@@ -507,14 +500,6 @@ export default defineComponent({
         if ((e as { response?: { status?: number } })?.response?.status === 403) return;
         showErrorNotification(t("dashboard.errorFetchingFunctions"));
       }
-    };
-
-    const filterFunctionOptions = (val: string, update: any) => {
-      update(() => {
-        functionOptions.value = functionList.value.filter((fn: any) => {
-          return fn.name.toLowerCase().indexOf(val.toLowerCase()) > -1;
-        });
-      });
     };
 
     const onFunctionSearch = (val: string) => {
@@ -555,7 +540,6 @@ export default defineComponent({
         window.dispatchEvent(new Event("resize"));
       },
     );
-    const confirmQueryModeChangeDialog = ref(false);
 
     const {
       autoCompleteData: promqlAutoCompleteData,
@@ -566,8 +550,6 @@ export default defineComponent({
 
     const {
       autoCompleteData: sqlAutoCompleteData,
-      autoCompleteKeywords: sqlAutoCompleteKeywords,
-      autoCompleteSuggestions: sqlAutoCompleteSuggestions,
       effectiveKeywords: sqlEffectiveKeywords,
       effectiveSuggestions: sqlEffectiveSuggestions,
       getSuggestions: sqlGetSuggestions,
@@ -1004,10 +986,6 @@ export default defineComponent({
       },
     );
 
-    const onUpdateToggle = () => {
-      dashboardPanelData.meta.errors.queryErrors = [];
-    };
-
     // "Edit function" on a dashboard notice lands in the VRL editor, opened beside the query.
     const { pendingFocus, takeFocus } = usePanelEditorFocus();
     watch(
@@ -1199,7 +1177,6 @@ export default defineComponent({
     return {
       raw,
       t,
-      router,
       recentHost,
       queryEditorBoxRef,
       recentQueries,
@@ -1207,8 +1184,6 @@ export default defineComponent({
       onDropDownClick,
       promqlMode,
       dashboardPanelData,
-      confirmQueryModeChangeDialog,
-      onUpdateToggle,
       addTab,
       addFormulaTab,
       isOneQueryChart,
@@ -1220,9 +1195,6 @@ export default defineComponent({
       isFormulaInput,
       removeTab,
       toggleQueryVisibility,
-      promqlAutoCompleteKeywords,
-      sqlAutoCompleteKeywords,
-      sqlAutoCompleteSuggestions,
       queryEditorRef,
       updateQuery,
       valuesTimeRange,
@@ -1231,16 +1203,12 @@ export default defineComponent({
       splitterModel,
       getImageURL,
       onFunctionToggle,
-      functionOptions,
       functionSelectOptions,
       selectedFunction,
-      filterFunctionOptions,
       onFunctionSearch,
       onFunctionSelect,
       selectedStreamFieldsBasedOnUserDefinedSchema,
-      store,
       multiQueryWarning,
-      isPivotTable,
       handleQueryUpdate,
       handleLanguageChange,
       handleAskAI,
@@ -1257,7 +1225,6 @@ export default defineComponent({
       currentEditorKeywords,
       resolveFieldValues,
       currentEditorSuggestions,
-      _sqlOnFocus,
       _sqlOnBlur,
       vrlPlaceholder,
     };

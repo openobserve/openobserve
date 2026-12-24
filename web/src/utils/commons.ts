@@ -383,11 +383,6 @@ export const addPanel = async (
     }
   }
 
-  // if (!currentDashboard.layouts) {
-  //   currentDashboard.layouts = [];
-  // }
-  // currentDashboard.layouts.push(newLayoutObj);
-
   //set layout of new panel
   panelData.layout = newLayoutObj;
   tab.panels.push(panelData);

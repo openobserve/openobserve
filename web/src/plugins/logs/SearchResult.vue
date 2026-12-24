@@ -981,8 +981,7 @@ import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
 import { raw, useI18nTyped } from "@/types/i18n";
 
-import { byString } from "../../utils/json";
-import { getImageURL, useLocalWrapContent } from "../../utils/zincutils";
+import { useLocalWrapContent } from "../../utils/zincutils";
 import { formatLargeNumber } from "@/utils/formatters";
 import { CUSTOM_THEME_NAME, THEME_STORAGE_KEYS } from "@/constants/themes";
 import useLogs from "../../composables/useLogs";
@@ -992,10 +991,7 @@ import { useSearchStream } from "@/composables/useLogs/useSearchStream";
 import usePatterns from "@/composables/useLogs/usePatterns";
 import { usePatternActions } from "@/plugins/logs/patterns/usePatternActions";
 import { useAlertCreation } from "@/composables/alerts/useAlertCreation";
-import {
-  extractConstantsFromPattern,
-  FILTER_BLOCKED_MESSAGE,
-} from "@/plugins/logs/patterns/patternUtils";
+import { FILTER_BLOCKED_MESSAGE } from "@/plugins/logs/patterns/patternUtils";
 import {
   convertLogData,
   convertStackedLogData,
@@ -1454,7 +1450,6 @@ export default defineComponent({
         time: totalTimeMs,
       };
     });
-    const scrollPosition = ref(0);
     const rowsPerPageOptions = [10, 25, 50, 100];
     const disableMoreErrorDetails = ref(false);
     const router = useRouter();
@@ -1571,7 +1566,6 @@ export default defineComponent({
       () => searchObj.data.resultGrid.currentPage,
       (page) => (pageNumberInput.value = page),
     );
-    const totalHeight = ref(0);
 
     // Histogram brush selection, read by the Drill down page (Index.vue)
     const hasHistogramSelection = ref(false);
@@ -1620,60 +1614,6 @@ export default defineComponent({
         showCorrelation.value && correlationDashboardProps.value && !searchObj.meta.showDetailTab
       );
     });
-
-    const patternsColumns = [
-      {
-        accessorKey: "pattern_id",
-        header: raw("#"),
-        id: "index",
-        size: 60,
-        cell: (info: any) => info.row.index + 1,
-        meta: {
-          closable: false,
-          showWrap: false,
-        },
-      },
-      {
-        accessorKey: "template",
-        header: t("search.patternTemplate"),
-        id: "template",
-        cell: (info: any) => info.getValue(),
-        size: 500,
-        meta: {
-          closable: false,
-          showWrap: true,
-        },
-      },
-      {
-        accessorKey: "frequency",
-        header: t("search.patternCount"),
-        id: "frequency",
-        size: 100,
-        cell: (info: any) => `${info.getValue()} (${info.row.original.percentage.toFixed(1)}%)`,
-        meta: {
-          closable: false,
-          showWrap: false,
-        },
-      },
-      {
-        accessorKey: "examples",
-        header: t("search.patternExampleLog"),
-        id: "example",
-        size: 400,
-        cell: (info: any) => {
-          const examples = info.getValue();
-          if (examples && examples.length > 0) {
-            const msg = examples[0].log_message;
-            return msg.length > 200 ? msg.substring(0, 200) + "..." : msg;
-          }
-          return "";
-        },
-        meta: {
-          closable: false,
-          showWrap: false,
-        },
-      },
-    ];
 
     const plotChart: any = ref({});
 
@@ -1891,8 +1831,6 @@ export default defineComponent({
     // Patterns are kept in memory when switching views and only cleared on explicit search
     // This allows users to toggle between logs/patterns/visualize without losing pattern data
 
-    const columnSizes = ref({});
-
     const reDrawChart = () => {
       if (
         Object.prototype.hasOwnProperty.call(searchObj.data.histogram, "xData") &&
@@ -1921,10 +1859,6 @@ export default defineComponent({
       nextTick(() => {
         if (searchObj.meta.showHistogram) reDrawChart();
       });
-    };
-
-    const changeMaxRecordToReturn = () => {
-      // searchObj.meta.resultGrid.pagination.rowsPerPage = val;
     };
 
     const openLogDetails = (_row: any, index: number) => {
@@ -1964,10 +1898,6 @@ export default defineComponent({
 
       // Load correlation data
       openCorrelationFromLog(row);
-    };
-
-    const openCorrelationPanel = () => {
-      showCorrelation.value = true;
     };
 
     const openCorrelationFromLog = async (logData: any, asked: PlaceChoice = {}) => {
@@ -2720,10 +2650,6 @@ export default defineComponent({
       emit("expandlog", index);
     };
 
-    const getWidth = computed(() => {
-      return "";
-    });
-
     function addFieldToTable(fieldName: string) {
       // Explicit user action — this selection is now user-owned, so allow it to
       // persist (clears any prior system-pick FTS-default marker).
@@ -3325,14 +3251,12 @@ export default defineComponent({
       histogramDimmed,
       rowsDimmed: keptRows.dimmed,
       STALE_DIM,
-      runProgressPercentage,
       histogramView,
       histogramSettling,
       chartPaintPending,
       onHistogramFinished,
       onHistogramPainted,
       histogramPainted,
-      canChangePage,
       hasPrevPage,
       hasNextPage,
       pageLoadingDirection,
@@ -3342,7 +3266,6 @@ export default defineComponent({
       detailReturnFocus,
       onDetailDrawerAfterClose,
       detailRow,
-      detailIsShared,
       endSharedDetail,
       onDetailUserClose,
       contextLineLink,
@@ -3354,10 +3277,8 @@ export default defineComponent({
       openDetail,
       stepLogRow,
       changePage,
-      rowNavAnnouncement,
       detailNavAnnouncement,
       raw,
-      isDark,
       isMobile,
       t,
       store,
@@ -3368,7 +3289,6 @@ export default defineComponent({
       paginationMaxPages,
       patternsState,
       updatedLocalLogFilterField,
-      byString,
       searchTableRef,
       scrollContainerRef,
       histogramRef,
@@ -3408,16 +3328,11 @@ export default defineComponent({
       onHistogramAreaClick,
       applyPinnedFilter,
       formatCount,
-      openLogDetails,
-      changeMaxRecordToReturn,
-      totalHeight,
       reDrawChart,
       toggleFieldList,
       expandLog,
-      getImageURL,
       addFieldToTable,
       searchListContainer,
-      getWidth,
       copyLogToClipboard,
       extractFTSFields,
       useLocalWrapContent,
@@ -3425,7 +3340,6 @@ export default defineComponent({
       patternSummaryText,
       recordsChips,
       patternChips,
-      scrollPosition,
       rowsPerPageOptions,
       pageNumberInput,
       refreshPartitionPagination,
@@ -3434,7 +3348,6 @@ export default defineComponent({
       getTableWidth,
       scrollTableToTop,
       getColumns,
-      hasResultRows,
       isResultsSkeleton,
       isResultsStreaming,
       showResultsLoader,
@@ -3454,9 +3367,6 @@ export default defineComponent({
       getPartitionPaginations,
       getSocketPaginations,
       resetPlotChart,
-      columnSizes,
-      selectedStreamFullTextSearchKeys,
-      patternsColumns,
       selectedPattern,
       showPatternDetails,
       hasHistogramSelection,
@@ -3465,13 +3375,11 @@ export default defineComponent({
       openPatternDetails,
       navigatePatternDetail,
       patternNavTotal,
-      patternVolumeContext,
       patternWindowTotal,
       addPatternToSearch,
       filterBlockedReason,
       addWildcardValueToSearch,
       createAlertFromPattern,
-      extractConstantsFromPattern,
       openSearchJobInspector,
       showCorrelation,
       correlationContext,
@@ -3480,10 +3388,8 @@ export default defineComponent({
       correlationError,
       detailTableInitialTab,
       shouldShowInlineDialog,
-      openCorrelationPanel,
       openCorrelationFromLog,
       openLogDetailsWithCorrelation,
-      resolveDefaultColumns,
     };
   },
   computed: {

@@ -77,11 +77,6 @@ describe("RawQueryBuilder", () => {
   };
 
   describe("Component Rendering", () => {
-    it("should render component correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render query section", () => {
       wrapper = createWrapper();
       const querySection = wrapper.find('[data-test="dashboard-raw-query-section"]');
@@ -351,12 +346,6 @@ WHERE level = 'error'`;
       expect(container.exists()).toBe(true);
     });
 
-    it("should have query section container", () => {
-      wrapper = createWrapper();
-      const querySection = wrapper.find('[data-test="dashboard-raw-query-section"]');
-      expect(querySection.exists()).toBe(true);
-    });
-
     it("should have properly styled textarea", () => {
       wrapper = createWrapper();
       // OTextarea renders border/rounded on its inner wrapper div and resize on the textarea
@@ -490,12 +479,6 @@ WHERE level = 'error'`;
   });
 
   describe("Styling and Layout", () => {
-    it("should have full width container", () => {
-      wrapper = createWrapper();
-      const container = wrapper.find('[data-test="dashboard-raw-query-builder"]');
-      expect(container.exists()).toBe(true);
-    });
-
     it("should stretch the textarea to full width", () => {
       wrapper = createWrapper();
       // OTextarea's root wrapper div receives class="w-full" from parent via $attrs
@@ -521,11 +504,6 @@ WHERE level = 'error'`;
     it("should access store state", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$store.state).toBeDefined();
-    });
-
-    it("should read theme from store", () => {
-      wrapper = createWrapper();
-      expect(wrapper.vm.$store.state.theme).toBe("light");
     });
 
     it("should handle different store states", () => {

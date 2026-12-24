@@ -203,11 +203,6 @@ describe("AddTemplate - body editor language", () => {
 describe("AddTemplate - rendering (create mode)", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("renders without errors", async () => {
-    const w = await mountComp();
-    expect(w.exists()).toBe(true);
-  });
-
   it("renders the add title when template is null", async () => {
     const w = await mountComp();
     const titleEl = w.find('[data-test="add-template-title"]');

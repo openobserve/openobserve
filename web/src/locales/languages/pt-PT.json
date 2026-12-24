@@ -784,7 +784,7 @@
     "timeAmount": "Quantidade de tempo",
     "timeUnit": "Unidade de tempo",
     "unitFor": "Unidade de {label}",
-    "queryEditorAriaLabel": "Editor de consulta. Pressione Escape para ir para o próximo controle.",
+    "queryEditorAriaLabel": "Editor de consultas. Prima Escape para passar ao controlo seguinte. Se as sugestões estiverem abertas, prima Escape duas vezes.",
     "queryEditorEscapeAction": "Mover o foco para o próximo controle",
     "inlineEdit": {
       "autoHint": "Clique para renomear. Até que o faça, este nome é gerado a partir da sua configuração e acompanha as alterações."

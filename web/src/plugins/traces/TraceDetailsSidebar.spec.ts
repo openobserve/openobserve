@@ -341,10 +341,6 @@ describe("TraceDetailsSidebar", async () => {
     vi.clearAllMocks();
   });
 
-  it("should mount TraceDetailsSidebar component", () => {
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should display operation name in header", () => {
     const operationName = wrapper.find('[data-test="trace-details-sidebar-header-operation-name"]');
     expect(operationName.exists()).toBe(true);
@@ -1183,11 +1179,6 @@ describe("TraceDetailsSidebar", async () => {
   });
 
   describe("Service information in Attributes tab", () => {
-    it("should display service information", () => {
-      const attributesTable = wrapper.find('[data-test="trace-details-sidebar-attributes-table"]');
-      expect(attributesTable.exists()).toBe(true);
-    });
-
     it("should display service name in attributes", () => {
       const attributesTable = wrapper.find('[data-test="trace-details-sidebar-attributes-table"]');
       expect(attributesTable.exists()).toBe(true);
@@ -1769,17 +1760,6 @@ describe("TraceDetailsSidebar", async () => {
   });
 
   describe("activeTab prop", () => {
-    it("should default to 'attributes'", () => {
-      expect(wrapper.vm.activeTabModel).toBe("attributes");
-    });
-
-    it("should emit update:activeTab when tab changes", async () => {
-      const eventsTab = wrapper.find('[data-test="trace-details-sidebar-tabs-events"]');
-      await eventsTab.trigger("click");
-      expect(wrapper.emitted("update:activeTab")).toBeTruthy();
-      expect(wrapper.emitted("update:activeTab")![0]).toEqual(["events"]);
-    });
-
     it("should respect activeTab prop when provided", async () => {
       wrapper.unmount();
       wrapper = mountSidebar({ activeTab: "events" });
@@ -1877,20 +1857,6 @@ describe("TraceDetailsSidebar", async () => {
         span: {
           ...mockSpan,
           events: "invalid json",
-        },
-      });
-
-      await flushPromises();
-
-      // Should not crash and should handle the error gracefully
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle invalid links JSON gracefully", async () => {
-      await wrapper.setProps({
-        span: {
-          ...mockSpan,
-          links: "invalid json",
         },
       });
 

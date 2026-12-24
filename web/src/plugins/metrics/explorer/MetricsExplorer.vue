@@ -1162,7 +1162,6 @@ export default defineComponent({
         ? total.toLocaleString()
         : `${shown.toLocaleString()} of ${total.toLocaleString()}`;
     };
-    const resultCountLabel = computed(() => countText(grid.filteredCards.value.length));
     // Written once per settled sweep, never decremented card by card; the total is unknown, not 0, until the list first loads.
     const listSettled = ref(grid.cards.value.length > 0);
     watch(
@@ -2854,7 +2853,6 @@ export default defineComponent({
     return {
       raw,
       t,
-      store,
       grid,
       scrollRef,
       dateTimePickerRef,
@@ -2865,7 +2863,6 @@ export default defineComponent({
       rowsOfCards,
       virtualizer,
       onDataScope,
-      visibleCards,
       gridItems,
       gridVisible,
       settledCount,
@@ -2880,12 +2877,10 @@ export default defineComponent({
       detailSchemasPending,
       onDetailOverviewStatus,
       showLoading,
-      resultCountLabel,
       rails,
       selectRail,
       railHasSelection,
       clearActiveRail,
-      onClearAllFilters,
       selectedTypesArray,
       onSelectedTypesChange,
       typeSearch,
@@ -2912,7 +2907,6 @@ export default defineComponent({
       isMobile,
       modeOptions,
       currentModeOption,
-      noDataHiddenLabel,
       noMatchDescription,
       noMatchActions,
       onEmptyStateAction,

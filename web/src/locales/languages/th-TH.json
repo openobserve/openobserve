@@ -784,7 +784,7 @@
     "timeAmount": "จำนวนเวลา",
     "timeUnit": "หน่วยเวลา",
     "unitFor": "หน่วย {label}",
-    "queryEditorAriaLabel": "Query editor. Press Escape to move to the next control.",
+    "queryEditorAriaLabel": "ตัวแก้ไขคิวรี กด Escape เพื่อย้ายไปยังตัวควบคุมถัดไป หากคำแนะนำเปิดอยู่ ให้กด Escape สองครั้ง",
     "queryEditorEscapeAction": "Move focus to the next control",
     "inlineEdit": {
       "autoHint": "Click to rename. Until you do, this name is generated from your configuration and keeps up as you change it."
