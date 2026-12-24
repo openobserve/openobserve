@@ -368,25 +368,13 @@ impl SeriesStream for BlockSeriesStream {
                         .decode_next(decoder, &mut self.local_stats)
                         .await
                         .map_err(external)?;
-                    for (timestamp, bits) in block
-                        .timestamps
-                        .iter()
-                        .copied()
-                        .zip(block.value_bits.iter().copied())
-                    {
-                        // markers compacted while the flag was on stay invisible once it is off
-                        let dropped = !self.stale_markers && bits == STALE_NAN_BITS;
-                        if timestamp >= self.window.0 && timestamp <= self.window.1 && !dropped {
-                            let timestamp =
-                                timestamp.checked_add(self.offset).ok_or_else(|| {
-                                    DataFusionError::Execution(
-                                        "metrics block timestamp offset overflow".into(),
-                                    )
-                                })?;
-                            self.samples
-                                .push(Sample::new(timestamp, f64::from_bits(bits)));
-                        }
-                    }
+                    append_block_samples(
+                        &mut self.samples,
+                        block,
+                        self.window,
+                        self.offset,
+                        self.stale_markers,
+                    )?;
                 }
                 if let Some(next_hash) = cursor.hash() {
                     self.heads.push(Reverse((next_hash, file_id)));
@@ -670,6 +658,46 @@ fn external(error: anyhow::Error) -> DataFusionError {
 
 fn label_value<'a>(index: &'a Index, row: usize, name: &str) -> Result<Option<&'a str>> {
     index.label_value(row, name)
+}
+
+/// Appends the samples of `block` inside the inclusive `window`, shifted by `offset`.
+fn append_block_samples(
+    samples: &mut Vec<Sample>,
+    block: DecodedBlockRef<'_>,
+    window: (i64, i64),
+    offset: i64,
+    stale_markers: bool,
+) -> datafusion::error::Result<()> {
+    // the decoder rejects decreasing timestamps, so the window is one range and its ends bound it
+    let (mut timestamps, mut value_bits) = (block.timestamps, block.value_bits);
+    if timestamps.first().is_some_and(|ts| *ts < window.0) {
+        let start = timestamps.partition_point(|ts| *ts < window.0);
+        (timestamps, value_bits) = (&timestamps[start..], &value_bits[start..]);
+    }
+    if timestamps.last().is_some_and(|ts| *ts > window.1) {
+        let end = timestamps.partition_point(|ts| *ts <= window.1);
+        (timestamps, value_bits) = (&timestamps[..end], &value_bits[..end]);
+    }
+    let (Some(first), Some(last)) = (timestamps.first(), timestamps.last()) else {
+        return Ok(());
+    };
+    if first.checked_add(offset).is_none() || last.checked_add(offset).is_none() {
+        return Err(DataFusionError::Execution(
+            "metrics block timestamp offset overflow".into(),
+        ));
+    }
+    let rows = timestamps.iter().zip(value_bits);
+    if stale_markers {
+        samples.extend(rows.map(|(ts, bits)| Sample::new(ts + offset, f64::from_bits(*bits))));
+        return Ok(());
+    }
+    for (ts, bits) in rows {
+        // markers compacted while the flag was on stay invisible once it is off
+        if *bits != STALE_NAN_BITS {
+            samples.push(Sample::new(ts + offset, f64::from_bits(*bits)));
+        }
+    }
+    Ok(())
 }
 
 async fn load_metadata(
@@ -1628,6 +1656,49 @@ mod tests {
             }
             assert_eq!(actual, expected, "stale_markers: {stale_markers}");
         }
+    }
+
+    #[test]
+    fn append_block_samples_cuts_the_window_and_checks_the_offset() {
+        let stale = STALE_NAN_BITS;
+        let timestamps = [10, 20, 20, 30, 40];
+        let value_bits = [1f64.to_bits(), stale, 2f64.to_bits(), stale, 3f64.to_bits()];
+        let append = |window, offset, stale_markers| {
+            let block = DecodedBlockRef {
+                timestamps: &timestamps,
+                value_bits: &value_bits,
+            };
+            let mut samples = vec![Sample::new(0, 0.0)];
+            append_block_samples(&mut samples, block, window, offset, stale_markers).map(|()| {
+                samples[1..]
+                    .iter()
+                    .map(|s| (s.timestamp, s.value.to_bits()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        for window in [
+            (i64::MIN, i64::MAX),
+            (10, 40),
+            (11, 39),
+            (20, 20),
+            (21, 29),
+            (0, 9),
+            (41, 50),
+            (30, 20),
+        ] {
+            for stale_markers in [true, false] {
+                let expected: Vec<(i64, u64)> = timestamps
+                    .into_iter()
+                    .zip(value_bits)
+                    .filter(|(ts, _)| window.0 <= *ts && *ts <= window.1)
+                    .filter(|(_, bits)| stale_markers || *bits != stale)
+                    .map(|(ts, bits)| (ts - 5, bits))
+                    .collect();
+                assert_eq!(append(window, -5, stale_markers).unwrap(), expected);
+            }
+        }
+        assert!(append((10, 40), i64::MAX - 39, true).is_err());
+        assert!(append((10, 30), i64::MAX - 39, true).is_ok());
     }
 
     #[tokio::test]
