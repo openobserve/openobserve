@@ -47,14 +47,13 @@ export function periodToLabel(period: string): string {
  * Composable for "widen time range" empty-state UI logic.
  *
  * Generic: no domain-specific imports. Callers supply getters for dateType and
- * relativeTimePeriod, plus optional fallback label strings for absolute ranges.
+ * relativeTimePeriod, plus an optional label for absolute ranges.
  */
 export default function useWidenRange(
   dateType: () => string,
   relativeTimePeriod: () => string,
   options: {
     absoluteRangeLabel?: string;
-    absoluteExpandDesc?: string;
   } = {},
 ) {
   const { absoluteRangeLabel = "" } = options;
