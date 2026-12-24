@@ -474,7 +474,9 @@ import { unescapeSqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import { buildFunctionArgs } from "@/utils/query/sqlCompletion";
 import {
   h,
+  markRaw,
   ref,
+  shallowRef,
   onDeactivated,
   onActivated,
   onUnmounted,
@@ -807,7 +809,7 @@ const activeHealthView = computed(() =>
       : null,
 );
 const splitterModel = ref(90);
-const fieldValues = ref({});
+const fieldValues = shallowRef({});
 
 const { isMobile, isTablet } = useBreakpoint();
 const mobileFieldsOpen = ref(false);
@@ -1444,23 +1446,23 @@ function fetchTracesCount() {
 }
 
 const updateFieldValues = (data) => {
-  const excludedFields = [store.state.zoConfig.timestamp_column, "_start_time_ns", "_end_time_ns"];
-  data.forEach((item) => {
-    // Create set for each field values and add values to corresponding set
-    Object.keys(item).forEach((key) => {
-      if (excludedFields.includes(key)) {
-        return;
+  const excludedFields = new Set([
+    store.state.zoConfig.timestamp_column,
+    "_start_time_ns",
+    "_end_time_ns",
+  ]);
+  const valuesMap = fieldValues.value;
+  for (const item of data) {
+    for (const key of Object.keys(item)) {
+      if (excludedFields.has(key)) continue;
+      let set = valuesMap[key];
+      if (set === undefined) {
+        set = new Set();
+        valuesMap[key] = set;
       }
-
-      if (fieldValues.value[key] == undefined) {
-        fieldValues.value[key] = new Set();
-      }
-
-      if (!fieldValues.value[key].has(item[key])) {
-        fieldValues.value[key].add(item[key]);
-      }
-    });
-  });
+      set.add(item[key]);
+    }
+  }
 };
 
 /** What a result set shows: a re-run with the same key is a refresh of the same view. */
@@ -1841,9 +1843,12 @@ async function getQueryData(
         formattedHits.some((hit: any) => isLLMTrace(hit));
 
       if (isFirstWrite) {
-        searchObj.data.queryResults.hits = formattedHits;
+        searchObj.data.queryResults.hits = markRaw(formattedHits);
       } else {
-        searchObj.data.queryResults.hits = [...searchObj.data.queryResults.hits, ...formattedHits];
+        searchObj.data.queryResults.hits = markRaw([
+          ...searchObj.data.queryResults.hits,
+          ...formattedHits,
+        ]);
       }
       requestState.hasWritten = true;
       shownPage = requestPage;

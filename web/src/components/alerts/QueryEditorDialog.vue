@@ -1152,7 +1152,13 @@ const runTestFunction = async () => {
   }
 };
 
+let promqlController: AbortController | null = null;
+
 const triggerPromqlQuery = async () => {
+  promqlController?.abort();
+  const ctrl = new AbortController();
+  promqlController = ctrl;
+
   const queryReq = buildQueryPayload(
     {
       sqlMode: true,
@@ -1175,6 +1181,7 @@ const triggerPromqlQuery = async () => {
       end_time: endTime,
       step: "0",
     });
+    if (ctrl.signal.aborted) return;
     if (result?.length > 0) {
       outputEvents.value = JSON.stringify(result, null, 2);
       // Count total data points across all series so the status bar shows a meaningful number
@@ -1185,9 +1192,17 @@ const triggerPromqlQuery = async () => {
       );
     }
   } catch (body: unknown) {
+    if (ctrl.signal.aborted) return;
     runPromqlError.value = runFailedText(body);
+  } finally {
+    if (promqlController === ctrl) promqlController = null;
   }
 };
+
+onBeforeUnmount(() => {
+  promqlController?.abort();
+  promqlController = null;
+});
 
 const runPromqlQuery = async () => {
   runPromqlError.value = "";

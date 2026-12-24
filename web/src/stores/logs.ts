@@ -1,3 +1,5 @@
+import { markRaw } from "vue";
+
 export default {
   namespaced: true,
   state: {
@@ -14,7 +16,7 @@ export default {
   },
   mutations: {
     setLogs(state: any, logs: any) {
-      state.logs = logs;
+      state.logs = logs && typeof logs === "object" ? markRaw(logs) : logs;
     },
     setIsInitialized(state: any, isInitialized: boolean) {
       state.isInitialized = isInitialized;

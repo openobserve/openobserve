@@ -23,7 +23,8 @@ const search = vi.fn();
 const metricsQueryRange = vi.fn();
 const metricsQuery = vi.fn();
 
-vi.mock("vuex", () => ({
+vi.mock("vuex", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vuex")>()),
   useStore: () => ({
     state: {
       selectedOrganization: { identifier: "default" },

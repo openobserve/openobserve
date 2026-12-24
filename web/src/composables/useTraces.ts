@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { reactive, computed, nextTick, shallowRef, watch } from "vue";
+import { markRaw, reactive, computed, nextTick, shallowRef, watch } from "vue";
 import { debounce } from "lodash-es";
 import { b64EncodeStandard, b64EncodeUnicode, useLocalTraceFilterField } from "@/utils/zincutils";
 import { useStore } from "vuex";
@@ -266,7 +266,7 @@ const defaultObject = {
     transforms: <any>[],
     queryResults: <any>[],
     groupsRequest: null as TracesGroupsRequest | null,
-    sortedQueryResults: <any>[],
+    sortedQueryResults: shallowRef<any>([]),
     streamResults: <any>[],
     histogram: <any>{},
     editorValue: "",
@@ -293,7 +293,7 @@ const defaultObject = {
         services?: Record<string, number>;
       } | null,
       traceId: "",
-      spanList: [],
+      spanList: shallowRef<any[]>([]),
       isLoadingTraceMeta: false,
       isLoadingTraceDetails: false,
       selectedSpanId: "" as string | null,
@@ -357,7 +357,7 @@ const useTraces = () => {
     searchObj.data.stream.selectedStreamFields = [];
     searchObj.data.stream.hasParentColumn = false;
     searchObj.data.queryResults = {};
-    searchObj.data.sortedQueryResults = [];
+    searchObj.data.sortedQueryResults = markRaw([]);
     searchObj.data.histogram = {
       xData: [],
       yData: [],

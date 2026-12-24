@@ -284,15 +284,6 @@ vi.mock("@/composables/useStreams", () => ({
   default: () => ({ getStreams: vi.fn().mockResolvedValue([]) }),
 }));
 
-// Mock moment-timezone
-vi.mock("moment-timezone", () => ({
-  default: vi.fn(() => ({
-    format: vi.fn().mockReturnValue("2023-01-01 00:00:00"),
-    utc: vi.fn().mockReturnThis(),
-    tz: vi.fn().mockReturnThis(),
-  })),
-}));
-
 import ViewDashboard from "@/views/Dashboards/ViewDashboard.vue";
 import i18n from "@/locales";
 import enUS from "@/locales/languages/en-US.json";

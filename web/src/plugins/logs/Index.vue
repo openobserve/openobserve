@@ -873,6 +873,8 @@ import {
   onBeforeUnmount,
   onUnmounted,
   onErrorCaptured,
+  markRaw,
+  toRaw,
 } from "vue";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
@@ -1583,26 +1585,51 @@ export default defineComponent({
             searchObj.meta.savedVisualizationConfig = getVisualizationConfig(dashboardPanelData);
           }
 
-          // Serialize breakdownSeries Map as entries array before JSON cloning
-          const breakdownSeries = searchObj.data?.histogram?.breakdownSeries;
-          const serializableSearchObj = {
-            ...searchObj,
-            data: {
-              ...searchObj.data,
-              histogram: {
-                ...searchObj.data?.histogram,
-                breakdownSeries:
-                  breakdownSeries instanceof Map ? [...breakdownSeries.entries()] : null,
-              },
-            },
+          const rawData = toRaw(searchObj.data);
+          const { queryResults, sortedQueryResults, histogram, ...restData } = rawData;
+          const rawQueryResults = toRaw(queryResults);
+          const rawSortedResults = toRaw(sortedQueryResults);
+          const rawHistogram = toRaw(histogram);
+          const breakdownSeries = rawHistogram?.breakdownSeries;
+          // Clone only lightweight config/filter state; keep large result arrays raw to avoid multi-MB JSON serialization freezes on route leave.
+          const savedSearchObj = {
+            ...JSON.parse(
+              JSON.stringify({
+                ...toRaw(searchObj),
+                data: {
+                  ...restData,
+                  queryResults: {},
+                  sortedQueryResults: [],
+                  histogram: {
+                    ...rawHistogram,
+                    breakdownSeries:
+                      breakdownSeries instanceof Map ? [...breakdownSeries.entries()] : null,
+                  },
+                },
+              }),
+            ),
+            loading: false,
+            loadingHistogram: false,
+            loadingCounter: false,
+            loadingStream: false,
+            loadingFieldGroups: false,
+            loadingSavedView: false,
           };
-          let savedSearchObj = JSON.parse(JSON.stringify(serializableSearchObj));
-          savedSearchObj.loading = false;
-          savedSearchObj.loadingHistogram = false;
-          savedSearchObj.loadingCounter = false;
-          savedSearchObj.loadingStream = false;
-          savedSearchObj.loadingFieldGroups = false;
-          savedSearchObj.loadingSavedView = false;
+          savedSearchObj.data.queryResults =
+            rawQueryResults && typeof rawQueryResults === "object"
+              ? markRaw({
+                  ...rawQueryResults,
+                  ...(Array.isArray(rawQueryResults.hits)
+                    ? { hits: markRaw([...rawQueryResults.hits]) }
+                    : {}),
+                  ...(Array.isArray(rawQueryResults.aggs)
+                    ? { aggs: markRaw([...rawQueryResults.aggs]) }
+                    : {}),
+                })
+              : {};
+          savedSearchObj.data.sortedQueryResults = Array.isArray(rawSortedResults)
+            ? markRaw([...rawSortedResults])
+            : [];
           await store.dispatch("logs/setLogs", savedSearchObj);
         }
       } catch (error) {
@@ -4179,16 +4206,6 @@ export default defineComponent({
           ].query = newQuery;
         }
       },
-    );
-
-    watch(
-      () => [
-        searchObj.data.datetime.type,
-        searchObj.data.datetime,
-        searchObj.data.datetime.relativeTimePeriod,
-      ],
-      async () => {},
-      { deep: true },
     );
 
     // Live mode: when auto_query_enabled is true in zoConfig, always sync from

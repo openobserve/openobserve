@@ -117,7 +117,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { defineComponent, computed, ref, onMounted, onBeforeUnmount, watch } from "vue";
+import { defineComponent, computed, ref, onMounted, onBeforeUnmount, watch, type Ref } from "vue";
 import useTraces from "@/composables/useTraces";
 import { getImageURL, formatTimeWithSuffix } from "@/utils/zincutils";
 import { useStore } from "vuex";
@@ -138,6 +138,15 @@ import type { CriticalPathSection } from "@/utils/traces/criticalPath";
 // slate-purple, not a status/surface/accent role. Needs e.g.
 // --color-trace-span-unassigned; this const is then the only site to change.
 const DEFAULT_SPAN_COLOR = "#58508d";
+
+// One ResizeObserver per trace scroll container avoids N observers and per-row clientWidth reflows during virtual scroll.
+interface SharedWidthEntry {
+  observer: ResizeObserver;
+  width: Ref<number>;
+  sampleEls: Set<HTMLElement>;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+const sharedContainerWidths = new WeakMap<Element, SharedWidthEntry>();
 
 /**
  * Gap, in pixels, between the bar's right edge and its duration label.
@@ -248,6 +257,8 @@ export default defineComponent({
     const spanBlockWidth = ref(0);
     let _resizeObserver: ResizeObserver | null = null;
     let _debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let _sharedContainer: Element | null = null;
+    let _stopSharedWidthWatch: (() => void) | null = null;
     const onePixelPercent = ref(0);
     const defocusSpan = computed(() => {
       if (!searchObj.data.traceDetails.selectedSpanId) return false;
@@ -386,19 +397,39 @@ export default defineComponent({
       // pre-selected span is owned by TraceTree (virtualizer scrollToIndex).
 
       if (spanBlock.value) {
-        // Measure once, synchronously. The observer's callback is debounced by
-        // 300ms, so without this the row spends a third of a second at
-        // `spanBlockWidth === 0`, where the cluster threshold is 0 and every
-        // event renders as its own overlapping tick. Rows are virtualized and
-        // remount on scroll, so that burst would repeat for every row that
-        // scrolls into view.
-        onResize();
-
-        _resizeObserver = new ResizeObserver(() => {
-          if (_debounceTimer) clearTimeout(_debounceTimer);
-          _debounceTimer = setTimeout(() => onResize(), 300);
-        });
-        _resizeObserver.observe(spanBlock.value);
+        const el = spanBlock.value as HTMLElement;
+        const container = el.closest?.(".trace-content-scroll") ?? null;
+        if (container) {
+          _sharedContainer = container;
+          let entry = sharedContainerWidths.get(container);
+          if (!entry) {
+            const width = ref(el.clientWidth);
+            const sampleEls = new Set<HTMLElement>([el]);
+            const observer = new ResizeObserver(() => {
+              if (entry!.timer) clearTimeout(entry!.timer);
+              entry!.timer = setTimeout(() => {
+                const sample = sampleEls.values().next().value;
+                if (sample) width.value = sample.clientWidth;
+              }, 300);
+            });
+            entry = { observer, width, sampleEls, timer: null };
+            sharedContainerWidths.set(container, entry);
+            observer.observe(container);
+          } else {
+            entry.sampleEls.add(el);
+          }
+          spanBlockWidth.value = entry.width.value;
+          _stopSharedWidthWatch = watch(entry.width, (w) => {
+            spanBlockWidth.value = w;
+          });
+        } else {
+          onResize();
+          _resizeObserver = new ResizeObserver(() => {
+            if (_debounceTimer) clearTimeout(_debounceTimer);
+            _debounceTimer = setTimeout(() => onResize(), 300);
+          });
+          _resizeObserver.observe(el);
+        }
       }
     });
 
@@ -413,13 +444,12 @@ export default defineComponent({
     );
 
     watch(
-      () => props.baseTracePosition,
+      () => [props.baseTracePosition?.startTimeUs, props.baseTracePosition?.durationUs],
       () => {
         leftPosition.value = getLeftPosition();
       },
       {
         immediate: true,
-        deep: true,
       },
     );
 
@@ -522,6 +552,20 @@ export default defineComponent({
     onBeforeUnmount(() => {
       if (_debounceTimer) clearTimeout(_debounceTimer);
       _resizeObserver?.disconnect();
+      _stopSharedWidthWatch?.();
+      _stopSharedWidthWatch = null;
+      if (_sharedContainer) {
+        const entry = sharedContainerWidths.get(_sharedContainer);
+        if (entry) {
+          if (spanBlock.value) entry.sampleEls.delete(spanBlock.value as HTMLElement);
+          if (entry.sampleEls.size === 0) {
+            if (entry.timer) clearTimeout(entry.timer);
+            entry.observer.disconnect();
+            sharedContainerWidths.delete(_sharedContainer);
+          }
+        }
+        _sharedContainer = null;
+      }
     });
 
     const onSpanHover = () => {

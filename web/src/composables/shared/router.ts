@@ -13,7 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { routeGuard, getPath } from "@/utils/zincutils";
+import { routeGuard } from "@/utils/auth";
+import { getPath } from "@/utils/pathUtils";
 // eslint-disable-next-line no-restricted-imports -- the pure barrel's side-effect imports would land in the entry chunk
 import { fullThreadLocation } from "@/composables/assistant/fullThreadRoute";
 import type {

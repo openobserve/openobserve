@@ -128,6 +128,7 @@ const search = {
       folder_id,
       is_streaming = false,
       cross_linking = false,
+      signal,
     }: {
       org_identifier: string;
       query: any;
@@ -137,6 +138,7 @@ const search = {
       folder_id?: string;
       is_streaming?: boolean;
       cross_linking?: boolean;
+      signal?: AbortSignal;
     },
     search_type: string = "ui",
   ) => {
@@ -149,7 +151,8 @@ const search = {
     if (folder_id) url += `&folder_id=${folder_id}`;
     if (cross_linking) url += `&cross_linking=true`;
 
-    return http({ headers: { traceparent } }).post(url, query);
+    const client = http({ headers: { traceparent } });
+    return signal ? client.post(url, query, { signal }) : client.post(url, query);
   },
 
   search_around: ({

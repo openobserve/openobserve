@@ -1379,8 +1379,10 @@ export default defineComponent({
 
         chordAction?.dispose();
         chordAction = null;
-        // Dispose the editor
+        // Dispose the editor and its backing model so Monaco releases it from getModels().
+        const model = editorObj.getModel?.();
         editorObj.dispose();
+        model?.dispose?.();
         editorObj = null;
       }
     });

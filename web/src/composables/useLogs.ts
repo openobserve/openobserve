@@ -73,6 +73,13 @@ const safeDecode = (value: string): string => {
   }
 };
 
+let detachLogsVisibilityListener: (() => void) | null = null;
+
+const clearLogsVisibilityListener = () => {
+  detachLogsVisibilityListener?.();
+  detachLogsVisibilityListener = null;
+};
+
 const useLogs = (t: TranslateFn) => {
   const store = useStore();
 
@@ -220,7 +227,18 @@ const useLogs = (t: TranslateFn) => {
 
   const armRefreshInterval = () => {
     clearInterval(store.state.refreshIntervalID);
+    clearLogsVisibilityListener();
     if (!(searchObj.meta.refreshInterval > 0)) return;
+    if (typeof document !== "undefined") {
+      const onVisibilityChange = () => {
+        if (document.visibilityState === "visible" && searchObj.meta.refreshInterval > 0) {
+          useLogsAutoRun().engine.checkRefreshResume();
+        }
+      };
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      detachLogsVisibilityListener = () =>
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
     const refreshIntervalID = setInterval(() => {
       // Drill down is built from the logs search, so its ticks re-run that search too.
       if (
@@ -260,6 +278,7 @@ const useLogs = (t: TranslateFn) => {
         }
       } else {
         clearInterval(store.state.refreshIntervalID);
+        clearLogsVisibilityListener();
       }
 
       if (
@@ -269,6 +288,7 @@ const useLogs = (t: TranslateFn) => {
       ) {
         searchObj.meta.refreshInterval = 0;
         clearInterval(store.state.refreshIntervalID);
+        clearLogsVisibilityListener();
         store.dispatch("setRefreshIntervalID", 0);
       }
     } catch (e: any) {

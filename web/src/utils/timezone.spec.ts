@@ -2,30 +2,6 @@
 
 import { describe, it, expect, afterEach, vi } from "vitest";
 
-// Mock moment-timezone (dynamic import via importMoment)
-// moment.tz is called two ways:
-//   1. moment.tz({year, ...}, timezone) → needs .unix()  [in localTimeSelectedTimezoneUTCTime]
-//   2. moment.tz(zone)                  → needs .utcOffset()  [in getTimezonesByOffset]
-// We differentiate by checking argument count / type.
-const tzFnImpl: any = vi.fn((...args: any[]) => {
-  if (args.length === 2) {
-    // Called as moment.tz({...}, timezone) — needs unix()
-    return { unix: () => 1_700_000_000 };
-  }
-  // Called as moment.tz(zone) — needs utcOffset()
-  return { utcOffset: () => 0 };
-});
-tzFnImpl.names = vi.fn(() => ["UTC", "America/New_York", "Europe/London"]);
-
-const mockMomentDefault: any = tzFnImpl;
-// Add the .tz property on the default export itself too
-// because timezone.ts uses: moment.tz({...}, tz) and moment.tz.names()
-mockMomentDefault.tz = tzFnImpl;
-
-vi.mock("moment-timezone", () => ({
-  default: mockMomentDefault,
-}));
-
 // Mock durationFormatter from formatters
 vi.mock("@/utils/formatters", () => ({
   durationFormatter: vi.fn((s: number) => `${s}s`),
@@ -312,32 +288,21 @@ describe("convertTimeFromNsToUs", () => {
 
 describe("getTimezonesByOffset", () => {
   it("returns filtered timezones matching the given UTC offset", async () => {
-    // Fresh module state: moment has not been initialized yet.
-    // importMoment() imports mock, sets moment = tzFnImpl.
-    // tzFnImpl(zone) returns { utcOffset: () => 0 }.
-    // offsetMinutes=0 → offsetHours=0 → zoneOffset=0/60=0 === 0 → all zones match
     const result = await getTimezonesByOffset(0);
 
     expect(Array.isArray(result)).toBe(true);
     expect(result.length).toBeGreaterThan(0);
-    // Verify it called names() and per-zone utcOffset()
-    expect(tzFnImpl.names).toHaveBeenCalled();
+    expect(result).toContain("UTC");
   });
-  // After this test, moment = null and momentInitialized = true (source limitation).
 });
 
-// ---------------------------------------------------------------------------
-// localTimeSelectedTimezoneUTCTime
-// ---------------------------------------------------------------------------
-
 describe("localTimeSelectedTimezoneUTCTime", () => {
-  it("calls moment.tz with date components and timezone and returns microseconds", async () => {
-    const time = new Date("2023-11-14T22:13:20.000Z");
+  it("converts local date components in the given timezone to microseconds", async () => {
+    const time = new Date(2023, 10, 14, 22, 13, 20);
 
     const result = await localTimeSelectedTimezoneUTCTime(time, "UTC");
 
     expect(typeof result).toBe("number");
-    // mock returns unix() = 1700000000, so result = 1700000000 * 1000000
     expect(result).toBe(1700000000 * 1000000);
   });
 });

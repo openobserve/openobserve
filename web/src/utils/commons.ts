@@ -805,6 +805,8 @@ export const findDashboardFolderId = async (
   return null;
 };
 
+const inFlightDashboards = new Map<string, Promise<any>>();
+
 export const getDashboard = async (store: any, dashboardId: any, folderId: any) => {
   // The id comes from the URL, and a prototype key would hand back Object.prototype to be mutated.
   if (dashboardId === "__proto__" || dashboardId === "constructor" || dashboardId === "prototype")
@@ -814,14 +816,22 @@ export const getDashboard = async (store: any, dashboardId: any, folderId: any) 
   let dashboardJson = ownDashboard(store, dashboardId);
 
   if (!dashboardJson && dashboardId) {
-    clearUnresolvedDashboardConflict(dashboardId);
-    const apiResponse = await dashboardService.get_Dashboard(
-      store.state.selectedOrganization.identifier,
-      dashboardId,
-      folderId,
-    );
-
-    dashboardJson = await retrieveAndStoreDashboardData(store, dashboardId, folderId, apiResponse);
+    const orgId = store.state.selectedOrganization.identifier;
+    const key = `${orgId}\0${folderId ?? "default"}\0${dashboardId}`;
+    let pending = inFlightDashboards.get(key);
+    if (!pending) {
+      clearUnresolvedDashboardConflict(dashboardId);
+      pending = dashboardService
+        .get_Dashboard(orgId, dashboardId, folderId)
+        .then((apiResponse) =>
+          retrieveAndStoreDashboardData(store, dashboardId, folderId, apiResponse),
+        )
+        .finally(() => {
+          inFlightDashboards.delete(key);
+        });
+      inFlightDashboards.set(key, pending);
+    }
+    dashboardJson = await pending;
   }
 
   if (!dashboardJson) {

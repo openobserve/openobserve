@@ -13,12 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { type Ref } from "vue";
+import { getCurrentScope, onScopeDispose, type Ref } from "vue";
 import type { TranslateFn } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import useStreams from "@/composables/useStreams";
-import searchService from "@/services/search";
+import { streamSqlQuery } from "@/composables/useStreamingSql";
 import {
   rumField,
   hasRumField,
@@ -67,6 +67,17 @@ export default function useRumSpanBuilder(
     (router.currentRoute.value.query?.org_identifier as string) ||
     store.state.selectedOrganization.identifier;
 
+  let controller: AbortController | null = null;
+
+  const abortInFlight = () => {
+    controller?.abort();
+    controller = null;
+  };
+
+  if (getCurrentScope()) {
+    onScopeDispose(abortInFlight);
+  }
+
   /**
    * Fetch view events (type = 'view') for the given view IDs.
    */
@@ -74,30 +85,24 @@ export default function useRumSpanBuilder(
     viewIds: string[],
     startTime: number,
     endTime: number,
+    signal?: AbortSignal,
   ): Promise<any[]> => {
     try {
       const orgId = getOrgId();
-      const res = await searchService.search(
-        {
-          org_identifier: orgId,
-          query: {
-            query: {
-              // Newest first: a view is re-sent on every update and only the last
-              // document carries its final time spent, so an ascending page of 10
-              // dropped it for any view open longer than a few keep-alives.
-              sql: `SELECT * FROM "_rumdata" WHERE ${sqlIn("view_id", viewIds)} AND type = 'view' ORDER BY ${store.state.zoConfig.timestamp_column} DESC`,
-              start_time: startTime,
-              end_time: endTime,
-              from: 0,
-              size: 50,
-            },
-          },
-          page_type: "logs",
-        },
-        "RUM",
-      );
-      return res.data?.hits || [];
+      // Newest first: a view is re-sent on every update and only the last document carries its final time spent.
+      return await streamSqlQuery({
+        orgId,
+        sql: `SELECT * FROM "_rumdata" WHERE ${sqlIn("view_id", viewIds)} AND type = 'view' ORDER BY ${store.state.zoConfig.timestamp_column} DESC`,
+        startTime,
+        endTime,
+        from: 0,
+        size: 50,
+        pageType: "logs",
+        searchType: "RUM",
+        signal,
+      });
     } catch (error) {
+      if (signal?.aborted) return [];
       console.error("Error fetching view events:", error);
       return [];
     }
@@ -110,27 +115,23 @@ export default function useRumSpanBuilder(
     actionId: string[],
     startTime: number,
     endTime: number,
+    signal?: AbortSignal,
   ): Promise<any[]> => {
     try {
       const orgId = getOrgId();
-      const res = await searchService.search(
-        {
-          org_identifier: orgId,
-          query: {
-            query: {
-              sql: `SELECT * FROM "_rumdata" WHERE action_id IN (${actionId.map((id) => `'${sanitizeTraceId(id)}'`).join(",")}) and type='action' ORDER BY ${store.state.zoConfig.timestamp_column} ASC`,
-              start_time: startTime,
-              end_time: endTime,
-              from: 0,
-              size: 250,
-            },
-          },
-          page_type: "logs",
-        },
-        "RUM",
-      );
-      return res.data?.hits || [];
+      return await streamSqlQuery({
+        orgId,
+        sql: `SELECT * FROM "_rumdata" WHERE action_id IN (${actionId.map((id) => `'${sanitizeTraceId(id)}'`).join(",")}) and type='action' ORDER BY ${store.state.zoConfig.timestamp_column} ASC`,
+        startTime,
+        endTime,
+        from: 0,
+        size: 250,
+        pageType: "logs",
+        searchType: "RUM",
+        signal,
+      });
     } catch (error) {
+      if (signal?.aborted) return [];
       console.error("Error fetching action events:", error);
       return [];
     }
@@ -143,27 +144,23 @@ export default function useRumSpanBuilder(
     viewIds: string[],
     startTime: number,
     endTime: number,
+    signal?: AbortSignal,
   ): Promise<any[]> => {
     try {
       const orgId = getOrgId();
-      const res = await searchService.search(
-        {
-          org_identifier: orgId,
-          query: {
-            query: {
-              sql: `SELECT * FROM "_rumdata" WHERE ${sqlIn("view_id", viewIds)} AND (type = 'error' OR type = 'resource' OR type = 'long_task' OR type = 'action') ORDER BY ${store.state.zoConfig.timestamp_column} ASC`,
-              start_time: startTime,
-              end_time: endTime,
-              from: 0,
-              size: 250,
-            },
-          },
-          page_type: "logs",
-        },
-        "RUM",
-      );
-      return res.data?.hits || [];
+      return await streamSqlQuery({
+        orgId,
+        sql: `SELECT * FROM "_rumdata" WHERE ${sqlIn("view_id", viewIds)} AND (type = 'error' OR type = 'resource' OR type = 'long_task' OR type = 'action') ORDER BY ${store.state.zoConfig.timestamp_column} ASC`,
+        startTime,
+        endTime,
+        from: 0,
+        size: 250,
+        pageType: "logs",
+        searchType: "RUM",
+        signal,
+      });
     } catch (error) {
+      if (signal?.aborted) return [];
       console.error("Error fetching view events:", error);
       return [];
     }
@@ -218,28 +215,24 @@ export default function useRumSpanBuilder(
       );
       if (!traceIdPredicate) return empty;
 
+      abortInFlight();
+      const ctrl = new AbortController();
+      controller = ctrl;
+
       const orgId = getOrgId();
 
-      // Query 1: Find the traced resource(s) by trace id (either namespace)
-      const tracedRes = await searchService.search(
-        {
-          org_identifier: orgId,
-          query: {
-            query: {
-              sql: `SELECT * FROM "_rumdata" WHERE ${traceIdPredicate} ORDER BY ${store.state.zoConfig.timestamp_column} ASC`,
-              start_time: traceWindow.start - BROWSER_REQUEST_LEAD_US,
-              end_time: traceWindow.end + BROWSER_REQUEST_LAG_US,
-              from: 0,
-              size: 10,
-            },
-          },
-          page_type: "logs",
-        },
-        "RUM",
-      );
-
-      const tracedResources: any[] = tracedRes.data?.hits || [];
-      if (!tracedResources.length) return empty;
+      const tracedResources: any[] = await streamSqlQuery({
+        orgId,
+        sql: `SELECT * FROM "_rumdata" WHERE ${traceIdPredicate} ORDER BY ${store.state.zoConfig.timestamp_column} ASC`,
+        startTime: traceWindow.start - BROWSER_REQUEST_LEAD_US,
+        endTime: traceWindow.end + BROWSER_REQUEST_LAG_US,
+        from: 0,
+        size: 10,
+        pageType: "logs",
+        searchType: "RUM",
+        signal: ctrl.signal,
+      });
+      if (ctrl.signal.aborted || !tracedResources.length) return empty;
 
       const viewIds = [...new Set(tracedResources.map((r: any) => r.view_id).filter(Boolean))];
 
@@ -251,10 +244,14 @@ export default function useRumSpanBuilder(
       const actionIds = parseActionIds(tracedResources[0]?.action_id);
 
       const [viewEvents, actionEvents, allViewEvents] = await Promise.all([
-        fetchViewEvents(viewIds, viewStart, viewEnd),
-        actionIds.length ? fetchActionEvents(actionIds, viewStart, viewEnd) : Promise.resolve([]),
-        fetchAllViewEvents(viewIds, viewStart, viewEnd),
+        fetchViewEvents(viewIds, viewStart, viewEnd, ctrl.signal),
+        actionIds.length
+          ? fetchActionEvents(actionIds, viewStart, viewEnd, ctrl.signal)
+          : Promise.resolve([]),
+        fetchAllViewEvents(viewIds, viewStart, viewEnd, ctrl.signal),
       ]);
+      if (controller === ctrl) controller = null;
+      if (ctrl.signal.aborted) return empty;
 
       return { tracedResources, viewEvents, actionEvents, allViewEvents };
     } catch (error) {

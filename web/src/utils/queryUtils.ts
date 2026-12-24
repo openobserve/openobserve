@@ -1,29 +1,13 @@
 // Copyright 2026 OpenObserve Inc.
 
 import { browserCron, CRON_SHORTHANDS, isServerCron } from "@/utils/alerts/scheduleOverlap";
-import config from "../aws-exports";
 import { useStore } from "vuex";
 import CronExpressionParser from "cron-parser";
 import { getFunctionErrorMessage } from "@/utils/timezone";
 import { toMessages } from "@/utils/dashboard/panelDiagnostics";
 import { gt, type TranslateFn } from "@/types/i18n";
 
-export const getPath = () => {
-  const pos = window.location.pathname.indexOf("/web/");
-  const path =
-    window.location.origin == "http://localhost:8081"
-      ? pos > -1
-        ? "/web/"
-        : "/"
-      : pos > -1
-        ? window.location.pathname.slice(0, pos + 5)
-        : "";
-  return config.isCloud == "true" ? path : path;
-};
-
-export const getImageURL = (image_path: string) => {
-  return getPath() + "src/assets/" + image_path;
-};
+export { getPath, getImageURL, mergeRoutes } from "@/utils/pathUtils";
 
 export const queryIndexSplit = (query: string, splitWord: string) => {
   const lowerCaseQuery: string = query.toLowerCase();
@@ -109,30 +93,6 @@ export function addSpacesToOperators(input: string): string {
   }
   return result;
 }
-
-export const mergeRoutes: any = (route1: any, route2: any) => {
-  const mergedRoutes = [];
-
-  for (const r1 of route1) {
-    const matchingRoute = route2.find((r2: any) => r2.path === r1.path && r2.name === r1.name);
-
-    if (matchingRoute) {
-      const mergedChildren = mergeRoutes(r1.children || [], matchingRoute.children || []);
-      mergedRoutes.push({
-        ...r1,
-        children: mergedChildren.length ? mergedChildren : undefined,
-      });
-
-      route2 = route2.filter((r2: any) => r2 !== matchingRoute);
-    } else {
-      mergedRoutes.push({ ...r1 });
-    }
-  }
-
-  mergedRoutes.push(...route2);
-
-  return mergedRoutes;
-};
 
 const isObject = (obj: any) => obj !== null && typeof obj === "object";
 

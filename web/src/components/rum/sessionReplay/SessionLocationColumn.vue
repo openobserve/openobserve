@@ -18,9 +18,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div class="flex h-full min-w-0 flex-col justify-center gap-2 leading-tight">
     <div class="flex min-w-0 flex-nowrap items-center">
       <span
-        v-if="column.country_iso_code"
-        :class="`fi fi-${column.country_iso_code} me-1.5 shrink-0`"
-      />
+        v-if="flagEmoji"
+        data-test="country-flag"
+        :data-country-code="normalizedCountryCode"
+        aria-hidden="true"
+        class="me-1.5 inline-block shrink-0 text-sm leading-none"
+        >{{ flagEmoji }}</span
+      >
       <OTruncatedText as="div" class="text-xs">{{
         column.country || t("common.unknown")
       }}</OTruncatedText>
@@ -41,7 +45,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 <script lang="ts" setup>
 import { computed } from "vue";
-import "flag-icons/css/flag-icons.min.css";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { useI18nTyped } from "@/types/i18n";
@@ -53,6 +56,28 @@ const props = defineProps({
     type: Object,
     required: true,
   },
+});
+
+const ISO_ALIASES: Record<string, string> = { UK: "GB" };
+const REGIONAL_INDICATOR_A = 0x1f1e6;
+
+const normalizedCountryCode = computed(() => {
+  const code =
+    typeof props.column.country_iso_code === "string"
+      ? props.column.country_iso_code.trim().toUpperCase()
+      : "";
+  const mapped = ISO_ALIASES[code] ?? code;
+  return /^[A-Z]{2}$/.test(mapped) ? mapped : "";
+});
+
+// Regional indicator symbols render ISO-3166 alpha-2 flags without bundling 4+ MB of SVG assets.
+const flagEmoji = computed(() => {
+  const code = normalizedCountryCode.value;
+  if (!code) return "";
+  return String.fromCodePoint(
+    REGIONAL_INDICATOR_A + code.charCodeAt(0) - 65,
+    REGIONAL_INDICATOR_A + code.charCodeAt(1) - 65,
+  );
 });
 
 // Only render the parts that are actually known — no dangling separators.

@@ -78,10 +78,6 @@ vi.mock("@/composables/dashboard/useCancelQuery", () => ({
     cancelQuery: vi.fn(),
   }),
 }));
-vi.mock("moment-timezone", () => ({
-  default: vi.fn(() => ({ tz: vi.fn().mockReturnThis(), format: vi.fn().mockReturnValue("") })),
-}));
-
 import ViewDashboard from "@/views/Dashboards/ViewDashboard.vue";
 import AutoRefreshInterval from "@/components/AutoRefreshInterval.vue";
 import i18n from "@/locales";

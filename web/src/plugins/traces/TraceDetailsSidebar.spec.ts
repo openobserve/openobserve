@@ -52,6 +52,33 @@ vi.mock("@/services/search", () => ({
   default: { search: mockSearch },
 }));
 
+vi.mock("@/composables/useStreamingSearch", () => ({
+  default: () => ({
+    fetchQueryDataWithHttpStream: async (req: any, handlers: any) => {
+      try {
+        const res: any = await mockSearch(
+          { org_identifier: req.org_id, query: req.queryReq, page_type: req.pageType },
+          req.searchType,
+        );
+        handlers.data(req, {
+          type: "search_response_hits",
+          content: { results: { hits: res?.data?.hits ?? [] } },
+        });
+        handlers.complete(req, {});
+      } catch (e: any) {
+        handlers.error(req, {
+          content: {
+            message: e?.message,
+            status: e?.response?.status ?? e?.status,
+            ...(e?.response?.data ?? {}),
+          },
+        });
+      }
+    },
+    cancelStreamQueryBasedOnRequestId: () => {},
+  }),
+}));
+
 vi.mock("@/services/stream", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/services/stream")>();
   return {

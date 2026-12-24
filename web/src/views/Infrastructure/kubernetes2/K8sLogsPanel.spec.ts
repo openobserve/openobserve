@@ -17,21 +17,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { createStore } from "vuex";
 import i18n from "@/locales";
-import searchService from "@/services/search";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import K8sLogsPanel from "./K8sLogsPanel.vue";
 import { resolvePodLogs } from "./podLogsLink";
 
 const push = vi.fn();
+const search = vi.fn();
 
 vi.mock("vue-router", () => ({ useRouter: () => ({ push }) }));
-vi.mock("@/services/search", () => ({ default: { search: vi.fn() } }));
+vi.mock("@/composables/useStreamingSearch", async () => {
+  const { streamSearchApi } = await import("./__fixtures__/streamSearchMock");
+  return { default: () => streamSearchApi((args) => search(args)) };
+});
 vi.mock("@/composables/useStreams", () => ({ default: () => ({}) }));
 vi.mock("./podLogsLink", () => ({ resolvePodLogs: vi.fn() }));
 
 enableAutoUnmount(afterEach);
 
-const search = vi.mocked(searchService.search);
 const resolve = vi.mocked(resolvePodLogs);
 
 const link = {

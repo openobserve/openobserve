@@ -44,8 +44,7 @@
   cursor: grab;
   display: flex;
   align-items: center;
-  background: color-mix(in srgb, var(--color-surface-base) 90%, transparent);
-  backdrop-filter: blur(0.625rem);
+  background: color-mix(in srgb, var(--color-surface-base) 96%, transparent);
   transition:
     background 0.3s ease,
     box-shadow 0.3s ease,
@@ -122,7 +121,11 @@
   border-radius: 50% !important;
   background: var(--color-grey-500);
   box-shadow: var(--shadow-glow-sm-geom) color-mix(in srgb, var(--color-black) 15%, transparent);
-  transition: all 0.3s ease;
+  transition:
+    background-color 0.3s ease,
+    border-color 0.3s ease,
+    box-shadow 0.3s ease,
+    transform 0.3s ease;
 }
 
 .node_handle_custom::before {
@@ -135,7 +138,9 @@
   height: 0.5rem;
   border-radius: 50%;
   background: var(--color-grey-700);
-  transition: all 0.3s ease;
+  transition:
+    background-color 0.3s ease,
+    transform 0.3s ease;
 }
 
 .handle_input {
@@ -215,20 +220,13 @@
  * target Vue Flow's canvas ROOT (`.vue-flow`) and its nodes DURING a drag. NEVER
  * set `transform: none` here — Vue Flow positions each node via inline
  * `transform: translate(x,y)`, so zeroing it snaps nodes to the origin mid-drag. */
-.vue-flow.dragging *,
-.vue-flow:has(.vue-flow__node:active) * {
-  transition: none !important;
-  animation: none !important;
-}
-
+.vue-flow.dragging .vue-flow__node,
+.vue-flow.dragging .vue-flow__edge,
+.vue-flow.dragging .node_handle_custom,
 .vue-flow__node.dragging,
-.vue-flow__node:active {
-  transition: none !important;
-  animation: none !important;
-}
-
-.vue-flow__node.dragging *,
-.vue-flow__node:active * {
+.vue-flow__node:active,
+.vue-flow__node.dragging .node_handle_custom,
+.vue-flow__node:active .node_handle_custom {
   transition: none !important;
   animation: none !important;
 }

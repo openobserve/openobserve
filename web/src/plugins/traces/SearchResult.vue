@@ -1168,8 +1168,7 @@ export default defineComponent({
   max-height: 2rem;
   border-radius: 0.5rem;
   padding: 0.125rem 0.25rem;
-  background: color-mix(in srgb, var(--color-white) 10%, transparent);
-  backdrop-filter: blur(0.625rem);
+  background: color-mix(in srgb, var(--color-surface-base) 95%, transparent);
   margin-top: 0;
   overflow: visible;
 }

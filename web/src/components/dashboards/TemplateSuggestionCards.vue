@@ -26,8 +26,10 @@ import { useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
 import dashboardsService from "@/services/dashboards";
 import analytics from "@/services/product_analytics";
-import dashboardJson from "@/assets/dashboards/host_metrics.dashboard.json";
-import { importHostMetricsDashboard } from "@/composables/useHostMetricsDashboard";
+import {
+  HOST_METRICS_DASHBOARD_TITLE,
+  importHostMetricsDashboard,
+} from "@/composables/useHostMetricsDashboard";
 import { useWorkloadDetection } from "@/composables/useWorkloadDetection";
 import {
   useDashboardGallery,
@@ -66,7 +68,7 @@ const orgId = computed(() => store.state.selectedOrganization?.identifier ?? "")
 const hostsDetected = computed(() => detection.states.value.hosts === "detected");
 
 const GALLERY_CARD_LIMIT = 6;
-const HOST_METRICS_TITLE = dashboardJson.title;
+const HOST_METRICS_TITLE = HOST_METRICS_DASHBOARD_TITLE;
 const galleryOpened = ref(false);
 
 const cardBadged = (dashboard: GalleryDashboard) =>
@@ -143,7 +145,10 @@ const confirmReplace = async () => {
   try {
     await dashboardsService.delete(orgId.value, target.dashboardId, "default");
     // The AWS-tile mechanics: let the delete settle before re-creating.
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    const [, { default: dashboardJson }] = await Promise.all([
+      new Promise((resolve) => setTimeout(resolve, 500)),
+      import("@/assets/dashboards/host_metrics.dashboard.json"),
+    ]);
     const created = await dashboardsService.create(orgId.value, dashboardJson, "default");
     analytics.track("dashboard_created");
     const dashboardId = created.data?.[`v${created.data?.version}`]?.dashboardId ?? "";

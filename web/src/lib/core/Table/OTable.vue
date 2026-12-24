@@ -1611,6 +1611,9 @@ watch(
   },
   { deep: true },
 );
+onBeforeUnmount(() => {
+  if (columnSizeTimer) clearTimeout(columnSizeTimer);
+});
 
 /**
  * Exposed API: parent can access the TanStack table instance

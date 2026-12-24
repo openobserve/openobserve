@@ -13,10 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { ref, computed, Ref } from "vue";
+import { ref, computed, getCurrentScope, onScopeDispose, Ref } from "vue";
 import type { TranslateFn } from "@/types/i18n";
 import { useStore } from "vuex";
-import searchService from "@/services/search";
+import { streamSqlQuery } from "@/composables/useStreamingSql";
 import useStreams from "@/composables/useStreams";
 import useCorrelatedTracesStream from "@/composables/rum/useCorrelatedTracesStream";
 import { traceQueryWindow } from "@/utils/rum/traceWindow";
@@ -65,6 +65,16 @@ export default function useTraceCorrelation(
   const error = ref<Error | null>(null);
   // A kept-alive viewer can ask for another trace before the last answer lands, so only the newest request writes.
   let latestRequest = 0;
+  let controller: AbortController | null = null;
+
+  const abortInFlight = () => {
+    controller?.abort();
+    controller = null;
+  };
+
+  if (getCurrentScope()) {
+    onScopeDispose(abortInFlight);
+  }
 
   // Callers correlating a specific event (e.g. an error) pass its time
   // range; without one we fall back to the trailing hour.
@@ -91,6 +101,7 @@ export default function useTraceCorrelation(
    * Uses existing searchService.search with _rumdata stream
    */
   const fetchCorrelation = async () => {
+    abortInFlight();
     const request = ++latestRequest;
     const isLatest = () => request === latestRequest;
     if (!traceId.value) {
@@ -99,6 +110,8 @@ export default function useTraceCorrelation(
       return;
     }
 
+    const ctrl = new AbortController();
+    controller = ctrl;
     isLoading.value = true;
     error.value = null;
 
@@ -115,6 +128,7 @@ export default function useTraceCorrelation(
       const canonicalTraceId = normalizeTraceId(traceId.value) || sanitized;
       const idVariants = traceIdLookupVariants(traceId.value);
       const rumStream = await getStream("_rumdata", "logs", true);
+      if (ctrl.signal.aborted || !isLatest()) return;
       const traceIdPredicate = rumFieldEqualsAnySql(
         rumStream?.schema,
         "trace_id",
@@ -125,64 +139,45 @@ export default function useTraceCorrelation(
         return;
       }
 
-      // Query RUM data for this trace ID
-      const rumQuery = {
-        query: {
+      const [rumEvents, location] = await Promise.all([
+        streamSqlQuery({
+          orgId: store.state.selectedOrganization.identifier,
           sql: `select * from _rumdata where ${traceIdPredicate} order by ${store.state.zoConfig.timestamp_column} desc`,
-          start_time: range.startTime,
-          end_time: range.endTime,
+          startTime: range.startTime,
+          endTime: range.endTime,
           from: 0,
           size: 100,
-        },
-      };
+          pageType: "logs",
+          searchType: "RUM",
+          signal: ctrl.signal,
+        }),
+        resolveTraceLocation(canonicalTraceId, range.startTime, range.endTime),
+      ]);
+      if (ctrl.signal.aborted || !isLatest()) return;
 
-      const rumResponse = await searchService.search(
-        {
-          org_identifier: store.state.selectedOrganization.identifier,
-          query: rumQuery,
-          page_type: "logs",
-        },
-        "RUM",
-      );
-
-      const rumEvents = rumResponse.data.hits || [];
-
-      // Try to query backend trace data from whichever traces stream actually
-      // contains this trace (discovered + cached; falls back to the default
-      // stream), using the canonical padded id — the traces stream always
-      // stores the full 32-char form.
       let backendSpans: any[] = [];
       let hasTrace = false;
 
-      const location = await resolveTraceLocation(canonicalTraceId, range.startTime, range.endTime);
       const tracesStream = location.stream;
       // Spans can start before the RUM event and outlive it, so query the
       // trace's own range where the index knew it.
       const traceWindow = traceQueryWindow(location.range, range.startTime, range.endTime);
 
       try {
-        const traceQuery = {
-          query: {
-            sql: `select * from "${tracesStream}" where trace_id = '${canonicalTraceId}' order by start_time`,
-            start_time: traceWindow.startTime,
-            end_time: traceWindow.endTime,
-            from: 0,
-            size: 100,
-          },
-        };
-
-        const traceResponse = await searchService.search(
-          {
-            org_identifier: store.state.selectedOrganization.identifier,
-            query: traceQuery,
-            page_type: "traces",
-          },
-          "rum",
-        );
-
-        backendSpans = traceResponse.data.hits || [];
+        backendSpans = await streamSqlQuery({
+          orgId: store.state.selectedOrganization.identifier,
+          sql: `select * from "${tracesStream}" where trace_id = '${canonicalTraceId}' order by start_time`,
+          startTime: traceWindow.startTime,
+          endTime: traceWindow.endTime,
+          from: 0,
+          size: 100,
+          pageType: "traces",
+          searchType: "rum",
+          signal: ctrl.signal,
+        });
         hasTrace = backendSpans.length > 0;
       } catch (traceError) {
+        if (ctrl.signal.aborted || !isLatest()) return;
         const code = (traceError as { response?: { data?: { code?: number } } })?.response?.data
           ?.code;
         // An org without a traces stream has no backend trace to show, which is not a failure.
@@ -229,16 +224,18 @@ export default function useTraceCorrelation(
           : null,
       };
     } catch (e) {
+      if (ctrl.signal.aborted || !isLatest()) return;
       console.error("Failed to fetch trace correlation:", e);
-      if (!isLatest()) return;
       error.value = e as Error;
       correlationData.value = null;
     } finally {
+      if (controller === ctrl) controller = null;
       if (isLatest()) isLoading.value = false;
     }
   };
 
   const reset = () => {
+    abortInFlight();
     latestRequest += 1;
     correlationData.value = null;
     isLoading.value = false;

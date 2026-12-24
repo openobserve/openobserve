@@ -90,6 +90,7 @@ describe("useStreams Composable", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    queryClient.clear();
     vi.mocked(toast).mockReturnValue(mockToastDismiss);
     mockStore = createMockStore();
 

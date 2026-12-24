@@ -13,7 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { scaleLinear } from "d3-scale";
 import { isNumber } from "lodash-es";
 import { color as echartsColor } from "echarts/core";
 import { chartColor, chartNumber } from "../chartTheme";
@@ -367,14 +366,41 @@ export const getSeriesColor = (
     const reading = getSeriesValueBasedOnSeriesBy(numbers, colorCfg?.seriesBy ?? "last");
     return stepColorFor(reading, resolved, fallback);
   } else {
-    const d3ColorObj = scaleLinear(
-      getDomainPartitions(chartMin, chartMax, colorCfg?.fixedColor?.length ?? colorPalette.length),
-      colorCfg?.fixedColor?.length ? colorCfg.fixedColor : colorPalette,
-    );
-    return d3ColorObj(
-      (getSeriesValueBasedOnSeriesBy(value, colorCfg?.seriesBy ?? "last") ?? chartMin) as number,
-    );
+    const palette = colorCfg?.fixedColor?.length ? colorCfg.fixedColor : colorPalette;
+    const domain = getDomainPartitions(chartMin, chartMax, palette.length);
+    const reading = (getSeriesValueBasedOnSeriesBy(value, colorCfg?.seriesBy ?? "last") ??
+      chartMin) as number;
+    return interpolateColorScale(domain, palette, reading);
   }
+};
+
+const toHex = (r: number, g: number, b: number): string =>
+  "#" +
+  [r, g, b]
+    .map((c) =>
+      Math.max(0, Math.min(255, Math.round(c)))
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("");
+
+const interpolateColorScale = (domain: number[], range: string[], value: number): string => {
+  const n = Math.min(domain.length, range.length);
+  if (n === 0) return "#000000";
+  if (n === 1 || value <= domain[0]) return range[0];
+  if (value >= domain[n - 1]) return range[n - 1];
+  let idx = 0;
+  while (idx < n - 2 && value > domain[idx + 1]) idx++;
+  const span = domain[idx + 1] - domain[idx];
+  const t = span === 0 ? 0 : (value - domain[idx]) / span;
+  const c0 = toRgb(range[idx]);
+  const c1 = toRgb(range[idx + 1]);
+  if (!c0 || !c1) return range[idx];
+  return toHex(
+    c0[0] + (c1[0] - c0[0]) * t,
+    c0[1] + (c1[1] - c0[1]) * t,
+    c0[2] + (c1[2] - c0[2]) * t,
+  );
 };
 
 // Below this redmean distance two palette colours read as one hue: the amber/yellow pair sits at 20-34.

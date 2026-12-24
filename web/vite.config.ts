@@ -289,19 +289,21 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         plugins: [
           nodePolyfills() as any,
-          visualizer({
-            // Opt in with ANALYZE=true; every build used to pop the report open.
-            open: process.env.ANALYZE === "true",
-            gzipSize: true,
-            brotliSize: true,
-          }),
+          ...(process.env.ANALYZE === "true"
+            ? [
+                visualizer({
+                  open: true,
+                  gzipSize: true,
+                  brotliSize: true,
+                }),
+              ]
+            : []),
         ],
         output: {
           manualChunks: (() => {
             const byPackage: Record<string, string[]> = {
               "o2cs-o2-rum": ["@openobserve/browser-logs", "@openobserve/browser-rum"],
               "o2cs-date-fns": ["date-fns", "date-fns-tz"],
-              moment: ["moment", "moment-timezone"],
               lodash: ["lodash-es"],
               echarts: [
                 "echarts/core",
@@ -312,7 +314,6 @@ export default defineConfig(({ mode }) => {
               ],
               luxon: ["luxon"],
               marked: ["marked"],
-              jszip: ["jszip"],
               leaflet: ["leaflet"],
               gridstack: ["gridstack"],
               "highlight.js": ["highlight.js"],
@@ -363,10 +364,6 @@ export default defineConfig(({ mode }) => {
             }
 
             if (name.includes("monaco-editor")) {
-              return `assets/${name}.[hash].js`;
-            }
-
-            if (name.includes("moment")) {
               return `assets/${name}.[hash].js`;
             }
 

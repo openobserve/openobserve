@@ -14,7 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { createRouter, createWebHistory } from "vue-router";
-import { getDecodedUserInfo, getPath, mergeRoutes } from "@/utils/zincutils";
+import { getDecodedUserInfo } from "@/utils/auth";
+import { getPath, mergeRoutes } from "@/utils/pathUtils";
 import { gt } from "@/types/i18n";
 import { callRum } from "@/utils/rum/rumSdk";
 import config from "@/aws-exports";

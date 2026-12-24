@@ -188,6 +188,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :show-global-filter="false"
             pagination="none"
             sorting="none"
+            virtual-scroll
             :enable-column-reorder="true"
             :enable-column-resize="true"
             :get-row-status-color="getCorrelatedRowStatusColor"
@@ -205,12 +206,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :key="col.id"
               #[`cell-${col.id}`]="{ row, value }"
             >
-              <span
-                v-if="correlatedCellHtml(col.id, row)"
-                class="log-cell-html"
-                v-html="correlatedCellHtml(col.id, row)"
-              />
-              <span v-else>{{ value }}</span>
+              <template
+                v-for="(cellHtml, cellIdx) in [correlatedCellHtml(col.id, row)]"
+                :key="cellIdx"
+              >
+                <span v-if="cellHtml" class="log-cell-html" v-html="cellHtml" />
+                <span v-else>{{ value }}</span>
+              </template>
             </template>
 
             <template #cell-hover-actions="{ row, column, active }">

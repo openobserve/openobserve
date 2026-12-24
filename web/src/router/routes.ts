@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { createRouter, createWebHistory } from "vue-router";
-import { getPath, mergeRoutes } from "@/utils/zincutils";
+import { getPath, mergeRoutes } from "@/utils/pathUtils";
 
 import userRoutes from "@/composables/shared/router";
 import useOSRoutes from "@/composables/router";

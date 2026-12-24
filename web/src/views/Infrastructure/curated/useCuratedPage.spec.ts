@@ -52,6 +52,32 @@ const { searchMock } = vi.hoisted(() => ({ searchMock: vi.fn() }));
 vi.mock("@/services/search", () => ({
   default: { search: searchMock, metrics_query: vi.fn(), metrics_query_range: vi.fn() },
 }));
+vi.mock("@/composables/useStreamingSearch", () => ({
+  default: () => ({
+    fetchQueryDataWithHttpStream: async (req: any, handlers: any) => {
+      try {
+        const res: any = await searchMock(
+          { org_identifier: req.org_id, query: req.queryReq, page_type: req.pageType },
+          req.searchType,
+        );
+        handlers.data(req, {
+          type: "search_response_hits",
+          content: { results: { hits: res?.data?.hits ?? [] } },
+        });
+        handlers.complete(req, {});
+      } catch (e: any) {
+        handlers.error(req, {
+          content: {
+            message: e?.message,
+            status: e?.response?.status ?? e?.status,
+            ...(e?.response?.data ?? {}),
+          },
+        });
+      }
+    },
+    cancelStreamQueryBasedOnRequestId: () => {},
+  }),
+}));
 
 const groups = defaultSemanticGroups as FieldAlias[];
 const dictionary = (...ids: string[]): FieldAlias[] =>

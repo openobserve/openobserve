@@ -26,9 +26,6 @@ node.setAttribute("id", "app");
 node.style.height = "1024px";
 document.body.appendChild(node);
 
-// Suppress the flag-icons CSS import which doesn't work in jsdom
-vi.mock("flag-icons/css/flag-icons.min.css", () => ({}));
-
 describe("SessionLocationColumn", () => {
   let wrapper: ReturnType<typeof mount>;
 
@@ -94,16 +91,19 @@ describe("SessionLocationColumn", () => {
       expect(wrapper.text()).toContain("United States");
     });
 
-    it("renders a span that carries the fi- ISO flag class", async () => {
+    it("renders a Unicode flag for a valid ISO country code", async () => {
       // Arrange
       wrapper = mountComponent();
       await flushPromises();
 
       // Assert
-      expect(wrapper.find(`.fi-${mockColumn.country_iso_code}`).exists()).toBe(true);
+      const flag = wrapper.find('[data-test="country-flag"]');
+      expect(flag.exists()).toBe(true);
+      expect(flag.attributes("data-country-code")).toBe("US");
+      expect(flag.text()).toBe("🇺🇸");
     });
 
-    it("updates the flag class when country_iso_code changes", async () => {
+    it("updates the flag emoji when country_iso_code changes", async () => {
       // Arrange
       wrapper = mountComponent();
       await flushPromises();
@@ -114,8 +114,18 @@ describe("SessionLocationColumn", () => {
       });
 
       // Assert
-      expect(wrapper.find(".fi-uk").exists()).toBe(true);
+      const flag = wrapper.find('[data-test="country-flag"]');
+      expect(flag.exists()).toBe(true);
+      expect(flag.attributes("data-country-code")).toBe("GB");
+      expect(flag.text()).toBe("🇬🇧");
       expect(wrapper.text()).toContain("United Kingdom");
+    });
+
+    it("omits the flag gracefully when country_iso_code is invalid or missing", async () => {
+      wrapper = mountComponent({ ...mockColumn, country_iso_code: "invalid" });
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="country-flag"]').exists()).toBe(false);
     });
   });
 
@@ -260,7 +270,9 @@ describe("SessionLocationColumn", () => {
       expect(wrapper.text()).toContain("Sydney");
       expect(wrapper.text()).toContain("Opera");
       expect(wrapper.text()).toContain("Linux");
-      expect(wrapper.find(".fi-au").exists()).toBe(true);
+      const flag = wrapper.find('[data-test="country-flag"]');
+      expect(flag.attributes("data-country-code")).toBe("AU");
+      expect(flag.text()).toBe("🇦🇺");
     });
 
     it("handles sequential column updates without error", async () => {

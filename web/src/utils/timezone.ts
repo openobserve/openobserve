@@ -5,18 +5,6 @@ import { durationFormatter } from "@/utils/formatters";
 import { gt, raw } from "@/types/i18n";
 import { toMessages } from "@/utils/dashboard/panelDiagnostics";
 
-let moment: any;
-let momentInitialized = false;
-
-const importMoment = async () => {
-  if (!momentInitialized) {
-    const momentModule: any = await import("moment-timezone");
-    moment = momentModule.default;
-    momentInitialized = true;
-  }
-  return moment;
-};
-
 export const timestampToTimezoneDate = (
   unixMilliTimestamp: number,
   timezone: string = "UTC",
@@ -49,19 +37,21 @@ export const convertToUtcTimestamp = (inputDatetime: string, inputTimezone: stri
 };
 
 export const localTimeSelectedTimezoneUTCTime = async (time: any, timezone: string) => {
-  await importMoment();
   const date = new Date(time);
 
-  const year = date.getFullYear();
-  const month = date.getMonth();
-  const day = date.getDate();
-  const hour = date.getHours();
-  const minute = date.getMinutes();
-  const second = date.getSeconds();
+  const convertedDate = DateTime.fromObject(
+    {
+      year: date.getFullYear(),
+      month: date.getMonth() + 1,
+      day: date.getDate(),
+      hour: date.getHours(),
+      minute: date.getMinutes(),
+      second: date.getSeconds(),
+    },
+    { zone: timezone },
+  );
 
-  const convertedDate = moment.tz({ year, month, day, hour, minute, second }, timezone);
-
-  return convertedDate.unix() * 1000000;
+  return Math.floor(convertedDate.toSeconds()) * 1000000;
 };
 
 export const getLocalTime = (datetime: string) => {
@@ -162,15 +152,12 @@ export const convertTimeFromNsToMs = (time: number) => Math.floor(time / 1000000
 export const convertTimeFromNsToUs = (time: number) => Math.floor(time / 1000);
 
 export const getTimezonesByOffset = async (offsetMinutes: number) => {
-  await importMoment();
-  const offsetHours = offsetMinutes / 60;
-  const timezones = moment.tz.names();
-  const filteredTimezones = timezones.filter((zone: string) => {
-    const zoneOffset = moment.tz(zone).utcOffset() / 60;
-    return zoneOffset === offsetHours;
-  });
-
-  return filteredTimezones;
+  const timezones =
+    typeof Intl.supportedValuesOf === "function"
+      ? Array.from(new Set(["UTC", ...Intl.supportedValuesOf("timeZone")]))
+      : ["UTC"];
+  const now = DateTime.now();
+  return timezones.filter((zone: string) => now.setZone(zone).offset === offsetMinutes);
 };
 
 export const localTimeToMicroseconds = () => {
