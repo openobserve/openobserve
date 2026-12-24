@@ -112,7 +112,8 @@
       "alerts-3566-form-save-and-edit.spec.js",
       "alerts-16869-look-back-keeps-schedule.spec.js",
       "alerts-17789-compare-with-past-and-import-name.spec.js",
-      "alerts-17690-empty-folder-search-all.spec.js"
+      "alerts-17690-empty-folder-search-all.spec.js",
+      "alerts-17666-edit-conflict.spec.js"
     ],
     "disabled": [],
     "_comment": "Alert form and list fixes from the Dec 13 fix audit; own lane so the Alerts-Regression lane stays inside its time budget."
