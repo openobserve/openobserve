@@ -1035,6 +1035,8 @@ export function useAlertForm(
   const anomalyLoadStatus = ref<"idle" | "loaded" | "missing" | "failed">("idle");
   // Late async seeding (timezone from the stored offset) that must land before the form counts as loaded.
   let pendingSeeding: Promise<unknown> = Promise.resolve();
+  // A load that outlives the page must not toast or register the alerts AI context on the next one.
+  let unmounted = false;
   let resolveFormReady: () => void = () => {};
   /** Resolves once the mounted form holds the item it opened with (edit, prefill or anomaly load). */
   const formReady = new Promise<void>((resolve) => {
@@ -2273,6 +2275,7 @@ export function useAlertForm(
         setF("stream_name", prefill.streamName);
         // A stream this org has not ingested yet has no schema; the rest of the prefill still applies.
         await Promise.resolve(updateStreams(false)).catch(() => undefined);
+        if (unmounted) return;
       }
 
       let sql = prefill.sql ?? "";
@@ -2282,6 +2285,7 @@ export function useAlertForm(
         prefill.queryType !== "promql" && !(prefill.queryType === "custom" && prefill.conditions);
       if (seedsSql && sql && sqlHaving) {
         if (!parser) await importSqlParser();
+        if (unmounted) return;
         sql = addHavingClauseToQuery(
           sql,
           sqlHaving.column,
@@ -2329,6 +2333,7 @@ export function useAlertForm(
         previewAlertRef.value.refreshData();
       }
     } catch (error) {
+      if (unmounted) return;
       console.error("Error applying alert prefill:", error);
       toast({
         variant: "error",
@@ -3427,6 +3432,7 @@ export function useAlertForm(
           store.state.selectedOrganization.identifier,
           routeAnomalyId,
         );
+        if (unmounted) return;
         const data = res.data;
         const histInterval = parseAnomalyInterval(data.histogram_interval, 5, "m");
         const sched = parseAnomalyInterval(data.schedule_interval, 1, "h");
@@ -3501,6 +3507,7 @@ export function useAlertForm(
         anomalyLoadStatus.value = "loaded";
         if (data.stream_type) await updateStreams(false);
       } catch (error: unknown) {
+        if (unmounted) return;
         if (anomalyLoadStatus.value === "idle") {
           anomalyLoadStatus.value = isNotFoundError(error) ? "missing" : "failed";
         }
@@ -3516,6 +3523,7 @@ export function useAlertForm(
     try {
       // Initialize form data (replaces created() hook)
       await initializeFormData();
+      if (unmounted) return;
 
       // Pre-set anomaly mode
       if (router.currentRoute.value.name === "addAnomalyDetection") {
@@ -3527,6 +3535,7 @@ export function useAlertForm(
     } finally {
       resolveFormReady();
     }
+    if (unmounted) return;
 
     // Set up alerts context provider
     const alertsProvider = createAlertsContextProvider(
@@ -3541,6 +3550,7 @@ export function useAlertForm(
   });
 
   onUnmounted(() => {
+    unmounted = true;
     debouncedGenerateSql.cancel();
     debouncedSyncStreamFromPromql.cancel();
     contextRegistry.unregister("alerts");

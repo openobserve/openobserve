@@ -2174,6 +2174,10 @@ fn autoobserve_routes(router: Router) -> Router {
         .route("/v2/{org_id}/autoobserve/review", get(autoobserve::review::get_review))
         .route("/v2/{org_id}/autoobserve/review/{decision_kind}/{cohort_id}", put(autoobserve::review::put_verdict))
         .route("/v2/{org_id}/autoobserve/settings/paging", get(autoobserve::paging::get_paging_settings).put(autoobserve::paging::put_paging_settings))
+        // The mode is an org setting, so its routes sit under the org settings path.
+        .route("/{org_id}/settings/autoobserve", get(organization::autoobserve_mode::get_mode).put(organization::autoobserve_mode::put_mode))
+        .route("/{org_id}/settings/autoobserve/pause", post(organization::autoobserve_mode::pause))
+        .route("/{org_id}/settings/autoobserve/resume", post(organization::autoobserve_mode::resume))
 }
 
 #[cfg(feature = "enterprise")]
@@ -8935,12 +8939,16 @@ mod tests {
         #[cfg(feature = "enterprise")]
         expected.extend([
             "GET /v2/{org_id}/autoobserve/decisions/preview",
+            "GET /{org_id}/settings/autoobserve",
             "POST /v2/{org_id}/autoobserve/decisions",
             "POST /v2/{org_id}/autoobserve/decisions/{decision_id}/undo",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/approve",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/decline",
             "POST /v2/{org_id}/autoresolve/saved/{autoresolve_id}/run",
             "POST /v2/{org_id}/autoresolve/saved/{autoresolve_id}/standing/stop",
+            "POST /{org_id}/settings/autoobserve/pause",
+            "POST /{org_id}/settings/autoobserve/resume",
+            "PUT /{org_id}/settings/autoobserve",
         ]);
         assert_eq!(scope_allows(in_slack_action_scope), sorted(&expected));
     }
