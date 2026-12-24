@@ -1180,6 +1180,7 @@ describe("a base filter that ends in a semicolon", () => {
     ["\"a;\" = '1';", `"a;" = '1' and ${term}`],
     ["a = '1' /* c; */", `a = '1' /* c; */ and ${term}`],
     ["a = '1'; /* c; */", `a = '1' /* c; */ and ${term}`],
+    ["a = '1' /* 🚀 */;", `a = '1' /* 🚀 */ and ${term}`],
   ])("joins the next condition to %j before the semicolon", (base, expected) => {
     expect(applyFilterTerm(term, base)).toBe(expected);
     expect(applyFilterTerm(term, base, "append")).toBe(expected);

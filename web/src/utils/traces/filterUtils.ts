@@ -344,7 +344,12 @@ const dropTrailingSemicolons = (sql: string): string => {
   const { masked } = maskSqlComments(sql);
   const end = masked.replace(/[;\s]+$/, "").length;
   if (!masked.includes(";", end)) return sql;
-  const kept = [...sql.slice(end)].filter((_ch, i) => masked[end + i] !== ";").join("");
+  // split(""), not spread: `masked` is indexed by UTF-16 unit, and an emoji is two of them.
+  const kept = sql
+    .slice(end)
+    .split("")
+    .filter((_ch, i) => masked[end + i] !== ";")
+    .join("");
   return (sql.slice(0, end) + kept).trimEnd();
 };
 
