@@ -456,13 +456,15 @@ function createLogsAutoRun() {
     if (!gen || gen.id !== generationId || gen.surface !== "logs") return;
     const window = requestWindow(payload.queryReq) ?? signatureWindow(gen.signature, nowUs());
     if (!window) return;
+    const { query } = (payload.queryReq ?? {}) as { query?: { query_fn?: string } };
     const run: LogsRunSettled = {
       reasons,
       signature: gen.signature,
       startUs: window.startUs,
       endUs: window.endUs,
       partial: error === null && searchObj().data.queryResults?.is_partial === true,
-      noResults: error === null && hasNoHits(searchObj().data.queryResults),
+      // A VRL may have dropped the whole first page while later pages still have rows.
+      noResults: error === null && !query?.query_fn && hasNoHits(searchObj().data.queryResults),
       error,
     };
     runSettledListeners.forEach((listener) => {

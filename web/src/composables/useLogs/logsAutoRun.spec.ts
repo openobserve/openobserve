@@ -1306,10 +1306,11 @@ describe("recent searches: settled runs", () => {
     const settle = (
       results: Record<string, unknown>,
       error?: { code: number; message: string },
+      extra?: Record<string, unknown>,
     ) => {
       const settled = vi.fn();
       run().onRunSettled(settled);
-      const hits = hitsOf(dispatch("run").id);
+      const hits = hitsOf(dispatch("run").id, extra);
       run().bindPayload(hits);
       fakeSearchObj.value.data.queryResults = results;
       if (error) run().onPayloadError(hits, error);
@@ -1321,9 +1322,13 @@ describe("recent searches: settled runs", () => {
       expect(settle({ hits: [], total: 0 }).mock.calls[0][0].noResults).toBe(true);
     });
 
-    it("is false when rows came back or the total is positive", () => {
+    it("is false when rows came back, the total is positive or a VRL may have dropped the page", () => {
       expect(settle({ hits: [{ a: 1 }], total: 1 }).mock.calls[0][0].noResults).toBe(false);
       expect(settle({ hits: [], total: 5 }).mock.calls[0][0].noResults).toBe(false);
+
+      const queryReq = { query: { start_time: 10, end_time: 20, query_fn: "LmEgPSAx" } };
+      const withVrl = settle({ hits: [], total: 0 }, undefined, { queryReq });
+      expect(withVrl.mock.calls[0][0].noResults).toBe(false);
     });
 
     it("is false when the result is not an array yet", () => {
