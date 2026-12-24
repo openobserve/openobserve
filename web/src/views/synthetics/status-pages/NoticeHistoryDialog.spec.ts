@@ -23,12 +23,14 @@ vi.mock("vue-i18n", () => ({
   useI18n: vi.fn(() => ({ t: (key: string) => key })),
 }));
 
-const { mockListNotices, mockListNoticeUpdates, mockMarkFalse, mockUndoFalse } = vi.hoisted(() => ({
-  mockListNotices: vi.fn(),
-  mockListNoticeUpdates: vi.fn(),
-  mockMarkFalse: vi.fn(),
-  mockUndoFalse: vi.fn(),
-}));
+const { mockListNotices, mockListNoticeUpdates, mockMarkFalse, mockUndoFalse, mockUpdateNotice } =
+  vi.hoisted(() => ({
+    mockUpdateNotice: vi.fn(),
+    mockListNotices: vi.fn(),
+    mockListNoticeUpdates: vi.fn(),
+    mockMarkFalse: vi.fn(),
+    mockUndoFalse: vi.fn(),
+  }));
 
 vi.mock("@/services/status_pages", () => ({
   default: {
@@ -37,6 +39,7 @@ vi.mock("@/services/status_pages", () => ({
     deleteNotice: vi.fn(),
     markFalsePositive: mockMarkFalse,
     undoFalsePositive: mockUndoFalse,
+    updateNotice: mockUpdateNotice,
   },
 }));
 
@@ -51,6 +54,7 @@ vi.mock("@/composables/useConfirmDialog", () => ({
 
 // ── Component under test ───────────────────────────────────────────────────
 
+import { toast } from "@/lib/feedback/Toast/useToast";
 import NoticeHistoryDialog from "./NoticeHistoryDialog.vue";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -87,7 +91,8 @@ const ODialogStub = {
 const OButtonStub = {
   template:
     "<button :data-test=\"$attrs['data-test']\" @click=\"$emit('click')\"><slot /></button>",
-  props: ["variant", "size", "iconLeft", "disabled"],
+  name: "OButton",
+  props: ["variant", "size", "iconLeft", "disabled", "loading"],
   emits: ["click"],
 };
 
@@ -224,6 +229,92 @@ describe("NoticeHistoryDialog", () => {
           confirmVariant: "destructive",
         }),
       );
+    });
+  });
+
+  describe("resolve", () => {
+    const resolveButton = (id: string) =>
+      wrapper.find(`[data-test="status-page-notice-resolve-${id}"]`);
+
+    it("is offered only on a manual update that is active", async () => {
+      mockListNotices.mockResolvedValue({
+        data: [
+          makeNotice({ id: "active" }),
+          makeNotice({ id: "scheduled", state: 0 }),
+          makeNotice({ id: "resolved", state: 2 }),
+          makeNotice({ id: "auto", source: 0 }),
+        ],
+      });
+      wrapper = makeWrapper();
+      await flushPromises();
+      expect(resolveButton("active").exists()).toBe(true);
+      for (const id of ["scheduled", "resolved", "auto"]) {
+        expect(resolveButton(id).exists()).toBe(false);
+      }
+    });
+
+    it("asks first, then resolves, reports it and reloads", async () => {
+      mockListNotices.mockResolvedValue({ data: [makeNotice()] });
+      mockUpdateNotice.mockResolvedValue({});
+      wrapper = makeWrapper();
+      await flushPromises();
+
+      confirmMock.mockResolvedValueOnce(false);
+      await resolveButton("notice-1").trigger("click");
+      await flushPromises();
+      expect(mockUpdateNotice).not.toHaveBeenCalled();
+
+      confirmMock.mockResolvedValueOnce(true);
+      await resolveButton("notice-1").trigger("click");
+      await flushPromises();
+      expect(confirmMock.mock.calls.at(-1)?.[0]).toMatchObject({
+        messageKeypath: "statusPages.notices.resolveBody",
+        messageName: "Elevated error rates",
+      });
+      expect(confirmMock.mock.calls.at(-1)?.[0].confirmVariant).not.toBe("destructive");
+      expect(mockUpdateNotice).toHaveBeenCalledExactlyOnceWith("org-1", "notice-1", { state: 2 });
+      expect(toast).toHaveBeenCalledWith({
+        variant: "success",
+        message: "statusPages.notices.resolved",
+      });
+      expect(wrapper.emitted("deleted")).toHaveLength(1);
+      expect(mockListNotices).toHaveBeenCalledTimes(2);
+    });
+
+    it("is busy until the request settles", async () => {
+      const request = Promise.withResolvers<object>();
+      confirmMock.mockResolvedValue(true);
+      mockListNotices.mockResolvedValue({ data: [makeNotice()] });
+      mockUpdateNotice.mockReturnValue(request.promise);
+      wrapper = makeWrapper();
+      await flushPromises();
+      const loading = () =>
+        wrapper
+          .findAllComponents({ name: "OButton" })
+          .find((b) => b.attributes("data-test") === "status-page-notice-resolve-notice-1")!
+          .props("loading");
+
+      expect(loading()).toBe(false);
+      await resolveButton("notice-1").trigger("click");
+      await flushPromises();
+      expect(loading()).toBe(true);
+      request.resolve({});
+      await flushPromises();
+      expect(loading()).toBe(false);
+    });
+
+    it("shows the server's message and keeps the update when it fails", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      confirmMock.mockResolvedValue(true);
+      mockListNotices.mockResolvedValue({ data: [makeNotice()] });
+      mockUpdateNotice.mockRejectedValue({ response: { data: { message: "not allowed" } } });
+      wrapper = makeWrapper();
+      await flushPromises();
+      await resolveButton("notice-1").trigger("click");
+      await flushPromises();
+      expect(toast).toHaveBeenCalledWith({ variant: "error", message: "not allowed" });
+      expect(wrapper.emitted("deleted")).toBeUndefined();
+      expect(resolveButton("notice-1").exists()).toBe(true);
     });
   });
 
