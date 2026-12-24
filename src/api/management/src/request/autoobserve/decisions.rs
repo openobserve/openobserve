@@ -63,15 +63,14 @@ use serde::Serialize;
 use svix_ksuid::Ksuid;
 
 use super::{
-    LiveDigest, changes_every_mark, fix_ports, readable_subjects, try_alert_allows,
-    try_may_change_mark,
+    LiveDigest, RESOURCE, fix_ports, readable_subjects, try_alert_allows, try_may_change_mark,
 };
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
     request::{
         alert_calibration::{
             digests::{finding_change, finding_target},
-            dismissals::{may_dismiss, visible_alerts},
+            dismissals::visible_alerts,
         },
         alert_grants::{VisibilityError, try_org_wide_allows},
         alerts::ack::ack_source,
@@ -108,6 +107,12 @@ impl LiveAccess<'_> {
             false
         })
     }
+
+    /// AutoObserve act, the check the decide and undo routes make.
+    async fn acts(&self) -> Result<bool, AuthzUnavailable> {
+        Ok(!rbac_enforced().await
+            || try_org_wide_allows(self.org_id, self.user_id, RESOURCE, "POST").await?)
+    }
 }
 
 #[async_trait]
@@ -127,12 +132,12 @@ impl Access for LiveAccess<'_> {
             })
     }
 
-    /// Calibration's org-wide rule; the service adds DEC-3's folder rule through `may_edit_alert`.
-    /// An issue's verdict quiets its subject, so it needs what a mark on that subject needs.
+    /// A finding or an issue needs AutoObserve act, the check its POST route makes.
+    /// A suggestion or a fix changes its subject, so it needs alert edit on that subject.
     async fn may_decide(&self, family: Family, subject: &EntityRef) -> bool {
         let answer = match family {
-            Family::AlertFinding => may_dismiss(self.org_id, self.user_id).await,
-            Family::Suggestion | Family::Issue | Family::Fix => {
+            Family::AlertFinding | Family::Issue => self.acts().await,
+            Family::Suggestion | Family::Fix => {
                 let id = subject
                     .key_dims
                     .get(dims::ENTITY_ID)
@@ -143,19 +148,8 @@ impl Access for LiveAccess<'_> {
         self.latched(answer)
     }
 
-    async fn reads_notes(&self, family: Family) -> bool {
-        match family {
-            Family::AlertFinding => self.noted(may_dismiss(self.org_id, self.user_id).await),
-            Family::Suggestion | Family::Issue | Family::Fix => {
-                !rbac_enforced().await
-                    || changes_every_mark(|resource, method| async move {
-                        self.noted(
-                            try_org_wide_allows(self.org_id, self.user_id, resource, method).await,
-                        )
-                    })
-                    .await
-            }
-        }
+    async fn reads_notes(&self, _family: Family) -> bool {
+        self.noted(self.acts().await)
     }
 
     async fn describe(&self, subject: &EntityRef) -> SubjectInfo {

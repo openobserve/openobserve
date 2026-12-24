@@ -43,7 +43,10 @@ use utoipa::ToSchema;
 
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
-    request::{alert_grants::try_org_wide_allows, autoobserve::engine_enabled},
+    request::{
+        alert_grants::try_org_wide_allows,
+        autoobserve::{RESOURCE, engine_enabled},
+    },
     service::auth::UserEmail,
 };
 
@@ -141,7 +144,11 @@ type Outcome = (
 )]
 pub async fn get_mode(Path(org_id): Path<String>, Headers(user): Headers<UserEmail>) -> Response {
     match db::organization::read_org_setting(&org_id, |s| s.autoobserve.clone()).await {
-        Ok(settings) => match permissions(&org_id, &user.user_id).await {
+        Ok(settings) => match permissions(|resource, method| {
+            try_org_wide_allows(&org_id, &user.user_id, resource, method)
+        })
+        .await
+        {
             Ok(can) => answer(&org_id, settings, can, false).await,
             Err(e) => unavailable_response(SITE_PERMISSION_CHECK, e),
         },
@@ -285,6 +292,7 @@ fn parse_or_empty<T: DeserializeOwned + Default>(body: &[u8]) -> Result<T, Respo
 
 fn refusal(e: ModeError) -> Response {
     match e.status() {
+        403 => MetaHttpResponse::forbidden(e),
         409 => MetaHttpResponse::conflict(e),
         _ => MetaHttpResponse::bad_request(e),
     }
@@ -301,6 +309,9 @@ fn via() -> Via {
 
 /// Applies `change` under the store's lock, so the revision check and the write are one step.
 async fn write(org_id: String, user_id: String, change: ModeChange) -> Response {
+    if let Err(e) = org_mode::slack_allows(&org_id, &change, via()).await {
+        return refusal(e);
+    }
     let outcome: Arc<Mutex<Option<Outcome>>> = Arc::new(Mutex::new(None));
     let (slot, actor, now) = (outcome.clone(), user_id.clone(), now_micros());
     // A fix target reads the mode under this fence, so none begins once a pause has saved.
@@ -359,7 +370,8 @@ async fn write(org_id: String, user_id: String, change: ModeChange) -> Response 
         audit_ctx::spawn(async move { org_mode::announce(&org, &before, &after, &name).await });
     }
     // The write is done, so an OpenFGA outage only hides the buttons instead of failing it.
-    let can = permissions(&org_id, &user_id).await.unwrap_or_else(|e| {
+    let allows = |resource, method| try_org_wide_allows(&org_id, &user_id, resource, method);
+    let can = permissions(allows).await.unwrap_or_else(|e| {
         log::warn!("[AUTOOBSERVE] org {org_id}: checking mode permissions failed: {e:?}");
         (false, false)
     });
@@ -400,11 +412,12 @@ fn state_of(settings: &AoOrgSettings) -> serde_json::Value {
 }
 
 /// `(can_change_mode, can_pause)` by the checks the PUT, resume and pause routes make.
-async fn permissions(org_id: &str, user_id: &str) -> Result<(bool, bool), AuthzUnavailable> {
-    let (change, pause) = tokio::join!(
-        try_org_wide_allows(org_id, user_id, "settings", "PUT"),
-        try_org_wide_allows(org_id, user_id, "alerts", "PUT"),
-    );
+async fn permissions<F, Fut>(allows: F) -> Result<(bool, bool), AuthzUnavailable>
+where
+    F: Fn(&'static str, &'static str) -> Fut,
+    Fut: Future<Output = Result<bool, AuthzUnavailable>>,
+{
+    let (change, pause) = tokio::join!(allows("settings", "PUT"), allows(RESOURCE, "POST"));
     Ok((change?, pause?))
 }
 
@@ -465,6 +478,9 @@ async fn display_name(org_id: &str, email: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use config::meta::audit::{ActorKind, AuditCtx};
+    use o2_enterprise::enterprise::autoobserve::decisions::SLACK_CHANGES_OFF;
+
     use super::*;
     use crate::request::autoobserve::tests::ENGINE_ON;
 
@@ -491,6 +507,22 @@ mod tests {
 
     #[tokio::test]
     async fn each_write_answers_its_status_and_only_a_real_change_records_a_row() {
+        // `(can_change_mode, can_pause)` follow the grants the PUT and pause routes check.
+        let admin = &[("settings", "PUT"), ("autoobserve", "POST")][..];
+        for (who, grants, want) in [
+            ("admin", admin, (true, true)),
+            (
+                "AutoObserve act only",
+                &[("autoobserve", "POST")][..],
+                (false, true),
+            ),
+            ("alert editor", &[("alerts", "PUT")][..], (false, false)),
+            ("viewer", &[("autoobserve", "GET")][..], (false, false)),
+        ] {
+            let allows =
+                |resource, method| std::future::ready(Ok(grants.contains(&(resource, method))));
+            assert_eq!(permissions(allows).await.unwrap(), want, "{who}");
+        }
         infra::db::create_table().await.unwrap();
         let org = format!("aomode{}", config::ider::generate().to_lowercase());
         let capture = audit::capture_changes();
@@ -531,6 +563,22 @@ mod tests {
                 assert_eq!(change.object_id.as_deref(), Some(AUDIT_OBJECT_ID), "{step}");
                 assert_ne!(change.before, change.after, "{step}");
             }
+        }
+        // Changes from Slack are off by default, yet a pause from Slack still goes through.
+        let slack = AuditCtx::new(ActorKind::User, "ann@example.com", Channel::Slack, "");
+        #[rustfmt::skip]
+        let from_slack = [
+            ("pause", "", 200, "effective_mode", "advise"),
+            ("resume", "", 403, "message", SLACK_CHANGES_OFF),
+            ("put", r#"{"mode":"auto","revision":2}"#, 403, "message", SLACK_CHANGES_OFF),
+        ];
+        for (route, body, status, field, want) in from_slack {
+            let (got, view) = audit_ctx::scope(slack.clone(), call(true, route, &org, body)).await;
+            assert_eq!(
+                (got, view[field].as_str()),
+                (status, Some(want)),
+                "{route} from Slack: {view}"
+            );
         }
         // A fix target holding the fence keeps a pause from saving until its write is done.
         let held = org_mode::fence(&org).await.unwrap();
