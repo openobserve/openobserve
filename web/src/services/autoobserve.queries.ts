@@ -22,6 +22,7 @@ import autoobserve, {
   type AutoObserveMode,
   type AutoObserveModeView,
   type AutoObservePagingSettings,
+  type AutoObserveReview,
   type AutoObserveSuggestionList,
 } from "./autoobserve";
 import { autoobserveKeys } from "./autoobserve.querykeys";
@@ -148,6 +149,15 @@ export const autoobserveModeQuery = (org: string) =>
       }
     },
     staleTime: LIVE_STALE_TIME,
+  });
+
+// The server's default window is the last 28 days.
+export const autoobserveReviewQuery = (org: string) =>
+  queryOptions({
+    queryKey: autoobserveKeys.review(org),
+    queryFn: async (): Promise<AutoObserveReview> => (await autoobserve.review(org)).data,
+    staleTime: LIVE_STALE_TIME,
+    retry: false,
   });
 
 // Polls while a listed analysis is live or a listed context still owes a write; otherwise the stale time decides.

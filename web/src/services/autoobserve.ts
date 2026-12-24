@@ -341,10 +341,42 @@ export interface AutoObserveIncidentItem {
   context?: AutoObserveIssueContext;
 }
 
+export type NonProductionSourceBy = "cluster" | "namespace" | "workload" | "stream_prefix";
+
+export interface NonProductionSource {
+  by: NonProductionSourceBy;
+  value: string;
+}
+
 // available is false when the deployment turns paging off; the switch then cannot be turned on.
 export interface AutoObservePagingSettings {
   page_on_stop: boolean;
   available: boolean;
+  // Absent from a server that predates the list.
+  non_production_sources?: NonProductionSource[];
+}
+
+// A field left out keeps its stored value.
+export type AutoObservePagingUpdate = Partial<{
+  page_on_stop: boolean;
+  non_production_sources: NonProductionSource[];
+}>;
+
+// source_key is `cluster/namespace/workload`, present only where the workload check read one.
+export interface AutoObserveReviewMember {
+  stream_type: string;
+  stream_name: string;
+  source_key?: string;
+}
+
+// Members are one group's would-page rows, capped by the server.
+export interface AutoObserveReviewCohort {
+  decision_kind: string;
+  members: AutoObserveReviewMember[];
+}
+
+export interface AutoObserveReview {
+  cohorts: AutoObserveReviewCohort[];
 }
 
 // Items come newest first; there is no total, only has_more.
@@ -406,7 +438,7 @@ const autoobserve = {
       silentForbidden: true,
       silentAuthzUnavailable: true,
     }),
-  setPagingSettings: (org: string, body: { page_on_stop: boolean }) =>
+  setPagingSettings: (org: string, body: AutoObservePagingUpdate) =>
     http().put<AutoObservePagingSettings>(`/api/v2/${org}/autoobserve/settings/paging`, body, {
       silentForbidden: true,
     }),
@@ -430,6 +462,11 @@ const autoobserve = {
       {},
       { silentForbidden: true },
     ),
+  review: (org: string) =>
+    http().get<AutoObserveReview>(`/api/v2/${org}/autoobserve/review`, {
+      silentForbidden: true,
+      silentAuthzUnavailable: true,
+    }),
 };
 
 export default autoobserve;

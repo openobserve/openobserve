@@ -33560,7 +33560,42 @@
       "deniedDesc": "Paging is set once for the whole organization. Ask an organization admin for access.",
       "failedTitle": "Couldn't load the paging setting",
       "failedDesc": "Something went wrong while loading it. Try again in a moment.",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "sources": {
+        "title": "Sources that never page",
+        "helper": "AutoObserve still records when these sources stop, drop or rise, but never pages anyone for them, and they don't show as findings. Use it for test, staging and laptop telemetry.",
+        "empty": "No sources listed. AutoObserve can page for any source.",
+        "add": "Add source",
+        "matchBy": "Match by",
+        "value": "Value",
+        "confirm": "Add",
+        "cancel": "Cancel",
+        "remove": "Remove {type} {value}",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "Cluster",
+          "namespace": "Namespace",
+          "workload": "Workload or service",
+          "stream_prefix": "Stream name starts with"
+        },
+        "placeholders": {
+          "cluster": "e.g. a cluster name",
+          "namespace": "e.g. a namespace",
+          "workload": "e.g. a deployment or service name",
+          "stream_prefix": "e.g. the start of a stream name"
+        },
+        "suggestion": "Would have paged once in the last 28 days | Would have paged {count} times in the last 28 days",
+        "loading": "Loading recent sources…",
+        "suggestionsFailed": "Couldn't load recent sources. You can still type a value.",
+        "noSuggestions": "No recent findings to suggest. Type a value.",
+        "errors": {
+          "empty": "Enter a value.",
+          "long": "Use 256 characters or fewer.",
+          "prefix": "Use at least 3 characters, so the prefix doesn't match most of your streams.",
+          "duplicate": "This source is already in the list."
+        },
+        "cap": "You can list up to 100 sources. Remove one to add another."
+      }
     },
     "learning": {
       "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",
