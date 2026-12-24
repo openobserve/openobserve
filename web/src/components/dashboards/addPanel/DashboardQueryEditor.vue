@@ -251,11 +251,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="h-full w-full"
             after-class="overflow-clip!"
             v-model="splitterModel"
+            :horizontal="isMobile"
             :disable="promqlMode || !dashboardPanelData.layout.vrlFunctionToggle"
             :limits="[30, promqlMode || !dashboardPanelData.layout.vrlFunctionToggle ? 100 : 70]"
           >
             <template #separator>
-              <div class="bg-border-default h-full w-1 transition-colors hover:bg-[orange]"></div>
+              <div
+                class="bg-border-default transition-colors hover:bg-[orange]"
+                :class="isMobile ? 'h-1 w-full' : 'h-full w-1'"
+              ></div>
             </template>
             <template #before>
               <div

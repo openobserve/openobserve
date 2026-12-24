@@ -121,7 +121,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
       <!-- Right: dashboards table -->
       <div class="h-full min-w-0 flex-1 max-md:h-auto max-md:min-h-0">
-        <div class="bg-card-glass-bg flex h-full flex-col">
+        <div class="bg-card-glass-bg @container/dashboards-toolbar flex h-full flex-col">
           <PublicLinksTable
             v-if="showPublicLinks"
             ref="publicLinksTableRef"
@@ -168,8 +168,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <!-- Toolbar inside the table frame: scoped search (fills the bar) + refresh -->
               <template #toolbar>
-                <div class="flex flex-1 items-center gap-2 max-md:contents">
-                  <div class="min-w-0 flex-1 max-md:min-w-40">
+                <div class="flex min-w-60 flex-1 items-center gap-2 max-md:contents">
+                  <div class="min-w-0 flex-1 max-md:min-w-32">
                     <OInput
                       v-model="dynamicQueryModel"
                       :placeholder="
@@ -196,7 +196,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             icon-left="folder-outline"
                             data-test="dashboard-search-scope-current"
                             :title="t('dashboard.searchThisFolderTitle')"
-                            ><span class="max-md:hidden">{{
+                            ><span class="max-md:hidden @max-[42rem]/dashboards-toolbar:hidden">{{
                               t("dashboard.searchThisFolder")
                             }}</span></OToggleGroupItem
                           >
@@ -206,7 +206,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             icon-left="search"
                             data-test="dashboard-search-across-folders-toggle"
                             :title="t('dashboard.searchAllFoldersTitle')"
-                            ><span class="max-md:hidden">{{
+                            ><span class="max-md:hidden @max-[42rem]/dashboards-toolbar:hidden">{{
                               t("dashboard.searchAllFolders")
                             }}</span></OToggleGroupItem
                           >

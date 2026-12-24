@@ -35,7 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           clearable
           :loading="reportList.isLoading.value"
           :placeholder="t('reports.history.allReports')"
-          class="min-w-56 max-md:min-w-40 max-md:flex-1"
+          class="min-w-56 max-md:min-w-32 max-md:flex-1"
           data-test="reports-reporthistory-report-select"
           @update:model-value="onReportSelected"
           @clear="onReportSelected(null)"

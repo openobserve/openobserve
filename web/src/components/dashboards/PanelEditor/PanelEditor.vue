@@ -848,6 +848,7 @@ import { resolveConfig } from "./types/panelEditor";
 import { withTimeRangeVariables } from "@/utils/dashboard/variables/variablesUtils";
 import { usePanelEditor } from "./composables/usePanelEditor";
 import useBreakpoint from "@/composables/useBreakpoint";
+import useNarrowPage from "@/composables/useNarrowPage";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
 import { SERIES_OVERRIDE_CHART_TYPES } from "@/composables/dashboard/useConfigPanel";
@@ -1121,6 +1122,23 @@ watch(
   { immediate: true },
 );
 
+// On a narrow page 20% leaves field names a few letters, so the list opens at a third there.
+const narrowPage = useNarrowPage();
+const FIELD_SPLITTER = 20;
+const NARROW_FIELD_SPLITTER = 33;
+watch(
+  [narrowPage, () => dashboardPanelData.layout.splitter],
+  ([narrow, splitter]) => {
+    if (isMobile.value) return;
+    if (narrow && splitter === FIELD_SPLITTER) {
+      dashboardPanelData.layout.splitter = NARROW_FIELD_SPLITTER;
+    } else if (!narrow && splitter === NARROW_FIELD_SPLITTER) {
+      dashboardPanelData.layout.splitter = FIELD_SPLITTER;
+    }
+  },
+  { immediate: true },
+);
+
 // The field list and config sidebar can't share a phone-width row, so opening either closes the other.
 watch(
   () => isMobile.value && dashboardPanelData.layout.isConfigPanelOpen,
@@ -1271,7 +1289,7 @@ const mainContentContainerStyle = computed<CSSProperties>(() => {
 
 // Splitter limits - logs/build uses [0, 100], others use [0, 20]
 const splitterLimits = computed<[number, number]>(() => {
-  if (isMobile.value) {
+  if (narrowPage.value) {
     return [0, 60];
   }
   if (props.pageType === "logs" || props.pageType === "build") {

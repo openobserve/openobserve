@@ -326,7 +326,7 @@
       >
         <template #toolbar>
           <div class="flex flex-1 items-center gap-2 max-md:contents">
-            <div class="min-w-0 flex-1 max-md:min-w-40">
+            <div class="min-w-0 flex-1 max-md:min-w-32">
               <OInput
                 v-model="searchQuery"
                 :placeholder="t('dashboard.publicLinks.search')"

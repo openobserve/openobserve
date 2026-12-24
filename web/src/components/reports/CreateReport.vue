@@ -35,11 +35,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- The [style*=width] variant caps the fields' inline widths: max-width beats an inline width. -->
         <div
           ref="addAlertFormRef"
-          class="my-3 w-256 px-4 max-md:max-w-full max-md:[&_[style*=width]]:max-w-full"
+          class="my-3 w-256 px-4 max-md:max-w-full @max-4xl/page:max-w-full max-md:[&_[style*=width]]:max-w-full @max-4xl/page:[&_[style*=width]]:max-w-full"
         >
           <OForm :id="formId" :form="form" class="create-report-form">
-            <div class="flex items-start gap-4 px-2 pt-3 max-md:flex-wrap">
-              <div data-test="add-report-name-input" class="o2-input">
+            <div class="flex items-start gap-4 px-2 pt-3 max-md:flex-wrap @max-4xl/page:flex-wrap">
+              <div data-test="add-report-name-input" class="o2-input max-md:w-full">
                 <OFormInput
                   data-test="add-report-name-input"
                   name="name"
