@@ -33,7 +33,7 @@ use datafusion::{
     common::TableReference,
     physical_plan::{collect, visit_execution_plan},
 };
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashMap;
 use infra::{
     cluster,
     errors::{Error, ErrorCodes, Result},
@@ -523,7 +523,7 @@ pub async fn partition_file_by_hash(
         if !node.is_querier() {
             continue;
         }
-        node_idx.insert(&node.name, idx);
+        node_idx.insert(node.name.as_str(), idx);
         idx += 1;
     }
     let mut partitions = vec![Vec::new(); idx];
@@ -531,38 +531,26 @@ pub async fn partition_file_by_hash(
         return partitions;
     }
 
-    // Build the allowed set from the selected querier nodes.  When all online
+    // `node_idx` is also the allowed set of the ring walk.  When all online
     // queriers are selected this degrades to the normal global-ring behaviour.
     // When only a subset is selected (e.g. max_nodes_per_query=3, strategy=org)
     // the ring walk skips nodes outside the subset, so every file maps to one
     // of the selected nodes without any fallback-to-0 imbalance.
-    let allowed: HashSet<String> = node_idx.keys().map(|s| s.to_string()).collect();
-
-    for fk in file_id_list {
-        let node_name = cluster::get_node_from_consistent_hash_within(
-            &fk.id.to_string(),
-            &Role::Querier,
-            group,
-            &allowed,
-        )
-        .await;
-        let idx = match node_name {
-            Some(node_name) => match node_idx.get(&node_name) {
-                Some(idx) => *idx,
-                None => {
-                    log::warn!("partition_file_by_hash: {node_name} not found in node_idx");
-                    0
-                }
-            },
-            None => {
-                log::warn!(
-                    "partition_file_by_hash: {} can't get a node from consistent hashing",
-                    fk.id
-                );
-                0
-            }
-        };
-        partitions[idx].push(fk.id);
+    let owners = cluster::get_file_owners_from_consistent_hash(
+        &file_id_list,
+        &Role::Querier,
+        group,
+        &node_idx,
+    )
+    .await;
+    for (fk, owner) in file_id_list.iter().zip(owners) {
+        if owner.is_none() {
+            log::warn!(
+                "partition_file_by_hash: {} can't get a node from consistent hashing",
+                fk.id
+            );
+        }
+        partitions[owner.unwrap_or(0)].push(fk.id);
     }
     partitions
 }
@@ -599,9 +587,29 @@ pub async fn get_file_id_lists(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use config::utils::hash::{Sum64, gxhash};
+    use hashbrown::HashSet;
     use infra::file_list::FileId;
 
     use super::*;
+
+    fn querier(name: &str) -> Node {
+        Node {
+            name: name.to_string(),
+            role: vec![Role::Querier],
+            ..Default::default()
+        }
+    }
+
+    /// The lookup without the shared helper: first allowed node at or after the hash, then wrap.
+    fn expected_owner(ring: &BTreeMap<u64, String>, id: i64, nodes: &[Node]) -> Option<String> {
+        let hash = gxhash::new().sum64(&id.to_string());
+        let allowed = |name: &&String| nodes.iter().any(|n| n.is_querier() && n.name == **name);
+        let after = ring.iter().filter(|(h, _)| **h >= hash).map(|(_, n)| n);
+        after.chain(ring.values()).find(allowed).cloned()
+    }
 
     fn make_file_id(id: i64, size: i64) -> FileId {
         FileId {
@@ -672,5 +680,88 @@ mod tests {
         // total = 400, avg = 200, so 2 files per partition
         let total_ids: Vec<i64> = parts.iter().flatten().cloned().collect();
         assert_eq!(total_ids.len(), 4);
+    }
+
+    // One test, because the rings are process-wide.
+    #[tokio::test]
+    async fn test_partition_file_by_hash_agrees_with_the_single_file_lookup() {
+        let interactive = Some(RoleGroup::Interactive);
+        let background = Some(RoleGroup::Background);
+        let files: Vec<FileId> = (0..600)
+            .map(|_| make_file_id(rand::random::<i64>(), 100))
+            .collect();
+        let ids: Vec<i64> = files.iter().map(|f| f.id).collect();
+
+        cluster::reset_consistent_hash().await;
+        let nodes = [querier("i-0"), querier("i-1")];
+        for group in [interactive, background, None] {
+            let parts = partition_file_by_hash(files.clone(), &nodes, group).await;
+            assert_eq!(parts, vec![ids.clone(), vec![]], "empty ring, {group:?}");
+        }
+
+        for count in [1usize, 3, 10] {
+            cluster::reset_consistent_hash().await;
+            // the two groups share no node, so a lookup in the wrong ring cannot pass
+            for i in 0..count {
+                let (i_node, b_node) = (querier(&format!("i-{i}")), querier(&format!("b-{i}")));
+                cluster::add_node_to_consistent_hash(&i_node, &Role::Querier, interactive).await;
+                cluster::add_node_to_consistent_hash(&b_node, &Role::Querier, background).await;
+            }
+            for (group, prefix) in [(interactive, "i"), (background, "b"), (None, "i")] {
+                let ring = match group {
+                    Some(RoleGroup::Background) => &cluster::QUERIER_BACKGROUND_CONSISTENT_HASH,
+                    _ => &cluster::QUERIER_INTERACTIVE_CONSISTENT_HASH,
+                };
+                let ring = ring.read().await.clone();
+                // random ids seldom hash past the last entry, so add one that has to wrap around
+                let last = *ring.last_key_value().unwrap().0;
+                let wraps = (0..)
+                    .find(|id: &i64| gxhash::new().sum64(&id.to_string()) > last)
+                    .unwrap();
+                let mut files = files.clone();
+                files.push(make_file_id(wraps, 100));
+                for selected in [count, count.div_ceil(3)] {
+                    let mut nodes: Vec<Node> = (0..selected)
+                        .rev()
+                        .map(|i| querier(&format!("{prefix}-{i}")))
+                        .collect();
+                    // neither a node of another role nor one missing from the ring owns a file
+                    let ingester = Node {
+                        role: vec![Role::Ingester],
+                        ..querier(&format!("{prefix}-0"))
+                    };
+                    nodes.insert(0, ingester);
+                    nodes.push(querier("not-on-the-ring"));
+                    let queriers: Vec<&Node> = nodes.iter().filter(|n| n.is_querier()).collect();
+                    let allowed: HashSet<String> =
+                        queriers.iter().map(|n| n.name.clone()).collect();
+
+                    let mut expected = vec![Vec::new(); queriers.len()];
+                    for id in files.iter().map(|f| f.id) {
+                        let owner = expected_owner(&ring, id, &nodes);
+                        let key = id.to_string();
+                        let role = Role::Querier;
+                        let within = cluster::get_node_from_consistent_hash_within(
+                            &key, &role, group, &allowed,
+                        )
+                        .await;
+                        assert_eq!(within, owner, "file {id}, {selected} of {count}, {group:?}");
+                        if selected == count {
+                            let single =
+                                cluster::get_node_from_consistent_hash(&key, &role, group).await;
+                            assert_eq!(single, owner, "file {id}, {count} nodes, {group:?}");
+                        }
+                        let bucket = queriers
+                            .iter()
+                            .position(|n| Some(&n.name) == owner.as_ref())
+                            .unwrap();
+                        expected[bucket].push(id);
+                    }
+                    let parts = partition_file_by_hash(files.clone(), &nodes, group).await;
+                    assert_eq!(parts, expected, "{selected} of {count} nodes, {group:?}");
+                }
+            }
+        }
+        cluster::reset_consistent_hash().await;
     }
 }
