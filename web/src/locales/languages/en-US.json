@@ -25114,6 +25114,12 @@
     "validation": {
       "locationsRequired": "Select at least one location",
       "nameRequired": "Name is required",
+      "nameTooLong": "Name is too long. Use a shorter name",
+      "targetUrlRequired": "URL is required",
+      "hostRequired": "Host is required",
+      "hostInvalid": "Enter a host or host:port, with no protocol or spaces",
+      "wholeNumberMin": "Enter a whole number, {min} or more",
+      "usernameRequired": "Username is required",
       "startUrlHostMismatch": "This test opens {host}, but its steps navigate to {other}.",
       "stepIdReserved": "This step id is reserved for the run's Starting URL",
       "locatorRequired": "Add at least one locator so this step knows which element to act on",

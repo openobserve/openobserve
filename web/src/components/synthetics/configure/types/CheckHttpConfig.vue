@@ -111,7 +111,7 @@ function removeHeader(index: number) {
       </h3>
     </div>
     <div class="flex flex-col gap-4 px-3 py-2">
-      <div class="flex items-end gap-2">
+      <div class="flex items-start gap-2">
         <OSelect
           v-model="method"
           :label="t('synthetics.protocolConfig.http.method')"
@@ -124,6 +124,8 @@ function removeHeader(index: number) {
           type="number"
           :label="t('synthetics.protocolConfig.timeoutMs')"
           width="sm"
+          :error="!!validationErrors?.['http.timeout_ms']"
+          :error-message="raw(validationErrors?.['http.timeout_ms'])"
           data-test="synthetics-check-http-timeout-input"
         />
       </div>

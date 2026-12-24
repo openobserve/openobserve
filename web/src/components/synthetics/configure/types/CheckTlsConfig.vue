@@ -16,12 +16,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 import type { ProtocolCheck, TlsCheckConfig } from "@/types/synthetics";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 
-const props = defineProps<{ check: ProtocolCheck }>();
+const props = defineProps<{ check: ProtocolCheck; validationErrors?: Record<string, string> }>();
 const emit = defineEmits<{ "update:check": [value: ProtocolCheck] }>();
 
 const { t } = useI18nTyped();
@@ -63,7 +63,7 @@ const verifyHostname = computed({
       </h3>
     </div>
     <div class="flex flex-col gap-4 px-3 py-2">
-      <div class="flex items-end gap-2">
+      <div class="flex items-start gap-2">
         <OInput
           v-model.number="port"
           type="number"
@@ -76,6 +76,8 @@ const verifyHostname = computed({
           type="number"
           :label="t('synthetics.protocolConfig.timeoutMs')"
           width="sm"
+          :error="!!validationErrors?.['tls.timeout_ms']"
+          :error-message="raw(validationErrors?.['tls.timeout_ms'])"
           data-test="synthetics-check-tls-timeout-input"
         />
       </div>

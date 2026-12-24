@@ -124,7 +124,7 @@ test.describe('Synthetics create — TCP / TLS / SSH', { tag: ['@synthetics', '@
     expect(body.config.auth.secret).toBe(SSH_SECRET);
   });
 
-  test('server rejects a URL-shaped host target', { tag: ['@P1'] }, async ({ page }, testInfo) => {
+  test('the form rejects a URL-shaped host target', { tag: ['@P1'] }, async ({ page }, testInfo) => {
     const name = uniqueName('badhost', testInfo);
     testLogger.info('Filling a TCP check with a URL-shaped target', { name });
     await pm.syntheticsCreatePage.gotoCreate(ORG, 'tcp');
@@ -132,12 +132,8 @@ test.describe('Synthetics create — TCP / TLS / SSH', { tag: ['@synthetics', '@
     await pm.syntheticsCreatePage.fillTarget('https://example.com');
     await pm.syntheticsCreatePage.fillTcp(443);
     await pm.syntheticsCreatePage.selectLocation(locationId);
-    testLogger.info('Saving and capturing the response');
-    const response = await pm.syntheticsCreatePage.saveCapturingResponse();
-
-    testLogger.info('Verifying the server rejects the target');
-    expect(response.status).toBe(400);
-    await pm.syntheticsCreatePage.expectToast('target: expected host or host:port');
+    testLogger.info('Verifying the save is blocked on the target');
+    await pm.syntheticsCreatePage.expectSaveBlockedBy(['target']);
     expect(await findCheckByName(page, name)).toBeNull();
   });
 });
