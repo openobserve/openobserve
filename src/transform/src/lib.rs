@@ -336,6 +336,8 @@ pub fn apply_vrl_fn_checked(
     org_id: &str,
     stream_name: &[String],
 ) -> (json::Value, Option<VrlFailure>) {
+    // `resolve` keeps the variables of the last run, and callers reuse one runtime for many rows
+    runtime.clear();
     let mut metadata = vrl::value::Value::from(BTreeMap::new());
     metadata.insert("org_id", vrl::value::Value::from(org_id.to_string()));
     metadata.insert(
@@ -875,6 +877,40 @@ mod tests {
                 "Query function failed on 1 of 2 rows: function call error for \"parse_json\" at (5:20): unable to parse json: expected ident at line 1 column 2"
             )
         );
+    }
+
+    #[test]
+    fn a_vrl_variable_does_not_leak_into_the_next_row() {
+        let sources = [
+            "if .t == 1 { m.a = .v; .out = m } else { m.b = .v; .out = m }\n.",
+            "m.t = .t\nif .t == 1 { m.a = .v } else { m.b = .v }\n.out = m\ndel(.out.t)\n.",
+        ];
+        for source in sources {
+            let program = compile_vrl_function(source, "vrl_crate_test").unwrap();
+            let resolver = VRLResultResolver {
+                program: program.program,
+                fields: program.fields,
+            };
+            let mut runtime = init_vrl_runtime();
+            let streams = vec!["s".to_string()];
+            let outs: Vec<_> = [
+                json::json!({"t": 1, "v": "x"}),
+                json::json!({"t": 2, "v": "y"}),
+            ]
+            .into_iter()
+            .map(|row| {
+                let (out, failure) =
+                    apply_vrl_fn_checked(&mut runtime, &resolver, row, "o", &streams);
+                assert!(failure.is_none(), "{source}");
+                out["out"].clone()
+            })
+            .collect();
+            assert_eq!(
+                outs,
+                vec![json::json!({"a": "x"}), json::json!({"b": "y"})],
+                "{source}"
+            );
+        }
     }
 
     #[test]
