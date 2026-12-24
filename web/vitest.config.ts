@@ -134,8 +134,6 @@ export default mergeConfig(
           // Layout mixins (tested via integration)
           "src/enterprise/mixins/layout.mixin.ts",
           "src/mixins/layout.mixin.ts",
-          // Plugin index (just exports)
-          "src/plugins/index.ts",
           // AWS exports (configuration)
           "src/aws-exports.ts",
           // Sample-data snapshot of the AutoObserve screens: untested by decision, and

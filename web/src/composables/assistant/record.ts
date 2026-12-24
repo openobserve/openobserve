@@ -28,8 +28,6 @@ import {
   type StreamState,
 } from "./reducer";
 
-export type { TurnSpan };
-
 export type TurnStatus = "running" | "completed" | "cancelled" | "failed" | "interrupted";
 
 /** Who reads the fold: the owner can still act on a running turn, a viewer of a share cannot. */

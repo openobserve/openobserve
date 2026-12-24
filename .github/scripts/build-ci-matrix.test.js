@@ -115,7 +115,6 @@ test("shared test infrastructure and test data force the full matrix", () => {
     "tests/ui-testing/playwright.config.js",
     "tests/ui-testing/package.json",
     "tests/test-data/logs_data.json",
-    "web/src/plugins/index.ts",
   ]) {
     assert.strictEqual(run([file]).length, FULL_COUNT, file);
   }

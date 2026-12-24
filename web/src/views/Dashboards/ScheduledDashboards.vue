@@ -437,32 +437,9 @@ const getTimeRangeValue = (dateTime: any) => {
 </script>
 
 <style scoped>
-/* keep(lib-override:o2-table.rum-tabs): table header-row background and the pill-style
-   time-range tabs — target OTable / tab child DOM reached via :deep(). */
+/* keep(lib-override:o2-table): table header-row background — targets OTable child DOM
+   reached via :deep(). */
 .scheduled-dashboards :deep(thead tr) {
   background-color: var(--color-table-header-bg);
-}
-
-.scheduled-dashboards :deep(.rum-tabs) {
-  /* eslint-disable-next-line local/no-hardcoded-px -- hairline: the tab-group outline is a 1-device-pixel border and must not scale with text or it smears at fractional zoom */
-  border: 1px solid var(--color-border-default);
-  height: fit-content;
-  border-radius: 0.25rem;
-  overflow: hidden;
-}
-
-.scheduled-dashboards :deep(.rum-tab) {
-  width: fit-content !important;
-  padding: 0.25rem 0.75rem !important;
-  border: none !important;
-}
-
-.scheduled-dashboards :deep(.rum-tab:hover) {
-  background: var(--color-surface-subtle-hover);
-}
-
-.scheduled-dashboards :deep(.rum-tab.active) {
-  background: var(--color-brand-indigo);
-  color: var(--color-white) !important;
 }
 </style>
