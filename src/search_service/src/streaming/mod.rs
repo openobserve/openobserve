@@ -309,8 +309,10 @@ impl<'a> PartitionedSearch<'a> {
         res.total = res.hits.len();
 
         self.finish.apply(&mut res);
-        // Partitions are searched from 0, so say which `from` the page was cut with.
-        res.from = self.input.req.query.from;
+        // Each partition has its own `from` and size, so report those of the page.
+        let query = &self.input.req.query;
+        res.from = query.from;
+        res.size = self.row_cap.map_or(query.size, |cap| cap as i64);
 
         self.scan_size += res.scan_size;
         self.scan_records += res.scan_records;
@@ -408,7 +410,6 @@ fn apply_row_cap(res: &mut Response, cap: usize, before: usize) {
             res.function_error.push(CAPPED_RESULTS_MSG.to_string());
         }
     }
-    res.size = res.size.min(cap as i64);
 }
 
 /// Adds the partial-result notice, unless a missing stream already explains the gap.
@@ -500,20 +501,16 @@ mod tests {
         let rows = |n: usize| Response {
             hits: (0..n).map(|i| serde_json::json!({ "i": i })).collect(),
             total: n,
-            size: 3,
             ..Default::default()
         };
         let mut under = rows(2);
         apply_row_cap(&mut under, 2, 0);
-        assert_eq!(
-            (under.hits.len(), under.size, under.is_partial),
-            (2, 2, false)
-        );
+        assert_eq!((under.hits.len(), under.is_partial), (2, false));
         assert!(under.function_error.is_empty());
 
         let mut over = rows(3);
         apply_row_cap(&mut over, 2, 0);
-        assert_eq!((over.hits.len(), over.total, over.size), (2, 2, 2));
+        assert_eq!((over.hits.len(), over.total), (2, 2));
         assert!(over.is_partial);
         assert_eq!(over.function_error, vec![CAPPED_RESULTS_MSG]);
 
@@ -555,7 +552,8 @@ mod tests {
 
             let mut chunks = Vec::new();
             while let Some(Ok(StreamResponses::SearchResponse { results, .. })) = rx.recv().await {
-                assert_eq!((results.total, results.from), (results.hits.len(), 1));
+                assert_eq!(results.total, results.hits.len());
+                assert_eq!((results.from, results.size), (1, 2));
                 let rows = results.hits.iter().map(|h| h["a"].as_i64().unwrap());
                 chunks.push((rows.collect::<Vec<_>>(), results.page_rows));
             }
@@ -568,6 +566,11 @@ mod tests {
         assert_eq!(send(row, &[&[6, 0, 3, 2, 1]]).await, [(vec![3], 2)]);
         let split = send(row, &[&[6, 5], &[3, 2]]).await;
         assert_eq!(split, [(vec![5], 1), (vec![3], 2)]);
+        // `from` skips the whole first partition.
+        assert_eq!(
+            send(row, &[&[6], &[5, 3]]).await,
+            [(vec![], 0), (vec![5, 3], 2)]
+        );
         assert_eq!(send(row, &[&[0, 5]]).await, [(vec![5], 1)]);
 
         // An array VRL runs once, on the page of every partition.

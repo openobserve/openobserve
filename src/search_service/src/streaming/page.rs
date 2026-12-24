@@ -80,7 +80,6 @@ impl Pagination {
 
         res.hits.drain(..skip as usize);
         res.total = res.hits.len();
-        res.size = res.total as i64;
         if !streaming_aggs {
             self.hits_to_skip -= skip;
         }
