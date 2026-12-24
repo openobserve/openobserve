@@ -753,8 +753,10 @@ export function createAutoRun(deps: AutoRunDeps) {
     };
     const previous = current[input.lane];
     if (previous && !previous.cancelled) {
+      // A page-size change searches again and requests its own histogram.
       const handOver =
         input.op === "page" &&
+        input.reason !== "page-size" &&
         !previous.settled &&
         sameSignatureIgnoringSort(previous.signature, input.signature)
           ? previous.traces.filter((t) => t.role === "histogram")
