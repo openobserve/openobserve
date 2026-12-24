@@ -930,21 +930,6 @@ describe("useChatHistory", () => {
   });
 
   describe("user+org isolation", () => {
-    it("should produce different userOrgKeys for different user+org combinations", async () => {
-      const key1 = await resolveKey(USER1, ORG1);
-      const key2 = await resolveKey(USER2, ORG2);
-      const key3 = await resolveKey(USER1, ORG2);
-      expect(key1).not.toBe(key2);
-      expect(key1).not.toBe(key3);
-      expect(key2).not.toBe(key3);
-    });
-
-    it("should produce the same userOrgKey for repeated calls with the same email+org", async () => {
-      const key1 = await resolveKey(USER1, ORG1);
-      const key2 = await resolveKey(USER1, ORG1);
-      expect(key1).toBe(key2);
-    });
-
     it("should not return another user's chats via loadHistory", async () => {
       const h1 = useChatHistory(
         () => USER1,

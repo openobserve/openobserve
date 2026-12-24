@@ -62,10 +62,6 @@ describe("ServiceGraphNoDataState", () => {
   });
 
   describe("rendering", () => {
-    it("mounts without errors", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders the OEmptyState component", () => {
       expect(wrapper.find('[data-test="o-empty-state"]').exists()).toBe(true);
     });

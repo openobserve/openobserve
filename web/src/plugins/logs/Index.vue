@@ -1946,20 +1946,6 @@ export default defineComponent({
       );
     };
 
-    // // Watch for patterns mode switch - completely separate from logs flow
-    // watch(
-    //   () => searchObj.meta.logsVisualizeToggle,
-    //   async (newMode, oldMode) => {
-    //     if (newMode === "patterns") {
-    //       console.log("[Index] Switched to patterns mode - fetching patterns");
-    //       await extractPatternsForCurrentQuery();
-    //     } else if (oldMode === "patterns") {
-    //       console.log("[Index] Switched from patterns to", newMode);
-    //       // No need to clear patterns - they can be cached
-    //     }
-    //   },
-    // );
-
     // Main method for handling before mount logic
     async function handleBeforeMount() {
       if (Object.hasOwn(router.currentRoute.value?.query, "logs_visualize_toggle")) {
@@ -5461,9 +5447,6 @@ export default defineComponent({
     moveSplitter() {
       return this.searchObj.config.splitterModel;
     },
-    // changeStream() {
-    //   return this.searchObj.data.stream.selectedStream;
-    // },
     changeRelativeDate() {
       return (
         this.searchObj.data.datetime.relative.value +
@@ -5564,24 +5547,6 @@ export default defineComponent({
         this.searchObj.meta.showFields = this.searchObj.config.splitterModel > 0;
       }
     },
-    // changeStream: {
-    //   handler(stream, streamOld) {
-    //     if (
-    //       this.searchObj.data.stream.selectedStream.hasOwnProperty("value") &&
-    //       this.searchObj.data.stream.selectedStream.value != ""
-    //     ) {
-    //       this.searchObj.data.tempFunctionContent = "";
-    //       this.searchBarRef.resetFunctionContent();
-    //       if (streamOld.value) this.searchObj.data.query = "";
-    //       if (streamOld.value) this.setQuery(this.searchObj.meta.sqlMode);
-    //       this.searchObj.loading = true;
-    //       // setTimeout(() => {
-    //       //   this.runQueryFn();
-    //       // }, 500);
-    //     }
-    //   },
-    //   immediate: false,
-    // },
     updateSelectedColumns() {
       this.searchObj.meta.resultGrid.manualRemoveFields = true;
       // Clear any existing timeout

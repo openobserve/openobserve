@@ -76,10 +76,6 @@ describe("PreviewPromqlQuery - rendering", () => {
     wrapper.unmount();
   });
 
-  it("mounts without errors", () => {
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("renders the outer chart panel container", () => {
     // The template wraps everything in a div with ref="chartPanelRef"
     const root = wrapper.find("div");

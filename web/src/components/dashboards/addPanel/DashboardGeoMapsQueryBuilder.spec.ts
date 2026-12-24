@@ -177,24 +177,6 @@ describe("DashboardGeoMapsQueryBuilder", () => {
       expect(wrapper.vm.dashboardPanelData.data.type).toBe("geomap");
     });
 
-    it("should have longitude layout data attributes defined", () => {
-      mockDashboardPanelData.data.type = "geomap";
-      mockUseDashboardPanelData.promqlMode = false;
-      wrapper = createWrapper();
-
-      expect(wrapper.vm.dashboardPanelData).toBeDefined();
-      expect(wrapper.vm.dashboardPanelData.data.type).toBe("geomap");
-    });
-
-    it("should have weight layout data attributes defined", () => {
-      mockDashboardPanelData.data.type = "geomap";
-      mockUseDashboardPanelData.promqlMode = false;
-      wrapper = createWrapper();
-
-      expect(wrapper.vm.dashboardPanelData).toBeDefined();
-      expect(wrapper.vm.dashboardPanelData.data.type).toBe("geomap");
-    });
-
     it("should render filters option component", () => {
       mockDashboardPanelData.data.type = "geomap";
       mockUseDashboardPanelData.promqlMode = false;
@@ -210,13 +192,6 @@ describe("DashboardGeoMapsQueryBuilder", () => {
       wrapper = createWrapper();
 
       expect(wrapper.vm.$options.name).toBe("DashboardGeoMapsQueryBuilder");
-    });
-
-    it("should register all required components", () => {
-      wrapper = createWrapper();
-
-      // Components are stubbed in the test, so we just verify component exists
-      expect(wrapper.exists()).toBe(true);
     });
   });
 

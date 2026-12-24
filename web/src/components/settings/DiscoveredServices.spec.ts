@@ -195,12 +195,6 @@ describe("DiscoveredServices", () => {
   });
 
   describe("initial render", () => {
-    it("should render without errors", async () => {
-      wrapper = mountComponent();
-      await flushPromises();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should call getServicesList on mount", async () => {
       wrapper = mountComponent();
       await flushPromises();

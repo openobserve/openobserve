@@ -182,14 +182,6 @@ describe("EnrichmentTableList", () => {
   // ── rendering ──────────────────────────────────────────────────────────────
 
   describe("rendering", () => {
-    it("mounts without errors", async () => {
-      const wrapper = mountComponent();
-
-      await flushPromises();
-
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders [data-test='enrichment-tables-list-page']", async () => {
       const wrapper = mountComponent();
 

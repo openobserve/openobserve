@@ -137,16 +137,6 @@ describe("About", () => {
     vi.clearAllMocks();
   });
 
-  it("should render the component", () => {
-    const wrapper = mount(About, {
-      global: {
-        plugins: [i18n, store, router],
-      },
-    });
-
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should display logo image", () => {
     const wrapper = mount(About, {
       global: {
@@ -303,18 +293,6 @@ describe("About", () => {
     expect(typeof formatted).toBe("string");
   });
 
-  it("should display hero banner section", () => {
-    const wrapper = mount(About, {
-      global: {
-        plugins: [i18n, store, router],
-      },
-    });
-
-    // Hero section contains the logo image
-    const img = wrapper.find("img");
-    expect(img.exists()).toBe(true);
-  });
-
   it("should display info cards grid with at least two cards", () => {
     const wrapper = mount(About, {
       global: {
@@ -336,19 +314,6 @@ describe("About", () => {
 
     const externalLinks = wrapper.findAll('a[target="_blank"]');
     expect(externalLinks.length).toBeGreaterThan(0);
-  });
-
-  it("should display the logo message tagline text", () => {
-    const wrapper = mount(About, {
-      global: {
-        plugins: [i18n, store, router],
-      },
-    });
-
-    // The component renders t("about.logoMsg") which is the tagline text
-    // Verify the outer container exists and contains the logo image at minimum
-    const img = wrapper.find("img");
-    expect(img.exists()).toBe(true);
   });
 
   it("should render the scrollable content container", () => {

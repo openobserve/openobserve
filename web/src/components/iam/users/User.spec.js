@@ -164,10 +164,6 @@ describe("User Component", () => {
   });
 
   describe("Component Initialization", () => {
-    it("mounts successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("initializes with correct data", async () => {
       await flushPromises();
       expect(wrapper.vm.usersState.users).toHaveLength(2);
@@ -339,19 +335,6 @@ describe("User Component", () => {
           message: "User added successfully.",
         }),
       );
-    });
-  });
-
-  describe("Component State Management", () => {
-    it("updates filter query", async () => {
-      await wrapper.vm.$nextTick();
-      wrapper.vm.filterQuery = "test";
-      expect(wrapper.vm.filterQuery).toBe("test");
-    });
-
-    it("handles empty filter query", async () => {
-      wrapper.vm.filterQuery = "";
-      expect(wrapper.vm.filterQuery).toBe("");
     });
   });
 

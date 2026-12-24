@@ -170,11 +170,6 @@ describe("AWSQuickSetup.vue", () => {
     });
 
   describe("Component Rendering", () => {
-    it("should mount without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should unmount without errors", () => {
       wrapper = createWrapper();
       expect(() => wrapper.unmount()).not.toThrow();

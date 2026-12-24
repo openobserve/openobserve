@@ -117,11 +117,6 @@ describe("JsonEditor", () => {
   // ─── Mounting ───────────────────────────────────────────────────────────────
 
   describe("Mounting", () => {
-    it("mounts without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("has correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("JsonEditor");
@@ -464,13 +459,6 @@ describe("JsonEditor", () => {
     it("emits 'close' when the cancel button is clicked (close icon removed)", async () => {
       wrapper = createWrapper();
       // The separate close icon has been removed; 'close' is emitted via the cancel button
-      await wrapper.find('[data-test="json-editor-cancel"]').trigger("click");
-      expect(wrapper.emitted("close")).toBeTruthy();
-      expect(wrapper.emitted("close")!.length).toBe(1);
-    });
-
-    it("emits 'close' when the cancel button is clicked", async () => {
-      wrapper = createWrapper();
       await wrapper.find('[data-test="json-editor-cancel"]').trigger("click");
       expect(wrapper.emitted("close")).toBeTruthy();
       expect(wrapper.emitted("close")!.length).toBe(1);

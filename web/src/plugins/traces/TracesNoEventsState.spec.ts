@@ -163,10 +163,6 @@ describe("TracesNoEventsState", () => {
   // 1. Rendering
   // -------------------------------------------------------------------------
   describe("initial render", () => {
-    it("should render without errors", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("names a calendar period in the no-events message, never as a NaN count", async () => {
       wrapper.unmount();
       mockSearchObj.data.datetime.relativeTimePeriod = "calendar:month:-1";

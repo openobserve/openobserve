@@ -291,12 +291,6 @@ describe("useStreamFields Composable", () => {
       expect(loadStreamLists).toHaveBeenCalled;
     });
 
-    it("should handle errors during stream list loading", async () => {
-      const { loadStreamLists } = wrapper.vm;
-      await loadStreamLists();
-      expect(loadStreamLists).toHaveBeenCalled;
-    });
-
     it("should not select stream when selectStream is false", async () => {
       const { loadStreamLists } = wrapper.vm;
       await loadStreamLists(false);

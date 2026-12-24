@@ -78,10 +78,6 @@ describe("proPlan.vue", () => {
   // ── Component basics ──────────────────────────────────────────────────────
 
   describe("Component initialization", () => {
-    it("should mount successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       expect(wrapper.vm.$options.name).toBe("proPlan");
     });

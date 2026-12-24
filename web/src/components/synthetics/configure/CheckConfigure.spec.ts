@@ -112,10 +112,6 @@ describe("CheckConfigure", () => {
       wrapper = mountConfigure();
     });
 
-    it("should mount without errors", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render CheckDetails child component", () => {
       const details = wrapper.find('[data-test="synthetics-check-configure-details"]');
       expect(details.exists()).toBe(true);

@@ -177,12 +177,6 @@ describe("DashboardSettings.vue", () => {
   });
 
   describe("Component Mounting and Initialization", () => {
-    it("should mount successfully", () => {
-      wrapper = mountComponent();
-
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should initialize with correct default values", () => {
       wrapper = mountComponent();
 
@@ -280,13 +274,6 @@ describe("DashboardSettings.vue", () => {
       await wrapper.vm.$nextTick();
 
       expect(wrapper.vm.activeTab).toBe("variableSettings");
-    });
-
-    it("should render tab panels component", () => {
-      wrapper = mountComponent();
-
-      const vm = wrapper.vm as any;
-      expect(vm.activeTab).toBe("generalSettings");
     });
 
     it("should render active tab component (GeneralSettings by default)", () => {
