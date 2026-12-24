@@ -320,6 +320,7 @@
     partial_outage: { label: "Partial outage", tone: "down",  head: "Partial outage" },
     major_outage:   { label: "Major outage",   tone: "down",  head: "Major outage" }
   };
+  var PARTLY_NO_DATA = { tone: "na", head: "All reporting components operational" };
   var GRADE = {
     ok:      { label: "Operational" },
     minor:   { label: "Minor disruption" },
@@ -440,23 +441,32 @@
 
   function renderBanner(cur) {
     var s = status(cur.overall);
-    var names = (cur.components || [])
+    var comps = cur.components || [];
+    var names = comps
       .filter(function (c) { return AFFECTED[c.status]; })
       .map(function (c) { return c.name; });
+    var noData = comps
+      .filter(function (c) { return c.status === "no_data"; })
+      .map(function (c) { return c.name; });
+    // The server ranks no_data above operational, so one new component sets the whole page to it.
+    var partlyNoData = cur.overall === "no_data" && noData.length < comps.length;
+    if (partlyNoData) s = PARTLY_NO_DATA;
     var banner = el("div", "banner t-" + s.tone);
     banner.appendChild(el("span", "dot")).setAttribute("aria-hidden", "true");
     var txt = el("div");
     txt.appendChild(el("h2", null, s.head));
     var sub;
     if (cur.overall === "operational") sub = "All components are running normally.";
+    else if (partlyNoData) sub = "No recent data for: " + noData.join(", ");
     else if (cur.overall === "no_data") sub = "No checks have reported yet.";
     else if (names.length) sub = "Affected: " + names.join(", ");
     banner.appendChild(txt);
     if (sub) txt.appendChild(el("p", null, sub));
     document.getElementById("banner-host").replaceChildren(banner);
 
-    var msg = s.head + (names.length && cur.overall !== "operational"
-      ? " — affected: " + names.join(", ") : "");
+    var msg = s.head;
+    if (partlyNoData) msg += " — no recent data for: " + noData.join(", ");
+    else if (names.length && cur.overall !== "operational") msg += " — affected: " + names.join(", ");
     var live = document.getElementById("live");
     if (live.textContent !== msg) live.textContent = msg;
   }

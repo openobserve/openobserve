@@ -116,4 +116,22 @@ mod shell_tests {
         assert!(SHELL.contains("c.stale_after_secs * 1000"));
         assert!(SHELL.contains(".lastchk.stale { color:var(--warn)"));
     }
+
+    // One new component makes the overall status no_data while the others report normally.
+    #[test]
+    fn shell_does_not_deny_all_checks_when_only_some_components_lack_data() {
+        assert!(SHELL.contains(
+            r#"var partlyNoData = cur.overall === "no_data" && noData.length < comps.length;"#
+        ));
+        assert!(SHELL.contains("if (partlyNoData) s = PARTLY_NO_DATA;"));
+        // The line for screen readers carries the same limit as the banner.
+        assert!(SHELL.contains(r#"if (partlyNoData) msg += " — no recent data for: ""#));
+        let partial = SHELL
+            .find("else if (partlyNoData) sub =")
+            .expect("partial text");
+        let none_yet = SHELL
+            .find("No checks have reported yet.")
+            .expect("empty text");
+        assert!(partial < none_yet);
+    }
 }

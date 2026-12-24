@@ -301,11 +301,6 @@ async fn auth_lookup(
     )
 )]
 pub async fn badge(Path(slug): Path<String>, ip: Option<Extension<RealIp>>) -> Response {
-    #[derive(serde::Deserialize)]
-    struct Cur {
-        overall: String,
-    }
-
     if read_rate_limited(ip.map(|e| e.0)) {
         return too_many();
     }
@@ -314,17 +309,7 @@ pub async fn badge(Path(slug): Path<String>, ip: Option<Extension<RealIp>>) -> R
         Cached::Unavailable => return unavailable(),
         _ => return not_found(),
     };
-    let overall = serde_json::from_str::<Cur>(&e.current)
-        .map(|c| c.overall)
-        .unwrap_or_else(|_| "unknown".into());
-    let (label, color) = match overall.as_str() {
-        "operational" => ("operational", "#1a7f4e"),
-        "maintenance" => ("maintenance", "#2563b0"),
-        "degraded" => ("degraded", "#b87708"),
-        "partial_outage" => ("partial outage", "#c03530"),
-        "major_outage" => ("major outage", "#c03530"),
-        _ => ("no data", "#7c8f99"),
-    };
+    let (label, color) = badge_label(&e.current);
     let label = xml_escape(label);
     let svg = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"148\" height=\"20\" role=\"img\" \
@@ -945,6 +930,36 @@ async fn verify_blocking(
     })
 }
 
+/// The badge text and color of a snapshot's current half. `no_data` ranks above operational, so it
+/// means "no data" only when no component reports.
+fn badge_label(current: &str) -> (&'static str, &'static str) {
+    #[derive(serde::Deserialize)]
+    struct Component {
+        status: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Cur {
+        overall: String,
+        #[serde(default)]
+        components: Vec<Component>,
+    }
+
+    const OPERATIONAL: (&str, &str) = ("operational", "#1a7f4e");
+    const NO_DATA: (&str, &str) = ("no data", "#7c8f99");
+    let Ok(cur) = serde_json::from_str::<Cur>(current) else {
+        return NO_DATA;
+    };
+    match cur.overall.as_str() {
+        "operational" => OPERATIONAL,
+        "no_data" if cur.components.iter().any(|c| c.status != "no_data") => OPERATIONAL,
+        "maintenance" => ("maintenance", "#2563b0"),
+        "degraded" => ("degraded", "#b87708"),
+        "partial_outage" => ("partial outage", "#c03530"),
+        "major_outage" => ("major outage", "#c03530"),
+        _ => NO_DATA,
+    }
+}
+
 fn xml_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -1404,6 +1419,26 @@ mod tests {
         let feed = feed(Path("t-badge".into()), None).await;
         assert_eq!(feed.status(), StatusCode::OK);
         assert!(body_text(feed).await.contains("<title>Acme status</title>"));
+    }
+
+    #[test]
+    fn the_badge_says_no_data_only_when_no_component_reports() {
+        let label = |overall: &str, statuses: &[&str]| {
+            let components: Vec<_> = statuses
+                .iter()
+                .map(|s| serde_json::json!({"key": "k", "name": "API", "status": s}))
+                .collect();
+            let current = serde_json::json!({"overall": overall, "components": components});
+            badge_label(&current.to_string()).0
+        };
+        assert_eq!(label("no_data", &["operational", "no_data"]), "operational");
+        assert_eq!(label("no_data", &["no_data", "no_data"]), "no data");
+        assert_eq!(label("operational", &["operational"]), "operational");
+        assert_eq!(
+            label("major_outage", &["major_outage", "no_data"]),
+            "major outage"
+        );
+        assert_eq!(badge_label("not json").0, "no data");
     }
 
     #[tokio::test]
