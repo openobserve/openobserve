@@ -24048,7 +24048,8 @@
     },
     "vrlEmptyPage": {
       "title": "Nessuna riga rimasta in questa pagina",
-      "description": "La funzione VRL ha scartato tutte le righe di questa pagina. Altre pagine potrebbero contenere ancora righe."
+      "description": "La funzione VRL ha scartato tutte le righe di questa pagina. Altre pagine potrebbero contenere ancora righe.",
+      "singlePageDescription": "La funzione VRL ha scartato tutte le righe di questa pagina."
     },
     "chunkedContent": {
       "loadMore": "Carica altro ({loaded}KB / {total}KB)",

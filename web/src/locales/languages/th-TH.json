@@ -24046,7 +24046,8 @@
     },
     "vrlEmptyPage": {
       "title": "ไม่มีแถวเหลืออยู่ในหน้านี้",
-      "description": "ฟังก์ชัน VRL ตัดแถวทั้งหมดในหน้านี้ออก หน้าอื่นอาจยังมีแถวอยู่"
+      "description": "ฟังก์ชัน VRL ตัดแถวทั้งหมดในหน้านี้ออก หน้าอื่นอาจยังมีแถวอยู่",
+      "singlePageDescription": "ฟังก์ชัน VRL ตัดแถวทั้งหมดในหน้านี้ออก"
     },
     "chunkedContent": {
       "loadMore": "Load more ({loaded}KB / {total}KB)",

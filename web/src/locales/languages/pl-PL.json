@@ -24048,7 +24048,8 @@
     },
     "vrlEmptyPage": {
       "title": "Na tej stronie nie pozostały żadne wiersze",
-      "description": "Funkcja VRL odrzuciła wszystkie wiersze na tej stronie. Inne strony mogą nadal zawierać wiersze."
+      "description": "Funkcja VRL odrzuciła wszystkie wiersze na tej stronie. Inne strony mogą nadal zawierać wiersze.",
+      "singlePageDescription": "Funkcja VRL odrzuciła wszystkie wiersze na tej stronie."
     },
     "chunkedContent": {
       "loadMore": "Załaduj więcej ({loaded}KB / {total}KB)",

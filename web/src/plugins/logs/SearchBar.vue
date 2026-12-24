@@ -2914,7 +2914,7 @@ export default defineComponent({
               variant: "info",
             });
             searchObj.meta.jobId = "";
-            searchObj.data.queryResults.hits = [];
+            searchObj.data.queryResults = { hits: [] };
             // getQueryData(false);
           }
         }
@@ -3217,7 +3217,7 @@ export default defineComponent({
               variant: "info",
             });
             searchObj.meta.jobId = "";
-            searchObj.data.queryResults.hits = [];
+            searchObj.data.queryResults = { hits: [] };
             // getQueryData(false);
           }
         }

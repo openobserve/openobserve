@@ -308,6 +308,15 @@ describe("useHistogram Composable", () => {
       });
     });
 
+    it("does not count the rows a VRL added", () => {
+      mockState.searchObj.data.queryResults.hits = Array.from({ length: 200 }, (_, i) => ({ i }));
+      mockState.searchObj.data.queryResults.page_rows = 100;
+      mockState.searchObj.data.queryResults.total = 160;
+
+      expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ end: 100 });
+      expect(wrapper.vm.getHistogramTitleParts()?.total).toMatch(/^160/);
+    });
+
     it("has no exact total when the label is already exact", () => {
       expect(wrapper.vm.getHistogramTitleParts()?.totalExact).toBeUndefined();
     });

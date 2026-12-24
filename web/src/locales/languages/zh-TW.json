@@ -24043,7 +24043,8 @@
     },
     "vrlEmptyPage": {
       "title": "此頁沒有剩餘的資料列",
-      "description": "VRL 函式捨棄了此頁的所有資料列。其他頁面可能仍有資料。"
+      "description": "VRL 函式捨棄了此頁的所有資料列。其他頁面可能仍有資料。",
+      "singlePageDescription": "VRL 函式捨棄了此頁的所有資料列。"
     },
     "chunkedContent": {
       "loadMore": "載入更多（{loaded}KB / {total}KB）",

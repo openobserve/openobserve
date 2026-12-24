@@ -24048,7 +24048,8 @@
     },
     "vrlEmptyPage": {
       "title": "Keine Zeilen mehr auf dieser Seite",
-      "description": "Die VRL-Funktion hat alle Zeilen dieser Seite verworfen. Andere Seiten können noch Zeilen enthalten."
+      "description": "Die VRL-Funktion hat alle Zeilen dieser Seite verworfen. Andere Seiten können noch Zeilen enthalten.",
+      "singlePageDescription": "Die VRL-Funktion hat alle Zeilen dieser Seite verworfen."
     },
     "chunkedContent": {
       "loadMore": "Mehr laden ({loaded}KB / {total}KB)",

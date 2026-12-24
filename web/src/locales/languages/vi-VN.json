@@ -24048,7 +24048,8 @@
     },
     "vrlEmptyPage": {
       "title": "Không còn hàng nào trên trang này",
-      "description": "Hàm VRL đã loại bỏ tất cả các hàng trên trang này. Các trang khác có thể vẫn còn hàng."
+      "description": "Hàm VRL đã loại bỏ tất cả các hàng trên trang này. Các trang khác có thể vẫn còn hàng.",
+      "singlePageDescription": "Hàm VRL đã loại bỏ tất cả các hàng trên trang này."
     },
     "chunkedContent": {
       "loadMore": "Tải thêm ({loaded}KB / {total}KB)",

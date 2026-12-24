@@ -24048,7 +24048,8 @@
     },
     "vrlEmptyPage": {
       "title": "No quedan filas en esta página",
-      "description": "La función VRL descartó todas las filas de esta página. Es posible que otras páginas aún tengan filas."
+      "description": "La función VRL descartó todas las filas de esta página. Es posible que otras páginas aún tengan filas.",
+      "singlePageDescription": "La función VRL descartó todas las filas de esta página."
     },
     "chunkedContent": {
       "loadMore": "Cargar más ({loaded}KB / {total}KB)",

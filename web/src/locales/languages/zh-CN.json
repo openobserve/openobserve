@@ -24048,7 +24048,8 @@
     },
     "vrlEmptyPage": {
       "title": "此页没有剩余的行",
-      "description": "VRL 函数丢弃了此页的所有行。其他页可能仍有数据。"
+      "description": "VRL 函数丢弃了此页的所有行。其他页可能仍有数据。",
+      "singlePageDescription": "VRL 函数丢弃了此页的所有行。"
     },
     "chunkedContent": {
       "loadMore": "加载更多（{loaded}KB / {total}KB）",

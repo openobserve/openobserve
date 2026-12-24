@@ -47,10 +47,9 @@ export const useHistogram = () => {
       const startCount = currentPage * searchObj.meta.resultGrid.rowsPerPage + 1;
       let endCount;
 
-      let totalCount = Math.max(
-        searchObj.data.queryResults.hits?.length,
-        searchObj.data.queryResults.total,
-      );
+      const { page_rows: pageRows, aggs, hits, total } = searchObj.data.queryResults;
+      // A VRL can add rows to `hits`, which the total does not count.
+      let totalCount = Math.max(pageRows ?? hits?.length, total);
 
       if (!searchObj.meta.resultGrid.showPagination) {
         endCount = searchObj.data.queryResults.hits?.length;
@@ -100,7 +99,6 @@ export const useHistogram = () => {
       }
 
       // A full page means more events may exist, unless a drawn histogram counted them all.
-      const { page_rows: pageRows, aggs } = searchObj.data.queryResults;
       // A search job already knows all its rows.
       const pageFull =
         searchObj.meta.jobId == "" && pageRows >= searchObj.meta.resultGrid.rowsPerPage;

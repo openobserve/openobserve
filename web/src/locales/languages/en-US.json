@@ -24104,7 +24104,8 @@
     },
     "vrlEmptyPage": {
       "title": "No rows left on this page",
-      "description": "The VRL function dropped every row on this page. Other pages may still have rows."
+      "description": "The VRL function dropped every row on this page. Other pages may still have rows.",
+      "singlePageDescription": "The VRL function dropped every row on this page."
     },
     "chunkedContent": {
       "loadMore": "Load more ({loaded}KB / {total}KB)",

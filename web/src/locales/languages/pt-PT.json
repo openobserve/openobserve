@@ -24048,7 +24048,8 @@
     },
     "vrlEmptyPage": {
       "title": "Não restam linhas nesta página",
-      "description": "A função VRL descartou todas as linhas desta página. Outras páginas podem ainda ter linhas."
+      "description": "A função VRL descartou todas as linhas desta página. Outras páginas podem ainda ter linhas.",
+      "singlePageDescription": "A função VRL descartou todas as linhas desta página."
     },
     "chunkedContent": {
       "loadMore": "Carregar mais ({loaded}KB / {total}KB)",

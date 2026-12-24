@@ -22,6 +22,7 @@ import { logsUtils } from "./logsUtils";
 const createMockState = () => ({
   searchObj: {
     data: {
+      resultGrid: { currentPage: 1 },
       stream: { selectedStream: ["stream1"] },
       queryResults: { hits: [], aggs: [], histogram_interval: 0 },
       histogramQuery: { query: { sql: "SELECT * FROM stream1" } },
@@ -208,6 +209,16 @@ describe("useSearchHistogramManager", () => {
         initializeSearchConnection,
       );
       expect(initializeSearchConnection).toHaveBeenCalledTimes(1);
+
+      // The empty page after a last page that was exactly full.
+      mockState.searchObj.data.queryResults = { hits: [], page_rows: 0 };
+      mockState.searchObj.data.resultGrid.currentPage = 3;
+      await histogramManager.processHistogramRequest(
+        queryReq,
+        buildWebSocketPayload,
+        initializeSearchConnection,
+      );
+      expect(initializeSearchConnection).toHaveBeenCalledTimes(2);
     });
 
     it("should show the unavailable notice for any multi-stream search", async () => {

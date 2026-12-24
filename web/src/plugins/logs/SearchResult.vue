@@ -598,7 +598,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :hide-action="true"
                       :title="t('logs.vrlEmptyPage.title')"
                       :description="
-                        emptyPage === 'dropped' ? t('logs.vrlEmptyPage.description') : undefined
+                        emptyPage === 'dropped'
+                          ? searchObj.data.queryResults.pagination?.length > 1
+                            ? t('logs.vrlEmptyPage.description')
+                            : t('logs.vrlEmptyPage.singlePageDescription')
+                          : undefined
                       "
                       data-test="logs-search-result-empty-page"
                     />

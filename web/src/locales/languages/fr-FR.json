@@ -24048,7 +24048,8 @@
     },
     "vrlEmptyPage": {
       "title": "Aucune ligne restante sur cette page",
-      "description": "La fonction VRL a supprimé toutes les lignes de cette page. D'autres pages peuvent encore contenir des lignes."
+      "description": "La fonction VRL a supprimé toutes les lignes de cette page. D'autres pages peuvent encore contenir des lignes.",
+      "singlePageDescription": "La fonction VRL a supprimé toutes les lignes de cette page."
     },
     "chunkedContent": {
       "loadMore": "Charger plus ({loaded} Ko / {total} Ko)",

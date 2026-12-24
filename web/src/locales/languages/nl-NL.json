@@ -24048,7 +24048,8 @@
     },
     "vrlEmptyPage": {
       "title": "Geen rijen over op deze pagina",
-      "description": "De VRL-functie heeft alle rijen op deze pagina verwijderd. Andere pagina's kunnen nog rijen bevatten."
+      "description": "De VRL-functie heeft alle rijen op deze pagina verwijderd. Andere pagina's kunnen nog rijen bevatten.",
+      "singlePageDescription": "De VRL-functie heeft alle rijen op deze pagina verwijderd."
     },
     "chunkedContent": {
       "loadMore": "Meer laden ({loaded}KB / {total}KB)",

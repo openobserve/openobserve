@@ -264,8 +264,7 @@ impl<'a> PartitionedSearch<'a> {
     }
 
     /// Cuts a partition result down to its share of the requested page, which counts the rows the
-    /// search returns; rows taken out later are not refilled. `last` marks the window's final
-    /// partition.
+    /// search returns; rows taken out later are not refilled.
     fn cut_to_page(&mut self, res: &mut Response, last: bool) {
         let streaming_aggs = self.plan.streaming_aggs().is_some();
 
@@ -303,11 +302,11 @@ impl<'a> PartitionedSearch<'a> {
         // An all-NULL row takes its slot of the page, so it goes only once the page is cut.
         res.hits
             .retain(|hit| hit.as_object().is_none_or(|row| !row.is_empty()));
-        res.total = res.hits.len();
 
         if let Some(vrl) = &self.vrl {
             vrl.apply(&mut res, &self.input.trace_id)?;
         }
+        res.total = res.hits.len();
 
         self.finish.apply(&mut res);
         // Partitions are searched from 0, so say which `from` the page was cut with.
