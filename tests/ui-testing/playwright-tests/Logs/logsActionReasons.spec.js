@@ -74,7 +74,7 @@ test.describe('G1 visible action reasons C2', () => {
       await page.locator('[data-test="logs-search-bar-utilities-menu-btn"]').click();
       const pin = page.locator('[data-test="logs-search-bar-menu-pin-saved-views-btn"]');
       if ((await pin.getAttribute('title')) === 'Pin to toolbar') await pin.click();
-      await page.keyboard.press('Escape');
+      await manager.logsPage.closeOpenMenus();
       for (const menu of ['utilities', 'saved', 'more']) {
         const trigger = page.locator(`[data-test="${menu === 'saved' ? 'logs-search-bar-saved-views-pinned-list-btn' : `logs-search-bar-${menu === 'more' ? 'more-options' : 'utilities-menu'}-btn`}"]`);
         await trigger.click();

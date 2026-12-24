@@ -93,11 +93,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="dashboard-panel-add-draft-dot"
             />
           </OButton>
-          <!-- <DateTimePicker 
-            class="ms-2"
-            ref="refDateTime"
-            v-model="selectedDate"
-            /> -->
           <!-- for Print Mode -->
           <!-- if time is relative, show start and end time -->
           <!-- format: YYYY/MM/DD HH:mm - YYYY/MM/DD HH:mm (TIMEZONE) -->
@@ -3149,7 +3144,6 @@ export default defineComponent({
       currentTimeObj,
       currentTimeObjPerPanel,
       computeAllPanelTimes,
-      reResolveCalendarRanges,
       zoneRefreshPending,
       shouldRefreshWithoutCachePerPanel,
       refreshInterval,
@@ -3208,7 +3202,6 @@ export default defineComponent({
       folderId,
       reportId,
       tabId,
-      outlinedDescription: "description",
       searchRequestTraceIds,
       arePanelsLoading,
       cancelQuery,

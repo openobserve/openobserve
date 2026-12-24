@@ -77,7 +77,7 @@
 </template>
 
 <script lang="ts">
-import { computed, defineComponent, ref, watch, type Ref, type PropType } from "vue";
+import { computed, defineComponent, ref, watch, type PropType } from "vue";
 import { useStore } from "vuex";
 import { getImageURL } from "@/utils/zincutils";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
@@ -160,7 +160,6 @@ export default defineComponent({
     // .value.data.* keeps that reference, so in-place writes propagate exactly
     // as before — satisfies vue/no-mutating-props with no behavior change.
     const dashboardPanelData = computed(() => props.dashboardPanelData);
-    const filteredDashboards: Ref<any[]> = ref([]);
     const selectedDashboard: any = ref(null);
 
     const activeFolderId = ref("default");
@@ -356,7 +355,6 @@ export default defineComponent({
       rememberedTarget,
       addToDashboardDefaults,
       selectedDashboard,
-      filteredDashboards,
       onSubmit,
       store,
       SelectFolderDropdown,
