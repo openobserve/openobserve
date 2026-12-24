@@ -152,6 +152,12 @@ describe("CheckDetails", () => {
       expect(nameInput.element.value).toBe(mockMonitorHttp.name);
     });
 
+    // The same card serves every check type, so the example names none.
+    it("should offer a name example that fits every check type", () => {
+      const nameInput = wrapper.find('[data-test="synthetics-check-details-name-input"] input');
+      expect(nameInput.attributes("placeholder")).toBe("My check");
+    });
+
     it("should render the URL input with check url value", () => {
       const urlInput = wrapper.find<HTMLInputElement>(
         '[data-test="synthetics-check-details-url-input"] input',

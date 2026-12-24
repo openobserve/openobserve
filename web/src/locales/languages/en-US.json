@@ -23992,7 +23992,7 @@
       "hostTarget": "Host",
       "hostTargetPlaceholder": "example.com or example.com:8443",
       "name": "Name",
-      "namePlaceholder": "My browser check",
+      "namePlaceholder": "My check",
       "removeTag": "Remove tag {tag}",
       "startingUrl": "Starting URL",
       "startingUrlNotOpened": "Not opened — the first Step navigates.",
