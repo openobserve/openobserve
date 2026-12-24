@@ -59,11 +59,6 @@ describe("FullViewContainer.vue", () => {
   };
 
   describe("Component Rendering", () => {
-    it("renders the component correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("displays the correct label", () => {
       wrapper = createWrapper({ label: "Custom Label" });
       expect(wrapper.text()).toContain("Custom Label");
@@ -489,13 +484,6 @@ describe("FullViewContainer.vue", () => {
 
       expect(icon.classes()).toContain("cursor-pointer");
       // Label should be clickable when showExpandIcon is true
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("handles keyboard events appropriately", async () => {
-      wrapper = createWrapper();
-
-      // Component should be accessible for keyboard interaction
       expect(wrapper.exists()).toBe(true);
     });
   });

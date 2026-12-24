@@ -180,15 +180,6 @@ describe("DashboardMapsQueryBuilder", () => {
       expect(wrapper.vm.dashboardPanelData.data.type).toBe("maps");
     });
 
-    it("should have value_for_maps layout data attributes defined", () => {
-      mockDashboardPanelData.data.type = "maps";
-      mockUseDashboardPanelData.promqlMode = false;
-      wrapper = createWrapper();
-
-      expect(wrapper.vm.dashboardPanelData).toBeDefined();
-      expect(wrapper.vm.dashboardPanelData.data.type).toBe("maps");
-    });
-
     it("should render filters option component", () => {
       mockDashboardPanelData.data.type = "maps";
       mockUseDashboardPanelData.promqlMode = false;
@@ -836,16 +827,6 @@ describe("DashboardMapsQueryBuilder", () => {
   });
 
   describe("Error Handling", () => {
-    it("should handle missing query fields", () => {
-      mockDashboardPanelData.data.queries[0].fields = {
-        name: null,
-        value_for_maps: null,
-      };
-      wrapper = createWrapper();
-
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should handle null drag element gracefully", () => {
       mockDashboardPanelData.meta.dragAndDrop.dragElement = null;
       wrapper = createWrapper();

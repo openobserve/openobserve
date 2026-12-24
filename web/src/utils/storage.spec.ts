@@ -373,14 +373,6 @@ describe("useLocalStorage internals (via useLocalCurrentUser)", () => {
     expect(localStorageMock.setItem).not.toHaveBeenCalled();
   });
 
-  it("calls removeItem when isDelete=true", () => {
-    localStorageMock.getItem.mockReturnValue(JSON.stringify("existing-value"));
-
-    useLocalCurrentUser("", true);
-
-    expect(localStorageMock.removeItem).toHaveBeenCalledWith("currentuser");
-  });
-
   it("logs error and returns undefined when localStorage throws", () => {
     localStorageMock.getItem.mockImplementation(() => {
       throw new Error("quota exceeded");

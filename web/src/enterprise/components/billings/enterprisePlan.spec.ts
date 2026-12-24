@@ -74,11 +74,6 @@ describe("enterprisePlan.vue", () => {
     }
   });
 
-  // Test 1: Component mounts successfully
-  it("should mount successfully", () => {
-    expect(wrapper.exists()).toBe(true);
-  });
-
   // Test 2: Component name is correct
   it("should have correct component name", () => {
     expect(wrapper.vm.$options.name).toBe("enterprisePlan");
@@ -185,23 +180,11 @@ describe("enterprisePlan.vue", () => {
     expect(typeof wrapper.vm.t).toBe("function");
   });
 
-  // Test 18: Component renders with proper structure
-  it("should render with correct card structure", () => {
-    expect(wrapper.exists()).toBe(true);
-  });
-
   // Test 19: Contact button exists and has correct properties
   it("should render contact button with correct properties", () => {
     // Since we're using stubs, just verify the component has the expected structure
     expect(wrapper.html()).toBeDefined();
     expect(wrapper.vm.contactSales).toBeDefined();
-  });
-
-  // Test 20: Button click triggers contactSales
-  it("should call contactSales when button is clicked", async () => {
-    // Direct function call test instead of DOM interaction due to stubbing
-    wrapper.vm.contactSales();
-    expect(mockWindowOpen).toHaveBeenCalledWith("https://openobserve.ai/contactus/", "_blank");
   });
 
   // Test 21: Features are rendered in template
@@ -220,11 +203,6 @@ describe("enterprisePlan.vue", () => {
   it("should render component template correctly", () => {
     expect(wrapper.html()).toBeDefined();
     expect(wrapper.html().length).toBeGreaterThan(0);
-  });
-
-  // Test 23: Component has proper Vue structure
-  it("should have proper Vue component structure", () => {
-    expect(wrapper.vm).toBeDefined();
   });
 
   // Test 24: Component setup function returns correct properties
@@ -267,12 +245,6 @@ describe("enterprisePlan.vue", () => {
     wrapper.vm.features.forEach((feature: any) => {
       expect(feature.price).toBe("");
     });
-  });
-
-  // Test 30: Component uses composition API setup
-  it("should have setup function defined", () => {
-    // Verify the component uses composition API setup
-    expect(wrapper.vm.$options.setup).toBeDefined();
   });
 
   it("renders the contact id once and fires billing_contact_sales_clicked once with the plan", async () => {

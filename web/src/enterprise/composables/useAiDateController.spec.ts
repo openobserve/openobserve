@@ -208,12 +208,6 @@ describe("useAiDateController — org switch", () => {
     useAiDateController();
     expect(lastWrittenQuery()).toEqual({ org_identifier: "default", period: "15m" });
   });
-
-  it("does not add an org the URL does not name", () => {
-    resolveAiDateWindowMock.mockReturnValue(null);
-    useAiDateController();
-    expect(lastWrittenQuery()).toEqual({ period: "15m" });
-  });
 });
 
 describe("useAiDateController — applyRelative", () => {

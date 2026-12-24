@@ -151,10 +151,6 @@ describe("AddFunction Component", () => {
   });
 
   describe("Component Initialization", () => {
-    it("renders the component", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("initializes with default values", () => {
       expect(wrapper.vm.formData).toEqual({
         name: "",
@@ -220,11 +216,6 @@ describe("AddFunction Component", () => {
       const errorMessage = "Test error message";
       wrapper.vm.handleFunctionError(errorMessage);
       expect(wrapper.vm.vrlFunctionError).toBe(errorMessage);
-    });
-
-    it("handles compilation error", () => {
-      wrapper.vm.compilationErr = "Compilation failed";
-      expect(wrapper.vm.compilationErr).toBe("Compilation failed");
     });
   });
 

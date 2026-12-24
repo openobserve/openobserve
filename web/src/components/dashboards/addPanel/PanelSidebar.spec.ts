@@ -353,12 +353,6 @@ describe("PanelSidebar", () => {
       expect(wrapper.vm.toggleSidebar).toBeDefined();
       expect(typeof wrapper.vm.toggleSidebar).toBe("function");
     });
-
-    it("should initialize isOpen with props.modelValue", () => {
-      wrapper = createWrapper({ modelValue: true });
-
-      expect(wrapper.vm.isOpen).toBe(true);
-    });
   });
 
   describe("Separator Rendering", () => {

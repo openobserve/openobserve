@@ -439,12 +439,6 @@ describe("DrilldownUserGuide", () => {
       expect(wrapper.vm.$options.name).toBe("DrilldownUserGuide");
     });
 
-    it("should have all required methods", () => {
-      wrapper = createWrapper();
-
-      expect(typeof wrapper.vm.onUserGuideClick).toBe("function");
-    });
-
     it("should have all required data properties", () => {
       wrapper = createWrapper();
 

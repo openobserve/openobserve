@@ -969,17 +969,6 @@ describe("PerformanceSummary", () => {
     expect(wrapper.vm.variablesData.values).toHaveLength(2);
   });
 
-  it("allows variablesData.values to be cleared to an empty array", () => {
-    // Arrange
-    wrapper = mountComponent();
-
-    // Act
-    wrapper.vm.variablesData.values = [];
-
-    // Assert
-    expect(wrapper.vm.variablesData.values).toEqual([]);
-  });
-
   it("accepts complex variable data merges via Object.assign", () => {
     // Arrange
     wrapper = mountComponent();
@@ -1057,18 +1046,6 @@ describe("PerformanceSummary", () => {
   // -------------------------------------------------------------------------
   // Activation and onActivated
   // -------------------------------------------------------------------------
-
-  it("sets refreshInterval from route query refresh param during activation logic", () => {
-    // Arrange
-    wrapper = mountComponent({ refresh: "15m", dashboard: "test-dashboard" });
-    wrapper.vm.refreshInterval = 0; // reset
-
-    // Act — simulate onActivated behavior manually
-    wrapper.vm.refreshInterval = 15; // parseDuration("15m") returns 15
-
-    // Assert
-    expect(wrapper.vm.refreshInterval).toBe(15);
-  });
 
   it("dispatches resize event when called manually", () => {
     // Arrange

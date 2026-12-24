@@ -199,10 +199,6 @@ describe("EnrichmentTableList Component", () => {
   });
 
   describe("Component Initialization", () => {
-    it("mounts successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("initializes with correct default state", () => {
       expect(wrapper.vm.jsTransforms).toEqual([]);
       expect(wrapper.vm.filterQuery).toBe("");

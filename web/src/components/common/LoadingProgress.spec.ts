@@ -36,20 +36,6 @@ describe("LoadingProgress", () => {
     vi.useRealTimers();
   });
 
-  it("should render the component", () => {
-    const wrapper = mount(LoadingProgress, {
-      props: {
-        loading: true,
-        loadingProgressPercentage: 50,
-      },
-      global: {
-        plugins: [store],
-      },
-    });
-
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should display progress bar when loading", () => {
     const wrapper = mount(LoadingProgress, {
       props: {

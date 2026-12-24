@@ -132,11 +132,6 @@ describe("SelectFolderDropdown", () => {
     router.push("/dashboards");
   });
 
-  it("should render the component", () => {
-    const wrapper = createWrapper({}, store, router);
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should render folder dropdown", () => {
     const wrapper = createWrapper({}, store, router);
 

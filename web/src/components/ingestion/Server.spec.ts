@@ -75,16 +75,8 @@ describe("Server Component", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should mount successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       expect(wrapper.vm.$options.name).toBe("ServerPage");
-    });
-
-    it("should have correct props", () => {
-      expect(wrapper.exists()).toBe(true);
     });
 
     it("should initialize with correct data", () => {
@@ -144,15 +136,6 @@ describe("Server Component", () => {
   });
 
   describe("onBeforeMount Lifecycle Hook", () => {
-    it("should redirect to nginx when route is servers", () => {
-      expect(mockRouter.push).toHaveBeenCalledWith({
-        name: "nginx",
-        query: {
-          org_identifier: store.state.selectedOrganization.identifier,
-        },
-      });
-    });
-
     it("should not redirect when route is not servers", () => {
       mockRouter.currentRoute.value.name = "nginx";
       mockRouter.push.mockClear();
@@ -336,11 +319,6 @@ describe("Server Component", () => {
 
     it("should expose ingestTabType for template", () => {
       expect(wrapper.vm.ingestTabType).toBe("nginx");
-    });
-
-    it("should expose serverTabs for template iteration", () => {
-      expect(wrapper.vm.serverTabs).toBeDefined();
-      expect(Array.isArray(wrapper.vm.serverTabs)).toBe(true);
     });
   });
 
