@@ -22,7 +22,7 @@ use std::{
 };
 
 use config::meta::{
-    self_reporting::usage::TRIGGERS_STREAM,
+    self_reporting::usage::SIEM_TRIGGERS_STREAM,
     stream::{SecuritySourceSetting, StreamSettings, StreamType},
     user::UserRole,
 };
@@ -30,7 +30,6 @@ use o2_enterprise::enterprise::{
     common::config::StreamGateMode,
     security::{
         audit,
-        history_summary::siem_rows_predicate,
         intel::is_intel_list,
         streams::{admits_security_read, is_security_source},
     },
@@ -68,8 +67,6 @@ pub trait SecurityGateEnv: Send + Sync {
         stream: &str,
     ) -> Result<Option<SecuritySourceSetting>, AuthzUnavailable>;
     async fn security_read(&self, org_id: &str, user_id: &str) -> SecurityRead;
-    /// Whether the org's `triggers` stream has a column only SIEM rows fill; unreadable counts.
-    async fn triggers_marked(&self, org_id: &str) -> bool;
 }
 
 struct ProductionGate;
@@ -113,16 +110,6 @@ impl SecurityGateEnv for ProductionGate {
     async fn security_read(&self, org_id: &str, user_id: &str) -> SecurityRead {
         try_security_allowed(org_id, user_id, "GET").await
     }
-
-    async fn triggers_marked(&self, org_id: &str) -> bool {
-        match infra::schema::get(org_id, TRIGGERS_STREAM, StreamType::Logs).await {
-            Ok(schema) => siem_rows_predicate(&schema).is_some(),
-            Err(e) => {
-                log::warn!("[SECURITY] gate: schema of {org_id}/{TRIGGERS_STREAM} unreadable: {e}");
-                true
-            }
-        }
-    }
 }
 
 /// A stream's Security setting as its caller already holds it.
@@ -146,24 +133,6 @@ impl<'a> HeldSetting<'a> {
         match self {
             Self::Read(setting) => is_security_source(setting),
             Self::Unreadable => true,
-        }
-    }
-}
-
-/// What the gate protects in a read it would refuse, the `kind` label of its report counter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GateKind {
-    /// A logs stream marked as a Security source.
-    Source,
-    /// The SIEM rows of the `triggers` stream.
-    Triggers,
-}
-
-impl GateKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Source => "source",
-            Self::Triggers => "triggers",
         }
     }
 }
@@ -206,6 +175,7 @@ pub async fn try_security_source_readable(
             .await;
     if !source_admitted(
         licensed,
+        stream_name,
         settings.as_ref().and_then(|s| s.security.as_ref()),
     ) {
         return Ok(false);
@@ -218,12 +188,16 @@ pub async fn try_security_source_readable(
     .await
 }
 
-/// The refusal for a user without Security read who reads the Security source `stream`, or saves
-/// a query on the SIEM rows of `triggers`.
+/// Whether the logs stream `name` holds Security data whatever its setting says.
+pub fn is_security_stream(name: &str) -> bool {
+    name == SIEM_TRIGGERS_STREAM
+}
+
+/// The refusal for a user without Security read who reads the Security source `stream`.
 pub fn security_source_refusal(stream: &str) -> String {
-    if stream == TRIGGERS_STREAM {
+    if is_security_stream(stream) {
         return format!(
-            "Stream '{stream}' holds Security detection rows: a saved query on it needs the Security read permission (security GET)"
+            "Stream '{stream}' holds Security detection runs: reading it needs the Security read permission (security GET)"
         );
     }
     format!(
@@ -279,30 +253,6 @@ pub async fn hide_gated_sources<T>(
     hide_sources(&ProductionGate, org_id, user_id, streams, source).await;
 }
 
-/// True when the user's searches drop the SIEM rows of `triggers`; an OpenFGA outage is `Err`.
-pub async fn try_triggers_rows_hidden(
-    org_id: &str,
-    user_id: &str,
-) -> Result<bool, AuthzUnavailable> {
-    triggers_rows_hidden(&ProductionGate, org_id, user_id).await
-}
-
-/// Lets every search ask the gate whether it drops the SIEM rows of `triggers`; run at startup.
-pub fn install_triggers_row_filter() {
-    search_service::siem_rows::set_resolver(|org_id, user_id| {
-        Box::pin(async move {
-            try_triggers_rows_hidden(&org_id, &user_id)
-                .await
-                .map_err(|err| {
-                    let err = unavailable(SITE_SECURITY_GATE, err);
-                    infra::errors::Error::ErrorCode(infra::errors::ErrorCodes::AuthzUnavailable(
-                        err.reason.as_str().to_string(),
-                    ))
-                })
-        })
-    });
-}
-
 /// [`try_security_gate`] against `env`, reading each logs stream's setting until one is a source.
 pub async fn gate_streams(
     env: &dyn SecurityGateEnv,
@@ -311,17 +261,7 @@ pub async fn gate_streams(
     streams: &[(&str, StreamType)],
 ) -> Result<Option<String>, AuthzUnavailable> {
     let answer = enforced_streams(env, org_id, user_id, streams).await;
-    in_mode(env, org_id, user_id, GateKind::Source, answer)
-}
-
-/// [`try_triggers_rows_hidden`] against `env`.
-pub async fn triggers_rows_hidden(
-    env: &dyn SecurityGateEnv,
-    org_id: &str,
-    user_id: &str,
-) -> Result<bool, AuthzUnavailable> {
-    let answer = enforced_triggers(env, org_id, user_id).await;
-    Ok(in_mode(env, org_id, user_id, GateKind::Triggers, answer)?.is_some())
+    in_mode(env, org_id, user_id, answer)
 }
 
 /// [`try_security_gate_on_sources`] against `env`, sharing one Security answer per org.
@@ -348,16 +288,6 @@ pub async fn gate_sources(
             if let Some(stream) = gate_streams(env, org_id, user_id, &streams).await? {
                 return Ok(Some(stream));
             }
-            // A scheduled run has no user to filter for, so a saved query on SIEM rows is refused.
-            let reads_triggers = streams
-                .iter()
-                .any(|(name, t)| *name == TRIGGERS_STREAM && *t == StreamType::Logs);
-            if reads_triggers && env.triggers_marked(org_id).await {
-                let answer = enforced_triggers(env, org_id, user_id).await;
-                if let Some(stream) = in_mode(env, org_id, user_id, GateKind::Triggers, answer)? {
-                    return Ok(Some(stream));
-                }
-            }
         }
         Ok(None)
     })
@@ -372,7 +302,7 @@ pub async fn gate_settings(
     sources: &[(&str, HeldSetting<'_>)],
 ) -> Result<Option<String>, AuthzUnavailable> {
     let answer = enforced_settings(env, org_id, user_id, sources).await;
-    in_mode(env, org_id, user_id, GateKind::Source, answer)
+    in_mode(env, org_id, user_id, answer)
 }
 
 /// [`hide_gated_sources`] against `env`.
@@ -390,10 +320,10 @@ pub async fn hide_sources<T>(
     let gated = streams
         .iter()
         .filter_map(&source)
-        .find(|(_, held)| held.maybe_source())
+        .find(|(name, held)| gated_source(name, *held))
         .map(|(name, _)| name.to_string());
     let answer = decide(env, org_id, user_id, gated.as_deref()).await;
-    let refused = match in_mode(env, org_id, user_id, GateKind::Source, answer) {
+    let refused = match in_mode(env, org_id, user_id, answer) {
         Ok(refused) => refused.is_some(),
         Err(err) => {
             log::warn!("[SECURITY] stream list: Security read check for {user_id} failed: {err}");
@@ -401,7 +331,7 @@ pub async fn hide_sources<T>(
         }
     };
     if refused {
-        streams.retain(|s| source(s).is_none_or(|(_, held)| !held.maybe_source()));
+        streams.retain(|s| source(s).is_none_or(|(name, held)| !gated_source(name, held)));
     }
 }
 
@@ -549,7 +479,7 @@ pub async fn admit_security_sources_once_with<F: Future<Output = Option<Security
     }
     for name in denied {
         let setting = settings(name.clone()).await;
-        if source_admitted(licensed, setting.as_ref()) {
+        if source_admitted(licensed, &name, setting.as_ref()) {
             admitted.insert(name);
         }
     }
@@ -611,6 +541,10 @@ async fn enforced_streams(
     }
     let mut gated = None;
     for name in logs {
+        if is_security_stream(name) {
+            gated = Some(name);
+            break;
+        }
         match env.settings(org_id, name).await {
             Ok(setting) if is_security_source(setting.as_ref()) => {
                 gated = Some(name);
@@ -647,21 +581,9 @@ async fn enforced_settings(
     }
     let gated = sources
         .iter()
-        .find(|(_, held)| held.maybe_source())
+        .find(|(name, held)| gated_source(name, *held))
         .map(|(name, _)| *name);
     decide(env, org_id, user_id, gated).await
-}
-
-/// `triggers` when `enforce` would hide its SIEM rows from the user.
-async fn enforced_triggers(
-    env: &dyn SecurityGateEnv,
-    org_id: &str,
-    user_id: &str,
-) -> Result<Option<String>, AuthzUnavailable> {
-    if env.mode() == StreamGateMode::Off || !env.licensed() || env.is_root(user_id) {
-        return Ok(None);
-    }
-    decide(env, org_id, user_id, Some(TRIGGERS_STREAM)).await
 }
 
 /// `answer` in the gate's mode: `report` lets the read through and records what `enforce` would
@@ -670,7 +592,6 @@ fn in_mode(
     env: &dyn SecurityGateEnv,
     org_id: &str,
     user_id: &str,
-    kind: GateKind,
     answer: Result<Option<String>, AuthzUnavailable>,
 ) -> Result<Option<String>, AuthzUnavailable> {
     if env.mode() != StreamGateMode::Report {
@@ -679,17 +600,17 @@ fn in_mode(
     match answer {
         Ok(None) => {}
         Ok(Some(stream)) => {
+            let kind = report_kind(Some(&stream));
             report(org_id, kind);
             log::warn!(
-                "[SECURITY] gate report: would refuse {user_id} on {org_id}/{stream} ({})",
-                kind.as_str()
+                "[SECURITY] gate report: would refuse {user_id} on {org_id}/{stream} ({kind})"
             );
         }
         Err(err) => {
+            let kind = report_kind(None);
             report(org_id, kind);
             log::warn!(
-                "[SECURITY] gate report: could not answer for {user_id} on {org_id} ({}): {}",
-                kind.as_str(),
+                "[SECURITY] gate report: could not answer for {user_id} on {org_id} ({kind}): {}",
                 err.reason.as_str()
             );
         }
@@ -697,10 +618,24 @@ fn in_mode(
     Ok(None)
 }
 
-fn report(org_id: &str, kind: GateKind) {
+/// The `kind` label of a would-be refusal: the SIEM run history, or a Security source.
+fn report_kind(stream: Option<&str>) -> &'static str {
+    if stream.is_some_and(is_security_stream) {
+        "siem_runs"
+    } else {
+        "source"
+    }
+}
+
+fn report(org_id: &str, kind: &str) {
     config::metrics::authz::SECURITY_GATE_REPORT_TOTAL
-        .with_label_values(&[org_id, kind.as_str()])
+        .with_label_values(&[org_id, kind])
         .inc();
+}
+
+/// A stream the gate covers: the SIEM run history, or one whose setting may make it a source.
+fn gated_source(name: &str, held: HeldSetting<'_>) -> bool {
+    is_security_stream(name) || held.maybe_source()
 }
 
 /// Refuses `gated` unless the user is exempt or holds Security read; neither is asked without it.
@@ -752,9 +687,10 @@ async fn security_covers(user_id: &str, denial: &Denial) -> Result<bool, AuthzUn
 
 fn source_admitted(
     licensed: bool,
+    name: &str,
     setting: Option<&config::meta::stream::SecuritySourceSetting>,
 ) -> bool {
-    licensed && admits_security_read(setting)
+    licensed && (is_security_stream(name) || admits_security_read(setting))
 }
 
 #[cfg(test)]
@@ -1012,10 +948,10 @@ mod tests {
             included: Some(true),
             ..Default::default()
         };
-        assert!(!source_admitted(true, Some(&auto)));
-        assert!(source_admitted(true, Some(&included)));
-        assert!(!source_admitted(false, Some(&included)));
-        assert!(!source_admitted(true, None));
+        assert!(!source_admitted(true, "auth", Some(&auto)));
+        assert!(source_admitted(true, "auth", Some(&included)));
+        assert!(!source_admitted(false, "auth", Some(&included)));
+        assert!(!source_admitted(true, "auth", None));
     }
 
     #[tokio::test]
@@ -1047,7 +983,6 @@ mod tests {
         settings: HashMap<String, SecuritySourceSetting>,
         unreadable: HashSet<String>,
         security: SecurityRead,
-        triggers_marked: bool,
         settings_reads: Mutex<usize>,
         security_reads: Mutex<usize>,
     }
@@ -1062,7 +997,6 @@ mod tests {
                 settings: HashMap::from([("okta_auth".to_string(), included())]),
                 unreadable: HashSet::new(),
                 security: Ok(false),
-                triggers_marked: true,
                 settings_reads: Mutex::new(0),
                 security_reads: Mutex::new(0),
             }
@@ -1106,10 +1040,6 @@ mod tests {
         async fn security_read(&self, _org_id: &str, _user_id: &str) -> SecurityRead {
             *self.security_reads.lock().unwrap() += 1;
             self.security
-        }
-
-        async fn triggers_marked(&self, _org_id: &str) -> bool {
-            self.triggers_marked
         }
     }
 
@@ -1446,9 +1376,9 @@ mod tests {
         assert_eq!(gate_sources(&env, "sre", &metrics).await, Ok(None));
     }
 
-    fn reported(org_id: &str, kind: GateKind) -> u64 {
+    fn reported(org_id: &str, kind: &str) -> u64 {
         config::metrics::authz::SECURITY_GATE_REPORT_TOTAL
-            .with_label_values(&[org_id, kind.as_str()])
+            .with_label_values(&[org_id, kind])
             .get()
     }
 
@@ -1460,10 +1390,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn triggers_rows_are_hidden_from_readers_without_security_read() {
+    async fn the_siem_run_stream_needs_security_read_without_any_setting() {
         let env = FakeGate::new();
-        assert_eq!(triggers_rows_hidden(&env, "org", "sre").await, Ok(true));
-        let shown = [
+        let runs = [(SIEM_TRIGGERS_STREAM, StreamType::Logs)];
+        assert_eq!(
+            gate(&env, &runs).await,
+            Ok(Some(SIEM_TRIGGERS_STREAM.to_string()))
+        );
+        assert_eq!(*env.settings_reads.lock().unwrap(), 0);
+        let plain = HeldSetting::Read(None);
+        assert_eq!(
+            gate_settings(&env, "org", "sre", &[(SIEM_TRIGGERS_STREAM, plain)]).await,
+            Ok(Some(SIEM_TRIGGERS_STREAM.to_string()))
+        );
+        let saved = [sql(
+            "org",
+            &format!(r#"SELECT count(*) FROM "{SIEM_TRIGGERS_STREAM}""#),
+        )];
+        assert_eq!(
+            gate_sources(&env, "sre", &saved).await,
+            Ok(Some(SIEM_TRIGGERS_STREAM.to_string()))
+        );
+        for exempt in [
             FakeGate {
                 security: Ok(true),
                 ..FakeGate::new()
@@ -1477,62 +1425,92 @@ mod tests {
                 ..FakeGate::new()
             },
             FakeGate {
-                licensed: false,
-                ..FakeGate::new()
-            },
-            FakeGate {
                 mode: StreamGateMode::Off,
                 ..FakeGate::new()
             },
-        ];
-        for env in shown {
-            assert_eq!(triggers_rows_hidden(&env, "org", "sre").await, Ok(false));
+        ] {
+            assert_eq!(gate(&exempt, &runs).await, Ok(None));
+            assert_eq!(gate_sources(&exempt, "sre", &saved).await, Ok(None));
         }
-        let outage = FakeGate {
-            security: Err(UnavailableReason::Timeout.into()),
-            ..FakeGate::new()
-        };
-        assert_eq!(
-            triggers_rows_hidden(&outage, "org", "sre").await,
-            Err(UnavailableReason::Timeout.into())
+        let metrics = [(SIEM_TRIGGERS_STREAM, StreamType::Metrics)];
+        assert_eq!(gate(&env, &metrics).await, Ok(None));
+        let message = security_source_refusal(SIEM_TRIGGERS_STREAM);
+        assert!(
+            message.contains("Security read permission") && message.contains(SIEM_TRIGGERS_STREAM)
         );
     }
 
     #[tokio::test]
-    async fn report_mode_shows_triggers_rows_and_counts_the_reader() {
-        let org = "report_triggers_org";
-        let before = reported(org, GateKind::Triggers);
+    async fn the_siem_run_stream_is_hidden_from_the_list_and_admitted_by_security_read() {
+        let mut streams = vec![
+            (
+                SIEM_TRIGGERS_STREAM,
+                StreamType::Logs,
+                StreamSettings::default(),
+            ),
+            ("app_logs", StreamType::Logs, StreamSettings::default()),
+        ];
+        hide_sources(
+            &FakeGate::new(),
+            "org",
+            "sre",
+            &mut streams,
+            |(n, t, settings)| (*t == StreamType::Logs).then_some((*n, HeldSetting::of(settings))),
+        )
+        .await;
+        assert_eq!(streams.len(), 1);
+        assert_eq!(streams[0].0, "app_logs");
+        let checker = FakeStreamChecker::default();
+        checker.grant_org_wide_check("analyst", "org", "security");
+        let admitted = admit_security_sources_once_with(
+            &checker,
+            "org",
+            "analyst",
+            vec![SIEM_TRIGGERS_STREAM.to_string(), "app_logs".to_string()],
+            true,
+            |_| async { None },
+        )
+        .await
+        .unwrap();
+        assert_eq!(admitted, HashSet::from([SIEM_TRIGGERS_STREAM.to_string()]));
+    }
+
+    #[tokio::test]
+    async fn a_saved_query_on_triggers_needs_only_the_stream_grant() {
+        let saved = [sql(
+            "org",
+            r#"SELECT count(*) FROM "triggers" WHERE status = 'ok'"#,
+        )];
         assert_eq!(
-            triggers_rows_hidden(&report_mode(), org, "sre").await,
-            Ok(false)
+            gate_sources(&FakeGate::new(), "sre", &saved).await,
+            Ok(None)
         );
-        assert_eq!(reported(org, GateKind::Triggers), before + 1);
-        let granted = FakeGate {
-            security: Ok(true),
-            ..report_mode()
-        };
-        assert_eq!(triggers_rows_hidden(&granted, org, "sre").await, Ok(false));
-        assert_eq!(reported(org, GateKind::Triggers), before + 1);
-        let outage = FakeGate {
-            security: Err(UnavailableReason::Timeout.into()),
-            ..report_mode()
-        };
-        assert_eq!(triggers_rows_hidden(&outage, org, "sre").await, Ok(false));
-        assert_eq!(reported(org, GateKind::Triggers), before + 2);
+    }
+
+    #[tokio::test]
+    async fn report_mode_counts_the_siem_run_stream_under_its_own_kind() {
+        let org = "report_siem_runs_org";
+        let before = reported(org, "siem_runs");
+        let runs = [(SIEM_TRIGGERS_STREAM, StreamType::Logs)];
+        assert_eq!(
+            gate_streams(&report_mode(), org, "sre", &runs).await,
+            Ok(None)
+        );
+        assert_eq!(reported(org, "siem_runs"), before + 1);
     }
 
     #[tokio::test]
     async fn report_mode_lets_a_source_through_and_counts_each_would_be_refusal() {
         let org = "report_source_org";
         let env = report_mode();
-        let before = reported(org, GateKind::Source);
+        let before = reported(org, "source");
         let source = [("okta_auth", StreamType::Logs)];
         assert_eq!(gate_streams(&env, org, "sre", &source).await, Ok(None));
         assert_eq!(
             gate_streams(&env, org, "sre", &[("app_logs", StreamType::Logs)]).await,
             Ok(None)
         );
-        assert_eq!(reported(org, GateKind::Source), before + 1);
+        assert_eq!(reported(org, "source"), before + 1);
         let held_source = included();
         let held = [("fresh", HeldSetting::Read(Some(&held_source)))];
         assert_eq!(gate_settings(&env, org, "sre", &held).await, Ok(None));
@@ -1544,14 +1522,14 @@ mod tests {
         assert_eq!(gate_streams(&unreadable, org, "sre", &cold).await, Ok(None));
         let saved = [sql(org, r#"SELECT count(*) FROM "okta_auth""#)];
         assert_eq!(gate_sources(&env, "sre", &saved).await, Ok(None));
-        assert_eq!(reported(org, GateKind::Source), before + 4);
+        assert_eq!(reported(org, "source"), before + 4);
         let mut streams = listed();
         hide_sources(&env, org, "sre", &mut streams, |(name, t, settings)| {
             (*t == StreamType::Logs).then_some((*name, HeldSetting::of(settings)))
         })
         .await;
         assert_eq!(streams.len(), 4);
-        assert_eq!(reported(org, GateKind::Source), before + 5);
+        assert_eq!(reported(org, "source"), before + 5);
     }
 
     #[tokio::test]
@@ -1567,40 +1545,7 @@ mod tests {
             Ok(Some("okta_auth".to_string()))
         );
         assert_eq!(gate_streams(&off, org, "sre", &source).await, Ok(None));
-        assert_eq!(triggers_rows_hidden(&off, org, "sre").await, Ok(false));
-        assert_eq!(reported(org, GateKind::Source), 0);
-        assert_eq!(reported(org, GateKind::Triggers), 0);
-    }
-
-    #[tokio::test]
-    async fn a_saved_query_on_siem_rows_of_triggers_needs_security_read() {
-        let env = FakeGate::new();
-        let saved = [sql(
-            "org",
-            r#"SELECT count(*) FROM "triggers" WHERE status = 'ok'"#,
-        )];
-        assert_eq!(
-            gate_sources(&env, "sre", &saved).await,
-            Ok(Some(TRIGGERS_STREAM.to_string()))
-        );
-        let unmarked = FakeGate {
-            triggers_marked: false,
-            ..FakeGate::new()
-        };
-        assert_eq!(gate_sources(&unmarked, "sre", &saved).await, Ok(None));
-        let granted = FakeGate {
-            security: Ok(true),
-            ..FakeGate::new()
-        };
-        assert_eq!(gate_sources(&granted, "sre", &saved).await, Ok(None));
-        let metrics = [QuerySource::Sql {
-            org_id: "org".to_string(),
-            sql: r#"SELECT * FROM "triggers""#.to_string(),
-            default_type: StreamType::Metrics,
-        }];
-        assert_eq!(gate_sources(&env, "sre", &metrics).await, Ok(None));
-        let message = security_source_refusal(TRIGGERS_STREAM);
-        assert!(message.contains("Security read permission") && message.contains("triggers"));
+        assert_eq!(reported(org, "source"), 0);
     }
 
     #[test]

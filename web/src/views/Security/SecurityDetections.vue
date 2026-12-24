@@ -668,6 +668,7 @@ async function loadHistory(alertId: string) {
   const end = Date.now() * 1000;
   try {
     const res = await alertsService.getHistory(orgId.value, {
+      siem: true,
       alert_id: alertId,
       start_time: String(end - HISTORY_DAYS * 86_400_000_000),
       end_time: String(end),

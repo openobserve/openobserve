@@ -439,7 +439,6 @@ mod tests {
             histogram_offset: Some(0),
             sorted_by_time: true,
             raw_streams: Default::default(),
-            hidden_rows: Vec::new(),
         };
         ResolvedSearch {
             sql: Arc::new(sql),

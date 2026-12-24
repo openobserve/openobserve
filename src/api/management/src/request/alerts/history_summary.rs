@@ -19,10 +19,7 @@ use axum::{
 };
 use chrono::{Duration, Utc};
 use config::{
-    meta::{
-        search::Request as SearchRequest, self_reporting::usage::TRIGGERS_STREAM,
-        stream::StreamType,
-    },
+    meta::{search::Request as SearchRequest, stream::StreamType},
     utils::time::now_micros,
 };
 use o2_enterprise::enterprise::security::history_summary as summary;
@@ -34,7 +31,7 @@ use tracing::{Instrument, Span};
 use utoipa::ToSchema;
 
 use super::history::{
-    alert_ids_predicate, parse_alert_ids, readable_alert_ids, restrict_to_permitted,
+    alert_ids_predicate, parse_alert_ids, readable_alert_ids, restrict_to_permitted, run_stream,
     validate_history_range,
 };
 use crate::common::{
@@ -54,7 +51,7 @@ pub struct AlertHistorySummaryQuery {
     pub interval: Option<i64>,
     /// Comma-separated alert ids to include (default: every readable alert).
     pub alert_ids: Option<String>,
-    /// Only the org's SIEM detections, resolved server-side (ignored when ids are given).
+    /// SIEM detection runs, from their own stream, instead of the ordinary run history.
     pub siem: Option<bool>,
 }
 
@@ -89,7 +86,7 @@ pub struct AlertHistorySummaryResponse {
         ("end_time" = Option<i64>, Query, description = "End time in Unix timestamp microseconds"),
         ("interval" = Option<i64>, Query, description = "Bucket width in seconds, positive (default: 300; raised to keep at most 500 buckets)"),
         ("alert_ids" = Option<String>, Query, description = "Comma-separated alert ids to include, at most 500 (default: every readable alert)"),
-        ("siem" = Option<bool>, Query, description = "Only SIEM detections, resolved by the server; ignored when alert_ids is set"),
+        ("siem" = Option<bool>, Query, description = "Count SIEM detection runs, which need the Security read permission, instead of the ordinary run history; alert_ids filters them too"),
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(AlertHistorySummaryResponse)),
@@ -108,10 +105,15 @@ pub async fn get_alert_history_summary(
     Headers(user_email): Headers<UserEmail>,
     req: axum::http::Request<axum::body::Body>,
 ) -> Response {
-    let (start_time, end_time) = match clamped_range(&org_id, &user_email.user_id, &query).await {
-        Ok(range) => range,
-        Err(msg) => return MetaHttpResponse::bad_request(msg),
+    let runs = match run_stream(&org_id, &user_email.user_id, query.siem == Some(true)).await {
+        Ok(stream) => stream,
+        Err(response) => return response,
     };
+    let (start_time, end_time) =
+        match clamped_range(&org_id, &user_email.user_id, runs, &query).await {
+            Ok(range) => range,
+            Err(msg) => return MetaHttpResponse::bad_request(msg),
+        };
     if let Err(msg) = validate_interval(query.interval) {
         return MetaHttpResponse::bad_request(msg);
     }
@@ -141,40 +143,14 @@ pub async fn get_alert_history_summary(
         return empty();
     }
 
-    let siem_rows = infra::schema::get(&org_id, TRIGGERS_STREAM, StreamType::Logs)
-        .await
-        .ok()
-        .and_then(|schema| summary::siem_rows_predicate(&schema));
-    let mut predicates = Vec::new();
-    if query.siem == Some(true) && query.alert_ids.is_none() {
-        let Some(siem_rows) = siem_rows.as_deref() else {
-            return empty();
-        };
-        predicates.push(siem_rows.to_string());
-    }
-    if let Some(siem_rows) = siem_rows.as_deref() {
-        match crate::request::security::try_security_allowed(&org_id, &user_email.user_id, "GET")
-            .await
-        {
-            Ok(true) => {}
-            Ok(false) => predicates.push(format!("NOT {siem_rows}")),
-            Err(err) => {
-                return openobserve_core::authz::unavailable::unavailable_response(
-                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
-                    err,
-                );
-            }
-        }
-    }
-
     let id_predicate = ids.as_deref().map(alert_ids_predicate);
     let sql = summary::summary_sql(
         &org_id,
+        runs,
         start_time,
         end_time,
         interval,
         id_predicate.as_deref(),
-        &predicates,
     );
     let search_req = SearchRequest::new(sql, start_time, end_time).with_size(MAX_ROWS);
     let trace_id = get_or_create_trace_id(req.headers(), &Span::current());
@@ -213,19 +189,19 @@ pub async fn get_alert_history_summary(
 async fn clamped_range(
     org_id: &str,
     user_id: &str,
+    stream: &str,
     query: &AlertHistorySummaryQuery,
 ) -> Result<(i64, i64), String> {
     let end_time = query.end_time.unwrap_or_else(now_micros);
     let start_time = query
         .start_time
         .unwrap_or_else(|| (Utc::now() - Duration::try_days(7).unwrap()).timestamp_micros());
-    let max_hours =
-        match infra::schema::get_settings(org_id, TRIGGERS_STREAM, StreamType::Logs).await {
-            Some(settings) => {
-                get_settings_max_query_range(settings.max_query_range, org_id, Some(user_id)).await
-            }
-            None => 0,
-        };
+    let max_hours = match infra::schema::get_settings(org_id, stream, StreamType::Logs).await {
+        Some(settings) => {
+            get_settings_max_query_range(settings.max_query_range, org_id, Some(user_id)).await
+        }
+        None => 0,
+    };
     clamp_window(start_time, end_time, max_hours).map_err(str::to_string)
 }
 

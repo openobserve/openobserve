@@ -35,14 +35,17 @@ pub const USAGE_STREAM: &str = "usage";
 pub const AUDIT_STREAM: &str = "audit";
 pub const STATS_STREAM: &str = "stats";
 pub const TRIGGERS_STREAM: &str = "triggers";
+/// SIEM detection runs, kept out of `triggers` so the whole stream can need Security read.
+pub const SIEM_TRIGGERS_STREAM: &str = "_o2_siem_triggers";
 pub const ERROR_STREAM: &str = "errors";
 pub const DATA_RETENTION_USAGE_STREAM: &str = "data_retention_usage";
 /// Every stream name O2 writes itself.
-pub const INTERNAL_STREAM_NAMES: [&str; 13] = [
+pub const INTERNAL_STREAM_NAMES: [&str; 14] = [
     USAGE_STREAM,
     AUDIT_STREAM,
     STATS_STREAM,
     TRIGGERS_STREAM,
+    SIEM_TRIGGERS_STREAM,
     ERROR_STREAM,
     DATA_RETENTION_USAGE_STREAM,
     "cloud_events",
@@ -1853,7 +1856,7 @@ mod tests {
 
     #[test]
     fn test_internal_stream_names_leave_is_internal_stream_unchanged() {
-        assert_eq!(INTERNAL_STREAM_NAMES.len(), 13);
+        assert_eq!(INTERNAL_STREAM_NAMES.len(), 14);
         for name in [
             ERROR_STREAM,
             STATS_STREAM,

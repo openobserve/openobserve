@@ -267,7 +267,7 @@ mod tests {
             .with_label_values(&["/api/{org_id}/service_streams"])
             .inc();
         SECURITY_GATE_REPORT_TOTAL
-            .with_label_values(&["acme", "triggers"])
+            .with_label_values(&["acme", "siem_runs"])
             .inc();
 
         let mut buffer = vec![];

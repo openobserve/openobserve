@@ -1985,8 +1985,22 @@ fn composite_opens_incident(has_targets: bool, creates_incident: bool) -> bool {
     has_targets && creates_incident
 }
 
-/// A marked composite's run rows carry the SIEM flag, so alert history hides them like a
-/// detection's.
+/// `row` marked as a SIEM run when it belongs to a SIEM detection.
+#[cfg(feature = "enterprise")]
+pub(crate) fn siem_marked(mut row: TriggerData, siem_detection: bool) -> TriggerData {
+    if siem_detection {
+        row.siem = Some(true);
+    }
+    row
+}
+
+/// Without Security no run is a SIEM run.
+#[cfg(not(feature = "enterprise"))]
+pub(crate) fn siem_marked(row: TriggerData, _siem_detection: bool) -> TriggerData {
+    row
+}
+
+/// A marked composite's run rows go to the SIEM run stream, like a detection's.
 #[cfg(feature = "enterprise")]
 fn composite_history_siem(
     definition: &infra::table::entity::alert_composites::Model,
@@ -3750,6 +3764,10 @@ async fn handle_alert_triggers(
     };
     // Set the is_realtime field according to the alert
     new_trigger.is_realtime = alert.is_real_time;
+    // Every run row of a SIEM detection, a skip or an error included, belongs to its SIEM stream.
+    let siem_detection =
+        config::meta::alerts::alert::is_siem_detection(alert.context_attributes.as_ref());
+    let publish_run = |row: TriggerData| publish_triggers_usage(siem_marked(row, siem_detection));
 
     #[cfg(feature = "cloud")]
     {
@@ -3908,7 +3926,7 @@ async fn handle_alert_triggers(
             let skipped_alerts_count = skipped_timestamps.len();
             // If delay is greater than the alert frequency, skip them and report the event
             // to the `triggers` usage stream.
-            publish_triggers_usage(TriggerData {
+            publish_run(TriggerData {
                 _timestamp: now - 1,
                 org: trigger.org.clone(),
                 module: TriggerDataType::Alert,
@@ -4113,7 +4131,7 @@ async fn handle_alert_triggers(
             )
             .await;
         }
-        publish_triggers_usage(trigger_data_stream);
+        publish_run(trigger_data_stream);
 
         return Err(err);
     }
@@ -4345,7 +4363,7 @@ async fn handle_alert_triggers(
             )
             .await;
         }
-        publish_triggers_usage(trigger_data_stream);
+        publish_run(trigger_data_stream);
         return Ok(());
     }
     // Decided after the query, from the fired rows, and never from the definition alone.
@@ -4696,7 +4714,7 @@ async fn handle_alert_triggers(
                     &query_trace_id,
                 )
                 .await?;
-                publish_triggers_usage(trigger_data_stream);
+                publish_run(trigger_data_stream);
                 return Ok(());
             }
             trigger_data_stream.delivery_attempted = Some(dispatch.attempted);
@@ -5090,7 +5108,7 @@ async fn handle_alert_triggers(
         trigger_data_stream.key
     );
     // publish the triggers as stream
-    publish_triggers_usage(trigger_data_stream);
+    publish_run(trigger_data_stream);
 
     Ok(())
 }
@@ -11371,5 +11389,21 @@ mod tests {
             );
             t0 = end;
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_siem_detection_marks_every_run_row_it_publishes() {
+        let marked = siem_marked(TriggerData::default(), true);
+        assert_eq!(marked.siem, Some(true));
+        assert_eq!(siem_marked(TriggerData::default(), false).siem, None);
+        let source = include_str!("handlers.rs");
+        let start = source.find("async fn handle_alert_triggers(").unwrap();
+        let body = &source[start..];
+        let body = &body[..body[1..].find("\nasync fn ").unwrap()];
+        let after_load = &body[body.find("let publish_run").unwrap()..];
+        // Only the marker closure itself may publish once the alert is known.
+        assert_eq!(after_load.matches("publish_triggers_usage(").count(), 1);
+        assert!(after_load.matches("publish_run(").count() >= 5);
     }
 }

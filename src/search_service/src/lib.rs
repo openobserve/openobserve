@@ -36,7 +36,6 @@ pub mod raw_streams;
 #[cfg(feature = "enterprise")]
 pub mod search_jobs;
 pub mod searcher;
-pub mod siem_rows;
 pub mod streaming;
 #[cfg(feature = "enterprise")]
 pub mod super_cluster;
