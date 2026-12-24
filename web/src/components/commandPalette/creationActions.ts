@@ -15,6 +15,7 @@
 
 import type { RouteLocationRaw } from "vue-router";
 import type { I18nKey, I18nText, TranslateFn } from "@/types/i18n";
+import { securityFeatureState } from "@/composables/security/useSecurityAccess";
 import { SYNTHETIC_CHECK_TYPES } from "@/types/synthetics";
 import { syntheticsCreateRoute } from "@/utils/synthetics/routes";
 
@@ -85,7 +86,24 @@ export type CreationActionId =
   | "named-event"
   | "source-maps"
   | "autoresolve-saved"
-  | "fleet-config";
+  | "fleet-config"
+  | "folder:slo"
+  | "synthetics-status-page"
+  | "synthetics-variable"
+  | "dataset"
+  | "dataset:import"
+  | "annotation-queue"
+  | "cost-alert"
+  | "fleet"
+  | "fleet-token"
+  | "fleet-collector"
+  | "fleet-config:import"
+  | "detection"
+  | "allowlist"
+  | "intel"
+  | "intel:import"
+  | "intel:import-feed"
+  | "semantic-groups:import";
 
 /** Opens a page's own create flow; it lists only while that page is listed and unlocked. */
 export interface CreationAction {
@@ -133,6 +151,11 @@ const plain = (name: string, extra: Record<string, string> = {}) => ({
   routeName: name,
   route: (org: string) => ({ name, query: hostQuery(org, extra) }) satisfies RouteLocationRaw,
 });
+
+/** The Security pages are hidden in OSS and while the feature is locked or off. */
+const securityEnabled = (zoConfig: Record<string, unknown>) =>
+  securityFeatureState(zoConfig.features as Parameters<typeof securityFeatureState>[0]) ===
+  "enabled";
 
 const syntheticLabels: Record<(typeof SYNTHETIC_CHECK_TYPES)[number], I18nKey> = {
   browser: "commandPalette.newBrowserCheck",
@@ -559,6 +582,119 @@ export const CREATION_ACTIONS: CreationAction[] = [
     page: "fleet:configurations",
     routeName: "fleetConfigEditor",
     route: (org) => ({ name: "fleetConfigEditor", params: { id: "new" }, query: hostQuery(org) }),
+  },
+  {
+    // SLO lists show the alert folders, so the form creates a folder Alerts lists too.
+    id: "folder:slo",
+    label: named("commandPalette.newSloFolder"),
+    page: "sloList:",
+    ...addOn("sloList", { action: "addFolder" }),
+  },
+  {
+    id: "synthetics-status-page",
+    label: named("commandPalette.newStatusPage"),
+    page: "synthetics:section=status-pages",
+    ...addOn("synthetics", { action: "addStatusPage", section: "status-pages" }),
+  },
+  {
+    id: "synthetics-variable",
+    label: named("commandPalette.newSyntheticsVariable"),
+    page: "synthetics:section=variables",
+    ...addOn("synthetics", { action: "addVariable", section: "variables" }),
+  },
+  {
+    id: "dataset",
+    label: named("commandPalette.newDataset"),
+    page: "aiDatasets:",
+    ...addOn("aiDatasets"),
+  },
+  {
+    id: "dataset:import",
+    label: named("commandPalette.importDataset"),
+    page: "aiDatasets:",
+    ...addOn("aiDatasets", { action: "import" }),
+  },
+  {
+    id: "annotation-queue",
+    label: named("commandPalette.newAnnotationQueue"),
+    page: "aiQueues:",
+    ...addOn("aiQueues"),
+  },
+  {
+    id: "cost-alert",
+    label: named("commandPalette.newCostAlert"),
+    page: "aiBudgets:",
+    ...addOn("aiBudgets"),
+  },
+  {
+    id: "fleet",
+    label: named("commandPalette.newFleet"),
+    page: "fleet:fleets",
+    ...addOn("fleet", { tab: "fleets", action: "addFleet" }),
+  },
+  {
+    id: "fleet-token",
+    label: named("commandPalette.newEnrollmentToken"),
+    page: "fleet:fleets",
+    ...addOn("fleet", { tab: "fleets", action: "addToken" }),
+  },
+  {
+    id: "fleet-collector",
+    label: named("commandPalette.addCollector"),
+    page: "fleet:fleets",
+    ...addOn("fleet", { tab: "fleets", action: "addCollector" }),
+  },
+  {
+    id: "fleet-config:import",
+    label: named("commandPalette.importFleetConfiguration"),
+    page: "fleet:configurations",
+    ...addOn("fleet", { tab: "configurations", action: "importYaml" }),
+  },
+  {
+    id: "detection",
+    label: named("commandPalette.newDetection"),
+    page: "securityDetections:",
+    ...addOn("securityDetections"),
+    available: securityEnabled,
+  },
+  {
+    id: "allowlist",
+    label: named("commandPalette.newAllowlist"),
+    page: "securityDetections:",
+    ...addOn("securityDetections", { action: "addAllowlist" }),
+    available: securityEnabled,
+  },
+  {
+    id: "intel",
+    label: named("commandPalette.newIntelIndicator"),
+    page: "securityIntel:",
+    ...addOn("securityIntel"),
+    available: securityEnabled,
+  },
+  {
+    id: "intel:import",
+    label: named("commandPalette.importIntelFile"),
+    page: "securityIntel:",
+    ...addOn("securityIntel", { action: "import" }),
+    available: securityEnabled,
+  },
+  {
+    id: "intel:import-feed",
+    label: named("commandPalette.importIntelFeed"),
+    page: "securityIntel:",
+    ...addOn("securityIntel", { action: "importFeed" }),
+    available: securityEnabled,
+  },
+  {
+    id: "semantic-groups:import",
+    label: named("commandPalette.importSemanticGroups"),
+    page: "correlationSettings::tab=field-aliases",
+    routeName: "correlationSettings",
+    route: (org, intent) => ({
+      name: "correlationSettings",
+      params: { tab: "field-aliases" },
+      query: hostQuery(org, { action: "import", palette_intent: intent }),
+    }),
   },
 ];
 

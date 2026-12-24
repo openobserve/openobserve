@@ -1561,6 +1561,15 @@ describe("AlertList - router query behaviors", () => {
       },
     );
 
+    it("opens no form from the link while the org's template list is known to be empty", async () => {
+      const org = store.state.selectedOrganization.identifier;
+      queryClient.setQueryData(templateKeys.list(org), []);
+      vi.mocked(TemplateService.list).mockResolvedValue({ data: [] } as any);
+      const wrapper = await addWithType("scheduled");
+      expect(wrapper.vm.showAddAlertDialog).toBe(false);
+      queryClient.removeQueries({ queryKey: templateKeys.list(org), exact: true });
+    });
+
     it("keeps the tab's own type when the page's Add button is used", async () => {
       const wrapper: any = await mountAlertList();
       await waitData(wrapper);
@@ -1568,7 +1577,7 @@ describe("AlertList - router query behaviors", () => {
         name: "alertList",
         query: { state: ALERT_LIST_ALL_STATES, alert_type: "realTime" },
       });
-      await wrapper.vm.showAddUpdateFn({});
+      await wrapper.vm.openNewAlertForm();
       await flushPromises();
       expect(router.currentRoute.value.query.alert_type).toBe("all");
     });

@@ -8,6 +8,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import { raw } from "@/types/i18n";
 import resources from "@/services/resources";
 import common from "@/services/common";
+import template from "@/services/alert_templates";
 import type { ResourceSearchResponse } from "@/ts/interfaces/resources";
 import config from "@/aws-exports";
 import { templatesQuery } from "@/services/alert_templates.queries";
@@ -19,6 +20,10 @@ vi.mock("@/services/resources", () => ({ default: { search: vi.fn() } }));
 vi.mock("@/services/common", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/services/common")>();
   return { ...actual, default: { ...actual.default, list_Folders: vi.fn() } };
+});
+vi.mock("@/services/alert_templates", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/services/alert_templates")>();
+  return { ...actual, default: { ...actual.default, list: vi.fn() } };
 });
 // Whether the user has the assistant; the composable's own rule is pinned in its spec.
 const autobot = vi.hoisted(() => ({ available: true, open: vi.fn() }));
@@ -137,6 +142,7 @@ beforeEach(() => {
   store.state.userInfo = { ...store.state.userInfo, email: "alice@example.invalid" };
   vi.mocked(resources.search).mockResolvedValue(result);
   vi.mocked(common.list_Folders).mockResolvedValue({ data: { list: [] } });
+  vi.mocked(template.list).mockResolvedValue({ data: [{ name: "default" }] } as never);
   autobot.available = true;
   trial.blocked.clear();
   recents.items = [];
@@ -627,6 +633,32 @@ describe("Command K palette", () => {
       expect(document.body.textContent).toContain("No matches");
     });
 
+    it("offers the Ask row beside matches for a question that does not open with how or why", async () => {
+      await setup();
+      for (const typed of [
+        "is payment slow",
+        "which payment failed",
+        "should payment retry",
+        "show me payment errors",
+        "payment slow?",
+      ]) {
+        await search(typed);
+        expect(
+          document.querySelector('[data-test="command-entry-function:payment0"]'),
+          typed,
+        ).not.toBeNull();
+        expect(askRow()?.textContent?.trim(), typed).toBe(`Ask ${enUS.brand.autobot}: ${typed}`);
+      }
+    });
+
+    it("keeps short page searches that start with a question or request word as searches", async () => {
+      await setup();
+      for (const typed of ["is", "show", "list", "find", "show logs", "list users"]) {
+        await search(typed);
+        expect(askRow(), typed).toBeNull();
+      }
+    });
+
     it("offers no Ask row while something matches, or before anything is typed", async () => {
       await setup();
       expect(askRow()).toBeNull();
@@ -795,7 +827,7 @@ describe("Command K palette", () => {
       },
     );
 
-    it.each(["ask ai", "ASK Autobot", "ask   ai  "])(
+    it.each(["ask ai", `ASK ${enUS.brand.autobot}`, "ask   ai  "])(
       "opens the plain assistant, with nothing staged, for %s",
       async (typed) => {
         const { wrapper } = await setup();
@@ -812,7 +844,7 @@ describe("Command K palette", () => {
 
     it.each([
       ["ask ai why is checkout slow", "why is checkout slow"],
-      ["Ask Autobot  top errors today", "top errors today"],
+      [`Ask ${enUS.brand.autobot}  top errors today`, "top errors today"],
       ["ask how do i connect cursor", "how do i connect cursor"],
     ])("stages the question after a leading ask in %s", async (typed, question) => {
       const { wrapper } = await setup();
@@ -1185,6 +1217,125 @@ describe("Command K pages table and create rows", () => {
     } finally {
       queryClient.clear();
     }
+  });
+
+  describe("alert templates the palette has to learn", () => {
+    const destinationRow = () =>
+      document.querySelector('[data-test="command-entry-create:alert:destination"]');
+    const templateRow = () =>
+      document.querySelector<HTMLElement>('[data-test="command-entry-create:alert:template"]');
+    beforeEach(() => queryClient.clear());
+    afterEach(() => queryClient.clear());
+
+    it("reads the template list itself on a fresh session and falls back to New alert template", async () => {
+      vi.mocked(template.list).mockResolvedValue({ data: [] } as never);
+      await setupRail();
+      await search("new destination");
+      expect(templateRow()?.textContent).toContain(enUS.commandPalette.createTemplateFirst);
+      expect(destinationRow()).toBeNull();
+      await search("new alert");
+      expect(templateRow()).not.toBeNull();
+      expect(createRows()).not.toContain(enUS.alerts.add);
+      expect(template.list).toHaveBeenCalledTimes(1);
+      expect(template.list).toHaveBeenCalledWith(
+        expect.objectContaining({ org_identifier: "acme", skipAccessToast: true }),
+      );
+    });
+
+    it("holds the template rows while the first read is pending, then offers or swaps them", async () => {
+      let answer: (value: unknown) => void = () => {};
+      vi.mocked(template.list).mockReturnValue(
+        new Promise((resolve) => (answer = resolve)) as never,
+      );
+      await setupRail();
+      await search("new destination");
+      expect(destinationRow()).toBeNull();
+      expect(templateRow()).toBeNull();
+      await search("new alert");
+      expect(createRows()).not.toContain(enUS.alerts.add);
+      answer({ data: [{ name: "default" }] });
+      await flushPromises();
+      await search("new destination");
+      expect(destinationRow()).not.toBeNull();
+      await search("new alert");
+      expect(createRows()).toContain(enUS.alerts.add);
+    });
+
+    it("swaps to the template fallback when the pending read answers empty", async () => {
+      let answer: (value: unknown) => void = () => {};
+      vi.mocked(template.list).mockReturnValue(
+        new Promise((resolve) => (answer = resolve)) as never,
+      );
+      await setupRail();
+      await search("new destination");
+      expect(templateRow()).toBeNull();
+      answer({ data: [] });
+      await flushPromises();
+      await search("new destination");
+      expect(templateRow()?.textContent).toContain(enUS.commandPalette.createTemplateFirst);
+      expect(destinationRow()).toBeNull();
+    });
+
+    it("fetches when the palette opens, not before and not per keystroke", async () => {
+      vi.mocked(template.list).mockResolvedValue({ data: [] } as never);
+      const { wrapper } = await setupRail();
+      await wrapper.setProps({ open: false });
+      queryClient.clear();
+      vi.mocked(template.list).mockClear();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(template.list).not.toHaveBeenCalled();
+      await wrapper.setProps({ open: true });
+      await flushPromises();
+      expect(template.list).toHaveBeenCalledTimes(1);
+      await search("n");
+      await search("ne");
+      await search("new alert");
+      expect(template.list).toHaveBeenCalledTimes(1);
+    });
+
+    it("offers the rows when templates exist", async () => {
+      await setupRail();
+      await search("new destination");
+      expect(destinationRow()).not.toBeNull();
+      expect(templateRow()?.textContent ?? "").not.toContain(
+        enUS.commandPalette.createTemplateFirst,
+      );
+    });
+
+    it("keeps offering the rows when the read fails or is refused", async () => {
+      for (const status of [500, 403]) {
+        queryClient.clear();
+        vi.mocked(template.list).mockRejectedValue(
+          Object.assign(new Error("no"), { response: { status } }),
+        );
+        const { wrapper } = await setupRail();
+        await search("new destination");
+        expect(destinationRow(), String(status)).not.toBeNull();
+        expect(document.body.textContent).not.toContain(enUS.commandPalette.createTemplateFirst);
+        wrapper.unmount();
+        document.body.innerHTML = "";
+      }
+    });
+
+    it("drops the fallback once a template exists and the palette is reopened", async () => {
+      vi.mocked(template.list).mockResolvedValue({ data: [] } as never);
+      const { wrapper } = await setupRail();
+      await search("new destination");
+      expect(destinationRow()).toBeNull();
+      vi.mocked(template.list).mockResolvedValue({ data: [{ name: "made-elsewhere" }] } as never);
+      await wrapper.setProps({ open: false });
+      await vi.advanceTimersByTimeAsync(15_000);
+      await wrapper.setProps({ open: true });
+      await flushPromises();
+      await search("new destination");
+      expect(destinationRow()).not.toBeNull();
+    });
+
+    it("does not read templates for an org whose rail has no alert pages", async () => {
+      await setupRail(["home", "logs"], ["home", "logs"]);
+      await search("new");
+      expect(template.list).not.toHaveBeenCalled();
+    });
   });
 
   it("shows a plus on the All count when the create rows were cut", async () => {
@@ -2007,13 +2158,22 @@ describe("Command K folders", () => {
       href: option.getAttribute("href") ?? "",
     }));
   const everyModule = modules.map((m) => m[1]);
+  const edition = { enterprise: config.isEnterprise, cloud: config.isCloud };
   beforeEach(() => {
+    config.isEnterprise = "true";
+    config.isCloud = "false";
+    store.state.zoConfig.downtimes_enabled = true;
     queryClient.clear();
     vi.mocked(resources.search).mockResolvedValue({
       hits: [],
       sources: [{ type: "function", status: "complete", has_more: false }],
       took_ms: 1,
     });
+  });
+  afterEach(() => {
+    config.isEnterprise = edition.enterprise;
+    config.isCloud = edition.cloud;
+    delete store.state.zoConfig.downtimes_enabled;
   });
 
   it("finds a folder by name in every module and opens that module's list on it", async () => {
@@ -2096,6 +2256,94 @@ describe("Command K folders", () => {
     expect(rows).toHaveLength(8);
     for (const [type] of modules)
       expect(rows.filter((row) => row.id?.includes(`:${type}:`)).length).toBeLessThanOrEqual(3);
+  });
+
+  it("offers an alert folder on the SLO list too, labelled by the page it opens", async () => {
+    folderData({ alerts: [{ folderId: "a1", name: "Payments" }] });
+    await setupFolders([...everyModule, "sloList"]);
+    await search("payments");
+    const rows = folderRows();
+    expect(rows.map((row) => row.id)).toEqual([
+      "command-entry-folder:alerts:a1",
+      "command-entry-folder:slos:a1",
+    ]);
+    expect(rows[0].href).toContain("/alertList?");
+    expect(rows[1].href).toContain("/sloList?");
+    for (const row of rows) {
+      expect(row.href).toContain("org_identifier=acme");
+      expect(row.href).toContain("folder=a1");
+      expect(row.text).toContain("Payments");
+    }
+    expect(rows[0].text).toContain("All Alerts");
+    expect(rows[1].text).toContain("SLO");
+    expect(rows[0].text).not.toEqual(rows[1].text);
+    expect(
+      vi.mocked(common.list_Folders).mock.calls.filter((call) => call[1] === "alerts"),
+    ).toHaveLength(1);
+  });
+
+  it("lets the SLO twin of an alert folder fill only the slots the other modules leave", async () => {
+    const team = (type: string, count: number) =>
+      Array.from({ length: count }, (_, i) => ({ folderId: `${type}${i}`, name: `Team ${i}` }));
+    folderData({ dashboards: team("dashboards", 3), alerts: team("alerts", 3) });
+    await setupFolders([...everyModule, "sloList"]);
+    await search("team");
+    expect(folderRows().map((row) => row.id)).toEqual([
+      "command-entry-folder:dashboards:dashboards0",
+      "command-entry-folder:alerts:alerts0",
+      "command-entry-folder:dashboards:dashboards1",
+      "command-entry-folder:alerts:alerts1",
+      "command-entry-folder:dashboards:dashboards2",
+      "command-entry-folder:alerts:alerts2",
+      "command-entry-folder:slos:alerts0",
+      "command-entry-folder:slos:alerts1",
+    ]);
+  });
+
+  it("drops the SLO twin when the other modules already fill the row cap", async () => {
+    const team = (type: string, count: number) =>
+      Array.from({ length: count }, (_, i) => ({ folderId: `${type}${i}`, name: `Team ${i}` }));
+    folderData({
+      dashboards: team("dashboards", 5),
+      alerts: team("alerts", 5),
+      reports: team("reports", 5),
+    });
+    await setupFolders([...everyModule, "sloList"]);
+    await search("team");
+    const ids = folderRows().map((row) => row.id);
+    expect(ids).toHaveLength(8);
+    expect(ids.filter((id) => id?.includes(":slos:"))).toEqual([]);
+  });
+
+  it("offers no SLO folder when the SLO page is not listed", async () => {
+    folderData({ alerts: [{ folderId: "a1", name: "Payments" }] });
+    await setupFolders(everyModule);
+    await search("payments");
+    expect(folderRows().map((row) => row.id)).toEqual(["command-entry-folder:alerts:a1"]);
+  });
+
+  it("shows every module that matches once before any module a second folder", async () => {
+    const team = (type: string, count: number) =>
+      Array.from({ length: count }, (_, i) => ({ folderId: `${type}${i}`, name: `Team ${i}` }));
+    folderData({
+      dashboards: team("dashboards", 5),
+      alerts: team("alerts", 5),
+      reports: team("reports", 5),
+      synthetics: team("synthetics", 1),
+      prompts: team("prompts", 1),
+    });
+    await setupFolders(everyModule);
+    await search("team");
+    expect(folderRows().map((row) => row.id)).toEqual([
+      "command-entry-folder:dashboards:dashboards0",
+      "command-entry-folder:alerts:alerts0",
+      "command-entry-folder:reports:reports0",
+      "command-entry-folder:synthetics:synthetics0",
+      "command-entry-folder:prompts:prompts0",
+      "command-entry-folder:dashboards:dashboards1",
+      "command-entry-folder:alerts:alerts1",
+      "command-entry-folder:reports:reports1",
+    ]);
   });
 
   it("shows no folder error when a list fails or is refused, and still lists the others", async () => {

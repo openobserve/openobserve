@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import config from "@/aws-exports";
-import i18n from "@/locales";
+import i18n, { loadSecurityMessages } from "@/locales";
 import enUS from "@/locales/languages/en-US.json";
+import enSecurity from "@/locales/languages/security/en-US.json";
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import type { NavGateContext, NavItem } from "@/lib/core/Navbar/ONavbar.types";
 import { iconRegistry } from "@/lib/core/Icon/OIcon.icons";
@@ -35,6 +36,7 @@ import { PROVIDER_TYPES } from "@/enterprise/components/onlineEvals/forms/Provid
 import { JOB_PRESETS } from "@/components/iam/roles/jobPresets";
 import { isStartFrom } from "@/components/iam/roles/AddRole.schema";
 import { CREATE_INTENT, PAGE_INTENT } from "./searchIntent";
+import { securityNavLinks } from "@/utils/security/nav";
 
 const t = i18n.global.t as unknown as TranslateFn;
 const view = { render: () => null };
@@ -141,6 +143,7 @@ interface Setup {
   flat?: boolean;
   options?: PaletteEnvOptions;
   isPaywalled?: (_to: unknown) => boolean;
+  homeDashboard?: { folderId: string; dashboardId: string; label: I18nText } | null;
 }
 
 function pagesFor(setup: Setup = {}): PalettePage[] {
@@ -165,7 +168,12 @@ function pagesFor(setup: Setup = {}): PalettePage[] {
     routerWith(setup.names ?? allNames),
     "acme",
     t,
-    { env, integrations: setup.integrations, isPaywalled: setup.isPaywalled },
+    {
+      env,
+      integrations: setup.integrations,
+      isPaywalled: setup.isPaywalled,
+      homeDashboard: setup.homeDashboard,
+    },
   );
 }
 
@@ -280,7 +288,8 @@ describe("page table rows", () => {
   });
 
   it("uses a real label and a registered icon for every table row", () => {
-    const labels = (key: string) => key.split(".").reduce<any>((node, part) => node?.[part], enUS);
+    const labels = (key: string) =>
+      key.split(".").reduce<any>((node, part) => node?.[part], { ...enUS, ...enSecurity });
     for (const spec of PAGE_TABLE) {
       if (spec.titleKey) expect(typeof labels(spec.titleKey), spec.titleKey).toBe("string");
       expect(spec.icon in iconRegistry, `${spec.route.name} icon ${spec.icon}`).toBe(true);
@@ -643,7 +652,7 @@ describe("typed query ranking over the real page table", () => {
 
   it.each([
     // The page's field rows follow it, as loose matches on the page's own name.
-    ["quota", ["quota:", "quota:field=quota_org", "quota:field=quota_tabs"]],
+    ["quota", ["quota:", "quota:field=quota_org", "quota:field=quota_tabs&quota_tab=api-limits"]],
     [
       "token",
       ["ingestionTokens:", "syntheticsTokens:", "ingestionTokens:action=add&field=splunk_token"],
@@ -1574,9 +1583,11 @@ describe("intent keywords", () => {
       ),
       link("downtimes", { title: raw("Downtimes") }),
       link("aiObservability"),
+      ...securityNavLinks(t).map((item) => link(item.name)),
     ],
     names: [
       ...allNames,
+      ...securityNavLinks(t).map((item) => item.name),
       ...REAL_HOSTS,
       ...realIntegrations.map((item) => item.name),
       "aiObservability",
@@ -1593,7 +1604,7 @@ describe("intent keywords", () => {
       online_evals_enabled: true,
     },
     context: { isMeta: true, isCloud: true, orgStorage: true },
-    options: { adminKnown: true },
+    options: { adminKnown: true, billing: { org: "acme", provider: "stripe" } },
   });
   const top = (query: string, count = 1) =>
     rankMatches(intentPages, query, fold)
@@ -1631,12 +1642,12 @@ describe("intent keywords", () => {
     ["error budget", "sloList:"],
     ["latency", "traces:"],
     ["promql", "metrics:"],
-    ["invoice", "billings:"],
+    ["invoice", "invoice_history:"],
     ["etl", "pipelines:"],
     ["vrl", "functionList:"],
     ["rbac", "roles:"],
     ["rate limit", "quota:"],
-    ["bucket", "storageSettings:"],
+    ["bucket", "storageSettings:field=storage_bucket_name"],
     ["send data", "ingestion:"],
     ["release", "about:"],
     ["build info", "about:"],
@@ -1653,7 +1664,7 @@ describe("intent keywords", () => {
     ["workspace", "organizations:", 2, "Google Workspace is labelled Workspace"],
     ["tenant", "organizations:", 2, "AI Factory Tenants is labelled Tenants"],
     ["build", "about:", 2, "Buildkite is labelled Build"],
-    ["retention", "logstreams:", 3, "Product Analytics Retention is labelled Retention"],
+    ["retention", "logstreams:", 7, "the retention days rows are labelled Retention"],
   ])("lists the row people mean within the top few for %s", (query, id, count) => {
     expect(top(query, count)).toContain(id);
   });
@@ -1669,9 +1680,13 @@ describe("intent keywords", () => {
   });
 
   it("keeps a page's own label ahead of intent words, so retention still lists Streams", () => {
-    expect(top("retention", 3)).toEqual([
+    expect(top("retention", 7)).toEqual([
       "productAnalyticsRetention:",
       "organizationSettings:field=data_retention",
+      "organizationSettings:field=retention_logs",
+      "organizationSettings:field=retention_metrics",
+      "organizationSettings:field=retention_traces",
+      "organizationSettings:field=retention_profiles",
       "logstreams:",
     ]);
     expect(top("ttl", 3)).not.toContain("quota:");
@@ -1763,7 +1778,9 @@ describe("AI Observability rows reach every rail item and tab", () => {
     for (const section of AI_OBSERVABILITY_SECTIONS) {
       const row = byId(pages, sectionId(section));
       expect(row, section.key).toBeDefined();
-      expect(row?.name, section.key).toBe(`AI Observability › ${t(section.labelKey)}`);
+      const label =
+        section.key === "budgets" ? t("commandPalette.aiBudgetAlerts") : t(section.labelKey);
+      expect(row?.name, section.key).toBe(`AI Observability › ${label}`);
       expect(row?.route, section.key).toMatchObject({
         name: section.routeName,
         ...(section.tabQuery ? { query: { tab: section.tabQuery } } : {}),
@@ -1940,7 +1957,6 @@ describe("Settings and IAM pages answer to the words their own labels use", () =
     ["root access", "supportSessions:"],
     ["troubleshooting", "supportSessions:"],
     ["service identity", "correlationSettings:"],
-    ["workload", "correlationSettings:"],
     ["probe locations", "syntheticsLocations:"],
     ["import locations", "syntheticsLocations:"],
     ["org memory", "aiMemory:"],
@@ -1965,6 +1981,10 @@ describe("Settings and IAM pages answer to the words their own labels use", () =
     expect(top(cloud, query, 3)).toContain(id);
   });
 
+  it("lists the service identity page within the top five for workload, after the Workloads rows", () => {
+    expect(top(enterprise, "workload", 5)).toContain("correlationSettings:");
+  });
+
   it("puts General Settings, or one of its own field rows, first for scrape, scrap and interval", () => {
     for (const query of ["scrape", "scrap", "interval", "scrape interval"])
       expect(top(enterprise, query, 1)[0], query).toMatch(/^general:/);
@@ -1976,5 +1996,242 @@ describe("Settings and IAM pages answer to the words their own labels use", () =
     expect(keywords("organizationSettings:")).not.toContain("scrape interval");
     expect(keywords("pipelineDestinations:")).toContain("remote destination");
     expect(keywords("alertDestinations:")).not.toContain("remote destination");
+  });
+});
+
+describe("pages of the other product", () => {
+  beforeAll(async () => {
+    await loadSecurityMessages("en-us");
+  });
+  const SEC = securityNavLinks(t);
+  const secLinks = (extra: Partial<NavItem> = {}) =>
+    SEC.map((item) => link(item.name, { title: item.title, ...extra }));
+  const crossNames = [...allNames, ...SEC.map((item) => item.name)];
+  const obs = (over: Partial<Setup> = {}) =>
+    pagesFor({
+      links: [...RAIL.map((name) => link(name)), ...secLinks()],
+      names: crossNames,
+      ...over,
+    });
+  const sec = (over: Partial<Setup> = {}) =>
+    pagesFor({
+      flat: true,
+      links: [...secLinks(), ...RAIL.map((name) => link(name))],
+      names: crossNames,
+      options: { adminKnown: true },
+      ...over,
+    });
+  const find = (pages: PalettePage[], query: string, count = 12) =>
+    rankMatches(pages, query, fold)
+      .slice(0, count)
+      .map((page) => page.id);
+
+  it("lists every Security page in the observability palette, labelled by its product", () => {
+    const pages = obs();
+    for (const item of SEC)
+      expect(byId(pages, `${item.name}:`)?.name, item.name).toBe(`Security › ${item.title}`);
+  });
+
+  it.each([
+    ["detections", "securityDetections:"],
+    ["cases", "securityCases:"],
+    ["mitre", "securityMitre:"],
+    ["ueba", "securityUEBA:"],
+    ["threat", "securityIntel:"],
+    ["entities", "securityEntities:"],
+  ])("finds %s from the observability palette", (query, id) => {
+    expect(find(obs(), query)).toContain(id);
+  });
+
+  it("lists the whole Security product for the word security", () => {
+    const ids = find(obs(), "security", 30);
+    for (const item of SEC) expect(ids).toContain(`${item.name}:`);
+  });
+
+  it("lists no Security row for a user the rail has no Security link for", () => {
+    const ids = pagesFor({ names: crossNames }).map((page) => page.id);
+    expect(ids.filter((id) => /^security[A-Z]/.test(id))).toEqual([]);
+  });
+
+  it("opens the Security tabs a URL names, and folds each default tab into its page", () => {
+    const pages = obs();
+    expect(byId(pages, "securityContent:sources")).toMatchObject({
+      name: "Security › Content › Log sources",
+      route: { name: "securityContent", query: { org_identifier: "acme", tab: "sources" } },
+    });
+    expect(byId(pages, "securityIntel:indicators")?.name).toBe(
+      "Security › Threat Intel › Indicators",
+    );
+    expect(byId(pages, "securityIntel:coverage")?.name).toBe("Security › Threat Intel › Coverage");
+    expect(byId(pages, "securityContent:rules")).toBeUndefined();
+    expect(byId(pages, "securityContent:")?.keywords).toContain("Detection rules");
+    expect(byId(pages, "securityIntel:")?.keywords).toContain("Matches");
+  });
+
+  it("keeps a license lock on the Security rows", () => {
+    const pages = pagesFor({
+      links: [...RAIL.map((name) => link(name)), ...secLinks({ licenseLocked: true })],
+      names: crossNames,
+    });
+    expect(byId(pages, "securityCases:")?.licenseLocked).toBe(true);
+  });
+
+  it("lists the observability pages in Security mode, named by their product", () => {
+    const pages = sec();
+    expect(byId(pages, "securityDetections:")?.name).toBe("Detections");
+    expect(byId(pages, "securityContent:sources")?.name).toBe("Content › Log sources");
+    expect(byId(pages, "logs:")?.name).toBe("Observability › logs");
+    expect(byId(pages, "alertList:scheduled")?.name).toBe("Observability › Alerts › Scheduled");
+    expect(find(pages, "logs")[0]).toBe("logs:");
+  });
+
+  it("keeps the pages both products share unlabelled in Security mode", () => {
+    const pages = sec();
+    for (const id of ["settings:", "billings:"])
+      expect(byId(pages, id)?.name, id).not.toMatch(/^Observability/);
+    expect(byId(pages, "home:overview")?.name).toBe("Observability › Home › Overview");
+  });
+
+  it("answers an ambiguous name with the current product first", () => {
+    const named = (pages: PalettePage[]) => find(pages, "alerts", 3);
+    expect(named(sec())[0]).toBe("securityAlerts:");
+  });
+
+  it("still gates the observability pages by the rail's own rules in Security mode", () => {
+    const hidden = sec({ context: { hiddenMenus: new Set(["logs"]) } });
+    expect(byId(hidden, "logs:")).toBeUndefined();
+    const noRail = pagesFor({
+      flat: true,
+      links: secLinks(),
+      names: crossNames,
+      options: { adminKnown: true },
+    });
+    expect(byId(noRail, "alertList:scheduled")).toBeUndefined();
+  });
+});
+
+describe("billing and pricing rows", () => {
+  const billingPages = (billing?: { provider: string }, over: Partial<Setup> = {}) =>
+    pagesFor({ options: { billing: billing ? { org: "acme", ...billing } : null }, ...over });
+
+  it("lists Invoice history only for a billed Stripe org, as the tab shows", () => {
+    expect(byId(billingPages({ provider: "stripe" }), "invoice_history:")?.name).toBe(
+      "Billing › Invoice History",
+    );
+    for (const billing of [undefined, { provider: "aws" }, { provider: "" }])
+      expect(
+        byId(billingPages(billing), "invoice_history:"),
+        JSON.stringify(billing),
+      ).toBeUndefined();
+  });
+
+  it.each(["invoice", "invoices", "receipt", "payment history"])(
+    "puts Invoice history first for %s where the org is billed",
+    (query) => {
+      const pages = billingPages({ provider: "stripe" });
+      expect(rankMatches(pages, query, fold)[0]?.id).toBe("invoice_history:");
+    },
+  );
+
+  it("keeps the Billing row for invoice where the org has no invoices", () => {
+    const pages = billingPages({ provider: "aws" });
+    expect(rankMatches(pages, "invoice", fold)[0]?.id).toBe("billings:");
+  });
+
+  const ai = (zoConfig: Record<string, any>, over: Partial<Setup> = {}) =>
+    pagesFor({
+      links: [...RAIL, "aiObservability"].map((name) => link(name)),
+      names: [...allNames, "aiObservability"],
+      zoConfig: { online_evals_enabled: true, ...zoConfig },
+      ...over,
+    });
+
+  it("lists Pricing gaps next to the model pricing page, on the same flag", () => {
+    const on = ai({ model_pricing_enabled: true });
+    expect(byId(on, "modelPricingGaps:")?.name).toBe("AI Observability › Pricing gaps");
+    expect(byId(ai({ model_pricing_enabled: false }), "modelPricingGaps:")).toBeUndefined();
+    for (const query of ["pricing gaps", "missing pricing", "unpriced models"])
+      expect(rankMatches(on, query, fold)[0]?.id, query).toBe("modelPricingGaps:");
+  });
+});
+
+describe("AI Observability search, round four", () => {
+  const aiPages = (over: Partial<Setup> = {}) =>
+    pagesFor({
+      links: [...RAIL, "aiObservability"].map((name) =>
+        link(name, { title: raw("AI Observability") }),
+      ),
+      names: [...allNames, "aiObservability"],
+      zoConfig: { online_evals_enabled: true, model_pricing_enabled: true },
+      ...over,
+    });
+  const first = (query: string, pages = aiPages()) => rankMatches(pages, query, fold)[0]?.id;
+
+  it("lists the destination Insights opens once, under its own label", () => {
+    const pages = aiPages();
+    expect(byId(pages, "aiObservability:")).toBeUndefined();
+    expect(byId(pages, "aiLLMInsights:")?.name).toBe("AI Observability › Insights");
+    const matched = rankMatches(pages, "ai", fold).map((page) => page.id);
+    expect(matched).toContain("aiLLMInsights:");
+    expect(matched).not.toContain("aiObservability:");
+  });
+
+  it("keeps the landing row's words on Insights", () => {
+    const pages = aiPages({
+      links: [
+        ...RAIL.map((name) => link(name)),
+        link("aiObservability", { title: raw("AI Observability") }),
+      ],
+    });
+    expect(byId(pages, "aiLLMInsights:")?.sections).toContain("AI Observability");
+    expect(first("ai observability", pages)).toBe("aiLLMInsights:");
+  });
+
+  it("says the budgets page is about spend", () => {
+    expect(byId(aiPages(), "aiBudgets:")?.name).toBe("AI Observability › Budget alerts");
+    expect(rankMatches(aiPages(), "budget alerts", fold)[0]?.id).toBe("aiBudgets:");
+  });
+
+  it.each([
+    ["llm", "aiLLMInsights:"],
+    ["agents", "aiAgentGraph:"],
+    ["evaluations", "aiEvaluations:quality"],
+    ["cost", "aiUsers:"],
+    ["cost & usage", "aiUsers:"],
+  ])("puts the tab group's first tab first for %s", (query, id) => {
+    expect(first(query)).toBe(id);
+  });
+});
+
+describe("Home, AI Factory and Settings extras", () => {
+  it("lists the pinned home dashboard as a Home tab, with the dashboards lock", () => {
+    const homeDashboard = { folderId: "f1", dashboardId: "d9", label: raw("Ops board") };
+    const pages = pagesFor({ homeDashboard });
+    expect(byId(pages, "home:dash:f1:d9")).toMatchObject({
+      name: "Home › Ops board",
+      route: { name: "home", query: { org_identifier: "acme", tab: "dash:f1:d9" } },
+    });
+    expect(byId(pagesFor({ homeDashboard: null }), "home:dash:f1:d9")).toBeUndefined();
+    expect(
+      byId(
+        pagesFor({ homeDashboard, zoConfig: { features: { dashboards: "locked" } } }),
+        "home:dash:f1:d9",
+      )?.licenseLocked,
+    ).toBe(true);
+  });
+
+  it("opens the Workloads kinds through the query the page reads", () => {
+    const pages = pagesFor();
+    expect(byId(pages, "aiFactoryWorkloads:kind=inference")).toMatchObject({
+      route: { name: "aiFactoryWorkloads", query: { org_identifier: "acme", kind: "inference" } },
+    });
+    expect(byId(pages, "aiFactoryWorkloads:kind=training")).toBeDefined();
+    expect(rankMatches(pages, "inference", fold)[0]?.id).toBe("aiFactoryWorkloads:kind=inference");
+  });
+
+  it("finds the Platform secrets page by its meta org title as well as secrets", () => {
+    const pages = pagesFor({ zoConfig: {} });
+    expect(rankMatches(pages, "platform secrets", fold)[0]?.id).toBe("secrets:");
+    expect(rankMatches(pages, "secrets", fold).map((page) => page.id)).toContain("secrets:");
   });
 });

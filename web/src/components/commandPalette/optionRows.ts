@@ -46,6 +46,8 @@ export interface OptionRow {
   create?: I18nKey;
   /** The host reads its param again on a repeat pick, so the row's route carries a fresh nonce. */
   intent?: boolean;
+  /** A member working in another org opens the row in the _meta org when only that org passes its rule. */
+  inMeta?: boolean;
   /** The host list disables its create button while the org has no alert template. */
   needsTemplate?: boolean;
   /** A rule on top of the host's own. */
@@ -301,6 +303,12 @@ export const OPTION_ROWS: OptionRow[] = [
     query: { sli_type: id },
     intent: true,
     keywords: ["slo", "sli", "objective"],
+  })),
+  ...(["training", "inference"] as const).map((kind): OptionRow => ({
+    host: "aiFactoryWorkloads:",
+    label: key(`aiFactory.workloads.${kind}`),
+    query: { kind },
+    keywords: ["gpu", "jobs"],
   })),
   ...STREAM_TYPES.map(([id, label, when]): OptionRow => ({
     host: "logstreams:",

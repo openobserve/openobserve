@@ -154,12 +154,28 @@ export function intentTerm(
   return noun !== folded && noun ? { term: noun, verb: true } : { term: folded, verb: false };
 }
 
-const QUESTION_WORDS = new Set(["how", "why", "what", "where", "when", "can", "does"]);
+const QUESTION_WORDS = new Set(["how", "why", "what", "whats", "where", "when", "can", "does"]);
+// These also open page names, so a lone one stays a search; `who` and `do` ask only with a `?`
+// ("who is on call" and "do not disturb" are pages).
+const ASKING_WORDS = new Set([
+  ...["is", "are", "was", "were", "which", "whom", "whose", "should", "did"],
+  ...["will", "would", "could", "may", "might", "has", "have"],
+]);
+const REQUEST_WORDS = new Set([
+  ...["show", "tell", "explain", "list", "find", "give", "help"],
+  ...["summarize", "summarise", "describe", "compare"],
+]);
+const MIN_REQUEST_WORDS = 3;
 
-/** A query that reads as a question to the assistant: it opens with a question word. */
+/** A query that reads as a question or request to the assistant, not as a search for a page. */
 export function isQuestion(query: string): boolean {
-  const first = query.trim().toLowerCase().split(/\s+/)[0] ?? "";
-  return QUESTION_WORDS.has(first);
+  const text = query.trim();
+  if (/[?\uFF1F\u061F]$/.test(text)) return /[\p{L}\p{N}]/u.test(text);
+  const words = text.toLowerCase().split(/\s+/);
+  const first = (words[0] ?? "").replace(/['\u2019]s$/, "");
+  if (QUESTION_WORDS.has(first)) return true;
+  if (ASKING_WORDS.has(first)) return words.length >= 2;
+  return REQUEST_WORDS.has(first) && words.length >= MIN_REQUEST_WORDS;
 }
 
 /** How many ranked rows to show: the cap, or every row that is the typed section or parent itself. */

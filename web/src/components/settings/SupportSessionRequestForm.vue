@@ -24,7 +24,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <OForm :form="form" class="flex flex-col gap-3">
       <div class="flex items-start gap-4 @max-2xl/page:flex-col">
-        <div class="flex w-85 shrink-0 flex-col gap-1 @max-2xl/page:w-full" data-field="request_org">
+        <div
+          class="flex w-85 shrink-0 flex-col gap-1 @max-2xl/page:w-full"
+          data-field="request_org"
+        >
           <OFormSelect
             name="org"
             :label="t('supportSessions.request.org')"

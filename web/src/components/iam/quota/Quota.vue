@@ -38,6 +38,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <OSelect
                   data-test="quota-org"
                   data-field="quota_org"
+                  data-field-for="edit_quota quota_time_unit"
                   :loading="isOrgLoading"
                   :disabled="editTable || isOrgLoading"
                   :model-value="selectedOrganization?.value"
@@ -50,7 +51,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @update:model-value="handleOrgSelect"
                 />
               </div>
-              <div class="app-tabs-container h-9 w-fit @max-4xl/page:order-2" data-field="quota_tabs">
+              <div
+                class="app-tabs-container h-9 w-fit @max-4xl/page:order-2"
+                data-field="quota_tabs"
+              >
                 <AppTabs
                   data-test="quota-tabs"
                   class="tabs-selection-container"
@@ -454,6 +458,7 @@ import AppTabs from "@/components/common/AppTabs.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import ratelimitService from "@/services/rate_limit";
 import { useRouter } from "vue-router";
+import { watchPaletteOption } from "@/utils/paletteIntent";
 import { getImageURL } from "@/utils/zincutils";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 
@@ -1254,6 +1259,31 @@ export default defineComponent({
       },
       { immediate: true },
     );
+    // Command K opens a tab through ?quota_tab=, read once and dropped so a reload or org switch keeps none.
+    // Role Limits waits for the org list: with none, the org watcher above would undo or race the switch.
+    const pickedTab = ref<string | null>(null);
+    const applyPickedTab = () => {
+      const tab = pickedTab.value;
+      if (!tab || (tab === "role-limits" && !organizations.value.length)) return;
+      pickedTab.value = null;
+      updateActiveTab(tab);
+    };
+    watchPaletteOption(
+      undefined,
+      () => router.currentRoute.value.query,
+      "quota_tab",
+      (value) => {
+        if (value === undefined) return;
+        const { quota_tab: _tab, ...rest } = router.currentRoute.value.query;
+        void router.replace({ query: rest });
+        const allowed =
+          value === "api-limits" || (value === "role-limits" && rbacState.value !== "hidden");
+        pickedTab.value = allowed ? (value as string) : null;
+        applyPickedTab();
+      },
+      { immediate: true, routeName: () => router.currentRoute.value.name },
+    );
+    watch(organizations, applyPickedTab);
     const handleApiCategorySelect = (val: any) => {
       selectedApiCategory.value = apiCategories.value.find((o: any) => o.value === val) ?? null;
       filterModulesBasedOnCategory();

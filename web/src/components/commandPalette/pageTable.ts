@@ -27,6 +27,7 @@ import { PA_ROUTES } from "@/utils/rum/productAnalyticsRoutes";
 import { settingsSectionAccess, type SettingsSectionKey } from "@/utils/settingsAccess";
 import { iamSectionAccess, type IamSectionKey } from "@/utils/iamAccess";
 import type { SectionAccess } from "@/utils/sectionAccess";
+import { readBillingFacts, type BillingFacts } from "./billingFacts";
 
 /** What a table entry's visibility rule may read; Settings and IAM share the pages' own rules. */
 export interface PaletteEnv {
@@ -41,6 +42,8 @@ export interface PaletteEnv {
   adminKnown: boolean;
   settings: (_key: SettingsSectionKey) => SectionAccess;
   iam: (_key: IamSectionKey) => SectionAccess;
+  /** The payment provider Billing.vue keys its tabs on; unknown until read, and a tab that needs it hides. */
+  billing: BillingFacts | null;
   /** The same rules read from inside the meta org, set only for a member of it who is in another org. */
   meta?: { org: string; env: PaletteEnv };
 }
@@ -53,6 +56,8 @@ export interface PaletteEnvOptions {
   metaOrg?: string;
   metaOrgAdmin?: boolean;
   metaAdminKnown?: boolean;
+  /** The billing facts, read from billingFacts when omitted. */
+  billing?: BillingFacts | null;
 }
 
 function buildEnv(
@@ -62,6 +67,7 @@ function buildEnv(
   homeAi: { visible: boolean; locked: boolean },
   isMeta: boolean,
   admin: { orgAdmin: boolean; isOrgAdmin: boolean },
+  billing: BillingFacts | null,
 ): PaletteEnv {
   const settings = settingsSectionAccess({
     zoConfig,
@@ -81,6 +87,7 @@ function buildEnv(
     adminKnown: admin.isOrgAdmin,
     settings: (key) => settings[key],
     iam: (key) => iam[key],
+    billing,
   };
 }
 
@@ -95,18 +102,32 @@ export function createPaletteEnv(
   const isMeta = context.isMeta && !!zoConfig.meta_org;
   const orgAdmin = options.orgAdmin ?? true;
   const adminKnown = options.adminKnown ?? false;
-  const env = buildEnv(context, featureContext, zoConfig, homeAi, isMeta, {
-    orgAdmin,
-    isOrgAdmin: adminKnown,
-  });
+  const billing = options.billing === undefined ? readBillingFacts() : options.billing;
+  const env = buildEnv(
+    context,
+    featureContext,
+    zoConfig,
+    homeAi,
+    isMeta,
+    { orgAdmin, isOrgAdmin: adminKnown },
+    billing,
+  );
   if (options.metaOrg && !isMeta) {
     const inMeta = { ...context, isMeta: true };
     env.meta = {
       org: options.metaOrg,
-      env: buildEnv(inMeta, featureContext, zoConfig, homeAi, true, {
-        orgAdmin: options.metaOrgAdmin ?? orgAdmin,
-        isOrgAdmin: options.metaAdminKnown ?? adminKnown,
-      }),
+      env: buildEnv(
+        inMeta,
+        featureContext,
+        zoConfig,
+        homeAi,
+        true,
+        {
+          orgAdmin: options.metaOrgAdmin ?? orgAdmin,
+          isOrgAdmin: options.metaAdminKnown ?? adminKnown,
+        },
+        billing,
+      ),
     };
   }
   return env;
@@ -175,6 +196,8 @@ export const PAGE_PARENTS = {
   synthetics: { titleKey: "menu.synthetic", requires: "synthetics" },
   productAnalytics: { titleKey: "menu.productAnalytics", requires: "productAnalytics" },
   billing: { titleKey: "menu.billings", requires: "billings" },
+  securityContent: { titleKey: "siem.nav.content", requires: "securityContent" },
+  securityIntel: { titleKey: "siem.nav.intel", requires: "securityIntel" },
   settings: { titleKey: "menu.settings", requires: "settings" },
   iam: { titleKey: "menu.iam", requires: "iam" },
   about: { titleKey: "menu.about", hiddenBy: ["about"] },
@@ -192,12 +215,14 @@ export interface PageSpec {
   gate?: string;
   /** License feature; defaults to the one the destination route is tagged with. */
   feature?: string;
-  /** Rules the destination page applies in code rather than through a gate key. */
-  access?: (_env: PaletteEnv) => SectionAccess;
+  /** Rules the destination page applies in code rather than through a gate key; `org` is the selected org. */
+  access?: (_env: PaletteEnv, _org: string) => SectionAccess;
   /** Matched after the label, never shown. */
   keywords?: string[];
   /** Locale keys whose text is matched like `keywords`, so the words follow the user's language. */
   keywordKeys?: I18nKey[];
+  /** Locale keys of names that list this row with its siblings when typed whole, as a tab group's name. */
+  topicKeys?: I18nKey[];
   /** Id of a page this one lands on: it adds its label to that row's keywords instead of listing. */
   aliasOf?: string;
   /** The row reads as the child alone, for a page that is its own parent. */
@@ -326,19 +351,31 @@ const INGESTION_CATEGORIES: [string, I18nKey][] = [
   ["others", "ingestion.otherLabel"],
 ];
 
+// The budgets tab is labelled "Alerts" in the page's strip, which says nothing about spend here.
+const AI_TITLE_KEYS: Partial<Record<string, I18nKey>> = {
+  budgets: "commandPalette.aiBudgetAlerts",
+};
+
 const AI_SECTIONS: PageSpec[] = AI_OBSERVABILITY_SECTIONS.map((section) =>
   spec(
     "aiObservability",
-    section.labelKey,
+    AI_TITLE_KEYS[section.key] ?? section.labelKey,
     section.icon,
     section.tabQuery ? tab(section.routeName, "tab", section.tabQuery) : section.routeName,
     {
       access: (env) => aiSectionAccess(section, env.zoConfig, env.featureContext),
       // The page's tab strip names the group a tab sits in, which the rail row is labelled with.
-      keywordKeys: section.tabOf ? [AI_OBSERVABILITY_TABBED_ITEMS[section.tabOf].labelKey] : [],
+      keywordKeys: [
+        ...(section.tabOf ? [AI_OBSERVABILITY_TABBED_ITEMS[section.tabOf].labelKey] : []),
+        ...(AI_TITLE_KEYS[section.key] ? [section.labelKey] : []),
+      ],
+      topicKeys: section.tabOf ? [AI_OBSERVABILITY_TABBED_ITEMS[section.tabOf].labelKey] : [],
     },
   ),
 );
+
+// The other names a section's page carries, such as the meta org's title for the Secrets page.
+const SECTION_WORDS: Partial<Record<string, I18nKey[]>> = { secrets: ["secrets.platform.title"] };
 
 function sectionPages<K extends string>(
   parent: "settings" | "iam",
@@ -346,8 +383,73 @@ function sectionPages<K extends string>(
   access: (_env: PaletteEnv, _key: K) => SectionAccess,
 ): PageSpec[] {
   return rows.map(([key, route, titleKey, icon]) =>
-    spec(parent, titleKey, icon, route, { access: (env) => access(env, key) }),
+    spec(parent, titleKey, icon, route, {
+      access: (env) => access(env, key),
+      keywordKeys: SECTION_WORDS[route],
+    }),
   );
+}
+
+const modelPricingSection = AI_OBSERVABILITY_SECTIONS.find((s) => s.key === "modelPricing");
+
+// Pricing gaps is a button on the model pricing page, so it lists on that page's own terms.
+const pricingGapsAccess = (env: PaletteEnv): SectionAccess =>
+  modelPricingSection
+    ? aiSectionAccess(modelPricingSection, env.zoConfig, env.featureContext)
+    : { visible: false };
+
+// Invoice history is a Billing tab shown only to a Stripe-billed org, the rule Billing.vue applies.
+const invoiceAccess = (env: PaletteEnv, org: string): SectionAccess => ({
+  visible: env.billing?.org === org && env.billing.provider === "stripe",
+});
+
+const SECURITY_TABS: [PageParentKey, I18nKey, string, PaletteRoute, string?][] = [
+  [
+    "securityContent",
+    "siem.content.tab.rules",
+    "rule",
+    { name: "securityContent" },
+    "securityContent:",
+  ],
+  [
+    "securityContent",
+    "siem.content.tab.sources",
+    "database",
+    { name: "securityContent", query: { tab: "sources" } },
+  ],
+  ["securityIntel", "siem.intel.tab.matches", "radar", { name: "securityIntel" }, "securityIntel:"],
+  [
+    "securityIntel",
+    "siem.intel.tab.indicators",
+    "shield",
+    { name: "securityIntel", query: { tab: "indicators" } },
+  ],
+  [
+    "securityIntel",
+    "siem.intel.tab.coverage",
+    "fact-check",
+    { name: "securityIntel", query: { tab: "coverage" } },
+  ],
+];
+
+/** Rail rows that only redirect to another row's page, by id; the row folds into its target. */
+export const REDIRECTING_LANDINGS: Record<string, string> = {
+  "aiObservability:": "aiLLMInsights:",
+};
+
+/** A tab the Home page shows for the org's pinned dashboard, by the Home page's own tab id. */
+export function homeDashboardSpec(pin: {
+  folderId: string;
+  dashboardId: string;
+  label: string;
+}): PageSpec {
+  return {
+    parent: "home",
+    literal: pin.label,
+    icon: "dashboard",
+    route: tab("home", "tab", `dash:${pin.folderId}:${pin.dashboardId}`),
+    feature: "dashboards",
+  };
 }
 
 /** Pages and tabs the rail does not list, in the order they rank on a tie. */
@@ -526,6 +628,10 @@ export const PAGE_TABLE: PageSpec[] = [
     spec("aiFactory", `aiFactory.tabs.${key}`, "memory", `aiFactory${route}`),
   ),
   ...AI_SECTIONS,
+  spec("aiObservability", "modelPricing.unpriced.title", "paid", "modelPricingGaps", {
+    access: pricingGapsAccess,
+    keywords: ["missing pricing", "unpriced models", "missing prices", "model prices"],
+  }),
   spec("rum", "rum.performanceSummaryLabel", "speed", "rumPerformanceSummary"),
   spec("rum", "rum.webVitals", "speed", "rumPerformanceWebVitals"),
   spec("rum", "rum.errors", "error", "rumPerformanceErrors"),
@@ -565,6 +671,10 @@ export const PAGE_TABLE: PageSpec[] = [
       keywordKeys: ["billing.usageLabel"],
     }),
   ),
+  spec("billing", "billing.invoiceHistoryLabel", "receipt-long", "invoice_history", {
+    access: invoiceAccess,
+    keywords: ["receipt", "receipts", "payment history", "past bills"],
+  }),
   spec("billing", "billing.billingGroup.tabLabel", "groups", "billing_group"),
   spec("settings", "settings.generalLabel", "settings", "general", {
     access: (env) => env.settings("general"),
@@ -614,6 +724,9 @@ export const PAGE_TABLE: PageSpec[] = [
       keywords: ["mcp"],
       access: mcpOauthTab,
     }),
+  ),
+  ...SECURITY_TABS.map(([parent, titleKey, icon, route, aliasOf]) =>
+    spec(parent, titleKey, icon, route, { aliasOf }),
   ),
   spec("about", "menu.about", "info", "about", { plain: true }),
   spec("about", "routeTitles.connectedApps", "link", "connectedApps"),

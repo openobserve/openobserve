@@ -13,11 +13,32 @@ import {
   type CreationActionId,
 } from "./creationActions";
 import { realRoutersByEdition } from "@/test/unit/helpers/realRouters";
-import { palettePages } from "./palettePages";
+import { securityNavLinks } from "@/utils/security/nav";
+import { pageId, palettePages } from "./palettePages";
 import { PAGE_TABLE, createPaletteEnv } from "./pageTable";
 import { creationRoute } from "./creationRoute";
+import { CREATE_INTENT } from "./searchIntent";
 
 const t = i18n.global.t as unknown as TranslateFn;
+const NEW_FLOW_IDS = [
+  "folder:slo",
+  "synthetics-status-page",
+  "synthetics-variable",
+  "dataset",
+  "dataset:import",
+  "annotation-queue",
+  "cost-alert",
+  "fleet",
+  "fleet-token",
+  "fleet-collector",
+  "fleet-config:import",
+  "detection",
+  "allowlist",
+  "intel",
+  "intel:import",
+  "intel:import-feed",
+  "semantic-groups:import",
+];
 const NONCE_CREATE_IDS = [
   "enrichment",
   "pipeline:destination",
@@ -48,6 +69,7 @@ const NONCE_CREATE_IDS = [
   "folder:prompts",
   "alert:template:import",
   "model-pricing:import",
+  ...NEW_FLOW_IDS,
 ];
 const action = (id: string) => CREATION_ACTIONS.find((candidate) => candidate.id === id)!;
 
@@ -257,7 +279,133 @@ describe("creation actions", () => {
       });
       expect(action(id).page, id).toBe(page);
     }
-    expect(CREATION_ACTIONS.some((a) => a.id === ("folder:slo" as string))).toBe(false);
+  });
+
+  it("opens the SLO folder form through the folder rail the SLO list shares with alerts", () => {
+    expect(creationRoute("folder:slo", "acme")).toMatchObject({
+      name: "sloList",
+      query: { org_identifier: "acme", action: "addFolder", palette_intent: expect.any(String) },
+    });
+    expect(action("folder:slo").page).toBe("sloList:");
+    expect(action("folder:slo").label(t)).toBe("New SLO folder");
+  });
+
+  it("opens the create flows of synthetics, AI, fleet, security and semantic groups through the URL their pages read", () => {
+    const expected: [CreationActionId, string, Record<string, string>, string, string?][] = [
+      [
+        "synthetics-status-page",
+        "synthetics",
+        { action: "addStatusPage", section: "status-pages" },
+        "synthetics:section=status-pages",
+      ],
+      [
+        "synthetics-variable",
+        "synthetics",
+        { action: "addVariable", section: "variables" },
+        "synthetics:section=variables",
+      ],
+      ["dataset", "aiDatasets", { action: "add" }, "aiDatasets:"],
+      ["dataset:import", "aiDatasets", { action: "import" }, "aiDatasets:"],
+      ["annotation-queue", "aiQueues", { action: "add" }, "aiQueues:"],
+      ["cost-alert", "aiBudgets", { action: "add" }, "aiBudgets:"],
+      ["fleet", "fleet", { tab: "fleets", action: "addFleet" }, "fleet:fleets"],
+      ["fleet-token", "fleet", { tab: "fleets", action: "addToken" }, "fleet:fleets"],
+      ["fleet-collector", "fleet", { tab: "fleets", action: "addCollector" }, "fleet:fleets"],
+      [
+        "fleet-config:import",
+        "fleet",
+        { tab: "configurations", action: "importYaml" },
+        "fleet:configurations",
+      ],
+      ["detection", "securityDetections", { action: "add" }, "securityDetections:"],
+      ["allowlist", "securityDetections", { action: "addAllowlist" }, "securityDetections:"],
+      ["intel", "securityIntel", { action: "add" }, "securityIntel:"],
+      ["intel:import", "securityIntel", { action: "import" }, "securityIntel:"],
+      ["intel:import-feed", "securityIntel", { action: "importFeed" }, "securityIntel:"],
+    ];
+    for (const [id, name, query, page] of expected) {
+      expect(creationRoute(id, "acme"), id).toMatchObject({
+        name,
+        query: { org_identifier: "acme", ...query, palette_intent: expect.any(String) },
+      });
+      expect(action(id).page, id).toBe(page);
+    }
+    expect(creationRoute("semantic-groups:import", "acme")).toMatchObject({
+      name: "correlationSettings",
+      params: { tab: "field-aliases" },
+      query: { org_identifier: "acme", action: "import", palette_intent: expect.any(String) },
+    });
+    expect(action("semantic-groups:import").page).toBe(
+      pageId({ name: "correlationSettings", params: { tab: "field-aliases" } }),
+    );
+  });
+
+  it("labels the new flows in sentence case", () => {
+    expect(Object.fromEntries(NEW_FLOW_IDS.map((id) => [id, String(action(id).label(t))]))).toEqual(
+      {
+        "folder:slo": "New SLO folder",
+        "synthetics-status-page": "New status page",
+        "synthetics-variable": "New synthetics variable",
+        dataset: "New dataset",
+        "dataset:import": "Import dataset",
+        "annotation-queue": "New annotation queue",
+        "cost-alert": "New AI cost alert",
+        fleet: "New fleet",
+        "fleet-token": "New enrollment token",
+        "fleet-collector": "New collector install",
+        "fleet-config:import": "Import fleet configuration YAML",
+        detection: "New detection",
+        allowlist: "New allowlist",
+        intel: "New threat intel indicator",
+        "intel:import": "Import threat intel file",
+        "intel:import-feed": "Import threat intel feed",
+        "semantic-groups:import": "Import semantic groups",
+      },
+    );
+  });
+
+  it("keeps over-generic words off the intent of the new create rows", () => {
+    const generic: Record<string, string[]> = {
+      detection: ["rule"],
+      fleet: ["group"],
+      "annotation-queue": ["label", "review"],
+      "cost-alert": ["limit"],
+      "intel:import-feed": ["url"],
+      "synthetics-variable": ["environment"],
+    };
+    for (const [id, words] of Object.entries(generic))
+      for (const word of words)
+        expect(
+          CREATE_INTENT[id as keyof typeof CREATE_INTENT] ?? [],
+          `${id}: ${word}`,
+        ).not.toContain(word);
+  });
+
+  it("lists the Security creates only where the Security feature is enabled", () => {
+    const securityIds = ["detection", "allowlist", "intel", "intel:import", "intel:import-feed"];
+    const saved = { enterprise: config.isEnterprise, cloud: config.isCloud };
+    const state = (value: string) => ({ features: { security: value } });
+    try {
+      config.isEnterprise = "true";
+      config.isCloud = "false";
+      for (const id of securityIds) {
+        expect(action(id).available?.(state("enabled")), id).toBe(true);
+        expect(action(id).available?.(state("locked")), id).toBe(false);
+        expect(action(id).available?.(state("hidden")), id).toBe(false);
+      }
+      config.isEnterprise = "false";
+      for (const id of securityIds)
+        expect(action(id).available?.(state("enabled")), id).toBe(false);
+    } finally {
+      config.isEnterprise = saved.enterprise;
+      config.isCloud = saved.cloud;
+    }
+  });
+
+  it("hosts the Security creates on the pages of the Security rail", () => {
+    const rail = new Set(securityNavLinks(t).map((link) => pageId({ name: String(link.name) })));
+    for (const id of ["detection", "allowlist", "intel", "intel:import", "intel:import-feed"])
+      expect(rail.has(action(id).page), id).toBe(true);
   });
 
   it("opens the alert destination and template import dialogs their pages read", () => {
@@ -451,9 +599,12 @@ describe("creation actions", () => {
         ...listedIn({ isEnterprise: true, isCloud: false }),
         ...listedIn({ isEnterprise: false, isCloud: true }),
       ]);
-      const missing = CREATION_ACTIONS.filter((action) => !listed.has(action.page)).map(
-        (action) => `${action.id} -> ${action.page}`,
+      const security = new Set(
+        securityNavLinks(t).map((link) => pageId({ name: String(link.name) })),
       );
+      const missing = CREATION_ACTIONS.filter(
+        (action) => !security.has(action.page) && !listed.has(action.page),
+      ).map((action) => `${action.id} -> ${action.page}`);
       expect(missing).toEqual([]);
     } finally {
       config.isEnterprise = saved.enterprise;

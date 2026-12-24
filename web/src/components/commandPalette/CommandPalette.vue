@@ -49,10 +49,11 @@ import {
   type CreationAction,
 } from "./creationActions";
 import { useResourceSearch, retryable } from "@/composables/useResourceSearch";
-import { queryClient } from "@/composables/query/queryClient";
 import { templatesQuery } from "@/services/alert_templates.queries";
+import templateService from "@/services/alert_templates";
+import { EMPTY_LIST_STALE_TIME, NORMAL_STALE_TIME } from "@/composables/query/cachePolicy";
 import { optionalFoldersQuery } from "@/services/common.queries";
-import { useQueries } from "@tanstack/vue-query";
+import { useQueries, useQuery } from "@tanstack/vue-query";
 import { resourceRoute, recentVisitRoute } from "./resourceRoutes";
 import { creationRoute, keepPageState } from "./creationRoute";
 import { markStreamPick } from "./streamPick";
@@ -232,11 +233,36 @@ const autobotPage = computed<PageEntry[]>(() =>
       ]
     : [],
 );
-// A cached empty list is how the Alerts list disables its New alert button.
+// Read once per open, so the rows the Alerts list would disable are never offered.
+const templatesWanted = computed(
+  () =>
+    props.open &&
+    !!org.value &&
+    (pages.value.some((page) => page.needsTemplate) ||
+      CREATION_ACTIONS.some((action) => {
+        const host = pages.value.find((page) => page.id === action.page);
+        return !!action.needsTemplate && !!host && !host.locked && !host.licenseLocked;
+      })),
+);
+// Same key as the list pages, but a refused read raises no access toast and an empty answer is re-read soon.
+const templatesAnswer = useQuery(() => ({
+  ...templatesQuery(org.value),
+  queryFn: async (): Promise<unknown[]> =>
+    (await templateService.list({ org_identifier: org.value, skipAccessToast: true })).data ?? [],
+  staleTime: (query) =>
+    (query.state.data as unknown[] | undefined)?.length === 0
+      ? EMPTY_LIST_STALE_TIME
+      : NORMAL_STALE_TIME,
+  enabled: templatesWanted.value,
+  retry: false,
+}));
+// An empty list is how the Alerts list disables its New alert button; a failed read offers the rows.
 const alertTemplatesMissing = () => {
-  const cached = queryClient.getQueryData(templatesQuery(org.value).queryKey);
-  return Array.isArray(cached) && cached.length === 0;
+  const answer = templatesAnswer.data.value;
+  return Array.isArray(answer) && answer.length === 0;
 };
+// The rows wait for the first answer, so Enter in that window cannot open a list that disables them.
+const alertTemplatesPending = () => templatesAnswer.isLoading.value;
 // A leading verb (connect, add, make) is dropped when the noun after it finds something.
 const intent = computed(() => intentTerm(query.value, fold));
 const queryFor = <T extends Rankable>(items: T[]) =>
@@ -245,7 +271,7 @@ const queryFor = <T extends Rankable>(items: T[]) =>
     : query.value;
 const listedPages = computed<PalettePage[]>(() => {
   void openVersion.value;
-  const missing = alertTemplatesMissing();
+  const missing = alertTemplatesMissing() || alertTemplatesPending();
   return pages.value.filter((page) => !(page.needsTemplate && missing));
 });
 const pageQuery = computed(() => queryFor(listedPages.value));
@@ -280,6 +306,7 @@ const actionRows = computed<Entry[]>(() => {
   const hosted = new Map(pages.value.map((p) => [p.id, p]));
   const typed = !!query.value.trim();
   const missing = alertTemplatesMissing();
+  const pending = alertTemplatesPending();
   const stoodIn: CreationAction[] = [];
   const rows = CREATION_ACTIONS.flatMap((action) => {
     const host = hosted.get(action.page);
@@ -289,6 +316,7 @@ const actionRows = computed<Entry[]>(() => {
     // A page only the meta org shows hosts its create flow there too.
     const where = host.metaOrg ?? org.value;
     if (!router.hasRoute(action.routeName) || !(typed || action.core)) return [];
+    if (action.needsTemplate && pending) return [];
     if (action.needsTemplate && missing) {
       stoodIn.push(action);
       return [];
@@ -370,14 +398,15 @@ const folderEntries = computed<Entry[]>(() => {
   if (!foldersWanted.value) return [];
   const text = fold(query.value);
   const words = text.split(" ");
-  return folderHosts.value
-    .flatMap(({ module, host }, index) => {
-      const named = (folderAnswers.value[index]?.data?.folders ?? [])
-        .map((folder) => ({ folder, name: fold(folder.name) }))
-        .filter(({ name }) => words.every((word) => name.includes(word)))
-        .sort((a, b) => Number(b.name.startsWith(text)) - Number(a.name.startsWith(text)));
-      return named.slice(0, FOLDERS_PER_MODULE).map(({ folder }) => ({
-        id: `folder:${module.type}:${folder.folderId}`,
+  const perModule = folderHosts.value.map(({ module, host }, index) => ({
+    spare: "spare" in module,
+    rows: (folderAnswers.value[index]?.data?.folders ?? [])
+      .map((folder) => ({ folder, name: fold(folder.name) }))
+      .filter(({ name }) => words.every((word) => name.includes(word)))
+      .sort((a, b) => Number(b.name.startsWith(text)) - Number(a.name.startsWith(text)))
+      .slice(0, FOLDERS_PER_MODULE)
+      .map(({ folder }) => ({
+        id: `folder:${module.key}:${folder.folderId}`,
         name: raw(folder.name),
         route: {
           name: module.route,
@@ -385,10 +414,19 @@ const folderEntries = computed<Entry[]>(() => {
         },
         icon: "folder" as const,
         sub: String(host.name),
-      }));
-    })
-    .slice(0, FOLDER_ROW_CAP);
+      })),
+  }));
+  const lists = (spare: boolean) =>
+    perModule.filter((module) => module.spare === spare).map((module) => module.rows);
+  return [...takeTurns(lists(false)), ...takeTurns(lists(true))].slice(0, FOLDER_ROW_CAP);
 });
+// Every module with a match shows one before any shows a second, so a large module cannot crowd out the rest.
+function takeTurns<T>(lists: T[][]): T[] {
+  const rounds = Math.max(0, ...lists.map((list) => list.length));
+  return Array.from({ length: rounds }, (_, round) =>
+    lists.flatMap((list) => list.slice(round, round + 1)),
+  ).flat();
+}
 // A page stays in Recent only while the palette still lists it, unlocked; `users` folds into the IAM row.
 const recentPage = (name: string) =>
   pages.value.find((p) => p.id === `${name}:`) ??

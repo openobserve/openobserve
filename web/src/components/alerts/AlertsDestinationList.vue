@@ -887,6 +887,12 @@ export default defineComponent({
         // Template read can be denied (403) to users who may still manage destinations.
         .catch(() => (templates.value = []));
     };
+    // The New button is disabled without a template, so a link must not open the editor either.
+    const noTemplatesKnown = () =>
+      !templates.value.length ||
+      queryClient.getQueryData<unknown[]>(
+        templatesQuery(store.state.selectedOrganization.identifier).queryKey,
+      )?.length === 0;
     // Called both on mount and every time `getDestinations()` resolves (cache-hit
     // paint and the async fetch that follows it), so it can run more than once for
     // the same `?action=add|update` — guard against re-opening (and thereby
@@ -894,6 +900,7 @@ export default defineComponent({
     const updateRoute = () => {
       const action = router.currentRoute.value.query.action;
       if (action === "add") {
+        if (noTemplatesKnown()) return;
         if (!showDestinationEditor.value || editingDestination.value) editDestination(null);
       } else if (action === "update") {
         const name = router.currentRoute.value.query.name as string;
