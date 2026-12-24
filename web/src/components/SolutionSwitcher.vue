@@ -2,7 +2,7 @@
 SPDX-License-Identifier: AGPL-3.0-or-later -->
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { useI18nTyped, type I18nKey } from "@/types/i18n";
@@ -56,8 +56,12 @@ const SOLUTIONS: {
 
 const current = computed(() => SOLUTIONS.find((s) => s.key === mode.value) ?? SOLUTIONS[0]);
 
+// The closing menu returns focus to the trigger, which would open its tooltip over the new page.
+const tooltipMuted = ref(false);
+
 function switchTo(solution: (typeof SOLUTIONS)[0]) {
   if (solution.key === mode.value) return;
+  tooltipMuted.value = true;
   store.commit("setSolutionMode", solution.key);
   router.push({
     path: solution.route,
@@ -76,6 +80,8 @@ function switchTo(solution: (typeof SOLUTIONS)[0]) {
         icon-right="expand-more"
         class="font-semibold tracking-tight max-xl:max-w-full max-xl:min-w-0"
         data-test="solution-switcher"
+        @blur="tooltipMuted = false"
+        @mouseleave="tooltipMuted = false"
       >
         <span class="max-xl:truncate max-md:sr-only">{{ t(current.labelKey) }}</span>
         <BetaBadge
@@ -84,7 +90,7 @@ function switchTo(solution: (typeof SOLUTIONS)[0]) {
           size="xs"
           class="shrink-0"
         />
-        <OTooltip :content="t(current.labelKey)" />
+        <OTooltip v-if="!tooltipMuted" :content="t(current.labelKey)" />
       </OButton>
     </template>
 

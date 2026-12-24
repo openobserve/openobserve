@@ -8,7 +8,7 @@
     </template>
 
     <div
-      class="user-guide-body bg-surface-base max-h-[60vh] w-125 overflow-x-hidden overflow-y-auto px-4 py-3 text-sm leading-[1.4]"
+      class="user-guide-body bg-surface-base max-h-[60vh] w-125 max-w-full overflow-x-hidden overflow-y-auto px-4 py-3 text-sm leading-[1.4]"
     >
       <p class="mt-1 mb-2">{{ t("crossLinks.guideIntro") }}</p>
 

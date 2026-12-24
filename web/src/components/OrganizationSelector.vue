@@ -397,7 +397,7 @@ useShortcuts([
           :class="open ? 'ring-focus-ring-accent ring-2 ring-inset' : ''"
         >
           <template #icon-left>
-            <OIcon name="domain" size="sm" class="shrink-0 opacity-60" />
+            <OIcon name="domain" size="sm" class="shrink-0 opacity-60 max-md:hidden" />
           </template>
           <OTruncatedText v-if="current?.label" class="flex-1 text-left">{{
             current.label
@@ -419,7 +419,7 @@ useShortcuts([
         </OButton>
       </template>
 
-      <div data-test="organization-menu-list" class="flex w-94 max-w-[98vw] flex-col">
+      <div data-test="organization-menu-list" class="flex w-94 max-w-full flex-col">
         <div class="flex items-center gap-2 px-3 pt-2 pb-1.5">
           <span class="text-compact text-text-heading flex-1 font-semibold">
             {{ t("organization.header") }}
