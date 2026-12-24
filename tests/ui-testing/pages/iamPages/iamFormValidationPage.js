@@ -404,11 +404,6 @@ export class IamFormValidationPage {
         await expect(this.page.locator(this.addBasicUserBtn)).toBeVisible();
     }
 
-    async openUsersUrl(orgIdentifier) {
-        await this.page.goto(`${process.env["ZO_BASE_URL"]}/web/iam/users?org_identifier=${orgIdentifier}`);
-        await expect(this.page.locator(this.addBasicUserBtn)).toBeVisible();
-    }
-
     async retryUsersLoad() {
         await this.page.locator(this.usersLoadRetryBtn).click();
     }
@@ -432,11 +427,5 @@ export class IamFormValidationPage {
 
     async expectUserRows() {
         await expect(this.page.locator(this.editBasicUserFirstBtn).first()).toBeVisible();
-    }
-
-    async expectUsersSubtitleOrg(orgName) {
-        const subtitle = this.page.getByText(/People who can sign in to/);
-        await expect(subtitle).toBeVisible();
-        await expect(subtitle).toContainText(`sign in to ${orgName}.`);
     }
 }

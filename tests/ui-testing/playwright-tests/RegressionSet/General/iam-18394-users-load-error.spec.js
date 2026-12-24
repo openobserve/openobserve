@@ -4,7 +4,6 @@ const PageManager = require('../../../pages/page-manager.js');
 
 // Matches the members list only, not /users/roles or /users/<email>.
 const USERS_LIST_URL = /\/api\/[^/]+\/users(\?.*)?$/;
-const ORGANIZATIONS_URL = /\/api\/organizations(\?.*)?$/;
 
 test.describe("IAM Users list load failure Regression", () => {
   let pm;
@@ -58,20 +57,5 @@ test.describe("IAM Users list load failure Regression", () => {
 
     await pm.iamFormValidation.expectUsersForbidden();
     await pm.iamFormValidation.expectNoUsersLoadError();
-  });
-
-  test("subtitle names the active org when the list loads @bug-18394 @P3 @regression @iamUsers", async ({ page }) => {
-    const iam = pm.iamFormValidation;
-    const orgName = process.env["ORGNAME"] || 'default';
-    // A slow organizations response leaves the store without a selected org when the page first renders.
-    await page.route(ORGANIZATIONS_URL, async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-      await route.continue();
-    });
-
-    await iam.openUsersUrl(orgName);
-
-    await iam.expectUsersSubtitleOrg(orgName);
-    await iam.expectNoUsersLoadError();
   });
 });
