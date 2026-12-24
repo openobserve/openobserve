@@ -41,12 +41,10 @@ test.describe(
     });
 
     async function twoEditors(page) {
-      const id = await createAlertForId(page, simpleAlert(uniq("auto_17666")));
-      created.push(id);
       const first = new PageManager(page).alertFormRegressionPage;
-      const pair = await first.openStaleEditorPair(id);
+      const pair = await first.createAlertAndOpenStalePair((id) => created.push(id));
       extraPage = pair.extraPage;
-      return { id, first, second: pair.second };
+      return { id: pair.id, first, second: pair.second };
     }
 
     test("the second save is refused with a Reload action and the first value is kept", async ({

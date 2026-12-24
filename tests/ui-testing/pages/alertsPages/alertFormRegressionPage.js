@@ -12,6 +12,11 @@ import {
   settleIntoView,
 } from "./alertSectionHelpers.js";
 import { selectOSelectOption } from "./oselectHelpers.js";
+const {
+  uniq,
+  simpleAlert,
+  createAlertForId,
+} = require("../../playwright-tests/utils/alerts-api-helpers.js");
 
 const CHECK_EVERY_UNIT = '[data-test="alert-check-every-unit-select"]';
 const COMPARE_UNIT = '[data-test="multi-time-range-offset-unit"]';
@@ -183,6 +188,13 @@ export class AlertFormRegressionPage {
   }
 
   /** Opens the same alert in this page and in a new tab of the same context, so the second editor can go stale. */
+  /** Creates an alert and opens two editors on it; `onCreated(id)` runs before the editors open so a failure still gets cleaned up. */
+  async createAlertAndOpenStalePair(onCreated) {
+    const id = await createAlertForId(this.page, simpleAlert(uniq("auto_17666")));
+    onCreated(id);
+    return { id, ...(await this.openStaleEditorPair(id)) };
+  }
+
   async openStaleEditorPair(alertId) {
     const extraPage = await this.page.context().newPage();
     const second = new AlertFormRegressionPage(extraPage);
