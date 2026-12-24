@@ -27,12 +27,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @update:model-value="(v: number) => (splitterModel = v)"
       :limits="[0, 250]"
       unit="px"
-      :horizontal="isMobile"
+      :horizontal="narrowPage"
       class="min-h-0 flex-1 overflow-hidden"
     >
       <template #before>
         <div
-          class="border-r4 border-border-default flex h-full flex-col border-e max-md:overflow-y-auto max-md:border-e-0 max-md:border-b"
+          class="border-r4 border-border-default flex h-full flex-col"
+          :class="narrowPage ? 'overflow-y-auto border-b' : 'border-e'"
         >
           <div class="sticky top-0 shrink-0 px-2">
             <div class="flex items-center justify-between p-2 text-sm font-medium">
@@ -564,7 +565,7 @@ import { useOrgId } from "@/composables/query/useOrgId";
 import { nodesQuery } from "@/services/common.queries";
 import analytics from "@/services/product_analytics";
 import { defineComponent, reactive, ref, computed, watch, nextTick } from "vue";
-import useBreakpoint from "@/composables/useBreakpoint";
+import useNarrowPage from "@/composables/useNarrowPage";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -662,11 +663,11 @@ export default defineComponent({
     // 0 until the gated first read; the button renders that as "not yet refreshed".
     const lastUpdatedAt = nodesList.dataUpdatedAt;
     const splitterModel = ref(250);
-    const { isMobile } = useBreakpoint();
+    const narrowPage = useNarrowPage();
     watch(
-      isMobile,
-      (mobile) => {
-        splitterModel.value = mobile ? 180 : 250;
+      narrowPage,
+      (narrow) => {
+        splitterModel.value = narrow ? 180 : 250;
       },
       { immediate: true },
     );
@@ -1327,7 +1328,7 @@ export default defineComponent({
       onStatKeys,
       summaryStats,
       splitterModel,
-      isMobile,
+      narrowPage,
       getData,
       resultTotal,
       cpuUsage,

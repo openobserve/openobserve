@@ -54,13 +54,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div v-else class="flex min-h-0 flex-1 flex-col">
       <div
         v-if="versionsEnabled"
-        class="mx-page-edge mt-3 grid shrink-0 grid-cols-5 gap-2"
+        class="mx-page-edge mt-3 grid shrink-0 grid-cols-5 gap-2 max-lg:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] max-md:flex max-md:overflow-x-auto @max-4xl/page:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]"
         data-test="svcver-discovered-tiles"
       >
         <div
           v-for="tile in tiles"
           :key="tile.id"
-          class="rounded-surface bg-surface-panel border-border-default flex min-w-0 flex-col gap-1 border px-3 py-2.5"
+          class="rounded-surface bg-surface-panel border-border-default flex min-w-0 flex-col gap-1 border px-3 py-2.5 max-md:w-36 max-md:shrink-0"
           :data-test="`svcver-tile-${tile.id}`"
         >
           <span class="text-text-secondary text-xs">{{ tile.label }}</span>
@@ -242,7 +242,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="service-search-input"
                 clearable
               />
-              <div class="w-44 shrink-0">
+              <div class="w-44 shrink-0 max-md:min-w-35 max-md:flex-1">
                 <OSelect
                   v-model="filterKey"
                   :options="allKeys"
@@ -256,7 +256,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @update:model-value="filterValue = null"
                 />
               </div>
-              <div class="w-44 shrink-0">
+              <div class="w-44 shrink-0 max-md:min-w-35 max-md:flex-1">
                 <OSelect
                   v-model="filterValue"
                   :options="allValues"

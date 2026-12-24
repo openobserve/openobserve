@@ -14,9 +14,11 @@
     @click:primary="runTest"
   >
     <!-- Two-column body -->
-    <div class="flex h-full min-h-0 flex-1 overflow-hidden">
+    <div class="flex h-full min-h-0 flex-1 overflow-hidden max-md:flex-col max-md:overflow-y-auto">
       <!-- ── Left: Inputs ── -->
-      <div class="flex w-85 shrink-0 flex-col gap-5 overflow-y-auto py-5 ps-6 pe-5">
+      <div
+        class="flex w-85 shrink-0 flex-col gap-5 overflow-y-auto py-5 ps-6 pe-5 max-lg:w-64 max-md:w-full max-md:overflow-visible max-md:px-4 max-md:pb-0"
+      >
         <!-- Model Name -->
         <OInput
           v-model="testModelName"
@@ -112,7 +114,9 @@
       <OSeparator vertical />
 
       <!-- ── Right: Live Results ── -->
-      <div class="flex-1 overflow-y-auto py-5 ps-5 pe-6">
+      <div
+        class="min-w-0 flex-1 overflow-y-auto py-5 ps-5 pe-6 max-md:flex-none max-md:overflow-visible max-md:px-4"
+      >
         <transition name="tmm-fade" mode="out-in">
           <!-- Empty state -->
           <div

@@ -15,7 +15,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="rounded-default bg-surface-base flex min-h-[inherit] items-center justify-center">
+  <div
+    class="rounded-default bg-surface-base flex h-full min-h-[inherit] items-center justify-center"
+  >
     <div class="flex max-w-md flex-col items-center p-8 text-center">
       <div class="mb-8">
         <svg

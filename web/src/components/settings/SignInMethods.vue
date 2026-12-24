@@ -15,7 +15,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div ref="sectionRef" class="flex h-full min-h-0 flex-col" data-test="settings-sign-in-methods">
+  <div
+    ref="sectionRef"
+    class="flex h-full min-h-0 flex-col max-md:overflow-y-auto"
+    data-test="settings-sign-in-methods"
+  >
     <div v-if="listing.isPending.value" class="flex justify-center py-8">
       <OSpinner />
     </div>
@@ -57,11 +61,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template v-else-if="domain">
       <div class="px-page-edge flex shrink-0 flex-col gap-3 py-3">
         <!-- A fixed-height row: a notice comes and goes without moving the card below. -->
-        <div class="flex h-14 items-center gap-2 max-md:h-auto max-md:flex-wrap">
+        <div
+          class="flex h-14 items-center gap-2 max-lg:h-auto max-lg:flex-wrap @max-4xl/page:h-auto @max-4xl/page:flex-wrap"
+        >
           <span class="text-text-secondary text-sm">{{
             t("settings.signInMethods.domainLabel")
           }}</span>
-          <div class="w-80 shrink-0 max-md:w-full">
+          <div class="w-80 max-w-full shrink-0 max-md:w-full">
             <OSelect
               :model-value="domain.domain"
               :options="domainOptions"
@@ -76,7 +82,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             icon="warning"
             dense
             text-size="small"
-            class="min-w-0 flex-1"
+            class="min-w-0 flex-1 max-lg:basis-full @max-4xl/page:basis-full"
             :data-test="`settings-sign-in-methods-${slotNotice.kind}-notice`"
           >
             {{ slotNotice.text }}
@@ -221,7 +227,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="settings-sign-in-methods-domain-lost"
       />
 
-      <div v-else class="bg-card-glass-bg min-h-0 flex-1 overflow-hidden">
+      <div
+        v-else
+        class="bg-card-glass-bg min-h-0 flex-1 overflow-hidden max-md:min-h-104 max-md:shrink-0"
+      >
         <OTable
           v-if="view === 'people'"
           :frame="false"
@@ -242,9 +251,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @pagination-change="page = $event.page"
         >
           <template #toolbar>
-            <div class="flex min-w-0 flex-1 items-center gap-2 max-md:contents">
+            <div
+              class="flex min-w-0 flex-1 items-center gap-2 max-lg:flex-wrap max-md:contents @max-4xl/page:flex-wrap"
+            >
               <OToggleGroup
                 :model-value="view"
+                class="shrink-0"
                 mobile-dropdown
                 :aria-label="t('settings.signInMethods.viewLabel')"
                 data-test="settings-sign-in-methods-view"
@@ -273,12 +285,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OToggleGroup>
               <OSearchInput
                 v-model="search"
-                class="min-w-0 flex-1 max-md:min-w-40"
+                class="min-w-0 flex-1 max-lg:min-w-40 max-md:min-w-32 @max-4xl/page:min-w-40"
                 :debounce="300"
                 :placeholder="t('settings.signInMethods.search')"
                 data-test="settings-sign-in-methods-search"
               />
-              <div class="w-48 shrink-0 max-md:w-full">
+              <div class="w-48 shrink-0 max-md:w-auto max-md:min-w-32 max-md:flex-1">
                 <OSelect
                   :model-value="filterKey"
                   :options="filterOptions"
@@ -479,9 +491,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :error="refusedError"
         >
           <template #toolbar>
-            <div class="flex min-w-0 flex-1 items-center gap-2 max-md:contents">
+            <div
+              class="flex min-w-0 flex-1 items-center gap-2 max-lg:flex-wrap max-md:contents @max-4xl/page:flex-wrap"
+            >
               <OToggleGroup
                 :model-value="view"
+                class="shrink-0"
                 mobile-dropdown
                 :aria-label="t('settings.signInMethods.viewLabel')"
                 data-test="settings-sign-in-methods-view"
@@ -513,7 +528,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               }}</span>
               <OSearchInput
                 v-model="search"
-                class="min-w-0 flex-1 max-md:min-w-40"
+                class="min-w-0 flex-1 max-lg:min-w-40 max-md:min-w-32 @max-4xl/page:min-w-40"
                 :debounce="300"
                 :placeholder="t('settings.signInMethods.search')"
                 data-test="settings-sign-in-methods-refused-search"

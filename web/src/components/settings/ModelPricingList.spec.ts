@@ -16,7 +16,7 @@
 import { resetListViewState, useListViewState } from "@/composables/useListViewState";
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
-import { nextTick } from "vue";
+import { computed, nextTick } from "vue";
 import { createStore } from "vuex";
 import { createI18n } from "vue-i18n";
 import ModelPricingList from "./ModelPricingList.vue";
@@ -24,6 +24,13 @@ import ModelPricingList from "./ModelPricingList.vue";
 // ── Mocks ────────────────────────────────────────────────────────────────────
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
+
+const viewport = vi.hoisted(() => ({ laptop: true }));
+vi.mock("@/composables/useBreakpoint", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/useBreakpoint")>();
+  const useMocked = () => ({ ...actual.default(), lgUp: computed(() => viewport.laptop) });
+  return { ...actual, default: useMocked, useBreakpoint: useMocked };
+});
 vi.mock("@/services/model_pricing", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
   return overlayServiceMock(await importOriginal(), {
@@ -633,6 +640,18 @@ describe("ModelPricingList.vue", () => {
       expect(text("model-pricing-test-match-btn")).toBe("Test match");
       expect(wrapper.find('[data-test="model-pricing-import-btn"]').exists()).toBe(true);
       expect(wrapper.find('[data-test="model-pricing-gaps-btn"]').exists()).toBe(true);
+    });
+
+    it("folds the secondary actions into the menu below laptop width", async () => {
+      viewport.laptop = false;
+      try {
+        wrapper = mountComponent({ attachTo: document.body });
+        await flushPromises();
+        expect(wrapper.find('[data-test="model-pricing-refresh-btn"]').exists()).toBe(false);
+        expect(wrapper.find('[data-test="app-page-header-more-btn"]').exists()).toBe(true);
+      } finally {
+        viewport.laptop = true;
+      }
     });
   });
 

@@ -294,7 +294,7 @@ const otherAppOrgs = (orgIds: readonly string[]): string => orgIds.join(", ");
 
       <div
         v-else
-        class="grid grid-cols-[minmax(0,9fr)_minmax(0,11fr)] items-start gap-6 max-lg:grid-cols-1"
+        class="grid grid-cols-[minmax(0,9fr)_minmax(0,11fr)] items-start gap-6 max-lg:grid-cols-1 @max-4xl/page:grid-cols-1"
       >
         <OSelect
           :model-value="picked"

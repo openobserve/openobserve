@@ -148,7 +148,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="flex min-h-0 flex-1 flex-col justify-center overflow-auto"
         data-test="org-group-child-view"
       >
-        <div class="flex flex-wrap items-center justify-between gap-14 px-10 py-12">
+        <div
+          class="flex flex-wrap items-center justify-between gap-14 px-10 py-12 max-md:gap-8 max-md:px-4 max-md:py-6"
+        >
           <!-- Left: headline + CTA -->
           <div class="max-w-120 min-w-70 flex-1">
             <div
@@ -202,7 +204,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
 
           <!-- Right: membership facts -->
-          <div class="flex w-85 shrink-0 flex-col gap-3.5" data-test="org-group-child-details">
+          <div
+            class="flex w-85 max-w-full shrink-0 flex-col gap-3.5"
+            data-test="org-group-child-details"
+          >
             <div
               class="og-feature rounded-default bg-surface-base border-card-glass-border flex items-start gap-4 border px-5 py-4.5 transition-all duration-200 hover:-translate-y-px hover:shadow-lg"
             >
