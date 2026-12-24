@@ -220,6 +220,20 @@ describe("AddAlert — editing an anomaly seeds its stream", () => {
     expect(wrapper.vm.activeFolderId).toBe("team-a");
   });
 
+  it("asks for no streams when the anomaly answers after the user left", async () => {
+    let answer!: (value: unknown) => void;
+    vi.mocked(anomalyService.get).mockReturnValue(
+      new Promise((resolve) => (answer = resolve)) as any,
+    );
+    wrapper = await mountAnomalyEdit();
+    wrapper.unmount();
+    wrapper = null;
+    mockGetStreams.mockClear();
+    answer({ data: anomalyConfig({ stream_type: "metrics" }) });
+    await flushPromises();
+    expect(mockGetStreams).not.toHaveBeenCalled();
+  });
+
   describe("corner cases", () => {
     it("never asks for streams of an empty type when the config has no stream", async () => {
       // A partially-written config must not turn into getStreams(""). The form's

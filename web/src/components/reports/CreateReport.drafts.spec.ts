@@ -112,7 +112,10 @@ const validValues = (overrides: Partial<CreateReportForm> = {}): CreateReportFor
 let router: Router;
 let wrapper: VueWrapper | null = null;
 
-const mountEditor = async (path: string, { realFolderPicker = false } = {}) => {
+const mountEditor = async (
+  path: string,
+  { realFolderPicker = false, onError }: { realFolderPicker?: boolean; onError?: () => void } = {},
+) => {
   router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -127,6 +130,7 @@ const mountEditor = async (path: string, { realFolderPicker = false } = {}) => {
     {
       attachTo: document.body,
       global: {
+        ...(onError ? { config: { errorHandler: onError } } : {}),
         plugins: [router, store, i18n],
         provide: { store },
         stubs: {
@@ -146,6 +150,7 @@ const form = () =>
     editor().vm as unknown as {
       form: {
         setFieldValue: (k: string, v: unknown) => void;
+        handleSubmit: () => Promise<void>;
         state: { values: CreateReportForm };
       };
     }
@@ -506,5 +511,132 @@ describe("CreateReport drafts", () => {
     expect(reports.createReportV2).toHaveBeenCalledTimes(1);
     expect(byTest("editor-draft-leave-dialog")).toBeNull();
     expect(readEditorDraft(newScope)).toBeNull();
+  });
+
+  describe("while the saved report is loading", () => {
+    const EDIT = "/reports/create?report_id=r1&name=existing-report";
+    const body = () => byTest("add-report-section")!;
+    const saveButton = () => byTest("add-report-save-btn")!;
+    const holdReport = () => {
+      let settle!: { resolve: (value: unknown) => void; reject: (reason: unknown) => void };
+      vi.mocked(reports.getReportById).mockReturnValue(
+        new Promise((resolve, reject) => (settle = { resolve, reject })) as never,
+      );
+      return settle;
+    };
+    const expectLocked = () => {
+      expect(body().hasAttribute("inert")).toBe(true);
+      expect(body().getAttribute("aria-busy")).toBe("true");
+      expect(saveButton().getAttribute("aria-disabled")).toBe("true");
+    };
+    const expectUnlocked = () => {
+      expect(body().hasAttribute("inert")).toBe(false);
+      expect(body().hasAttribute("aria-busy")).toBe(false);
+      expect(saveButton().getAttribute("aria-disabled")).not.toBe("true");
+    };
+
+    it("locks the fields and Save, then opens with the saved values", async () => {
+      const report = holdReport();
+      await mountEditor(EDIT);
+      expect(reports.getReportById).toHaveBeenCalled();
+      expectLocked();
+      for (const field of ["add-report-name-input", "add-report-description-input"])
+        expect(body().contains(byTest(field)!)).toBe(true);
+      for (const button of ["add-report-back-btn", "add-report-cancel-btn"])
+        expect(byTest(button)!.closest("[inert]")).toBeNull();
+
+      Object.entries(validValues()).forEach(([key, value]) => form().setFieldValue(key, value));
+      await flushPromises();
+      click("add-report-save-btn");
+      await form().handleSubmit();
+      await flushPromises();
+      expect(reports.updateReportById).not.toHaveBeenCalled();
+      expect(reports.createReportV2).not.toHaveBeenCalled();
+
+      report.resolve({ data: { ...MOCK_REPORT } });
+      await flushPromises();
+      expectUnlocked();
+      expect(form().state.values).toMatchObject({
+        name: "existing-report",
+        description: "Existing description",
+      });
+      click("add-report-save-btn");
+      await vi.waitFor(() => expect(reports.updateReportById).toHaveBeenCalledTimes(1));
+    });
+
+    it("is locked before the folder requests ahead of the report have answered", async () => {
+      vi.mocked(reports.getReportById).mockClear();
+      vi.mocked(dashboardService.list_Folders).mockReturnValue(new Promise(() => {}) as never);
+      await mountEditor(EDIT);
+
+      expect(reports.getReportById).not.toHaveBeenCalled();
+      expectLocked();
+    });
+
+    it.each([403, 404, 500])("unlocks when the report fails to load with %i", async (status) => {
+      const report = holdReport();
+      await mountEditor(EDIT);
+      expectLocked();
+      report.reject({ response: { status } });
+      await flushPromises();
+      expectUnlocked();
+    });
+
+    it("unlocks when the folder request ahead of the report fails", async () => {
+      const onError = vi.fn();
+      vi.mocked(dashboardService.list_Folders).mockRejectedValue(new Error("down"));
+      await mountEditor(EDIT, { onError });
+      expect(onError).toHaveBeenCalledTimes(1);
+      expectUnlocked();
+    });
+
+    it("unlocks when the report's dashboard list can no longer be read", async () => {
+      vi.mocked(dashboardService.list).mockRejectedValue(new Error("gone"));
+      await mountEditor(EDIT);
+      expectUnlocked();
+    });
+
+    it("stays locked until a continued draft is in the form", async () => {
+      writeEditorDraft(editScope, {
+        data: {
+          values: validValues({ description: "From the draft" }),
+          step: 1,
+          folderId: "default",
+          showCustomDimensions: false,
+        },
+      });
+      await mountEditor(EDIT);
+      expect(byTest("editor-draft-restore-dialog")!.closest("[inert]")).toBeNull();
+      expectLocked();
+
+      const answer = await vi.mocked(dashboardService.list).mock.results[0].value;
+      let releaseList!: () => void;
+      vi.mocked(dashboardService.list).mockReturnValue(
+        new Promise((resolve) => (releaseList = () => resolve(answer))) as never,
+      );
+      click("editor-draft-continue");
+      await flushPromises();
+      expectLocked();
+
+      releaseList();
+      await flushPromises();
+      expectUnlocked();
+      expect(form().state.values.description).toBe("From the draft");
+    });
+
+    it("Cancel leaves without asking", async () => {
+      holdReport();
+      await mountEditor(EDIT);
+      expectLocked();
+      click("add-report-cancel-btn");
+      await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("reports"));
+      expect(byTest("editor-draft-leave-dialog")).toBeNull();
+    });
+
+    it("never locks a new report", async () => {
+      vi.mocked(dashboardService.list_Folders).mockReturnValue(new Promise(() => {}) as never);
+      await mountEditor("/reports/create?folder=default&type=cached");
+      expectUnlocked();
+    });
   });
 });
