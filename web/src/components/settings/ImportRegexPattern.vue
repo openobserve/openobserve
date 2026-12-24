@@ -514,10 +514,8 @@ export default defineComponent({
     };
 
     return {
-      store,
       t,
       importJson,
-      router,
       baseImportRef,
       regexPatternErrorsToDisplay,
       activeTab,
@@ -530,7 +528,6 @@ export default defineComponent({
       updateRegexPatternName,
       updateRegexPattern,
       userSelectedRegexPattern,
-      existingPatternNames,
       processJsonObject,
       validateRegexPatternInputs,
       createRegexPattern,

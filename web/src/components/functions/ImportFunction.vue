@@ -704,7 +704,6 @@ export default defineComponent({
 
     return {
       t,
-      raw,
       isJsAllowed,
       baseImportRef,
       isImporting,

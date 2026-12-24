@@ -348,7 +348,6 @@ export default defineComponent({
       onSwitch,
       minRangeRestrictionMessageVal,
       isAnimating,
-      selectedValue,
     };
   },
 });

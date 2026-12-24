@@ -275,7 +275,6 @@ export default defineComponent({
       params: "row",
       transType: "0",
     });
-    const indexOptions = ref([]);
     const { t } = useI18nTyped();
     const editorRef: any = ref(null);
     // Externally controlled so the AI bar only opens on explicit user action
@@ -284,8 +283,6 @@ export default defineComponent({
     const functionEditorNlpMode = ref(false);
     const { placeholder: vrlPlaceholder } = useVrlPlaceholder();
     const { placeholder: jsPlaceholder } = useJsPlaceholder();
-    let editorobj: any = null;
-    const isFetchingStreams = ref(false);
     const testFunctionRef = ref<typeof TestFunction>();
     const splitterModel = ref(50);
     const confirmDialogMeta = ref({
@@ -363,8 +360,6 @@ export default defineComponent({
       name: nameValue.value,
       transType: transType.value,
     }));
-
-    const streamTypes = ["logs", "metrics", "traces"];
 
     const isFunctionDataChanged = ref(false);
     watch(
@@ -640,22 +635,16 @@ export default defineComponent({
     return {
       raw,
       t,
-      emit,
       disableColor,
       beingUpdated,
       formData,
       store,
       compilationErr,
-      indexOptions,
       editorRef,
       functionAssistant,
       functionEditorNlpMode,
       vrlPlaceholder,
       jsPlaceholder,
-      editorobj,
-      streamTypes,
-      isFetchingStreams,
-      onSubmit,
       // Returned so the Options-API template can see them (a module-level import
       // is out of scope in setup()-driven templates).
       addFunctionForm,

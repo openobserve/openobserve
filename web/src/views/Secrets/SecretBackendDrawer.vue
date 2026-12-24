@@ -474,5 +474,5 @@ async function runTest() {
   }
 }
 
-defineExpose({ form, credentialState, runTest });
+defineExpose({ form, credentialState });
 </script>

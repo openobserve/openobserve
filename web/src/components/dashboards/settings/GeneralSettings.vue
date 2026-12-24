@@ -133,16 +133,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import {
-  computed,
-  defineComponent,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  nextTick,
-  watch,
-  type Ref,
-} from "vue";
+import { computed, defineComponent, onBeforeUnmount, onMounted, ref, nextTick, watch } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import { getDashboard, updateDashboard } from "@/utils/commons";
@@ -224,7 +215,6 @@ export default defineComponent({
     const showAbsoluteRangeHint = computed(
       () => selectedRefresh.value > 0 && dateTimeValue.value?.valueType === "absolute",
     );
-    const closeBtn: Ref<any> = ref(null);
     // initial timezone, which will come from the route query
     const initialTimezone: any = ref(store.state.timezone ?? null);
 
@@ -437,7 +427,6 @@ export default defineComponent({
       showAbsoluteRangeHint,
       store,
       onSubmit,
-      closeBtn,
       initialTimezone,
       dateTimeValue,
       dateTimePickerKey,

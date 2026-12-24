@@ -3218,6 +3218,8 @@ export default defineComponent({
         }
       }
 
+      promoteLoopRoots(formattedSpanMap);
+
       if (!traceTree.value.length) {
         console.warn(
           "buildTracesTree: no root spans found — trace may have missing or malformed span IDs",
@@ -3279,6 +3281,45 @@ export default defineComponent({
         }
       }
     }
+
+    // Spans whose parents form a loop hang off no root, so each loop's earliest span becomes one.
+    // It keeps its parentId, like a root whose parent is missing from the trace.
+    const promoteLoopRoots = (spansById: Record<string, any>) => {
+      const reached = new Set<string>();
+      const reach = (root: any) => {
+        const stack = [root];
+        while (stack.length) {
+          const span = stack.pop();
+          if (reached.has(span.spanId)) continue;
+          reached.add(span.spanId);
+          for (const child of span.spans) stack.push(child);
+        }
+      };
+      traceTree.value.forEach(reach);
+
+      const spans = Object.values(spansById);
+      if (reached.size === spans.length) return;
+      for (const span of spans) {
+        if (reached.has(span.spanId)) continue;
+        // Every parent of an unreached span is in the trace, so the climb ends inside the loop.
+        const climbed = new Set<string>();
+        let member = span;
+        while (!climbed.has(member.spanId)) {
+          climbed.add(member.spanId);
+          member = spansById[member.parentId];
+        }
+        let root = member;
+        let next = spansById[member.parentId];
+        while (next !== member) {
+          if (next.startTimeUs < root.startTimeUs) root = next;
+          next = spansById[next.parentId];
+        }
+        const parent = spansById[root.parentId];
+        parent.spans = parent.spans.filter((child: any) => child !== root);
+        traceTree.value.push(root);
+        reach(root);
+      }
+    };
 
     let index = 0;
     // Pre-order rows, post-order totals; an explicit stack, so trace depth never bounds the call stack.

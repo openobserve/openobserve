@@ -130,7 +130,6 @@ export default defineComponent({
     const topErrorResources = ref([]);
     const variablesData = ref({ isVariablesLoading: true, values: [] });
 
-    const refDateTime: any = ref(null);
     const refreshInterval = ref(0);
     const topCount = 10;
     const isLoading: Ref<boolean[]> = ref([]);
@@ -304,7 +303,6 @@ export default defineComponent({
       showEmptyState,
       t,
       store,
-      refDateTime,
       refreshInterval,
       viewOnly,
       eventLog,
@@ -315,7 +313,6 @@ export default defineComponent({
       apiDashboard,
       isLoading,
       apiDashboardChartsRef,
-      updateLayout,
       getTopSlowResources,
       getTopHeavyResources,
       getTopErrorResources,

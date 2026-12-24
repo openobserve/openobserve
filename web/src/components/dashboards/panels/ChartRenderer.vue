@@ -1813,7 +1813,6 @@ export default defineComponent({
       hoveredSeriesState,
       handleNativeContextMenu,
       onChartMouseLeave,
-      reportPointerTime,
       get chart() {
         return chart;
       },

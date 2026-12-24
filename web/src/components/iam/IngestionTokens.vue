@@ -682,7 +682,6 @@ export default defineComponent({
     ]);
 
     return {
-      store,
       t,
       tokens,
       loading,
@@ -696,7 +695,6 @@ export default defineComponent({
       showRevealedDialog,
       revealedToken,
       revealedBasicAuth,
-      fetchTokens,
       refreshTokens,
       createToken,
       createTokenSchema,

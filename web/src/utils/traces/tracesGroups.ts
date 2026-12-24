@@ -24,6 +24,7 @@ const SPARK_BUCKETS = 24;
 // histogram() bins from date_bin's origin, 2001-01-01T00:00:00Z (config/src/meta/histogram_origin.rs).
 const HISTOGRAM_ORIGIN_US = 978_307_200_000_000;
 
+const SERVER_COLUMNS = new Set(["_timestamp", "_all", "_all_values", "_original"]);
 const TEXT_TYPES = new Set(["Utf8", "LargeUtf8", "Utf8View"]);
 
 export type GroupsSortKey = "value" | "spans" | "errors" | "error_pct" | "p50" | "p95" | "p99";
@@ -75,6 +76,19 @@ export interface SparklinePlan {
 
 export function isTextType(dataType: unknown): boolean {
   return TEXT_TYPES.has(String(dataType));
+}
+
+/** Only the server's own columns are left out; IDs and times are the user's data, so they stay. */
+export function isGroupableField(
+  name: string,
+  config: { timestamp_column?: string; all_fields_name?: string } | undefined,
+): boolean {
+  return (
+    name !== config?.timestamp_column &&
+    name !== config?.all_fields_name &&
+    !name.startsWith("_o2_") &&
+    !SERVER_COLUMNS.has(name)
+  );
 }
 
 export function isGroupsSortKey(value: unknown): value is GroupsSortKey {

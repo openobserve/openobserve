@@ -608,7 +608,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               class="bg-card-glass-bg flex"
               :style="{ height: contentHeight, overflow: 'hidden' }"
             >
-              <div class="scroll flex h-full min-w-0 flex-1 flex-col">
+              <div
+                class="flex h-full min-w-0 flex-1 flex-col overflow-y-auto"
+                data-test="panel-editor-custom-chart-scroll"
+              >
                 <div
                   v-if="isMobile"
                   class="border-border-default flex items-center border-b px-2 py-1.5"
@@ -760,7 +763,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <!-- eslint-disable local/no-hardcoded-px -- mixed with vh/vw — vh tracks the window while rem tracks font-size; keep the expression unit-consistent -->
                 <div
                   v-if="resolvedConfig.showQueryEditor"
-                  class="flex flex-col"
+                  class="flex shrink-0 flex-col"
                   :style="{
                     height: 'calc(100vh - var(--navbar-height) - 144px)',
                   }"
