@@ -19113,6 +19113,10 @@
       "turns": "sıralar",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "İzi görüntüle",
+      "prevSession": "Önceki oturum",
+      "nextSession": "Sonraki oturum",
+      "positionOfTotal": "{current} / {total}",
+      "stepFailed": "Listedeki diğer oturumlar yüklenemedi. Tekrar deneyin.",
       "filters": {
         "status": "Durum",
         "model": "Modeli",

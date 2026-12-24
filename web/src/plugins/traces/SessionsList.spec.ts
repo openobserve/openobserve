@@ -70,6 +70,8 @@ vi.mock("./composables/useSessions", () => ({
     agentsOrg: mockAgentsOrg,
     agentsWindow: mockAgentsWindow,
     fetchPage: mockFetchPage,
+    keepScroll: vi.fn(),
+    takeScroll: () => 0,
     cancelAll: mockCancelAll,
   })),
 }));
@@ -137,6 +139,7 @@ vi.mock("@/lib/core/Table/OTable.vue", () => ({
       "sortFieldMap",
     ],
     emits: ["row-click", "sort-change"],
+    methods: { getScrollTop: () => 0 },
     // Mirrors the OTable contract the component relies on: a loading state, one
     // row per item, the `#empty` slot when there are no rows, and a footer that
     // surfaces the server-side total (the old count pill now lives here).
@@ -236,6 +239,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import SessionsList from "./SessionsList.vue";
 import { buildAgentSessionFilter } from "./llmAgentFilter";
+import { sessionNavPosition } from "./composables/useSessionNavContext";
 import { COL } from "@/lib/core/Table/OTable.types";
 import AiScopeBar from "@/enterprise/components/AIObservability/AiScopeBar.vue";
 import config from "@/aws-exports";
@@ -1466,5 +1470,42 @@ describe("SessionsList — cancel and the back-navigation cache", () => {
     await flushPromises();
     expect(mockFetchPage).not.toHaveBeenCalled();
     expect(wrapper.find("[data-session-id='sess-old']").exists()).toBe(true);
+  });
+});
+
+describe("SessionsList — opening a session", () => {
+  async function openLoadedList() {
+    mockRouteQuery = { type: "stream", stream: "test-stream" };
+    mockHasLoadedOnce.value = true;
+    mockLoadedOrg.value = "test-org";
+    mockSessions.value = ["s-0", "s-1"].map((sessionId) =>
+      makeSession({ sessionId, firstUserMessage: "Hello" }),
+    );
+    mockTotal.value = 22;
+    return mountComponent({ ...defaultProps, detailRouteName: "aiSessionDetails" });
+  }
+
+  it("hands the stepper the page, window and place of the row that was opened", async () => {
+    mockCurrentPage.value = 2;
+    mockLoadedStartTime.value = 1500;
+    mockLoadedEndTime.value = 2500;
+    const list = await openLoadedList();
+    await list.find('[data-session-id="s-1"]').trigger("click");
+    const scope = { orgId: "test-org", stream: "test-stream", startTime: 1500, endTime: 2500 };
+    expect(sessionNavPosition({ ...scope, sessionId: "s-1" })).toEqual({
+      current: 22,
+      total: 22,
+      hasPrev: true,
+      hasNext: false,
+    });
+    // The page of the session reads the same window, so its place in the list is found.
+    expect(mockRouterPush.mock.lastCall?.[0].query).toMatchObject({ from: 1500, to: 2500 });
+  });
+
+  it("opens no row of the previous query while the next one loads", async () => {
+    const list = await openLoadedList();
+    mockLoading.value = true;
+    list.findComponent({ name: "OTable" }).vm.$emit("row-click", mockSessions.value[0]);
+    expect(mockRouterPush).not.toHaveBeenCalled();
   });
 });

@@ -19113,6 +19113,10 @@
       "turns": "جولات",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "عرض التتبع",
+      "prevSession": "الجلسة السابقة",
+      "nextSession": "الجلسة التالية",
+      "positionOfTotal": "{current} من {total}",
+      "stepFailed": "تعذر تحميل المزيد من الجلسات في القائمة. حاول مرة أخرى.",
       "filters": {
         "status": "الحالة",
         "model": "النموذج",

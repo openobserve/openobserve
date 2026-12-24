@@ -19113,6 +19113,10 @@
       "turns": "omdraaien",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "Trace bekijken",
+      "prevSession": "Vorige sessie",
+      "nextSession": "Volgende sessie",
+      "positionOfTotal": "{current} van {total}",
+      "stepFailed": "Kan niet meer sessies uit de lijst laden. Probeer het opnieuw.",
       "filters": {
         "status": "Status",
         "model": "Model",

@@ -17,13 +17,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="session-details-page h-[calc(100vh-2.6rem)]">
     <!-- Only the session read decides; its spans load after the turns are already shown. -->
-    <AiCancelView :is-loading="refreshing" :view-key="sessionId" @refresh="load">
+    <AiCancelView :is-loading="refreshing" :view-key="identity" @refresh="load">
       <OPageLayout
         class="session-details bg-card-glass-bg"
         data-test="session-detail-header"
         :title="t('traces.sessionDetail.pageTitle')"
         title-min-width="content"
         trail-min-width
+        overflow-first
+        overflow-breakpoint="lg"
         :back="{
           label: t('aiObservability.nav.sessions'),
           onClick: goBack,
@@ -41,6 +43,54 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
 
         <template #actions>
+          <div v-if="navPosition" class="flex items-center gap-1" data-test="session-nav-stepper">
+            <OButton
+              variant="outline"
+              size="icon-sm"
+              icon-left="chevron-left"
+              :disabled="!navPosition.hasPrev"
+              :loading="stepping === -1"
+              :aria-label="t('traces.sessionDetail.prevSession')"
+              data-test="session-nav-prev"
+              @click="stepSession(-1)"
+            >
+              <OTooltip :content="t('traces.sessionDetail.prevSession')" />
+            </OButton>
+            <span
+              v-if="navPosition.total !== null"
+              class="text-text-secondary px-1.5 text-xs font-medium tabular-nums"
+              data-test="session-nav-position"
+            >
+              {{
+                t("traces.sessionDetail.positionOfTotal", {
+                  current: navPosition.current,
+                  total: navPosition.total,
+                })
+              }}
+            </span>
+            <OButton
+              variant="outline"
+              size="icon-sm"
+              icon-left="chevron-right"
+              :disabled="!navPosition.hasNext"
+              :loading="stepping === 1"
+              :aria-label="t('traces.sessionDetail.nextSession')"
+              data-test="session-nav-next"
+              @click="stepSession(1)"
+            >
+              <OTooltip :content="t('traces.sessionDetail.nextSession')" />
+            </OButton>
+          </div>
+          <AiRefreshControls
+            data-test="session-detail"
+            :is-loading="refreshing || sessionSpansLoading"
+            :last-run-at="lastRunAt"
+            @refresh="load"
+            @cancel="cancel"
+          />
+        </template>
+
+        <template v-if="hasOverflowActions" #actions-overflow>
           <template v-if="canAnnotateContext && queuesAccess.visible">
             <OTooltip v-if="aiObsLock.locked.value" :content="aiObsLock.lockedReason.value">
               <span class="inline-flex">
@@ -104,19 +154,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             {{ t("onlineEvals.manualEvaluation.titles.session") }}
           </OButton>
-          <AiRefreshControls
-            data-test="session-detail"
-            :is-loading="refreshing || sessionSpansLoading"
-            :last-run-at="lastRunAt"
-            @refresh="load"
-            @cancel="cancel"
-          />
         </template>
 
         <!-- Scrollable body — owns its own scroll so the header above stays fixed.
          Pads itself horizontally (the card has no px) so focus rings on edge
          controls aren't clipped by the scroll container's overflow. -->
-        <div class="px-page-edge flex min-h-0 flex-1 flex-col overflow-y-auto pt-2.5">
+        <div
+          ref="pageScrollRef"
+          class="px-page-edge flex min-h-0 flex-1 flex-col overflow-y-auto pt-2.5"
+        >
           <!-- A phone's title row has no room for the ids, so they lead the body in full. -->
           <div v-if="detail && isMobile" class="flex min-w-0 flex-wrap gap-2 pb-2.5">
             <SessionIdentityChips
@@ -803,9 +849,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                 <OButton
                                   variant="outline"
                                   size="sm"
+                                  :data-test="`session-turn-view-trace-${trace.traceId}`"
                                   @click="openTrace(trace.traceId)"
                                 >
-                                  <OIcon name="open-in-new" size="xs" class="me-1" />
                                   {{ t("traces.sessionDetail.openInTraceExplorer") }}
                                 </OButton>
                               </div>
@@ -1184,6 +1230,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :start-time="sessionEvaluationRange.startTime"
       :end-time="sessionEvaluationRange.endTime"
     />
+    <AiTraceDrawer v-model:open="traceDrawerOpen" :trace="drawerTrace" />
   </div>
 </template>
 
@@ -1199,7 +1246,7 @@ import {
   defineAsyncComponent,
   watch,
 } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from "vue-router";
 import useSmartBack from "@/composables/useSmartBack";
 import { useStore } from "vuex";
 import { copyToClipboard } from "@/utils/clipboard";
@@ -1212,6 +1259,14 @@ import {
   type SessionTraceRow,
   type TurnDetail,
 } from "./composables/useSessions";
+import {
+  findAdjacentSession,
+  sessionNavPosition,
+  type SessionNavScope,
+} from "./composables/useSessionNavContext";
+import { pendingRoute, trackPendingNavigation } from "@/utils/pendingNavigation";
+import AiTraceDrawer from "./AiTraceDrawer.vue";
+import type { AiDrawerTrace } from "./AiTraceDrawer.types";
 import {
   addCacheUse,
   buildTurnDetail,
@@ -1271,9 +1326,11 @@ const { t } = useI18nTyped();
 const { isMobile } = useBreakpoint();
 const route = useRoute();
 const router = useRouter();
+trackPendingNavigation(router);
 const store = useStore();
 
-const { fetchSession, fetchSessionSpans, cancelAll } = useSessions();
+const { fetchSession, fetchSessionSpans, fetchListPage, cancelAll } = useSessions();
+const pageScrollRef = ref<HTMLElement | null>(null);
 const detail = ref<SessionDetail | null>(null);
 const traces = shallowRef<SessionTraceRow[]>([]);
 const loading = ref(false);
@@ -1298,6 +1355,16 @@ const orgIdentifier = computed(
     store.state.selectedOrganization?.identifier ||
     "",
 );
+const orgId = computed(() => store.state.selectedOrganization?.identifier || "default");
+/** What the page shows. Its data is read for the selected organization, which the URL can lag behind. */
+const identity = computed<SessionNavScope>(() => ({
+  orgId: orgId.value,
+  stream: streamName.value,
+  startTime: startTime.value,
+  endTime: endTime.value,
+  sessionId: sessionId.value,
+}));
+const navPosition = computed(() => sessionNavPosition(identity.value));
 const sessionEvaluationRange = computed(() => {
   const firstSeenNanos = Number(detail.value?.firstSeenMicros);
   const durationNanos = Number(detail.value?.durationNanos);
@@ -1363,6 +1430,12 @@ const queuesAccess = useLockedAffordance("queues");
 const aiObsLock = useLicenseLock("ai_observability");
 const evaluationsAccess = useLockedAffordance("evaluations");
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
+const hasOverflowActions = computed(
+  () =>
+    (canAnnotateContext.value && queuesAccess.value.visible) ||
+    (aiObsLock.locked.value && evaluationsAccess.value.visible && evaluateContextReady.value) ||
+    canManualEvaluate.value,
+);
 
 // Pages load newest first; offset keeps turn numbers stable when older turns load.
 const turnOffset = computed(() => Math.max(0, (detail.value?.turns ?? 0) - traces.value.length));
@@ -2055,10 +2128,10 @@ function setViewMode(mode: unknown) {
   if (mode === "pretty") loadSessionSpans();
 }
 
-// ThreadView emits the clicked span — open its trace in the trace explorer.
+// ThreadView emits the clicked span: open its trace on that span.
 function onSpanSelected(spanId: string) {
   const span = sessionSpans.value.find((s) => s.span_id === spanId);
-  if (span?.trace_id) openTrace(String(span.trace_id));
+  if (span?.trace_id) openTrace(String(span.trace_id), spanId);
 }
 
 // ── Right-rail hotspots ────────────────────────────────────────────────────
@@ -2191,17 +2264,47 @@ function resetErrorFilter() {
   sortDir.value = "asc";
 }
 
-function openTrace(traceId: string) {
-  router.push({
-    name: "traceDetails",
-    query: {
-      stream: streamName.value,
-      trace_id: traceId,
-      from: sessionEvaluationRange.value.startTime,
-      to: sessionEvaluationRange.value.endTime,
-      org_identifier: store.state.selectedOrganization?.identifier,
-    },
-  });
+const traceDrawerOpen = ref(false);
+const drawerTrace = ref<AiDrawerTrace | null>(null);
+function openTrace(traceId: string, spanId?: string) {
+  drawerTrace.value = {
+    traceId,
+    stream: streamName.value,
+    startTime: sessionEvaluationRange.value.startTime,
+    endTime: sessionEvaluationRange.value.endTime,
+    ...(spanId ? { spanId } : {}),
+  };
+  traceDrawerOpen.value = true;
+}
+
+/** The direction whose next list page is being read, or 0. */
+const stepping = ref<-1 | 0 | 1>(0);
+async function stepSession(delta: -1 | 1) {
+  if (stepping.value) return;
+  const from = identity.value;
+  // This page stays on screen while the code of the next one loads; a late step must not cancel the way there.
+  const leavingBefore = pendingRoute();
+  const wanted = () => {
+    const leaving = pendingRoute();
+    return !unmounted && identity.value === from && (!leaving || leaving === leavingBefore);
+  };
+  stepping.value = delta;
+  try {
+    const target = await findAdjacentSession(from, delta, fetchListPage, wanted);
+    if (!target || !wanted()) return;
+    const failure = await router.replace({
+      name: route.name ?? undefined,
+      query: { ...route.query, session_id: target.id, user_id: target.userId || undefined },
+    });
+    // A guard that says no makes the router resolve, not reject.
+    if (isNavigationFailure(failure, NavigationFailureType.aborted)) throw failure;
+  } catch (e: unknown) {
+    if (!wanted() || isCancelledRequest(e)) return;
+    console.error("Session step error:", e);
+    toast({ variant: "error", message: t("traces.sessionDetail.stepFailed") });
+  } finally {
+    stepping.value = 0;
+  }
 }
 
 function formatTime(nanos: number): string {
@@ -2311,6 +2414,25 @@ function cancel() {
     if (!loaded.has(traceId)) spansRequested.delete(traceId);
   }
 }
+
+// The route keeps this page mounted when only its query changes, so another session starts clean.
+watch(identity, () => {
+  cancel();
+  detail.value = null;
+  traces.value = [];
+  hasOlderTurns.value = false;
+  lastRunAt.value = null;
+  sessionSpans.value = [];
+  spansRequested.clear();
+  spansFailed.value = new Set();
+  for (const traceId of Object.keys(expandedTurns)) delete expandedTurns[traceId];
+  revealedHarness.value = new Set();
+  manualEvaluationOpen.value = false;
+  traceDrawerOpen.value = false;
+  resetErrorFilter();
+  if (pageScrollRef.value) pageScrollRef.value.scrollTop = 0;
+  void load();
+});
 
 // Real history back, when there is one, instead of a hand-built push: the
 // list's own URL (filters, page, stream/agent mode) round-trips exactly as

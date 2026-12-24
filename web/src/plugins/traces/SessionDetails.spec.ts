@@ -99,6 +99,10 @@ vi.mock("./ThreadToolCalls.vue", () => ({
   },
 }));
 
+vi.mock("./AiTraceDrawer.vue", () => ({
+  default: { name: "AiTraceDrawer", props: ["open", "trace"], template: "<div />" },
+}));
+
 vi.mock("vue-router", () => ({
   useRoute: vi.fn(() => ({ query: mockRouteQuery, name: mockRouteName })),
   useRouter: vi.fn(() => ({ push: mockRouterPush, back: mockRouterBack })),
@@ -1400,24 +1404,20 @@ describe("SessionDetails — Pretty view without spans", () => {
 });
 
 describe("SessionDetails — navigation", () => {
-  it("'open in trace explorer' button opens the selected trace", async () => {
+  it("opens a turn's trace beside the session, and a clicked span's trace on that span", async () => {
     const wrapper = await mountComponent();
     await expandTurn(wrapper);
+    const drawer = () => wrapper.findComponent({ name: "AiTraceDrawer" });
 
-    // Find the "open in trace explorer" button in the expanded turn body.
-    const buttons = wrapper.findAll(".o-button");
-    const explorerBtn = buttons.find(
-      (b) =>
-        b.text().includes("traces.sessionDetail.openInTraceExplorer") ||
-        b.text().includes("openInTraceExplorer"),
-    );
-    expect(explorerBtn).toBeTruthy();
-    await explorerBtn!.trigger("click");
+    await wrapper.find('[data-test="session-turn-view-trace-trace-xyz"]').trigger("click");
+    expect(drawer().props("open")).toBe(true);
+    expect(drawer().props("trace")).toMatchObject({ traceId: "trace-xyz", stream: "test-stream" });
+    expect(drawer().props("trace")).not.toHaveProperty("spanId");
 
-    expect(mockRouterPush).toHaveBeenCalled();
-    const pushArg = mockRouterPush.mock.calls[0][0];
-    expect(pushArg.name).toBe("traceDetails");
-    expect(pushArg.query.trace_id).toBe("trace-xyz");
+    wrapper.findComponent({ name: "ThreadToolCalls" }).vm.$emit("spanSelected", "span-1");
+    await flushPromises();
+    expect(drawer().props("trace")).toMatchObject({ traceId: "trace-xyz", spanId: "span-1" });
+    expect(mockRouterPush).not.toHaveBeenCalled();
   });
 
   it("back button returns to the traces sessions tab when there's no history to pop", async () => {

@@ -19113,6 +19113,10 @@
       "turns": "giros",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "Ver traza",
+      "prevSession": "Sesión anterior",
+      "nextSession": "Siguiente sesión",
+      "positionOfTotal": "{current} de {total}",
+      "stepFailed": "No se pudieron cargar más sesiones de la lista. Inténtelo de nuevo.",
       "filters": {
         "status": "Estado",
         "model": "modelo",

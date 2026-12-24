@@ -19113,6 +19113,10 @@
       "turns": "lượt",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "Xem trace",
+      "prevSession": "Phiên trước",
+      "nextSession": "Phiên tiếp theo",
+      "positionOfTotal": "{current} / {total}",
+      "stepFailed": "Không thể tải thêm phiên trong danh sách. Hãy thử lại.",
       "filters": {
         "status": "Trạng thái",
         "model": "Mô hình",

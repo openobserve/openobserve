@@ -361,6 +361,7 @@ import { replaceRouteQuery } from "@/utils/url/replaceRouteQuery";
 import AiNoAgentIdentityBanner from "@/enterprise/components/AIObservability/AiNoAgentIdentityBanner.vue";
 import AiAgentsLoadError from "@/enterprise/components/AIObservability/AiAgentsLoadError.vue";
 import { useSessions, type SessionRow } from "./composables/useSessions";
+import { registerSessionList } from "./composables/useSessionNavContext";
 import SqlFilterBuilder from "@/components/filterBar/SqlFilterBuilder.vue";
 import { toFilterFields, type FilterField } from "@/utils/query/filterBar";
 import { parseSqlFilter } from "@/utils/query/filterBarParser";
@@ -431,6 +432,8 @@ const {
   agentsOrg,
   agentsWindow,
   fetchPage,
+  keepScroll,
+  takeScroll,
   cancelAll,
 } = useSessions();
 
@@ -1015,6 +1018,8 @@ async function loadSessions(
     !loading.value &&
     loadedPageFits(orgId, range)
   ) {
+    const scrollTop = takeScroll();
+    if (scrollTop) tableRef.value?.setScrollTop(scrollTop);
     const cachedStart = loadedStartTime.value ?? start;
     const cachedEnd = loadedEndTime.value ?? end;
     if (
@@ -1213,6 +1218,22 @@ const rowsWindow = computed(() => ({
 }));
 
 function handleRowClick(row: SessionRow) {
+  // The rows still belong to the previous query, and so would the list the stepper follows.
+  if (loading.value) return;
+  registerSessionList({
+    orgId: currentOrg(),
+    stream: effectiveStream.value,
+    startTime: rowsWindow.value.start,
+    endTime: rowsWindow.value.end,
+    pageSize: rowsPerPage.value,
+    filter: sessionFilter.value,
+    sortBy: sortBy.value,
+    sortOrder: sortOrder.value,
+    page: currentPage.value,
+    sessions: sessions.value.map(({ sessionId, userId }) => ({ id: sessionId, userId })),
+    total: hasMore.value ? null : total.value,
+    hasMore: hasMore.value,
+  });
   emit("sessionSelected", row);
   router.push({
     name: props.detailRouteName || "sessionDetails",
@@ -1259,7 +1280,10 @@ onMounted(() => {
   ensureStreamsLoaded();
 });
 
-onBeforeUnmount(cancel);
+onBeforeUnmount(() => {
+  keepScroll(tableRef.value?.getScrollTop() ?? 0);
+  cancel();
+});
 
 useShortcuts([
   {

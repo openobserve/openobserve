@@ -1194,6 +1194,43 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
     <div
       v-else-if="
+        mode === 'embedded' &&
+        shouldFetchData &&
+        (searchObj.data.traceDetails.isLoadingTraceDetails ||
+          searchObj.data.traceDetails.isLoadingTraceMeta)
+      "
+      class="flex h-full flex-col gap-3 p-4"
+      data-test="trace-details-embedded-skeleton"
+    >
+      <OSkeleton type="rect" animation="wave" class="rounded-default h-8 w-56" />
+      <div class="flex flex-col gap-2">
+        <OSkeleton
+          v-for="n in 8"
+          :key="n"
+          type="rect"
+          animation="wave"
+          class="rounded-default h-7 w-full"
+        />
+      </div>
+    </div>
+    <div
+      v-else-if="mode === 'embedded' && embeddedLoadError"
+      class="flex h-full items-center justify-center p-6"
+      data-test="trace-details-embedded-error"
+    >
+      <OEmptyState
+        size="block"
+        illustration="broken-panel"
+        variant="error"
+        :title="t('traces.traceDetails.traceNotFound', { traceId: effectiveTraceId })"
+        :action-label="t('traces.sessionDetail.retry')"
+        action-icon="refresh"
+        action-id="retry"
+        @action="retryEmbeddedLoad"
+      />
+    </div>
+    <div
+      v-else-if="
         shouldFetchData &&
         (searchObj.data.traceDetails.isLoadingTraceDetails ||
           searchObj.data.traceDetails.isLoadingTraceMeta)
@@ -1386,9 +1423,11 @@ import {
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
@@ -1682,9 +1721,11 @@ export default defineComponent({
     OToggleGroup,
     OToggleGroupItem,
     OButton,
+    OEmptyState,
     OBanner,
     ODrawer,
     OIcon,
+    OSkeleton,
     ThreadView,
     TraceLanes,
     TraceScoreChips: defineAsyncComponent(
@@ -1713,6 +1754,7 @@ export default defineComponent({
 
     const traceTree: any = ref([]);
     const spanMap: any = ref({});
+    const embeddedLoadError = ref(false);
     const initialTraceTab = (llm = false): TraceTabValue =>
       props.ignoreSavedTab
         ? llm
@@ -2616,9 +2658,7 @@ export default defineComponent({
 
     watch([() => props.traceIdProp, () => props.streamNameProp], ([newTraceId]) => {
       if (props.mode === "embedded" && newTraceId && shouldFetchData.value) {
-        resetTraceDetails();
-        setupTraceDetails();
-        if (props.spanIdProp) updateSelectedSpan(props.spanIdProp);
+        retryEmbeddedLoad();
       }
     });
 
@@ -2734,6 +2774,7 @@ export default defineComponent({
 
     const resetTraceDetails = () => {
       resetPaging();
+      embeddedLoadError.value = false;
       zoomWindow = undefined;
       treeBuildPending = false;
       traceTree.value = [];
@@ -3299,9 +3340,16 @@ export default defineComponent({
       },
     });
 
+    function retryEmbeddedLoad() {
+      resetTraceDetails();
+      setupTraceDetails();
+      if (props.spanIdProp) updateSelectedSpan(props.spanIdProp);
+    }
+
     const showTraceDetailsError = () => {
       if (props.mode === "embedded") {
-        // The host page stays put; the notice is enough.
+        embeddedLoadError.value = true;
+        // The host page stays put; the drawer error state and notice surface the failure.
         showErrorNotification(
           t("traces.traceDetails.traceNotFound", { traceId: effectiveTraceId.value }),
         );
@@ -4378,6 +4426,8 @@ export default defineComponent({
       traceMetadata,
       formatLargeNumber,
       updateActiveTab,
+      embeddedLoadError,
+      retryEmbeddedLoad,
     };
   },
 });

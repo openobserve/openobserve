@@ -55,6 +55,8 @@ vi.mock("./composables/useSessions", () => ({
     agentsError: ref(null),
     agentsOrg: ref(null),
     fetchPage: vi.fn(),
+    keepScroll: vi.fn(),
+    takeScroll: () => 0,
     cancelAll: vi.fn(),
   }),
 }));

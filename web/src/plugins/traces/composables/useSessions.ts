@@ -19,7 +19,9 @@ import { ref, shallowRef } from "vue";
 import { useStore } from "vuex";
 import sessionsService, { type SessionSortField, type SessionSortOrder } from "@/services/sessions";
 import { type GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
+import { onQueryPurge } from "@/composables/query/queryClient";
 import type { AgentsLoadError } from "@/enterprise/composables/useAgentScope";
+import type { SessionListPage, SessionListQuery } from "./useSessionNavContext";
 import { isCancelledRequest, useLLMStreamQuery } from "./useLLMStreamQuery";
 import { compactSql } from "../config/llmInsightsPanels";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
@@ -236,6 +238,36 @@ const searchFilter = ref("");
 // a slow first run can never overwrite the newer result. Last request wins.
 let fetchSeq = 0;
 let activePage: AbortController | undefined;
+// Where the list was scrolled to when it was left. It belongs to the rows it showed: any other rows start at the top.
+let leftAt: { rows: SessionRow[]; top: number } | null = null;
+function keepScroll(top: number) {
+  leftAt = { rows: sessions.value, top };
+}
+/** The kept offset, once, if the list still shows the same loaded page. */
+function takeScroll(): number {
+  const top = leftAt?.rows === sessions.value ? leftAt.top : 0;
+  leftAt = null;
+  return top;
+}
+// After an organization switch the list is built again: rows, page, error and refresh time of the last one would show
+// until the first answer, or for good when the new organization has nothing to read. `loadedOrg` stays: SessionsList
+// compares it to drop the filter of the last organization.
+onQueryPurge(() => {
+  activePage?.abort();
+  leftAt = null;
+  sessions.value = [];
+  total.value = 0;
+  hasMore.value = false;
+  hasLoadedOnce.value = false;
+  error.value = null;
+  lastRunAt.value = null;
+  loadedStartTime.value = null;
+  loadedEndTime.value = null;
+  loadedRangeKey.value = null;
+  loadedStream.value = null;
+  loadedAgentFilter.value = null;
+  currentPage.value = 1;
+});
 // Agent-filter list is loaded lazily by `loadSessions` (agent mode only), so it
 // lives here too — otherwise a back-navigation, which skips that load, would
 // reset `agentsLoaded` to false and strand the agent picker on its skeleton.
@@ -390,6 +422,35 @@ export function useSessions() {
         loading.value = false;
       }
     }
+  }
+
+  /** One more page of the list a session was opened from, for the stepper; `page` counts from 1. */
+  async function fetchListPage(query: SessionListQuery, page: number): Promise<SessionListPage> {
+    const res = await runCancellable(
+      (ctx) =>
+        sessionsService.list({
+          orgId: query.orgId,
+          streamName: query.stream,
+          startTime: query.startTime,
+          endTime: query.endTime,
+          page: page - 1,
+          pageSize: query.pageSize,
+          filter: query.filter,
+          sortBy: query.sortBy,
+          sortOrder: query.sortOrder,
+          ...ctx,
+        }),
+      { onServer: true },
+    );
+    const hasMore = res.data?.has_more ?? false;
+    return {
+      sessions: (res.data?.hits ?? []).map((h) => ({
+        id: h.session_id,
+        userId: h.user_ids?.[0] ?? "",
+      })),
+      total: hasMore ? null : Number(res.data?.total) || null,
+      hasMore,
+    };
   }
 
   /** Fetch one page of a session's turns, newest first; `total` is the session's turn count. */
@@ -725,6 +786,9 @@ export function useSessions() {
     agentsOrg,
     agentsWindow,
     fetchPage,
+    fetchListPage,
+    keepScroll,
+    takeScroll,
     fetchSession,
     fetchTurnDetail,
     fetchSessionSpans,
