@@ -23,7 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     bleed
   >
     <div
-      class="px-page-edge border-border-default flex shrink-0 items-center gap-2 border-b py-2 max-md:flex-wrap"
+      class="px-page-edge border-border-default flex shrink-0 flex-wrap items-center gap-2 border-b py-2"
       data-test="rum-performance-toolbar"
     >
       <FeatureLockExempt class="contents">
@@ -46,7 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OToggleGroup>
       </FeatureLockExempt>
       <div
-        class="ms-auto flex shrink-0 items-center gap-2 max-md:max-w-full max-md:shrink max-md:flex-wrap max-md:justify-end max-md:[&_.date-time-label]:hidden"
+        class="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2 max-md:[&_.date-time-label]:hidden"
       >
         <template v-if="versionsEnabled">
           <DeployMarkersUnavailable @retry="refreshData" />

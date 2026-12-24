@@ -23,12 +23,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <article
       v-for="card in cards"
       :key="card.key"
-      class="bg-card-glass-bg rounded-default border-border-default flex min-w-0 flex-col items-start border px-2.5 py-1.5 max-md:px-1.5"
+      class="bg-card-glass-bg rounded-default border-border-default flex min-w-0 flex-col items-start border px-2.5 py-1.5 max-md:justify-between max-md:px-1.5"
       :title="isMobile ? card.caption : undefined"
       :data-test="`rum-errors-kpi-${card.key}-card`"
     >
       <span
-        class="text-text-label max-md:text-3xs flex items-center gap-1.5 text-xs font-medium tracking-wide uppercase max-md:block max-md:w-full max-md:truncate max-md:tracking-normal max-md:normal-case"
+        class="text-text-label max-md:text-3xs flex items-center gap-1.5 text-xs font-medium tracking-wide uppercase max-md:block max-md:w-full max-md:leading-tight max-md:tracking-normal max-md:normal-case"
       >
         {{ card.label }}
         <OTag
