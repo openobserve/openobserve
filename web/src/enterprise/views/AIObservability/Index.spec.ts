@@ -154,10 +154,10 @@ const ALL_ITEM_KEYS = [
   "scorers",
   "discovery",
   "queues",
+  "experiments",
   "datasets",
   "prompts",
   "playground",
-  "experiments",
 ];
 
 // Listed in the menu at the rail's foot, not as rail rows.
