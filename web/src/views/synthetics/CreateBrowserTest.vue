@@ -1535,6 +1535,7 @@ const {
   environmentsLoaded: sharedEnvironmentsLoaded,
   refreshing: sharedVariablesRefreshing,
   refresh: fetchSharedVariables,
+  knownNamesFor,
 } = useSharedVariables();
 onMounted(fetchSharedVariables);
 
@@ -2335,6 +2336,7 @@ function onClearResults() {
               :folders-loading="foldersLoading"
               :validation-errors="{ ...validationErrors, ...reentryErrors }"
               :variable-suggestions="variableSuggestions"
+              :known-variables="knownNamesFor(check)"
               :allow-private-locations="privateLocationsEnabled"
               :target-hint="targetHint"
               :variables-panel-open="variablesPanelOpen"

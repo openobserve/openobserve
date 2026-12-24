@@ -62,6 +62,7 @@ import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vu
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import CheckConfigure from "@/components/synthetics/configure/CheckConfigure.vue";
+import { useSharedVariables } from "@/components/synthetics/variables/useSharedVariables";
 import { makeProtocolCheckSaveSchema } from "@/components/synthetics/CreateProtocolCheck.schema";
 import AgentSetupDrawer from "@/components/synthetic-monitoring/AgentSetupDrawer.vue";
 import CreateBrowserTestSkeleton from "@/components/synthetics/CreateBrowserTestSkeleton.vue";
@@ -288,6 +289,8 @@ async function openAgentSetup(locationId?: string) {
   }
 }
 
+const { refresh: fetchSharedVariables, knownNamesFor } = useSharedVariables();
+
 async function loadDestinations(force = false) {
   try {
     const options = destinationsQuery(
@@ -429,6 +432,7 @@ onMounted(async () => {
   fetchFolders();
   fetchLocations();
   loadDestinations();
+  void waitForOrgIdentifier().then(fetchSharedVariables);
 
   if (props.editId) {
     if (await loadForEdit(props.editId)) await checkDraft.start();
@@ -553,6 +557,7 @@ async function saveCheck() {
             :folders="pickerFolders"
             :folders-loading="foldersLoading"
             :validation-errors="{ ...validationErrors, ...reentryErrors }"
+            :known-variables="knownNamesFor(check)"
             :allow-private-locations="privateLocationsEnabled"
             class="w-full!"
             @refresh:destinations="loadDestinations(true)"

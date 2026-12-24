@@ -29,6 +29,8 @@ const {
   mockServiceCreate,
   mockServiceUpdate,
   mockServiceGet,
+  mockServiceListEnvironments,
+  mockServiceListGlobalVariables,
   mockRouterPush,
   mockToast,
 } = vi.hoisted(() => ({
@@ -38,6 +40,8 @@ const {
   mockServiceCreate: vi.fn().mockResolvedValue({ data: { id: "proto-check-1" } }),
   mockServiceUpdate: vi.fn().mockResolvedValue({}),
   mockServiceGet: vi.fn().mockResolvedValue({ data: {} }),
+  mockServiceListEnvironments: vi.fn().mockResolvedValue({ data: [] }),
+  mockServiceListGlobalVariables: vi.fn().mockResolvedValue({ data: [] }),
   mockRouterPush: vi.fn(),
   mockToast: vi.fn(),
 }));
@@ -67,6 +71,8 @@ vi.mock("@/services/synthetics", async (importOriginal) => {
       create: mockServiceCreate,
       update: mockServiceUpdate,
       get: mockServiceGet,
+      listEnvironments: mockServiceListEnvironments,
+      listGlobalVariables: mockServiceListGlobalVariables,
     },
   });
 });
@@ -138,6 +144,7 @@ const baseStubs = {
       "folders",
       "class",
       "validationErrors",
+      "knownVariables",
     ],
   },
   CreateBrowserTestSkeleton: {
@@ -315,6 +322,20 @@ describe("CreateProtocolCheck", () => {
 
       expect(wrapper.find('[data-test="synthetics-ssh-config"]').exists()).toBe(true);
     });
+  });
+
+  it("passes the names the target may use, and still saves with an undefined one", async () => {
+    mockToast.mockReturnValue(() => {});
+    mockServiceListGlobalVariables.mockResolvedValueOnce({ data: [{ name: "HOST" }] });
+    wrapper = mountPage("tcp");
+    await flushPromises();
+    await edit(wrapper, { ...validFields("tcp"), url: "{{NOPE}}:443" });
+    const configure = wrapper.findComponent({ name: "CheckConfigure" });
+    expect(configure.props("knownVariables")).toEqual(new Set(["HOST"]));
+
+    await save(wrapper);
+    expect(configure.props("validationErrors")).toEqual({});
+    expect(mockServiceCreate).toHaveBeenCalledTimes(1);
   });
 
   describe("save functionality", () => {
