@@ -63,13 +63,6 @@ pub static malloc_conf: &[u8] = b"prof:true,prof_active:true,lg_prof_sample:16\0
 #[unsafe(export_name = "malloc_conf")]
 pub static malloc_conf: &[u8] = b"prof:true,prof_active:true,lg_prof_sample:16\0";
 
-async fn flush_reporting() {
-    #[cfg(feature = "enterprise")]
-    audit::flush().await;
-
-    usage_reporting::flush().await;
-}
-
 fn main() -> Result<(), anyhow::Error> {
     create_main_runtime()?.block_on(run())
 }
@@ -300,6 +293,14 @@ async fn run() -> Result<(), anyhow::Error> {
             db::service_versions::wait_for_active_flushes().await;
             job_stopped_tx.send(()).ok();
 
+            // the queue workers live on this runtime, and local usage rows must land in the WAL
+            // before it is flushed; bounded so a stuck write cannot hold the WAL flush back
+            if tokio::time::timeout(Duration::from_secs(15), usage_reporting::flush())
+                .await
+                .is_err()
+            {
+                log::warn!("[USAGE-REPORTING] shutdown flush did not finish in 15s");
+            }
             // flush WAL cache to disk
             _ = ingester::flush_all().await;
             #[cfg(feature = "enterprise")]
@@ -481,8 +482,8 @@ async fn run() -> Result<(), anyhow::Error> {
         log::info!("Tracer provider shutdown result: {result:?}");
     }
 
-    // flush usage report
-    flush_reporting().await;
+    #[cfg(feature = "enterprise")]
+    audit::flush().await;
 
     // flush service discovery
     #[cfg(feature = "enterprise")]
