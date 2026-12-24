@@ -116,7 +116,39 @@ limitations under the License.
           tabindex="0"
         />
       </div>
-      <div class="w-1/2 py-1">
+      <div v-if="servicenowStoreSignIn" class="flex w-full flex-col gap-1 py-1">
+        <OText variant="label">{{ t("alerts.prebuiltDestinations.servicenowSignIn") }}</OText>
+        <OFormRadioGroup
+          name="credentials.authMethod"
+          :label="t('alerts.prebuiltDestinations.servicenowSignIn')"
+          orientation="horizontal"
+          data-test="servicenow-auth-method"
+        >
+          <ORadio
+            value="basic"
+            :label="t('alerts.prebuiltDestinations.servicenowSignInBasic')"
+            data-test="servicenow-auth-method-basic"
+          />
+          <ORadio
+            value="api_key"
+            :label="t('alerts.prebuiltDestinations.servicenowSignInApiKey')"
+            data-test="servicenow-auth-method-api-key"
+          />
+        </OFormRadioGroup>
+      </div>
+      <div v-if="servicenowUsesApiKey" key="servicenow-api-key" class="w-1/2 py-1">
+        <SecretValueFormInput
+          name="credentials.apiKeySecret"
+          data-test="servicenow-api-key-input"
+          :label="t('alerts.prebuiltDestinations.servicenowSignInApiKey')"
+          required
+          :placeholder="t('alerts.prebuiltDestinations.servicenowPickSecret')"
+          tabindex="0"
+          :destination-url="servicenowUrl"
+          :suggested-name="suggestedName('api_key')"
+        />
+      </div>
+      <div v-if="!servicenowUsesApiKey" key="servicenow-username" class="w-1/2 py-1">
         <OFormInput
           name="credentials.username"
           data-test="servicenow-username-input"
@@ -126,15 +158,17 @@ limitations under the License.
           tabindex="0"
         />
       </div>
-      <div class="w-1/2 py-1">
+      <div v-if="!servicenowUsesApiKey" key="servicenow-password" class="w-1/2 py-1">
         <SecretValueFormInput
           name="credentials.password"
           data-test="servicenow-password-input"
           :label="t('common.password')"
           required
-          refuses-refs
+          :refuses-refs="!servicenowStoreSignIn"
           :help-text="t('alerts.prebuiltDestinations.servicenowPasswordHelp')"
           tabindex="0"
+          :destination-url="servicenowUrl"
+          :suggested-name="suggestedName('password')"
         />
       </div>
       <div class="w-1/2 py-1">
@@ -253,8 +287,12 @@ limitations under the License.
 <script lang="ts" setup>
 import { computed, inject, onMounted, ref, watch } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
+import config from "@/aws-exports";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OText from "@/lib/core/Typography/OText.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
+import OFormRadioGroup from "@/lib/forms/Radio/OFormRadioGroup.vue";
+import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import SlackWebhookFields from "./SlackWebhookFields.vue";
@@ -309,6 +347,12 @@ const suggestedName = (field: string) =>
 const pagerdutyUrl = computed(() =>
   credentials?.value?.euRegion ? PAGERDUTY_EU_EVENTS_URL : PAGERDUTY_US_EVENTS_URL,
 );
+
+const servicenowStoreSignIn = computed(() => config.isEnterprise === "true");
+const servicenowUsesApiKey = computed(
+  () => servicenowStoreSignIn.value && credentials?.value?.authMethod === "api_key",
+);
+const servicenowUrl = computed(() => String(credentials?.value?.instanceUrl ?? ""));
 
 // ── Email recipients picker ───────────────────────────────────────────────
 // Only real accounts can receive alert emails, so the field offers the org's

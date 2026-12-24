@@ -83,14 +83,6 @@ export const foldNoTraffic = (into: GEdge, e: GEdge) => {
   if (into.no_traffic && !e.no_traffic) into.no_traffic = false;
 };
 
-/** Extract the kind from a boundary id (for click→toggle). */
-export function groupKind(id: string): string | null {
-  if (!id.startsWith(GROUP_PREFIX)) return null;
-  const rest = id.slice(GROUP_PREFIX.length);
-  const sep = rest.indexOf(GROUP_SEP);
-  return sep === -1 ? rest : rest.slice(0, sep);
-}
-
 /**
  * Transform the complete topology into the presented graph: drop hidden kinds,
  * and collapse each CALLER's inferred dependencies (per kind) into its OWN
@@ -177,7 +169,8 @@ export function applyGraphCollapse(
 
   for (const e of edges) {
     const depId = e.to;
-    if (!isDep(depId)) continue;
+    // A dependency's call to itself has no caller to group under; it stays with its node.
+    if (e.from === depId || !isDep(depId)) continue;
     const kind = kindOf(nodeById.get(depId)!);
     if (!collapsibleKinds.has(kind)) continue;
     const caller = e.from; // the real service calling this dep
@@ -272,7 +265,6 @@ export function applyGraphCollapse(
   //    - boundary→member edges only for HUB groups (members are visible).
   const edgeMap = new Map<string, GEdge>();
   const put = (e: GEdge) => {
-    if (e.from === e.to) return;
     if (e.from != null && !keptIds.has(e.from)) return;
     if (!keptIds.has(e.to)) return;
     const key = `${e.from ?? ""}->${e.to}`;
@@ -287,7 +279,8 @@ export function applyGraphCollapse(
   };
   // Original edges that are NOT caller→dep (those became boundary edges).
   for (const e of edges) {
-    if (isDep(e.to) && collapsibleKinds.has(kindOf(nodeById.get(e.to)!))) continue;
+    const self = e.from === e.to;
+    if (!self && isDep(e.to) && collapsibleKinds.has(kindOf(nodeById.get(e.to)!))) continue;
     put({ ...e });
   }
   for (const ce of callerEdge.values()) put(ce);

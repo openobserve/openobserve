@@ -18,7 +18,7 @@ import { PromQLResponse, ProcessedPromQLData, AggregationFunction } from "./type
 import { buildPromqlSeriesNames } from "./legendBuilder";
 import { getCachedSemanticGroups } from "@/utils/semanticGroupsCache";
 import { legendFallbackOf } from "@/utils/dashboard/promql/formula";
-import { PROMETHEUS_HISTOGRAM_MODE, limitWholeHistograms } from "./histogramBuckets";
+import { isHistogramHeatmap, limitWholeHistograms } from "./histogramBuckets";
 
 /**
  * Preprocess PromQL responses into a common format for chart converters
@@ -27,6 +27,7 @@ import { PROMETHEUS_HISTOGRAM_MODE, limitWholeHistograms } from "./histogramBuck
  * @param panelSchema - Panel configuration schema
  * @param store - Vuex store instance
  * @param shift - each expanded result's panel query index and name suffix (alignShiftedPromQLResults)
+ * @param histogramsSeen - per result, how many histograms the loader received when its own cap dropped some
  * @returns Processed data array ready for chart-specific conversion
  */
 export async function processPromQLData(
@@ -34,27 +35,28 @@ export async function processPromQLData(
   panelSchema: any,
   store: any,
   shift: { parentQueryIndex?: number[]; nameSuffixes?: string[] } = {},
+  histogramsSeen: number[] = [],
 ): Promise<ProcessedPromQLData[]> {
   const result: ProcessedPromQLData[] = [];
   const queryIndexOf = (index: number) => shift.parentQueryIndex?.[index] ?? index;
 
   // Apply series limit
   const seriesLimit = getPromqlSeriesLimit(panelSchema.config, store);
-  const histogramMode =
-    panelSchema.type === "heatmap" &&
-    panelSchema.config?.heatmap_mode === PROMETHEUS_HISTOGRAM_MODE;
   const histogramsLimited: Array<{ shown: number; total: number } | undefined> = [];
   const limitedData = applySeriesLimit(
     searchQueryData,
     seriesLimit,
     queryIndexOf,
     shift.nameSuffixes,
-    histogramMode
+    isHistogramHeatmap(panelSchema)
       ? (result, limit, index) => {
-          const cut = limitWholeHistograms(result, limit);
-          if (cut.shown < cut.total)
-            histogramsLimited[index] = { shown: cut.shown, total: cut.total };
-          return cut.kept;
+          const { kept, shown, total: loaded } = limitWholeHistograms(result, limit);
+          const total = Math.max(
+            loaded,
+            shift.nameSuffixes?.[index] ? 0 : histogramsSeen[index] || 0,
+          );
+          if (shown < total) histogramsLimited[index] = { shown, total };
+          return kept;
         }
       : undefined,
   );
@@ -230,19 +232,6 @@ function applySeriesLimit(
     const survivors = primaries ? result.filter((m: any) => primaries.has(m?.metric)) : result;
     return withResult(queryData, sliceResult(survivors, limit, index));
   });
-}
-
-/**
- * Get instant query value (last value in time series)
- *
- * @param values - Array of [timestamp, value] tuples
- * @returns The most recent value, or "0" if empty
- */
-export function getInstantValue(values: Array<[number, string]>): string {
-  if (!values || values.length === 0) return "0";
-
-  const sorted = values.sort((a, b) => a[0] - b[0]);
-  return sorted[sorted.length - 1][1];
 }
 
 /**

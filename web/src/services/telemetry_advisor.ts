@@ -571,7 +571,15 @@ export interface EffectMeasure {
   /** The same quantity per day, from a week before the change until now. */
   daily: CountQuery;
   stored: StoredFigures;
+  /** Only for an aggregation rule. */
+  drops: DropsView | null;
 }
+
+/** How to count the points the Collector of a merge rule dropped, or why there is no count. */
+export type DropsView =
+  | { state: "not_sent" }
+  | { state: "not_readable"; streams: string[] }
+  | { state: "query"; processors: CountQuery; points: CountQuery | null; processor: string };
 
 export interface PreviewBody {
   target: RuleTarget;

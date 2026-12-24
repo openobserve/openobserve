@@ -23,6 +23,7 @@ POST /api/slack/events | third-party callback from Slack
 POST /api/slack/interactions | third-party callback from Slack
 POST /api/status_pages_public/{slug}/auth | browser-only password gate that sets a cookie
 POST /api/v2/{org_id}/ai/memory/agent_edits | internal write-back of o2-ai, needs the turn credential and the internal secret; rate-limit skip list
+POST /api/v2/{org_id}/ai/toolsets/evaluate | internal decision o2-ai asks for before a toolset tool runs, needs the turn credential and the internal secret; rate-limit skip list
 GET /api/v2/{org_id}/alerts/charts/render | signed image URL embedded in notifications, not an API
 GET /api/v2/{org_id}/alerts/incidents/{incident_id}/events | timeline and comments of the incident detail page, not a public API
 POST /api/v2/{org_id}/alerts/incidents/{incident_id}/events/comment | timeline and comments of the incident detail page, not a public API
@@ -260,6 +261,8 @@ POST /api/{org_id}/security/entities | backend of the Security (SIEM) pages, not
 POST /api/{org_id}/security/entities/detail | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/entities/graph | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/events/search | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/lists/{table}/indicators | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/lists/{table}/indicators/remove | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/sightings | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/sweep | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/validate | backend of the Security (SIEM) pages, not a public API
@@ -271,6 +274,7 @@ POST /api/{org_id}/security/sources/classify | backend of the Security (SIEM) pa
 POST /api/{org_id}/security/sources/match | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/sources/types | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/sources/{stream_name}/attach | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sources/{stream_name}/columns | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/sources/{stream_name}/detach | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/sources/{stream_name}/include | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/sources/{stream_name}/schema | backend of the Security (SIEM) pages, not a public API

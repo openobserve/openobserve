@@ -21,70 +21,6 @@
 
 import { formatCost } from "@/utils/llmUtils";
 
-export type TrendDirection = "up" | "down" | "flat";
-export type TrendSentiment = "good" | "bad" | "neutral";
-
-export interface KpiTrend {
-  direction: TrendDirection;
-  sentiment: TrendSentiment;
-  /** Absolute delta as a percentage. */
-  deltaPct: number;
-}
-
-/** A change of less than this percentage is considered "flat". */
-export const FLAT_THRESHOLD = 1;
-
-/**
- * Compare current vs previous values and produce a trend descriptor for
- * the "% vs prev" chip on a KPI card.
- *
- * Rules:
- *   - both ≤ 0   → null (no meaningful comparison)
- *   - prev ≤ 0   → up 100% (always render as a fresh increase)
- *   - |delta| < FLAT_THRESHOLD% → flat / neutral
- *   - else       → up or down, sentiment driven by `upIsBad`
- *
- * `upIsBad` is true for metrics where higher is worse (cost, error
- * rate, latency) and false for "more is better" metrics. We don't
- * have any of the latter on the dashboard today, but the helper is
- * generic to keep that flexibility.
- *
- * @example computeTrend(200, 100, true)  // {up, bad, deltaPct: 100}
- * @example computeTrend(50, 100, true)   // {down, good, deltaPct: 50}
- * @example computeTrend(100, 100, true)  // {flat, neutral, deltaPct: 0}
- * @example computeTrend(0, 0, true)      // null
- */
-export function computeTrend(curr: number, prev: number, upIsBad: boolean): KpiTrend | null {
-  if (!isFinite(curr) || !isFinite(prev)) return null;
-  if (prev <= 0 && curr <= 0) return null;
-  if (prev <= 0) {
-    return {
-      direction: "up",
-      sentiment: upIsBad ? "bad" : "good",
-      deltaPct: 100,
-    };
-  }
-  const deltaPct = ((curr - prev) / prev) * 100;
-  const abs = Math.abs(deltaPct);
-  if (abs < FLAT_THRESHOLD) {
-    return { direction: "flat", sentiment: "neutral", deltaPct: abs };
-  }
-  const direction: TrendDirection = deltaPct > 0 ? "up" : "down";
-  const sentiment: TrendSentiment =
-    direction === "up" ? (upIsBad ? "bad" : "good") : upIsBad ? "good" : "bad";
-  return { direction, sentiment, deltaPct: abs };
-}
-
-/**
- * Pick the unicode arrow glyph for a trend direction.
- * Used as the visual lead-in to the % delta in each card.
- */
-export function trendArrow(direction: TrendDirection): string {
-  if (direction === "up") return "▲";
-  if (direction === "down") return "▼";
-  return "→";
-}
-
 /**
  * Split a count into `{ value, unit }` for the big number + small unit
  * suffix on KPI cards. Switches to K / M / B for large counts; keeps
@@ -134,33 +70,6 @@ export function splitDuration(micros: number): {
   if (ms < 3_600_000) return { value: (ms / 60_000).toFixed(1), unit: "min" };
   if (ms < 86_400_000) return { value: (ms / 3_600_000).toFixed(1), unit: "h" };
   return { value: (ms / 86_400_000).toFixed(1), unit: "d" };
-}
-
-/**
- * Format a window duration (microseconds) as a short relative label
- * for the KPI trend chip — `"15m"`, `"12h"`, `"3d"`, etc. Used to
- * tell the user *what* "prev" refers to (so the chip reads
- * "▲ 100% vs prev 12h" instead of an ambiguous "▲ 100% vs prev").
- *
- * Boundaries are inclusive on the right so a 60-second window reads
- * as "1m", not "60s".
- *
- * @example formatWindowLabel(30 * 1_000_000)            // "30s"
- * @example formatWindowLabel(15 * 60 * 1_000_000)       // "15m"
- * @example formatWindowLabel(12 * 60 * 60 * 1_000_000)  // "12h"
- * @example formatWindowLabel(7 * 86400 * 1_000_000)     // "7d"
- * @example formatWindowLabel(0)                          // ""  (defensive)
- */
-export function formatWindowLabel(durationMicros: number): string {
-  if (!durationMicros || durationMicros <= 0) return "";
-  const seconds = durationMicros / 1_000_000;
-  if (seconds < 60) return `${Math.round(seconds)}s`;
-  const minutes = seconds / 60;
-  if (minutes < 60) return `${Math.round(minutes)}m`;
-  const hours = minutes / 60;
-  if (hours < 24) return `${Math.round(hours)}h`;
-  const days = hours / 24;
-  return `${Math.round(days)}d`;
 }
 
 /** The `$` is part of the value so the unit can be a separate "K"/"M" multiplier. */

@@ -68,8 +68,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OForm :form="form" id="add-destination-form" class="mt-2 mb-1 flex flex-col gap-2 px-3">
             <!-- Destination Type Selection for Alerts (only show in create mode, not edit) -->
             <div v-if="isAlerts && !destination" class="w-full pb-3">
-              <div class="mb-2 text-sm font-medium">
-                {{ t("alert_destinations.destination_type") }}
+              <div class="mb-2 text-sm font-medium" data-test="destination-type-label">
+                {{ t("alert_destinations.destination_type")
+                }}<span aria-hidden="true" class="select-none">*</span>
               </div>
               <PrebuiltDestinationSelector
                 :model-value="dtVal"
@@ -635,6 +636,12 @@ import { detectPrebuiltType, getPrebuiltConfig } from "@/utils/prebuilt-template
 import { isValidSlackWebhookUrl } from "@/utils/prebuilt-templates/slack";
 import { jiraCredentialsFromMetadata } from "@/utils/prebuilt-templates/jira";
 import { PAGERDUTY_EU_EVENTS_URL } from "@/utils/prebuilt-templates/pagerduty";
+import {
+  isServiceNowApiKeyHeader,
+  servicenowSavedCredentials,
+  servicenowSignIn,
+  servicenowUsesField,
+} from "@/utils/prebuilt-templates/servicenow";
 import { DEFAULT_SLACK_APP_NAME } from "@/utils/slackManifest";
 import PrebuiltDestinationForm from "./PrebuiltDestinationForm.vue";
 import { prebuiltDestinationDefaults } from "./PrebuiltDestinationForm.schema";
@@ -775,7 +782,11 @@ const { track } = useReo();
 
 // Single form for custom, pipeline and prebuilt destinations (credentials are
 // `credentials.*` fields); saveDestination dispatches by type.
-const addDestinationSchema = makeAddDestinationSchema(t, props.isAlerts);
+const addDestinationSchema = makeAddDestinationSchema(
+  t,
+  props.isAlerts,
+  isEnterpriseDeployment.value,
+);
 const form = useOForm({
   defaultValues: addDestinationDefaults(),
   schema: addDestinationSchema,
@@ -1103,12 +1114,12 @@ watch(
 // When no destination-type card is chosen yet, `destination_type` is empty so the
 // schema rejects on name/url — but those fields aren't mounted until a card is
 // picked, so the errors have nowhere to render and the click looks dead. Toast a
-// fill-required message to cover that no-type-selected state.
+// choose-a-type message to cover that no-type-selected state.
 const onSaveClick = () => {
   if (props.isAlerts && !props.destination && !dtVal.value) {
     toast({
       variant: "error",
-      message: t("common.fillRequiredFields"),
+      message: t("alert_destinations.chooseTypeRequired"),
       timeout: 1500,
     });
   }
@@ -1264,8 +1275,14 @@ const setupDestinationData = (dest = savedCopy()) => {
         props.isAlerts && destType && destType !== "custom"
           ? ["Content-Type", "Authorization", "X-Routing-Key"]
           : [];
+      // The API key method owns this header; one added by hand without it stays a row.
+      const ownsApiKeyHeader =
+        isEnterpriseDeployment.value &&
+        destType === "servicenow" &&
+        parsedMetadata?.servicenow_auth === "api_key";
       const customHeadersOnly = Object.entries(destHeaders).filter(
-        ([key]) => !systemHeaders.includes(key),
+        ([key]) =>
+          !systemHeaders.includes(key) && !(ownsApiKeyHeader && isServiceNowApiKeyHeader(key)),
       );
       if (customHeadersOnly.length > 0) {
         record.apiHeaders = customHeadersOnly.map(([key, value]) => ({
@@ -1304,9 +1321,11 @@ const extractPrebuiltCredentials = (
   // Step 1: Parse metadata and remove the credential_ prefix. `metadata` is not
   // on the DestinationPayload type but is present on saved records at runtime.
   const rawMetadata = dest.metadata;
+  let savedMetadata: Record<string, unknown> = {};
   if (rawMetadata) {
     try {
       const metadata = typeof rawMetadata === "string" ? JSON.parse(rawMetadata) : rawMetadata;
+      savedMetadata = metadata ?? {};
       Object.entries(metadata).forEach(([key, value]) => {
         if (key.startsWith("credential_")) {
           credentials[key.replace("credential_", "")] = value;
@@ -1372,6 +1391,9 @@ const extractPrebuiltCredentials = (
         // Can't decode — leave credential fields blank.
       }
     }
+  }
+  if (typeId === "servicenow" && isEnterpriseDeployment.value) {
+    Object.assign(credentials, servicenowSavedCredentials(savedMetadata, dest.headers ?? {}));
   }
   // Non-sensitive fields (severity, priority, assignmentGroup, username, …) are
   // restored from metadata via Step 1. Sensitive fields containing "password",
@@ -1500,6 +1522,7 @@ const handleTestDestination = async () => {
       prebuiltCredentials.value,
       pickedPrebuiltTemplate.value,
       props.destination?.name,
+      ...(dtVal.value === "servicenow" ? [headersFromRows(apiHeaders.value)] : []),
     );
   } catch {
     // testDestination owns user-facing sanitized error state.
@@ -1821,9 +1844,20 @@ const flagReentries = (paths: string[]) => {
   }
 };
 
+/** A field of the ServiceNow sign-in method not chosen is off screen, so it cannot be typed again. */
+const isUnusedServiceNowField = (path: string): boolean => {
+  const { destination_type, credentials } = form.state.values;
+  const field = /^\/credentials\/(\w+)$/.exec(path)?.[1];
+  if (destination_type !== "servicenow" || !field) return false;
+  const signIn = servicenowSignIn(credentials, isEnterpriseDeployment.value);
+  return !servicenowUsesField(signIn, field);
+};
+
 /** A changed secret the draft could not keep must be typed again before saving. */
 const blockOnPendingReentries = (): boolean => {
-  const pending = draftsActive ? destinationDraft.pendingReentries() : [];
+  const pending = (draftsActive ? destinationDraft.pendingReentries() : []).filter(
+    (path) => !isUnusedServiceNowField(path),
+  );
   if (!pending.length) return false;
   flagReentries(pending);
   toast({ variant: "error", message: t("common.editorDraft.reenterBeforeSave") });

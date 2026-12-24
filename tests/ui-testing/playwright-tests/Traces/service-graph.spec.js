@@ -166,7 +166,7 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
     testLogger.info('Service graph chart container is visible');
 
     // Take a screenshot for visual verification
-    await pm.serviceGraphPage.takeGraphScreenshot('tree-view-default');
+    await pm.serviceGraphPage.takeGraphScreenshot('graph-view-default');
     testLogger.info('Screenshot captured');
   });
 
@@ -323,27 +323,27 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
     await pm.serviceGraphPage.navigateToServiceGraphUrl();
     await pm.serviceGraphPage.expectServiceGraphPageVisible();
 
-    // Default should be Tree View
+    // Default should be Graph View
     const defaultView = await pm.serviceGraphPage.getActiveViewTab();
     testLogger.info(`Default view: ${defaultView}`);
-    expect(defaultView).toContain('Tree');
+    expect(defaultView).toContain('Graph');
 
-    // Switch to Graph View
-    await pm.serviceGraphPage.switchToGraphView();
-    const graphView = await pm.serviceGraphPage.getActiveViewTab();
-    testLogger.info(`After switch: ${graphView}`);
-    expect(graphView).toContain('Graph');
-
-    // Verify graph still renders
-    await pm.serviceGraphPage.expectServiceGraphPageVisible();
-    await pm.serviceGraphPage.takeGraphScreenshot('graph-view-force');
-    testLogger.info('Graph View rendered successfully');
-
-    // Switch back to Tree View
+    // Switch to Tree View
     await pm.serviceGraphPage.switchToTreeView();
     const treeView = await pm.serviceGraphPage.getActiveViewTab();
+    testLogger.info(`After switch: ${treeView}`);
     expect(treeView).toContain('Tree');
-    testLogger.info('Switched back to Tree View successfully');
+
+    // Verify tree still renders
+    await pm.serviceGraphPage.expectServiceGraphPageVisible();
+    await pm.serviceGraphPage.takeGraphScreenshot('tree-view-horizontal');
+    testLogger.info('Tree View rendered successfully');
+
+    // Switch back to Graph View
+    await pm.serviceGraphPage.switchToGraphView();
+    const graphView = await pm.serviceGraphPage.getActiveViewTab();
+    expect(graphView).toContain('Graph');
+    testLogger.info('Switched back to Graph View successfully');
   });
 
   test("P1: Show telemetry correlation from node panel via Metrics tab", {

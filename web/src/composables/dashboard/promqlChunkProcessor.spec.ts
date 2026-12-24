@@ -463,3 +463,73 @@ describe("PromQL Chunk Processor — dropped-series reporting", () => {
     expect(stats.uniqueSeriesSeen - stats.metricsStored).toBe(50);
   });
 });
+
+describe("PromQL Chunk Processor — whole histograms", () => {
+  const verbs = Array.from({ length: 9 }, (_, i) => `verb-${i}`);
+  const bounds = [...Array.from({ length: 23 }, (_, i) => String(i + 1)), "+Inf"];
+  // Low bounds miss samples, so a cut by point count would take every group's low rows.
+  const chunk = (points: number, groups = verbs) => ({
+    result_type: "matrix",
+    result: groups.flatMap((verb) =>
+      bounds.map((le, row) => ({
+        metric: { verb, le },
+        values: Array.from({ length: row < 12 ? 1 : points }, (_, t) => [t, "1"]),
+      })),
+    ),
+  });
+  const run = (chunks: any[], options: Record<string, unknown> = {}) => {
+    const processor = createPromQLChunkProcessor({
+      maxSeries: 100,
+      enableLogging: false,
+      wholeHistograms: true,
+      ...options,
+    });
+    const last = chunks.reduce((merged: any, next) => processor.processChunk(merged, next), null);
+    const rows = new Map<string, number>();
+    for (const { metric } of last.result) rows.set(metric.verb, (rows.get(metric.verb) ?? 0) + 1);
+    return { rows, stats: processor.getStats() };
+  };
+
+  it("keeps all 24 buckets of every histogram it keeps, across chunks", () => {
+    const { rows, stats } = run([chunk(5), chunk(5)]);
+    expect([...rows.values()]).toEqual([24, 24, 24, 24]);
+    expect(stats).toMatchObject({
+      uniqueSeriesSeen: 216,
+      metricsStored: 96,
+      histogramsSeen: 9,
+    });
+  });
+
+  it("keeps the busiest histograms, in the order they arrived", () => {
+    const busy = new Map([
+      ["verb-1", 9],
+      ["verb-4", 50],
+      ["verb-6", 7],
+      ["verb-8", 20],
+    ]);
+    const counts = chunk(2);
+    for (const { metric, values } of counts.result) {
+      // A quiet histogram with more low-bucket points must not outrank a busy one.
+      for (const point of values) point[1] = String(busy.get(metric.verb) ?? 1);
+    }
+    expect([...run([counts]).rows.keys()]).toEqual(["verb-1", "verb-4", "verb-6", "verb-8"]);
+  });
+
+  it("keeps one whole histogram that alone passes the cap", () => {
+    const { rows, stats } = run([chunk(5, ["only"])], { maxSeries: 10 });
+    expect([...rows.entries()]).toEqual([["only", 24]]);
+    expect(stats.histogramsSeen).toBeUndefined();
+  });
+
+  it("keeps a shifted window's histograms that its primary shows", () => {
+    const { rows } = run([chunk(5)], { keepFirst: () => [{ verb: "verb-8", le: "3" }] });
+    expect([...rows.keys()]).toContain("verb-8");
+    expect([...rows.values()]).toEqual([24, 24, 24, 24]);
+  });
+
+  it("still cuts any other panel by single series", () => {
+    const { stats } = run([chunk(5)], { wholeHistograms: false });
+    expect(stats.metricsStored).toBe(100);
+    expect(stats.histogramsSeen).toBeUndefined();
+  });
+});

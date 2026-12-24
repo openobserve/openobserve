@@ -17,8 +17,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
 import { defineComponent, h, nextTick, reactive } from "vue";
 import ServiceGraph from "./ServiceGraph.vue";
-import { dedupeHoverEdges, hoverLinks } from "./composables/useGraphEdgeHover";
-import { QUIET_EDGE_OPACITY } from "@/utils/traces/convertTraceData";
+import { HOVER_INTENT_MS } from "./composables/useGraphEdgeHover";
 import i18n from "@/locales";
 
 // Stub for the in-house ODialog that mirrors its public surface
@@ -1402,10 +1401,22 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       const initialChartKey = wrapper.vm.chartKey;
 
       // Simulate SearchBar changing layout type
-      wrapper.vm.searchObj.meta.serviceGraphLayoutType = "circular";
+      wrapper.vm.searchObj.meta.serviceGraphLayoutType = "vertical";
       await flushPromises();
 
       expect(wrapper.vm.chartKey).toBe(initialChartKey + 1);
+    });
+
+    it("draws Tree View as a tree when a force layout is stored beside it", async () => {
+      const placed = async (layoutType: string) => {
+        wrapper = createWrapper({}, { vizType: "tree", layoutType });
+        await flushPromises();
+        return wrapper.vm.chartData.options.series[0].data.map((n: any) => [n.id, n.x, n.y]);
+      };
+      const horizontal = await placed("horizontal");
+      wrapper.unmount();
+
+      expect(await placed("force")).toEqual(horizontal);
     });
 
     it("should reflect current layout type from searchObj.meta in chartData", async () => {
@@ -1459,7 +1470,6 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         unobserve = vi.fn();
         disconnect = disconnect;
       };
-      // Two roots over two levels, so the tree's left inset is computed from the canvas width.
       vi.mocked(searchService.search).mockResolvedValue({
         data: {
           hits: [
@@ -1493,7 +1503,9 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       resize([], {} as ResizeObserver);
       await flushPromises();
     };
-    const treeSeries = () => wrapper.vm.chartData.options.series[0];
+    // The first rank sits at its labels' width from the left edge, so the farthest rank shows the width.
+    const lastX = () =>
+      Math.max(...wrapper.vm.chartData.options.series[0].data.map((n: any) => n.x));
 
     it("rebuilds the tree layout for the new container width", async () => {
       wrapper = createWrapper();
@@ -1501,11 +1513,10 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(observe).toHaveBeenCalledWith(wrapper.vm.graphContainerRef);
 
       await resizeTo(800);
-      const narrowLeft = treeSeries().left;
-      expect(typeof narrowLeft).toBe("number");
+      const narrowX = lastX();
 
       await resizeTo(1600);
-      expect(treeSeries().left).not.toBe(narrowLeft);
+      expect(lastX()).not.toBe(narrowX);
     });
 
     it("ignores sub-pixel resizes, so dragging does not rebuild on every fraction", async () => {
@@ -1536,11 +1547,11 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
       wrapper.vm.handleNodeClick({
         dataType: "node",
-        data: nodeData,
+        data: { id: nodeData.id, name: nodeData.label },
       });
 
       expect(wrapper.vm.showSidePanel).toBe(true);
-      expect(wrapper.vm.selectedNode).toEqual(nodeData);
+      expect(wrapper.vm.selectedNode).toBe(nodeData);
     });
 
     it("should close side panel when same node is clicked twice", async () => {
@@ -1582,21 +1593,6 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
       // Edge panel was removed; edges are handled via hover tooltip only
       expect(wrapper.vm.showSidePanel).toBe(false);
-    });
-
-    it("should handle tree node click", async () => {
-      wrapper = createWrapper();
-      await flushPromises();
-
-      const nodeData = wrapper.vm.graphData.nodes[0];
-
-      wrapper.vm.handleNodeClick({
-        componentType: "series",
-        data: { name: nodeData.label },
-      });
-
-      expect(wrapper.vm.showSidePanel).toBe(true);
-      expect(wrapper.vm.selectedNode?.id).toBe(nodeData.id);
     });
 
     it("should ignore invalid click events", async () => {
@@ -1927,7 +1923,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
     });
   });
 
-  describe("Tree View Custom Tooltips", () => {
+  describe("Tree View", () => {
     it("should initialize in tree mode when searchObj.meta specifies tree", async () => {
       // beforeEach sets visualizationType = "tree" on mockSearchObj.meta
       wrapper = createWrapper();
@@ -1985,85 +1981,6 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(wrapper.vm.searchObj.meta.serviceGraphVisualizationType).toBe("graph");
     });
 
-    it("should handle node click in tree mode to open side panel", async () => {
-      // beforeEach sets visualizationType = "tree" via mockSearchObj.meta
-      wrapper = createWrapper();
-      await flushPromises();
-
-      // Tree node clicks use params.componentType === "series". Node labels now
-      // come from the traces topology (label === id, e.g. "service-a").
-      const nodeClickParams = {
-        componentType: "series",
-        data: {
-          name: wrapper.vm.graphData.nodes[0].label,
-        },
-      };
-
-      wrapper.vm.handleNodeClick(nodeClickParams);
-      await nextTick();
-
-      expect(wrapper.vm.showSidePanel).toBe(true);
-      expect(wrapper.vm.selectedNode).toBeTruthy();
-    });
-
-    it("should close side panel when clicking same node twice in tree mode", async () => {
-      // beforeEach sets visualizationType = "tree" via mockSearchObj.meta
-      wrapper = createWrapper();
-      await flushPromises();
-
-      const nodeData = wrapper.vm.graphData.nodes[0];
-
-      // First click - opens panel
-      wrapper.vm.selectedNode = nodeData;
-      wrapper.vm.showSidePanel = true;
-
-      // Second click - closes panel
-      const nodeClickParams = {
-        componentType: "series",
-        data: { name: nodeData.label },
-      };
-
-      wrapper.vm.handleNodeClick(nodeClickParams);
-      await nextTick();
-
-      expect(wrapper.vm.showSidePanel).toBe(false);
-      expect(wrapper.vm.selectedNode).toBeNull();
-    });
-
-    it("should handle node click with missing node data in tree mode", async () => {
-      // beforeEach sets visualizationType = "tree" via mockSearchObj.meta
-      wrapper = createWrapper();
-      await flushPromises();
-
-      const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
-
-      // Click with a name that doesn't exist in graphData
-      const nodeClickParams = {
-        componentType: "series",
-        data: { name: "non-existent-service" },
-      };
-
-      wrapper.vm.handleNodeClick(nodeClickParams);
-      await nextTick();
-
-      expect(consoleWarn).toHaveBeenCalledWith(
-        "[ServiceGraph] Could not find node data for:",
-        "non-existent-service",
-      );
-
-      consoleWarn.mockRestore();
-    });
-
-    it("should use adaptive layout:none in tree mode", async () => {
-      // beforeEach sets visualizationType = "tree" on mockSearchObj.meta
-      wrapper = createWrapper();
-      await flushPromises();
-
-      const chartData = wrapper.vm.chartData;
-      expect(chartData.options).toBeDefined();
-      expect(chartData.options.series[0].layout).toBe("none");
-    });
-
     it("aligns the toolbar to the page edge on a full-bleed page, and pads it inside a tab otherwise", async () => {
       wrapper = createWrapper({}, { pageEdge: true });
       await flushPromises();
@@ -2079,161 +1996,19 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(toolbar).toContain("p-1.5");
     });
 
-    it("should set tree bounds for horizontal layout", async () => {
-      // beforeEach sets layoutType = "horizontal" on mockSearchObj.meta
+    it.each([
+      ["horizontal", "x"],
+      ["vertical", "y"],
+    ])("draws the %s tree view as the layered graph, ranked along %s", async (layout, axis) => {
+      mockSearchObj.meta.serviceGraphLayoutType = layout;
       wrapper = createWrapper();
       await flushPromises();
 
       const series = wrapper.vm.chartData.options.series[0];
-      expect(series.left).toBe("3%");
-      expect(series.right).toEqual(expect.any(Number));
-      expect(series.top).toBe("2%");
-      expect(series.bottom).toBe(48);
-    });
-
-    it("should set tree bounds for vertical layout", async () => {
-      // Mutate searchObj.meta before mount so chartData computed uses vertical bounds
-      mockSearchObj.meta.serviceGraphLayoutType = "vertical";
-
-      wrapper = createWrapper();
-      await flushPromises();
-
-      const series = wrapper.vm.chartData.options.series[0];
-      expect(series.left).toBe("2%");
-      expect(series.right).toBe("2%");
-      expect(series.top).toBe("8%");
-      expect(series.bottom).toBe("8%");
-    });
-
-    it("should use right label positioning for tree nodes in horizontal layout", async () => {
-      // beforeEach sets visualizationType = "tree", layoutType = "horizontal"
-      wrapper = createWrapper();
-      await flushPromises();
-
-      const series = wrapper.vm.chartData.options.series[0];
-      expect(series.label.position).toBe("right");
-    });
-
-    describe("hover over the rendered tree", () => {
-      type Node = { name: string; x: number; y: number };
-      type Curve = { x1: number; y1: number; x2: number; y2: number; opacity: number };
-
-      // A stand-in for the ECharts tree: node elements share a group with the curve group.
-      const makeTreeChart = (state: { nodes: Node[]; curves: Curve[] }) => {
-        const handlers: Record<string, Array<(e?: any) => void>> = {};
-        const zrHandlers: Record<string, (e: any) => void> = {};
-        const identity = (x: number, y: number) => [x, y];
-        const dom = document.createElement("div");
-        const curveGroup = {
-          type: "group",
-          children: () =>
-            state.curves.map((c) => ({
-              type: "bezier-curve",
-              shape: {
-                x1: c.x1,
-                y1: c.y1,
-                x2: c.x2,
-                y2: c.y2,
-                cpx1: c.x1,
-                cpy1: c.y1,
-                cpx2: c.x2,
-                cpy2: c.y2,
-              },
-              style: { opacity: c.opacity },
-            })),
-          transformCoordToLocal: identity,
-        };
-        const seriesGroup: any = { type: "group", transformCoordToLocal: identity };
-        const nodeEl = { type: "group", parent: seriesGroup };
-        seriesGroup.children = () => (state.curves.length ? [nodeEl, curveGroup] : [nodeEl]);
-        const data = {
-          count: () => state.nodes.length,
-          getItemLayout: (i: number) => state.nodes[i],
-          getName: (i: number) => state.nodes[i].name,
-          get: () => 1000,
-          getItemGraphicEl: () => nodeEl,
-        };
-        const chart = {
-          getZr: () => ({
-            on: (name: string, fn: (e: any) => void) => (zrHandlers[name] = fn),
-            off: vi.fn(),
-            storage: { getRoots: () => [] },
-          }),
-          getDom: () => dom,
-          getModel: () => ({ getSeriesByIndex: () => ({ getData: () => data }) }),
-          on: (name: string, fn: () => void) => (handlers[name] ||= []).push(fn),
-          off: vi.fn(),
-          dispatchAction: vi.fn(),
-        };
-        const fire = (name: string) => (handlers[name] || []).forEach((fn) => fn());
-        const hover = (x: number, y: number) => zrHandlers.mousemove({ offsetX: x, offsetY: y });
-        return { chart, dom, fire, hover };
-      };
-
-      const mountWithChart = async ({ chart, dom }: ReturnType<typeof makeTreeChart>) => {
-        wrapper = createWrapper(
-          {},
-          {},
-          {
-            ChartRenderer: defineComponent({
-              setup(_, { expose }) {
-                expose({ chart });
-                return () => h("div");
-              },
-            }),
-          },
-        );
-        await flushPromises();
-        wrapper.vm.chartKey++;
-        await flushPromises();
-        await new Promise((r) => setTimeout(r, 400));
-        return dom.lastElementChild as HTMLElement;
-      };
-
-      it("shows the node tooltip when every line is a hidden wrapper line", async () => {
-        const tree = makeTreeChart({
-          nodes: [
-            { name: "Services", x: 0, y: 200 },
-            { name: "service-a", x: 200, y: 100 },
-            { name: "service-b", x: 200, y: 300 },
-          ],
-          curves: [
-            { x1: 0, y1: 200, x2: 200, y2: 100, opacity: 0 },
-            { x1: 0, y1: 200, x2: 200, y2: 300, opacity: 0 },
-          ],
-        });
-        const tooltip = await mountWithChart(tree);
-
-        tree.hover(200, 100);
-
-        expect(tooltip.style.display).toBe("block");
-        expect(tooltip.innerHTML).toContain("service-a");
-      });
-
-      it("drops the old line cache when the new tree has no lines", async () => {
-        const state = {
-          nodes: [
-            { name: "service-a", x: 0, y: 100 },
-            { name: "service-b", x: 400, y: 100 },
-          ],
-          curves: [{ x1: 0, y1: 100, x2: 400, y2: 100, opacity: 1 }],
-        };
-        const tree = makeTreeChart(state);
-        const tooltip = await mountWithChart(tree);
-        tree.hover(200, 100);
-        expect(tooltip.style.display).toBe("block");
-        tree.hover(200, 500);
-        await new Promise((r) => setTimeout(r, 150));
-        expect(tooltip.style.display).toBe("none");
-
-        state.nodes = [{ name: "service-a", x: 0, y: 100 }];
-        state.curves = [];
-        tree.fire("finished");
-        await new Promise((r) => setTimeout(r, 250));
-        tree.hover(200, 100);
-
-        expect(tooltip.style.display).toBe("none");
-      });
+      const at = (id: string) => series.data.find((n: any) => n.id === id)[axis];
+      const curves = wrapper.vm.chartData.options.series[1].data;
+      expect(curves.map((l: any) => [l.source, l.target])).toEqual([["service-a", "service-b"]]);
+      expect(at("service-a")).toBeLessThan(at("service-b"));
     });
   });
 
@@ -3059,34 +2834,16 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
   describe("chart event cost", () => {
     const frame = () => new Promise((r) => setTimeout(r, 40));
 
-    // A stand-in ECharts instance: graph nodes keep [x, y] layouts, tree nodes {x, y}.
-    const makeChart = (layouts: Array<[number, number] | { x: number; y: number }>) => {
+    const makeChart = () => {
       const handlers: Record<string, Array<(p?: any) => void>> = {};
       const zrHandlers: Record<string, (e: any) => void> = {};
-      const identity = (x: number, y: number) => [x, y];
       const dom = document.createElement("div");
-      const seriesGroup: any = {
-        type: "group",
-        transformCoordToLocal: identity,
-        children: () => [],
-      };
-      const nodeEl = { type: "group", parent: seriesGroup };
-      const getItemLayout = vi.fn((i: number) => layouts[i]);
-      const data = {
-        count: () => layouts.length,
-        getItemLayout,
-        getName: (i: number) => ["service-a", "service-b"][i],
-        get: () => 1000,
-        getItemGraphicEl: () => nodeEl,
-      };
       const chart = {
         getZr: () => ({
           on: (name: string, fn: (e: any) => void) => (zrHandlers[name] = fn),
           off: vi.fn(),
-          storage: { getRoots: () => [] },
         }),
         getDom: () => dom,
-        getModel: () => ({ getSeriesByIndex: () => ({ getData: () => data }) }),
         on: (name: string, fn: () => void) => (handlers[name] ||= []).push(fn),
         off: (name: string, fn: () => void) =>
           (handlers[name] = (handlers[name] || []).filter((h) => h !== fn)),
@@ -3096,7 +2853,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       const fire = (name: string, payload?: any) =>
         (handlers[name] || []).forEach((fn) => fn(payload));
       const move = (x: number, y: number) => zrHandlers.mousemove({ offsetX: x, offsetY: y });
-      return { chart, dom, fire, move, getItemLayout };
+      return { chart, dom, fire, move };
     };
 
     // A prop, not the shared store, so instances other tests left mounted do not re-render.
@@ -3116,7 +2873,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
     };
 
     it("clears the pan-blocking cursor when it is armed, not on every render", async () => {
-      const fake = makeChart([]);
+      const fake = makeChart();
       await mountWith(fake.chart);
       const cursorCalls = () =>
         fake.chart.dispatchAction.mock.calls.filter(([a]) => a.type === "takeGlobalCursor");
@@ -3135,70 +2892,8 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       });
     });
 
-    it("hands a hover the call-edge links alone, reading no drawn link, outside an incident view", async () => {
-      const fake = makeChart([
-        [0, 0],
-        [100, 0],
-      ]);
-      await mountWith(fake.chart, { vizType: "graph" });
-      const series = wrapper.vm.chartData.options.series[0];
-      const drawn = series.links;
-      let reads = 0;
-      Object.defineProperty(series, "links", {
-        configurable: true,
-        get: () => {
-          reads++;
-          return drawn;
-        },
-      });
-      fake.chart.setOption.mockClear();
-
-      fake.fire("mouseover", { dataType: "node", data: { id: "service-a" } });
-      await frame();
-
-      expect(wrapper.vm.chartData.options.series[0]).toBe(series);
-      expect(reads).toBe(0);
-      expect(fake.chart.setOption.mock.calls[0][0].series[0].links).toEqual(
-        hoverLinks(dedupeHoverEdges(wrapper.vm.filteredGraphData.edges), "service-a"),
-      );
-    });
-
-    it("applies one edge restyle per dispatch and skips the node already shown", async () => {
-      const fake = makeChart([
-        [0, 0],
-        [100, 0],
-      ]);
-      await mountWith(fake.chart, { vizType: "graph" });
-      fake.chart.setOption.mockClear();
-
-      fake.fire("mouseover", { dataType: "node", data: { id: "service-a" } });
-      fake.fire("mouseout", { dataType: "node" });
-      fake.fire("mouseover", { dataType: "node", data: { id: "service-b" } });
-      await frame();
-
-      expect(fake.chart.setOption).toHaveBeenCalledTimes(1);
-      const [option, flags] = fake.chart.setOption.mock.calls[0];
-      expect(flags).toEqual({ notMerge: false, lazyUpdate: false });
-      expect(option.series[0].links).toEqual([
-        {
-          source: "service-a",
-          target: "service-b",
-          tooltip: { show: false },
-          lineStyle: { width: 2, type: "dashed", opacity: 1 },
-        },
-      ]);
-
-      fake.fire("mouseout", { dataType: "node" });
-      fake.fire("mouseover", { dataType: "node", data: { id: "service-b" } });
-      await frame();
-      expect(fake.chart.setOption).toHaveBeenCalledTimes(1);
-    });
-
-    it("hides a graph edge tooltip on mouse move without hit-testing the nodes", async () => {
-      const fake = makeChart([
-        [0, 0],
-        [100, 0],
-      ]);
+    it("hides a graph edge tooltip on mouse move", async () => {
+      const fake = makeChart();
       await mountWith(fake.chart, { vizType: "graph" });
       const tooltip = fake.dom.lastElementChild as HTMLElement;
 
@@ -3207,31 +2902,107 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         data: { source: "service-a", target: "service-b" },
         event: { offsetX: 50, offsetY: 0 },
       });
+      await new Promise((r) => setTimeout(r, HOVER_INTENT_MS));
       expect(tooltip.style.display).toBe("block");
 
       fake.move(50, 0);
       await new Promise((r) => setTimeout(r, 150));
       expect(tooltip.style.display).toBe("none");
-      expect(fake.getItemLayout).not.toHaveBeenCalled();
     });
 
-    it("keeps the tree tooltip content while the pointer stays on one node", async () => {
-      const fake = makeChart([
-        { x: 0, y: 0 },
-        { x: 400, y: 0 },
-      ]);
-      await mountWith(fake.chart);
+    it.each([
+      ["redraws", async () => wrapper.setProps({ agentHighlight: true })],
+      [
+        "pans or zooms",
+        async (fake: ReturnType<typeof makeChart>) => {
+          wrapper.vm.bindGraphRoam();
+          fake.fire("graphroam", {});
+        },
+      ],
+    ])(
+      "opens no stale edge tooltip when the graph %s while the pointer waits on an edge",
+      async (_, move) => {
+        const fake = makeChart();
+        await mountWith(fake.chart, { vizType: "graph" });
+        const tooltip = fake.dom.lastElementChild as HTMLElement;
+
+        fake.fire("mouseover", {
+          dataType: "edge",
+          data: { source: "service-a", target: "service-b" },
+          event: { offsetX: 50, offsetY: 0 },
+        });
+        await move(fake);
+        await new Promise((r) => setTimeout(r, HOVER_INTENT_MS + 50));
+
+        expect(tooltip.style.display).not.toBe("block");
+      },
+    );
+
+    it("waits again on a call edge after resting on an edge that has no tooltip", async () => {
+      const fake = makeChart();
+      await mountWith(fake.chart, { vizType: "graph" });
       const tooltip = fake.dom.lastElementChild as HTMLElement;
+      const quiet = {
+        dataType: "edge",
+        data: { source: "service-b", target: "service-z" },
+        event: { offsetX: 50, offsetY: 0 },
+      };
 
-      fake.move(0, 0);
-      const content = tooltip.firstChild;
-      expect(tooltip.innerHTML).toContain("service-a");
-      await frame();
-      fake.move(5, 5);
-      await frame();
+      fake.fire("mouseover", quiet);
+      await new Promise((r) => setTimeout(r, HOVER_INTENT_MS + 20));
+      fake.fire("mouseout", quiet);
+      fake.fire("mouseover", {
+        dataType: "edge",
+        data: { source: "service-a", target: "service-b" },
+        event: { offsetX: 50, offsetY: 0 },
+      });
 
-      expect(tooltip.style.display).toBe("block");
-      expect(tooltip.firstChild).toBe(content);
+      expect(tooltip.style.display).not.toBe("block");
+    });
+
+    it("keeps a node's tooltip over its edges until one shows its own, and closes it on a redraw", async () => {
+      const fake = makeChart();
+      const graphSeries = {
+        getEdgeData: () => ({ getRawDataItem: () => ({}) }),
+        getGraph: () => ({ eachEdge: () => {} }),
+        getData: () => ({}),
+      };
+      Object.assign(fake.chart, {
+        getModel: () => ({ getSeriesByIndex: (i: number) => (i === 0 ? graphSeries : undefined) }),
+      });
+      await mountWith(fake.chart, { vizType: "graph" });
+      const node = { dataType: "node", seriesIndex: 0, dataIndex: 0, data: { id: "service-a" } };
+      const edge = {
+        dataType: "edge",
+        seriesIndex: 0,
+        dataIndex: 0,
+        data: { source: "service-a", target: "service-b" },
+        event: { offsetX: 50, offsetY: 0 },
+      };
+      const tips = () =>
+        fake.chart.dispatchAction.mock.calls
+          .map(([a]) => a.type)
+          .filter((t: string) => t === "showTip" || t === "hideTip");
+
+      const quiet = { ...edge, data: { source: "service-a", target: "service-z" } };
+
+      fake.fire("mouseover", node);
+      await new Promise((r) => setTimeout(r, HOVER_INTENT_MS + 20));
+      fake.fire("mouseout", node);
+      fake.fire("mouseover", quiet);
+      await new Promise((r) => setTimeout(r, HOVER_INTENT_MS + 20));
+      expect(tips()).not.toContain("hideTip");
+      fake.fire("mouseout", quiet);
+      fake.fire("mouseover", edge);
+      await new Promise((r) => setTimeout(r, HOVER_INTENT_MS + 20));
+      fake.fire("mouseout", edge);
+      fake.fire("mouseover", node);
+      await flushPromises();
+      expect(tips()).toEqual(["showTip", "hideTip", "showTip"]);
+
+      await wrapper.setProps({ agentHighlight: true });
+      await flushPromises();
+      expect(tips()).toEqual(["showTip", "hideTip", "showTip", "hideTip"]);
     });
 
     it("does not refetch when the picker re-stamps the same relative window", async () => {
@@ -3818,14 +3589,8 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         ]);
       });
 
-      it("draws no incident mark in tree view, nor when the view asks for none", async () => {
+      it("draws no incident mark when the view asks for none", async () => {
         respondWith({ ...topologyResponse, incidents });
-        wrapper = createWrapper({}, { incidents: true });
-        await flushPromises();
-        expect(wrapper.vm.chartData.options.series[0].type).toBe("tree");
-        expect(JSON.stringify(wrapper.vm.chartData.options)).not.toContain("is_incident_link");
-        wrapper.unmount();
-
         mockSearchObj.meta.serviceGraphVisualizationType = "graph";
         wrapper = createWrapper();
         await flushPromises();
@@ -4039,9 +3804,8 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         const handlers: Record<string, Handler[]> = {};
         const dom = document.createElement("div");
         const chart = {
-          getZr: () => ({ on: vi.fn(), off: vi.fn(), storage: { getRoots: () => [] } }),
+          getZr: () => ({ on: vi.fn(), off: vi.fn() }),
           getDom: () => dom,
-          getModel: () => ({ getSeriesByIndex: () => ({ getData: () => ({ count: () => 0 }) }) }),
           on: (name: string, fn: Handler) => (handlers[name] ||= []).push(fn),
           off: vi.fn(),
           dispatchAction: vi.fn(),
@@ -4066,8 +3830,10 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         await new Promise((r) => setTimeout(r, 400));
         const fire = (name: string, params: unknown) =>
           (handlers[name] || []).forEach((fn) => fn(params));
-        const hover = (data: Record<string, unknown>) =>
+        const hover = async (data: Record<string, unknown>) => {
           fire("mouseover", { dataType: "edge", data, event: {} });
+          await new Promise((r) => setTimeout(r, HOVER_INTENT_MS));
+        };
         return { tooltip: dom.lastElementChild as HTMLElement, hover, fire, chart };
       };
 
@@ -4075,7 +3841,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         const { tooltip, hover } = await mountWithChart();
 
         // Only web calls search, so the stats lookup would fall back to that edge.
-        hover({ source: "payments", target: "search", is_incident_link: true });
+        await hover({ source: "payments", target: "search", is_incident_link: true });
 
         expect(tooltip.style.display).not.toBe("block");
         expect(tooltip.innerHTML).toBe("");
@@ -4084,7 +3850,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       it("still shows the call stats of a call edge", async () => {
         const { tooltip, hover } = await mountWithChart();
 
-        hover({ source: "web", target: "payments" });
+        await hover({ source: "web", target: "payments" });
 
         expect(tooltip.style.display).toBe("block");
       });
@@ -4092,7 +3858,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       it("shows only the reason over a call with no traffic in the window", async () => {
         const { tooltip, hover } = await mountWithChart();
 
-        hover({ source: "payments", target: "ledger" });
+        await hover({ source: "payments", target: "ledger" });
 
         expect(tooltip.style.display).toBe("block");
         expect(tooltip.textContent).toBe("No traffic in the window");
@@ -4114,26 +3880,6 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         links: [],
         not_on_graph: [],
       };
-
-      it("returns quiet edges to their faint opacity when a node hover ends", async () => {
-        const { chart, fire } = await mountWithChart(
-          { incidents: true },
-          { ...topologyResponse, incidents: onPayments },
-        );
-        fire("mouseover", { dataType: "node", data: { id: "payments" } });
-        await flushPromises();
-        chart.setOption.mockClear();
-
-        fire("mouseout", { dataType: "node" });
-        await flushPromises();
-
-        const links = chart.setOption.mock.calls.at(-1)![0].series[0].links;
-        const opacity = (from: string, to: string) =>
-          links.find((l: any) => l.source === from && l.target === to).lineStyle.opacity;
-        expect(opacity("web", "search")).toBe(QUIET_EDGE_OPACITY);
-        expect(opacity("web", "payments")).toBe(0.6);
-        expect(opacity("payments", "ledger")).toBe(0.6);
-      });
 
       it("sums a fold edge's calls, and leaves a kind boundary's edge to the raw lookup", async () => {
         const plain = (id: string) => ({ id, label: id, requests: 10, errors: 0 });
@@ -4163,91 +3909,13 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           expect.arrayContaining([fold, boundary]),
         );
 
-        hover({ source: fold, target: "payments" });
+        await hover({ source: fold, target: "payments" });
         expect(tooltip.style.display).toBe("block");
         // web's 10 calls join c1's and c2's: 7 failed of 310.
         expect(tooltip.innerHTML).toContain("7 (2.26%)");
 
-        hover({ source: "payments", target: boundary });
+        await hover({ source: "payments", target: boundary });
         expect(tooltip.style.display).not.toBe("block");
-      });
-
-      it("stays drawn as it was when a node hover restyles the call edges", async () => {
-        const placed = (id: string, service: string) => ({
-          id,
-          title: id,
-          status: "open",
-          severity: "P2",
-          service,
-          first_alert_at: 1,
-          last_alert_at: 2,
-        });
-        const incidents = {
-          incidents: [placed("a", "payments"), placed("b", "web")],
-          more: 0,
-          links: [{ from: "a", to: "b", kind: "possibly_related", path: [], updated_at: 1 }],
-          not_on_graph: [],
-        };
-        const { chart, fire } = await mountWithChart(
-          { incidents: true },
-          { ...topologyResponse, incidents },
-        );
-        const drawn = wrapper.vm.chartData.options.series[0].links.filter(
-          (l: any) => l.is_incident_link,
-        );
-        chart.setOption.mockClear();
-
-        fire("mouseover", { dataType: "node", data: { id: "payments" } });
-        await flushPromises();
-
-        const links = chart.setOption.mock.calls.at(-1)![0].series[0].links;
-        expect(drawn).toHaveLength(1);
-        expect(links.filter((l: any) => l.is_incident_link)).toEqual(drawn);
-        expect(links.filter((l: any) => l.lineStyle.type === "dashed")).toHaveLength(2);
-      });
-
-      it("keeps each infra edge's drawn bend when a node hover restyles the edges", async () => {
-        const workload = (id: string) => ({
-          id,
-          kind: "workload",
-          label: id,
-          suspect: false,
-          reasons: [],
-        });
-        const incidents = {
-          incidents: [],
-          more: 0,
-          links: [],
-          not_on_graph: [],
-          infra: {
-            nodes: [workload("k8s:workload:a"), workload("k8s:workload:b")],
-            edges: [
-              { from: "payments", to: "k8s:workload:a", kind: "runs_on" },
-              { from: "k8s:workload:a", to: "k8s:workload:b", kind: "flow" },
-            ],
-            named: {},
-          },
-        };
-        const { chart, fire } = await mountWithChart(
-          { incidents: true },
-          { ...topologyResponse, incidents },
-        );
-        const bendOf = (links: any[], from: string, to: string) =>
-          links.find((l) => l.source === from && l.target === to)?.lineStyle.curveness;
-        const drawn = wrapper.vm.chartData.options.series[0].links;
-        chart.setOption.mockClear();
-
-        fire("mouseover", { dataType: "node", data: { id: "payments" } });
-        await flushPromises();
-
-        const links = chart.setOption.mock.calls.at(-1)![0].series[0].links;
-        expect(bendOf(drawn, "k8s:workload:a", "k8s:workload:b")).toBeGreaterThan(0);
-        for (const [from, to] of [
-          ["payments", "k8s:workload:a"],
-          ["k8s:workload:a", "k8s:workload:b"],
-        ]) {
-          expect(bendOf(links, from, to)).toBe(bendOf(drawn, from, to));
-        }
       });
     });
 

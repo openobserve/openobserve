@@ -1089,6 +1089,7 @@ fn audits_itself(path: &str) -> bool {
     path.ends_with("ai/chat_stream")
         || path.ends_with("ai/toolsets/_discover")
         || path.ends_with("ai/memory/agent_edits")
+        || path.ends_with("ai/toolsets/evaluate")
         || sso_binding_write(path)
         || toolset_sign_in_or_shared_app_write(path)
 }
@@ -1582,8 +1583,8 @@ pub async fn root_session_audit_middleware(request: Request, next: Next) -> Resp
     audit_middleware(request, next).await
 }
 
-/// The chat, confirm, cancel, steer and feedback routes drive the assistant itself; `/{org}/mcp`
-/// checks each tool, and `agent_edits` checks the internal secret and the running turn.
+/// The assistant's own routes, `/{org}/mcp`, and the secret-checked `agent_edits` and
+/// `toolsets/evaluate` run their own checks.
 fn assistant_approval_exempt(path: &str) -> bool {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     matches!(
@@ -1593,6 +1594,7 @@ fn assistant_approval_exempt(path: &str) -> bool {
             | [_org, "ai", "confirm", _]
             | [_org, "ai", "chats", _, "cancel" | "steer"]
             | ["v2", _org, "ai", "memory", "agent_edits"]
+            | ["v2", _org, "ai", "toolsets", "evaluate"]
     )
 }
 
@@ -2624,6 +2626,9 @@ fn service_route_table() -> Router {
             .route("/{org_id}/security/intel/sweep", post(security::intel::sweep))
             .route("/{org_id}/security/intel/sightings", post(security::intel::sightings))
             .route("/{org_id}/security/intel/validate", post(security::intel::validate))
+            // Indicator writes run on an ingester, under a per-list lock, from the stored rows
+            .route("/{org_id}/security/intel/lists/{table}/indicators", post(security::intel_lists::add_indicators))
+            .route("/{org_id}/security/intel/lists/{table}/indicators/remove", post(security::intel_lists::remove_indicators))
             // Investigation reads (Security GET); every search runs with the caller's own permissions
             .route("/{org_id}/security/entities", post(security::investigate::list_entities))
             .route("/{org_id}/security/entities/graph", post(security::investigate::get_entity_graph))
@@ -2642,6 +2647,7 @@ fn service_route_table() -> Router {
             .route("/{org_id}/security/sources/{stream_name}/include", post(security::sources::set_inclusion))
             .route("/{org_id}/security/sources/{stream_name}/source_type", post(security::sources::set_source_type))
             .route("/{org_id}/security/sources/{stream_name}/schema", get(security::sources::get_source_schema))
+            .route("/{org_id}/security/sources/{stream_name}/columns", post(security::sources::add_columns))
             // Sigma catalog, compiler and ATT&CK coverage: reads, compile is POST only for the body
             .route("/{org_id}/security/sigma/catalog", get(security::sigma::get_catalog))
             .route("/{org_id}/security/sigma/compile", post(security::sigma::compile))
@@ -3436,6 +3442,7 @@ fn ai_routes() -> Router {
         .route("/{org_id}/ai/memory/me/revisions/{id}", get(ai::memory::get_my_memory_revision))
         .route("/{org_id}/ai/memory/me/revert", post(ai::memory::revert_my_memory))
         .route("/v2/{org_id}/ai/memory/agent_edits", post(ai::memory::agent_edits))
+        .route("/v2/{org_id}/ai/toolsets/evaluate", post(ai::toolset_calls::evaluate))
 }
 
 /// Registered in both builds so OSS answers the handlers' 403 enterprise-only stub, not a 404.
@@ -3552,7 +3559,6 @@ fn search_routes_with(llm_eval: bool) -> Router {
         .route("/{org_id}/{stream_name}/traces/{trace_id}/details", get(traces::details::get_trace_details));
     let stream_routes = with_secrets_stream_aliases(stream_routes, &SECRETS_SEARCH_SUFFIXES);
     let router = stream_routes
-        .route("/{org_id}/_search_multi", post(search::multi_streams::search_multi))
         .route("/{org_id}/_search_multi_stream", post(search::multi_streams::search_multi_stream))
         .route("/{org_id}/prometheus/api/v1/label/{label_name}/values", get(promql::label_values))
         .route("/v2/{org_id}/downtimes/resources", post(downtimes::downtime_resources))
@@ -5755,6 +5761,7 @@ mod tests {
         assert!(audits_itself("api/acme/ai/toolsets/_discover"));
         assert!(audits_itself("api/acme/ai/chat_stream"));
         assert!(audits_itself("api/v2/acme/ai/memory/agent_edits"));
+        assert!(audits_itself("api/v2/acme/ai/toolsets/evaluate"));
         assert!(!audits_itself("api/acme/ai/toolsets"));
         assert!(!audits_itself("api/acme/ai/toolsets/t1"));
         for write in ["seed", "allow", "remap", "republish", "binding-id"] {
@@ -7980,6 +7987,7 @@ mod tests {
             "/ai/mcp",
             "/v2/ai/chat",
             "/v2/default/ai/memory/agent_edits",
+            "/v2/default/ai/toolsets/evaluate",
             "/default/ai/feedback",
         ] {
             assert!(assistant_approval_exempt(path), "{path} should be exempt");
@@ -8008,6 +8016,9 @@ mod tests {
             "/default/ai/memory/agent_edits",
             "/v2/default/ai/memory/org",
             "/v2/default/ai/memory/agent_edits/x",
+            "/default/ai/toolsets/evaluate",
+            "/v2/default/ai/toolsets/evaluate/x",
+            "/v2/default/ai/toolsets/t1",
             "/",
         ] {
             assert!(
@@ -8888,8 +8899,17 @@ mod tests {
         expected.extend([
             "GET /v2/{org_id}/autoobserve/incidents",
             "GET /v2/{org_id}/autoobserve/suggestions",
+            "POST /v2/{org_id}/ai/toolsets/evaluate",
         ]);
         assert_eq!(scope_allows(in_assistant_scope), sorted(&expected));
+        for (method, path) in [
+            (Method::GET, "v2/zz/ai/toolsets/evaluate"),
+            (Method::POST, "v2/zz/ai/toolsets/t1"),
+            (Method::POST, "v2/zz/ai/toolsets/evaluate/x"),
+            (Method::POST, "zz/ai/toolsets/evaluate"),
+        ] {
+            assert!(!in_assistant_scope(&method, path), "{method} {path}");
+        }
     }
 
     #[test]

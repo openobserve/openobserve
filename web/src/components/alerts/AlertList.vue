@@ -175,9 +175,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :icon-right="tab.locked ? 'lock' : undefined"
                         :tooltip="tab.locked ? anomalyLockedReason : undefined"
                         :title="lgUp || tab.locked ? undefined : tab.label"
+                        :aria-label="tab.label"
                         :data-test="`alert-list-tab-${tab.value}`"
                       >
-                        <span class="@max-[52rem]/alert-toolbar:hidden">{{ tab.label }}</span>
+                        <span
+                          :class="
+                            tab.value === activeTab ? '' : '@max-[52rem]/alert-toolbar:hidden'
+                          "
+                          >{{ tab.label }}</span
+                        >
                       </OToggleGroupItem>
                     </template>
                   </OToggleGroup>
@@ -1689,8 +1695,6 @@ import { useAiDashboardEvents, type AiDashboardEvent } from "@/composables/useAi
 
 // The toolbar turns icon-only once the list beside a pinned assistant is narrower than this.
 const COMPACT_TOOLBAR_MAIN_REM = 68;
-
-// import alertList from "./alerts";
 
 const ALERT_STATE_KEYS = [
   "active",

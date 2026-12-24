@@ -23,7 +23,7 @@ import { type SQLContext } from "../shared/types";
 import {
   HEATMAP_MAX_CELLS,
   HEATMAP_SPLIT_AREA,
-  addHeatmapWarning,
+  addHeatmapNotice,
   cutHeatmapToBudget,
   heatmapBudgetWarning,
   heatmapCellItemStyle,
@@ -44,9 +44,17 @@ import {
   type HeatmapYBucketing,
 } from "@/utils/dashboard/heatmapYAxis";
 import { applyHeatmapTimePointer, sqlHeatmapTimeAxis } from "@/utils/dashboard/heatmapTimeAxis";
+import {
+  hasHistogramInterval,
+  histogramReferenceMs,
+  histogramTimeZone,
+  zoneOffsetMs,
+} from "@/utils/dashboard/histogramTimeZone";
+import { X_AXIS_TICK_LABEL_BAND } from "@/utils/dashboard/chartDimensionUtils";
 import { escapeHtml } from "@/utils/html";
 import { gt } from "@/types/i18n";
-import { addCommasToNumber } from "@/utils/formatters";
+
+const COLOR_BAR_SPACE = 60;
 
 /**
  * Applies chart-specific options for: heatmap
@@ -74,21 +82,27 @@ export function applyHeatmapChart(ctx: SQLContext): void {
   // Tiles of a multi-query panel share one budget, which convertMultiSQLData splits between them.
   const budget = panelSchema?.heatmapCellBudget ?? HEATMAP_MAX_CELLS;
   const histogramField = histogramTimeField(panelSchema, store);
-  const { columns: allColumns, timesMs: columnTimesMs } = fillHistogramColumns(
-    distinctValues(rows, key0),
-    histogramField ? ctx : null,
-    budget,
-  );
   const yBucketing = builderYBucketing(panelSchema, rows, key1);
   const allRows = orderYValues(distinctValues(rows, key1), yBucketing, panelSchema?.config);
+  const xValues = distinctValues(rows, key0);
+  const customTimeX =
+    panelSchema?.queries?.[0]?.customQuery != false && xValues.length > 0 && isTimeSeries(xValues);
+  const zoneShiftMs = histogramField || customTimeX ? histogramZoneShiftMs(ctx, key0) : 0;
+  // ISO times sort as text; a custom query may return them in any order.
+  if (customTimeX) xValues.sort();
+  const fillsGaps =
+    !!histogramField ||
+    (customTimeX &&
+      areHistogramBuckets(xValues, key0, zoneShiftMs, ctx, Math.floor(budget / allRows.length)));
+  const { columns: allColumns, timesMs: columnTimesMs } = fillHistogramColumns(
+    xValues,
+    fillsGaps ? ctx : null,
+    budget,
+    zoneShiftMs,
+  );
 
   const { lookup, duplicates } = buildCellLookup(rows, key1, key0);
-  if (duplicates > 0) {
-    addHeatmapWarning(
-      ctx.extras,
-      gt("dashboard.utils.heatmapDuplicateCells", { count: addCommasToNumber(duplicates) }),
-    );
-  }
+  addHeatmapNotice(ctx.extras, { duplicateRows: duplicates });
 
   // Checked before the grid exists, so an oversized result never allocates its full matrix.
   const cut = cutHeatmapToBudget(
@@ -98,7 +112,9 @@ export function applyHeatmapChart(ctx: SQLContext): void {
     !!yBucketing,
   );
   if (cut) {
-    addHeatmapWarning(ctx.extras, heatmapBudgetWarning(cut, allColumns.length, allRows.length));
+    addHeatmapNotice(ctx.extras, {
+      limits: [heatmapBudgetWarning(cut, allColumns.length, allRows.length)],
+    });
   }
   let xAxisZerothPositionUniqueValue: any[] = cut ? allColumns.slice(cut.firstColumn) : allColumns;
   const xAxisFirstPositionUniqueValue: any[] = cut
@@ -109,7 +125,7 @@ export function applyHeatmapChart(ctx: SQLContext): void {
   if (columnTimesMs) {
     ctx.extras.heatmapTimeAxis = sqlHeatmapTimeAxis(
       cut ? columnTimesMs.slice(cut.firstColumn) : columnTimesMs,
-      Number(ctx.resultMetaData?.[0]?.histogram_interval) * 1000,
+      histogramIntervalMs(ctx),
       queryRangeMs(ctx),
       store.state.timezone,
     );
@@ -220,25 +236,20 @@ export function applyHeatmapChart(ctx: SQLContext): void {
         backgroundColor: chartColor("--color-chart-crosshair-bg"),
       },
     }));
-  if (panelSchema?.queries[0]?.customQuery == false) {
-    if (histogramField) {
-      xAxisZerothPositionUniqueValue = xAxisZerothPositionUniqueValue.map((it: any) =>
-        formatDate(toZonedTime(it + "Z", store.state.timezone)),
-      );
-    }
-  } else {
-    const sample = xAxisZerothPositionUniqueValue.slice(
-      0,
-      Math.min(20, xAxisZerothPositionUniqueValue.length),
+  if (histogramField || customTimeX) {
+    xAxisZerothPositionUniqueValue = xAxisZerothPositionUniqueValue.map((it: any) =>
+      formatDate(
+        toZonedTime(
+          zoneShiftMs ? new Date(utcKeyMs(it) - zoneShiftMs) : it + "Z",
+          store.state.timezone,
+        ),
+      ),
     );
-    if (isTimeSeries(sample)) {
-      xAxisZerothPositionUniqueValue = xAxisZerothPositionUniqueValue.map((it: any) =>
-        formatDate(toZonedTime(it + "Z", store.state.timezone)),
-      );
-    }
   }
 
-  options.grid.bottom = 60;
+  // Without containLabel the grid's bottom does not count the time labels.
+  options.grid.bottom =
+    COLOR_BAR_SPACE + (options.grid.containLabel === false ? X_AXIS_TICK_LABEL_BAND : 0);
   ((options.xAxis = [
     {
       type: "category",
@@ -364,15 +375,60 @@ function queryRangeMs(ctx: SQLContext): [number, number] {
   ];
 }
 
+function histogramIntervalMs(ctx: SQLContext): number {
+  return Number(ctx.resultMetaData?.[0]?.histogram_interval) * 1000;
+}
+
+function utcKeyMs(key: any): number {
+  const text = String(key);
+  return Date.parse(text.endsWith("Z") ? text : `${text}Z`);
+}
+
+/** How far a `histogram(field, interval, time_zone)` x is shifted from UTC; 0 for any other x. */
+function histogramZoneShiftMs(ctx: SQLContext, xKey: string): number {
+  const query = ctx?.metadata?.queries?.[0];
+  const zone = histogramTimeZone(xKey, query?.query, ctx.panelSchema?.queries?.[0]?.query);
+  return zone === null ? 0 : zoneOffsetMs(zone, histogramReferenceMs(query));
+}
+
+/** Whether custom SQL times are bucket starts of the server's interval in the query range, so gaps can be filled; never when that takes over `maxColumns` and would cost rows of data. */
+function areHistogramBuckets(
+  keys: any[],
+  xKey: string,
+  zoneShiftMs: number,
+  ctx: SQLContext,
+  maxColumns: number,
+): boolean {
+  const intervalMs = histogramIntervalMs(ctx);
+  const [startMs, endMs] = queryRangeMs(ctx);
+  const anchor = utcKeyMs(keys[0]);
+  const query = ctx?.metadata?.queries?.[0]?.query;
+  return (
+    intervalMs > 0 &&
+    hasHistogramInterval(xKey, query, ctx.panelSchema?.queries?.[0]?.query, intervalMs) &&
+    (endMs - startMs) / intervalMs + 1 <= maxColumns &&
+    keys.every((key) => {
+      const ms = utcKeyMs(key);
+      const bucketStart = ms - zoneShiftMs;
+      return (
+        (ms - anchor) % intervalMs === 0 &&
+        bucketStart > startMs - intervalMs &&
+        bucketStart <= endMs
+      );
+    })
+  );
+}
+
 /** Histogram x values sorted by time, plus an empty column per missing bucket in the query range, with each column's epoch ms; unchanged and without times when any input is unknown. */
 function fillHistogramColumns(
   columns: any[],
   ctx: SQLContext | null,
   maxColumns: number,
+  zoneShiftMs: number,
 ): { columns: any[]; timesMs: number[] | null } {
   const unchanged = { columns, timesMs: null };
   if (!ctx) return unchanged;
-  const intervalMs = Number(ctx.resultMetaData?.[0]?.histogram_interval) * 1000;
+  const intervalMs = histogramIntervalMs(ctx);
   const [startMs, endMs] = queryRangeMs(ctx);
   if (!(intervalMs > 0) || !Number.isFinite(startMs) || !Number.isFinite(endMs)) return unchanged;
   if (!columns.length || endMs < startMs) return unchanged;
@@ -380,7 +436,7 @@ function fillHistogramColumns(
   const byTime = new Map<number, any>();
   let newest = -Infinity;
   for (const value of columns) {
-    const ms = Date.parse(String(value).endsWith("Z") ? String(value) : `${value}Z`);
+    const ms = utcKeyMs(value) - zoneShiftMs;
     if (!Number.isFinite(ms)) return unchanged;
     if (!byTime.has(ms)) byTime.set(ms, value);
     if (ms > newest) newest = ms;
@@ -396,7 +452,7 @@ function fillHistogramColumns(
     first = last - (maxColumns - 1) * intervalMs;
   }
   for (let ms = first; ms <= last; ms += intervalMs) {
-    if (!byTime.has(ms)) byTime.set(ms, new Date(ms).toISOString().slice(0, 19));
+    if (!byTime.has(ms)) byTime.set(ms, new Date(ms + zoneShiftMs).toISOString().slice(0, 19));
   }
   const sorted = [...byTime.entries()].sort(([a], [b]) => a - b);
   return { columns: sorted.map(([, value]) => value), timesMs: sorted.map(([ms]) => ms) };

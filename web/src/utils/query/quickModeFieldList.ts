@@ -109,10 +109,6 @@ const maskLiteralsAndComments = (sql: string): string => {
   return out.join("");
 };
 
-/** Whether the query nests a SELECT, ignoring quoted values and comments. */
-export const hasSubquery = (query: string): boolean =>
-  SUBQUERY.test(maskLiteralsAndComments(query));
-
 // Read from the original query: the mask blanks a quoted table name.
 const tableAfter = (query: string, at: number): string => {
   GAP.lastIndex = at;

@@ -654,6 +654,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
         @boxplot-notice-update="handleBoxplotNoticeUpdate"
         @hostmap-notice-update="handleHostmapNoticeUpdate"
+        @heatmap-notice-update="handleHeatmapNoticeUpdate"
         @panel-diagnostics-update="handlePanelDiagnosticsUpdate"
         @result-metadata-update="handleResultMetadataUpdate"
         @last-triggered-at-update="handleLastTriggeredAtUpdate"
@@ -1139,6 +1140,7 @@ export default defineComponent({
       flameGraphNotice,
       boxplotNotice,
       hostmapNotice,
+      heatmapNotice,
       maxQueryRangeWarning,
       noticeProps,
       handleResultMetadataUpdate,
@@ -1151,6 +1153,7 @@ export default defineComponent({
       handleFlameGraphNoticeUpdate,
       handleBoxplotNoticeUpdate,
       handleHostmapNoticeUpdate,
+      handleHeatmapNoticeUpdate,
     } = usePanelNotices(() => store.state.timezone);
 
     // to store and show when the panel was last loaded
@@ -1250,6 +1253,8 @@ export default defineComponent({
         (!!flameGraphNotice.value?.capped && flameGraphNotice.value.drawnRows > 0) ||
         (!!boxplotNotice.value?.capped && boxplotNotice.value.rawRows > 0) ||
         !!hostmapNotice.value?.unmappedText ||
+        !!heatmapNotice.value?.limits.length ||
+        !!heatmapNotice.value?.duplicateRows ||
         !!panelDiagnostics.value?.serverPartial ||
         injectedPartial.value ||
         !!panelDiagnostics.value?.functionErrors?.length ||
@@ -1847,6 +1852,7 @@ export default defineComponent({
       handleFlameGraphNoticeUpdate,
       handleBoxplotNoticeUpdate,
       handleHostmapNoticeUpdate,
+      handleHeatmapNoticeUpdate,
       canEditFromNotice,
       canRefreshFromNotice,
       panelNoticeProps,

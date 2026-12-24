@@ -14,33 +14,27 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { isCompleteSearch } from "./searchComplete";
+import { searchFailed } from "./searchComplete";
 
-describe("isCompleteSearch", () => {
+describe("searchFailed", () => {
   const hits = [{ total_requests: 10, error_count: 0 }];
 
   it("accepts a whole response, with or without empty error fields", () => {
-    expect(isCompleteSearch({ hits })).toBe(true);
-    expect(isCompleteSearch({ hits: [], is_partial: false })).toBe(true);
-    expect(isCompleteSearch({ hits, function_error: [], error: "" })).toBe(true);
+    expect(searchFailed({ hits })).toBe(false);
+    expect(searchFailed({ hits: [], is_partial: false })).toBe(false);
+    expect(searchFailed({ hits, function_error: [], error: "" })).toBe(false);
   });
 
   it("rejects a partial response that still carries rows", () => {
-    expect(isCompleteSearch({ hits, is_partial: true })).toBe(false);
+    expect(searchFailed({ hits, is_partial: true })).toBe(true);
   });
 
   it("rejects a response carrying a function error as a string or a list", () => {
-    expect(isCompleteSearch({ hits, function_error: "Query duration is modified" })).toBe(false);
-    expect(isCompleteSearch({ hits, function_error: ["", "partial data"] })).toBe(false);
+    expect(searchFailed({ hits, function_error: "Query duration is modified" })).toBe(true);
+    expect(searchFailed({ hits, function_error: ["", "partial data"] })).toBe(true);
   });
 
   it("rejects a response carrying a query error", () => {
-    expect(isCompleteSearch({ hits, error: "Search stopped" })).toBe(false);
-  });
-
-  it("rejects a response with no rows array", () => {
-    expect(isCompleteSearch(undefined)).toBe(false);
-    expect(isCompleteSearch({})).toBe(false);
-    expect(isCompleteSearch({ hits: null })).toBe(false);
+    expect(searchFailed({ hits, error: "Search stopped" })).toBe(true);
   });
 });

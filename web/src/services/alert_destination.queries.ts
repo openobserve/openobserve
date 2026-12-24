@@ -82,13 +82,6 @@ export const saveDestinationMutation = (org: string, isUpdate: () => boolean) =>
     meta: { invalidates: [destinationKeys.all(org)], silentError: true },
   });
 
-export const deleteDestinationMutation = (org: string) =>
-  mutationOptions({
-    mutationFn: (destination_name: string) =>
-      destination.delete({ org_identifier: org, destination_name }),
-    meta: { invalidates: [destinationKeys.all(org)], silentError: true },
-  });
-
 export const bulkDeleteDestinationsMutation = (org: string) =>
   mutationOptions({
     mutationFn: (names: string[]) => destination.bulkDelete(org, { ids: names }),

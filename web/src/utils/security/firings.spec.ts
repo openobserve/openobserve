@@ -1,12 +1,7 @@
 // Copyright 2026 OpenObserve Inc.
 
 import { describe, expect, it } from "vitest";
-import {
-  evidenceFallbackFields,
-  evidenceKeyFields,
-  evidenceSummary,
-  evidenceValueField,
-} from "./firings";
+import { evidenceFallbackFields, evidenceKeyFields, evidenceValueField } from "./firings";
 import type { NormalizedEvent } from "./ocsf";
 
 const OKTA_TRAVEL_SQL =
@@ -39,37 +34,6 @@ describe("evidenceValueField", () => {
       evidenceValueField('SELECT * FROM "azure_signin" ORDER BY "_timestamp" DESC'),
     ).toBeNull();
     expect(evidenceValueField(undefined)).toBeNull();
-  });
-});
-
-describe("evidenceSummary", () => {
-  const signIn = event({
-    actor: "opal@acme.io",
-    srcIp: "102.129.143.20",
-    activity: "user.session.start",
-    message: "User login to Okta",
-    raw: { client_geographicalcontext_country: "Nigeria" },
-  });
-
-  it("names the country an impossible-travel row contributed", () => {
-    expect(evidenceSummary(signIn, "client_geographicalcontext_country")).toBe(
-      "opal@acme.io · Nigeria · 102.129.143.20 · user.session.start · User login to Okta",
-    );
-  });
-
-  it("leaves the counted value out when the rule counts nothing", () => {
-    expect(evidenceSummary(signIn)).toBe(
-      "opal@acme.io · 102.129.143.20 · user.session.start · User login to Okta",
-    );
-  });
-
-  it("says a repeated value once", () => {
-    const row = event({
-      actor: "bob@acme.io",
-      activity: "user.session.start",
-      message: "user.session.start",
-    });
-    expect(evidenceSummary(row)).toBe("bob@acme.io · user.session.start");
   });
 });
 

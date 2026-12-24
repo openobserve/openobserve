@@ -30,7 +30,7 @@ import { editAlertRoute } from "@/components/alert_calibration/alertEditorLink";
 import { ALERT_PREFILL_KEY, takeAlertEditHandoff } from "@/utils/alerts/alertPrefillStorage";
 import { isEditHandoffPrefill, planEditHandoff } from "@/utils/alerts/alertEditHandoff";
 import type { TranslateFn } from "@/types/i18n";
-import { destinationHandoff, handoffCopy, reviewTarget } from "./editTargets";
+import { destinationHandoff, handoffCopy } from "./editTargets";
 
 const stored = () => JSON.parse(sessionStorage.getItem(ALERT_PREFILL_KEY) ?? "null");
 
@@ -47,9 +47,9 @@ afterEach(() => {
   config.isEnterprise = "true";
 });
 
-describe("reviewTarget", () => {
+describe("destinationHandoff", () => {
   it("writes a handoff the editor accepts and links with prefill=autoobserve", async () => {
-    const route = await reviewTarget("a1", "query", { alertName: "svc_c_errors" });
+    const route = await destinationHandoff("a1", [], { alertName: "svc_c_errors" });
 
     expect(route).toEqual({
       name: "editAlert",
@@ -60,26 +60,18 @@ describe("reviewTarget", () => {
       version: 1,
       source: "calibration",
       target: { alertId: "a1", findingId: "" },
-      focus: "query",
+      focus: "destinations",
     });
     expect(planEditHandoff(stored(), { id: "a1" }, [])).toMatchObject({
       status: "review",
-      focusField: "query",
+      focusField: "destinations",
     });
     expect(takeAlertEditHandoff("a1")).not.toBeNull();
     expect(sessionStorage.getItem(ALERT_PREFILL_KEY)).toBeNull();
   });
 
-  it("focuses the threshold, and settings focuses nothing, as calibration's Review settings does", async () => {
-    await reviewTarget("a1", "threshold");
-    expect(stored().focus).toBe("threshold");
-
-    await reviewTarget("a1", "settings");
-    expect(stored()).not.toHaveProperty("focus");
-  });
-
   it("leaves the folder to the editor when the alert name is unknown", async () => {
-    const route = await reviewTarget("a1", "query");
+    const route = await destinationHandoff("a1", []);
 
     expect(route?.query).toEqual({ org_identifier: "demo-org", prefill: "autoobserve" });
     expect(get).not.toHaveBeenCalled();
@@ -88,9 +80,7 @@ describe("reviewTarget", () => {
   it("calibration callers still get prefill=calibration", () => {
     expect(editAlertRoute("demo-org", "a1", "ops").query.prefill).toBe("calibration");
   });
-});
 
-describe("destinationHandoff", () => {
   it("fills in the suggested destination and focuses destinations", async () => {
     await destinationHandoff("a1", ["ops-webhook"]);
 
@@ -146,20 +136,6 @@ describe("a handoff whose click is no longer current (F11)", () => {
     expect(await route).toBeNull();
     expect(sessionStorage.getItem(ALERT_PREFILL_KEY)).toBe(newer);
   });
-
-  it("drops a review handoff the same way", async () => {
-    let current = true;
-    const answer = lateFolder();
-    const route = reviewTarget("a1", "query", {
-      alertName: "svc_c_errors",
-      isCurrent: () => current,
-    });
-    current = false;
-    sessionStorage.setItem(ALERT_PREFILL_KEY, newer);
-    answer();
-    expect(await route).toBeNull();
-    expect(sessionStorage.getItem(ALERT_PREFILL_KEY)).toBe(newer);
-  });
 });
 
 describe("the editor's reading of prefill=autoobserve", () => {
@@ -194,7 +170,6 @@ describe("on an OSS build", () => {
   it("no edit target is built and nothing is written", async () => {
     config.isEnterprise = "false";
 
-    expect(await reviewTarget("a1", "query")).toBeNull();
     expect(await destinationHandoff("a1", ["ops-webhook"])).toBeNull();
     expect(sessionStorage.getItem(ALERT_PREFILL_KEY)).toBeNull();
   });

@@ -52,7 +52,6 @@ vi.mock("@/services/reodotdev_analytics", () => ({
 
 vi.mock("@/utils/templates/validation", () => ({
   validateTemplateBody: vi.fn().mockReturnValue({ valid: true }),
-  getTemplateValidationErrorMessage: vi.fn().mockReturnValue(""),
 }));
 
 const draftOptions = vi.hoisted(() => ({ last: null as any }));

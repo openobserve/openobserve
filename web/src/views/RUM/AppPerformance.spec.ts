@@ -36,7 +36,6 @@ vi.mock("@/composables/rum/useRum", async (importOriginal) => {
 
 // Mock utility functions
 vi.mock("@/utils/commons.ts", () => ({
-  getConsumableDateTime: vi.fn(),
   getDashboard: vi.fn(),
 }));
 

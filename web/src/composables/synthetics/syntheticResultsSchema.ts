@@ -78,19 +78,6 @@ export const STATUS_REASON = {
   sftpDegraded: "sftp_degraded",
 } as const;
 
-/**
- * Why an `error` record exists. `dispatch` — the probe was never invoked and the
- * control plane wrote the record; `quota` — the scheduler skipped the run because
- * the org's step budget was exhausted; `queue` — the job was acked without ever
- * running; `probe` — the probe ran and crashed.
- */
-export const ERROR_SOURCE = {
-  dispatch: "dispatch",
-  quota: "quota",
-  queue: "queue",
-  probe: "probe",
-} as const;
-
 // ── Device display helpers ─────────────────────────────────────────────────
 
 /**
@@ -174,7 +161,7 @@ export interface SyntheticRun {
   queueDelayMs: number | null;
   /** Set only on `warning`; see STATUS_REASON. */
   statusReason: string;
-  /** Set only on `error`; see ERROR_SOURCE. */
+  /** Set only on `error`. */
   errorSource: string;
   location: string;
   device: string;
@@ -1320,72 +1307,6 @@ export function foldRetryAttribution(hits: Record<string, unknown>[]): RetryAttr
   }
 
   return { byExecution, byStep, byErrorClass, consistentFailures, retriedExecutions };
-}
-
-/** One (location, device, engine) slice of a check, and how settled it is. */
-export interface PartitionStability {
-  key: string;
-  location: string;
-  device: string;
-  engine: string;
-  executions: number;
-  /** Pass ↔ not-pass changes across the window, in time order. */
-  transitions: number;
-  /** Two or more transitions: the outcome is oscillating, not merely down. */
-  unstable: boolean;
-}
-
-/**
- * Which slices of a check are oscillating.
- *
- * Partitioned by (location, device, engine) because those are the axes a run
- * fans out along. Aggregated across them, a check that is solidly broken in one
- * region and solidly healthy in five reads as an 83% pass rate — indistinguish-
- * able from one that is intermittently broken everywhere, which is a completely
- * different problem with a completely different fix.
- *
- * "Unstable" means the outcome CHANGED repeatedly, not that it is bad. A slice
- * that failed once and stayed failed is down — one transition — and belongs on
- * the failure tile, not here. Two or more transitions is the smallest signal
- * that cannot be explained by a single state change.
- *
- * Computed client-side over rows `buildRunsSql` already returns: no extra query.
- */
-export function computePartitionStability(runs: SyntheticRun[]): PartitionStability[] {
-  const groups = new Map<string, SyntheticRun[]>();
-  for (const run of runs) {
-    const key = `${run.location}|${run.device}|${run.browserEngine}`;
-    const bucket = groups.get(key);
-    if (bucket) bucket.push(run);
-    else groups.set(key, [run]);
-  }
-
-  const out: PartitionStability[] = [];
-  for (const [key, group] of groups) {
-    // Oldest-first: a transition is only meaningful in time order.
-    const ordered = [...group].sort((a, b) => a.timestamp - b.timestamp);
-    let transitions = 0;
-    let previous: boolean | null = null;
-    for (const run of ordered) {
-      // `error` means we could not look, so it is neither a pass nor a failure
-      // and must not register as a transition in either direction.
-      if (run.status === STATUS_VALUES.error) continue;
-      const healthy = run.status === STATUS_VALUES.passed || run.status === STATUS_VALUES.warning;
-      if (previous !== null && healthy !== previous) transitions++;
-      previous = healthy;
-    }
-    const [location = "", device = "", engine = ""] = key.split("|");
-    out.push({
-      key,
-      location,
-      device,
-      engine,
-      executions: group.length,
-      transitions,
-      unstable: transitions >= 2,
-    });
-  }
-  return out.sort((a, b) => b.transitions - a.transitions);
 }
 
 /** Fold `recorded_steps` blobs into one step_id → definition lookup.
