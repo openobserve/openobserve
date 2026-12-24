@@ -4916,10 +4916,6 @@ export default defineComponent({
 
         // console.log("[SearchBar] Switching patterns ? logs, hasLogs:", hasLogs);
 
-        // A LIMIT or aggregate search has no pages, so its pager stays hidden.
-        searchObj.meta.resultGrid.showPagination =
-          !!searchObj.data.queryResults?.pagination?.length;
-
         if (!hasLogs) {
           tabRunPending = "tab";
         }

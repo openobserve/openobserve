@@ -723,6 +723,8 @@ describe("SearchBar — auto-run wiring (item 2)", () => {
         wrapper!.vm.searchObj.meta.logsVisualizeDirtyFlag = false;
         if (change === "time") changeTime();
         if (change === "query") wrapper!.vm.searchObj.data.query = 'SELECT count(*) FROM "app"';
+        // As a LIMIT search leaves it.
+        wrapper!.vm.searchObj.meta.resultGrid.showPagination = false;
       });
       logs.mockClear();
       await switchTab(to);
@@ -748,6 +750,7 @@ describe("SearchBar — auto-run wiring (item 2)", () => {
       async (from) => {
         const logs = await returnToLogs(from, null);
         expect(logs).not.toHaveBeenCalled();
+        expect(wrapper!.vm.searchObj.meta.resultGrid.showPagination).toBe(false);
       },
     );
 
