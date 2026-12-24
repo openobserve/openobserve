@@ -18512,6 +18512,63 @@
       "settingsUpdated": "Organization settings updated successfully",
       "settingsSaveError": "Error saving organization settings"
     },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "How much AutoObserve may do on its own in this organization. Every change is previewed and can be undone.",
+      "modeLabel": "AutoObserve mode",
+      "defaultTag": "Default",
+      "modes": {
+        "advise": {
+          "label": "Advise",
+          "sentence": "AutoObserve tells you what it sees and what it would do. It changes nothing, not even a temporary alert."
+        },
+        "ask": {
+          "label": "Ask",
+          "sentence": "AutoObserve prepares every step and asks before each change, one tap."
+        },
+        "auto": {
+          "label": "Auto",
+          "sentence": "AutoObserve keeps your alerting healthy on its own and tells you, with Undo: temporary alerts, incident toggles, holding noisy pages, fixing alert delivery. Changes to your data path (pipelines, collectors) need its confidence and a person's yes. Anything that could lose data always asks."
+        },
+        "full": {
+          "label": "Full autopilot",
+          "sentence": "AutoObserve also changes your data path when it is confident and the simulation is clean. Anything that could lose data still asks."
+        }
+      },
+      "setBy": "Set to {mode} by {name} on {date}.",
+      "changedElsewhere": "Someone changed the mode to {mode} while you were editing. Save again to replace it, or Discard to keep theirs.",
+      "appliesOnResume": "Applies when changes resume.",
+      "noPermissionMode": "You need permission to change organization settings.",
+      "noPermissionPause": "You need permission to edit alerts to pause AutoObserve.",
+      "pauseHelp": "Stops every AutoObserve change at once. Open asks are withdrawn; changes already made keep their Undo.",
+      "pauseFromSlack": "You can also pause from {product} with {command}.",
+      "pauseButton": "Pause changes",
+      "resumeButton": "Resume changes",
+      "pausedTitle": "AutoObserve changes are paused",
+      "pausedFrom": "Paused by {name} on {date}, {time}, from {source}. AutoObserve still watches and tells you what it sees; it changes nothing until someone resumes.",
+      "pausedThroughApi": "Paused by {name} on {date}, {time}, through the API. AutoObserve still watches and tells you what it sees; it changes nothing until someone resumes.",
+      "pausedReason": "Reason: {reason}",
+      "engineOff": "AutoObserve is turned off for this deployment.",
+      "spansRegions": "AutoObserve doesn't make changes while this deployment spans regions. The mode is saved for every region and applies once it runs in one.",
+      "loadFailed": "Couldn't load the AutoObserve setting.",
+      "saveFailed": "Couldn't save the AutoObserve setting. Try again.",
+      "pausedToast": "AutoObserve changes paused.",
+      "resumedToast": "AutoObserve changes resumed.",
+      "pauseDialog": {
+        "title": "Pause AutoObserve changes?",
+        "body": "AutoObserve keeps watching and telling, but changes nothing until someone resumes.",
+        "openAsks": "No asks are open. | 1 open ask will be withdrawn. | {count} open asks will be withdrawn.",
+        "applying": "{count} change in progress stops after its current target. | {count} changes in progress stop after their current target.",
+        "countsUnknown": "Open asks are withdrawn; a change in progress stops after its current target.",
+        "reason": "Reason (optional)",
+        "confirm": "Pause"
+      },
+      "resumeDialog": {
+        "title": "Resume AutoObserve changes?",
+        "body": "AutoObserve goes back to {mode}: {sentence}",
+        "confirm": "Resume"
+      }
+    },
     "cipherKeysPage": {
       "subtitle": "Keys that encrypt and decrypt sensitive field values",
       "notEnabledTitle": "Cipher keys are not enabled on this instance",
@@ -33504,7 +33561,42 @@
       "deniedDesc": "Paging is set once for the whole organization. Ask an organization admin for access.",
       "failedTitle": "Couldn't load the paging setting",
       "failedDesc": "Something went wrong while loading it. Try again in a moment.",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "sources": {
+        "title": "Sources that never page",
+        "helper": "AutoObserve still records when these sources stop, drop or rise, but never pages anyone for them, and they don't show as findings. Use it for test, staging and laptop telemetry.",
+        "empty": "No sources listed. AutoObserve can page for any source.",
+        "add": "Add source",
+        "matchBy": "Match by",
+        "value": "Value",
+        "confirm": "Add",
+        "cancel": "Cancel",
+        "remove": "Remove {type} {value}",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "Cluster",
+          "namespace": "Namespace",
+          "workload": "Workload or service",
+          "stream_prefix": "Stream name starts with"
+        },
+        "placeholders": {
+          "cluster": "e.g. a cluster name",
+          "namespace": "e.g. a namespace",
+          "workload": "e.g. a deployment or service name",
+          "stream_prefix": "e.g. the start of a stream name"
+        },
+        "suggestion": "Would have paged once in the last 28 days | Would have paged {count} times in the last 28 days",
+        "loading": "Loading recent sources…",
+        "suggestionsFailed": "Couldn't load recent sources. You can still type a value.",
+        "noSuggestions": "No recent findings to suggest. Type a value.",
+        "errors": {
+          "empty": "Enter a value.",
+          "long": "Use 256 characters or fewer.",
+          "prefix": "Use at least 3 characters, so the prefix doesn't match most of your streams.",
+          "duplicate": "This source is already in the list."
+        },
+        "cap": "You can list up to 100 sources. Remove one to add another."
+      }
     },
     "learning": {
       "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",
