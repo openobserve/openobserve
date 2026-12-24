@@ -172,7 +172,7 @@ mod tests {
     };
 
     use super::{
-        cache_point::tests::{admission_ctx, physical_plan},
+        cache_point::tests::{admission_ctx, physical_plan, segment_ctx, sorted_rows},
         *,
     };
     use crate::datafusion::{
@@ -318,6 +318,100 @@ mod tests {
         assert_eq!(plan.name(), "DrainExec");
         let batches = collect(plan, ctx.task_ctx()).await.unwrap();
         assert_eq!(batches.iter().map(|b| b.num_rows()).sum::<usize>(), 0);
+    }
+
+    #[tokio::test]
+    async fn test_a_mixed_search_matches_one_unsplit_run() {
+        const HOUR: i64 = 3_600_000_000;
+        const SQL: &str = "SELECT userid, count(*) AS c, max(_timestamp) AS last \
+            FROM segment GROUP BY userid";
+
+        async fn run(
+            state: &Arc<StreamingAggsState>,
+            rows: &[(i64, &str, &str)],
+            source: SliceSource,
+            slice_only: bool,
+        ) -> Vec<String> {
+            let ctx = segment_ctx(rows).await;
+            let plan = physical_plan(&ctx, SQL).await;
+            let start = rows[0].0 / HOUR * HOUR;
+            let slice = StreamingAggsSlice {
+                state: Arc::clone(state),
+                range: [start, start + HOUR],
+                source,
+                slice_only,
+            };
+            let plan = StreamingAggsRule::new(slice)
+                .optimize(plan, ctx.state().config_options())
+                .unwrap();
+            sorted_rows(&collect(plan, ctx.task_ctx()).await.unwrap())
+        }
+
+        async fn unsplit(rows: &[(i64, &str, &str)]) -> Vec<String> {
+            let ctx = segment_ctx(rows).await;
+            let plan = physical_plan(&ctx, SQL).await;
+            sorted_rows(&collect(plan, ctx.task_ctx()).await.unwrap())
+        }
+
+        let slices = (0..3)
+            .map(|hour| {
+                (0..20)
+                    .map(|i| (hour * HOUR + i, if i % 3 == 0 { "u2" } else { "u1" }, "x"))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let id = config::ider::generate();
+        let state = |name: &str| {
+            let dir = format!("org_t/logs/mixed_{id}/1");
+            Arc::new(StreamingAggsState::new(
+                format!("{name}_{id}"),
+                dir,
+                None,
+                false,
+            ))
+        };
+
+        // An earlier search left the middle slice's window in the cache.
+        let earlier = state("earlier");
+        let persistent = WindowFile::Persistent {
+            read_by_later_slices: false,
+        };
+        run(&earlier, &slices[1], SliceSource::Run(persistent), false).await;
+        let cached = earlier.files();
+        assert_eq!(cached.len(), 1);
+
+        for folded in [false, true] {
+            let state = state(if folded { "folded" } else { "stream" });
+            run(
+                &state,
+                &slices[0],
+                SliceSource::Run(WindowFile::QueryLocal),
+                folded,
+            )
+            .await;
+            state.add_file(&cached[0], false);
+            let second = run(
+                &state,
+                &slices[1],
+                SliceSource::Cached(cached.clone()),
+                folded,
+            )
+            .await;
+            if !folded {
+                assert_eq!(second, unsplit(&slices[..2].concat()).await);
+            }
+            let last = run(
+                &state,
+                &slices[2],
+                SliceSource::Run(WindowFile::Skip),
+                false,
+            )
+            .await;
+            assert_eq!(last, unsplit(&slices.concat()).await, "folded={folded}");
+        }
+
+        let _ =
+            std::fs::remove_file(infra::cache::file_data::disk::get_file_path(&cached[0]).unwrap());
     }
 
     #[tokio::test]

@@ -2334,7 +2334,6 @@ export function usePanelDrilldown({
     hidePopupsAndOverlays,
     parser,
     interval,
-    intervalMicro,
     drilldownColumnAliases,
     drilldownAllColumns,
     // Per-column drilldown target, join-aware: the row's own query first, then any query.

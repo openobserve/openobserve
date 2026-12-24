@@ -3317,9 +3317,6 @@ const loadDashboard = async () => {
 
     // Generate metrics dashboard JSON (if we have metrics)
     if (selectedMetricStreams.value.length > 0) {
-      // selectedMetricStreams.value.forEach(s => {
-      //   console.log(`  ${s.stream_name}:`, s.filters);
-      // });
       const dashboard = generateDashboard(
         selectedMetricStreams.value,
         config,

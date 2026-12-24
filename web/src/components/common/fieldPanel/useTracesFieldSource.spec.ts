@@ -1540,6 +1540,17 @@ describe("useTracesFieldSource", () => {
       expect(offered({})).toBe(false);
     });
 
+    it("is not offered on internal fields, but is on IDs and times", () => {
+      harness = mountSource();
+      harness.searchObj.meta.searchMode = "spans";
+      const offered = (name: string) =>
+        harness.source.groupByOffered?.({ ...fieldByName(harness.source, "zebra"), name });
+      expect(offered("_all")).toBe(false);
+      expect(offered("_o2_ingest_ts")).toBe(false);
+      expect(offered("trace_id")).toBe(true);
+      expect(offered("start_time")).toBe(true);
+    });
+
     it("asks the page to group by a field, but not by the one already grouped", () => {
       harness = mountSource();
       harness.searchObj.meta.groupBy = "service_name";

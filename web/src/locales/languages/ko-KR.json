@@ -839,7 +839,7 @@
     "timeAmount": "시간 값",
     "timeUnit": "시간 단위",
     "unitFor": "{label} 단위",
-    "queryEditorAriaLabel": "쿼리 편집기입니다. 다음 컨트롤로 이동하려면 Escape를 누르세요.",
+    "queryEditorAriaLabel": "쿼리 편집기. 다음 컨트롤로 이동하려면 Escape를 누르세요. 제안이 열려 있으면 Escape를 두 번 누르세요.",
     "queryEditorEscapeAction": "포커스를 다음 컨트롤로 이동",
     "inlineEdit": {
       "autoHint": "클릭하여 이름을 변경하세요. 변경하기 전까지 이 이름은 구성에서 생성되며 변경 사항에 따라 계속 업데이트됩니다."

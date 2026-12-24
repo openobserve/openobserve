@@ -14,6 +14,7 @@ import { buildFieldValuesRequest } from "./fieldValuesRequest";
 import { relaxConditions } from "@/utils/query/sqlFilterBuilder";
 import { analyzeTracesSql, fieldValuesSource, filterHasSubquery } from "@/utils/traces/tracesSql";
 import { activeScopePredicate, withScope } from "@/utils/traces/tracesScope";
+import { isGroupableField } from "@/utils/traces/tracesGroups";
 import type { FieldObj } from "@/utils/fieldCategories";
 import type { FieldValueEntry } from "@/composables/useFieldValuesStream";
 import DurationPercentilesBody from "./DurationPercentilesBody.vue";
@@ -701,13 +702,13 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
 
   const groupedField = computed<string>(() => searchObj.meta.groupBy ?? "");
 
-  // Group by runs on the filter's span list only, and a header row or the timestamp names no group.
+  // Group by runs on the filter's span list only, and a header row or an internal field names no group.
   const groupByOffered = (field: PanelField) =>
     searchObj.meta.searchMode === "spans" &&
     !searchObj.meta.sqlMode &&
     !field.isGroup &&
     field.isSchemaField &&
-    field.name !== store.state.zoConfig?.timestamp_column;
+    isGroupableField(field.name, store.state.zoConfig);
 
   // Re-picking the grouped field would re-run the same query for the same groups.
   const groupBy = (name: string) => {
