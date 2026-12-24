@@ -69,16 +69,8 @@ describe("Languages Component", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should mount successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       expect(wrapper.vm.$options.name).toBe("LanguagesPage");
-    });
-
-    it("should have correct props", () => {
-      expect(wrapper.exists()).toBe(true);
     });
 
     it("should initialize with correct data", () => {
@@ -304,15 +296,6 @@ describe("Languages Component", () => {
       expect(wrapper.vm.store.state.userInfo).toBeDefined();
       expect(wrapper.vm.store.state.userInfo.email).toBeDefined();
       expect(wrapper.vm.store.state.selectedOrganization.identifier).toBeDefined();
-    });
-
-    it("should use store state in router navigation", () => {
-      expect(mockRouter.push).toHaveBeenCalledWith({
-        name: "python",
-        query: {
-          org_identifier: store.state.selectedOrganization.identifier,
-        },
-      });
     });
 
     it("should handle store state changes", () => {

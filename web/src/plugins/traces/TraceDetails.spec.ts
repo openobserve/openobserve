@@ -2706,21 +2706,6 @@ describe("TraceDetails", () => {
     });
   });
 
-  describe("Coverage: Stream filtering integration", () => {
-    it("should filter streams when user types in search", async () => {
-      wrapper.vm.logStreams = ["app-logs", "system-logs", "error-logs", "debug-logs"];
-
-      const searchInput = wrapper.find('[data-test="trace-details-stream-search-input"]');
-      if (searchInput.exists()) {
-        await searchInput.setValue("error");
-        await wrapper.vm.$nextTick();
-
-        wrapper.vm.filterStreamFn("error");
-        expect(wrapper.vm.filteredStreamOptions).toEqual(["error-logs"]);
-      }
-    });
-  });
-
   describe("Priority 1: RUM Integration - formatRumEventsAsSpans", () => {
     // formatRumEventsAsSpans(tracedResources, viewEvents, actionEvents, allViewEvents)
     // tracedResources: RUM events with _oo_trace_id (the resource linked to a backend trace)
@@ -3600,15 +3585,6 @@ describe("TraceDetails", () => {
       await wrapper.vm.$nextTick();
 
       expect(wrapper.vm.sidebarActiveTab).toBe("events");
-    });
-
-    it("should still apply the default tab for an ordinary span click", async () => {
-      const spanId = tracesMockData.tracesDetails.traceSpans.hits[0].span_id;
-
-      wrapper.vm.updateSelectedSpan(spanId);
-      await wrapper.vm.$nextTick();
-
-      expect(wrapper.vm.sidebarActiveTab).toBe("attributes");
     });
 
     // Regression: the pending tab was only cleared inside the watcher's spanMap

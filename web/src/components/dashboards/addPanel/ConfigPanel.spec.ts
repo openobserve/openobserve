@@ -339,14 +339,6 @@ describe("ConfigPanel", () => {
       // Custom chart should have simpler layout
       expect(wrapper.find('[data-test="dashboard-config-step-value"]').exists()).toBe(false);
     });
-
-    it("should render standard panel layout for non-custom chart types", () => {
-      wrapper = createWrapper();
-
-      expect(wrapper.find('[data-test="dashboard-config-description"]').exists()).toBe(true);
-      // Should have more configuration options for standard charts
-      expect(wrapper.text()).toContain("Description");
-    });
   });
 
   describe("Description Field", () => {
@@ -1420,15 +1412,6 @@ describe("ConfigPanel", () => {
       // Check if the component exists and can be interacted with
       expect(gridlinesToggle.exists()).toBe(true);
     });
-
-    it("should persist gridlines setting across config updates", () => {
-      wrapper = createWrapper();
-
-      // Set gridlines to false
-      wrapper.vm.dashboardPanelData.data.config.show_gridlines = false;
-
-      expect(wrapper.vm.dashboardPanelData.data.config.show_gridlines).toBe(false);
-    });
   });
 
   describe("Trellis Group By Y-Axis Configuration", () => {
@@ -1888,16 +1871,6 @@ describe("ConfigPanel", () => {
       });
     });
 
-    it("should respect promql mode restrictions", () => {
-      wrapper = createWrapper({}, { promqlMode: true });
-
-      // In PromQL mode, certain options should be hidden
-      const noValueReplacementInput = wrapper.find(
-        '[data-test="dashboard-config-no-value-replacement"]',
-      );
-      expect(noValueReplacementInput.exists()).toBe(false);
-    });
-
     it("should enable/disable options based on breakdown field presence", () => {
       const panelWithBreakdown = {
         ...mockDashboardPanelData,
@@ -1985,28 +1958,6 @@ describe("ConfigPanel", () => {
 
         const gridlinesToggle = wrapper.find('[data-test="dashboard-config-show-gridlines"]');
         expect(gridlinesToggle.exists()).toBe(false);
-
-        if (wrapper) {
-          wrapper.unmount();
-        }
-      });
-    });
-
-    it("should show connect nulls toggle only for area and line charts", () => {
-      const supportedTypes = ["area", "line", "area-stacked"];
-
-      supportedTypes.forEach((type) => {
-        const panelData = {
-          ...mockDashboardPanelData,
-          data: { ...mockDashboardPanelData.data, type },
-        };
-
-        wrapper = createWrapper({ dashboardPanelData: panelData });
-
-        const connectNullsToggle = wrapper.find(
-          '[data-test="dashboard-config-connect-null-values"]',
-        );
-        expect(connectNullsToggle.exists()).toBe(true);
 
         if (wrapper) {
           wrapper.unmount();

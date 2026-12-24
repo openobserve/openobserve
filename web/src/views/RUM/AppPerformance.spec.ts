@@ -556,18 +556,6 @@ describe("AppPerformance.vue", () => {
       // Should not break the component
       expect(wrapper.vm.activePerformanceTab).toBe("invalid_tab");
     });
-
-    it("should handle undefined route name gracefully", () => {
-      const routeNameMapping: { [key: string]: string } = {
-        rumPerformanceSummary: "overview",
-        rumPerformanceWebVitals: "web_vitals",
-        rumPerformanceErrors: "errors",
-        rumPerformanceApis: "api",
-      };
-
-      const tab = routeNameMapping["nonExistentRoute"];
-      expect(tab).toBeUndefined();
-    });
   });
 
   describe("Lifecycle Hooks", () => {

@@ -57,13 +57,6 @@ describe("HistogramIntervalDropDown", () => {
       expect(wrapper.find('[data-test="histogram-interval-dropdown"]').exists()).toBe(true);
     });
 
-    it("should have correct component structure with OSelect", () => {
-      wrapper = createWrapper();
-
-      // Component uses OSelect now
-      expect(wrapper.find('[data-test="histogram-interval-dropdown"]').exists()).toBe(true);
-    });
-
     it("should have null value when modelValue is null (Auto)", () => {
       wrapper = createWrapper({ modelValue: null });
 
@@ -114,12 +107,6 @@ describe("HistogramIntervalDropDown", () => {
       await wrapper.setProps({ modelValue: "1 hour" });
 
       expect(wrapper.vm.histogramIntervalModel).toBe("1 hour");
-    });
-
-    it("should handle null model value", () => {
-      wrapper = createWrapper({ modelValue: null });
-
-      expect(wrapper.vm.histogramIntervalModel).toBe(null);
     });
   });
 
@@ -239,13 +226,6 @@ describe("HistogramIntervalDropDown", () => {
 
   describe("Component Properties", () => {
     it("should have dropdown element accessible via data-test attribute", () => {
-      wrapper = createWrapper();
-
-      const dropdown = wrapper.find('[data-test="histogram-interval-dropdown"]');
-      expect(dropdown.exists()).toBe(true);
-    });
-
-    it("should have OSelect with correct data-test", () => {
       wrapper = createWrapper();
 
       const dropdown = wrapper.find('[data-test="histogram-interval-dropdown"]');

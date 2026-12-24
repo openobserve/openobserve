@@ -265,17 +265,6 @@ describe("useDragAndDrop", () => {
   });
 
   describe("Drag State Management", () => {
-    it("should reset drag states when needed", () => {
-      useDnD.pipelineObj.isDragging = true;
-      useDnD.pipelineObj.isDragOver = true;
-
-      useDnD.pipelineObj.isDragging = false;
-      useDnD.pipelineObj.isDragOver = false;
-
-      expect(useDnD.pipelineObj.isDragging).toBe(false);
-      expect(useDnD.pipelineObj.isDragOver).toBe(false);
-    });
-
     it("should handle drag state transitions", async () => {
       useDnD.pipelineObj.isDragging = true;
       await nextTick();

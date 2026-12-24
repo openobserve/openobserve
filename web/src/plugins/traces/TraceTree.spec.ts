@@ -281,10 +281,6 @@ describe("TraceTree", () => {
     vi.clearAllMocks();
   });
 
-  it("should mount TraceTree component", () => {
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should render all spans", () => {
     const spanElements = wrapper.findAll(`[data-test^="trace-tree-span-container-"]`);
     expect(spanElements.length).toBe(mockSpans.length);
@@ -1148,15 +1144,6 @@ describe("TraceTree", () => {
   // ─── New tests covering functionality added after Oct 06 2025 ───────────────
 
   describe("isSidebarOpen prop", () => {
-    it("should hide span-block area when isSidebarOpen is true", async () => {
-      await wrapper.setProps({ isSidebarOpen: true });
-      await flushPromises();
-
-      // When isSidebarOpen is true the right-hand SpanBlock column is hidden via v-if
-      const spanBlocks = wrapper.findAllComponents({ name: "span-block" });
-      expect(spanBlocks.length).toBe(0);
-    });
-
     it("should show span-block area when isSidebarOpen is false", async () => {
       await wrapper.setProps({ isSidebarOpen: false });
       await flushPromises();

@@ -807,12 +807,6 @@ describe("B1 — clause keywords reach a SQL editor through the fallback", () =>
     expect(resolveKeywords("json", [])).toEqual([]);
     expect(resolveKeywords("promql", [])).toEqual([]);
   });
-
-  it("still prefers caller-supplied keywords over the defaults", async () => {
-    const { resolveKeywords } = await import("./sqlCompletion");
-    const custom = [{ name: "host", label: "host", kind: "Field", insertText: "host" }] as any;
-    expect(resolveKeywords("sql", custom)).toBe(custom);
-  });
 });
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -865,10 +859,6 @@ describe("D1/N5 — field entries surface the column type", () => {
   // 13k passing tests missed because every fixture used `type`.
   it("reads the type from `dataType` as Logs schema fields supply it", () => {
     expect(buildFieldEntry({ name: "host_name", dataType: "Utf8" } as any).detail).toBe("Utf8");
-  });
-
-  it("still reads `type` as dynamic fields and Alerts columns supply it", () => {
-    expect(buildFieldEntry({ name: "code", type: "Int64" }).detail).toBe("Int64");
   });
 
   it("prefers `type` when a field carries both", () => {

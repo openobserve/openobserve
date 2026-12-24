@@ -200,11 +200,6 @@ describe("Functions.vue", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should render the component without errors", async () => {
-      wrapper = await createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should initialize activeTab based on current route", async () => {
       wrapper = await createWrapper({}, "functionList");
       expect((wrapper.vm as any).activeTab).toBe("functions");

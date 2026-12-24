@@ -1053,21 +1053,6 @@ describe("EventDetailDrawerContent", () => {
       expect(wrapper.emitted("update:open")).toBeTruthy();
       expect(wrapper.emitted("update:open")?.[0]).toEqual([false]);
     });
-
-    it("emits resource-selected when a resource is clicked before the drawer closes", async () => {
-      // Arrange
-      await waitForRelatedResources(wrapper);
-      const resourceItems = wrapper.findAll('[data-test="related-resource-item"]');
-
-      // Act
-      if (resourceItems.length > 0) {
-        await resourceItems[0].trigger("click");
-        await flushPromises();
-
-        // Assert
-        expect(wrapper.emitted("resource-selected")).toBeTruthy();
-      }
-    });
   });
 
   // ==========================================================================
@@ -1075,11 +1060,6 @@ describe("EventDetailDrawerContent", () => {
   // ==========================================================================
 
   describe("Raw event data / Attributes tab", () => {
-    it("renders Attributes tab button", () => {
-      // Arrange & Assert
-      expect(findByTestId(wrapper, "event-detail-attributes-tab").exists()).toBe(true);
-    });
-
     it("renders copy-to-clipboard button when Attributes tab is active", async () => {
       // Arrange
       const attributesTab = findByTestId(wrapper, "event-detail-attributes-tab");

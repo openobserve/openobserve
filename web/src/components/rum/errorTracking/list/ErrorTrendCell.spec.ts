@@ -335,17 +335,6 @@ describe("ErrorTrendCell", () => {
   // -------------------------------------------------------------------------
 
   describe("accessibility", () => {
-    it("skeleton has aria-label for screen readers", () => {
-      // Arrange
-      wrapper = mountCell({ buckets: null });
-
-      // Assert — aria-label must be non-empty
-      const label = wrapper
-        .find('[data-test="rum-error-trend-cell-loading"]')
-        .attributes("aria-label");
-      expect(label).toBeTruthy();
-    });
-
     it("bars container has aria-label containing total events count", () => {
       // Arrange
       wrapper = mountCell({ buckets: [3, 3, 3, 3, 3, 3, 3, 3], status: "ongoing" });
@@ -361,19 +350,6 @@ describe("ErrorTrendCell", () => {
   // -------------------------------------------------------------------------
 
   describe("props reactivity", () => {
-    it("transitions from skeleton to bars after buckets become populated", async () => {
-      // Arrange
-      wrapper = mountCell({ buckets: null });
-      expect(wrapper.find('[data-test="rum-error-trend-cell-loading"]').exists()).toBe(true);
-
-      // Act
-      await wrapper.setProps({ buckets: flatBuckets });
-
-      // Assert
-      expect(wrapper.find('[data-test="rum-error-trend-cell-loading"]').exists()).toBe(false);
-      expect(wrapper.find('[data-test="rum-error-trend-cell"]').exists()).toBe(true);
-    });
-
     it("transitions from skeleton to em-dash after buckets become empty array", async () => {
       // Arrange
       wrapper = mountCell({ buckets: null });

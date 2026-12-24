@@ -92,15 +92,6 @@ describe("Drilldown", () => {
   };
 
   describe("Component Rendering", () => {
-    it("should render drilldown section", () => {
-      wrapper = createWrapper();
-
-      // Title block was removed in config redesign (PR #10917);
-      // the section header is now rendered by the parent ConfigPanel expansion item.
-      // Verify the component itself still mounts correctly.
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render info tooltip button", () => {
       wrapper = createWrapper();
 
@@ -439,24 +430,6 @@ describe("Drilldown", () => {
   });
 
   describe("Drilldown Initialization", () => {
-    it("should initialize drilldown array if not present", () => {
-      const mockDataWithoutDrilldown = {
-        data: {
-          config: {},
-          queries: [{ fields: [] }],
-          type: "line",
-        },
-        layout: { currentQueryIndex: 0 },
-      };
-
-      // Simulate initialization as component would do
-      if (!mockDataWithoutDrilldown.data.config.drilldown) {
-        mockDataWithoutDrilldown.data.config.drilldown = [];
-      }
-
-      expect(mockDataWithoutDrilldown.data.config.drilldown).toEqual([]);
-    });
-
     it("should not override existing drilldown array", () => {
       const existingDrilldowns = [{ name: "Existing", url: "/existing" }];
       mockDashboardPanelData.data.config.drilldown = existingDrilldowns;
@@ -473,12 +446,6 @@ describe("Drilldown", () => {
 
       expect(wrapper.vm.dashboardPanelData).toBeDefined();
       expect(wrapper.vm.dashboardPanelData.data.config.drilldown).toBeDefined();
-    });
-
-    it("should work with injected dashboard panel data key", () => {
-      wrapper = createWrapper();
-
-      expect(wrapper.exists()).toBe(true);
     });
   });
 
@@ -500,24 +467,6 @@ describe("Drilldown", () => {
       expect(
         wrapper.find('[data-test="dashboard-addpanel-config-drilldown-add-btn"]').exists(),
       ).toBe(true);
-    });
-
-    it("should handle null drilldown configuration", () => {
-      const mockDataWithNullDrilldown = {
-        data: {
-          config: { drilldown: null },
-          queries: [{ fields: [] }],
-          type: "line",
-        },
-        layout: { currentQueryIndex: 0 },
-      };
-
-      // Simulate initialization as component would do
-      if (!mockDataWithNullDrilldown.data.config.drilldown) {
-        mockDataWithNullDrilldown.data.config.drilldown = [];
-      }
-
-      expect(mockDataWithNullDrilldown.data.config.drilldown).toEqual([]);
     });
 
     it("should handle component unmounting gracefully", () => {
@@ -611,18 +560,6 @@ describe("Drilldown", () => {
       wrapper.vm.addNewDrilldown();
       expect(wrapper.vm.isDrilldownEditMode).toBe(false);
       expect(wrapper.vm.selectedDrilldownIndexToEdit).toBe(null);
-    });
-
-    it("should handle drilldown data modifications", () => {
-      mockDashboardPanelData.data.config.drilldown = [{ name: "Initial", url: "/initial" }];
-      wrapper = createWrapper();
-
-      // Modify drilldown data
-      mockDashboardPanelData.data.config.drilldown[0].name = "Modified";
-      mockDashboardPanelData.data.config.drilldown[0].url = "/modified";
-
-      expect(mockDashboardPanelData.data.config.drilldown[0].name).toBe("Modified");
-      expect(mockDashboardPanelData.data.config.drilldown[0].url).toBe("/modified");
     });
 
     it("should handle state transitions correctly", () => {

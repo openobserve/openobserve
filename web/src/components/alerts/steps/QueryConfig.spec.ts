@@ -1654,18 +1654,6 @@ describe("QueryConfig.vue", () => {
       expect(lastEmit[0]).toBe(false);
     });
 
-    it("should not reset aggregation when switching logs→logs (same event-based type)", async () => {
-      // Already mounted with streamType="logs"
-      wrapper.vm.selectedFunction = "avg";
-      wrapper.vm.localIsAggregationEnabled = true;
-      await nextTick();
-
-      // Change streamType to "traces" — still event-based (isEventBased stays true)
-      // Note: oldEventBased would be undefined (first run) or true (subsequent)
-      // The watcher may or may not fire depending on whether streamType prop actually changed isEventBased
-      // isEventBased is true for both logs and traces, so this watcher doesn't fire
-    });
-
     it("should restore saved function when switching logs→metrics→logs with aggregation", async () => {
       // Start with logs, aggregation enabled (simulating edit of saved alert)
       await setQCProps({
