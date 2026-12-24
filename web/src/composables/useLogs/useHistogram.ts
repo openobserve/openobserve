@@ -47,10 +47,11 @@ export const useHistogram = () => {
       const startCount = currentPage * searchObj.meta.resultGrid.rowsPerPage + 1;
       let endCount;
 
-      let totalCount = Math.max(
-        searchObj.data.queryResults.hits?.length,
-        searchObj.data.queryResults.total,
-      );
+      const { rowCount } = searchObj.data.queryResults;
+      // A VRL can return more rows than it was given, so a page can hold more than the total.
+      let totalCount = rowCount?.done
+        ? rowCount.value
+        : Math.max(searchObj.data.queryResults.hits?.length, searchObj.data.queryResults.total);
 
       if (!searchObj.meta.resultGrid.showPagination) {
         endCount = searchObj.data.queryResults.hits?.length;
@@ -82,7 +83,6 @@ export const useHistogram = () => {
         endCount = 0;
       }
 
-      const { rowCount } = searchObj.data.queryResults;
       let plusSign: string = "";
       // Without a complete count, a full page or a partial count means more events may exist.
       if (

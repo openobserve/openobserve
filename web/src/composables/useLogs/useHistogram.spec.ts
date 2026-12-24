@@ -307,6 +307,9 @@ describe("useHistogram Composable", () => {
         total: "1.2M",
         totalExact: "1,234,567",
       });
+
+      mockState.searchObj.data.queryResults.rowCount = { value: 60, done: true };
+      expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ total: "60" });
     });
 
     it("has no exact total when the label is already exact", () => {
