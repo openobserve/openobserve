@@ -61,7 +61,7 @@ test.describe("Alert Destination Usage: open a pipeline consumer from the dialog
 
       const pipelineName = `${seed}_pipe`;
       const stamp = Date.now();
-      pipelineId = await pm.apiCleanup.createPipeline({
+      pipelineId = await pm.apiCleanup.createPipelineFromPayload({
         pipeline_id: "", version: 0, enabled: false, org: pm.apiCleanup.org,
         name: pipelineName, description: "destination usage open-consumer fixture",
         source: { source_type: "realtime" }, paused_at: null,
