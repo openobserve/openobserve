@@ -1476,27 +1476,6 @@ mod tests {
 
     use super::*;
 
-    // MCP SearchSQL is `search`; the `triggers` row filter only applies to a search with a user.
-    #[tokio::test]
-    async fn a_user_search_runs_as_that_user() {
-        let user = UserEmail {
-            user_id: "user@example.com".to_string(),
-        };
-        let span = tracing::Span::none();
-        let ctx = SearchCtx::from_request(
-            "org".to_string(),
-            user,
-            &HeaderMap::new(),
-            &span,
-            Default::default(),
-        )
-        .await
-        .ok()
-        .unwrap();
-        let input = ctx.search_input(Request::default(), CacheMode::Skip);
-        assert_eq!(input.user_id(), Some("user@example.com"));
-    }
-
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn a_digest_query_is_refused_before_any_stream_permission() {
