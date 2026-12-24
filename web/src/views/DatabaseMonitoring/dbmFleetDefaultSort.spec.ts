@@ -19,7 +19,7 @@
  * `load` ranks by `total_time_ns` — cumulative client-observed wait, which is
  * VOLUME. Sorting by it answers "which database is busiest", and on a real
  * fleet that is the same three databases every day and is almost never the
- * incident. `attention` ranks by `healthSortValue`, which is saturation against
+ * incident. `attention` ranks by health, which is saturation against
  * the engine's own published ceiling, and puts instances we cannot assess at
  * the top rather than burying them.
  *

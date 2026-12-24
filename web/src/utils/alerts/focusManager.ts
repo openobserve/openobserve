@@ -171,6 +171,3 @@ export class AlertFocusManager {
     this.fields.clear();
   }
 }
-
-// Create a singleton instance
-export const alertFocusManager = new AlertFocusManager();

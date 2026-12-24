@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { getUUID } from "@/utils/zincutils";
@@ -37,12 +37,14 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import QueryEditor from "@/components/QueryEditor.vue";
 import FilterBuilder from "@/components/filterBar/FilterBuilder.vue";
 import { streamValuesLoader } from "@/components/filterBar/streamValues";
-import type { FilterField } from "@/utils/query/filterBar";
+import { toFilterFieldType, type FilterField } from "@/utils/query/filterBar";
 import DashboardHeader from "./common/DashboardHeader.vue";
 import AnnotationSourcePreview from "./AnnotationSourcePreview.vue";
+import { useDashboardSettingsDraft } from "./dashboardSettingsDraft";
 import useStreams from "@/composables/useStreams";
 import {
   ANNOTATION_PREVIEW_CONTEXT_KEY,
+  annotationQueryErrorMessage,
   runAnnotationSourceQuery,
 } from "@/composables/dashboard/useDashboardAnnotationSources";
 import {
@@ -50,14 +52,17 @@ import {
   annotationFiltersHaveBlankCondition,
   annotationPreviewHasProblems,
   buildAnnotationBuilderSql,
+  resolveAnnotationStream,
   sqlFromStream,
   sqlSelectAliases,
   summarizeAnnotationPreview,
   type AnnotationPreviewSummary,
+  type AnnotationSchemaField,
 } from "@/utils/dashboard/annotationSources";
 import { TEXT_SWATCHES } from "@/composables/dashboard/useColumnFormatting";
 import type { AnnotationConditionGroup, AnnotationSource } from "@/ts/interfaces/dashboard";
 import {
+  annotationFormKey,
   annotationSourceDefaults,
   annotationSourceToFormValues,
   emptyAnnotationFilterGroup,
@@ -79,8 +84,8 @@ const props = withDefaults(
     /** Names of the dashboard's other sources, to block saving a duplicate. */
     siblingNames?: string[];
     dashboardId?: string;
-    /** Persists the source; declared as a prop so the form's submit state spans the save. */
-    onSave?: (_source: AnnotationSource) => Promise<void> | void;
+    /** Persists the source, resolving false when that failed; a prop so the form's submit state spans the save. */
+    onSave?: (_source: AnnotationSource) => Promise<boolean | void> | boolean | void;
   }>(),
   {
     source: null,
@@ -105,16 +110,33 @@ const previewContext = inject(ANNOTATION_PREVIEW_CONTEXT_KEY, null);
 const STREAM_TYPES = ["logs", "metrics", "traces", "enrichment_tables", "metadata"];
 const PREVIEW_FALLBACK_WINDOW_US = 60 * 60 * 1_000_000;
 
+const draftContext = useDashboardSettingsDraft();
+const sourceId = props.source?.id ?? null;
+const loadedValues = props.source
+  ? annotationSourceToFormValues(props.source)
+  : annotationSourceDefaults(props.colorIndex);
+const loadedKey = annotationFormKey(loadedValues);
+const pendingDraft = draftContext?.pending.annotation;
+// Set once the form saved or was cancelled, so its last values never come back as unsaved.
+let released = false;
+let lastSaveSucceeded = false;
+let unregisterDraftSection: (() => void) | null = null;
+
+const releaseDraftSection = () => {
+  released = true;
+  if (draftContext) draftContext.pending.annotation = null;
+};
+
 const form = useOForm<AnnotationSourceFormValues>({
-  defaultValues: props.source
-    ? annotationSourceToFormValues(props.source)
-    : annotationSourceDefaults(props.colorIndex),
+  defaultValues: pendingDraft?.sourceId === sourceId ? pendingDraft.values : loadedValues,
   schema: makeAnnotationSourceSchema(t, props.siblingNames),
   onSubmit: async (value) => {
     // Save runs the same check as Run; a problem blocks the save outright, shown inline.
     if ((await checkSource()) === "problems") return;
-    const id = props.source?.id ?? `source_${getUUID()}`;
-    await props.onSave?.(formValuesToAnnotationSource(id, value));
+    const id = sourceId ?? `source_${getUUID()}`;
+    if ((await props.onSave?.(formValuesToAnnotationSource(id, value))) === false) return;
+    lastSaveSucceeded = true;
+    releaseDraftSection();
   },
 });
 
@@ -131,7 +153,7 @@ const confirmDiscardSql = ref(false);
 
 const streams = ref<string[]>([]);
 // `null` means the schema hasn't loaded yet or the fetch failed; distinct from a genuinely empty schema.
-const schemaFields = ref<string[] | null>(null);
+const schemaFields = ref<AnnotationSchemaField[] | null>(null);
 const streamLoadError = ref("");
 const previewColumns = ref<string[]>([]);
 const checkResult = ref<"ok" | "problems" | null>(null);
@@ -162,8 +184,8 @@ const variableValues = () => props.variableNames.map((name) => `$${name}`);
 const fieldNames = computed(() => [
   ...new Set(
     [
-      ...(schemaFields.value ?? []),
-      ...(mode.value === "sql" ? sqlSelectAliases(values.value.query) : []),
+      ...(schemaFields.value ?? []).map((field) => field.name),
+      ...queryAliases.value,
       ...previewColumns.value,
     ].filter(Boolean),
   ),
@@ -173,12 +195,27 @@ const fieldOptions = computed(() => [
   ...fieldNames.value.map((name) => ({ label: raw(name), value: name })),
 ]);
 const fieldSuggestions = computed(() => fieldNames.value.map((name) => ({ name })));
+const queryAliases = computed(() =>
+  mode.value === "sql" ? sqlSelectAliases(values.value.query) : [],
+);
+const schemaTypes = computed(
+  () => new Map((schemaFields.value ?? []).map((field) => [field.name, field.type])),
+);
 const filterFields = computed<FilterField[]>(() =>
   fieldOptions.value.map((option) => ({
     name: option.value,
     label: String(option.label),
-    type: "string",
+    type: toFilterFieldType(schemaTypes.value.get(option.value)),
   })),
+);
+// A `$variable` is never resolved here and a row's own time makes no band; an alias may hold any type, so it stays.
+const endTimeOptions = computed(() =>
+  fieldNames.value
+    .filter((name) => {
+      const type = queryAliases.value.includes(name) ? undefined : schemaTypes.value.get(name);
+      return name !== "_timestamp" && (!type || toFilterFieldType(type) === "number");
+    })
+    .map((name) => ({ label: raw(name), value: name })),
 );
 
 const loadStreams = async (streamType: string) => {
@@ -198,33 +235,31 @@ const loadStreams = async (streamType: string) => {
   }
 };
 
-// A `$variable` stream resolves to its current value, so the schema lookup checks the right stream.
-const resolveVariableValue = (value: string): string => {
-  if (!value.startsWith("$")) return value;
-  const match = previewContext?.variables().find((variable) => variable.name === value.slice(1));
-  const resolved = Array.isArray(match?.value) ? match.value[0] : match?.value;
-  return typeof resolved === "string" ? resolved : "";
-};
+const resolveStream = (stream: string) =>
+  resolveAnnotationStream(stream, previewContext?.variables());
 
 const filterValueLoader = computed(() =>
   streamValuesLoader({
     org: store.state.selectedOrganization?.identifier,
     streamType: values.value.streamType,
-    streamName: resolveVariableValue(values.value.stream),
+    streamName: resolveStream(values.value.stream),
   }),
 );
 
+// The check waits for it: without the schema every field would read as missing.
+let fieldsLoad: Promise<void> = Promise.resolve();
+
 const loadFields = async (stream: string, streamType: string) => {
-  const resolvedStream = resolveVariableValue(stream);
+  const resolvedStream = resolveStream(stream);
   if (!resolvedStream || !streamType) {
     schemaFields.value = null;
     return;
   }
   try {
     const result = (await getStream(resolvedStream, streamType, true)) as {
-      schema?: Array<{ name: string }>;
+      schema?: AnnotationSchemaField[];
     };
-    schemaFields.value = (result?.schema ?? []).map((field) => field.name);
+    schemaFields.value = result?.schema ?? [];
     streamLoadError.value = "";
   } catch (error) {
     schemaFields.value = null;
@@ -241,7 +276,9 @@ const onStreamTypeChange = async (streamType: string) => {
 
 watch(
   () => [fieldsStream.value, values.value.streamType] as const,
-  ([stream, streamType]) => loadFields(stream, streamType),
+  ([stream, streamType]) => {
+    fieldsLoad = loadFields(stream, streamType);
+  },
 );
 
 // A filter built against the old stream's columns is meaningless (and may silently match the wrong field) on a new one.
@@ -255,6 +292,11 @@ watch(
   () => JSON.stringify(values.value),
   () => {
     checkResult.value = null;
+    if (!draftContext || released) return;
+    draftContext.pending.annotation =
+      annotationFormKey(values.value) === loadedKey
+        ? null
+        : { sourceId, values: JSON.parse(JSON.stringify(values.value)) };
   },
 );
 
@@ -277,18 +319,23 @@ const panelsDisplayValue = computed(() =>
   values.value.panelsAll ? allPanelValues.value : values.value.panels,
 );
 
-// Mirrors every current panel id (Select All, or manually checking all of them) into
-// the `panelsAll` flag instead of storing them, so future panels are included too.
-// Anything short of that — including the native "deselect all" branch, which emits
-// `[]` — is saved as the explicit list it is, and an empty one blocks Save.
+// Panels ticked one by one are saved as exactly that list, even when they are all of today's panels.
 const onPanelsUpdate = (value: unknown) => {
-  const next = Array.isArray(value) ? (value as string[]) : [];
-  const isEveryPanel =
-    allPanelValues.value.length > 0 &&
-    next.length === allPanelValues.value.length &&
-    allPanelValues.value.every((panelValue) => next.includes(panelValue));
-  setField("panelsAll", isEveryPanel);
-  setField("panels", isEveryPanel ? [] : next);
+  setField("panelsAll", false);
+  setField("panels", Array.isArray(value) ? value : []);
+};
+
+// Only the Select all row means "every panel", so panels added later are included too.
+const onSelectAllPanels = () => {
+  setField("panelsAll", true);
+  setField("panels", []);
+};
+
+const endTimeSelect = ref<InstanceType<typeof OSelect> | null>(null);
+
+const onEndTimeFieldTyped = (name: string) => {
+  setField("endTimeField", name);
+  endTimeSelect.value?.close();
 };
 
 // OSelect's clear emits `undefined` for a single-select; the save path trims unconditionally.
@@ -296,10 +343,28 @@ const onEndTimeFieldUpdate = (value: unknown) => {
   setField("endTimeField", typeof value === "string" ? value : "");
 };
 
-onMounted(async () => {
+const saveForDraft = async (): Promise<boolean> => {
+  lastSaveSucceeded = false;
+  await form.handleSubmit();
+  return lastSaveSucceeded;
+};
+
+const loadStreamsAndFields = async () => {
   await loadStreams(values.value.streamType);
   await loadFields(fieldsStream.value, values.value.streamType);
+};
+
+onMounted(() => {
+  fieldsLoad = loadStreamsAndFields();
+  unregisterDraftSection = draftContext?.register("annotation", saveForDraft) ?? null;
 });
+
+onBeforeUnmount(() => unregisterDraftSection?.());
+
+const cancel = () => {
+  releaseDraftSection();
+  emit("cancel");
+};
 
 const updateFilters = (next: unknown) => setField("filters", next ?? emptyAnnotationFilterGroup());
 
@@ -376,6 +441,7 @@ const runCheck = async (): Promise<"ok" | "problems"> => {
   const window = previewWindow();
   isPreviewing.value = true;
   try {
+    await fieldsLoad;
     // A referenced variable still loading is retried rather than skipped, so Save never trusts a half-run check.
     let variables = previewContext?.variables() ?? [];
     const runQuery = () =>
@@ -387,6 +453,8 @@ const runCheck = async (): Promise<"ok" | "problems"> => {
         store,
         size: ANNOTATION_PREVIEW_ROW_LIMIT,
         schemaFields: schemaFields.value,
+        // The builder selects only fields the schema has, so just custom SQL can leave one out.
+        resolveColumns: value.mode === "sql",
         dashboardId: props.dashboardId,
       });
     let result = await runQuery();
@@ -399,20 +467,24 @@ const runCheck = async (): Promise<"ok" | "problems"> => {
       previewError.value = t("dashboard.annotationSources.variablesLoading");
       return "problems";
     }
-    previewColumns.value = [...new Set(result.rows.flatMap((row) => Object.keys(row)))];
+    if (result.interrupted) {
+      previewError.value = t("dashboard.annotationSources.queryInterrupted");
+      return "problems";
+    }
+    previewColumns.value = result.columns ?? [
+      ...new Set(result.rows.flatMap((row) => Object.keys(row))),
+    ];
     const summary = summarizeAnnotationPreview(
       source,
       result.rows,
       variables,
-      schemaFields.value ?? [],
+      (schemaFields.value ?? []).map((field) => field.name),
       result.columns,
     );
     preview.value = summary;
     return annotationPreviewHasProblems(summary) ? "problems" : "ok";
   } catch (error) {
-    const data = (error as { response?: { data?: { message?: string; error?: string } } })?.response
-      ?.data;
-    previewError.value = data?.message || data?.error || (error as Error)?.message || "";
+    previewError.value = annotationQueryErrorMessage(error);
     return "problems";
   } finally {
     isPreviewing.value = false;
@@ -441,7 +513,7 @@ const title = computed(() =>
 
 <template>
   <div class="flex h-full flex-col" data-test="dashboard-annotation-source-form">
-    <DashboardHeader :title="title" back-button @back="emit('cancel')" />
+    <DashboardHeader :title="title" back-button @back="cancel" />
     <OForm :form="form" class="flex min-h-0 flex-1 flex-col">
       <div class="flex min-h-0 flex-1 flex-col gap-5 overflow-auto px-3 py-3">
         <div class="flex items-start gap-4 max-md:flex-col max-md:items-stretch">
@@ -654,10 +726,11 @@ const title = computed(() =>
             <component :is="form.Field" name="endTimeField">
               <template #default="{ field }">
                 <OSelect
+                  ref="endTimeSelect"
                   :model-value="field.state.value"
                   :label="t('dashboard.annotationSources.endTimeField')"
                   :placeholder="t('dashboard.annotationSources.endTimeFieldNone')"
-                  :options="fieldOptions"
+                  :options="endTimeOptions"
                   :error="field.state.meta.errors.length > 0"
                   :error-message="
                     field.state.meta.errors.length > 0
@@ -665,10 +738,11 @@ const title = computed(() =>
                       : undefined
                   "
                   searchable
-                  :creatable="!fieldNames.length"
+                  creatable
                   clearable
                   data-test="dashboard-annotation-source-end-time-field"
                   @update:model-value="onEndTimeFieldUpdate"
+                  @create="onEndTimeFieldTyped"
                   @blur="field.handleBlur"
                 >
                   <template #tooltip>
@@ -677,6 +751,9 @@ const title = computed(() =>
                       max-width="15.625rem"
                     />
                   </template>
+                  <template #empty>{{
+                    t("dashboard.annotationSources.endTimeFieldTyped")
+                  }}</template>
                 </OSelect>
               </template>
             </component>
@@ -684,9 +761,13 @@ const title = computed(() =>
               <template #default="{ field }">
                 <OSelect
                   :model-value="panelsDisplayValue"
-                  :label="t('dashboard.annotationSources.panelsFieldLabel')"
+                  :label="t('dashboard.annotationSources.panels')"
                   :placeholder="t('dashboard.annotationSources.selectPanelsPlaceholder')"
-                  :all-selected-label="t('dashboard.annotationSources.allTimeSeriesPanels')"
+                  :all-selected-label="
+                    values.panelsAll
+                      ? t('dashboard.annotationSources.allTimeSeriesPanels')
+                      : undefined
+                  "
                   :options="panelOptions"
                   :help-text="panelsHelp"
                   :error="field.state.meta.errors.length > 0"
@@ -695,12 +776,15 @@ const title = computed(() =>
                       ? raw(firstFieldError(field.state.meta.errors))
                       : undefined
                   "
+                  required
                   multiple
                   searchable
                   clearable
                   select-all
+                  :select-all-checked="values.panelsAll"
                   data-test="dashboard-annotation-source-panels"
                   @update:model-value="onPanelsUpdate"
+                  @select-all="onSelectAllPanels"
                   @blur="field.handleBlur"
                 >
                   <template #tooltip>
@@ -749,7 +833,7 @@ const title = computed(() =>
           size="sm-action"
           :disabled="isSubmitting"
           data-test="dashboard-annotation-source-cancel"
-          @click="emit('cancel')"
+          @click="cancel"
           >{{ t("dashboard.cancel") }}</OButton
         >
         <OButton

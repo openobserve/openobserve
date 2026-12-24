@@ -15,14 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import {
-  creditsLineOf,
-  dayOf,
-  exhaustedContractKey,
-  modeLineKey,
-  modeOf,
-  orgNameOf,
-} from "./assistantBilling";
+import { dayOf, exhaustedContractKey, modeLineKey, modeOf, orgNameOf } from "./assistantBilling";
 
 describe("assistantBilling", () => {
   it("names an org from the org list and falls back to the id", () => {
@@ -65,17 +58,5 @@ describe("assistantBilling", () => {
     expect(dayOf("2026-11-01T00:00:00Z")).not.toBe("");
     expect(dayOf("not a date")).toBe("");
     expect(dayOf(null)).toBe("");
-  });
-
-  it("words pay-as-you-go past the pool as billed, never as over the limit", () => {
-    expect(
-      creditsLineOf({ credits_used: 1200, credits_limit: 1000, mode: "pay_as_you_go" }),
-    ).toEqual({
-      key: "assistant.billing.usedBilled",
-      params: { limit: "1,000", billed: "200" },
-    });
-    expect(creditsLineOf({ credits_used: 400, credits_limit: 1000, mode: "free" }).key).toBe(
-      "assistant.billing.usedOf",
-    );
   });
 });

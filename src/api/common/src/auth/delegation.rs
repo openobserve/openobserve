@@ -190,6 +190,9 @@ const ASSISTANT_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("autoobserve"), Lit("suggestions")], GET),
     #[cfg(feature = "enterprise")]
     v2(&[Param, Lit("autoobserve"), Lit("incidents")], GET),
+    // o2-ai asks it before each toolset tool call of a Slack turn; it only decides, never runs.
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("ai"), Lit("toolsets"), Lit("evaluate")], POST),
 ];
 
 /// The alert buttons' routes (spec 8.1); segments start at `{org_id}`, below `/api` and `/v2`.

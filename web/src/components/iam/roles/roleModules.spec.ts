@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   buildRoleModules,
-  GROUP_ORDER,
+  GROUP_LABEL_KEYS,
   GROUP_ORDER_V2,
   matchModule,
   MODULE_COPY,
@@ -197,7 +197,7 @@ describe("buildRoleModules - assistant groups", () => {
     expect(GROUP_ORDER_V2).toContain("fleet");
     expect(GROUP_ORDER_V2.indexOf("fleet")).toBe(GROUP_ORDER_V2.indexOf("access") - 1);
     expect(new Set(GROUP_ORDER_V2)).toEqual(
-      new Set([...GROUP_ORDER.filter((group) => group !== "ai"), "assistant", "llmObservability"]),
+      new Set(Object.keys(GROUP_LABEL_KEYS).filter((group) => group !== "ai")),
     );
   });
 
@@ -280,7 +280,7 @@ describe("task words", () => {
   it("keys every task-word list by a resource with a known group", () => {
     const keys = Object.keys(TASK_WORDS);
 
-    keys.forEach((key) => expect(GROUP_ORDER).toContain(moduleGroup(key)));
+    keys.forEach((key) => expect([...GROUP_ORDER_V2, "ai"]).toContain(moduleGroup(key)));
     expect(keys.filter((key) => moduleGroup(key) === "other").sort()).toEqual([
       "alert_calibration",
       "query_history",

@@ -1,4 +1,4 @@
-import type { Scope, ServicesResponse, Tracking, Verdict } from "@/services/service_versions";
+import type { Scope, ServicesResponse, Verdict } from "@/services/service_versions";
 import type { I18nKey, TranslateFn } from "@/types/i18n";
 import type { LocationQuery } from "vue-router";
 import { envEntries, inEnv, NO_ENV, NO_ENV_LITERALS } from "@/services/service_versions.envs";
@@ -597,12 +597,6 @@ export function catalogFooterNote(
     style: "short",
   }).format(SORTED_VERDICT_LABELS.map((key) => t(key)));
   return t("serviceVersions.catalog.sortedByVerdict", { verdicts });
-}
-
-/** The warm-up end while deploy tracking still warms up, else null. */
-export function warmingUntil(tracking: Tracking | undefined, now = Date.now() * 1000) {
-  const end = tracking?.warmup_ends_at;
-  return end && now < end ? end : null;
 }
 
 export function catalogPlace(whereKey: string, scope?: Scope): CatalogPlace {

@@ -83,14 +83,6 @@ export const foldNoTraffic = (into: GEdge, e: GEdge) => {
   if (into.no_traffic && !e.no_traffic) into.no_traffic = false;
 };
 
-/** Extract the kind from a boundary id (for click→toggle). */
-export function groupKind(id: string): string | null {
-  if (!id.startsWith(GROUP_PREFIX)) return null;
-  const rest = id.slice(GROUP_PREFIX.length);
-  const sep = rest.indexOf(GROUP_SEP);
-  return sep === -1 ? rest : rest.slice(0, sep);
-}
-
 /**
  * Transform the complete topology into the presented graph: drop hidden kinds,
  * and collapse each CALLER's inferred dependencies (per kind) into its OWN

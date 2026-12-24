@@ -459,14 +459,6 @@ const STACK_TRACE_RES: readonly RegExp[] = [
   /^\S+(?:Exception|Error): /,
 ];
 
-export const SEVERITY_MESSAGE_REGEXES: readonly RegExp[] = [
-  KEY_VALUE_LEVEL_RE,
-  BRACKETED_LEVEL_RE,
-  UPPERCASE_LEVEL_RE,
-  GLOG_PREFIX_RE,
-  ...STACK_TRACE_RES,
-];
-
 const MESSAGE_RULES: ReadonlyArray<(text: string) => KnownLogSeverityLevel | null> = [
   (text) => inferableCapture(KEY_VALUE_LEVEL_RE.exec(text)),
   (text) => inferableCapture(BRACKETED_LEVEL_RE.exec(text)),
@@ -604,19 +596,6 @@ export function severityFieldTextClass(field: string, value: unknown): string {
   const resolved = resolveSeverityFieldValue(field, value);
   if (!resolved || resolved.source !== "field") return "";
   return `font-mono font-medium ${SEVERITY_TEXT_CLASSES[resolved.level]}`;
-}
-
-export function severityStringValues(levels: readonly LogSeverityLevel[]): string[] {
-  const wanted = new Set(levels);
-  const values: string[] = [];
-  for (const [alias, level] of SEVERITY_STRING_ALIASES) {
-    if (!wanted.has(level)) continue;
-    values.push(alias);
-    if (OTEL_SHORT_NAME_BASES.includes(alias)) {
-      for (const digit of OTEL_SHORT_NAME_DIGITS) values.push(`${alias}${digit}`);
-    }
-  }
-  return values;
 }
 
 export function buildSeverityProjection(input: SeverityProjectionInput): SeverityProjection {

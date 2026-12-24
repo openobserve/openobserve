@@ -293,33 +293,6 @@ export function cloneVariant(variant: PlaygroundVariant): PlaygroundVariant {
   };
 }
 
-/**
- * Append `{{field}}` to a variant's last editable user message, unless the
- * variant already references it. Used by the zero-reference warning bar, which
- * fixes every variant at once.
- */
-export function withFieldInserted(variant: PlaygroundVariant, field: string): PlaygroundVariant {
-  const token = `{{${field}}}`;
-  if (variant.messages.some((message) => message.content.includes(token))) return variant;
-
-  const target = [...variant.messages]
-    .reverse()
-    .find((message) => message.role === "user" && !message.readonly);
-  if (!target) return variant;
-
-  return {
-    ...variant,
-    messages: variant.messages.map((message) =>
-      message.id === target.id
-        ? {
-            ...message,
-            content: message.content ? `${message.content.replace(/\s+$/, "")}\n${token}` : token,
-          }
-        : message,
-    ),
-  };
-}
-
 // ── prompt config ─────────────────────────────────────────────────
 
 /** A prompt's tool definitions in editable form, from OpenAI `{ type, function }` or flat shape. */

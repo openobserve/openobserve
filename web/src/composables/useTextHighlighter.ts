@@ -31,22 +31,8 @@
  * const result = processTextWithHighlights(text, queryString, colors, showQuotes);
  */
 
-import type { I18nText } from "@/types/i18n";
-
 import { useStore } from "vuex";
 import { escapeHtml } from "@/utils/html";
-
-/**
- * Represents a processed text segment with styling information
- */
-
-export interface TextSegment {
-  id: string;
-  content: I18nText;
-  color?: string;
-  isHighlighted: boolean;
-  isWhitespace: boolean;
-}
 
 /** Groups: 1 function, 2 field (quoted or bare), 3 single-quoted literal, 4 double-quoted literal. */
 const FIELD_FILTER_REGEX =

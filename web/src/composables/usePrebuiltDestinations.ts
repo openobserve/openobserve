@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import appConfig from "@/aws-exports";
 import { saveDestinationMutation } from "@/services/alert_destination.queries";
 import { useMutation } from "@tanstack/vue-query";
 import { ref, computed, watch } from "vue";
@@ -35,6 +36,13 @@ import {
   getPrebuiltTypesByCategory,
 } from "@/utils/prebuilt-templates";
 import { jiraKeepsSavedToken, jiraSetupRequest } from "@/utils/prebuilt-templates/jira";
+import {
+  servicenowExplains,
+  servicenowMergeSignIn,
+  servicenowSignIn,
+  servicenowSignInIssues,
+  servicenowUsesField,
+} from "@/utils/prebuilt-templates/servicenow";
 
 /**
  * System Templates Architecture:
@@ -59,6 +67,14 @@ import { hasRef, refErrorText, refusedFieldText } from "@/components/secrets/sec
 import { isAuthzOutageError } from "@/utils/authzOutage";
 
 const holdsRef = (value: unknown): boolean => typeof value === "string" && hasRef(value);
+
+const enterpriseSignIn = (credentials: Record<string, unknown>) =>
+  servicenowSignIn(credentials, appConfig.isEnterprise === "true");
+
+const signServiceNow = (
+  credentials: Record<string, unknown>,
+  request: { headers: Record<string, string>; metadata: Record<string, string> },
+) => servicenowMergeSignIn(enterpriseSignIn(credentials), credentials, request);
 
 export interface SlackSetupMetadata {
   setup_method: "oauth" | "manifest" | "webhook";
@@ -264,12 +280,14 @@ export function usePrebuiltDestinations() {
     }
 
     const errors: Record<string, string> = {};
+    const servicenow = type === "servicenow" ? enterpriseSignIn(credentials) : null;
 
     // Validate each credential field
     for (const field of config.credentialFields) {
       const value = credentials[field.key];
 
       if (type === "jira" && field.key === "token" && jiraKeepsSavedToken(credentials)) continue;
+      if (servicenow && !servicenowUsesField(servicenow, field.key)) continue;
 
       // Check required fields
       if (field.required && (!value || value.toString().trim() === "")) {
@@ -292,6 +310,10 @@ export function usePrebuiltDestinations() {
           errors[field.key] = t(validationResult.key, validationResult.params ?? {});
         }
       }
+    }
+
+    for (const issue of servicenow ? servicenowSignInIssues(servicenow, credentials) : []) {
+      errors[issue.field] ??= t(issue.messageKey, issue.params ?? {});
     }
 
     return {
@@ -435,9 +457,6 @@ export function usePrebuiltDestinations() {
     return filled;
   }
 
-  /**
-   * Test a prebuilt destination by sending a sample notification
-   */
   /** A refused secret ref names its reason; any other failure shows the server's own text. */
   const testFailureText = (error: unknown): I18nText =>
     refErrorText(
@@ -445,12 +464,13 @@ export function usePrebuiltDestinations() {
       (error as { response?: { data?: { secret_error?: string } } })?.response?.data?.secret_error,
     ) ?? requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError"));
 
-  /** `name` is the saved destination under edit, so its refs are checked as that destination's. */
+  /** `name` is the saved destination whose refs are checked; only ServiceNow sends `customHeaders`. */
   async function testDestination(
     type: string,
     credentials: Record<string, any>,
     template?: string,
     name?: string,
+    customHeaders: Record<string, string> = {},
   ): Promise<TestResult> {
     const requestVersion = ++testRequestVersion;
     try {
@@ -469,7 +489,11 @@ export function usePrebuiltDestinations() {
       }
 
       // The Basic header is base64-encoded here, so a ref in it would go out as text.
-      if (type === "servicenow" && [credentials.username, credentials.password].some(holdsRef)) {
+      if (
+        type === "servicenow" &&
+        enterpriseSignIn(credentials) === "typed" &&
+        [credentials.username, credentials.password].some(holdsRef)
+      ) {
         return publishTestResult(requestVersion, {
           success: false,
           error: refusedFieldText(t),
@@ -540,14 +564,25 @@ export function usePrebuiltDestinations() {
       const testBody = template
         ? await renderTemplateBody(template, { type, credentials }, true)
         : ((await prebuiltTemplateBody(type)) ?? "");
+      const unsigned = {
+        headers: testHeaders,
+        metadata: buildDestinationMetadata(type, credentials),
+      };
+      const signed =
+        type === "servicenow"
+          ? signServiceNow(credentials, {
+              ...unsigned,
+              headers: { ...testHeaders, ...customHeaders },
+            })
+          : unsigned;
       const testResult = await alertDestinationService.test({
         org_identifier: organizationIdentifier.value,
         data: {
           url: testUrl,
           method: config.method,
-          headers: testHeaders,
+          headers: signed.headers,
           body: testBody,
-          metadata: buildDestinationMetadata(type, credentials),
+          metadata: signed.metadata,
           ...(name ? { name } : {}),
         },
       });
@@ -559,6 +594,12 @@ export function usePrebuiltDestinations() {
         statusCode: testResult.data.statusCode,
         genericSample: !template,
       };
+      if (
+        type === "servicenow" &&
+        servicenowExplains(enterpriseSignIn(credentials), result.statusCode)
+      ) {
+        result.explained = true;
+      }
       return publishTestResult(requestVersion, result);
     } catch (error: unknown) {
       const result: TestResult = {
@@ -762,13 +803,8 @@ export function usePrebuiltDestinations() {
           metadata: buildDestinationMetadata(type, credentials, setup),
         };
 
-        // Special handling for ServiceNow - encode Basic Auth in Authorization header
-        if (type === "servicenow" && credentials.username && credentials.password) {
-          const authString = btoa(`${credentials.username}:${credentials.password}`);
-          destinationData.headers = {
-            ...destinationData.headers,
-            Authorization: `Basic ${authString}`,
-          };
+        if (type === "servicenow") {
+          Object.assign(destinationData, signServiceNow(credentials, destinationData));
         }
       }
 
@@ -854,15 +890,7 @@ export function usePrebuiltDestinations() {
         };
 
         if (type === "servicenow") {
-          // Only overwrite Authorization when both username and password are provided.
-          // If either is missing, preserve the existing stored header.
-          if (credentials.username && credentials.password) {
-            const authString = btoa(`${credentials.username}:${credentials.password}`);
-            destinationData.headers = {
-              ...destinationData.headers,
-              Authorization: `Basic ${authString}`,
-            };
-          }
+          Object.assign(destinationData, signServiceNow(credentials, destinationData));
         }
         // For Opsgenie, drop the Authorization header when apiKey is blank so the
         // existing stored value is preserved. generateDestinationHeaders always

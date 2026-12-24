@@ -76,14 +76,6 @@ export function reorderSteps(def: FunnelDef, order: number[]): FunnelEdit {
   return { def: withX(def, steps, kept, pos), dropped };
 }
 
-export function moveStep(def: FunnelDef, i: number, by: number): FunnelEdit | null {
-  const j = i + by;
-  if (i < 0 || j < 0 || i >= def.steps.length || j >= def.steps.length) return null;
-  const order = def.steps.map((_, k) => k);
-  [order[i], order[j]] = [order[j], order[i]];
-  return reorderSteps(def, order);
-}
-
 // An exclusion must never point at a missing step, so one that used the removed step goes with it.
 export function removeStep(def: FunnelDef, i: number): FunnelEdit {
   const n = i + 1;
@@ -119,12 +111,6 @@ export function spanFrom(x: ExclusionStep, a: number, steps: number): ExclusionS
   if (x.b === undefined) return { step: x.step, a, withinMs: x.withinMs };
   const start = Math.max(1, Math.min(a, steps - 1));
   return { step: x.step, a: start, b: Math.min(Math.max(x.b, start + 1), steps) };
-}
-
-/** Whether an exclusion's step numbers all name steps of a funnel this long, as parseExclusion requires. */
-export function fitsSteps(x: ExclusionStep, steps: number): boolean {
-  if (x.a < 1 || x.a > steps) return false;
-  return x.b === undefined || (x.a < x.b && x.b <= steps);
 }
 
 /** A new exclusion spans the whole funnel, step 1 to the last step. */

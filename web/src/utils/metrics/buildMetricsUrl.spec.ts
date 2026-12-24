@@ -13,8 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// `buildMetricsUrl` is pure (real registry + real base64). `openMetricsDeepLink`
-// is network + window.open glue (external I/O) and is left to e2e coverage.
+// `buildMetricsUrl` is pure (real registry + real base64).
 import { describe, it, expect } from "vitest";
 import { buildMetricsUrl } from "./buildMetricsUrl";
 import { b64EncodeUnicode } from "@/utils/zincutils";

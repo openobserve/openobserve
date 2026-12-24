@@ -767,6 +767,19 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_servicenow_test_shows_the_refusal_text() {
+        let rejected = SendError::Rejected {
+            status: reqwest::StatusCode::UNAUTHORIZED,
+            body: None,
+        };
+        let refused = anyhow::Error::from(rejected).context("ServiceNow refused the API key");
+        assert_eq!(
+            dispatch_error_text(&refused, None),
+            "ServiceNow refused the API key"
+        );
+    }
+
+    #[test]
     fn a_saved_pagerduty_test_carries_the_destinations_plain_routing_key() {
         let dest = DestinationType::Http(Endpoint {
             url: "https://events.pagerduty.com/v2/enqueue".into(),

@@ -45,9 +45,6 @@ export const CARD_PALETTE: PaletteColor[] = classicColorPaletteDarkTheme.map((da
   light: classicColorPaletteLightTheme[i],
 }));
 
-/** Area fill under a card's line: a wash, readable but never rivalling the line. */
-export const CARD_AREA_FILL_OPACITY = 0.1;
-
 /**
  * The colour for the card at `index` in the full filtered/sorted result set.
  */

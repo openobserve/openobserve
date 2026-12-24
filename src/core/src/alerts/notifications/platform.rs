@@ -20,7 +20,11 @@ use common::utils::ssrf_guard::SsrfGuard;
 use config::meta::destinations::{DestinationType, Endpoint};
 use serde_json::{Value, json};
 
-use super::format::{ChannelFormat, derive_channel_format};
+use super::{
+    format::{ChannelFormat, derive_channel_format},
+    send::SendError,
+    servicenow::SignInRefused,
+};
 
 /// ServiceNow refuses a resolve without a resolution code, and valid values are per-instance.
 const DEFAULT_CLOSE_CODE: &str = "Solved (Permanently)";
@@ -208,6 +212,7 @@ async fn request(
     url: &str,
     body: Option<String>,
 ) -> Result<String> {
+    let sign_in = config::meta::servicenow::signed(endpoint).map_err(SendError::Blocked)?;
     SsrfGuard::validate_destination_url_with_config_async(url)
         .await
         .map_err(|e| anyhow::anyhow!("URL blocked by SSRF guard: {e}"))?;
@@ -238,10 +243,13 @@ async fn request(
     let resp = req.send().await.map_err(reqwest::Error::without_url)?;
     let status = resp.status();
     let hide_body = config::utils::ssrf_guard::admitted_only_by_allowlist(&resp);
+    let refused = SignInRefused::of(sign_in, &resp, hide_body);
     let text = resp.text().await;
     if status.is_success() {
         // An empty answer means "nothing to close", so a body that times out must stay an error.
         Ok(text.map_err(reqwest::Error::without_url)?)
+    } else if let Some(refused) = refused {
+        Err(refused.into_error(PlatformRejected { status, body: None }))
     } else {
         Err(PlatformRejected {
             status,
