@@ -1854,7 +1854,6 @@ export default defineComponent({
         return;
       }
 
-      searchObj.meta.resultGrid.showPagination = false;
       searchObj.loading = true;
 
       try {

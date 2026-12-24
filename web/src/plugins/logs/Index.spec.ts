@@ -1873,11 +1873,14 @@ describe("Logs Index", async () => {
       searchObj.data.stream.streamLists = [{ label: "stream1", value: "stream1" }];
       searchObj.data.query = "";
       searchObj.meta.searchApplied = false;
+      searchObj.meta.resultGrid.showPagination = true;
 
       await wrapper.vm.extractPatternsForCurrentQuery();
       await flushPromises();
 
       expect(searchObj.meta.searchApplied).toBe(true);
+      // A Search run still loading reads this flag to request its total.
+      expect(searchObj.meta.resultGrid.showPagination).toBe(true);
     });
 
     it("consumes the clear-cache flag so the next Search run keeps its cache", async () => {
