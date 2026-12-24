@@ -19,6 +19,8 @@ import { watchPaletteOption } from "@/utils/paletteIntent";
 
 /** How long a section gets to render the field a Command K pick names. */
 export const FIELD_WAIT_MS = 3000;
+/** After this, an element marked `data-field-for` stands in for a field the page has not rendered. */
+export const FIELD_FALLBACK_MS = 1000;
 export const FIELD_HIGHLIGHT_MS = 2000;
 
 const HIGHLIGHT = "ring-2 ring-inset ring-focus-ring-accent".split(" ");
@@ -28,6 +30,10 @@ const reducedMotion = () => !!window.matchMedia?.("(prefers-reduced-motion: redu
 const find = (slug: string) =>
   [...document.querySelectorAll<HTMLElement>("[data-field]")].find(
     (el) => el.dataset.field === slug,
+  ) ?? null;
+const standIn = (slug: string) =>
+  [...document.querySelectorAll<HTMLElement>("[data-field-for]")].find((el) =>
+    el.dataset.fieldFor?.split(/\s+/).includes(slug),
   ) ?? null;
 
 /**
@@ -46,6 +52,7 @@ export function useFieldFocus(shell: string) {
   };
 
   const highlight = (el: HTMLElement) => {
+    unhighlight();
     el.scrollIntoView?.({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
     el.classList.add(...HIGHLIGHT);
     el.setAttribute(FOCUSED_ATTR, "");
@@ -64,15 +71,21 @@ export function useFieldFocus(shell: string) {
     void router.replace({ query: rest });
   };
 
-  const whenRendered = (slug: string, found: (_el: HTMLElement) => void) => {
+  // A stand-in shows after the grace time, then the field replaces it if it renders before the limit.
+  const whenRendered = (slug: string, show: (_el: HTMLElement) => void, settle: () => void) => {
     const existing = find(slug);
     if (existing) {
-      found(existing);
+      show(existing);
+      settle();
       return undefined;
     }
+    let standing = false;
     const observer = new MutationObserver(() => {
       const el = find(slug);
-      if (el) finish(el);
+      if (!el) return;
+      cancel();
+      show(el);
+      settle();
     });
     observer.observe(document.body, {
       childList: true,
@@ -80,28 +93,32 @@ export function useFieldFocus(shell: string) {
       attributes: true,
       attributeFilter: ["data-field"],
     });
-    const timer = setTimeout(() => finish(null), FIELD_WAIT_MS);
+    const early = setTimeout(() => {
+      const el = standIn(slug);
+      if (!el) return;
+      standing = true;
+      show(el);
+    }, FIELD_FALLBACK_MS);
+    const timer = setTimeout(() => {
+      cancel();
+      const el = standing ? null : standIn(slug);
+      if (el) show(el);
+      settle();
+    }, FIELD_WAIT_MS);
     const cancel = () => {
       observer.disconnect();
       clearTimeout(timer);
-    };
-    const finish = (el: HTMLElement | null) => {
-      cancel();
-      if (el) found(el);
-      else clearQuery(slug);
+      clearTimeout(early);
     };
     return cancel;
   };
 
   const apply = (value: unknown) => {
-    if (typeof value !== "string" || !value) return;
     cancelWait?.();
+    cancelWait = undefined;
+    if (typeof value !== "string" || !value) return;
     unhighlight();
-    cancelWait = whenRendered(value, (el) => {
-      cancelWait = undefined;
-      highlight(el);
-      clearQuery(value);
-    });
+    cancelWait = whenRendered(value, highlight, () => clearQuery(value));
   };
 
   // `field` and the nonce are cleared together below, so the watcher gets no router to clear the nonce itself.

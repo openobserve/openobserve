@@ -9,11 +9,16 @@ import { iconRegistry, type IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { FeatureGateContext } from "@/utils/enterpriseFeatures";
 import type { SectionAccess } from "@/utils/sectionAccess";
 import { newPaletteIntent } from "@/utils/paletteIntent";
+import { securityNavLinks } from "@/utils/security/nav";
+import { solutionModeForPath } from "@/utils/security/solutionMode";
+import { pinnedHomeFor, type HomeDashboard } from "@/composables/useHomeDashboard";
 import { OPTION_ROWS } from "./optionRows";
 import { applyIntent } from "./searchIntent";
 import {
   PAGE_PARENTS,
   PAGE_TABLE,
+  REDIRECTING_LANDINGS,
+  homeDashboardSpec,
   type PageParent,
   type PageParentKey,
   type PageSpec,
@@ -63,6 +68,8 @@ export interface PaletteTable {
   integrations?: IntegrationPage[];
   /** True for a destination an expired cloud trial redirects to the plans page. */
   isPaywalled?: (_to: RouteLocationRaw) => boolean;
+  /** The org's pinned home dashboard; read from the shared Home state when omitted. */
+  homeDashboard?: HomeDashboard | null;
 }
 
 interface PageDraft {
@@ -89,6 +96,11 @@ interface TableDraft extends PageDraft {
   aliasOf?: string;
 }
 
+// The Security rail's own route names, taken from the rail so the two cannot drift.
+const SECURITY_NAMES = new Set(
+  securityNavLinks((key) => key as unknown as I18nText).map((l) => l.name),
+);
+const SECURITY_PARENTS = new Set<PageParentKey>(["securityContent", "securityIntel"]);
 const SEPARATOR = " › ";
 const UPGRADE_ROUTE = "enterpriseFeatures";
 const joinLabel = (parent: string, leaf: string) => `${parent}${SEPARATOR}${leaf}`;
@@ -162,13 +174,22 @@ export function palettePages(
   table?: PaletteTable,
 ): PalettePage[] {
   const pages = new Map<string, PalettePage>();
+  const securityLinks = links.filter((item) => SECURITY_NAMES.has(item.name));
+  const railLinks = links.filter((item) => !SECURITY_NAMES.has(item.name));
+  // Rows of the other product, which then read as `Product › Page`.
+  const otherProduct = new Map<string, "security" | "observability">();
   const add = (draft: PageDraft) => {
     const { route, label, leaf, sections, table: fromTable, icon, keywords, metaOrg } = draft;
     const { sub, topics, needsTemplate } = draft;
     if (!router.hasRoute(route.name) || context.hiddenMenus.has(route.name)) return;
     const location = locate(route, metaOrg ?? org, draft.intent);
-    if (!resolvable(router, location)) return;
+    const resolved = resolvable(router, location);
+    if (!resolved) return;
     const id = pageId(route);
+    const product = productOf(route.name, resolved.path);
+    if (product === "security" && !flat) otherProduct.set(id, "security");
+    if (product === "observability" && flat && railLinks.length)
+      otherProduct.set(id, "observability");
     const named = isIcon(icon) ? icon : "search";
     // A row the expired trial would bounce to the plans page is shown locked, as the rail mutes it.
     const paywalled = !metaOrg && !!table?.isPaywalled?.(location);
@@ -197,9 +218,13 @@ export function palettePages(
       needsTemplate,
     });
   };
+  const securityEntries = securityLinks.map((item) => ({ type: "link" as const, item }));
+  const railEntries = railLinks.length
+    ? groupNavLinks(railLinks, t, (gate) => isGateOpen(context, gate))
+    : [];
   const entries = flat
-    ? links.map((item) => ({ type: "link" as const, item }))
-    : groupNavLinks(links, t, (gate) => isGateOpen(context, gate));
+    ? [...securityEntries, ...railEntries]
+    : [...railEntries, ...securityEntries];
   for (const entry of entries) {
     if (entry.type !== "group" && !entry.item.hide && entry.item.display !== false)
       add({
@@ -239,17 +264,55 @@ export function palettePages(
     }
   }
   if (table && (flat || links.length)) {
-    if (flat) addFlatLandings(add, context, table.env, t);
+    if (flat) addFlatLandings(add, context, table.env, t, railLinks);
     for (const draft of tableDrafts(table, links, flat, context, featureContext, router, org, t)) {
       const target = draft.aliasOf ? pages.get(draft.aliasOf) : undefined;
       if (target) target.keywords = [...(target.keywords ?? []), draft.leaf ?? draft.label];
       else if (!draft.aliasOf) add(draft);
     }
     markLandings(pages, t);
+    foldRedirectingLandings(pages);
     for (const draft of optionDrafts(pages, table.env, t)) add(draft);
     applyIntent(pages, t);
+    nameProducts(pages, otherProduct, t);
   }
   return [...pages.values()];
+}
+
+/** Whether a route belongs to the Security product, to Observability, or opens in either mode. */
+function productOf(name: string, path: string): "security" | "observability" | "shared" {
+  if (SECURITY_NAMES.has(name)) return "security";
+  const shared =
+    solutionModeForPath(path, "security") !== solutionModeForPath(path, "observability");
+  return shared ? "shared" : "observability";
+}
+
+/** A rail row that only redirects to another page folds into it, keeping the words people typed for it. */
+function foldRedirectingLandings(pages: Map<string, PalettePage>) {
+  for (const [from, to] of Object.entries(REDIRECTING_LANDINGS)) {
+    const source = pages.get(from);
+    const target = pages.get(to);
+    if (!source || !target) continue;
+    target.keywords = [...(target.keywords ?? []), ...(source.keywords ?? [])];
+    target.sections = [...new Set([...(target.sections ?? []), ...(source.sections ?? [])])];
+    pages.delete(from);
+  }
+}
+
+/** The other product's pages carry its name, so `Alerts` in Security mode is never read as the observability list. */
+function nameProducts(
+  pages: Map<string, PalettePage>,
+  products: Map<string, "security" | "observability">,
+  t: TranslateFn,
+) {
+  for (const [id, product] of products) {
+    const page = pages.get(id);
+    if (!page) continue;
+    const title = String(t(`solutionSwitcher.${product}.label`));
+    page.leaf ??= String(page.name);
+    page.name = raw(joinLabel(title, String(page.name)));
+    page.sections = [...(page.sections ?? []), title];
+  }
 }
 
 /** The pages the Security rail shares with the observability one, which it has no link for. */
@@ -265,10 +328,13 @@ function addFlatLandings(
   context: NavGateContext,
   env: PaletteEnv,
   t: TranslateFn,
+  railLinks: NavItem[],
 ) {
   for (const [key, icon] of Object.entries(FLAT_PARENTS) as [PageParentKey, IconName][]) {
     const parent: PageParent = PAGE_PARENTS[key];
     if (!parent.requires || context.hiddenMenus.has(parent.requires)) continue;
+    // With the observability rail in the list, its own row already stands for the parent.
+    if (railLinks.some((link) => link.name === parent.requires)) continue;
     if (key === "iam" && !env.adminKnown) continue;
     const title = parentTitle(parent, t);
     add({ route: { name: parent.requires }, label: title, sections: [title], icon });
@@ -294,8 +360,14 @@ function optionDrafts(
 ): PageDraft[] {
   return OPTION_ROWS.flatMap((option) => {
     const host = pages.get(option.host);
-    const access = host ? option.when?.(env, host) : undefined;
-    if (!host || access?.visible === false) return [];
+    if (!host) return [];
+    let access = option.when?.(env, host);
+    let metaOrg = host.metaOrg;
+    if (option.inMeta && !metaOrg && access?.visible === false && env.meta) {
+      const away = option.when?.(env.meta.env, host);
+      if (away?.visible !== false) [access, metaOrg] = [away, env.meta.org];
+    }
+    if (access?.visible === false) return [];
     const title = String(host.name);
     const hostLeaf = host.leaf && title.endsWith(`${SEPARATOR}${host.leaf}`) ? host.leaf : title;
     const parent = title.slice(0, title.length - hostLeaf.length - SEPARATOR.length);
@@ -315,7 +387,7 @@ function optionDrafts(
         lockedMessage: host.lockedMessage ?? access?.lockedMessage,
         feature: access?.feature,
         keywords: option.keywords,
-        metaOrg: host.metaOrg,
+        metaOrg,
         sub: parent && hostLeaf !== title ? parent : undefined,
         topics: option.topics,
         needsTemplate: option.needsTemplate,
@@ -341,14 +413,19 @@ function tableDrafts(
   t: TranslateFn,
 ): TableDraft[] {
   const present = new Map(links.map((link) => [link.name, link]));
+  const bareSecurity = flat && !links.some((link) => !SECURITY_NAMES.has(link.name));
+  const pin = table.homeDashboard === undefined ? pinnedHomeFor(org) : table.homeDashboard;
+  const pinned = pin ? [homeDashboardSpec({ ...pin, label: String(pin.label) })] : [];
   const drafts: TableDraft[] = [];
-  for (const spec of [...PAGE_TABLE, ...integrationSpecs(table.integrations ?? [])]) {
-    // Security mode keeps only the pages it shares with the observability rail.
-    if (flat && !(spec.parent in FLAT_PARENTS)) continue;
+  for (const spec of [...PAGE_TABLE, ...pinned, ...integrationSpecs(table.integrations ?? [])]) {
+    // Security mode without the observability rail keeps only the pages it shares with it.
+    if (bareSecurity && !(spec.parent in FLAT_PARENTS) && !SECURITY_PARENTS.has(spec.parent))
+      continue;
     const parent: PageParent = PAGE_PARENTS[spec.parent];
     const link = parent.requires ? present.get(parent.requires) : undefined;
     // The rail link is gone when an admin hides it, and so are the pages under it.
-    if (!flat && parent.requires && (!link || link.hide || link.display === false)) continue;
+    const sharedBare = bareSecurity && spec.parent in FLAT_PARENTS;
+    if (!sharedBare && parent.requires && (!link || link.hide || link.display === false)) continue;
     if (parent.requires && context.hiddenMenus.has(parent.requires)) continue;
     if (parent.hiddenBy?.some((name) => context.hiddenMenus.has(name))) continue;
     const draft = tableDraft(spec, parent, link, {
@@ -380,14 +457,15 @@ function rowAccess(
   spec: PageSpec,
   env: PaletteEnv,
   flat: boolean,
+  org: string,
 ): { access?: SectionAccess; metaOrg?: string } | null {
   const visible = (target: PaletteEnv) =>
     !(spec.parent === "iam" && !(flat ? target.adminKnown : target.orgAdmin));
-  const own = spec.access?.(env);
+  const own = spec.access?.(env, org);
   if (visible(env) && own?.visible !== false) return { access: own };
   const meta = env.meta;
   if (!meta || !visible(meta.env)) return null;
-  const inMeta = spec.access?.(meta.env);
+  const inMeta = spec.access?.(meta.env, org);
   return inMeta && inMeta.visible !== false ? { access: inMeta, metaOrg: meta.org } : null;
 }
 
@@ -410,12 +488,13 @@ function tableDraft(
   const [gated] = visibleNavChildren([probe], context, featureContext, (name) =>
     router.hasRoute(name),
   );
-  const shown = rowAccess(spec, table.env, ctx.flat);
+  const shown = rowAccess(spec, table.env, ctx.flat, org);
   if (!gated || !shown) return null;
   const { access, metaOrg } = shown;
   const leaf = spec.literal ? raw(spec.literal) : t(spec.titleKey as I18nKey);
   const title = parentTitle(parent, t);
   const keywords = [...(spec.keywords ?? []), ...(spec.keywordKeys ?? []).map((k) => String(t(k)))];
+  const topics = (spec.topicKeys ?? []).map((k) => String(t(k)));
   return {
     route: spec.route,
     label: spec.plain ? leaf : raw(joinLabel(title, leaf)),
@@ -428,6 +507,7 @@ function tableDraft(
     lockedMessage: gated.lockedMessage ?? link?.lockedMessage ?? spoken(access?.lockedMessage),
     feature: probe.feature,
     keywords: keywords.length ? keywords : undefined,
+    topics: topics.length ? topics : undefined,
     aliasOf: spec.aliasOf,
     intent: spec.intent,
     metaOrg,

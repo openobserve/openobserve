@@ -230,7 +230,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <ShortcutCheatsheet v-model:open="showShortcuts" />
     <CommandPalette
       v-model:open="commandPaletteOpen"
-      :links="navLinks"
+      :links="paletteLinks"
       :flat="store.state.solutionMode === 'security'"
     />
     <VersionCompareDrawerHost v-if="versionCompareMounted" />
@@ -739,8 +739,17 @@ export default defineComponent({
     const securityGated = ref(false);
     // Not reactive: only the org watcher reads it, to skip a list that did not change.
     const orgListSnapshot = markRaw({ value: "" });
+    // The palette lists the Security pages only for a user the Security switcher is offered to.
+    const securityOffered = ref<"no" | "yes" | "locked">("no");
     if (config.isEnterprise == "true") {
       const securityAccess = useSecurityAccess();
+      watchEffect(() => {
+        securityOffered.value = !securityAccess.canOpen.value
+          ? "no"
+          : securityAccess.licenseLocked.value
+            ? "locked"
+            : "yes";
+      });
       // Unknown until the access answer arrives, so a cold load never flips the mode early.
       const securityAllowed = computed(
         () => !securityAccess.loaded.value || securityAccess.canOpen.value,
@@ -781,6 +790,19 @@ export default defineComponent({
           ? securityNavLinks.value
           : linksList.value,
     );
+
+    // The palette finds both products' pages from either mode, as the URL switches the mode on arrival.
+    const paletteLinks = computed(() => {
+      if (!menuReady.value) return [];
+      const inSecurity = store.state.solutionMode === "security";
+      const security =
+        securityOffered.value === "no" && !inSecurity
+          ? []
+          : securityNavLinks.value.map((link) =>
+              securityOffered.value === "locked" ? { ...link, licenseLocked: true } : link,
+            );
+      return inSecurity ? [...security, ...linksList.value] : [...linksList.value, ...security];
+    });
 
     const langList = [
       {
@@ -1863,6 +1885,16 @@ export default defineComponent({
     watch(() => router.currentRoute.value.path, clearLicenseDenials);
 
     const commandPaletteOpen = ref(false);
+    // The Security page names and the Billing tabs are read when the palette first needs them.
+    watch(commandPaletteOpen, (open) => {
+      if (!open) return;
+      if (securityOffered.value !== "no") loadSecurityMessages().catch(() => {});
+      const org = store.state.selectedOrganization?.identifier;
+      if (org && linksList.value.some((link: { name: string }) => link.name === "billings"))
+        void import("@/components/commandPalette/billingFacts").then((facts) =>
+          facts.loadBillingFacts(org),
+        );
+    });
     useRecentlyViewed({
       deployment: computed(() => store.state.API_ENDPOINT || window.location.origin),
       subject: computed(() => store.state.userInfo?.email || ""),
@@ -1912,6 +1944,7 @@ export default defineComponent({
       selectedLanguage,
       linksList,
       navLinks,
+      paletteLinks,
       menuReady,
       selectedOrg,
       orgOptions,

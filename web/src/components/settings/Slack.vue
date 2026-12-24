@@ -311,7 +311,7 @@ const openDialog = (mode: DialogMode): void => {
       />
       <template v-else-if="current && !adding">
         <SlackSectionBar v-if="showInsights" :sections="sectionLinks" />
-        <SlackPageSection section-id="general">
+        <SlackPageSection section-id="general" data-field="slack_general">
           <div v-if="ordered.length > 1" class="border-border-default border-b">
             <OTabs v-model="selectedTab" class="min-w-0" data-test="slack-workspace-tabs">
               <OTab
@@ -352,6 +352,7 @@ const openDialog = (mode: DialogMode): void => {
         <SlackPageSection
           v-if="showInsights"
           section-id="autoobserve"
+          data-field="slack_autoobserve"
           :title="t('slackApp.sections.autoobserve')"
           :description="t('slackApp.sections.autoobserveDescription')"
         >
@@ -360,6 +361,7 @@ const openDialog = (mode: DialogMode): void => {
       </template>
       <template v-else>
         <SlackConnectEmpty
+          data-field-for="slack_general"
           :is-cloud="isCloud"
           :available="installations.data.value?.available ?? []"
           :upgrade-candidates="installations.data.value?.upgrade_candidates ?? []"

@@ -17,6 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <span
     class="flex flex-wrap items-center justify-between gap-2 text-sm"
+    data-field="telephony_press4"
     data-test="telephony-settings-press4"
     :data-available="available"
   >

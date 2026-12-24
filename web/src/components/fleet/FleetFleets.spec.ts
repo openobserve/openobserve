@@ -70,7 +70,8 @@ const RolloutsStub = {
 const InstallStub = { name: "FleetInstallDialog", props: ["open", "fleetId"], template: "<div />" };
 const TokensStub = {
   name: "FleetTokens",
-  props: ["open", "fleetId", "fleetName"],
+  props: ["open", "fleetId", "fleetName", "startCreate"],
+  emits: ["update:open"],
   template: "<div />",
 };
 const SettingsStub = {
@@ -285,5 +286,101 @@ describe("FleetFleets", () => {
     expect(query().scope).toBe("all");
     expect(btn(wrapper, "panel").exists()).toBe(false);
     expect(wrapper.findComponent(CollectorsStub).props("allFleets")).toBe(true);
+  });
+
+  describe("Command K picks", () => {
+    const pick = (action: string, intent = "a") => ({
+      action,
+      palette_intent: intent,
+      org_identifier: "acme",
+    });
+    const repeat = async (action: string, intent: string) => {
+      await router.push({
+        name: "fleet",
+        query: { tab: "fleets", fleet: "f1", ...pick(action, intent) },
+      });
+      await flushPromises();
+    };
+
+    it("opens the new fleet form of the rail for a pick that arrives with the page, and drops the params", async () => {
+      wrapper = await mountAt("f1", undefined, pick("addFleet"));
+      expect(createMock).toHaveBeenCalledTimes(1);
+      expect(query()).toEqual({ tab: "fleets", fleet: "f1", org_identifier: "acme" });
+    });
+
+    it("opens the install dialog on the open fleet for an add collector pick", async () => {
+      wrapper = await mountAt("f1", undefined, pick("addCollector"));
+      const install = wrapper.findComponent(InstallStub);
+      expect(install.props()).toMatchObject({ open: true, fleetId: "f1" });
+      expect(wrapper.findComponent(TokensStub).props("open")).toBe(false);
+    });
+
+    it("opens the tokens drawer on its create form for a new token pick, and not for the plain button", async () => {
+      wrapper = await mountAt("f1", undefined, pick("addToken"));
+      const tokens = wrapper.findComponent(TokensStub);
+      expect(tokens.props()).toMatchObject({ open: true, fleetId: "f1", startCreate: true });
+      tokens.vm.$emit("update:open", false);
+      await flushPromises();
+      expect(tokens.props("startCreate")).toBe(false);
+      await btn(wrapper, "tokens").trigger("click");
+      expect(tokens.props()).toMatchObject({ open: true, startCreate: false });
+    });
+
+    it("opens the dialog again on a repeat pick made while the page is open", async () => {
+      wrapper = await mountAt("f1");
+      await repeat("addCollector", "a");
+      const install = wrapper.findComponent(InstallStub);
+      expect(install.props("open")).toBe(true);
+      install.vm.$emit("update:open", false);
+      await wrapper.setProps({});
+      await repeat("addCollector", "b");
+      expect(install.props("open")).toBe(true);
+    });
+
+    it("leaves All mode so the panel the pick needs is on screen, and drops the pick params for good", async () => {
+      wrapper = await mountAt("f1", undefined, { scope: "all", ...pick("addCollector") });
+      expect(query()).toEqual({ tab: "fleets", fleet: "f1", org_identifier: "acme" });
+      expect(wrapper.findComponent(InstallStub).props("open")).toBe(true);
+    });
+
+    it("never replaces the URL with the pick params still in it while it leaves All mode", async () => {
+      wrapper = await mountAt("f1");
+      const replace = vi.spyOn(router, "replace");
+      await router.push({
+        name: "fleet",
+        query: { tab: "fleets", fleet: "f1", scope: "all", ...pick("addToken", "z") },
+      });
+      await flushPromises();
+      const queries = replace.mock.calls.map(
+        ([to]) => (to as { query: Record<string, string> }).query,
+      );
+      expect(queries.length).toBeGreaterThan(0);
+      for (const sent of queries) {
+        expect(sent.action).toBeUndefined();
+        expect(sent.palette_intent).toBeUndefined();
+      }
+      expect(query()).toEqual({ tab: "fleets", fleet: "f1", org_identifier: "acme" });
+      expect(wrapper.findComponent(TokensStub).props("open")).toBe(true);
+      replace.mockRestore();
+    });
+
+    it("drops a collector pick for a fleet missing from the rows, so a later fleet pick opens nothing", async () => {
+      wrapper = await mountAt("gone", [fleetRow("f1")], pick("addCollector"));
+      expect(wrapper.findComponent(InstallStub).props("open")).toBe(false);
+      await router.push({ name: "fleet", query: { tab: "fleets", fleet: "f1" } });
+      await flushPromises();
+      expect(wrapper.findComponent(InstallStub).props("open")).toBe(false);
+      expect(wrapper.findComponent(TokensStub).props("open")).toBe(false);
+    });
+
+    it("opens nothing on a fleet the user cannot read, as the missing panel buttons do", async () => {
+      wrapper = await mountAt("f1", [fleetRow("f1", null)], pick("addToken"));
+      expect(wrapper.findComponent(TokensStub).props("open")).toBe(false);
+    });
+
+    it("opens nothing for a link without a nonce", async () => {
+      wrapper = await mountAt("f1", undefined, { action: "addCollector" });
+      expect(wrapper.findComponent(InstallStub).props("open")).toBe(false);
+    });
   });
 });

@@ -17,6 +17,8 @@ defineProps<{
   canAuthor: boolean;
   canAdmin: boolean;
   detectionNames: Readonly<Record<string, string>>;
+  /** Opens the allowlist tab on its new list form. */
+  addAllowlist?: boolean;
 }>();
 const emit = defineEmits<{ "update:open": [open: boolean] }>();
 
@@ -54,6 +56,7 @@ const tab = ref<string | number>("allowlists");
         :org-id="orgId"
         :can-author="canAuthor"
         :can-admin="canAdmin"
+        :start-adding="addAllowlist"
       />
       <SecuritySuppressions
         v-else

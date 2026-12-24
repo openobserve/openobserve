@@ -9,6 +9,7 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
 import { useStore } from "vuex";
 import { useRoute, useRouter } from "vue-router";
+import { watchPaletteAdd, watchPaletteOption } from "@/utils/paletteIntent";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -84,7 +85,7 @@ const router = useRouter();
 const { confirm } = useConfirmDialog();
 const queryClient = useQueryClient();
 // Adding and importing indicators is authoring (POST); removing one is admin (DELETE). The sweep only reads.
-const { canAuthor, canAdmin } = useSecurityAccess();
+const { loaded: accessLoaded, canAuthor, canAdmin } = useSecurityAccess();
 const orgId = computed(() => store.state.selectedOrganization?.identifier ?? "");
 
 const RANGES = [
@@ -122,6 +123,8 @@ const unreadTables = ref<string[]>([]);
 const incompleteTables = ref<string[]>([]);
 /** The list inventory is loaded; while it loads or after it failed, every write is off. */
 const inventoryReady = computed(() => !loading.value && !loadError.value && !loadRefusal.value);
+/** True once a list read has settled, so a Command K pick does not judge the not-yet-started page ready. */
+const inventoryLoaded = ref(false);
 /** Tables whose stored rows or feed status are not known in full, so nothing may be written to them. */
 const unwritableTables = computed(() => [
   ...new Set([
@@ -217,7 +220,10 @@ async function loadIndicators(): Promise<boolean> {
     else loadError.value = e?.response?.data?.message ?? e?.message ?? t("siem.intel.loadFailed");
     return false;
   } finally {
-    if (mySeq === loadSeq) loading.value = false;
+    if (mySeq === loadSeq) {
+      loading.value = false;
+      inventoryLoaded.value = true;
+    }
   }
   return true;
 }
@@ -430,6 +436,16 @@ watch(tab, (value) => {
   syncUrl();
   analytics.track("security_tab_switched", { view: "intel", tab: value });
 });
+// A Command K pick of another tab changes only the URL while this page stays mounted.
+watchPaletteOption(
+  router,
+  () => route.query,
+  "tab",
+  (value) => {
+    tab.value = value === "indicators" || value === "coverage" ? value : "matches";
+  },
+  { routeName: () => route.name },
+);
 
 const TYPE_ICON: Record<IndicatorType, IconName> = {
   ip: "lan",
@@ -918,6 +934,45 @@ watch(indicators, (list) => {
 
 const showAdd = ref(false);
 const importMode = ref<"file" | "url" | null>(null);
+
+// The buttons are off until the lists and the access grant are read, so a pick waits for both.
+const palettePick = ref<"add" | "file" | "url" | null>(null);
+const palette = { routeName: () => route.name };
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (palettePick.value = "add"),
+  palette,
+);
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (palettePick.value = "file"),
+  {
+    ...palette,
+    action: "import",
+  },
+);
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (palettePick.value = "url"),
+  {
+    ...palette,
+    action: "importFeed",
+  },
+);
+watch(
+  [palettePick, inventoryLoaded, loading, accessLoaded],
+  ([wanted, loaded, busy, granted]) => {
+    if (!wanted || !loaded || busy || !granted) return;
+    palettePick.value = null;
+    if (!canAuthor.value || !inventoryReady.value) return;
+    if (wanted === "add") showAdd.value = true;
+    else importMode.value = wanted;
+  },
+  { immediate: true },
+);
 async function onSaved() {
   await refresh();
 }

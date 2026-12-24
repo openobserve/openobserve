@@ -20,7 +20,7 @@
 import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
-import { nextTick } from "vue";
+import { defineComponent, h, nextTick } from "vue";
 import store from "@/test/unit/helpers/store";
 import { resetListViewState, useListViewState } from "@/composables/useListViewState";
 
@@ -1828,6 +1828,75 @@ describe("SyntheticMonitoring", () => {
         .findAllComponents(baseStubs.ODialog)
         .find((d) => d.attributes("data-test") === "synthetic-monitoring-delete-location-dialog");
       expect(stub?.props("primaryButtonVariant")).toBe("destructive");
+    });
+  });
+
+  describe("Command K create picks", () => {
+    const pick = (action: string, section: string, intent = "a") =>
+      Object.assign(mockRoute.query, { section, action, palette_intent: intent });
+    const addVariable = vi.fn();
+    const withVariablesTab = {
+      ...baseStubs,
+      SyntheticsVariablesTab: defineComponent({
+        setup(_, { expose }) {
+          expose({ addVariable });
+          return () => h("div", { "data-test": "variables-tab-stub" });
+        },
+      }),
+    };
+
+    beforeEach(() => addVariable.mockClear());
+
+    it("opens the new status page dialog for a pick that arrives with the page, and drops the params", async () => {
+      pick("addStatusPage", "status-pages");
+      wrapper = mountPage();
+      await flushPromises();
+      expect((wrapper.vm as any).showCreateStatusPage).toBe(true);
+      const query = mockRouterReplace.mock.calls.at(-1)?.[0]?.query;
+      expect(query).toEqual({ section: "status-pages" });
+    });
+
+    it("opens the dialog again on a repeat pick made while the page is open", async () => {
+      wrapper = mountPage();
+      await flushPromises();
+      pick("addStatusPage", "status-pages", "a");
+      await nextTick();
+      expect((wrapper.vm as any).showCreateStatusPage).toBe(true);
+      (wrapper.vm as any).showCreateStatusPage = false;
+      mockRoute.query.palette_intent = "b";
+      await nextTick();
+      expect((wrapper.vm as any).showCreateStatusPage).toBe(true);
+    });
+
+    it("opens the new variable form once the Variables tab is mounted", async () => {
+      pick("addVariable", "variables");
+      wrapper = mountPage(withVariablesTab);
+      await flushPromises();
+      expect(addVariable).toHaveBeenCalledTimes(1);
+    });
+
+    it("opens the new variable form for a pick made on another tab of the open page", async () => {
+      wrapper = mountPage(withVariablesTab);
+      await flushPromises();
+      pick("addVariable", "variables");
+      await flushPromises();
+      expect(addVariable).toHaveBeenCalledTimes(1);
+    });
+
+    it("ignores a variable pick that lands on a section without the Variables tab", async () => {
+      pick("addVariable", "checks");
+      wrapper = mountPage(withVariablesTab);
+      await flushPromises();
+      (wrapper.vm as any).activeSection = "variables";
+      await flushPromises();
+      expect(addVariable).not.toHaveBeenCalled();
+    });
+
+    it("opens nothing for a pick without a nonce, which is a plain link", async () => {
+      Object.assign(mockRoute.query, { section: "status-pages", action: "addStatusPage" });
+      wrapper = mountPage();
+      await flushPromises();
+      expect((wrapper.vm as any).showCreateStatusPage).toBe(false);
     });
   });
 });

@@ -22,7 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     title-data-test="telephony-settings-title"
     scroll
   >
-    <div class="flex flex-col gap-4 py-3">
+    <div class="flex flex-col gap-4 py-3" data-field-for="telephony_account telephony_press4">
       <OBanner
         v-if="readOnly && state !== 'forbidden'"
         variant="info"

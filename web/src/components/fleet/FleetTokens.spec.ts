@@ -380,6 +380,29 @@ describe("FleetTokens", () => {
     expect(wrapper.find('[data-test="o2-table-body"]').exists()).toBe(false);
   });
 
+  it("opens on the new token form when a Command K pick asks for it", async () => {
+    wrapper = mount(FleetTokens, {
+      attachTo: document.body,
+      props: { open: true, startCreate: true, fleetId: "f1", fleetName: "edge" },
+      global: { plugins: [i18n, router, store], stubs: { ODrawer: DrawerStub } },
+    });
+    await settle();
+    expect(wrapper.find('[data-test="fleet-token-form"]').exists()).toBe(true);
+    expect(wrapper.find("h2").text()).toBe("New token");
+  });
+
+  it("opens the form when the drawer opens with the pick, not before", async () => {
+    wrapper = mount(FleetTokens, {
+      attachTo: document.body,
+      props: { open: false, fleetId: "f1", fleetName: "edge" },
+      global: { plugins: [i18n, router, store], stubs: { ODrawer: DrawerStub } },
+    });
+    await settle();
+    await wrapper.setProps({ startCreate: true, open: true });
+    await settle();
+    expect(wrapper.find('[data-test="fleet-token-form"]').exists()).toBe(true);
+  });
+
   it("goes back to the list without creating", async () => {
     wrapper = await mountTokens();
     await openCreate(wrapper);

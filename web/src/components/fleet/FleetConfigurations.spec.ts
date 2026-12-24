@@ -236,4 +236,123 @@ describe("FleetConfigurations", () => {
     expect(takePendingImport()).toBe(text);
     replace.mockRestore();
   });
+
+  describe("Command K import pick", () => {
+    const pickQuery = (intent: string) => ({
+      org_identifier: "acme",
+      tab: "configurations",
+      action: "importYaml",
+      palette_intent: intent,
+    });
+    const fileDialog = () =>
+      vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+    const gesture = (isActive: boolean | null) =>
+      Object.defineProperty(navigator, "userActivation", {
+        value: isActive === null ? undefined : { isActive },
+        configurable: true,
+      });
+    beforeEach(() => gesture(true));
+    afterEach(() => gesture(null));
+
+    it("opens the YAML file picker for a pick that arrives with the page, and drops the params", async () => {
+      const click = fileDialog();
+      await router.push({ path: "/", query: pickQuery("a") });
+      wrapper = mount(FleetConfigurations, {
+        attachTo: document.body,
+        global: { plugins: [i18n, router, store] },
+      });
+      await settle();
+      expect(click).toHaveBeenCalledTimes(1);
+      expect(router.currentRoute.value.query).toEqual({
+        org_identifier: "acme",
+        tab: "configurations",
+      });
+      click.mockRestore();
+    });
+
+    it("opens the picker again on a repeat pick made while the list is open", async () => {
+      wrapper = await mountList();
+      const click = fileDialog();
+      await router.push({ path: "/", query: pickQuery("a") });
+      await settle();
+      await router.push({ path: "/", query: pickQuery("b") });
+      await settle();
+      expect(click).toHaveBeenCalledTimes(2);
+      click.mockRestore();
+    });
+
+    it("focuses the Import button when the click would fall outside a user gesture, and opens no dialog", async () => {
+      gesture(false);
+      const click = fileDialog();
+      await router.push({ path: "/", query: pickQuery("a") });
+      wrapper = mount(FleetConfigurations, {
+        attachTo: document.body,
+        global: { plugins: [i18n, router, store] },
+      });
+      await settle();
+      expect(click).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(
+        wrapper.find('[data-test="fleet-configurations-import"]').element,
+      );
+      click.mockRestore();
+    });
+
+    it("focuses the Import button and still opens the picker while the gesture is live", async () => {
+      const click = fileDialog();
+      await router.push({ path: "/", query: pickQuery("a") });
+      wrapper = mount(FleetConfigurations, {
+        attachTo: document.body,
+        global: { plugins: [i18n, router, store] },
+      });
+      await settle();
+      expect(click).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(
+        wrapper.find('[data-test="fleet-configurations-import"]').element,
+      );
+      click.mockRestore();
+    });
+
+    it("only focuses the button where the browser has no user activation API", async () => {
+      gesture(null);
+      const click = fileDialog();
+      await router.push({ path: "/", query: pickQuery("a") });
+      wrapper = mount(FleetConfigurations, {
+        attachTo: document.body,
+        global: { plugins: [i18n, router, store] },
+      });
+      await settle();
+      expect(click).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(
+        wrapper.find('[data-test="fleet-configurations-import"]').element,
+      );
+      click.mockRestore();
+    });
+
+    it("renders the toolbar and takes the pick without throwing while the list is refused", async () => {
+      vi.mocked(fleet.listConfigs).mockRejectedValue({ response: { status: 403 } });
+      const click = fileDialog();
+      await router.push({ path: "/", query: pickQuery("a") });
+      wrapper = mount(FleetConfigurations, {
+        attachTo: document.body,
+        global: { plugins: [i18n, router, store] },
+      });
+      await settle();
+      expect(wrapper.find('[data-test="fleet-configurations-import-input"]').exists()).toBe(true);
+      expect(click).toHaveBeenCalledTimes(1);
+      expect(router.currentRoute.value.query.action).toBeUndefined();
+      click.mockRestore();
+    });
+
+    it("opens nothing for a link without a nonce", async () => {
+      const click = fileDialog();
+      await router.push({ path: "/", query: { org_identifier: "acme", action: "importYaml" } });
+      wrapper = mount(FleetConfigurations, {
+        attachTo: document.body,
+        global: { plugins: [i18n, router, store] },
+      });
+      await settle();
+      expect(click).not.toHaveBeenCalled();
+      click.mockRestore();
+    });
+  });
 });

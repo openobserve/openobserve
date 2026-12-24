@@ -3752,6 +3752,11 @@ export default defineComponent({
         console.error("Navigation failed:", error);
       }
     };
+    const noTemplatesKnown = () =>
+      !templates.value.length ||
+      queryClient.getQueryData<unknown[]>(
+        templatesQuery(store.state.selectedOrganization.identifier).queryKey,
+      )?.length === 0;
     // The one handler for `?action=…` deep links (hard reload, bookmark, Back).
     // Named so tests can drive it without racing the router.
     const handleActionQuery = async (action: unknown) => {
@@ -3809,8 +3814,8 @@ export default defineComponent({
         }
       }
 
-      // Handle add action
-      if (action === "add") {
+      // A link cannot open the form its disabled New alert button refuses, and the list may not have read templates yet.
+      if (action === "add" && !noTemplatesKnown()) {
         showAddUpdateFn({ row: undefined, fromQuery: true });
       }
 

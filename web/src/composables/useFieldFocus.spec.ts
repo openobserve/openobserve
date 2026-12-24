@@ -2,10 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, KeepAlive, nextTick, ref } from "vue";
 import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
 import { createMemoryHistory, createRouter, RouterView, type Router } from "vue-router";
-import { FIELD_HIGHLIGHT_MS, FIELD_WAIT_MS, useFieldFocus } from "./useFieldFocus";
+import {
+  FIELD_FALLBACK_MS,
+  FIELD_HIGHLIGHT_MS,
+  FIELD_WAIT_MS,
+  useFieldFocus,
+} from "./useFieldFocus";
 
 const scrolled: { slug: string | null; options: ScrollIntoViewOptions }[] = [];
 const shown = ref(true);
+const exact = ref(false);
+const standIn = ref(true);
 
 const Shell = defineComponent({
   setup() {
@@ -19,6 +26,10 @@ const Section = defineComponent({
     h("div", [
       shown.value ? h("div", { "data-field": "scrape_interval" }, "Scrape interval") : null,
       h("div", { "data-field": "max_series_per_query" }, "Max series"),
+      exact.value ? h("div", { "data-field": "edit_quota" }, "Edit") : null,
+      standIn.value
+        ? h("div", { "data-field-for": "quota_time_unit edit_quota", id: "picker" }, "Org")
+        : null,
     ]),
 });
 
@@ -55,6 +66,8 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   scrolled.length = 0;
   shown.value = true;
+  exact.value = false;
+  standIn.value = true;
   Element.prototype.scrollIntoView = function (this: Element, options?: ScrollIntoViewOptions) {
     scrolled.push({ slug: this.getAttribute("data-field"), options: options ?? {} });
   };
@@ -179,6 +192,20 @@ describe("useFieldFocus", () => {
     expect(router.currentRoute.value.query.field).toBe("scrape_interval");
   });
 
+  it("stops waiting for a field once the URL drops it", async () => {
+    shown.value = false;
+    await nextTick();
+    await pick("scrape_interval");
+    await flushPromises();
+    await router.push({ name: "organizationSettings", query: { org_identifier: "acme" } });
+    await flushPromises();
+    shown.value = true;
+    await nextTick();
+    await flushPromises();
+    expect(scrolled).toEqual([]);
+    expect(field("scrape_interval").hasAttribute("data-field-focused")).toBe(false);
+  });
+
   it("scrolls without animation when the user prefers reduced motion", async () => {
     window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as never;
     await pick("scrape_interval");
@@ -192,5 +219,76 @@ describe("useFieldFocus", () => {
     await flushPromises();
     expect(scrolled).toEqual([]);
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  describe("a field the page does not render yet", () => {
+    const picker = () => document.querySelector<HTMLElement>("#picker")!;
+
+    it("highlights the element standing in for it once the grace time is up", async () => {
+      await pick("edit_quota");
+      await flushPromises();
+      expect(scrolled).toEqual([]);
+      expect(router.currentRoute.value.query.field).toBe("edit_quota");
+
+      vi.advanceTimersByTime(FIELD_FALLBACK_MS + 1);
+      await flushPromises();
+      expect(picker().hasAttribute("data-field-focused")).toBe(true);
+      expect(picker().className).toContain("ring-focus-ring-accent");
+      vi.advanceTimersByTime(FIELD_WAIT_MS);
+      await flushPromises();
+      expect(router.currentRoute.value.query).toEqual({ org_identifier: "acme" });
+    });
+
+    it("moves the highlight to the field itself when it renders after the stand-in", async () => {
+      await pick("edit_quota");
+      await flushPromises();
+      vi.advanceTimersByTime(FIELD_FALLBACK_MS + 1);
+      await flushPromises();
+      expect(picker().hasAttribute("data-field-focused")).toBe(true);
+
+      vi.advanceTimersByTime(500);
+      exact.value = true;
+      await nextTick();
+      await flushPromises();
+      expect(field("edit_quota").hasAttribute("data-field-focused")).toBe(true);
+      expect(field("edit_quota").className).toContain("ring-focus-ring-accent");
+      expect(picker().hasAttribute("data-field-focused")).toBe(false);
+      expect(picker().className).not.toContain("ring-focus-ring-accent");
+      expect(router.currentRoute.value.query).toEqual({ org_identifier: "acme" });
+    });
+
+    it("prefers the field itself when it renders within the grace time", async () => {
+      await pick("edit_quota");
+      await flushPromises();
+      vi.advanceTimersByTime(FIELD_FALLBACK_MS - 100);
+      exact.value = true;
+      await nextTick();
+      await flushPromises();
+      expect(field("edit_quota").hasAttribute("data-field-focused")).toBe(true);
+      vi.advanceTimersByTime(FIELD_WAIT_MS);
+      expect(picker().hasAttribute("data-field-focused")).toBe(false);
+    });
+
+    it("gives up without a stand-in, and ignores one that names other fields", async () => {
+      standIn.value = false;
+      await nextTick();
+      await pick("edit_quota");
+      await flushPromises();
+      vi.advanceTimersByTime(FIELD_WAIT_MS + 1);
+      await flushPromises();
+      expect(scrolled).toEqual([]);
+      expect(router.currentRoute.value.query).toEqual({ org_identifier: "acme" });
+
+      standIn.value = true;
+      await nextTick();
+      shown.value = false;
+      await nextTick();
+      await pick("scrape_interval", "n5");
+      await flushPromises();
+      vi.advanceTimersByTime(FIELD_WAIT_MS + 1);
+      await flushPromises();
+      expect(picker().hasAttribute("data-field-focused")).toBe(false);
+      expect(scrolled).toEqual([]);
+    });
   });
 });

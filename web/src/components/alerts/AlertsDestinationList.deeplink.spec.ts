@@ -22,6 +22,7 @@ import store from "@/test/unit/helpers/store";
 import destinationService from "@/services/alert_destination";
 import templateService from "@/services/alert_templates";
 import { queryClient } from "@/composables/query/queryClient";
+import { templatesQuery } from "@/services/alert_templates.queries";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { readEditorDraft, type EditorDraftScope } from "@/utils/drafts/editorDraftStore";
 import AlertsDestinationList from "./AlertsDestinationList.vue";
@@ -141,6 +142,16 @@ describe("AlertsDestinationList deep link", () => {
     };
     expect(form.state.values.destination_type).toBe("pagerduty");
     expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
+  });
+
+  it("opens no editor from a link while the org's template list is known to be empty", async () => {
+    vi.mocked(destinationService.list).mockResolvedValue({ data: [hook] } as never);
+    vi.mocked(templateService.list).mockResolvedValue({ data: [] } as never);
+    queryClient.setQueryData(templatesQuery("default").queryKey, []);
+    await mountList({ action: "add", palette_intent: "a" });
+    await flushPromises();
+    await flushPromises();
+    expect(editor().exists()).toBe(false);
   });
 
   it("opens the page's own Add destination blank after a picked type was closed", async () => {

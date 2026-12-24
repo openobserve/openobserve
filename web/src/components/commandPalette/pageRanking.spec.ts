@@ -257,6 +257,103 @@ describe("isQuestion", () => {
       expect(isQuestion(text), text).toBe(true);
   });
 
+  it("is true for a yes-or-no or which-one question of two words or more", () => {
+    for (const text of [
+      "is my disk full",
+      "are alerts firing",
+      "was the deploy slow",
+      "were any logs dropped",
+      "which stream is largest",
+      "whom do I ask",
+      "whose alert is this",
+      "should I enable sampling",
+      "did ingestion stop",
+      "will retention delete this",
+      "would a pipeline help",
+      "could this be a bug",
+      "may I export",
+      "might this lose data",
+      "has the cluster scaled",
+      "have any users logged in",
+      "Is it down",
+    ])
+      expect(isQuestion(text), text).toBe(true);
+  });
+
+  it("is true for an instruction to the assistant of three words or more", () => {
+    for (const text of [
+      "show me the slowest traces",
+      "tell me about my alerts",
+      "explain this error rate",
+      "list all failing pipelines",
+      "find the noisy stream",
+      "give me a summary",
+      "help me write a query",
+    ])
+      expect(isQuestion(text), text).toBe(true);
+  });
+
+  it("is true for any text that ends in a question mark of any script", () => {
+    for (const text of [
+      "logs?",
+      "slow dashboards ?",
+      "disk usage?  ",
+      "what's up?",
+      "ログ容量？",
+      "حجم السجلات؟",
+      "who owns this dashboard?",
+      "do alerts retry?",
+      "who is on call?",
+    ])
+      expect(isQuestion(text), text).toBe(true);
+  });
+
+  it("reads whats without its apostrophe as what's", () => {
+    for (const text of ["whats my error rate", "whats", "Whats up"])
+      expect(isQuestion(text), text).toBe(true);
+  });
+
+  it("keeps who and do for a question mark, so a page search that starts with them stays a search", () => {
+    for (const text of [
+      "who is on call",
+      "who owns this dashboard",
+      "do not disturb",
+      "do alerts retry",
+      "who's on call",
+    ])
+      expect(isQuestion(text), text).toBe(false);
+  });
+
+  it("is false for a lone question mark of any script", () => {
+    for (const text of ["？", "؟", " ؟ "]) expect(isQuestion(text), text).toBe(false);
+  });
+
+  it("is false for a one-word or two-word page search that starts with one of those words", () => {
+    for (const text of [
+      "is",
+      "are",
+      "show",
+      "list",
+      "find",
+      "help",
+      "who",
+      "which",
+      "do",
+      "will",
+      "have",
+      "show logs",
+      "list users",
+      "find alerts",
+      "give feedback",
+      "users",
+      "service accounts",
+      "search history",
+      "?",
+      "  ?  ",
+    ])
+      expect(isQuestion(text), text).toBe(false);
+  });
+
   it("is false for a name, a command or a word that merely starts like a question word", () => {
     for (const text of [
       "alerts",

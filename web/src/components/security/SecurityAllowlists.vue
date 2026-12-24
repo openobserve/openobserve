@@ -20,7 +20,12 @@ import { allowlistsQuery, deleteAllowlistMutation } from "@/services/securitySig
 import { detectionSaveFailure } from "@/utils/security/detectionFolder";
 import SecurityAllowlistForm from "./SecurityAllowlistForm.vue";
 
-const props = defineProps<{ orgId: string; canAuthor: boolean; canAdmin: boolean }>();
+const props = defineProps<{
+  orgId: string;
+  canAuthor: boolean;
+  canAdmin: boolean;
+  startAdding?: boolean;
+}>();
 
 const { t } = useI18nTyped();
 const { confirm } = useConfirmDialog();
@@ -34,7 +39,7 @@ const ids = computed(() => lists.value.map((l) => l.id));
 const remove = useMutation(computed(() => deleteAllowlistMutation(props.orgId)));
 
 /** `"new"` opens an empty form; a list opens it filled with that list. */
-const editing = ref<AllowList | "new" | null>(null);
+const editing = ref<AllowList | "new" | null>(props.startAdding && props.canAuthor ? "new" : null);
 const editingList = computed(() => (editing.value === "new" ? null : editing.value));
 const formKey = computed(() => (editing.value === "new" ? "new" : (editing.value?.id ?? "")));
 
