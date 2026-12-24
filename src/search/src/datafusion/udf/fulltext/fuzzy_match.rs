@@ -18,7 +18,7 @@ use std::{
     sync::{Arc, LazyLock as Lazy},
 };
 
-use config::tantivy::tokenizer::o2_collect_search_tokens;
+use config::tantivy::tokenizer::{CollectType, o2_tokenizer_build};
 use datafusion::{
     arrow::{
         array::{ArrayRef, BooleanArray},
@@ -26,13 +26,14 @@ use datafusion::{
     },
     common::{
         cast::{as_int64_array, as_string_array},
-        utils::datafusion_strsim::levenshtein,
+        utils::datafusion_strsim::levenshtein_with_buffer,
     },
     error::DataFusionError,
     logical_expr::{ColumnarValue, ScalarFunctionImplementation, ScalarUDF, Volatility},
     prelude::create_udf,
     sql::sqlparser::parser::ParserError,
 };
+use tantivy::tokenizer::TokenStream;
 
 /// Implementation of fuzzy_match
 pub static FUZZY_MATCH_UDF: Lazy<ScalarUDF> = Lazy::new(|| {
@@ -66,6 +67,8 @@ pub fn fuzzy_match_expr_impl() -> ScalarFunctionImplementation {
         let distance = as_int64_array(&args[2])?;
 
         // 2. perform the computation
+        let mut tokenizer = o2_tokenizer_build(CollectType::Search);
+        let mut buffer = Vec::new();
         let array = zip(haystack.iter(), zip(needle.iter(), distance.iter()))
             .map(|(haystack, (needle, distance))| {
                 match (haystack, needle, distance) {
@@ -73,10 +76,14 @@ pub fn fuzzy_match_expr_impl() -> ScalarFunctionImplementation {
                     // Here we decide to make our UDF to return null when either haystack or needle
                     // is null.
                     (Some(haystack), Some(needle), Some(dis)) => Some({
-                        let terms = o2_collect_search_tokens(haystack);
-                        terms
-                            .iter()
-                            .any(|term| levenshtein(term, needle) as i64 <= dis)
+                        let mut tokens = tokenizer.token_stream(haystack);
+                        let mut matched = false;
+                        while !matched && tokens.advance() {
+                            let term = &tokens.token().text;
+                            matched =
+                                levenshtein_with_buffer(term, needle, &mut buffer) as i64 <= dis;
+                        }
+                        matched
                     }),
                     _ => None,
                 }
@@ -142,6 +149,48 @@ mod tests {
         } else {
             panic!("expected array result");
         }
+    }
+
+    #[test]
+    fn test_fuzzy_match_impl_rows_do_not_affect_each_other() {
+        let args = [
+            ColumnarValue::Array(Arc::new(StringArray::from(vec![
+                Some("first HELLO"),
+                Some("other"),
+                None,
+                Some("CamelHello"),
+                Some("日本 İ"),
+                Some(""),
+                Some("hello"),
+            ]))),
+            ColumnarValue::Array(Arc::new(StringArray::from(vec![
+                "hello",
+                "hello",
+                "hello",
+                "camelhello",
+                "本",
+                "",
+                "help",
+            ]))),
+            ColumnarValue::Array(Arc::new(Int64Array::from(vec![0, 1, 1, 0, 0, 5, 2]))),
+        ];
+        let out = fuzzy_match_expr_impl()(&args)
+            .unwrap()
+            .into_array(1)
+            .unwrap();
+        let expected = [
+            Some(true),
+            Some(false),
+            None,
+            Some(true),
+            Some(true),
+            Some(false),
+            Some(true),
+        ];
+        assert_eq!(
+            out.as_any().downcast_ref::<BooleanArray>().unwrap(),
+            &BooleanArray::from_iter(expected)
+        );
     }
 
     #[test]
