@@ -964,13 +964,13 @@ class APICleanup {
      * @param {object} payload - Pipeline body
      * @returns {Promise<string>} The new pipeline id
      */
-    async createPipeline(payload) {
+    async createPipelineFromPayload(payload) {
         const res = await this._fetch(`${this.baseUrl}/api/${this.org}/pipelines`, {
             method: 'POST',
             headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         });
-        if (!res.ok) throw new Error(`createPipeline: HTTP ${res.status} — ${await res.text()}`);
+        if (!res.ok) throw new Error(`createPipelineFromPayload: HTTP ${res.status} — ${await res.text()}`);
         return (await res.json()).id;
     }
 
