@@ -60,7 +60,7 @@ export function cancelQueriesOnServer(orgId: string, traceIds: string[]) {
 
 export { isCancelledRequest } from "@/utils/isCancelledRequest";
 
-/** SQL over the streaming search for the AI pages; `cancelAll` stops every query this instance started, in the query manager too with `cancelOnServer`. */
+/** SQL over the streaming search for the AI pages; `cancelAll` stops every query this instance started without a signal of its own, in the query manager too with `cancelOnServer`. */
 export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
   const store = useStore();
   const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
@@ -157,16 +157,32 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
      * backwards compatibility with LLM Insights; pass `"logs"` for log streams
      * (e.g. `_llm_scores`), `"metrics"` for metric streams, etc. */
     pageType: "traces" | "logs" | "metrics" = "traces",
-    /** `rejectIncomplete`: a partial or errored answer rejects with `IncompleteSearchError` instead of resolving. */
-    opts: { rejectIncomplete?: boolean } = {},
+    /** `rejectIncomplete`: a partial or errored answer rejects with `IncompleteSearchError`. An aborted `signal` rejects too.
+     * `orgId`: the org a caller's work started in, when the selected one can change before this query. */
+    queryOpts: { rejectIncomplete?: boolean; signal?: AbortSignal; orgId?: string } = {},
   ): Promise<any[]> {
     return new Promise((resolve, reject) => {
+      if (queryOpts.signal?.aborted) {
+        reject(new DOMException("Aborted", "AbortError"));
+        return;
+      }
+      const orgId = queryOpts.orgId ?? store.state.selectedOrganization.identifier;
       const traceId = generateTraceContext().traceId;
-      activeTraceIds.add(traceId);
+      // Another view can share a query that has a signal, so only that signal ends it, not `cancelAll`.
+      if (!queryOpts.signal) activeTraceIds.add(traceId);
       let incomplete = false;
       let accumulated: any[] = [];
       const metadataHits: any[] = [];
       const step = createStreamingHits();
+
+      const onAbort = () => {
+        activeTraceIds.delete(traceId);
+        cancelStreamQueryBasedOnRequestId({ trace_id: traceId, org_id: orgId });
+        if (opts.cancelOnServer) cancelQueriesOnServer(orgId, [traceId]);
+        reject(new DOMException("Aborted", "AbortError"));
+      };
+      queryOpts.signal?.addEventListener("abort", onAbort, { once: true });
+      const detachAbort = () => queryOpts.signal?.removeEventListener("abort", onAbort);
 
       // SQL's own LIMIT becomes `size` so the backend doesn't scan more rows than needed.
       const size = querySize(sql);
@@ -190,7 +206,7 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
           pageType,
           searchType: "ui",
           traceId,
-          org_id: store.state.selectedOrganization.identifier,
+          org_id: orgId,
         },
         {
           data: (_payload: any, response: any) => {
@@ -211,16 +227,19 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
             }
           },
           error: (_payload: any, response: any) => {
+            detachAbort();
             activeTraceIds.delete(traceId);
             reject(streamQueryError(response));
           },
           complete: (_payload: any, end?: StreamEnd) => {
+            detachAbort();
             activeTraceIds.delete(traceId);
-            if (opts.rejectIncomplete && (incomplete || end?.partial === true)) {
-              reject(new IncompleteSearchError("Incomplete stream search"));
+            const rows = accumulated.length > 0 ? accumulated : metadataHits;
+            if (queryOpts.rejectIncomplete && (incomplete || end?.partial === true)) {
+              reject(new IncompleteSearchError("Incomplete stream search", rows));
               return;
             }
-            resolve(accumulated.length > 0 ? accumulated : metadataHits);
+            resolve(rows);
           },
           reset: () => {},
         },

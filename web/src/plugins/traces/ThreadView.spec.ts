@@ -593,7 +593,7 @@ describe("ThreadView", () => {
       await viewBtn.trigger("click");
       const emitted = wrapper.emitted("span-selected");
       expect(emitted).toBeTruthy();
-      expect(emitted![0]).toEqual(["tool-xyz"]);
+      expect(emitted![0]).toEqual(["tool-xyz", "trace-001"]);
     });
 
     it("marks a failed call with a red name and an Error tag, then error type, arguments, result", () => {
@@ -776,6 +776,18 @@ describe("ThreadView", () => {
     });
   });
 
+  it("keeps two traces' turns apart when their spans share an id", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const spans = ["same", "other", "same"].map((span_id, i) =>
+      makeLLMSpan({ trace_id: `t${i}`, span_id, start_time: BASE_TIME_NS + i * 1_000_000_000 }),
+    );
+    wrapper = mountThreadView({ spans: [spans[1]] });
+    await wrapper.setProps({ spans });
+    expect(wrapper.findAll(".thread-turn")).toHaveLength(3);
+    expect(warn.mock.calls.flat().join(" ")).not.toContain("Duplicate keys");
+    warn.mockRestore();
+  });
+
   // =========================================================================
   // "View span" emit in turn footer
   // =========================================================================
@@ -788,7 +800,7 @@ describe("ThreadView", () => {
       await viewBtn.trigger("click");
       const emitted = wrapper.emitted("span-selected");
       expect(emitted).toBeTruthy();
-      expect(emitted![0]).toEqual(["llm-abc"]);
+      expect(emitted![0]).toEqual(["llm-abc", "trace-001"]);
     });
 
     it("should render the turn footer for each LLM turn", () => {

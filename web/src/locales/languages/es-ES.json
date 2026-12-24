@@ -14246,6 +14246,7 @@
       "servicenowPickSecret": "Selecciona un secreto",
       "servicenowSecretRequired": "Selecciona un secreto.",
       "servicenowUsernameColon": "El nombre de usuario no puede contener dos puntos (:).",
+      "servicenowSecretAlone": "Usa un secreto por sí solo, sin ningún otro texto.",
       "usernameRequired": "El nombre de usuario es obligatorio",
       "passwordRequired": "La contraseña es obligatoria",
       "emailRecipients": "Direcciones de correo electrónico del destinatario",
@@ -19119,6 +19120,8 @@
         "all": "Todas"
       },
       "expandToView": "Expandir para ver la respuesta",
+      "searchingMessages": "Buscando en los mensajes…",
+      "searchFailed": "No se pudieron buscar los mensajes de todos los turnos",
       "noTurnsMatch": "Ningún turno coincide con tus filtros",
       "olderTurnsNotice": "Mostrando los {loaded} turnos más recientes de {total}. Los totales, los errores y los puntos calientes abarcan los turnos cargados.",
       "loadOlderTurns": "Cargar turnos anteriores",

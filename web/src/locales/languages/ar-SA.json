@@ -14246,6 +14246,7 @@
       "servicenowPickSecret": "اختر سرًا",
       "servicenowSecretRequired": "اختر سرًا.",
       "servicenowUsernameColon": "لا يمكن أن يحتوي اسم المستخدم على النقطتين (:).",
+      "servicenowSecretAlone": "استخدم سرًا واحدًا بمفرده، دون أي نص آخر.",
       "usernameRequired": "اسم المستخدم مطلوب",
       "passwordRequired": "كلمة المرور مطلوبة",
       "emailRecipients": "عناوين البريد الإلكتروني للمستلمين",
@@ -19119,6 +19120,8 @@
         "all": "الجميع"
       },
       "expandToView": "توسيع لعرض الاستجابة",
+      "searchingMessages": "جارٍ البحث في الرسائل…",
+      "searchFailed": "تعذر البحث في رسائل جميع الأدوار",
       "noTurnsMatch": "لا توجد أدوار تطابق الفلاتر",
       "olderTurnsNotice": "يتم عرض أحدث {loaded} من {total} جولة. تغطي الإجماليات والأخطاء والنقاط الساخنة الجولات المحمّلة.",
       "loadOlderTurns": "تحميل الأدوار الأقدم",

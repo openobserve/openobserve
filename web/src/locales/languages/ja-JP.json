@@ -14246,6 +14246,7 @@
       "servicenowPickSecret": "シークレットを選択",
       "servicenowSecretRequired": "シークレットを選択してください。",
       "servicenowUsernameColon": "ユーザー名にコロン（:）は使用できません。",
+      "servicenowSecretAlone": "1つのシークレットのみを使用し、他のテキストは含めないでください。",
       "usernameRequired": "ユーザー名は必須です",
       "passwordRequired": "パスワードは必須です",
       "emailRecipients": "受信者メールアドレス",
@@ -19119,6 +19120,8 @@
         "all": "すべて"
       },
       "expandToView": "展開して応答を表示",
+      "searchingMessages": "メッセージを検索中…",
+      "searchFailed": "一部のターンのメッセージを検索できませんでした",
       "noTurnsMatch": "フィルターに一致するターンはありません",
       "olderTurnsNotice": "最新の {loaded}/{total} ターンを表示しています。合計、エラー、ホットスポットは読み込まれたターンが対象です。",
       "loadOlderTurns": "古いターンを読み込む",

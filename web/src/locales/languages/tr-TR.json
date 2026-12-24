@@ -14246,6 +14246,7 @@
       "servicenowPickSecret": "Bir gizli değer seçin",
       "servicenowSecretRequired": "Bir gizli değer seçin.",
       "servicenowUsernameColon": "Kullanıcı adı iki nokta üst üste (:) içeremez.",
+      "servicenowSecretAlone": "Tek bir gizli anahtarı tek başına kullanın, başka metin olmadan.",
       "usernameRequired": "Kullanıcı adı gereklidir",
       "passwordRequired": "Şifre gereklidir",
       "emailRecipients": "Alıcı E-posta Adresleri",
@@ -19119,6 +19120,8 @@
         "all": "Hepsi"
       },
       "expandToView": "Yanıtı görüntülemek için genişlet",
+      "searchingMessages": "Mesajlar aranıyor…",
+      "searchFailed": "Tüm turların mesajlarında arama yapılamadı",
       "noTurnsMatch": "Filtrelerinizle eşleşen tur yok",
       "olderTurnsNotice": "En yeni {loaded}/{total} tur gösteriliyor. Toplamlar, hatalar ve sıcak noktalar yüklenen turları kapsar.",
       "loadOlderTurns": "Daha eski turları yükle",

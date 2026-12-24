@@ -14246,6 +14246,7 @@
       "servicenowPickSecret": "Choisir un secret",
       "servicenowSecretRequired": "Choisissez un secret.",
       "servicenowUsernameColon": "Le nom d'utilisateur ne peut pas contenir de deux-points (:).",
+      "servicenowSecretAlone": "Utilisez un seul secret, sans aucun autre texte.",
       "usernameRequired": "Le nom d'utilisateur est requis",
       "passwordRequired": "Le mot de passe est requis",
       "emailRecipients": "Adresses e-mail des destinataires",
@@ -19119,6 +19120,8 @@
         "all": "Tous"
       },
       "expandToView": "Développer pour voir la réponse",
+      "searchingMessages": "Recherche dans les messages…",
+      "searchFailed": "Impossible de rechercher dans les messages de tous les tours",
       "noTurnsMatch": "Aucun tour ne correspond à vos filtres",
       "olderTurnsNotice": "Affichage des {loaded} tours les plus récents sur {total}. Les totaux, erreurs et points chauds couvrent les tours chargés.",
       "loadOlderTurns": "Charger les tours plus anciens",

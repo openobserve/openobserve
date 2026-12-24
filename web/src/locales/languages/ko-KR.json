@@ -14246,6 +14246,7 @@
       "servicenowPickSecret": "시크릿 선택",
       "servicenowSecretRequired": "시크릿을 선택하세요.",
       "servicenowUsernameColon": "사용자 이름에는 콜론(:)을 포함할 수 없습니다.",
+      "servicenowSecretAlone": "하나의 시크릿만 단독으로 사용하고 다른 텍스트는 포함하지 마세요.",
       "usernameRequired": "사용자 이름이 필요합니다.",
       "passwordRequired": "비밀번호가 필요합니다.",
       "emailRecipients": "수신자 이메일 주소",
@@ -19119,6 +19120,8 @@
         "all": "모두"
       },
       "expandToView": "펼쳐서 응답 보기",
+      "searchingMessages": "메시지 검색 중…",
+      "searchFailed": "일부 턴의 메시지를 검색하지 못했습니다",
       "noTurnsMatch": "필터와 일치하는 턴이 없습니다",
       "olderTurnsNotice": "최신 턴 {loaded}개(전체 {total}개)를 표시합니다. 합계, 오류 및 핫스팟은 로드된 턴을 기준으로 합니다.",
       "loadOlderTurns": "이전 턴 불러오기",

@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="session-details-page h-[calc(100vh-2.6rem)]">
     <!-- Only the session read decides; its spans load after the turns are already shown. -->
-    <AiCancelView :is-loading="refreshing" :view-key="sessionId" @refresh="load">
+    <AiCancelView :is-loading="refreshing" :view-key="sessionId" @refresh="refresh">
       <OPageLayout
         class="session-details bg-card-glass-bg"
         data-test="session-detail-header"
@@ -106,9 +106,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OButton>
           <AiRefreshControls
             data-test="session-detail"
-            :is-loading="refreshing || sessionSpansLoading"
+            :is-loading="refreshing || turnReadsRunning"
             :last-run-at="lastRunAt"
-            @refresh="load"
+            @refresh="refresh"
             @cancel="cancel"
           />
         </template>
@@ -116,7 +116,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Scrollable body — owns its own scroll so the header above stays fixed.
          Pads itself horizontally (the card has no px) so focus rings on edge
          controls aren't clipped by the scroll container's overflow. -->
-        <div class="px-page-edge flex min-h-0 flex-1 flex-col overflow-y-auto pt-2.5">
+        <div
+          ref="pageScrollRef"
+          class="px-page-edge flex min-h-0 flex-1 flex-col overflow-y-auto pt-2.5"
+        >
           <!-- A phone's title row has no room for the ids, so they lead the body in full. -->
           <div v-if="detail && isMobile" class="flex min-w-0 flex-wrap gap-2 pb-2.5">
             <SessionIdentityChips
@@ -244,7 +247,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :title="t('traces.sessionDetail.failedToLoad')"
               :description="raw(error)"
               :actions="[{ id: 'retry', icon: 'refresh', titleKey: 'traces.sessionDetail.retry' }]"
-              @action="load"
+              @action="refresh"
             />
 
             <OEmptyState
@@ -442,7 +445,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       <span class="text-text-heading text-base font-semibold">
                         {{ t("traces.sessionDetail.conversation") }}
                       </span>
-                      <OTag type="countChip" value="neutral">
+                      <!-- Until every turn is searched the count is not final. -->
+                      <OTag
+                        v-if="unsearchedTurns.length === 0"
+                        type="countChip"
+                        value="neutral"
+                        data-test="session-turn-count"
+                      >
                         {{
                           t("traces.sessionDetail.turnCount", {
                             count: filteredTraces.length,
@@ -493,7 +502,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         </template>
                       </OBanner>
                       <!-- turn list (Collapsed view) -->
-                      <div v-show="viewMode === 'collapsed'" class="flex flex-col gap-2 p-2">
+                      <div
+                        v-show="viewMode === 'collapsed'"
+                        ref="turnListRef"
+                        class="flex flex-col gap-2 p-2"
+                      >
                         <!-- column headers — clickable sort controls for the three metric bars
                (OTable-style arrows). Aligned to the same grid template as each
                turn row, sticky so they persist on scroll. -->
@@ -525,10 +538,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             />
                           </button>
                         </div>
-                        <div
-                          v-for="trace in filteredTraces"
-                          :key="trace.traceId"
+                        <ApproachingRow
+                          v-for="(trace, index) in filteredTraces"
                           :id="`turn-${turnNumberOf(trace.traceId)}`"
+                          :key="trace.traceId"
+                          v-slot="{ filled }"
+                          :rows="approachingRows"
+                          :eager="index < EAGER_TURNS"
                           :class="turnRowClass(trace)"
                           :data-test="`session-turn-row-${trace.traceId}`"
                         >
@@ -582,60 +598,68 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                 {{ secondaryLine(trace) }}
                               </OTruncatedText>
                             </div>
-                            <div class="flex min-w-0 flex-col gap-[0.2rem]">
-                              <span
-                                class="text-text-secondary text-right text-xs font-semibold tabular-nums"
-                              >
-                                {{ formatDuration(trace.durationNanos) }}
-                              </span>
-                              <OProgressBar
-                                :value="ratio(trace.durationNanos, maxTurnLat)"
-                                :variant="trace.durationNanos >= 5e9 ? 'warning' : 'default'"
-                                size="xs"
-                              />
-                            </div>
-                            <div class="flex min-w-0 flex-col gap-[0.2rem]">
-                              <span
-                                class="text-text-secondary text-right text-xs font-semibold tabular-nums"
-                              >
-                                <span v-if="!hasUsage(trace)" class="text-text-muted">{{
-                                  NO_VALUE
-                                }}</span>
-                                <LLMCostCell
-                                  v-else
-                                  scope="trace"
-                                  :cost="trace.cost"
-                                  :tokens="trace.tokens"
-                                  :unpriced-tokens="trace.unpricedTokens"
-                                  :unpriced-models="trace.unpricedModels"
-                                  :stream="streamName"
-                                  :time-window="{
-                                    start: sessionEvaluationRange.startTime,
-                                    end: sessionEvaluationRange.endTime,
-                                  }"
-                                  :format="usd"
+                            <template v-if="filled">
+                              <div class="flex min-w-0 flex-col gap-[0.2rem]">
+                                <span
+                                  class="text-text-secondary text-right text-xs font-semibold tabular-nums"
+                                >
+                                  {{ formatDuration(trace.durationNanos) }}
+                                </span>
+                                <OProgressBar
+                                  :value="ratio(trace.durationNanos, maxTurnLat)"
+                                  :variant="trace.durationNanos >= 5e9 ? 'warning' : 'default'"
+                                  size="xs"
                                 />
-                              </span>
-                              <OProgressBar :value="ratio(trace.cost, maxTurnCost)" size="xs" />
-                            </div>
-                            <div class="flex min-w-0 flex-col gap-[0.2rem]">
-                              <span
-                                class="text-text-secondary text-right text-xs font-semibold tabular-nums"
-                              >
-                                {{ hasUsage(trace) ? formatTokens(trace.tokens) : NO_VALUE }}
-                              </span>
-                              <OProgressBar :value="ratio(trace.tokens, maxTurnTokens)" size="xs" />
-                            </div>
+                              </div>
+                              <div class="flex min-w-0 flex-col gap-[0.2rem]">
+                                <span
+                                  class="text-text-secondary text-right text-xs font-semibold tabular-nums"
+                                >
+                                  <span v-if="!hasUsage(trace)" class="text-text-muted">{{
+                                    NO_VALUE
+                                  }}</span>
+                                  <LLMCostCell
+                                    v-else
+                                    scope="trace"
+                                    :cost="trace.cost"
+                                    :tokens="trace.tokens"
+                                    :unpriced-tokens="trace.unpricedTokens"
+                                    :unpriced-models="trace.unpricedModels"
+                                    :stream="streamName"
+                                    :time-window="{
+                                      start: sessionEvaluationRange.startTime,
+                                      end: sessionEvaluationRange.endTime,
+                                    }"
+                                    :format="usd"
+                                  />
+                                </span>
+                                <OProgressBar :value="ratio(trace.cost, maxTurnCost)" size="xs" />
+                              </div>
+                              <div class="flex min-w-0 flex-col gap-[0.2rem]">
+                                <span
+                                  class="text-text-secondary text-right text-xs font-semibold tabular-nums"
+                                >
+                                  {{ hasUsage(trace) ? formatTokens(trace.tokens) : NO_VALUE }}
+                                </span>
+                                <OProgressBar
+                                  :value="ratio(trace.tokens, maxTurnTokens)"
+                                  size="xs"
+                                />
+                              </div>
+                            </template>
                           </div>
 
                           <!-- expanded body (basic messages + stats; full Ledger is S6) -->
                           <div
-                            v-if="isExpanded(trace.traceId)"
+                            v-if="filled && isExpanded(trace.traceId)"
                             class="border-border-default bg-surface-base border-t p-3"
                             :data-test="`session-turn-body-${trace.traceId}`"
                           >
                             <!-- loading skeleton -->
-                            <div v-if="sessionSpansLoading" class="flex flex-col gap-[0.4rem]">
+                            <div
+                              v-if="isTurnLoading(trace.traceId)"
+                              class="flex flex-col gap-[0.4rem]"
+                            >
                               <OSkeleton
                                 type="rect"
                                 animation="wave"
@@ -660,7 +684,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                             <!-- The span fetch failed: show Retry, not an empty turn. -->
                             <OEmptyState
-                              v-else-if="spansFailed.has(trace.traceId)"
+                              v-else-if="turnFailed(trace.traceId)"
                               size="inline"
                               variant="error"
                               :backdrop="false"
@@ -668,10 +692,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                               :title="t('traces.sessionDetail.spansFailed')"
                               :action-label="t('traces.sessionDetail.retry')"
                               :action-id="`turn-spans-retry-${trace.traceId}`"
-                              @action="loadSessionSpans"
+                              @action="openTurn(trace)"
                             />
 
-                            <div v-else class="flex flex-col gap-2.5">
+                            <!-- A failed turn still shows the spans it has. -->
+                            <div
+                              v-if="
+                                !isTurnLoading(trace.traceId) &&
+                                (!turnFailed(trace.traceId) || turnDetail(trace.traceId))
+                              "
+                              class="flex flex-col gap-2.5"
+                            >
                               <!-- user block -->
                               <div
                                 class="rounded-default border-border-default bg-surface-base overflow-hidden border"
@@ -811,11 +842,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                               </div>
                             </div>
                           </div>
-                        </div>
+                        </ApproachingRow>
 
+                        <!-- The list holds only the matches found so far. -->
+                        <div
+                          v-if="searching"
+                          class="text-text-secondary flex items-center justify-center gap-2 p-3 text-xs"
+                          role="status"
+                          data-test="session-search-pending"
+                        >
+                          <OSpinner size="xs" />
+                          {{ t("traces.sessionDetail.searchingMessages") }}
+                        </div>
+                        <OEmptyState
+                          v-else-if="searchFailed"
+                          size="inline"
+                          variant="error"
+                          :backdrop="false"
+                          data-test="session-search-failed"
+                          :title="t('traces.sessionDetail.searchFailed')"
+                          :action-label="t('traces.sessionDetail.retry')"
+                          action-id="session-search-retry"
+                          @action="retrySearch"
+                        />
                         <!-- empty state -->
                         <OEmptyState
-                          v-if="filteredTraces.length === 0"
+                          v-else-if="filteredTraces.length === 0"
                           size="block"
                           illustration="no-results"
                           data-test="session-turns-no-match"
@@ -828,7 +880,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
              it flows into the page scroll. -->
                       <div v-if="viewMode === 'pretty'">
                         <div
-                          v-if="sessionSpansLoading"
+                          v-if="loadingOldestTurn"
                           class="flex flex-col gap-2 p-3"
                           data-test="session-pretty-skeleton"
                         >
@@ -848,21 +900,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             class="rounded-default h-16 w-[85%]"
                           />
                         </div>
+                        <!-- A running read leaves the loaded turns in place, so the reader keeps their position. -->
                         <ThreadView
-                          v-else
+                          v-if="!prettyLoading || sessionSpans.length"
+                          ref="threadViewRef"
+                          v-model:find-opened="findOpened"
                           :spans="sessionSpans"
                           :show-summary="false"
+                          :scroller="pageScrollRef"
+                          :turn-numbers="turnNumbers"
                           condense-turns
                           clamp-messages
                           @span-selected="onSpanSelected"
                         >
                           <template #empty>
                             <ol
+                              v-if="!prettyLoading"
                               class="divide-border-default flex flex-col divide-y"
                               data-test="session-pretty-turns"
                             >
                               <li
                                 v-for="trace in filteredTraces"
+                                :id="`pretty-turn-${turnNumberOf(trace.traceId)}`"
                                 :key="trace.traceId"
                                 class="flex flex-col gap-1 px-3 py-2"
                                 :data-test="`session-pretty-turn-${trace.traceId}`"
@@ -887,13 +946,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                   >
                                 </div>
                                 <OEmptyState
-                                  v-if="spansFailed.has(trace.traceId)"
+                                  v-if="turnFailed(trace.traceId)"
                                   size="slim"
                                   variant="error"
                                   :title="t('traces.sessionDetail.turnLoadFailed')"
                                   :action-label="t('traces.sessionDetail.retry')"
                                   :action-id="`pretty-turn-retry-${trace.traceId}`"
-                                  @action="loadSessionSpans"
+                                  @action="loadSpans(traces)"
                                 />
                                 <span v-else class="text-text-muted text-xs">
                                   {{ t("traces.sessionDetail.noMessagesCaptured") }}
@@ -932,9 +991,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         {{ t("traces.sessionDetail.rail.toolHotspots") }}
                       </span>
                     </div>
-                    <!-- Turns whose spans failed to load are missing from the list. -->
                     <div
-                      v-if="!sessionSpansLoading && spansFailed.size"
+                      v-if="railFailedTurns"
                       class="border-border-default text-2xs text-error-500 flex items-center gap-2 border-b px-3 py-1.5"
                       data-test="session-tool-hotspots-failed"
                     >
@@ -942,16 +1000,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         {{
                           t(
                             "traces.sessionDetail.rail.toolsFailed",
-                            { n: spansFailed.size },
-                            spansFailed.size,
+                            { n: railFailedTurns },
+                            railFailedTurns,
                           )
                         }}
                       </span>
-                      <OButton variant="outline" size="xs" @click="loadSessionSpans">
+                      <OButton variant="outline" size="xs" @click="retryRail">
                         {{ t("traces.sessionDetail.retry") }}
                       </OButton>
                     </div>
-                    <div v-if="sessionSpansLoading" class="flex flex-col gap-[0.4rem] p-2.5">
+                    <div v-if="outlineLoading" class="flex flex-col gap-[0.4rem] p-2.5">
                       <OSkeleton
                         v-for="n in 3"
                         :key="n"
@@ -1033,7 +1091,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       </span>
                     </div>
                     <OEmptyState
-                      v-else-if="!spansFailed.size"
+                      v-else-if="!railFailedTurns"
                       size="slim"
                       data-test="session-tool-hotspots-empty"
                       :title="t('traces.sessionDetail.rail.noTools')"
@@ -1212,11 +1270,16 @@ import {
   type SessionTraceRow,
   type TurnDetail,
 } from "./composables/useSessions";
+import { useTurnReads } from "./composables/useTurnReads";
+import { queryClient } from "@/composables/query/queryClient";
+import { genAiAgentMappingQuery } from "@/services/gen-ai-agent-mapping.queries";
 import {
   addCacheUse,
   buildTurnDetail,
   classify,
   classifyCacheUse,
+  maxOf,
+  spanKey,
   spanToolCalls,
   type TurnCacheUse,
 } from "./threadView.utils";
@@ -1235,6 +1298,7 @@ import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.v
 import { isCancelledRequest } from "./composables/useLLMStreamQuery";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
@@ -1246,6 +1310,8 @@ import TurnPreviewCard from "./TurnPreviewCard.vue";
 import SessionRibbon from "./SessionRibbon.vue";
 import ThreadView from "./ThreadView.vue";
 import ThreadToolCalls from "./ThreadToolCalls.vue";
+import ApproachingRow from "./ApproachingRow.vue";
+import { useFillOnApproach } from "@/composables/useFillOnApproach";
 import LLMCacheChip from "./LLMCacheChip.vue";
 import config from "@/aws-exports";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
@@ -1273,9 +1339,43 @@ const route = useRoute();
 const router = useRouter();
 const store = useStore();
 
-const { fetchSession, fetchSessionSpans, cancelAll } = useSessions();
+const {
+  fetchSession,
+  fetchSessionSpans,
+  fetchTurnSpans,
+  expireTurnSpans,
+  fetchSessionOutline,
+  fetchTurnReplies,
+  cancelAll,
+} = useSessions();
+const pageScrollRef = ref<HTMLElement | null>(null);
+const threadViewRef = ref<InstanceType<typeof ThreadView> | null>(null);
+/** Rows with all their cells from the first render, enough for the first screen. */
+const EAGER_TURNS = 16;
+const turnListRef = ref<HTMLElement | null>(null);
+// Loading more turns replaces the Pretty thread, and the browser's find bar can be open all the time.
+const findOpened = ref(false);
+const { rows: approachingRows } = useFillOnApproach(pageScrollRef, turnListRef, findOpened);
 const detail = ref<SessionDetail | null>(null);
 const traces = shallowRef<SessionTraceRow[]>([]);
+const viewMode = ref<"collapsed" | "pretty">("collapsed");
+type SpanRow = Record<string, unknown>;
+/** Full spans, messages included, of the turns that were opened or shown in Pretty. */
+const sessionSpans = shallowRef<SpanRow[]>([]);
+/** Every loaded turn's spans without messages: tool hotspots and cache use come from these alone. */
+const outlineSpans = shallowRef<SpanRow[]>([]);
+/** LLM outputs that name a tool, for the turns that recorded no tool span. */
+const outlineToolCallOutputs = shallowRef<SpanRow[]>([]);
+/** Final assistant reply per turn, read once for message search. */
+const turnReplies = shallowRef<Map<string, string>>(new Map());
+const { track, abort: abortTurnReads } = useTurnReads();
+const spanReads = track();
+const outlineReads = track();
+const replyReads = track();
+const turnReadsRunning = computed(
+  () => spanReads.running.size + outlineReads.running.size + replyReads.running.size > 0,
+);
+let unmounted = false;
 const loading = ref(false);
 // A refresh keeps the session on screen; only the first load shows the skeleton.
 const refreshing = ref(false);
@@ -1404,11 +1504,11 @@ const sessionStats = computed(() => {
   const avgLat = lats.length ? lats.reduce((a, b) => a + b, 0) / lats.length : 0;
   // Per-session p95 over a handful of turns is statistically meaningless (it
   // collapses to the max), so we surface the slowest turn honestly instead.
-  const slowestLat = lats.length ? Math.max(...lats) : 0;
+  const slowestLat = lats.length ? maxOf(lats, 0) : 0;
   const slowestTurn = turnNumber(Math.max(0, lats.indexOf(slowestLat)));
 
   const costs = rows.map((tr) => tr.cost);
-  const maxCost = costs.length ? Math.max(...costs) : 0;
+  const maxCost = costs.length ? maxOf(costs, 0) : 0;
   const peakIndex = Math.max(0, costs.indexOf(maxCost));
   const peakTurn = turnNumber(peakIndex);
   // Whether the peak turn's cost is a price at all: a turn whose tokens are all
@@ -1668,18 +1768,28 @@ const kpiCards = computed<
           }),
       subTurns: [],
       subTail:
-        !noUsage && cacheCalls.value.calls
+        !noUsage && outlineComplete.value && cacheCalls.value.calls
           ? t("traces.sessionDetail.kpiSub.cacheHits", cacheCalls.value)
           : "",
     },
   ];
 });
 
-// Classified across the loaded turns, so an earlier turn's cache use makes a later turn's a miss.
-const cacheUses = computed(() =>
-  classifyCacheUse(sessionSpans.value.filter((s) => classify(s) === "llm_turn")),
+const outlineLoading = computed(() => refreshing.value || outlineReads.running.size > 0);
+const outlineMissing = computed(() =>
+  outlineLoading.value ? [] : outlineReads.missing(traces.value),
 );
-// Counts the calls whose spans are loaded; empty until then or when the session never caches.
+const outlineComplete = computed(() => !outlineLoading.value && !outlineMissing.value.length);
+
+// A turn whose latest read failed keeps its earlier rows for the next read, but no number counts them.
+const uncountedTurns = computed(() => new Set(outlineMissing.value.map(({ traceId }) => traceId)));
+const llmOutlineSpans = computed(() =>
+  outlineSpans.value.filter(
+    (span) => !uncountedTurns.value.has(String(span.trace_id)) && classify(span) === "llm_turn",
+  ),
+);
+// Classified across the loaded turns, so an earlier turn's cache use makes a later turn's a miss.
+const cacheUses = computed(() => classifyCacheUse(llmOutlineSpans.value));
 const cacheCalls = computed(() => {
   const uses = [...cacheUses.value.values()];
   return { calls: uses.length, hits: uses.filter((u) => u.state === "hit").length };
@@ -1687,8 +1797,8 @@ const cacheCalls = computed(() => {
 // A collapsed row sums its turn's calls, as the Pretty view's condensed turn does.
 const cacheByTrace = computed<Record<string, TurnCacheUse>>(() => {
   const out: Record<string, TurnCacheUse> = {};
-  for (const s of sessionSpans.value) {
-    const use = cacheUses.value.get(String(s.span_id));
+  for (const s of llmOutlineSpans.value) {
+    const use = cacheUses.value.get(spanKey(s));
     if (use) out[String(s.trace_id)] = addCacheUse(out[String(s.trace_id)], use);
   }
   return out;
@@ -1748,15 +1858,8 @@ const modelOptions = computed(() => {
 });
 
 const expandedTurns = reactive<Record<string, boolean>>({});
-
-// Per-turn detail is DERIVED from the session spans we already fetch eagerly
-// (`sessionSpans`) — the SAME single source that powers the Pretty view and the
-// Tool Hotspots. This guarantees the collapsed turn body, the tool hotspots, and
-// the transcript can never disagree. Spans are grouped by `trace_id`; the
-// per-trace projection lives in `threadView.utils` alongside ThreadView's, so
-// the two views classify spans identically.
 const rawTurnDetails = computed<Record<string, TurnDetail>>(() => {
-  const byTrace: Record<string, any[]> = {};
+  const byTrace: Record<string, SpanRow[]> = {};
   for (const s of sessionSpans.value) {
     const tid = String(s.trace_id || "");
     if (!tid) continue;
@@ -1783,23 +1886,113 @@ const turnDetailsByTrace = computed<Record<string, TurnDetail & { harnessHidden?
   return out;
 });
 
+// ── Message search: over parsed text, so escaped characters match as typed. ──
+/** The turn's detail once all its spans are read; an incomplete or older read can end mid-answer. */
+function readDetail(traceId: string) {
+  return spanReads.done.has(traceId) ? turnDetailsByTrace.value[traceId] : undefined;
+}
+/** The turn's reply from its spans once they are read, else from the search's own read of replies. */
+function turnReply(traceId: string): string | undefined {
+  const read = readDetail(traceId);
+  return read ? read.assistantMessage?.content : turnReplies.value.get(traceId);
+}
+const searchQuery = computed(() => searchText.value.trim().toLowerCase());
+const searchableTexts = computed(() => {
+  const texts = new Map<string, string[]>();
+  for (const tr of traces.value) {
+    const parts = [
+      tr.traceId,
+      tr.model,
+      tr.turnUserMessage,
+      turnPreviewText(tr),
+      readDetail(tr.traceId)?.userMessage?.content,
+      turnReply(tr.traceId),
+    ];
+    texts.set(
+      tr.traceId,
+      parts.flatMap((part) => (part ? [part.toLowerCase()] : [])),
+    );
+  }
+  return texts;
+});
+// Each text on its own, so a phrase never matches across the end of one and the start of the next.
+function matchesSearch(traceId: string): boolean {
+  return !!searchableTexts.value.get(traceId)?.some((text) => text.includes(searchQuery.value));
+}
+// The turn row's question comes from its first span with input. Only a full read tells what the user
+// asked when that span is not one named model call alone, or when its outline is missing or stale.
+const turnsWithOwnQuestion = computed(() => {
+  const firstInput = new Map<string, { at: number; op: string }>();
+  for (const span of outlineSpans.value) {
+    if (!span.gen_ai_input_messages) continue;
+    const tid = String(span.trace_id);
+    const at = Number(span.start_time);
+    const op = String(span.gen_ai_operation_name || "").toLowerCase();
+    const first = firstInput.get(tid);
+    if (!first || at < first.at) firstInput.set(tid, { at, op });
+    else if (at === first.at) first.op = "";
+  }
+  return new Set(
+    traces.value
+      .filter(({ traceId, turnUserMessage }) => {
+        const op = firstInput.get(traceId)?.op;
+        return outlineReads.done.has(traceId) && turnUserMessage && op && op !== "execute_tool";
+      })
+      .map(({ traceId }) => traceId),
+  );
+});
+/** Turns whose messages the current search cannot rule out yet. */
+const unsearchedTurns = computed(() => {
+  if (!searchQuery.value) return [];
+  return traces.value.filter(
+    (tr) =>
+      passesFilters(tr) &&
+      !matchesSearch(tr.traceId) &&
+      !spanReads.done.has(tr.traceId) &&
+      !(turnsWithOwnQuestion.value.has(tr.traceId) && replyReads.done.has(tr.traceId)),
+  );
+});
+const searching = computed(
+  () =>
+    unsearchedTurns.value.length > 0 &&
+    (outlineLoading.value ||
+      unsearchedTurns.value.some(
+        ({ traceId }) => spanReads.running.has(traceId) || replyReads.running.has(traceId),
+      )),
+);
+const searchFailed = computed(() => unsearchedTurns.value.length > 0 && !searching.value);
+
+/** Reads what the search still needs; a turn is read once, not once per search. */
+function loadSearchTexts() {
+  if (!searchQuery.value || outlineLoading.value) return;
+  const unread = traces.value.filter(({ traceId }) => !spanReads.done.has(traceId));
+  const replyOnly = unread.filter(({ traceId }) => turnsWithOwnQuestion.value.has(traceId));
+  const whole = unread.filter(({ traceId }) => !turnsWithOwnQuestion.value.has(traceId));
+  void loadSpans(whole);
+  void replyReads.run(
+    replyOnly,
+    (turns, signal) => fetchTurnReplies(streamName.value, turns, ...sessionRangeArgs(), signal),
+    ({ replies, changedTraceIds }, turns) => {
+      turnReplies.value = new Map([...turnReplies.value, ...replies]);
+      const changed = new Set(changedTraceIds);
+      void loadSpans(turns.filter(({ traceId }) => changed.has(traceId)));
+    },
+  );
+}
+watch(searchQuery, loadSearchTexts);
+function retrySearch() {
+  if (outlineMissing.value.length) void loadOutline();
+  else loadSearchTexts();
+}
+
+function passesFilters(tr: SessionTraceRow): boolean {
+  if (statusFilter.value !== "all" && tr.status !== statusFilter.value) return false;
+  return modelFilter.value === "all" || tr.models.includes(modelFilter.value);
+}
 const filteredTraces = computed(() => {
-  const q = searchText.value.trim().toLowerCase();
-  let rows = traces.value.filter((tr) => {
-    if (statusFilter.value !== "all" && tr.status !== statusFilter.value) return false;
-    if (modelFilter.value !== "all" && !tr.models.includes(modelFilter.value)) return false;
-    if (q) {
-      const hay = [tr.traceId, tr.model || "", tr.turnUserMessage || ""].join(" ").toLowerCase();
-      if (!hay.includes(q)) {
-        const td = turnDetailsByTrace.value[tr.traceId];
-        const msgHay = [td?.userMessage?.content || "", td?.assistantMessage?.content || ""]
-          .join(" ")
-          .toLowerCase();
-        if (!msgHay.includes(q)) return false;
-      }
-    }
-    return true;
-  });
+  let rows = traces.value.filter(
+    (tr) => passesFilters(tr) && (!searchQuery.value || matchesSearch(tr.traceId)),
+  );
   const dir = sortDir.value === "asc" ? 1 : -1;
   if (sortKey.value === "latency")
     rows = [...rows].sort((a, b) => (a.durationNanos - b.durationNanos) * dir);
@@ -1814,30 +2007,50 @@ const filteredTraces = computed(() => {
 function isExpanded(traceId: string): boolean {
   return !!expandedTurns[traceId];
 }
+// A refresh reads an open turn again, so it is loading, not failed, until its new spans land.
+function isTurnLoading(traceId: string): boolean {
+  return spanReads.running.has(traceId) || (refreshing.value && !spanReads.done.has(traceId));
+}
+/** For a turn that is on screen: one whose spans were wanted but are neither here nor on their way. */
+function turnFailed(traceId: string): boolean {
+  return !spanReads.done.has(traceId) && !isTurnLoading(traceId);
+}
 function turnDetail(traceId: string): (TurnDetail & { harnessHidden?: number }) | undefined {
   return turnDetailsByTrace.value[traceId];
 }
 
-// Includes calls an LLM output requested that no execute_tool span carries, as the Pretty view does.
-const toolCallsByTrace = computed<Record<string, any[]>>(() => {
-  const toolSpans: Record<string, any[]> = {};
-  const llmSpans: Record<string, any[]> = {};
-  for (const s of sessionSpans.value) {
-    const tid = String(s.trace_id || "");
+function groupByTrace(spans: SpanRow[]): Map<string, SpanRow[]> {
+  const byTrace = new Map<string, SpanRow[]>();
+  for (const span of spans) {
+    const tid = String(span.trace_id || "");
     if (!tid) continue;
-    if (String(s.gen_ai_operation_name || "").toLowerCase() === "execute_tool")
-      (toolSpans[tid] ||= []).push(s);
-    else if (classify(s) === "llm_turn") (llmSpans[tid] ||= []).push(s);
+    const list = byTrace.get(tid);
+    if (list) list.push(span);
+    else byTrace.set(tid, [span]);
   }
+  return byTrace;
+}
+const isToolSpan = (span: SpanRow) =>
+  String(span.gen_ai_operation_name || "").toLowerCase() === "execute_tool";
+// Includes calls an LLM output requested that no execute_tool span carries, as the Pretty view does.
+function toolCallsPerTurn(toolSpans: SpanRow[], llmSpans: SpanRow[]): Record<string, any[]> {
+  const tools = groupByTrace(toolSpans);
+  const llm = groupByTrace(llmSpans);
   const out: Record<string, any[]> = {};
-  for (const tid of new Set([...Object.keys(toolSpans), ...Object.keys(llmSpans)])) {
-    const spans = toolSpans[tid] || [];
-    const calls = [...spans, ...payloadOnlyToolCalls(tid, llmSpans[tid] || [], spans)];
+  for (const tid of new Set([...tools.keys(), ...llm.keys()])) {
+    const spans = tools.get(tid) ?? [];
+    const calls = [...spans, ...payloadOnlyToolCalls(tid, llm.get(tid) ?? [], spans)];
     if (!calls.length) continue;
     out[tid] = calls.sort((a, b) => (Number(a.start_time) || 0) - (Number(b.start_time) || 0));
   }
   return out;
-});
+}
+const toolCallsByTrace = computed(() =>
+  toolCallsPerTurn(
+    sessionSpans.value.filter(isToolSpan),
+    sessionSpans.value.filter((s) => !isToolSpan(s) && classify(s) === "llm_turn"),
+  ),
+);
 // Same rule as the Pretty view: calls no execute_tool span carries by `gen_ai_tool_call_id`.
 function payloadOnlyToolCalls(traceId: string, llmSpans: any[], toolSpans: any[]): any[] {
   const ids = new Set(toolSpans.map((t) => String(t.gen_ai_tool_call_id ?? "")).filter(Boolean));
@@ -1868,17 +2081,13 @@ function toolCallsForTurn(traceId: string): any[] {
 
 function toggleTurn(traceId: string) {
   expandedTurns[traceId] = !expandedTurns[traceId];
-  // Detail is derived from sessionSpans; make sure those are (being) fetched.
-  if (expandedTurns[traceId]) loadSessionSpans();
+  if (expandedTurns[traceId]) {
+    const trace = traces.value.find((tr) => tr.traceId === traceId);
+    if (trace) void openTurn(trace);
+  }
 }
 
-// ── View mode: Collapsed (turn list) vs Pretty (ThreadView transcript) ──
-// Pretty reuses the existing ThreadView, which renders from raw spans — fetched
-// once on first switch (all gen_ai spans across the session's traces).
-const viewMode = ref<"collapsed" | "pretty">("collapsed");
-const sessionSpans = shallowRef<Record<string, unknown>[]>([]);
-let unmounted = false;
-
+// ── Harness patterns: strip agent-injected prompt wrappers ──
 const harnessRules = ref<HarnessPatternRule[]>([]);
 const revealedHarness = ref<Set<string>>(new Set());
 // Must pick the agent the same way the Sessions list does, so patterns match.
@@ -1949,74 +2158,136 @@ function turnTitle(tr: SessionTraceRow) {
   return turnPreviewText(tr) ?? raw(tr.turnUserMessage || "—");
 }
 // Enterprise only; elsewhere the request fails and previews stay as they are.
-genAiAgentMappingService
-  .get(store.state.selectedOrganization?.identifier ?? "")
+queryClient
+  .fetchQuery(genAiAgentMappingQuery(store.state.selectedOrganization?.identifier ?? ""))
   .then((c) => {
     if (!unmounted) harnessRules.value = c.harness_patterns;
   })
   .catch(() => {});
-// A counter, not a flag: the first page and an older page can load at once.
-const spanLoads = ref(0);
-// Bumped by Cancel: a cancelled span stream never settles, so its load must not count down later.
-let spanGen = 0;
-const sessionSpansLoading = computed(() => spanLoads.value > 0);
-// Turns whose spans are in `sessionSpans` or on their way.
-const spansRequested = new Set<string>();
-const spansFailed = ref<Set<string>>(new Set());
 
-// Swaps in the fetched turns' spans so a refreshed turn neither keeps stale rows nor duplicates them.
-function mergeTurnSpans(replaced: Set<string>, rows: Record<string, unknown>[]) {
-  sessionSpans.value = [
-    ...sessionSpans.value.filter((span) => !replaced.has(String(span.trace_id))),
-    ...rows,
+// ── Turn reads ─────────────────────────────────────────────────────────────
+
+/** The turns' fresh rows replace what they had, so a refreshed turn neither keeps nor repeats a row. */
+function replaceTurns(held: SpanRow[], replaced: Set<string>, rows: SpanRow[]): SpanRow[] {
+  return [
+    ...held.filter((span) => !replaced.has(String(span.trace_id))),
+    ...rows.filter((span) => replaced.has(String(span.trace_id))),
   ].sort((a, b) => (Number(a.start_time) || 0) - (Number(b.start_time) || 0));
 }
 
-// Fetches the spans of the loaded turns that have none yet and merges them in.
-async function loadSessionSpans() {
-  const pending = traces.value.filter((tr) => !spansRequested.has(tr.traceId));
-  if (!pending.length) return;
-  for (const tr of pending) spansRequested.add(tr.traceId);
-  if (pending.some((tr) => spansFailed.value.has(tr.traceId))) {
-    const failed = new Set(spansFailed.value);
-    for (const tr of pending) failed.delete(tr.traceId);
-    spansFailed.value = failed;
-  }
-  const gen = spanGen;
-  spanLoads.value++;
-  try {
-    // The details endpoint widens the window to the whole session, so turns can start before `from`.
-    // A non-zero session total proves the stream has that column; selecting a missing one fails.
-    const cacheColumns = [
-      detail.value?.cacheReadInputTokens && "gen_ai_usage_cache_read_input_tokens",
-      detail.value?.cacheCreationInputTokens && "gen_ai_usage_cache_creation_input_tokens",
-    ].filter((c): c is string => !!c);
-    const rows = await fetchSessionSpans(
+function sessionRangeArgs(): [start: number, end: number] {
+  // The details endpoint widens the window to the whole session, so turns can start before `from`.
+  return [sessionEvaluationRange.value.startTime, sessionEvaluationRange.value.endTime];
+}
+
+function sessionCacheColumns(): string[] {
+  // A non-zero session total proves the stream has that column; selecting a missing one fails.
+  return [
+    detail.value?.cacheReadInputTokens && "gen_ai_usage_cache_read_input_tokens",
+    detail.value?.cacheCreationInputTokens && "gen_ai_usage_cache_creation_input_tokens",
+  ].filter((c): c is string => !!c);
+}
+
+function readSpans(
+  turns: SessionTraceRow[],
+  read: (turns: SessionTraceRow[], signal: AbortSignal) => Promise<SpanRow[]>,
+) {
+  return spanReads.run(
+    turns,
+    async (pending, signal) => {
+      try {
+        return { rows: await read(pending, signal), failedTraceIds: [] };
+      } catch (e: unknown) {
+        if (!(e instanceof PartialSpansError)) throw e;
+        console.error("Session spans fetch error:", e);
+        return { rows: e.rows as SpanRow[], failedTraceIds: e.failedTraceIds };
+      }
+    },
+    ({ rows, failedTraceIds }, pending) => {
+      const shown = new Set(sessionSpans.value.map((span) => String(span.trace_id)));
+      const failed = new Set(failedTraceIds);
+      // A failed turn keeps its earlier spans; one that had none shows the part that arrived.
+      const replaced = pending
+        .map(({ traceId }) => traceId)
+        .filter((id) => !failed.has(id) || !shown.has(id));
+      sessionSpans.value = replaceTurns(sessionSpans.value, new Set(replaced), rows);
+    },
+  );
+}
+
+/** Full spans of many turns at once, for the Pretty view and for turns only a full read can search. */
+function loadSpans(turns: SessionTraceRow[]) {
+  return readSpans(turns, (pending, signal) =>
+    fetchSessionSpans(
       streamName.value,
       pending,
-      sessionEvaluationRange.value.startTime,
-      sessionEvaluationRange.value.endTime,
-      cacheColumns,
-    );
-    if (gen !== spanGen) return;
-    mergeTurnSpans(new Set(pending.map((tr) => tr.traceId)), rows);
-  } catch (e: any) {
-    if (gen !== spanGen) return;
-    console.error("Session spans fetch error:", e?.raw ?? e);
-    const partial = e instanceof PartialSpansError ? e : null;
-    if (partial) {
-      const failedIds = new Set(partial.failedTraceIds);
-      // A failed turn keeps its earlier spans rather than blanking.
-      const fetched = pending.map((tr) => tr.traceId).filter((id) => !failedIds.has(id));
-      mergeTurnSpans(new Set(fetched), partial.rows);
-    }
-    const failed = partial?.failedTraceIds ?? pending.map((tr) => tr.traceId);
-    // Retry, the next expand or a view switch tries these turns again.
-    for (const id of failed) spansRequested.delete(id);
-    spansFailed.value = new Set([...spansFailed.value, ...failed]);
-  } finally {
-    if (gen === spanGen) spanLoads.value--;
-  }
+      ...sessionRangeArgs(),
+      sessionCacheColumns(),
+      signal,
+    ),
+  );
+}
+
+/** One turn's spans, answered from the cache when it was opened before. */
+function openTurn(trace: SessionTraceRow) {
+  return readSpans([trace], ([turn], signal) =>
+    fetchTurnSpans(streamName.value, turn, ...sessionRangeArgs(), sessionCacheColumns(), signal),
+  );
+}
+
+/** Turns that show their spans: every one in the Pretty view, else the open ones. */
+function shownTurns(): SessionTraceRow[] {
+  if (viewMode.value === "pretty") return traces.value;
+  return traces.value.filter(({ traceId }) => isExpanded(traceId));
+}
+function loadShownTurns() {
+  if (viewMode.value === "pretty") void loadSpans(traces.value);
+  else for (const turn of shownTurns()) void openTurn(turn);
+}
+
+async function loadOutline() {
+  const finished = await outlineReads.run(
+    traces.value,
+    (turns, signal) =>
+      fetchSessionOutline(
+        streamName.value,
+        turns,
+        ...sessionRangeArgs(),
+        sessionCacheColumns(),
+        signal,
+      ),
+    ({ spans, toolCallOutputs, failedTraceIds }, turns) => {
+      const failed = new Set(failedTraceIds);
+      const read = new Set(turns.map(({ traceId }) => traceId).filter((id) => !failed.has(id)));
+      outlineSpans.value = replaceTurns(outlineSpans.value, read, spans);
+      outlineToolCallOutputs.value = replaceTurns(
+        outlineToolCallOutputs.value,
+        read,
+        toolCallOutputs,
+      );
+    },
+  );
+  // A search waits for the outline. After Cancel it waits for the user's Retry instead.
+  if (finished) loadSearchTexts();
+}
+
+const prettyLoading = computed(() => traces.value.some(({ traceId }) => isTurnLoading(traceId)));
+/** The skeleton stands above the loaded turns, so it shows only while the turns above them are read. */
+const loadingOldestTurn = computed(() => {
+  const oldest = traces.value[0]?.traceId;
+  return prettyLoading.value && (!sessionSpans.value.length || !rawTurnDetails.value[oldest]);
+});
+/** Turns the tool rail leaves out: not counted, or missing from the transcript beside it. */
+const railLeftOut = computed(() => {
+  const failed = new Set(uncountedTurns.value);
+  if (viewMode.value === "pretty")
+    for (const { traceId } of traces.value) if (turnFailed(traceId)) failed.add(traceId);
+  return failed;
+});
+const railFailedTurns = computed(() => railLeftOut.value.size);
+function retryRail() {
+  void loadOutline();
+  if (viewMode.value === "pretty") void loadSpans(traces.value);
 }
 
 // The details API pages newest first, so the next page goes before the loaded turns.
@@ -2039,7 +2310,9 @@ async function loadOlderTurns() {
     detail.value = result.detail;
     traces.value = result.traces;
     hasOlderTurns.value = result.hasOlder;
-    loadSessionSpans();
+    void loadOutline();
+    // A turn opened before a refresh dropped it is still open when it comes back.
+    loadShownTurns();
   } catch (e: any) {
     if (gen !== loadGen || isCancelledRequest(e)) return;
     console.error("Older session turns fetch error:", e?.message, e?.raw ?? e);
@@ -2052,13 +2325,13 @@ async function loadOlderTurns() {
 function setViewMode(mode: unknown) {
   if (mode !== "collapsed" && mode !== "pretty") return;
   viewMode.value = mode;
-  if (mode === "pretty") loadSessionSpans();
+  findOpened.value = false;
+  if (mode === "pretty") void loadSpans(traces.value);
 }
 
 // ThreadView emits the clicked span — open its trace in the trace explorer.
-function onSpanSelected(spanId: string) {
-  const span = sessionSpans.value.find((s) => s.span_id === spanId);
-  if (span?.trace_id) openTrace(String(span.trace_id));
+function onSpanSelected(_spanId: string, traceId: string) {
+  openTrace(traceId);
 }
 
 // ── Right-rail hotspots ────────────────────────────────────────────────────
@@ -2101,9 +2374,15 @@ interface ToolHotspot {
   /** 1-based turn numbers this tool ran in (unique, sorted) — for the hover. */
   turns: number[];
 }
+const outlineToolCalls = computed(() =>
+  toolCallsPerTurn(outlineSpans.value.filter(isToolSpan), outlineToolCallOutputs.value),
+);
 const toolHotspots = computed<ToolHotspot[]>(() => {
   const agg: Record<string, Omit<ToolHotspot, "turns"> & { turnsSet: Set<number> }> = {};
-  for (const s of Object.values(toolCallsByTrace.value).flat()) {
+  const counted = Object.entries(outlineToolCalls.value).filter(
+    ([traceId]) => !railLeftOut.value.has(traceId),
+  );
+  for (const s of counted.flatMap(([, calls]) => calls)) {
     const name = String(s.tool_name || s.gen_ai_tool_name || s.operation_name || "tool");
     // Span `duration` is in microseconds; the rail formats nanoseconds.
     const dur = (Number(s.duration) || 0) * 1000;
@@ -2144,7 +2423,7 @@ const toolHotspots = computed<ToolHotspot[]>(() => {
 // scroll it into view and briefly flash it. Wired from the KPI chips, the
 // ribbon bars, and the panel jump buttons.
 const flashTurn = ref<number | null>(null);
-function jumpToTurn(n: number) {
+async function jumpToTurn(n: number) {
   searchText.value = "";
   statusFilter.value = "all";
   modelFilter.value = "all";
@@ -2152,16 +2431,21 @@ function jumpToTurn(n: number) {
   sortDir.value = "asc";
   const trace = turnAt(n);
   if (!trace) return;
-  expandedTurns[trace.traceId] = true;
-  loadSessionSpans();
-  nextTick(() => {
-    const el = document.getElementById(`turn-${n}`);
-    if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    flashTurn.value = n;
-    setTimeout(() => {
-      if (flashTurn.value === n) flashTurn.value = null;
-    }, 1400);
-  });
+  if (viewMode.value === "collapsed") {
+    expandedTurns[trace.traceId] = true;
+    void openTurn(trace);
+  }
+  await nextTick();
+  // A turn still to be filled in changes height when reached, so the scroll could end elsewhere.
+  threadViewRef.value?.fillAll();
+  await nextTick();
+  document
+    .getElementById(viewMode.value === "pretty" ? `pretty-turn-${n}` : `turn-${n}`)
+    ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  flashTurn.value = n;
+  setTimeout(() => {
+    if (flashTurn.value === n) flashTurn.value = null;
+  }, 1400);
 }
 
 // "Filter Errors" (Errors KPI, > 3 errors): narrow the conversation to error
@@ -2229,8 +2513,8 @@ function ratio(v: number, max: number): number {
 // Collapsed-row secondary line: the assistant reply once the turn is loaded,
 // otherwise the error label / model / a hint to expand.
 function secondaryLine(trace: SessionTraceRow): string {
-  const td = turnDetailsByTrace.value[trace.traceId];
-  if (td?.assistantMessage?.content) return trunc(td.assistantMessage.content, 90);
+  const reply = turnReply(trace.traceId);
+  if (reply) return trunc(reply, 90);
   if (trace.status === "error") return t("traces.sessionDetail.statusError");
   return trace.model || t("traces.sessionDetail.expandToView");
 }
@@ -2248,8 +2532,8 @@ function turnRowClass(trace: SessionTraceRow): string {
 // Bumped by every load and by Cancel, so only the latest load lands.
 let loadGen = 0;
 
-async function load() {
-  if (refreshing.value || loadingOlderTurns.value || sessionSpansLoading.value) cancel();
+async function load(refreshed = false) {
+  if (refreshing.value || loadingOlderTurns.value || turnReadsRunning.value) cancel();
   hotspotsShown.cost = MAX_HOTSPOTS;
   hotspotsShown.latency = MAX_HOTSPOTS;
   if (!sessionId.value || !streamName.value) {
@@ -2257,7 +2541,6 @@ async function load() {
     return;
   }
   const gen = ++loadGen;
-  loadingOlderTurns.value = false;
   if (!detail.value) loading.value = true;
   refreshing.value = true;
   error.value = null;
@@ -2273,15 +2556,23 @@ async function load() {
     traces.value = result.traces;
     hasOlderTurns.value = result.hasOlder;
     lastRunAt.value = Date.now();
-    // A refresh re-fetches every turn's spans, so a running turn's reply and tool calls catch up.
-    spanGen++;
-    spanLoads.value = 0;
-    spansRequested.clear();
-    spansFailed.value = new Set();
-    // Fetch the session spans in the background — powers the rail's Tool
-    // Hotspots and makes the Pretty view instant. Not awaited (the page is
-    // usable from `traces` alone).
-    loadSessionSpans();
+    // A refresh reads every turn again, so a running turn's reply and tool calls catch up. A read
+    // started while it ran used the old time range, so it must not stand in for the new one.
+    abortTurnReads();
+    // A turn opened while the refresh ran can already be cached, with the reply it had then.
+    if (refreshed) expireTurnSpans(streamName.value);
+    for (const reads of [spanReads, outlineReads, replyReads]) reads.done.clear();
+    turnReplies.value = new Map();
+    // Turns on screen keep their earlier spans in case the new read fails; the rest are dropped.
+    const kept = new Set(shownTurns().map(({ traceId }) => traceId));
+    sessionSpans.value = sessionSpans.value.filter((span) => kept.has(String(span.trace_id)));
+    const current = new Set(result.traces.map(({ traceId }) => traceId));
+    outlineSpans.value = outlineSpans.value.filter((span) => current.has(String(span.trace_id)));
+    outlineToolCallOutputs.value = outlineToolCallOutputs.value.filter((span) =>
+      current.has(String(span.trace_id)),
+    );
+    void loadOutline();
+    loadShownTurns();
   } catch (e: any) {
     if (gen !== loadGen || isCancelledRequest(e)) return;
     error.value = e?.message || t("traces.sessionDetails.failedToLoadSession");
@@ -2297,20 +2588,39 @@ async function load() {
   }
 }
 
-// Keeps the session on screen; turns whose spans never arrived load again on the next expand or view switch.
+// Turns cached by an earlier visit are read again too, even when this visit has shown nothing yet.
+function refresh() {
+  expireTurnSpans(streamName.value);
+  void load(true);
+}
+
+// Keeps the session on screen; a turn whose spans never arrived offers Retry.
 function cancel() {
   loadGen++;
-  loadingOlderTurns.value = false;
-  spanGen++;
+  abortTurnReads();
   cancelAll();
+  loadingOlderTurns.value = false;
   loading.value = false;
   refreshing.value = false;
-  spanLoads.value = 0;
-  const loaded = new Set(sessionSpans.value.map((span) => span.trace_id));
-  for (const traceId of [...spansRequested]) {
-    if (!loaded.has(traceId)) spansRequested.delete(traceId);
-  }
 }
+
+// The route keeps this page mounted when only its query changes, so another session starts clean.
+watch([sessionId, streamName, startTime, endTime], () => {
+  // Leaving the page also empties the query, just before unmount.
+  if (!sessionId.value) return;
+  detail.value = null;
+  traces.value = [];
+  hasOlderTurns.value = false;
+  lastRunAt.value = null;
+  sessionSpans.value = [];
+  outlineSpans.value = [];
+  outlineToolCallOutputs.value = [];
+  for (const traceId of Object.keys(expandedTurns)) delete expandedTurns[traceId];
+  revealedHarness.value = new Set();
+  manualEvaluationOpen.value = false;
+  resetErrorFilter();
+  void load();
+});
 
 // Real history back, when there is one, instead of a hand-built push: the
 // list's own URL (filters, page, stream/agent mode) round-trips exactly as
@@ -2370,7 +2680,7 @@ function formatDuration(nanos: number): string {
   return `${d.value}${d.unit}`;
 }
 
-onMounted(load);
+onMounted(() => load());
 onBeforeUnmount(() => {
   unmounted = true;
   cancel();

@@ -14246,6 +14246,7 @@
       "servicenowPickSecret": "选择密钥",
       "servicenowSecretRequired": "请选择密钥。",
       "servicenowUsernameColon": "用户名不能包含冒号 (:)。",
+      "servicenowSecretAlone": "单独使用一个密钥，不要包含其他文本。",
       "usernameRequired": "用户名是必填项",
       "passwordRequired": "密码是必填项",
       "emailRecipients": "收件人电子邮件地址",
@@ -19119,6 +19120,8 @@
         "all": "全部"
       },
       "expandToView": "展开以查看响应",
+      "searchingMessages": "正在搜索消息…",
+      "searchFailed": "无法搜索所有轮次的消息",
       "noTurnsMatch": "没有符合过滤条件的轮次",
       "olderTurnsNotice": "正在显示 {total} 轮中最新的 {loaded} 轮。总计、错误和热点仅涵盖已加载的轮次。",
       "loadOlderTurns": "加载更早的轮次",

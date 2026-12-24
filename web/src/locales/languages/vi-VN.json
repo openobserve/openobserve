@@ -14246,6 +14246,7 @@
       "servicenowPickSecret": "Chọn một secret",
       "servicenowSecretRequired": "Chọn một secret.",
       "servicenowUsernameColon": "Tên người dùng không được chứa dấu hai chấm (:).",
+      "servicenowSecretAlone": "Chỉ dùng một secret riêng lẻ, không kèm văn bản nào khác.",
       "usernameRequired": "Tên người dùng là bắt buộc",
       "passwordRequired": "Mật khẩu là bắt buộc",
       "emailRecipients": "Địa chỉ email người nhận",
@@ -19119,6 +19120,8 @@
         "all": "Tất cả"
       },
       "expandToView": "Mở rộng để xem phản hồi",
+      "searchingMessages": "Đang tìm trong tin nhắn…",
+      "searchFailed": "Không thể tìm trong tin nhắn của tất cả các lượt",
       "noTurnsMatch": "Không có lượt nào khớp với bộ lọc của bạn",
       "olderTurnsNotice": "Đang hiển thị {loaded} lượt mới nhất trong số {total} lượt. Tổng số, lỗi và điểm nóng chỉ tính trên các lượt đã tải.",
       "loadOlderTurns": "Tải các lượt cũ hơn",

@@ -14246,6 +14246,7 @@
       "servicenowPickSecret": "Kies een geheim",
       "servicenowSecretRequired": "Kies een geheim.",
       "servicenowUsernameColon": "De gebruikersnaam mag geen dubbele punt (:) bevatten.",
+      "servicenowSecretAlone": "Gebruik één secret afzonderlijk, zonder andere tekst.",
       "usernameRequired": "Gebruikersnaam is vereist",
       "passwordRequired": "Wachtwoord is vereist",
       "emailRecipients": "E-mailadressen van ontvangers",
@@ -19119,6 +19120,8 @@
         "all": "Alles"
       },
       "expandToView": "Uitvouwen om reactie te bekijken",
+      "searchingMessages": "Berichten doorzoeken…",
+      "searchFailed": "Kan niet in de berichten van alle beurten zoeken",
       "noTurnsMatch": "Geen beurten die overeenkomen met je filters",
       "olderTurnsNotice": "Nieuwste {loaded} van {total} turns getoond. Totalen, fouten en hotspots hebben betrekking op de geladen turns.",
       "loadOlderTurns": "Oudere beurten laden",

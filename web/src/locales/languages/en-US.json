@@ -19175,6 +19175,8 @@
         "all": "All"
       },
       "expandToView": "Expand to view response",
+      "searchingMessages": "Searching messages…",
+      "searchFailed": "Couldn't search every turn's messages",
       "noTurnsMatch": "No turns match your filters",
       "olderTurnsNotice": "Showing the newest {loaded} of {total} turns. Totals, errors and hotspots cover the loaded turns.",
       "loadOlderTurns": "Load older turns",

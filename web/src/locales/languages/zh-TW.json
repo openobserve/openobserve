@@ -14241,6 +14241,7 @@
       "servicenowPickSecret": "選擇密鑰",
       "servicenowSecretRequired": "請選擇密鑰。",
       "servicenowUsernameColon": "使用者名稱不能包含冒號 (:)。",
+      "servicenowSecretAlone": "單獨使用一個密鑰，不要加入其他文字。",
       "usernameRequired": "使用者名稱為必填",
       "passwordRequired": "密碼為必填",
       "emailRecipients": "收件人電子郵件地址",
@@ -19114,6 +19115,8 @@
         "all": "全部"
       },
       "expandToView": "展開以檢視回應",
+      "searchingMessages": "正在搜尋訊息…",
+      "searchFailed": "無法搜尋所有輪次的訊息",
       "noTurnsMatch": "沒有符合篩選條件的輪次",
       "olderTurnsNotice": "顯示最新 {loaded} 個回合（共 {total} 個）。總計、錯誤與熱點僅涵蓋已載入的回合。",
       "loadOlderTurns": "載入較舊的輪次",
