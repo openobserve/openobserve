@@ -9364,9 +9364,8 @@ describe("Index.vue (Main Traces Page)", () => {
         expect(b64DecodeUnicode(request.queryReq.query.sql)).toBe(
           `SELECT * FROM "default"${where} ORDER BY _timestamp DESC`,
         );
-        expect(await countSqlAfter(handlers)).toMatch(
-          new RegExp(`FROM "default"${where.replace(/[()]/g, "\\$&")}$`),
-        );
+        const countSql = await countSqlAfter(handlers);
+        expect(countSql.slice(countSql.indexOf("FROM "))).toBe(`FROM "default"${where}`);
       });
 
       it("leaves the Traces view request and count alone", async () => {
