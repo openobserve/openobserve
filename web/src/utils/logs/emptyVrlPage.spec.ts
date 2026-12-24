@@ -18,12 +18,12 @@ import { emptyVrlPage } from "@/utils/logs/emptyVrlPage";
 
 describe("emptyVrlPage", () => {
   it("tells a page the VRL emptied from one still being counted", () => {
-    const page = (total: number, loadingHistogram: boolean, query_fn?: string) =>
+    const page = (counted: number, loadingHistogram: boolean, query_fn?: string) =>
       emptyVrlPage({
         loading: false,
         loadingHistogram,
         data: {
-          queryResults: { hits: [], total },
+          queryResults: { hits: [], total: 0, rowCount: { value: counted, done: true } },
           customDownloadQueryObj: { query: { query_fn } },
         },
       });

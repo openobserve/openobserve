@@ -19,5 +19,5 @@ export function emptyVrlPage(searchObj: any): "counting" | "dropped" | null {
   if (searchObj.loading || queryResults?.hits?.length !== 0) return null;
   if (!customDownloadQueryObj?.query?.query_fn) return null;
   if (searchObj.loadingHistogram) return "counting";
-  return queryResults.total > 0 ? "dropped" : null;
+  return queryResults.rowCount?.value > 0 ? "dropped" : null;
 }
