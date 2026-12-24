@@ -554,9 +554,6 @@ export interface AssistantHistoryListProps {
   investigationsOnly?: boolean;
 }
 
-/** Filter joins the tools from this many chats, or while one is active. */
-export const FILTER_FROM = 8;
-
 /** Investigations are filtered here; opening the list reads at most this many pages before Load older takes over. */
 export const INVESTIGATION_AUTO_PAGES = 5;
 
@@ -1222,5 +1219,5 @@ watch(
   { immediate: true },
 );
 
-defineExpose({ openSearch: focusSearch, focusEntry });
+defineExpose({ focusEntry });
 </script>

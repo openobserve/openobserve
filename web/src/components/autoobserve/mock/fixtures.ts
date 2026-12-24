@@ -26,7 +26,6 @@ import {
   LEDGER,
   MACHINE_ALERT,
   PROBLEMS,
-  SCENARIOS,
   STALLED,
   chartPoints,
   confidenceBand,
@@ -50,7 +49,7 @@ import {
 } from "@/components/autoobserve/mock/data/facts";
 
 export type { Scenario };
-export { DEMO_DATE, SCENARIOS };
+export { DEMO_DATE };
 
 export type Severity = "p1" | "p2" | "p3" | "p4";
 export type IssueStatus = "open" | "acknowledged" | "resolved";
@@ -259,13 +258,6 @@ export interface LiveIdentity {
   streams: { type: string; name: string; learning_until?: number | null }[];
   /** Events an hour over the service's own streams; null or absent when unknown. */
   trafficPerHour?: number | null;
-}
-
-export interface StreamScan {
-  stream: string;
-  lastScanned: I18nText | null;
-  stale?: boolean;
-  services: number;
 }
 
 export interface PlanItem {
@@ -855,14 +847,6 @@ export const coverageFor = (scenario: Scenario, t: TranslateFn): CoverageRow[] =
     });
 };
 
-export const streamsFor = (scenario: Scenario, t: TranslateFn): StreamScan[] =>
-  scenarioFacts(scenario).streams.map((s) => ({
-    stream: s.name,
-    lastScanned: scannedLabel(t, s.scannedMinutesAgo, s.stale),
-    stale: s.stale,
-    services: s.services,
-  }));
-
 // The plan only lists what can't be watched yet because the data falls short; nothing waits for permission.
 export const planFor = (scenario: Scenario): PlanItem[] =>
   scenarioFacts(scenario)
@@ -895,14 +879,6 @@ export const coverageStats = (scenario: Scenario) => {
 // A live row carries the distinct monitors over its three checks, the same set the header counts.
 export const detectorsOf = (row: CoverageRow): number =>
   row.detectors ?? SIGNALS.filter((signal) => row.cells[signal].detector).length;
-
-export const gapServices = (scenario: Scenario): string[] =>
-  scenarioFacts(scenario)
-    .services.filter((s) => s.state === "cantSee")
-    .map((s) => s.name);
-
-export const unscannedStreams = (scenario: Scenario, t: TranslateFn): StreamScan[] =>
-  streamsFor(scenario, t).filter((s) => !s.lastScanned);
 
 export const CHANNELS = DESTINATIONS;
 
@@ -969,8 +945,6 @@ export const SIGNAL_LABEL: Record<Signal, I18nKey> = {
   logPatterns: "autoobserve.signals.logPatterns",
   dependencies: "autoobserve.signals.dependencies",
 };
-
-export const groupedCount = groupedFirings;
 
 // Forecast points render muted, so a projection never reads as a measurement.
 export const sparkPoints = ({

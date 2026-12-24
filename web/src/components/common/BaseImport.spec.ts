@@ -101,11 +101,6 @@ describe("BaseImport.vue", () => {
   // ─── Mounting ───────────────────────────────────────────────────────────────
 
   describe("Mounting", () => {
-    it("mounts without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("has correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("BaseImport");
@@ -568,16 +563,6 @@ describe("BaseImport.vue", () => {
       expect(classes).toContain("flex");
       expect(classes).toContain("flex-col");
       expect(outputEditor.attributes("style") || "").not.toContain("calc(");
-    });
-  });
-
-  // ─── Lifecycle: onBeforeUnmount ──────────────────────────────────────────────
-
-  describe("Lifecycle", () => {
-    it("sets isImporting to true on unmount to prevent editor errors", () => {
-      wrapper = createWrapper();
-      wrapper.unmount();
-      // If it reaches here without throwing, the cleanup guard works
     });
   });
 

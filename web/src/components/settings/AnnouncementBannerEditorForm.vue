@@ -1282,5 +1282,5 @@ const goBack = () => {
 };
 
 // Exposed so a test can drive the real submit and the toolbar without a browser selection.
-defineExpose({ form, applyFormat, insertEmoji, chooseStyle, addLink });
+defineExpose({ form, applyFormat, chooseStyle, addLink });
 </script>

@@ -121,12 +121,6 @@ async function mountComp(props: Record<string, any> = {}) {
 describe("AlertInsights - rendering", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("renders without errors", async () => {
-    const w = await mountComp();
-    await flushPromises();
-    expect(w.exists()).toBe(true);
-  });
-
   it("renders the back button", async () => {
     const w = await mountComp();
     expect(w.find('[data-test="alert-insights-back-btn"]').exists()).toBe(true);

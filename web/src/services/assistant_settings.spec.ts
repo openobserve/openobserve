@@ -18,7 +18,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import http from "./http";
 import assistantSettings, {
   MAX_GRANTS,
-  parseCapabilityStatus,
   parseOrgAiSettings,
   parseTestResult,
 } from "./assistant_settings";
@@ -140,27 +139,6 @@ describe("assistant settings service", () => {
 });
 
 describe("capability and test parsing", () => {
-  it("reads a wrong-typed health or label as not reported, never as a crash", () => {
-    const caps = parseCapabilityStatus({
-      health: { status: "down", last_error: { code: 1 }, checked_at: "yesterday" },
-      model: 42,
-      agent_version: "v".repeat(400),
-      model_provider: ["x"],
-      policy_enforced: "true",
-    });
-    expect(caps?.health).toEqual({ status: "down", lastError: undefined, checkedAt: undefined });
-    expect(caps?.model).toBeUndefined();
-    expect(caps?.agentVersion).toHaveLength(100);
-    expect(caps?.provider).toBeUndefined();
-    expect(caps?.policyEnforced).toBe(false);
-  });
-
-  it("has no health when the body reports none", () => {
-    expect(parseCapabilityStatus({ policy_enforced: true })?.health).toBeNull();
-    expect(parseCapabilityStatus({ health: { last_error: "x" } })?.health).toBeNull();
-    expect(parseCapabilityStatus(null)).toBeNull();
-  });
-
   it("bounds a test error and reads a malformed answer as failed", () => {
     expect(parseTestResult({ ok: false, error: "e".repeat(900) }).error).toHaveLength(500);
     expect(parseTestResult(null)).toEqual({ ok: false });

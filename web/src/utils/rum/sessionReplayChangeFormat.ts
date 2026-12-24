@@ -876,33 +876,6 @@ export function createRecordConverter(): RecordConverter {
   };
 }
 
-/**
- * Convenience helper: convert an ordered list of records (e.g. one segment's records)
- * into classic records. State (node ids, string table) is threaded across the list and
- * reset on each full snapshot, matching the SDK's serialization scope.
- */
-export function convertRecords(records: any[]): any[] {
-  const converter = createRecordConverter();
-  const out: any[] = [];
-  for (const record of records) {
-    out.push(...converter.convert(record));
-  }
-  return out;
-}
-
-/**
- * Whether any record in the list uses the new Change format. Cheap guard so callers can
- * skip conversion entirely for legacy data.
- */
-export function hasChangeFormatRecords(records: any[]): boolean {
-  return records.some(
-    (r) =>
-      r &&
-      (r.type === RecordType.Change ||
-        (r.type === RecordType.FullSnapshot && r.format === SnapshotFormatChange)),
-  );
-}
-
 // A cold converter has no string table, so Change records before the first snapshot decode to empty strings; classic records are kept.
 export function dropChangesBeforeFirstSnapshot(records: any[]): any[] {
   const snapshotIndex = records.findIndex(

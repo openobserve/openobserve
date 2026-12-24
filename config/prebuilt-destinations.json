@@ -277,7 +277,7 @@
           "label": "Password",
           "type": "password",
           "required": true,
-          "hint": "ServiceNow password or API token"
+          "hint": "ServiceNow password"
         },
         {
           "key": "assignmentGroup",

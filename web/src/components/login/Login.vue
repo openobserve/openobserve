@@ -211,7 +211,6 @@ export default defineComponent({
     });
     const name = ref("");
     const password = ref("");
-    const confirmpassword = ref("");
     const email = ref("");
     const selectedOrg = ref({});
     const autoRedirectDexLogin = ref(false);
@@ -516,14 +515,12 @@ export default defineComponent({
       lockoutSecondsLeft,
       name,
       password,
-      confirmpassword,
       email,
       submitting,
       onSignIn,
       loginSchema,
       loginDefaults,
       tab: ref("signin"),
-      innerTab: ref("signup"),
       store,
       getImageURL,
       loginAsInternalUser,
@@ -537,17 +534,9 @@ export default defineComponent({
       showSSO,
       showInternalLogin,
       loginWithSSo,
-      withSignupHint,
       config,
       autoRedirectDexLogin,
     };
-  },
-  methods: {
-    selected(item: any) {
-      toast({
-        message: this.t("toastMessages.login.selectedSuggestion", { suggestion: item.label }),
-      });
-    },
   },
 });
 </script>

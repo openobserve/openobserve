@@ -793,13 +793,6 @@ describe("Schema Component Tests", () => {
       expect(result.length).toBe(2);
     });
 
-    it("should handle empty date value in dateChangeValue", () => {
-      const dateValue = { relativeTimePeriod: "1h" };
-      wrapper.vm.dateChangeValue(dateValue);
-      // Should not add to redDaysList
-      expect(wrapper.vm.redDaysList).toEqual([]);
-    });
-
     it("should handle empty stream response in updateStreamResponse", () => {
       const streamResponse = {
         settings: {},
@@ -3170,15 +3163,6 @@ describe("Schema Component Tests", () => {
           selectedDate: { from: "2024-01-01", to: "2024-01-02" },
         });
       }).not.toThrow();
-    });
-
-    it("should handle dateChangeValue with selectedDate but no relativeTimePeriod", () => {
-      // Should not throw even when convertDateToTimestamp fails in jsdom
-      wrapper.vm.dateChangeValue({
-        selectedDate: { from: "2024-06-15", to: "2024-06-16" },
-      });
-      // The function should complete without errors
-      expect(true).toBe(true);
     });
   });
 

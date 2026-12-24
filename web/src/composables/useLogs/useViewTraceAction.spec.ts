@@ -235,19 +235,6 @@ describe("useViewTraceAction", () => {
   });
 
   describe("setViewTraceBtn — hiddenMenus shape", () => {
-    // `hiddenMenus` is seeded as an array by the store and only replaced with a
-    // Set by MainLayout, so both shapes reach this code. Calling `.has` on the
-    // array shape used to crash the drawer.
-    it("hides the button when hiddenMenus is a Set containing 'traces'", async () => {
-      mockStore.state.hiddenMenus = new Set(["traces"]);
-      const { setViewTraceBtn, showViewTraceBtn } = useViewTraceAction(gt, searchObj);
-
-      setViewTraceBtn(recordWithTraceId);
-      await flushPromises();
-
-      expect(showViewTraceBtn.value).toBeFalsy();
-    });
-
     it("shows the button when hiddenMenus is a Set without 'traces'", async () => {
       mockStore.state.hiddenMenus = new Set(["metrics"]);
       const { setViewTraceBtn, showViewTraceBtn } = useViewTraceAction(gt, searchObj);

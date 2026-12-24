@@ -29,15 +29,24 @@ import {
   HOSTS_LOAD_TREND_QUERY,
   HOSTS_MEMORY_USAGE_QUERY,
   HOSTS_MEMORY_UTILIZATION_QUERY,
+  NODE_CPU_STREAM,
+  NODE_INFO_STREAM,
+  POD_NODES_LIMIT,
   hostsLastSeenSql,
+  namesCluster,
+  nodeCloudsSql,
+  podNodesSql,
 } from "./hostsQueries";
+import { osName } from "./hostsFormat";
 import {
   joinHosts,
   silenceUs,
-  type HostKind,
   type HostRow,
   type HostStatus,
+  type HostsAnswers,
   type LastSeenHit,
+  type NodeCloudHit,
+  type PodNodeHit,
   type VectorEntry,
 } from "./hostsModel";
 import {
@@ -45,6 +54,7 @@ import {
   joinTrends,
   trendWindow,
   type LoadTrend,
+  type RangeSeries,
   type TrendState,
 } from "./hostsLoadTrend";
 import { loadStreamColumns, streamRows, streamSeries } from "./hostsStreams";
@@ -65,19 +75,22 @@ export interface FacetCount<T extends string = string> {
   count: number;
 }
 
-export interface HostsFacet<T extends string = string> {
+export interface HostsFacet {
   /** False with none picked and fewer than two values; OS needs only one, so it stays findable. */
   visible: boolean;
-  options: FacetCount<T>[];
+  options: FacetCount[];
 }
 
-export type HostsFacetId = "kind" | "os";
+type LateAnswers = Pick<HostsAnswers, "nodeClouds" | "podNodes">;
+
+export type HostsFacetId = "cloud" | "kubernetes" | "os";
 
 export interface HostsFacets {
   /** Hosts under every filter but Status, the count of its All choice. */
   total: number;
   status: FacetCount<HostStatus>[];
-  kind: HostsFacet<HostKind>;
+  cloud: HostsFacet;
+  kubernetes: HostsFacet;
   os: HostsFacet;
 }
 
@@ -93,12 +106,12 @@ const DEFAULT_SORT: HostsSort = { by: "cpu", desc: true };
 // Ascending silence: the host that went quiet last comes first.
 const INACTIVE_SORT: HostsSort = { by: "status", desc: false };
 
+const NO_LATE: LateAnswers & { orgId: string } = { orgId: "", nodeClouds: [], podNodes: [] };
+
 const NO_BANNERS = { liveness: false, lastSeen: false, capped: false, partial: false };
 
-const FACET_VALUE = {
-  kind: (row: HostRow) => row.kind,
-  os: (row: HostRow) => row.os_type,
-};
+/** The Cloud filter's value for a host no cloud is known for. */
+export const CLOUD_NOT_REPORTED = "not-reported";
 
 export const validPageSize = (size: number) =>
   PAGE_SIZES.includes(size) ? size : DEFAULT_PAGE_SIZE;
@@ -111,15 +124,29 @@ export function useHostsList() {
   const loadedRange = shallowRef<{ start: number; end: number } | null>(null);
   const banners = ref({ ...NO_BANNERS });
   const pageError = ref<string | null>(null);
-  const trends = shallowRef<Map<string, LoadTrend>>(new Map());
+  const trendAnswer = shallowRef<{
+    series: RangeSeries[];
+    startUs: number;
+    rawFleet: boolean;
+  } | null>(null);
+  /** From the rows on show, since a late node name can change a row's key. */
+  const trends = computed<Map<string, LoadTrend>>(() =>
+    trendAnswer.value
+      ? joinTrends(rows.value, trendAnswer.value.series, trendAnswer.value)
+      : new Map(),
+  );
   const trendState = ref<TrendState>("idle");
   /** The Load 15m query failed, so a missing value does not mean a silent host. */
   const loadFailed = ref(false);
+  /** An org's first names or clouds may still land, so a filter that matches nothing yet may match later. */
+  const settling = ref(false);
 
   const nameFilter = ref("");
   /** One status, or "" for all. */
   const statusFilter = ref("");
-  const kindFilter = ref<HostKind[]>([]);
+  const cloudFilter = ref<string[]>([]);
+  /** "yes" for a Kubernetes node, "no" for any other host. */
+  const kubernetesFilter = ref<string[]>([]);
   const osFilter = ref<string[]>([]);
   /** The field the user sorted by; null leaves the choice to the list. */
   const sortBy = ref<string | null>(null);
@@ -130,9 +157,15 @@ export function useHostsList() {
   let generation = 0;
   let requests = new AbortController();
 
+  /** What the rows on show were joined from; null until the running refresh shows its own. */
+  let answers: Omit<HostsAnswers, keyof LateAnswers> | null = null;
+  /** Outlives a refresh, so rows keep their names and clouds until its own late answers land. */
+  let late = NO_LATE;
+
   const supersede = () => {
     requests.abort();
     requests = new AbortController();
+    answers = null;
     return { gen: ++generation, signal: requests.signal };
   };
 
@@ -150,16 +183,78 @@ export function useHostsList() {
         signal,
       );
       if (gen !== generation) return;
-      trends.value = joinTrends(rows.value, series, { startUs: range.start, rawFleet });
+      trendAnswer.value = { series, startUs: range.start, rawFleet };
       trendState.value = "ready";
     } catch {
       if (gen === generation) trendState.value = "error";
     }
   };
 
+  const landLate = (gen: number, found: Partial<LateAnswers>) => {
+    if (gen !== generation) return;
+    late = { ...late, ...found };
+    if (answers) rows.value = joinHosts({ ...answers, ...late }).rows;
+  };
+
+  /** Reads the provider ID of every node, which names the cloud of a host that does not. */
+  const fillClouds = async (
+    { orgId, start, end }: HostsRefreshArgs,
+    { gen, signal }: { gen: number; signal: AbortSignal },
+  ) => {
+    try {
+      if (!namesCluster(await loadStreamColumns(orgId))) return;
+      const sql = nodeCloudsSql(await loadStreamColumns(orgId, NODE_INFO_STREAM));
+      if (!sql) return;
+      const { hits } = await streamRows<NodeCloudHit>(
+        stream,
+        { orgId, start, end, sql, size: HOSTS_LAST_SEEN_LIMIT },
+        signal,
+      );
+      landLate(gen, { nodeClouds: hits });
+    } catch {
+      // The rows only lack a cloud, so the list stays as it is.
+    }
+  };
+
+  /** Names the nodes of Kubernetes rows whose own samples name none, then joins the list again. */
+  const fillNodes = async (
+    { orgId, start, end }: HostsRefreshArgs,
+    ownRows: HostRow[],
+    { gen, signal }: { gen: number; signal: AbortSignal },
+  ) => {
+    const pods = ownRows
+      .filter((row) => row.kubernetes && !row.k8s_node_name)
+      .flatMap((row) => row.hostNames)
+      // By name, not by last sample: with more pods than the limit, each refresh would name different rows.
+      .sort(
+        (a, b) =>
+          Number(b.status === "ACTIVE") - Number(a.status === "ACTIVE") ||
+          a.host_name.localeCompare(b.host_name),
+      )
+      .slice(0, POD_NODES_LIMIT)
+      .map((pod) => pod.host_name);
+    if (!pods.length) return;
+    try {
+      const sql = podNodesSql(pods, await loadStreamColumns(orgId, NODE_CPU_STREAM));
+      if (!sql) return;
+      const { hits } = await streamRows<PodNodeHit>(
+        stream,
+        { orgId, start, end, sql, size: HOSTS_LAST_SEEN_LIMIT },
+        signal,
+      );
+      landLate(gen, { podNodes: hits });
+    } catch {
+      // The rows only lack a name and a cloud, so the list stays as it is.
+    }
+  };
+
   const refresh = async (args: HostsRefreshArgs) => {
     const { orgId, start, end } = args;
     const run = supersede();
+    if (late.orgId !== orgId) {
+      late = { ...NO_LATE, orgId };
+      settling.value = true;
+    }
     // Values are the latest sample at the window's END: /api/v1/query takes no range, and this engine
     // cannot evaluate the subquery that wrapping `irate` in max_over_time needs.
     const instant = (query: string) =>
@@ -179,6 +274,8 @@ export function useHostsList() {
         run.signal,
       );
     };
+    // Not awaited: this read can take far longer than the rest.
+    const clouds = fillClouds(args, run);
     const [lastSeen, liveness, load, ...metrics] = await Promise.allSettled([
       readLastSeen(),
       instant(HOSTS_LIVENESS_QUERY),
@@ -192,11 +289,14 @@ export function useHostsList() {
     ]);
     if (run.gen !== generation) return;
 
-    trends.value = new Map();
+    trendAnswer.value = null;
     trendState.value = "idle";
     loadFailed.value = load.status === "rejected";
     const failed = [lastSeen, liveness, load, ...metrics].every((r) => r.status === "rejected");
     if (failed) {
+      // The retry is a first load again.
+      late = NO_LATE;
+      settling.value = false;
       rows.value = [];
       loadedRange.value = null;
       banners.value = { ...NO_BANNERS };
@@ -209,7 +309,7 @@ export function useHostsList() {
       lastSeen.status === "fulfilled" ? lastSeen.value : { hits: [], partial: false };
     const capped = hits.length >= HOSTS_LAST_SEEN_LIMIT;
     const livenessFailed = liveness.status === "rejected";
-    const joined = joinHosts({
+    answers = {
       start,
       end,
       livenessFailed,
@@ -223,7 +323,12 @@ export function useHostsList() {
       diskTotal,
       load: vectorOf(load),
       cores,
-    });
+    };
+    const joined = joinHosts({ ...answers, ...late });
+    // A name known only from the last lookup is asked for again, or it could never change.
+    const ownRows = late.podNodes.length
+      ? joinHosts({ ...answers, ...late, podNodes: [] }).rows
+      : joined.rows;
     pageError.value = null;
     banners.value = {
       liveness: livenessFailed,
@@ -233,18 +338,23 @@ export function useHostsList() {
     };
     loadedRange.value = { start, end };
     rows.value = joined.rows;
-    // Not awaited: the table must never wait for, or fail with, the trend.
+    // Not awaited: the table must never wait for, or fail with, the trend or the node names.
     if (joined.rows.length) void loadTrend(args, joined.rawFleet, run);
+    void Promise.all([clouds, fillNodes(args, ownRows, run)]).then(() => {
+      if (run.gen === generation) settling.value = false;
+    });
   };
 
   /** Drops the fleet and every request in flight, for a switch to another org. */
   const reset = () => {
     supersede();
+    late = NO_LATE;
+    settling.value = false;
     rows.value = [];
     loadedRange.value = null;
     banners.value = { ...NO_BANNERS };
     pageError.value = null;
-    trends.value = new Map();
+    trendAnswer.value = null;
     trendState.value = "idle";
     loadFailed.value = false;
   };
@@ -267,8 +377,16 @@ export function useHostsList() {
   });
 
   const picked: Record<HostsFacetId, Ref<string[]>> = {
-    kind: kindFilter,
+    cloud: cloudFilter,
+    kubernetes: kubernetesFilter,
     os: osFilter,
+  };
+
+  const facetValue: Record<HostsFacetId, (row: HostRow) => string | null> = {
+    // Null while a node's cloud may still land: it is not known to be missing yet.
+    cloud: (row) => row.cloud ?? (settling.value && row.kubernetes ? null : CLOUD_NOT_REPORTED),
+    kubernetes: (row) => (row.kubernetes ? "yes" : "no"),
+    os: (row) => row.os_type,
   };
 
   // The Status chips are hidden while liveness is down, and a filter nobody can see must not apply.
@@ -286,19 +404,17 @@ export function useHostsList() {
         (id) =>
           id === except ||
           !picked[id].value.length ||
-          picked[id].value.includes(FACET_VALUE[id](row) ?? ""),
+          picked[id].value.includes(facetValue[id](row) ?? ""),
       );
     });
   };
 
-  const facetOf = <T extends string>(
-    id: HostsFacetId,
-    valueOf: (row: HostRow) => T | null,
-    chosen: readonly T[],
-  ): HostsFacet<T> => {
-    const valuesIn = (list: HostRow[]) => list.map(valueOf).filter((value): value is T => !!value);
+  const facetOf = (id: HostsFacetId): HostsFacet => {
+    const chosen = picked[id].value;
+    const valuesIn = (list: HostRow[]) =>
+      list.map(facetValue[id]).filter((value): value is string => !!value);
     const fleet = new Set(valuesIn(rows.value));
-    const counts = new Map([...fleet, ...chosen].sort().map((value) => [value, 0]));
+    const counts = new Map([...fleet, ...chosen].map((value) => [value, 0]));
     for (const value of valuesIn(rowsUnder(id))) counts.set(value, (counts.get(value) ?? 0) + 1);
     return {
       visible: fleet.size > (id === "os" ? 0 : 1) || chosen.length > 0,
@@ -319,8 +435,9 @@ export function useHostsList() {
     return {
       total: underOthers.length,
       status,
-      kind: facetOf("kind", FACET_VALUE.kind, kindFilter.value),
-      os: facetOf("os", FACET_VALUE.os, osFilter.value),
+      cloud: facetOf("cloud"),
+      kubernetes: facetOf("kubernetes"),
+      os: facetOf("os"),
     };
   });
 
@@ -356,6 +473,7 @@ export function useHostsList() {
     const sortValue = (row: HostRow) => {
       // A raw {thread} count is incomparable across a fleet of 1 to 32 cores, so Load ranks per core.
       if (by === "load") return row.loadPerCore ?? row.load;
+      if (by === "os_type") return row.os_type && osName(row.os_type);
       if (by === "status") return silenceUs(row, end);
       return row[by as keyof HostRow];
     };
@@ -382,14 +500,14 @@ export function useHostsList() {
   };
 
   // A refresh or filter that shrinks the list must never strand the pager on an empty page. Before the
-  // first load the list is empty for another reason, and a page from the link has to survive that.
+  // first load, or while names and clouds are on their way, a page from the link has to survive a short list.
   const clampPage = () => {
-    if (!loadedRange.value) return;
+    if (!loadedRange.value || settling.value) return;
     const lastPage = Math.max(1, Math.ceil(filteredRows.value.length / pageSize.value));
     if (page.value > lastPage) page.value = lastPage;
   };
   // After the page's own watchers, or a filter change would land on the last page instead of the first.
-  watch([filteredRows, pageSize], clampPage, { flush: "post" });
+  watch([filteredRows, pageSize, settling], clampPage, { flush: "post" });
 
   return {
     rows,
@@ -404,9 +522,11 @@ export function useHostsList() {
     trends,
     trendState,
     loadFailed,
+    settling,
     nameFilter,
     statusFilter,
-    kindFilter,
+    cloudFilter,
+    kubernetesFilter,
     osFilter,
     filterCount,
     filtered,

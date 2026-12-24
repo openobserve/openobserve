@@ -28,18 +28,6 @@ export class AlertFocusManager {
   }
 
   /**
-   * Unregister a field
-   */
-  unregisterField(fieldId: string) {
-    this.fields.delete(fieldId);
-    const timeout = this.highlightTimeouts.get(fieldId);
-    if (timeout) {
-      clearTimeout(timeout);
-      this.highlightTimeouts.delete(fieldId);
-    }
-  }
-
-  /**
    * Focus and highlight a field
    * @param fieldId The field to focus
    * @param behavior Scroll behavior ('smooth' or 'auto')
@@ -171,6 +159,3 @@ export class AlertFocusManager {
     this.fields.clear();
   }
 }
-
-// Create a singleton instance
-export const alertFocusManager = new AlertFocusManager();

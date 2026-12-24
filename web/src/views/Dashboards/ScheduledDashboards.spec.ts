@@ -206,11 +206,6 @@ describe("ScheduledDashboards", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should render without errors", () => {
-      const wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render ODrawer with correct open prop", () => {
       const wrapper = createWrapper({ open: true });
       const drawer = wrapper.findComponent({ name: "ODrawer" });
@@ -377,16 +372,6 @@ describe("ScheduledDashboards", () => {
       const rows = (wrapper.vm as any).scheduledReports;
       expect(rows[0].isCached).toBe(false);
       expect(rows[0].last_run_chip).toBe("succeeded");
-    });
-
-    it("should handle frequency formatting for different types", () => {
-      const wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle time range formatting", () => {
-      const wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
     });
 
     it("should get correct tab name", () => {

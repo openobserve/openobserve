@@ -891,13 +891,6 @@ describe("useManagementRoutes", () => {
       expect(routes[0].children).toHaveLength(27); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 14 enterprise-only-but-locked (incl. passwordPolicy, supportSessions, telephonySettings, aiMemory) — all always registered outside pure cloud
     });
 
-    it("should handle isCloud as string 'false'", () => {
-      config.isEnterprise = "false";
-      config.isCloud = "false";
-      const routes = useManagementRoutes();
-      expect(routes[0].children).toHaveLength(27); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 14 enterprise-only-but-locked (incl. passwordPolicy, supportSessions, telephonySettings, aiMemory) — all always registered outside pure cloud
-    });
-
     it("should handle isEnterprise as undefined", () => {
       (config as any).isEnterprise = undefined;
       config.isCloud = "false";

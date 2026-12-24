@@ -22,17 +22,7 @@ import type { TranslateFn } from "@/types/i18n";
 
 import type { CardSubstitutions, RichCardContent } from "@/components/ingestion/setupCard/types";
 import { getAICardRaw } from "../index";
-import { parseFrontmatter } from "./parseFrontmatter";
 import { buildFromMarkdown } from "./buildFromMarkdown";
-
-/** Whether an integration (by content slug) has a rich, frontmatter-driven card. */
-export function hasRichCard(slug: string | undefined): boolean {
-  if (!slug) return false;
-  const md = getAICardRaw(slug);
-  if (!md) return false;
-  const { data } = parseFrontmatter(md);
-  return !!(data?.detect && data?.card);
-}
 
 /** Build the rich card content for a slug, substituting per-org values. */
 export function getRichCardContent(

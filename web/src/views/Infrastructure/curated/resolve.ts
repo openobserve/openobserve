@@ -206,11 +206,6 @@ export function promEscape(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
-/** Double single quotes for a SQL string literal. */
-export function sqlEscape(value: string): string {
-  return value.replace(/'/g, "''");
-}
-
 /** The panels a manifest declares, each tagged with its section. */
 function manifestPanels(
   manifest: CuratedPageManifest,

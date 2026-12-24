@@ -48,8 +48,6 @@ const STAGGER_CLASSES = [
   "assistant-fade-up-7",
 ] as const;
 
-export type AssistantMotion = (typeof ASSISTANT_MOTION)[keyof typeof ASSISTANT_MOTION];
-
 export type AssistantStaggerClass = (typeof STAGGER_CLASSES)[number];
 
 /** The fade-up delay class for the `index`th item of an opening sequence; items past the last step share it. */

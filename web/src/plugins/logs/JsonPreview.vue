@@ -418,14 +418,11 @@ export default {
     const { isDark } = useTheme();
     const activeTab = ref("flattened");
 
-    const streamSearchValue = ref<string>("");
-
     const router = useRouter();
 
     const queryEditorRef = ref<any>();
 
     const previewId = ref("");
-    const schemaToBeSearch = ref({});
     const dropdownOpenMap = reactive<Record<string, boolean>>({});
 
     const unflattendData: any = ref("");
@@ -525,9 +522,6 @@ export default {
     const showViewRelatedBtn = ref(false);
     const correlationAccess = computed(() =>
       checkFeatureAccess("correlation", buildFeatureGateContext(store.state.zoConfig)),
-    );
-    const aiAssistantAccess = computed(() =>
-      checkFeatureAccess("aiAssistant", buildFeatureGateContext(store.state.zoConfig)),
     );
     const regexPatternsAccess = computed(() =>
       checkFeatureAccess("regexPatterns", buildFeatureGateContext(store.state.zoConfig)),
@@ -916,7 +910,6 @@ export default {
       openCorrelation,
       filteredTracesStreamOptions,
       filterStreamFn,
-      streamSearchValue,
       activeTab,
       showViewTraceBtn,
       tracesLocked,
@@ -924,13 +917,11 @@ export default {
       showViewRelatedBtn,
       correlationLicense,
       correlationAccess,
-      aiAssistantAccess,
       regexPatternsAccess,
       queryEditorRef,
       previewId,
       loading,
       unflattendData,
-      schemaToBeSearch,
       filteredTabs,
       handleTabChange,
       isTracesStreamsLoading,

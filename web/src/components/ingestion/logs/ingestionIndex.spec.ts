@@ -90,10 +90,6 @@ describe("IngestLogs Index Component", () => {
 
   // Component Initialization Tests
   describe("Component Initialization", () => {
-    it("should mount IngestLogs component", () => {
-      expect(wrapper).toBeTruthy();
-    });
-
     it("should initialize with correct component name", () => {
       expect(wrapper.vm.$options.name).toBe("IngestLogs");
     });
@@ -141,14 +137,6 @@ describe("IngestLogs Index Component", () => {
 
   // Computed Properties Tests
   describe("Computed Properties", () => {
-    it("should compute showCloudIngestionOptions correctly when isCloud is true", async () => {
-      // Test by directly checking computed property logic
-      const isCloudTrue = "true";
-      const showCloudResult = isCloudTrue === "true"; // This will be true
-
-      expect(showCloudResult).toBe(true);
-    });
-
     it("should compute showCloudIngestionOptions correctly when isCloud is false", () => {
       wrapper.vm.config = { isCloud: "false" };
       expect(wrapper.vm.showCloudIngestionOptions).toBe(false);
@@ -301,37 +289,6 @@ describe("IngestLogs Index Component", () => {
     });
   });
 
-  // Route Navigation Tests
-  describe("Route Navigation", () => {
-    it("should include all expected ingest routes", () => {
-      const expectedRoutes = [
-        "curl",
-        "fluentbit",
-        "fluentd",
-        "kinesisfirehose",
-        "vector",
-        "gcpLogs",
-        "syslogNg",
-        "splunkHec",
-        "loongcollector",
-        "datadogAgentLogs",
-      ];
-
-      expect(wrapper.vm.ingestRoutes).toEqual(expectedRoutes);
-    });
-
-    it("should have router instance available", () => {
-      expect(wrapper.vm.router).toBeTruthy();
-    });
-
-    it("should handle route checking logic", () => {
-      const testRoutes = ["curl", "fluentbit", "vector"];
-      const routeInList = testRoutes.includes("curl");
-
-      expect(routeInList).toBe(true);
-    });
-  });
-
   // Template and UI Tests
   describe("Template and UI", () => {
     it("should render splitter component", () => {
@@ -348,18 +305,10 @@ describe("IngestLogs Index Component", () => {
       await nextTick();
       expect(wrapper.vm.splitterModel).toBe(300);
     });
-
-    it("should have component structure", () => {
-      expect(wrapper.vm).toBeTruthy();
-    });
   });
 
   // Props and Data Tests
   describe("Props and Data", () => {
-    it("should receive currOrgIdentifier prop correctly", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should handle empty currOrgIdentifier prop", () => {
       const emptyPropWrapper = mount(Index, {
         props: { currOrgIdentifier: "" },

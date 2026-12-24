@@ -57,6 +57,13 @@ import { boxplotDrilldownSeries, boxplotDrilldownTime } from "@/utils/dashboard/
 import { barGaugeDrilldownSeries } from "@/utils/dashboard/convertBarGaugeData";
 import { hostmapDrilldownSeries, hostmapEntityColumn } from "@/utils/dashboard/convertHostmapData";
 import {
+  heatmapYBucketCondition,
+  heatmapYBucketing,
+  isPlainYField,
+} from "@/utils/dashboard/heatmapYAxis";
+import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
+import {
+  fieldPredicate,
   filtersSummary,
   filtersWhere,
   correlationConfigured,
@@ -340,6 +347,10 @@ export function usePanelDrilldown({
     return startTime && endTime ? { startTime, endTime } : null;
   };
 
+  const isCustomSqlHeatmap = (params: any): boolean =>
+    panelSchema.value.queryType !== "promql" &&
+    !!panelSchema.value.queries?.[sqlSeriesOrigin(params)?.panelQueryIndex ?? 0]?.customQuery;
+
   // A heatmap cell's value is [column index, row index, z]; its labels live on the axes of the grid its series is drawn in, its raw row values in extras.
   const heatmapCellValues = (params: any): { column: any; row: any } => {
     const options = panelData?.value?.options;
@@ -348,8 +359,9 @@ export function usePanelDrilldown({
     const [column, row] = Array.isArray(params?.value) ? params.value : [];
     const yAxisIndex = series?.yAxisIndex ?? 0;
     const rawRow = panelData?.value?.extras?.heatmapRowValues?.[yAxisIndex]?.[row];
-    // A time column is its start in epoch ms, as state timelines give it: a formatted time has a space a URL cannot carry.
-    const columnRange = heatmapColumnRange(params);
+    // A time column is its start in epoch ms, because a formatted time has a space a URL cannot carry.
+    // Custom SQL columns only sometimes have such times, so they always keep their label.
+    const columnRange = isCustomSqlHeatmap(params) ? null : heatmapColumnRange(params);
     return {
       column: columnRange
         ? columnRange.startTime / 1000
@@ -517,19 +529,61 @@ export function usePanelDrilldown({
   const columnRefName = (ref: SqlColumnRef | undefined): string | undefined =>
     typeof ref?.column === "string" ? ref.column : ref?.column?.expr?.value;
 
-  // The breakdown alias names a query output; only one that is a bare stream column can be filtered.
-  const breakdownSourceColumn = (
+  // A field alias names a query output; only one that is a bare stream column can be filtered.
+  const sourceColumn = (
     columns: SqlSelectColumn[] | undefined,
     field: BreakdownField | undefined,
-  ): string | undefined => {
+  ): { table?: string | null; name: string } | undefined => {
     if (!field?.alias || field.isDerived) return undefined;
     const selected = (columns ?? []).find(
       (column) => (column?.as ?? columnRefName(column?.expr)) === field.alias,
     );
     if (selected?.expr?.type !== "column_ref") return undefined;
     const name = columnRefName(selected.expr);
-    if (!name) return undefined;
-    return selected.expr.table ? `${selected.expr.table}.${name}` : name;
+    return name ? { table: selected.expr.table, name } : undefined;
+  };
+
+  const breakdownSourceColumn = (
+    columns: SqlSelectColumn[] | undefined,
+    field: BreakdownField | undefined,
+  ): string | undefined => {
+    const column = sourceColumn(columns, field);
+    return column?.table ? `${column.table}.${column.name}` : column?.name;
+  };
+
+  const isPlainSelect = (ast: any): boolean =>
+    !ast.with &&
+    !ast._next &&
+    !ast.set_op &&
+    Array.isArray(ast.from) &&
+    ast.from.length === 1 &&
+    !ast.from[0]?.expr;
+
+  const heatmapRowFilter = (
+    ast: any,
+    querySource: QuerySource | null,
+    params: any,
+  ): string | undefined => {
+    const query = querySource ? panelSchema.value.queries[querySource.panelQuery] : undefined;
+    const field = query?.fields?.y?.[0];
+    const { row } = heatmapCellValues(params);
+    // Only one plain SELECT is sure to name columns of the stream the logs come from.
+    if (!field || row === undefined || !isPlainSelect(ast)) return undefined;
+
+    const qualifier = (table: string | null | undefined) =>
+      table ? `${quoteSqlIdentifierIfNeeded(table)}.` : "";
+    const column = sourceColumn(ast.columns, field);
+    if (column) {
+      return qualifier(column.table) + fieldPredicate({ field: column.name, value: row });
+    }
+    const bucketing = heatmapYBucketing(panelSchema.value.config);
+    if (query.customQuery !== false || !isPlainYField(field) || !bucketing) return undefined;
+    const { field: name, streamAlias } = field.args[0].value;
+    return heatmapYBucketCondition(
+      qualifier(streamAlias) + quoteSqlIdentifierIfNeeded(name),
+      row,
+      bucketing.bucket,
+    );
   };
 
   const buildWhereClause = (ast: any, breakdownCondition?: string): string => {
@@ -841,7 +895,9 @@ export function usePanelDrilldown({
   const sqlSeriesOrigin = (
     params: any,
   ): { resultIndex: number; panelQueryIndex: number } | null => {
-    const position = pointTag(params, "_queryIndex");
+    // A heatmap with one query drawn is not merged, so its series has no number.
+    const untagged = panelSchema.value?.type === "heatmap" ? 0 : undefined;
+    const position = pointTag(params, "_queryIndex") ?? untagged;
     if (panelSchema.value?.queryType === "promql" || typeof position !== "number") return null;
     const resultIndex = sqlResultIndex ? sqlResultIndex(position) : position;
     if (resultIndex === undefined) return null;
@@ -979,15 +1035,7 @@ export function usePanelDrilldown({
     if (!parser) await importSqlParser();
     const ast = parseSelectColumns(sql);
     if (!ast) return "unparsed";
-    const from = ast.from;
-    const plain =
-      !ast.with &&
-      !ast._next &&
-      !ast.set_op &&
-      Array.isArray(from) &&
-      from.length === 1 &&
-      !from[0]?.expr;
-    return plain ? "plain" : "nested";
+    return isPlainSelect(ast) ? "plain" : "nested";
   };
 
   // A logs panel's WHERE comes from result_schema, which a failed lookup, a non-plain query or an unparsed SELECT leaves incomplete.
@@ -1717,7 +1765,11 @@ export function usePanelDrilldown({
         const seriesIndex = drilldownParams[0]?.seriesIndex;
         const clickedSeries: SeriesQueryRef | undefined =
           seriesIndex !== undefined ? panelData.value?.options?.series?.[seriesIndex] : undefined;
-        const querySource = seriesQuerySource(clickedSeries);
+        const heatmapOrigin =
+          queryDetails.type === "heatmap" ? sqlSeriesOrigin(drilldownParams[0]) : null;
+        const querySource = heatmapOrigin
+          ? { run: heatmapOrigin.resultIndex, panelQuery: heatmapOrigin.panelQueryIndex }
+          : seriesQuerySource(clickedSeries);
         const { originalQuery, streamName, streamType } =
           getOriginalQueryAndStream(queryDetails, metadata, querySource ?? undefined) || {};
         if (!originalQuery || !streamName) return;
@@ -1767,11 +1819,16 @@ export function usePanelDrilldown({
           const breakdownValue = uniqueSeriesName;
           const isOthersBucket = breakdownValue === OTHERS_BREAKDOWN_VALUE;
 
-          const whereClause = buildWhereClause(
-            ast,
+          const isHeatmap = queryDetails.type === "heatmap";
+          const seriesFilter =
             breakdownColumn && breakdownValue !== undefined && !isOthersBucket
               ? breakdownFilter(breakdownColumn, breakdownValue, !!(segment || cell))
-              : undefined,
+              : undefined;
+          // The row filter must narrow the whole panel WHERE, not only its last OR branch.
+          if (isHeatmap && ast.where?.operator === "OR") ast.where.parentheses = true;
+          const whereClause = buildWhereClause(
+            ast,
+            isHeatmap ? heatmapRowFilter(ast, querySource, drilldownParams[0]) : seriesFilter,
           );
 
           modifiedQuery = `SELECT * FROM "${streamName}"${aliasClause} ${whereClause}`;
@@ -2042,12 +2099,16 @@ export function usePanelDrilldown({
           // always, go to view dashboard page
           currentUrl += "/dashboards/view?";
 
-          // if pass all variables in url
-          currentUrl += drilldownData.data.passAllVariables
-            ? new URLSearchParams(passedQuery).toString()
-            : "";
-
           const url = new URL(currentUrl);
+
+          // The router holds a repeated key as an array, and new URLSearchParams(query) would join it into one value.
+          if (drilldownData.data.passAllVariables) {
+            Object.entries(passedQuery).forEach(([key, value]) => {
+              (Array.isArray(value) ? value : [value]).forEach((item) =>
+                url.searchParams.append(key, item),
+              );
+            });
+          }
 
           // set variables provided by user
           drilldownData.data.variables.forEach((variable: any) => {
@@ -2277,7 +2338,6 @@ export function usePanelDrilldown({
     hidePopupsAndOverlays,
     parser,
     interval,
-    intervalMicro,
     drilldownColumnAliases,
     drilldownAllColumns,
     // Per-column drilldown target, join-aware: the row's own query first, then any query.

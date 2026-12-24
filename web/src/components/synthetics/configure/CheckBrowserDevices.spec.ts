@@ -86,10 +86,6 @@ describe("CheckBrowserDevices", () => {
       });
     });
 
-    it("should render the component", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render the title", () => {
       expect(wrapper.text()).toContain("synthetics.browserDevices.title");
     });

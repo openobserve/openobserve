@@ -23,11 +23,14 @@ import type { FunnelNotice } from "./convertFunnelData";
 import type { FlameGraphNotice } from "./convertFlameGraphPanelData";
 import type { BoxplotNotice } from "./convertBoxplotData";
 import type { HostmapNotice } from "./convertHostmapData";
+import type { HeatmapNotice } from "./heatmapDefaults";
 import type { PanelDiagnostics, SeriesLimitInfo } from "./panelDiagnostics";
 
 export type PanelNoticeId =
   | "function-error"
   | "series-cap"
+  | "heatmap-limit"
+  | "duplicate-rows"
   | "unmatched-regions"
   | "unmapped-text"
   | "ignored-queries"
@@ -64,6 +67,7 @@ export interface PanelNoticeInput {
   flameGraphNotice?: FlameGraphNotice | null;
   boxplotNotice?: BoxplotNotice | null;
   hostmapNotice?: HostmapNotice | null;
+  heatmapNotice?: HeatmapNotice | null;
   serverPartial?: boolean;
   partialReasons?: string[];
   interrupted?: boolean;
@@ -263,6 +267,34 @@ export const buildPanelNotices = (input: PanelNoticeInput, t: TranslateFn): Pane
   }
 
   if (input.seriesLimit || input.seriesLimitMessage) notices.push(seriesCapNotice(input, t));
+
+  const heatmapLimits = input.heatmapNotice?.limits ?? [];
+  if (heatmapLimits.length) {
+    notices.push({
+      id: "heatmap-limit",
+      tone: "warning",
+      icon: "grid-on",
+      chipLabel: t("dashboard.panelErrorButtons.displayCapChip"),
+      title: t("dashboard.panelErrorButtons.displayCapTitle"),
+      body: raw(heatmapLimits.join(". ")),
+      details: [],
+    });
+  }
+
+  const duplicateRows = input.heatmapNotice?.duplicateRows ?? 0;
+  if (duplicateRows) {
+    notices.push({
+      id: "duplicate-rows",
+      tone: "warning",
+      icon: "content-copy",
+      chipLabel: t("dashboard.panelErrorButtons.duplicateRowsTitle"),
+      title: t("dashboard.panelErrorButtons.duplicateRowsTitle"),
+      body: t("dashboard.utils.heatmapDuplicateCells", {
+        count: addCommasToNumber(duplicateRows),
+      }),
+      details: [],
+    });
+  }
 
   if (input.regionJoin) notices.push(unmatchedRegionsNotice(input.regionJoin, t));
 

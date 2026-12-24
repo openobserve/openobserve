@@ -65,20 +65,6 @@ export const ALL_MODULES_ICON: IconName = "checklist";
 /** Stream types are type-level children of `stream`, opened from the Streams module like folders. */
 export const STREAM_PARENT_KEY = "stream";
 
-export const GROUP_ORDER: ModuleGroupId[] = [
-  "data",
-  "dashboards",
-  "alerting",
-  "pipelines",
-  "monitoring",
-  "security",
-  "ai",
-  "fleet",
-  "access",
-  "platform",
-  "other",
-];
-
 /** The assistant's own modules sit next to alerting; LLM observability stays with the data tools. */
 export const GROUP_ORDER_V2: ModuleGroupId[] = [
   "data",

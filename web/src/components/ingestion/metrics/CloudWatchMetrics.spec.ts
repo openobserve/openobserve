@@ -85,11 +85,6 @@ describe("CloudWatchMetrics", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should mount component successfully", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("cloudwatchMetrics");
@@ -470,14 +465,6 @@ describe("CloudWatchMetrics", () => {
         },
       });
       wrapper = createWrapper({}, emptyStore);
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle invalid props gracefully", () => {
-      wrapper = createWrapper({
-        currOrgIdentifier: null,
-        currUserEmail: null,
-      });
       expect(wrapper.exists()).toBe(true);
     });
 

@@ -102,16 +102,3 @@ export const setCachedTranslation = (cacheKey: string, data: StackTraceFrame[]):
     }
   }
 };
-
-// Clear all cache entries (useful for testing or manual cache invalidation)
-export const clearCache = (): void => {
-  translationCache.clear();
-};
-
-// Get cache statistics
-export const getCacheStats = () => {
-  return {
-    size: translationCache.size,
-    entries: Array.from(translationCache.keys()),
-  };
-};

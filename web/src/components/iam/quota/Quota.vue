@@ -516,7 +516,6 @@ export default defineComponent({
       isApiLimitsLoading,
       apiLimitsForbidden,
     } = useRateLimiter();
-    const rolesColumns = ref<any[]>([]);
     const activeType = ref("table");
     const activeTimeUnit = ref<string>("second");
 
@@ -745,13 +744,10 @@ export default defineComponent({
     const fileListToDisplay = ref<string>("");
     const uploadingRules = ref<boolean>(false);
     const uploadError = ref<string>("");
-    const focusedInputId = ref<any>(null);
     const expandedRow = ref<string | null>(null);
     const roleLevelModuleRows = ref<any[]>([]);
-    const roleLevelLoading = ref<boolean>(false);
 
     const selectedApiCategory = ref<any>(null);
-    const rolesToBeDisplayed = ref<any[]>([]);
     const isApiCategoryLoading = ref<boolean>(false);
     const filteredRoleLevelModuleRows = ref<any[]>([]);
     const showConfirmDialogTabSwitch = ref(false);
@@ -763,7 +759,6 @@ export default defineComponent({
     const nextType = ref<string | null>(null);
     const showConfirmDialogTypeSwitch = ref(false);
     const isSaving = ref<boolean>(false);
-    const filteredApiCategoryToDisplayOptions = ref<any[]>([]);
     const apiCategories = ref<any[]>([]);
 
     const roleTarget = computed(() =>
@@ -1015,23 +1010,6 @@ export default defineComponent({
     // The header is drawn before an organization is chosen, so the table never mounts without columns.
     const generateColumns = () => apiLimitsColumns.value;
 
-    const downloadTemplate = async () => {
-      try {
-        const response = await ratelimitService.download_template(selectedOrganization.value.value);
-        const jsonData = JSON.stringify(response.data, null, 2);
-        const url = window.URL.createObjectURL(new Blob([jsonData], { type: "application/json" }));
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `rate_limit_template_${selectedOrganization.value.label}.json`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        window.URL.revokeObjectURL(url);
-      } catch (error) {
-        console.log(error);
-      }
-    };
-
     const uploadTemplate = async () => {
       const combinedJson = await convertUploadRulesToJson(uploadedRules.value);
       try {
@@ -1095,18 +1073,7 @@ export default defineComponent({
       }
       return combinedJson;
     };
-    const closeBulkUpdate = () => {
-      isBulkUpdate.value = false;
-      uploadedRules.value = null;
-      uploadError.value = "";
-    };
-    const onFocus = (row: any) => {
-      focusedInputId.value = generateUniqueId(row);
-    };
 
-    const generateUniqueId = (row: any) => {
-      return row.api_group_name + "_" + row.api_group_operation;
-    };
     const selectRole = async (name: string) => {
       targetRevision++;
       expandedRow.value = name === expandedRow.value ? null : name;
@@ -1226,19 +1193,6 @@ export default defineComponent({
       showConfirmDialogTypeSwitch.value = false;
       switchType(type);
     };
-    //this is used to search the api categories that is there role-limit
-    //we do have multiple api categories so we need to filter them based on the search query
-    const filterApiCategoriesToDisplayOptions = (val: any, update: any) => {
-      if (val.length > 0) {
-        update();
-        filteredApiCategoryToDisplayOptions.value = apiCategories.value.filter((role: any) =>
-          role.label.toLowerCase().includes(val.toLowerCase()),
-        );
-      } else {
-        update();
-        filteredApiCategoryToDisplayOptions.value = apiCategories.value;
-      }
-    };
     const handleExpandedChange = (ids: string[]) => {
       const target = ids[0] ?? expandedRow.value;
       const row = rolesLimitRows.value.find((role) => role.role_name === target);
@@ -1304,7 +1258,6 @@ export default defineComponent({
     };
 
     return {
-      raw,
       isDark,
       t,
       selectedOrganization,
@@ -1318,9 +1271,7 @@ export default defineComponent({
       editTable,
       searchQuery,
       rolesLimitRows,
-      rolesColumns,
       apiLimitsRows,
-      apiLimitsColumns,
       editTableWithInput,
       store,
       handleInputChange,
@@ -1330,31 +1281,18 @@ export default defineComponent({
       isEdited,
       generateColumns,
       loading,
-      isBulkUpdate,
-      outlinedFileDownload: "file-download",
-      outlinedFileUpload: "file-upload",
       uploadedRules,
-      outlinedInsertDriveFile: "insert-drive-file",
       getImageURL,
-      fileListToDisplay,
-      downloadTemplate,
       uploadTemplate,
-      uploadError,
       uploadingRules,
-      closeBulkUpdate,
-      focusedInputId,
-      onFocus,
-      generateUniqueId,
       roleLimitsColumns,
       triggerExpand,
       expandedRow,
       roleLevelModuleRows,
-      roleLevelLoading,
       getRoleLimitsByOrganization,
       selectedApiCategory,
       handleOrgSelect,
       handleApiCategorySelect,
-      rolesToBeDisplayed,
       isApiCategoryLoading,
       filteredRoleLevelModuleRows,
       restrictToNumbers,
@@ -1376,15 +1314,9 @@ export default defineComponent({
       discardChangesTypeSwitch,
       queryEditorRef,
       isSaving,
-      filteredApiCategoryToDisplayOptions,
-      filterApiCategoriesToDisplayOptions,
       organizationToDisplay,
-      filterModulesBasedOnCategory,
       // Expose internals for unit tests
       apiCategories,
-      validateChanges,
-      transformData,
-      convertUploadRulesToJson,
       isRoleLimitsLoading,
       isApiLimitsLoading,
       apiLimitsForbidden,
@@ -1393,7 +1325,6 @@ export default defineComponent({
       activeTimeUnit,
       timeUnitTabs,
       updateTimeUnit,
-      getTimeUnitLabel,
       apiLimitCrudColumnIds,
       roleLimitCrudColumnIds,
       handleExpandedChange,

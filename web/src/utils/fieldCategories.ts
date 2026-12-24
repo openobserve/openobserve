@@ -28,8 +28,6 @@ import { gt, type I18nKey } from "@/types/i18n";
 import type { FieldAlias } from "@/services/service_streams";
 import type { FieldGroupingConfig } from "@/composables/useServiceCorrelation";
 
-export type StreamType = "logs" | "traces" | "metrics" | string;
-
 // ---------------------------------------------------------------------------
 // Fallback group keys
 // ---------------------------------------------------------------------------
@@ -38,8 +36,6 @@ export const CATEGORY = {
   PINNED: "pinned",
   OTHER: "other",
 } as const;
-
-export type Category = (typeof CATEGORY)[keyof typeof CATEGORY];
 
 // Labels for the fixed bucket keys — these never come from the remote config.
 // Translated entries are getters: this object is module scope, so a resolved

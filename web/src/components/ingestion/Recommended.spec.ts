@@ -62,19 +62,6 @@ describe("Recommended", () => {
     vi.clearAllMocks();
   });
 
-  it("should render the component", () => {
-    const wrapper = mount(Recommended, {
-      global: {
-        plugins: [i18n, store, router],
-        stubs: {
-          "router-view": true,
-        },
-      },
-    });
-
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should render splitter component", () => {
     const wrapper = mount(Recommended, {
       global: {

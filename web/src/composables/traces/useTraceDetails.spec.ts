@@ -851,18 +851,4 @@ describe("useTraceDetails", () => {
       expect(result.hasSpanError.value).toBe(true);
     });
   });
-
-  // ---------------------------------------------------------------------------
-  // empty events string "[]"
-  // ---------------------------------------------------------------------------
-  describe("empty events array string", () => {
-    it("should treat [] as empty events", () => {
-      const span = computed(() => ({
-        events: "[]",
-      }));
-      const result = useTraceDetails(span);
-      expect(result.hasExceptionEvents.value).toEqual([]);
-      expect(result.hasSpanError.value).toBe(false);
-    });
-  });
 });

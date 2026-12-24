@@ -125,11 +125,6 @@ async function mountComp(props: Record<string, any> = {}) {
 }
 
 describe("ImportSemanticGroupsDrawer - rendering", () => {
-  it("renders without errors", async () => {
-    const w = await mountComp();
-    expect(w.exists()).toBe(true);
-  });
-
   it("renders the file input", async () => {
     const w = await mountComp();
     expect(w.find('[data-test="semantic-groups-import-file-drawer"]').exists()).toBe(true);

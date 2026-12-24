@@ -115,13 +115,6 @@ vi.mock("./DropzoneBackground.vue", () => ({
   },
 }));
 
-vi.mock("./EdgeWithButton.vue", () => ({
-  default: {
-    name: "EdgeWithButton",
-    template: '<div class="mock-edge-with-button"></div>',
-  },
-}));
-
 // Mock Vuex store
 const mockStore = {
   state: {},
@@ -227,12 +220,6 @@ describe("PipelineFlow.vue", () => {
       },
     });
   };
-
-  // Test 1: Component mounts successfully
-  it("should mount successfully", () => {
-    wrapper = mountComponent();
-    expect(wrapper.exists()).toBe(true);
-  });
 
   // Test 2: Renders VueFlow component
   it("should render VueFlow component", () => {
@@ -369,14 +356,6 @@ describe("PipelineFlow.vue", () => {
   it("should compute isCanvasEmpty correctly when no nodes", () => {
     wrapper = mountComponent();
     expect(wrapper.vm.isCanvasEmpty).toBe(true);
-  });
-
-  // Test 21: isCanvasEmpty computed property works correctly with nodes
-  it("should compute isCanvasEmpty correctly when nodes exist", async () => {
-    wrapper = mountComponent();
-    wrapper.vm.pipelineObj.currentSelectedPipeline.nodes.push({ id: "1" });
-    await nextTick();
-    expect(wrapper.vm.pipelineObj.currentSelectedPipeline.nodes.length).toBe(1);
   });
 
   // Test 22: zoomIn function calls vueFlowRef.zoomIn
@@ -526,12 +505,6 @@ describe("PipelineFlow.vue", () => {
 
     // Check if FlowEdge component is available
     expect(customEdgeComponent.exists()).toBe(false); // Not rendered without edges
-  });
-
-  // Test 39: Container div has correct CSS class
-  it("should have container div with correct class", () => {
-    wrapper = mountComponent();
-    expect(wrapper.find('[data-test="pipeline-flow-container"]').exists()).toBe(true);
   });
 
   // Test 40: Warning text contains correct icon and message

@@ -76,6 +76,7 @@ const draftOf = (patch: (form: AddCipherKeyForm) => void): AddCipherKeyForm => {
 interface CipherForm {
   state: { values: AddCipherKeyForm };
   setFieldValue: (name: string, value: unknown) => void;
+  handleSubmit: () => Promise<void>;
 }
 
 let router: Router;
@@ -420,5 +421,95 @@ describe("AddCipherKey drafts", () => {
     await flushPromises();
     expect(readEditorDraft(editScope)).toBeNull();
     expect(byTest("cipher-keys-payments_key-draft-dot")).toBeNull();
+  });
+
+  describe("while the saved key is loading", () => {
+    const body = () => byTest("add-cipher-key-form-body")!;
+    const saveButton = () => byTest("add-cipher-key-save-btn") as HTMLButtonElement;
+    const hold = (request: unknown) => {
+      let settle!: { resolve: (value: unknown) => void; reject: (reason: unknown) => void };
+      vi.mocked(request as () => Promise<unknown>).mockReturnValue(
+        new Promise((resolve, reject) => (settle = { resolve, reject })),
+      );
+      return settle;
+    };
+    const expectLocked = () => {
+      expect(body().hasAttribute("inert")).toBe(true);
+      expect(body().getAttribute("aria-busy")).toBe("true");
+      expect(saveButton().disabled).toBe(true);
+    };
+    const expectUnlocked = () => {
+      expect(body().hasAttribute("inert")).toBe(false);
+      expect(body().hasAttribute("aria-busy")).toBe(false);
+      expect(saveButton().disabled).toBe(false);
+    };
+
+    it("locks the fields and Save, then opens with the saved key", async () => {
+      const key = hold(service.get_by_name);
+      await mountPage({ action: "edit", name: "payments_key" });
+      expectLocked();
+      for (const field of ["add-cipher-key-name-input", "add-report-step1-continue-btn"])
+        expect(body().contains(byTest(field)!)).toBe(true);
+      expect(byTest("add-cipher-key-cancel-btn")!.closest("[inert]")).toBeNull();
+
+      await edit("name", "typed_early");
+      await edit("key.store.local", "dHlwZWQ=");
+      click("add-cipher-key-save-btn");
+      await form().handleSubmit();
+      await flushPromises();
+      expect(service.update).not.toHaveBeenCalled();
+      expect(editor().exists()).toBe(true);
+
+      key.resolve({ data: savedKey() });
+      await flushPromises();
+      expectUnlocked();
+      expect(form().state.values).toMatchObject({
+        name: "payments_key",
+        key: { store: { local: savedKey().key.store.local } },
+      });
+      await edit("key.mechanism.type", "tink_keyset");
+      click("add-cipher-key-save-btn");
+      await vi.waitFor(() => expect(service.update).toHaveBeenCalledTimes(1));
+      expect(service.update.mock.calls[0][2]).toBe("payments_key");
+    });
+
+    it.each([403, 404, 500])("unlocks when the key fails to load with %i", async (status) => {
+      const key = hold(service.get_by_name);
+      await mountPage({ action: "edit", name: "payments_key" });
+      expectLocked();
+      key.reject({ status, response: { status, data: {} } });
+      await flushPromises();
+      expectUnlocked();
+    });
+
+    it("keeps the draft dialog usable and unlocks with the draft in the form", async () => {
+      const stored = savedKey();
+      stored.key.store.local = "";
+      stored.key.mechanism.type = "tink_keyset";
+      writeEditorDraft(editScope, { data: stored, redactedPaths: ["/key/store/local"] });
+      await mountPage({ action: "edit", name: "payments_key" });
+      expect(byTest("editor-draft-restore-dialog")!.closest("[inert]")).toBeNull();
+      expectLocked();
+      click("editor-draft-continue");
+      await flushPromises();
+      expectUnlocked();
+      expect(form().state.values.key.mechanism.type).toBe("tink_keyset");
+    });
+
+    it("Cancel closes without asking", async () => {
+      hold(service.get_by_name);
+      await mountPage({ action: "edit", name: "payments_key" });
+      expectLocked();
+      await clickCancel();
+      expect(editor().exists()).toBe(false);
+      expect(byTest("editor-draft-leave-dialog")).toBeNull();
+    });
+
+    it("never locks a new key", async () => {
+      writeEditorDraft(newScope, { data: draftOf((f) => (f.name = "from_draft")) });
+      await mountPage({ action: "add" });
+      expect(byTest("editor-draft-restore-dialog")).not.toBeNull();
+      expectUnlocked();
+    });
   });
 });

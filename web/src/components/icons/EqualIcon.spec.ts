@@ -12,11 +12,6 @@ describe("EqualIcon.vue", () => {
   const createWrapper = () => mount(EqualIcon, { global: { plugins: [] } });
 
   describe("Component Rendering", () => {
-    it("renders the component correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("has correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("EqualIcon");
@@ -56,11 +51,6 @@ describe("EqualIcon.vue", () => {
   });
 
   describe("Vue 3 Integration", () => {
-    it("uses defineComponent correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.vm).toBeTruthy();
-    });
-
     it("has no reactive state", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$data).toEqual({});
@@ -97,11 +87,6 @@ describe("EqualIcon.vue", () => {
     it("renders at the SVG root level", () => {
       wrapper = createWrapper();
       expect(wrapper.element.tagName).toBe("svg");
-    });
-
-    it("supports CSS color inheritance via currentColor", () => {
-      wrapper = createWrapper();
-      expect(wrapper.find("path").attributes("fill")).toBe("currentColor");
     });
   });
 });

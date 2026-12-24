@@ -182,7 +182,6 @@
       "addSource": "Add a stream as a source",
       "removeSource": "Remove from sources",
       "autoSource": "Selected automatically: {label}, {n}% match",
-      "nameSource": "Selected because its name looks like a security source",
       "autoTag": "auto",
       "suggested": "Suggested",
       "suggestedSource": "Looks like {label} ({n}% match)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "The timeline and severity breakdown follow the builder filters. Switch back to Builder to see them for this search.",
       "noStreamTitle": "No streams to search",
       "noStreamHint": "Ingest security logs to start hunting. Streams appear here as soon as data arrives.",
-      "showingOf": "Showing latest {shown} of {total} events",
       "count": "{n} event | {n} events",
       "hideTimeline": "Hide timeline",
       "showTimeline": "Show timeline",
@@ -233,7 +231,6 @@
       "searchFailed": "Search failed",
       "cancel": "Cancel",
       "cancelled": "Search cancelled",
-      "latestCount": "Latest {n} matching event | Latest {n} matching events",
       "sql": "SQL",
       "invertFilter": "Switch between include and exclude",
       "timeColumnAlwaysShown": "Always shown as the Time column",
@@ -385,7 +382,6 @@
         "evaluation": "Evaluation took",
         "windowRange": "Evaluated window",
         "group": "Group",
-        "error": "Error",
         "evaluatedAt": "Evaluated at"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "Cases",
       "subtitle": "Correlated firings, triaged to a verdict",
       "eyebrow": "Case",
-      "search": "Filter this page by title, id, assignee or entity",
       "refresh": "Refresh",
       "loadError": "Could not load cases",
       "openError": "Could not open the case",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "Priority",
         "title": "Case",
-        "entity": "Entity",
         "status": "Status",
         "alerts": "Alerts",
         "assignee": "Owner",
@@ -639,7 +633,6 @@
         "loadFailed": "Could not load the case settings",
         "saveFailed": "Could not save the case settings",
         "wholeNumber": "Enter a whole number",
-        "range": "Enter a value from 0 to {max}",
         "quietAfterHours": "Show “No new alerts” after",
         "quietAfterHoursHint": "Last seen reads “No new alerts · N d” once a case has had no alert for this long. Its status does not change; the next alert clears it.",
         "autoCloseLowPriorityDays": "Close quiet P3/P4 cases after",
@@ -736,7 +729,6 @@
         "error": "Couldn't suppress similar alerts",
         "noEntity": "Suppress similar is unavailable: this case names no host, user or address"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Close as benign and suppress",
       "moreActions": "More actions",
       "noEvidence": "No matching events were found for this firing.",
@@ -1111,7 +1103,6 @@
         "hours": "{n}h ago",
         "days": "{n}d ago"
       },
-      "firingsError": "Could not load firing history",
       "firingsErrorBanner": "Firing counts are unavailable: {reason}",
       "validation": {
         "positive": "Must be at least 1 minute",
@@ -1616,8 +1607,7 @@
       "stat": {
         "critical": "Critical risk",
         "high": "High risk",
-        "medium": "Medium risk",
-        "all": "Users analyzed"
+        "medium": "Medium risk"
       },
       "signal": {
         "volume": "Volume spike",
@@ -1673,7 +1663,6 @@
       "currentPartial": "The current window returned partial data; counts may be low.",
       "limited": "{stream}: ~{rows} rows in {window} and its {baseline} baseline. Reading only the last {slice} and the {slice} before the window, so first-seen, new-IP and unusual-hours signals are not evaluated, nor volume and failure-rate signals for its users.",
       "limitedMany": "{n} large sources are read over only the last {slice} of {window} and the {slice} before it, not the full {baseline} baseline, so first-seen, new-IP and unusual-hours signals are not evaluated for them, nor volume and failure-rate signals for their users: {streams}",
-      "provisional": "Still reading sources: first-seen, new-IP and unusual-hours signals appear once every source has answered.",
       "limitedTag": "Last {slice}",
       "limitedTagHint": "Some of this user's events come from a source too large for the full window; those are counted over the last {slice} only.",
       "excluded": "Left out (their data could not be read in both windows): {streams}.",
@@ -1860,7 +1849,6 @@
     },
     "sources": {
       "title": "Data Sources",
-      "comingSoon": "Guided onboarding with OCSF normalization templates is coming. Until then, ingest security logs as any stream; the Events page identifies and normalizes them automatically.",
       "subtitle": "Attach an OCSF pack to normalize a stream at ingest, or include it as a security source as-is.",
       "colStream": "Stream",
       "colSourceType": "Source type",

@@ -210,15 +210,6 @@ describe("FunctionList", () => {
   });
 
   describe("Component Rendering", () => {
-    it("should render the component", async () => {
-      const wrapper = mount(FunctionList, {
-        global: { plugins: [i18n, store, router], stubs: globalStubs },
-      });
-
-      expect(wrapper.exists()).toBe(true);
-      await flushPromises();
-    });
-
     it("should render the add function button", async () => {
       const wrapper = mount(FunctionList, {
         global: { plugins: [i18n, store, router], stubs: globalStubs },

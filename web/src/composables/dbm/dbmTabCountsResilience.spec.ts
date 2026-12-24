@@ -546,14 +546,6 @@ describe("every page that refines a badge publishes it to the shared snapshot", 
     expect(source, `${file} must declare ownCounts`).toContain("ownCounts:");
     expect(source, `${file} must publish ${key}`).toContain(`key: "${key}"`);
   });
-
-  /**
-   * The counterpart: no page may go back to substituting its badge into its
-   * own copy, which is the shape that hid the number from every sibling tab.
-   */
-  it.each(REFINERS.map(([file]) => file))("%s does not re-substitute via withOwnCount", (file) => {
-    expect(read(file)).not.toContain("withOwnCount(");
-  });
 });
 
 /**

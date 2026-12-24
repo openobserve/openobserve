@@ -19,7 +19,6 @@ import type {
   SegmentedBarVariant,
 } from "@/lib/data/SegmentedBar/OSegmentedBar.types";
 import type {
-  OrgOverview,
   OverviewAlertLevel,
   OverviewAlertsData,
   OverviewFiringAlert,
@@ -213,13 +212,6 @@ export function firingRows(alerts: OverviewAlertsData | undefined): OverviewFiri
 export function firingTotal(alerts: OverviewAlertsData | undefined): number {
   if (!alerts?.firing_by_level) return firingCount(alerts);
   return ALERT_LEVELS.reduce((sum, level) => sum + levelCount(alerts, level), 0);
-}
-
-export function levelTone(level: OverviewAlertLevel): "error" | "warning" | "success" | "neutral" {
-  if (level === "critical") return "error";
-  if (level === "warning") return "warning";
-  if (level === "ok") return "success";
-  return "neutral";
 }
 
 export type HealthTone = "error" | "warning" | "info" | "neutral" | "success";

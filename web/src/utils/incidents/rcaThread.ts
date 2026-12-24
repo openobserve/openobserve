@@ -15,7 +15,7 @@
 
 // Display helpers for the investigation thread of an RCA run.
 
-import { gt, raw, type I18nKey, type I18nText } from "@/types/i18n";
+import { gt, type I18nKey, type I18nText } from "@/types/i18n";
 import { formatTimestampInTimezone } from "@/utils/date";
 import { userLocalPart } from "@/utils/incidents/rcaCell";
 import { rcaSteerStatusLabel } from "@/utils/incidents/rcaSteering";
@@ -88,13 +88,6 @@ export function rcaTriggerLabel(trigger: RcaTrigger, startedBy: string): I18nTex
     case "legacy":
       return gt("alerts.incidents.rcaRun.trigger.legacy");
   }
-}
-
-/** Label of a stage by its id; an unknown id shows as written. */
-export function rcaStageLabel(stage: string): I18nText {
-  return Object.hasOwn(RCA_STAGE_LABEL_KEYS, stage)
-    ? gt(RCA_STAGE_LABEL_KEYS[stage as RcaStage])
-    : raw(stage);
 }
 
 /** Duration with seconds kept: "0.3s", "12s", "4m12s", "2m03s", "1h05m". */

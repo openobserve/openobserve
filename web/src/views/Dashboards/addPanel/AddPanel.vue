@@ -593,19 +593,11 @@ export default defineComponent({
     let variablesData: any = reactive({});
     const { registerAiChatHandler, removeAiChatHandler } = useAiChat();
     const { getStream } = useStreams(t);
-    const seriesData = ref([]);
     const shouldRefreshWithoutCache = ref(false);
 
     // Warning messages
-    const maxQueryRangeWarning = ref("");
     const limitNumberOfSeriesWarningMessage = ref("");
     const errorMessage = ref("");
-
-    // to store and show when the panel was last loaded
-    const lastTriggeredAt = ref(null);
-    const handleLastTriggeredAtUpdate = (data: any) => {
-      lastTriggeredAt.value = data;
-    };
 
     // Get merged variables for the current panel from variablesManager
     // This holds the COMMITTED state - what the chart is currently using
@@ -613,24 +605,6 @@ export default defineComponent({
     const updatedVariablesData: any = reactive({
       isVariablesLoading: false,
       values: [],
-    });
-
-    // Computed property for LIVE merged variables (for HTML/Markdown editors)
-    // This includes global + tab + panel scoped variables with proper precedence
-    const liveVariablesData = computed(() => {
-      if (variablesManager && variablesManager.variablesData.isInitialized) {
-        const mergedVars = variablesManager.getVariablesForPanel(
-          currentPanelId.value,
-          currentTabId.value || "",
-        );
-        return {
-          isVariablesLoading: variablesManager.isLoading.value,
-          values: mergedVars,
-        };
-      } else {
-        // Fallback to variablesData
-        return variablesData;
-      }
     });
 
     // Helper function to update updatedVariablesData from variablesManager
@@ -1228,8 +1202,6 @@ export default defineComponent({
     let list = computed(function () {
       return [toRaw(store.state.currentSelectedDashboard)];
     });
-
-    const currentDashboard = toRaw(store.state.currentSelectedDashboard);
 
     /**
      * Retrieves the selected date from the query parameters.
@@ -2357,8 +2329,6 @@ export default defineComponent({
       if (on && isTimeChangePending.value) refreshDateTime();
     });
 
-    const isOutDated = computed(() => livePreview.isPending.value);
-
     const applyVariant = computed(() => {
       // Only enterprise can cancel a query, so only there does Apply turn into a red Cancel.
       if (config.isEnterprise === "true" && searchRequestTraceIds.value.length > 0) {
@@ -2575,8 +2545,6 @@ export default defineComponent({
       goBack,
       savePanelChangesToDashboard,
       runQuery,
-      expandedSplitterHeight,
-      currentDashboard,
       list,
       dashboardPanelData,
       chartData,
@@ -2589,13 +2557,10 @@ export default defineComponent({
       variablesDataUpdated,
       currentDashboardData,
       variablesData,
-      liveVariablesData,
       updatedVariablesData,
-      onSave,
       form,
       isSavingPanel,
       resetAggregationFunction,
-      isOutDated,
       store,
       dateTimePickerRef,
       showViewPanel,
@@ -2604,18 +2569,12 @@ export default defineComponent({
       panelTitle,
       onDataZoom,
       showTutorial,
-      queryParams: route.query as any,
-      initialVariableValues,
-      lastTriggeredAt,
-      handleLastTriggeredAtUpdate,
       searchRequestTraceIds,
-      cancelAddPanelQuery,
       disable,
       config,
       panelAutoName,
       setTimeForVariables,
       dateTimeForVariables,
-      seriesData,
       onApplyBtnClick,
       livePreview,
       isBuilderValidSilently,
@@ -2626,16 +2585,12 @@ export default defineComponent({
       applyVariant,
       applyTooltip,
       shouldRefreshWithoutCache,
-      maxQueryRangeWarning,
       limitNumberOfSeriesWarningMessage,
-      errorMessage,
       isAddVariableOpen,
       selectedVariableToEdit,
       handleOpenAddVariable,
       handleCloseAddVariable,
       handleSaveVariable,
-      currentTabId,
-      currentPanelId,
       panelEditorRef,
       dashboardDataForPanelEditor,
       submitPanel,

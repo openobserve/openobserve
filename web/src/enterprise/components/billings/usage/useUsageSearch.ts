@@ -124,5 +124,5 @@ export function useUsageSearch() {
     });
   };
 
-  return { search, cancel, cancelAll };
+  return { search, cancel };
 }

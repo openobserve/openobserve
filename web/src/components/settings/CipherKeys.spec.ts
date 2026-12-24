@@ -62,15 +62,6 @@ vi.mock("@/components/cipherkeys/AddCipherKey.vue", () => ({
   },
 }));
 
-vi.mock("@/components/shared/grid/Pagination.vue", () => ({
-  default: {
-    name: "Pagination",
-    template: "<div data-test='table-pagination'></div>",
-    props: ["scope", "pageTitle", "resultTotal", "perPageOptions", "position"],
-    emits: ["update:changeRecordPerPage"],
-  },
-}));
-
 vi.mock("@/components/shared/grid/NoData.vue", () => ({
   default: {
     name: "NoData",
@@ -153,11 +144,6 @@ const createWrapper = (props = {}, options = {}) => {
           template: "<div data-test-stub='add-cipher-key'></div>",
           emits: ["cancel:hideform"],
         },
-        Pagination: {
-          template: "<div data-test-stub='table-pagination'></div>",
-          props: ["scope", "pageTitle", "resultTotal", "perPageOptions", "position"],
-          emits: ["update:changeRecordPerPage"],
-        },
         NoData: {
           template: "<div data-test-stub='no-data'>No Data Available</div>",
         },
@@ -234,11 +220,6 @@ describe("CipherKeys", () => {
   });
 
   describe("Component mounting", () => {
-    it("should mount successfully", () => {
-      const wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render cipher keys list title", () => {
       const wrapper = createWrapper();
       // Title now lives in the standard OPageHeader (row 1).
@@ -632,15 +613,6 @@ describe("CipherKeys", () => {
     });
   });
 
-  describe("Pagination functionality", () => {
-    it("has page size options configured on OTable", () => {
-      const wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-      // Page size options are passed as :page-size-options="[20, 50, 100, 250, 500]" on OTable
-      // Verified by component mounting successfully with those props
-    });
-  });
-
   describe("Table columns", () => {
     it("should have correct table columns configuration", () => {
       const wrapper = createWrapper();
@@ -707,19 +679,6 @@ describe("CipherKeys", () => {
       const wrapper = createWrapper();
 
       expect(wrapper.find(".app-page-header h1").exists()).toBe(true);
-    });
-
-    it("should render action buttons with proper data-test attributes", async () => {
-      createWrapper();
-      await nextTick();
-
-      // These would be rendered in the actual table slots
-      const testRow = { name: "test-key-1" };
-      const editTestAttr = `cipherkey-list-${testRow.name}-update`;
-      const deleteTestAttr = `cipherkey-list-${testRow.name}-delete`;
-
-      expect(editTestAttr).toBe("cipherkey-list-test-key-1-update");
-      expect(deleteTestAttr).toBe("cipherkey-list-test-key-1-delete");
     });
   });
 
