@@ -16,7 +16,10 @@
 //! The AI toolset presets, embedded from `config/prebuilt-ai-toolsets.json` and never read from
 //! disk.
 
-use std::{collections::HashSet, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::LazyLock,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -135,6 +138,7 @@ impl PrebuiltAiToolset {
                 authorize_url: option.authorize_url,
                 token_url: option.token_url,
                 scope: option.scope,
+                error_codes: option.error_codes.unwrap_or_default(),
             })
     }
 
@@ -155,11 +159,23 @@ impl PrebuiltAiToolset {
 }
 
 /// What a preset fills in for the OAuth authorization-code method; each part may be absent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PresetOAuthCode {
     pub authorize_url: Option<String>,
     pub token_url: Option<String>,
     pub scope: Option<String>,
+    /// The vendor's own token-endpoint `error` codes for a refused refresh, by what they mean.
+    pub error_codes: BTreeMap<String, RefusalState>,
+}
+
+/// What a refused token refresh means for the connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefusalState {
+    /// The grant is gone; someone has to sign in again.
+    ReconnectRequired,
+    /// The app or its credentials are wrong; retrying won't help until an admin fixes them.
+    Failed,
 }
 
 /// One way a preset offers to authenticate; it carries no secret.
@@ -172,6 +188,7 @@ struct PresetAuth {
     token_url: Option<String>,
     authorize_url: Option<String>,
     scope: Option<String>,
+    error_codes: Option<BTreeMap<String, RefusalState>>,
 }
 
 impl PresetAuth {
@@ -179,6 +196,12 @@ impl PresetAuth {
         if self.kind != "headers" && self.headers.is_some() {
             return Err(format!(
                 "`auth_options` type '{}' takes no `headers`",
+                self.kind
+            ));
+        }
+        if self.kind != "oauth_authorization_code" && self.error_codes.is_some() {
+            return Err(format!(
+                "`auth_options` type '{}' takes no `error_codes`",
                 self.kind
             ));
         }
@@ -210,6 +233,14 @@ impl PresetAuth {
             }
             // Both URLs stay optional: a preset for a per-customer host leaves them to the admin.
             "oauth_authorization_code" => {
+                // A refusal's code is matched trimmed, so a blank or padded one would never match.
+                let codes = self.error_codes.iter().flatten();
+                if codes
+                    .map(|(code, _)| code)
+                    .any(|c| c.is_empty() || c.trim() != c)
+                {
+                    return Err("`auth_options.error_codes` has a blank or padded code".to_string());
+                }
                 for (name, url) in [
                     ("token_url", &self.token_url),
                     ("authorize_url", &self.authorize_url),
@@ -329,7 +360,7 @@ mod tests {
                 "kubernetes"
             ]
         );
-        assert_eq!(loaded.revision, 5);
+        assert_eq!(loaded.revision, 6);
         assert!(
             loaded
                 .presets
@@ -510,9 +541,14 @@ mod tests {
     #[test]
     fn the_accessor_returns_each_preset_s_authorization_code_defaults() {
         let loaded = prebuilt_ai_toolsets();
+        // The refusal codes have their own test.
         let code = |id: &str| {
             let preset = loaded.presets.iter().find(|p| p.id == id).unwrap();
-            preset.oauth_authorization_code()
+            let code = preset.oauth_authorization_code()?;
+            Some(PresetOAuthCode {
+                error_codes: BTreeMap::new(),
+                ..code
+            })
         };
         for id in [
             "datadog",
@@ -529,6 +565,7 @@ mod tests {
                 authorize_url: Some(authorize.to_string()),
                 token_url: Some(token.to_string()),
                 scope: Some(scope.to_string()),
+                ..Default::default()
             })
         };
         assert_eq!(
@@ -564,11 +601,66 @@ mod tests {
         assert_eq!(
             code("servicenow"),
             Some(PresetOAuthCode {
-                authorize_url: None,
-                token_url: None,
-                scope: Some("mcp_server".to_string())
+                scope: Some("mcp_server".to_string()),
+                ..Default::default()
             })
         );
+    }
+
+    #[test]
+    fn slack_and_github_map_their_own_refusal_codes_and_the_rest_map_none() {
+        use RefusalState::{Failed, ReconnectRequired};
+        let codes = |id: &str| {
+            let preset = prebuilt_ai_toolsets().presets.iter().find(|p| p.id == id);
+            preset
+                .unwrap()
+                .oauth_authorization_code()
+                .unwrap()
+                .error_codes
+        };
+        let map = |pairs: &[(&str, RefusalState)]| -> BTreeMap<String, RefusalState> {
+            pairs.iter().map(|(c, s)| (c.to_string(), *s)).collect()
+        };
+        assert_eq!(
+            codes("slack"),
+            map(&[
+                ("invalid_refresh_token", ReconnectRequired),
+                ("invalid_client_id", Failed),
+                ("bad_client_secret", Failed),
+            ])
+        );
+        assert_eq!(
+            codes("github"),
+            map(&[
+                ("bad_refresh_token", ReconnectRequired),
+                ("incorrect_client_credentials", Failed),
+            ])
+        );
+        for id in ["gitlab", "linear", "pagerduty", "servicenow"] {
+            assert!(codes(id).is_empty(), "{id}");
+        }
+    }
+
+    #[test]
+    fn refusal_codes_take_only_known_states_and_only_on_the_authorization_code_method() {
+        let one = |auth: &str| options(&format!("[{auth}]"));
+        let loaded = one(r#"{"type": "oauth_authorization_code",
+                "error_codes": {"gone": "reconnect_required", "wrong_app": "failed"}}"#);
+        let codes = loaded[0].oauth_authorization_code().unwrap().error_codes;
+        assert_eq!(codes["gone"], RefusalState::ReconnectRequired);
+        assert_eq!(codes["wrong_app"], RefusalState::Failed);
+        for auth in [
+            r#"{"type": "oauth_authorization_code", "error_codes": {"x": "retry"}}"#,
+            r#"{"type": "oauth_authorization_code", "error_codes": {"x": "Failed"}}"#,
+            r#"{"type": "oauth_authorization_code", "error_codes": {"x": 1}}"#,
+            r#"{"type": "oauth_authorization_code", "error_codes": ["x"]}"#,
+            r#"{"type": "oauth_authorization_code", "error_codes": {"": "failed"}}"#,
+            r#"{"type": "oauth_authorization_code", "error_codes": {" x": "failed"}}"#,
+            r#"{"type": "oauth_client_credentials", "token_url": "https://a.example/t", "error_codes": {"x": "failed"}}"#,
+            r#"{"type": "headers", "headers": [{"name": "A"}], "error_codes": {"x": "failed"}}"#,
+        ] {
+            assert!(one(auth).is_empty(), "{auth}");
+        }
     }
 
     #[test]

@@ -93,14 +93,6 @@ export interface AlertSliPreview {
 
 export type SliType = "count" | "time_slice" | "alert";
 
-export interface SloDefinition {
-  sli_type: SliType;
-  config: Record<string, any>;
-  group_by?: string[] | null;
-  window_secs: number;
-  slice_interval_secs: number;
-}
-
 export interface Slo {
   id: string;
   org: string;

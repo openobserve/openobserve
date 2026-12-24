@@ -15,7 +15,7 @@
 
 import { raw, type I18nText, type I18nKey } from "@/types/i18n";
 
-import type { FieldAlias, StreamInfo } from "@/services/service_streams";
+import type { FieldAlias } from "@/services/service_streams";
 
 /**
  * Metric subject buttons — quick-select chips that sit alongside the existing
@@ -300,40 +300,4 @@ export function buildWorkloadChipDimensions(
  */
 export function streamMatchesPatterns(streamName: string, patterns: RegExp[]): boolean {
   return patterns.some((p) => p.test(streamName));
-}
-
-export type SubjectSelectionState = "all" | "partial" | "none";
-
-/**
- * Compute the selection state of a subject button within a given pool of
- * streams (typically the streams in one Network/Infra/Others group). The
- * relevant pool is the subset of `groupStreams` whose names match the
- * button's patterns; the state then reflects how many of those relevant
- * streams are currently selected.
- *
- * Returns:
- *  - "all"     — every relevant stream is selected
- *  - "partial" — some relevant streams are selected
- *  - "none"    — no relevant stream is selected, OR no relevant stream exists
- *
- * A "none" state with no relevant streams should be rendered as disabled by
- * the caller (use `relevantCount === 0` to disambiguate).
- */
-export function getSubjectSelectionState(
-  button: SubjectButton,
-  groupStreams: StreamInfo[],
-  selectedStreams: StreamInfo[],
-): { state: SubjectSelectionState; relevantCount: number } {
-  const selectedNames = new Set(selectedStreams.map((s) => s.stream_name));
-  const relevant = groupStreams.filter((s) =>
-    streamMatchesPatterns(s.stream_name, button.patterns),
-  );
-  if (relevant.length === 0) return { state: "none", relevantCount: 0 };
-  const selectedCount = relevant.reduce(
-    (acc, s) => acc + (selectedNames.has(s.stream_name) ? 1 : 0),
-    0,
-  );
-  if (selectedCount === 0) return { state: "none", relevantCount: relevant.length };
-  if (selectedCount === relevant.length) return { state: "all", relevantCount: relevant.length };
-  return { state: "partial", relevantCount: relevant.length };
 }

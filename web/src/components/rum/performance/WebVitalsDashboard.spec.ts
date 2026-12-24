@@ -74,7 +74,6 @@ vi.mock("../../../utils/dashboard/convertDashboardSchemaVersion", () => ({
 }));
 
 vi.mock("@/utils/commons.ts", () => ({
-  getConsumableDateTime: vi.fn(),
   getDashboard: vi.fn(),
 }));
 

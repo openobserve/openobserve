@@ -74,10 +74,6 @@ export const fetchSourceMatch = (
 export const fetchSecuritySources = (org: string): Promise<SourceListing> =>
   queryClient.fetchQuery(securitySourcesQuery(org));
 
-/** For code outside a component: the cached catalog. */
-export const fetchSourceTypes = (org: string): Promise<SourceType[]> =>
-  queryClient.fetchQuery(sourceTypesQuery(org));
-
 /** Classifies on the server and stores verdicts; only a triager runs it. */
 export const classifySourcesMutation = (org: string) =>
   mutationOptions({

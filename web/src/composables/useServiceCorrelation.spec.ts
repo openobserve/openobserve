@@ -27,7 +27,6 @@ const {
   mockGetIdentityConfig,
   mockExtractSemanticDimensions,
   mockGenerateCorrelationQueries,
-  mockFindMatchingService,
   mockFilterDimensionsForCorrelation,
 } = vi.hoisted(() => ({
   mockGetSemanticGroups: vi.fn(),
@@ -35,7 +34,6 @@ const {
   mockGetIdentityConfig: vi.fn(),
   mockExtractSemanticDimensions: vi.fn(),
   mockGenerateCorrelationQueries: vi.fn(),
-  mockFindMatchingService: vi.fn(),
   mockFilterDimensionsForCorrelation: vi.fn(),
 }));
 
@@ -60,7 +58,6 @@ vi.mock("@/services/service_streams", () => ({
 vi.mock("@/utils/telemetryCorrelation", () => ({
   extractSemanticDimensions: mockExtractSemanticDimensions,
   generateCorrelationQueries: mockGenerateCorrelationQueries,
-  findMatchingService: mockFindMatchingService,
   filterDimensionsForCorrelation: mockFilterDimensionsForCorrelation,
 }));
 

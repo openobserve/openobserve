@@ -141,21 +141,6 @@ export interface IndexHealthRow {
   is_unique?: boolean | null;
 }
 
-/** The index section of `GET /{org}/db_monitoring/table_health?include_indexes=true`. */
-export interface IndexHealthResponse {
-  hits: IndexHealthRow[];
-  stream: string;
-  total: number;
-  /**
-   * The API's own statement that the scan counters are lifetime totals. Gated
-   * on rather than assumed: a build whose response omits it has not made the
-   * claim, and asserting it anyway would invent a disclosure.
-   */
-  counters_are_cumulative: boolean;
-  /** Whether this signal is collected for the engine the caller filtered to. */
-  engine_coverage: "supported" | "unsupported" | "unknown";
-}
-
 export interface UnusedIndexFinding {
   indexName: string;
   relation: string;

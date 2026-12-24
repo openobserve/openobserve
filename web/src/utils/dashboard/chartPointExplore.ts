@@ -395,10 +395,6 @@ export const promqlMetricName = (
   return "";
 };
 
-/** The group-by conditions of a clicked point: its category, series and tile values. */
-export const pointGroupFilters = (...args: Parameters<typeof pointGroupScope>): FieldFilter[] =>
-  pointGroupScope(...args).filters;
-
 /** The point's group-by conditions, and whether a group-by had no column to filter on (a computed one). */
 export const pointGroupScope = (
   query: any,

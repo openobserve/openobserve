@@ -28,7 +28,6 @@ import { queryClient } from "@/composables/query/queryClient";
 import { fetchInto } from "@/composables/query/fetchInto";
 import { dropDashboardPanelCache, dropPanelCache } from "@/composables/dashboard/usePanelCache";
 import dashboardService from "../services/dashboards";
-import { subtractRelativeTime } from "@/utils/date";
 import {
   CURRENT_DASHBOARD_SCHEMA_VERSION,
   convertDashboardSchemaVersion,
@@ -49,9 +48,6 @@ import {
 } from "@/utils/dashboard/variables/variablesUtils";
 import { buildVariablesDependencyGraph } from "@/utils/dashboard/variables/variablesDependencyUtils";
 
-let moment: any;
-let momentInitialized = false;
-
 export interface LoadedDashboardVersion {
   hash: string;
   updatedAt: number | null;
@@ -67,93 +63,6 @@ const staleDashboardHashes = new WeakMap<object, string>();
 
 // A conflict closed without a choice keeps every later save on the old base hash, so it reopens the dialog instead of saving silently.
 const unresolvedDashboardConflicts = new Map<string, LoadedDashboardVersion>();
-
-const importMoment = async () => {
-  if (!momentInitialized) {
-    const momentModule: any = await import("moment");
-    moment = momentModule.default;
-    momentInitialized = true;
-  }
-  return moment;
-};
-
-export const modifySQLQuery = async (
-  currentTimeObj: any,
-  querySQL: String,
-  timestampColumn: string,
-) => {
-  await importMoment();
-
-  const startTime = moment(String(currentTimeObj.start_time)).format("YYYY-MM-DDThh:mm:ssZ");
-  const endTime = moment(String(currentTimeObj.end_time)).format("YYYY-MM-DDThh:mm:ssZ");
-  const replaceString = `time_range(${timestampColumn},'${startTime}', '${endTime}')`;
-  let modString: String = "";
-
-  if (querySQL.match(/time_range[^)]*\)/)) {
-    modString = querySQL.replace(/time_range[^)]*\)/, replaceString);
-  } else if (querySQL.match(/WHERE/)) {
-    modString = querySQL.replace(/WHERE/, "WHERE " + replaceString + " and  ");
-  } else {
-    modString = querySQL;
-  }
-
-  moment = null;
-  return modString;
-};
-
-// ----------- Methods to retrieve dashboard data
-export function getConsumableDateTime(dateObj: any) {
-  if (dateObj.tab == "relative") {
-    // watcher issue based on changeRelativeDate() in logs/Index.vue
-    if (typeof dateObj.relative.value == "string") {
-      dateObj.relative.value = dateObj.relative.value.replace(/[^\d]/g, "");
-    }
-
-    let period = "";
-    let periodValue = 0;
-    // arithmetic on weeks is not supported; convert to days.
-
-    if (dateObj.relative.period.label.toLowerCase() == "weeks") {
-      period = "days";
-      periodValue = dateObj.relative.value * 7;
-    } else {
-      period = dateObj.relative.period.label.toLowerCase();
-      periodValue = dateObj.relative.value;
-    }
-    const subtractObject = '{"' + period + '":' + periodValue + "}";
-
-    const endTimeStamp = new Date();
-    // if (searchObj.data.resultGrid.currentPage > 0) {
-    //   endTimeStamp = searchObj.data.resultGrid.currentDateTime;
-    // } else {
-    //   searchObj.data.resultGrid.currentDateTime = endTimeStamp;
-    // }
-
-    const startTimeStamp = subtractRelativeTime(endTimeStamp, JSON.parse(subtractObject));
-
-    return {
-      start_time: startTimeStamp,
-      end_time: endTimeStamp,
-    };
-  } else {
-    let start, end;
-    if (dateObj.absolute.date.from == "" && dateObj.absolute.startTime == "") {
-      start = new Date();
-    } else {
-      start = new Date(dateObj.absolute.date.from + " " + dateObj.absolute.startTime);
-    }
-    if (dateObj.absolute.date.to == "" && dateObj.absolute.endTime == "") {
-      end = new Date();
-    } else {
-      end = new Date(dateObj.absolute.date.to + " " + dateObj.absolute.endTime);
-    }
-    const rVal = {
-      start_time: start,
-      end_time: end,
-    };
-    return rVal;
-  }
-}
 
 //get all dashboards by folderId
 //api call

@@ -18,7 +18,6 @@ import {
   acceptsPageLoad,
   recordPageLoad,
   recordPageRequest,
-  unbindForRetry,
   type PageCrossingGrid,
   type PageCrossingNavigation,
 } from "@/utils/pageCrossing";
@@ -76,15 +75,5 @@ describe("page crossing ownership (4a §3.2.2)", () => {
     ).toBe(false);
     expect(acceptsPageLoad(null, { requestId: "t1", ok: true, reason: "done" })).toBe(false);
     expect(acceptsPageLoad(pending, null)).toBe(false);
-  });
-
-  it("a retry of the bound request takes the crossing over", () => {
-    const { navigation, grid } = fresh();
-    navigation.pendingPageSelection = { page: 3, position: "last", requestId: "t1" };
-    unbindForRetry(navigation, "t0");
-    expect(navigation.pendingPageSelection?.requestId).toBe("t1");
-    unbindForRetry(navigation, "t1");
-    recordPageRequest(navigation, grid, "t1-retry");
-    expect(navigation.pendingPageSelection?.requestId).toBe("t1-retry");
   });
 });

@@ -14,14 +14,11 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import type { DetailKind } from "./kubernetesQueries";
-import type { DetailsRef } from "./kubernetesUrlState";
 
 export type K8sAction =
   "details" | "yaml" | "logs" | "metrics" | "traces" | "explain" | "scale" | "restart" | "delete";
 
 export type K8sWriteAction = Extract<K8sAction, "scale" | "restart" | "delete">;
-
-export type K8sActionEvent = [type: K8sAction, ref: DetailsRef];
 
 const WRITE_ACTIONS: Record<DetailKind, K8sWriteAction[]> = {
   pod: ["delete"],

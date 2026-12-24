@@ -2,8 +2,7 @@
 //
 // Tests for the LLM Insights panel registry + helpers.
 //
-// Coverage focuses on the two pure helpers (`renderPanelSql` and
-// `pickInterval`) plus invariants on the static `LLM_INSIGHTS_PANELS`
+// Coverage focuses on the pure helper `renderPanelSql` plus invariants on the static `LLM_INSIGHTS_PANELS`
 // array that the renderer depends on (e.g. unique IDs, valid layout
 // spans, table panels declaring columns).
 
@@ -12,7 +11,6 @@ import {
   LLM_INSIGHTS_PANELS,
   renderPanelSql,
   compactSql,
-  pickInterval,
   llmCallUsageSum,
   ERROR_MESSAGE_SQL,
   type LLMPanelDef,
@@ -257,74 +255,6 @@ describe("compactSql", () => {
     expect(compactSql("histogram(_timestamp, '5 minutes')")).toBe(
       "histogram(_timestamp, '5 minutes')",
     );
-  });
-});
-
-describe("pickInterval", () => {
-  // Each branch is exercised with a value safely inside its range.
-  // Thresholds compare `target = seconds/30`; comparison is strict `<`,
-  // so the value at the boundary moves to the *next* bucket.
-
-  // 10 min window: 600s / 30 = 20 → < 30 → "10 seconds"
-  it('returns "10 seconds" for windows under 15 minutes', () => {
-    expect(pickInterval(10 * 60 * 1_000_000)).toBe("10 seconds");
-  });
-
-  // 30 min window: 1800s / 30 = 60 → < 120 → "1 minute"
-  it('returns "1 minute" for windows in [15 min, 1 hr)', () => {
-    expect(pickInterval(30 * 60 * 1_000_000)).toBe("1 minute");
-  });
-
-  // 3 hr window: 10800s / 30 = 360 → < 600 → "5 minutes"
-  it('returns "5 minutes" for windows in [1 hr, 5 hr)', () => {
-    expect(pickInterval(3 * 60 * 60 * 1_000_000)).toBe("5 minutes");
-  });
-
-  // 12 hr window: 43200s / 30 = 1440 → < 1800 → "15 minutes"
-  it('returns "15 minutes" for windows in [5 hr, 15 hr)', () => {
-    expect(pickInterval(12 * 60 * 60 * 1_000_000)).toBe("15 minutes");
-  });
-
-  // 24 hr window: 86400s / 30 = 2880 → < 3600 → "30 minutes"
-  it('returns "30 minutes" for windows in [15 hr, 30 hr)', () => {
-    expect(pickInterval(24 * 60 * 60 * 1_000_000)).toBe("30 minutes");
-  });
-
-  // 5 day window: 432000s / 30 = 14400 → < 21600 → "1 hour"
-  it('returns "1 hour" for windows in [30 hr, 7.5 d)', () => {
-    expect(pickInterval(5 * 24 * 60 * 60 * 1_000_000)).toBe("1 hour");
-  });
-
-  // 14 day window: 1209600s / 30 = 40320 → < 86400 → "6 hours"
-  it('returns "6 hours" for windows in [7.5 d, 30 d)', () => {
-    expect(pickInterval(14 * 24 * 60 * 60 * 1_000_000)).toBe("6 hours");
-  });
-
-  // 60 day window: 5184000s / 30 = 172800 → "1 day"
-  it('returns "1 day" for windows ≥ 30 days', () => {
-    expect(pickInterval(60 * 24 * 60 * 60 * 1_000_000)).toBe("1 day");
-  });
-
-  // Edge: zero / negative durations. The helper isn't designed for these
-  // but should fail gracefully into the smallest bucket so a panel with
-  // bad inputs doesn't crash the page.
-  it("returns smallest bucket for zero / negative durations", () => {
-    expect(pickInterval(0)).toBe("10 seconds");
-    expect(pickInterval(-1)).toBe("10 seconds");
-  });
-
-  // Strict `<` means values exactly at a threshold fall through to the
-  // next bucket. Pin this behaviour so a future tweak (e.g. switching to
-  // `<=`) doesn't silently shift a whole class of windows by one bucket.
-  it("uses strict `<` at every boundary (exact threshold falls through)", () => {
-    // 15 min exactly → target = 30 → first `< 30` fails → "1 minute"
-    expect(pickInterval(15 * 60 * 1_000_000)).toBe("1 minute");
-    // 1 hr exactly → target = 120 → `< 120` fails → "5 minutes"
-    expect(pickInterval(60 * 60 * 1_000_000)).toBe("5 minutes");
-    // 5 hr exactly → target = 600 → `< 600` fails → "15 minutes"
-    expect(pickInterval(5 * 60 * 60 * 1_000_000)).toBe("15 minutes");
-    // 30 day exactly → target = 86_400 → `< 86_400` fails → "1 day"
-    expect(pickInterval(30 * 24 * 60 * 60 * 1_000_000)).toBe("1 day");
   });
 });
 

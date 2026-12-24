@@ -110,10 +110,6 @@ export function detectionMetaOf(alert: Record<string, any> | null | undefined): 
   };
 }
 
-export function isSiemDetection(alert: Record<string, any> | null | undefined): boolean {
-  return detectionMetaOf(alert).isSiem;
-}
-
 /** Mirrors the backend's `RE_OFGA_UNSUPPORTED_NAME` substitution so the stored name matches API paths. */
 export function detectionName(title: string): string {
   const cleaned = title

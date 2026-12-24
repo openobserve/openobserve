@@ -238,7 +238,7 @@ import { useOrgUserNames } from "@/composables/useOrgUserNames";
 /**
  * What the cover half of this dialog holds.
  *
- * Deliberately **not** `OnCallCoverValue` (the schema's output type): the form
+ * Deliberately **not** the schema's output type: the form
  * holds the window while it is still half-picked and while it is still absent,
  * which is exactly the state the schema exists to reject.
  */

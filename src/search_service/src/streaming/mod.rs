@@ -28,16 +28,11 @@ use std::{sync::Arc, time::Instant};
 
 use config::{
     cluster::LOCAL_NODE,
-    meta::{
-        search::{
-            CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses,
-        },
-        self_reporting::usage::{RequestStats, UsageType},
+    meta::search::{
+        CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses,
     },
-    utils::time::now_micros,
 };
 use tokio::sync::mpsc;
-use usage_reporting::report_request_usage_stats;
 
 pub use self::multi::{QueryError, stream_multi_search};
 use self::{
@@ -56,6 +51,7 @@ use crate::{
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition::{self, PartitionPlan, PartitionSource},
     sql::Sql,
+    usage::SearchUsage,
     vrl::SearchVrl,
 };
 
@@ -80,10 +76,16 @@ struct PartitionedSearch<'a> {
     scan_records: usize,
     /// Rows sent, for the summary log.
     records: usize,
+    usage: SearchUsage,
 }
 
 impl<'a> PartitionedSearch<'a> {
-    fn new(input: &'a SearchInput, emit: Emitter, resolved: ResolvedSearch) -> Self {
+    fn new(
+        input: &'a SearchInput,
+        emit: Emitter,
+        resolved: ResolvedSearch,
+        start: Instant,
+    ) -> Self {
         Self {
             input,
             emit,
@@ -98,6 +100,7 @@ impl<'a> PartitionedSearch<'a> {
             scan_size: 0,
             scan_records: 0,
             records: 0,
+            usage: SearchUsage::new(input, resolved.streams, start),
         }
     }
 
@@ -106,10 +109,10 @@ impl<'a> PartitionedSearch<'a> {
         let input = self.input;
         let (trace_id, req) = (&input.trace_id, &input.req);
 
-        let source = PartitionSource::Search(None);
-        let res = self.fetch_partition(source, trace_id, req).await?;
-
         let window = (req.query.start_time, req.query.end_time);
+        let res = self.search(trace_id, req, None).await?;
+        self.usage.add(window, &res);
+
         self.send_chunk(res, window).await?;
         Ok(())
     }
@@ -147,6 +150,7 @@ impl<'a> PartitionedSearch<'a> {
             let res = self
                 .fetch_partition(source, &part_trace_id, &part_req)
                 .await?;
+            self.usage.add((start_time, end_time), &res);
 
             let window = (start_time, end_time);
             if let Some((chunk, window)) = self.build_chunk(res, idx, window, last)
@@ -183,42 +187,36 @@ impl<'a> PartitionedSearch<'a> {
         Ok(())
     }
 
-    /// Searches a partition, or reads its cached cells and else caches it when it is whole cells;
-    /// writes its usage row.
+    /// Searches a partition, or reads its cached cells and else caches it when it is whole cells.
     async fn fetch_partition(
         &self,
         source: PartitionSource,
         trace_id: &str,
         req: &Request,
     ) -> Result<Response, infra::errors::Error> {
-        let started_at = now_micros();
-        let start = Instant::now();
-        let cached = match &source {
-            PartitionSource::CachedRows(key, cells) => key.read_cells(cells, req.query.size).await,
-            PartitionSource::Search(_) | PartitionSource::RowsCell(_) => None,
+        let key = match source {
+            PartitionSource::Search(slice) => {
+                return self.search(trace_id, req, slice).await;
+            }
+            PartitionSource::CachedRows(key, cells) => {
+                let start = Instant::now();
+                if let Some(mut res) = key.read_cells(&cells, req.query.size).await {
+                    res.set_took(start.elapsed().as_millis() as usize);
+                    res.set_trace_id(trace_id.to_string());
+                    return Ok(res);
+                }
+                key
+            }
+            PartitionSource::RowsCell(key) => key,
         };
 
-        let cache_hit = cached.is_some();
-        let res = match (cached, source) {
-            (Some(mut res), _) => {
-                res.set_took(start.elapsed().as_millis() as usize);
-                res.set_trace_id(trace_id.to_string());
-                res
-            }
-            (None, PartitionSource::Search(slice)) => self.search(trace_id, req, slice).await?,
-            // Cached cells that miss are searched again as one cell that supersedes them.
-            (None, PartitionSource::CachedRows(key, _) | PartitionSource::RowsCell(key)) => {
-                let mut cell_req = req.clone();
-                cell_req.query.size = key.cell_rows();
-                let mut res = self.search(trace_id, &cell_req, None).await?;
-                key.write([req.query.start_time, req.query.end_time], &res);
-                key.fit(&mut res, req.query.size);
-                res
-            }
-        };
-
-        self.report_usage(trace_id, req, &res, cache_hit, started_at)
-            .await;
+        // Cached cells that miss are searched again as one cell that supersedes them.
+        let need = req.query.size;
+        let mut cell_req = req.clone();
+        cell_req.query.size = key.cell_rows();
+        let mut res = self.search(trace_id, &cell_req, None).await?;
+        key.write([req.query.start_time, req.query.end_time], &res);
+        key.fit(&mut res, need);
         Ok(res)
     }
 
@@ -234,47 +232,6 @@ impl<'a> PartitionedSearch<'a> {
         res.set_trace_id(trace_id.to_string());
         add_partial_error_message(&mut res);
         Ok(res)
-    }
-
-    /// Writes the Search usage row of a result.
-    async fn report_usage(
-        &self,
-        trace_id: &str,
-        req: &Request,
-        res: &Response,
-        cache_hit: bool,
-        started_at: i64,
-    ) {
-        let input = self.input;
-        if !input.usage.should_report(req.search_type) {
-            return;
-        }
-
-        let stats = request_stats(input, trace_id, req, res);
-        let stats = if cache_hit {
-            stats
-        } else {
-            RequestStats {
-                size: res.scan_size as f64,
-                scan_files: (res.scan_files > 0).then_some(res.scan_files as i64),
-                cached_ratio: Some(res.cached_ratio),
-                took_wait_in_queue: Some(res.took_detail.wait_in_queue),
-                work_group: res.work_group.clone(),
-                peak_memory_usage: res.peak_memory_usage,
-                ..stats
-            }
-        };
-        let num_fn = u16::from(stats.function.is_some());
-        report_request_usage_stats(
-            stats,
-            &input.org_id,
-            &self.finish.all_streams,
-            input.stream_type,
-            UsageType::Search,
-            num_fn,
-            started_at,
-        )
-        .await;
     }
 
     /// Adds partition `idx`'s share to the page and returns the chunk to send with its window: that
@@ -378,7 +335,7 @@ pub async fn stream_search(
         }
     };
 
-    let mut run = PartitionedSearch::new(&input, emit, resolved);
+    let mut run = PartitionedSearch::new(&input, emit, resolved, start);
     let searched = match input.mode {
         SearchMode::WholeWindow => run.run_whole_window().await,
         SearchMode::Partitions | SearchMode::FoldedPartitions => run.run_partitions().await,
@@ -457,34 +414,9 @@ fn add_partial_error_message(res: &mut Response) {
     }
 }
 
-/// The usage row fields every search of `input` fills, from its request and response.
-fn request_stats(
-    input: &SearchInput,
-    trace_id: &str,
-    req: &Request,
-    res: &Response,
-) -> RequestStats {
-    let query = &req.query;
-    RequestStats {
-        records: res.hits.len() as i64,
-        response_time: res.took as f64,
-        request_body: Some(query.sql.clone()),
-        function: query.query_fn.clone().filter(|f| !f.is_empty()),
-        user_email: input.user_id.clone(),
-        min_ts: Some(query.start_time),
-        max_ts: Some(query.end_time),
-        search_type: req.search_type,
-        search_event_context: req.search_event_context.clone(),
-        trace_id: Some(trace_id.to_string()),
-        result_cache_ratio: Some(res.result_cache_ratio),
-        dashboard_info: input.dashboard_info.clone(),
-        ..Default::default()
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{sync::Arc, time::Instant};
 
     use config::meta::{
         search::{Request, Response, StreamResponses},
@@ -526,8 +458,8 @@ mod tests {
         };
         ResolvedSearch {
             sql: Arc::new(sql),
+            streams: "logs".to_string(),
             chunk_finish: ChunkFinish {
-                all_streams: "logs".to_string(),
                 is_histogram_eligible: None,
                 clamp: None,
             },
@@ -590,7 +522,7 @@ mod tests {
             let vrl = SearchVrl::new(Some(vrl), "default", vec!["logs".to_string()]);
             let (tx, mut rx) = mpsc::channel(4);
             let emit = Emitter::new("t".to_string(), tx);
-            let mut run = PartitionedSearch::new(&input, emit, resolved(vrl, None));
+            let mut run = PartitionedSearch::new(&input, emit, resolved(vrl, None), Instant::now());
             for (idx, hits) in partitions.iter().enumerate() {
                 let res = Response {
                     hits: hits.iter().map(|a| serde_json::json!({ "a": a })).collect(),
@@ -629,7 +561,12 @@ mod tests {
         let input = SearchInput::new("t", "org", StreamType::Logs, req);
         let (tx, _rx) = mpsc::channel(1);
         let resolved = resolved(None, Some(2));
-        let mut run = PartitionedSearch::new(&input, Emitter::new("t".to_string(), tx), resolved);
+        let mut run = PartitionedSearch::new(
+            &input,
+            Emitter::new("t".to_string(), tx),
+            resolved,
+            Instant::now(),
+        );
         let rows = |n: usize| Response {
             hits: (0..n).map(|a| serde_json::json!({ "a": a })).collect(),
             total: n,

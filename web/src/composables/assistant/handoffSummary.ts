@@ -42,11 +42,6 @@ export function handoffSummary(org: string, sid: string, turnId: string): Promis
   return pending;
 }
 
-/** Whether this tab holds a summary for that answer, settled or still being asked for. */
-export function cachedHandoffSummary(org: string, sid: string, turnId: string): boolean {
-  return summaries.has(JSON.stringify([org, sid, turnId]));
-}
-
 /** Test hook. */
 export function clearHandoffSummaries(): void {
   summaries.clear();
