@@ -13,7 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, OnceLock},
+};
 
 use config::utils::json;
 use datafusion::{
@@ -26,11 +29,22 @@ use datafusion::{
     logical_expr::{ColumnarValue, ScalarUDF, Volatility},
     prelude::create_udf,
 };
-use transform::{QUERY_FUNCTIONS, compile_vrl_function};
+use transform::{QUERY_FUNCTIONS, compile_vrl_function, get_vrl_compiler_config};
 use vector_enrichment::TableRegistry;
-use vrl::compiler::{TargetValueRef, VrlRuntime, runtime::Runtime};
+use vrl::{
+    compiler::{Program, TargetValueRef, VrlRuntime, compile_with_external, runtime::Runtime},
+    diagnostic::Formatter,
+    path::OwnedValuePath,
+    value::{Secrets, Value},
+};
 
 type FnType = Arc<dyn Fn(&[ColumnarValue]) -> Result<ColumnarValue> + Sync + Send>;
+
+/// A query function compiled once per query, with the paths its arguments are written to.
+struct CompiledUdf {
+    params: Vec<OwnedValuePath>,
+    program: Program,
+}
 
 fn create_user_df(fn_name: &str, num_args: u8, pow_scalar: FnType) -> ScalarUDF {
     let mut input_vec = vec![];
@@ -83,75 +97,108 @@ fn get_udf_vrl(
     num_args: u8,
     org_id: &str,
 ) -> Result<ScalarUDF> {
-    let local_func = source.trim().to_owned();
-    let local_fn_params = params.to_owned();
-    let local_org_id = org_id.to_owned();
+    let source = source.trim().to_owned();
+    let params = params.to_owned();
+    let org_id = org_id.to_owned();
+    let compiled = OnceLock::new();
 
     let vrl_calc = Arc::new(move |args: &[ColumnarValue]| {
         let args = ColumnarValue::values_to_arrays(args)?;
-        let len = args[0].len();
-        let in_params = local_fn_params.split(',').collect::<Vec<&str>>();
-        let mut res_data_vec = vec![];
-        let mut runtime = Runtime::new(vrl::prelude::state::RuntimeState::default());
-
-        for i in 0..len {
-            let mut obj_str = String::from("");
-            for (j, arg) in args.iter().enumerate() {
-                let col = as_string_array(&arg)?;
-                let Some(param) = in_params.get(j) else {
-                    return Err(DataFusionError::Execution(format!(
-                        "vrl_transform UDF has no parameter name for argument {j}"
-                    )));
-                };
-                obj_str.push_str(&format!(
-                    " .{param} = \"{}\" \n",
-                    escape_vrl_string_literal(col.value(i))
-                ));
-            }
-            obj_str.push_str(&format!(" \n {}", local_func));
-            match compile_vrl_function(&obj_str, &local_org_id) {
-                Ok(result) => {
-                    let Some(registry) = result.config.get_custom::<TableRegistry>() else {
-                        return Err(DataFusionError::Execution(
-                            "vrl_transform UDF is missing its enrichment table registry"
-                                .to_string(),
-                        ));
-                    };
-                    registry.finish_load();
-                    let result = apply_vrl_fn(&mut runtime, result.program);
-                    if result != json::Value::Null {
-                        res_data_vec.insert(i, json::get_string_value(&result));
-                    } else {
-                        res_data_vec.insert(i, "".to_string());
-                    }
-                }
-                Err(e) => {
-                    log::error!("Error in vrl_transform UDF: {e}");
-                    res_data_vec.insert(i, "".to_string());
-                }
-            }
+        let Some(len) = args.first().map(|arg| arg.len()) else {
+            return Err(DataFusionError::Execution(
+                "vrl_transform UDF needs at least one argument".to_string(),
+            ));
+        };
+        let columns = args
+            .iter()
+            .map(|arg| as_string_array(arg))
+            .collect::<Result<Vec<_>>>()?;
+        let num_params = params.split(',').count();
+        if num_params < columns.len() {
+            return Err(DataFusionError::Execution(format!(
+                "vrl_transform UDF has no parameter name for argument {num_params}"
+            )));
         }
-        let result = StringArray::from(res_data_vec);
+
+        let compiled = compiled.get_or_init(|| {
+            compile_udf(&source, &params, columns.len(), &org_id)
+                .inspect_err(|e| log::error!("Error in vrl_transform UDF: {e}"))
+                .ok()
+        });
+        let mut runtime = Runtime::new(vrl::prelude::state::RuntimeState::default());
+        let result = (0..len)
+            .map(|i| {
+                let Some(udf) = compiled else {
+                    return String::new();
+                };
+                let row = columns.iter().map(|column| column.value(i));
+                match apply_vrl_fn(&mut runtime, udf, row) {
+                    json::Value::Null => String::new(),
+                    result => json::get_string_value(&result),
+                }
+            })
+            .collect::<Vec<_>>();
+        let result = StringArray::from(result);
         Ok(ColumnarValue::from(Arc::new(result) as ArrayRef))
     });
 
     Ok(create_user_df(fn_name.as_str(), num_args, vrl_calc))
 }
 
-pub fn apply_vrl_fn(runtime: &mut Runtime, program: vrl::compiler::Program) -> json::Value {
-    // `resolve` keeps the variables of the last run, and one runtime serves every row
-    runtime.clear();
-    let obj_str = String::from("");
+fn compile_udf(
+    source: &str,
+    params: &str,
+    num_args: usize,
+    org_id: &str,
+) -> std::result::Result<CompiledUdf, String> {
+    // VRL itself resolves the names and types, as if each argument were a string literal.
+    let assignments = params
+        .split(',')
+        .take(num_args)
+        .map(|param| format!(" .{param} = \"\" \n"))
+        .collect::<String>();
+    let arguments = compile_vrl_function(&assignments, org_id)
+        .map_err(|e| e.to_string())?
+        .program;
+    let external = arguments.final_type_info().state.external;
+    let params = arguments
+        .info()
+        .target_assignments
+        .iter()
+        .map(|target| target.path.clone())
+        .collect();
+    let compiler = get_vrl_compiler_config(org_id);
+    let result = compile_with_external(source, &compiler.functions, &external, compiler.config)
+        .map_err(|e| Formatter::new(source, e).to_string())?;
+    let Some(registry) = result.config.get_custom::<TableRegistry>() else {
+        return Err("missing enrichment table registry".to_string());
+    };
+    registry.finish_load();
+    Ok(CompiledUdf {
+        params,
+        program: result.program,
+    })
+}
 
-    let mut metadata = vrl::value::Value::from(BTreeMap::new());
+fn apply_vrl_fn<'a>(
+    runtime: &mut Runtime,
+    udf: &CompiledUdf,
+    args: impl Iterator<Item = &'a str>,
+) -> json::Value {
+    let mut value = Value::from("");
+    for (param, arg) in udf.params.iter().zip(args) {
+        value.insert(param, arg);
+    }
+    let mut metadata = Value::from(BTreeMap::new());
     let mut target = TargetValueRef {
-        value: &mut vrl::value::Value::from(obj_str),
+        value: &mut value,
         metadata: &mut metadata,
-        secrets: &mut vrl::value::Secrets::new(),
+        secrets: &mut Secrets::new(),
     };
     let timezone = vrl::compiler::TimeZone::Local;
+    runtime.clear();
     let result = match VrlRuntime::default() {
-        VrlRuntime::Ast => runtime.resolve(&mut target, &program, &timezone),
+        VrlRuntime::Ast => runtime.resolve(&mut target, &udf.program, &timezone),
     };
     match result {
         // A program returning non-UTF-8 bytes, as the decode_* family can, has no JSON form.
@@ -167,28 +214,6 @@ pub fn apply_vrl_fn(runtime: &mut Runtime, program: vrl::compiler::Program) -> j
             json::Value::Null
         }
     }
-}
-
-/// Escapes a row value for interpolation inside a VRL double-quoted string literal.
-fn escape_vrl_string_literal(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    let mut chars = value.chars().peekable();
-    while let Some(c) = chars.next() {
-        // Backslash must be escaped first, or a later escape's own backslash gets re-escaped.
-        match c {
-            // VRL's template scan reads `\\}}` as `\` + `\}}`; a line continuation splits them.
-            '\\' if chars.peek() == Some(&'}') => escaped.push_str("\\\\\\\n"),
-            '\\' => escaped.push_str("\\\\"),
-            '"' => escaped.push_str("\\\""),
-            // An unescaped `{{` opens a template segment.
-            '{' => escaped.push_str("\\{"),
-            '\n' => escaped.push_str("\\n"),
-            '\r' => escaped.push_str("\\r"),
-            '\t' => escaped.push_str("\\t"),
-            _ => escaped.push(c),
-        }
-    }
-    escaped
 }
 
 #[cfg(test)]
@@ -257,7 +282,9 @@ mod tests {
             datatypes::{Field, Schema},
             record_batch::RecordBatch,
         },
+        config::ConfigOptions,
         datasource::MemTable,
+        logical_expr::ScalarFunctionArgs,
         prelude::SessionContext,
     };
 
@@ -323,32 +350,10 @@ mod tests {
         }
     }
 
-    // Mirrors get_udf_vrl: each argument is bound, then the stored body is appended.
-    fn as_udf_program(stored: &str, param: &str, value: &str) -> String {
-        format!(" .{param} = \"{value}\" \n \n {stored}")
-    }
-
     fn run_udf(body: &str, value: &str) -> json::Value {
-        let source = as_udf_program(&as_stored(body), "row", value);
-        let compiled = compile_vrl_function(&source, "udf_panic_test").unwrap();
+        let compiled = compile_udf(&as_stored(body), "row", 1, "udf_panic_test").unwrap();
         let mut runtime = Runtime::new(vrl::prelude::state::RuntimeState::default());
-        apply_vrl_fn(&mut runtime, compiled.program)
-    }
-
-    #[test]
-    fn a_variable_does_not_leak_into_the_next_row() {
-        let stored =
-            as_stored("if .row == \"x\" { m.a = .row; .out = m } else { m.b = .row; .out = m }");
-        let mut runtime = Runtime::new(vrl::prelude::state::RuntimeState::default());
-        let outs: Vec<_> = ["x", "y"]
-            .into_iter()
-            .map(|value| {
-                let source = as_udf_program(&stored, "row", value);
-                let compiled = compile_vrl_function(&source, "udf_leak_test").unwrap();
-                apply_vrl_fn(&mut runtime, compiled.program)["out"].clone()
-            })
-            .collect();
-        assert_eq!(outs, vec![json::json!({"a": "x"}), json::json!({"b": "y"})]);
+        apply_vrl_fn(&mut runtime, &compiled, [value].into_iter())
     }
 
     #[test]
@@ -375,6 +380,66 @@ mod tests {
     fn a_convertible_result_is_returned_unchanged() {
         let body = "upcase!(.row)\n# uppercased.";
         assert_eq!(run_udf(body, "ok"), json::Value::String("OK".into()));
+    }
+
+    fn call_udf(body: &str, params: &str, columns: Vec<Vec<Option<&str>>>) -> Vec<String> {
+        let num_args = columns.len();
+        let udf = get_udf_vrl("f".to_string(), body, params, num_args as u8, "org1").unwrap();
+        let number_rows = columns[0].len();
+        let arg_field = Arc::new(Field::new("a", DataType::Utf8, true));
+        let args = ScalarFunctionArgs {
+            args: columns
+                .into_iter()
+                .map(|column| ColumnarValue::Array(Arc::new(StringArray::from(column))))
+                .collect(),
+            arg_fields: vec![arg_field; num_args],
+            number_rows,
+            return_field: Arc::new(Field::new("f", DataType::Utf8, true)),
+            config_options: Arc::new(ConfigOptions::default()),
+        };
+        let out = udf.invoke_with_args(args).unwrap().into_array(1).unwrap();
+        let out = out.as_any().downcast_ref::<StringArray>().unwrap();
+        (0..out.len()).map(|i| out.value(i).to_string()).collect()
+    }
+
+    #[test]
+    fn each_row_binds_its_own_arguments() {
+        let columns = vec![
+            vec![Some("a"), None, Some("c")],
+            vec![Some("1"), Some("2"), None],
+        ];
+        assert_eq!(
+            call_udf(". = .x.y + \"-\" + .z", "x.y ,z", columns),
+            ["a-1", "-2", "c-"]
+        );
+    }
+
+    #[test]
+    fn a_failing_row_is_empty_and_the_next_row_still_runs() {
+        let columns = vec![vec![Some("1"), Some("x"), Some("3")]];
+        assert_eq!(
+            call_udf(". = to_int!(.row)", "row", columns),
+            ["1", "", "3"]
+        );
+    }
+
+    #[test]
+    fn a_variable_does_not_leak_into_the_next_row() {
+        let body = "if .row == \"x\" { m.a = .row; . = m } else { m.b = .row; . = m }\n.";
+        let columns = vec![vec![Some("x"), Some("y")]];
+        assert_eq!(
+            call_udf(body, "row", columns),
+            [r#"{"a":"x"}"#, r#"{"b":"y"}"#]
+        );
+    }
+
+    #[test]
+    fn arguments_are_strings_to_the_compiler() {
+        let rows = || vec![vec![Some("a"), Some("b")]];
+        assert_eq!(call_udf(". = upcase(.row)", "row", rows()), ["A", "B"]);
+        // Handling an error that cannot happen is a compile error, which gives empty rows.
+        let body = ". = upcase(.row) ?? \"x\"";
+        assert_eq!(call_udf(body, "row", rows()), ["", ""]);
     }
 
     #[tokio::test]
