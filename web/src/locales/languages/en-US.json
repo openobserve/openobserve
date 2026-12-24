@@ -25119,6 +25119,7 @@
       "hostRequired": "Host is required",
       "hostInvalid": "Enter a host or host:port, with no protocol or spaces",
       "wholeNumberMin": "Enter a whole number, {min} or more",
+      "portInvalid": "Enter a port from 1 to {max}",
       "usernameRequired": "Username is required",
       "startUrlHostMismatch": "This test opens {host}, but its steps navigate to {other}.",
       "stepIdReserved": "This step id is reserved for the run's Starting URL",

@@ -34,7 +34,7 @@ function update(patch: Partial<TlsCheckConfig>) {
 
 const port = computed({
   get: () => cfg.value.port,
-  set: (v: number) => update({ port: Number(v) || 443 }),
+  set: (v: number | string) => update({ port: v === "" ? 443 : Number(v) }),
 });
 const timeoutMs = computed({
   get: () => cfg.value.timeout_ms,
@@ -69,6 +69,8 @@ const verifyHostname = computed({
           type="number"
           :label="t('synthetics.protocolConfig.port')"
           width="xs"
+          :error="!!validationErrors?.['tls.port']"
+          :error-message="raw(validationErrors?.['tls.port'])"
           data-test="synthetics-check-tls-port-input"
         />
         <OInput
