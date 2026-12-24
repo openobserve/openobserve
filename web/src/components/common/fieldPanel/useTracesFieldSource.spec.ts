@@ -1056,7 +1056,24 @@ describe("useTracesFieldSource", () => {
       expect(statusOf("zebra")).toBe("stale");
     });
 
-    it("stops a refresh when a run starts: old counts, request and search text come back marked", async () => {
+    it("lets a refresh finish when a run starts, and marks its counts for another query", async () => {
+      await openTwo();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run(harness);
+      harness.source.refreshValues!("zebra");
+      harness.searchObj.data.editorValue = "service_name = 'web'";
+      valuesMock.cancelFieldStream.mockClear();
+      run(harness);
+      expect(valuesMock.cancelFieldStream).not.toHaveBeenCalled();
+      expect(statusOf("zebra")).toBe("refreshing");
+      const fresh = [{ key: "b", count: 7 }];
+      harness.source.fieldValues.value.zebra.values = fresh;
+      await settle("zebra");
+      expect(statusOf("zebra")).toBe("stale");
+      expect(harness.source.fieldValues.value.zebra.values).toEqual(fresh);
+    });
+
+    it("puts the old counts, request and search text back when a refresh fails after a run", async () => {
       await openTwo();
       const old = [{ key: "a", count: 3 }];
       harness.source.searchValues("zebra", "ze");
@@ -1066,15 +1083,11 @@ describe("useTracesFieldSource", () => {
       run(harness);
       harness.source.refreshValues!("zebra");
       harness.source.searchValues("zebra", "other");
-      harness.searchObj.data.editorValue = "service_name = 'web'";
-      valuesMock.cancelFieldStream.mockClear();
-      harness.source.noteRun();
-      expect(valuesMock.cancelFieldStream).toHaveBeenCalledWith("zebra");
-      expect(statusOf("zebra")).toBe("stale");
-      expect(harness.source.fieldValues.value.zebra).toMatchObject({
-        values: old,
-        isLoading: false,
-      });
+      run(harness);
+      expect(harness.source.valueSearchTerm!(fieldByName(harness.source, "zebra"))).toBe("other");
+      await settle("zebra", "boom");
+      expect(statusOf("zebra")).toBe("failed");
+      expect(harness.source.fieldValues.value.zebra.values).toEqual(old);
       expect(harness.source.valueSearchTerm!(fieldByName(harness.source, "zebra"))).toBe("ze");
       harness.source.loadMoreValues("zebra");
       expect(lastSql()).toBe(`SELECT * FROM "default"`);
@@ -1200,11 +1213,13 @@ describe("useTracesFieldSource", () => {
         },
       );
 
-      it("goes back to stale when the next run stops the refresh", async () => {
+      it("lets a refresh finish when run again, and marks it as counted before that run", async () => {
         await openTwo();
         runByHand();
         harness.source.refreshValues!("zebra");
-        harness.source.noteRun();
+        runByHand();
+        expect(statusOf("zebra")).toBe("refreshing");
+        await settle("zebra");
         expect(statusOf("zebra")).toBe("stale");
       });
     });
@@ -1244,7 +1259,7 @@ describe("useTracesFieldSource", () => {
         expect(statusOf("duration")).toBeNull();
       });
 
-      it("goes back to the old request when the refresh fails or a run stops it", async () => {
+      it("goes back to the old request when the refresh fails, not when a run starts", async () => {
         const old = request();
         harness.source.refreshValues!("duration");
         await report(false, "boom");
@@ -1252,9 +1267,10 @@ describe("useTracesFieldSource", () => {
         expect(request()).toEqual(old);
         harness.source.refreshValues!("duration");
         expect(statusOf("duration")).toBe("refreshing");
-        harness.source.noteRun();
-        expect(statusOf("duration")).toBe("stale");
-        expect(request()).toEqual(old);
+        const asked = request();
+        harness.source.noteRun({ manual: true });
+        expect(statusOf("duration")).toBe("refreshing");
+        expect(request()).toEqual(asked);
       });
 
       it("keeps old numbers marked when they load again after a failed refresh", async () => {
@@ -1727,16 +1743,6 @@ describe("through the real values stream", () => {
       await clearAsksForAll();
     });
 
-    it("fetches the full list after a run stopped that refresh", async () => {
-      harness.searchObj.data.editorValue = "service_name = 'api'";
-      run();
-      harness.source.refreshValues!("zebra");
-      harness.source.noteRun();
-      harness.source.searchValues("zebra", "aa");
-      answer(value("aa"));
-      await clearAsksForAll();
-    });
-
     it("fetches the full list after a stream switch", async () => {
       harness.searchObj.data.stream.selectedStream = { label: "other", value: "other" };
       harness.source.refreshOpenFieldValues();
@@ -1823,31 +1829,28 @@ describe("through the real values stream", () => {
       expect(panel!.find(REFRESH).attributes("aria-label")).toBe(STALE);
     });
 
-    it("stops a retried first load when a run starts, and retries for that run", async () => {
+    it("lets a retried first load finish when a run starts, and marks it for that run", async () => {
       fail();
       await flush();
       await panel!.find(REFRESH).trigger("click");
       await flush();
       expect(realStream.inFlight).toHaveLength(1);
-      answer({ p50: 1000 }, false);
-      await flush();
       harness.searchObj.data.editorValue = "service_name = 'api'";
       run();
       await flush();
+      expect(realStream.inFlight).toHaveLength(1);
       expect(realStream.sent).toHaveLength(2);
-      expect(panel!.find(REFRESH).attributes("aria-label")).toBe(FAILED);
-      expect(panel!.find(P50).exists()).toBe(false);
-      expect(panel!.text()).toContain("Failed to load percentiles");
+      expect(panel!.find(SPINNER).exists()).toBe(true);
       answer({ p50: 9000 });
       await flush();
-      expect(panel!.find(P50).exists()).toBe(false);
+      expect(panel!.find(P50).exists()).toBe(true);
+      expect(panel!.find(REFRESH).attributes("aria-label")).toBe(STALE);
       await panel!.find(REFRESH).trigger("click");
       await flush();
       const { sql } = realStream.sent.at(-1)!.query as { sql: string };
       expect(b64DecodeUnicode(sql)).toContain("service_name = 'api'");
       answer({ p50: 3000 });
       await flush();
-      expect(panel!.find(P50).exists()).toBe(true);
       expect(panel!.find(REFRESH).exists()).toBe(false);
     });
   });

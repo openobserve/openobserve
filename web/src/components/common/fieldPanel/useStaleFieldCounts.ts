@@ -16,9 +16,8 @@ export interface StaleFieldCountsOptions<T> {
   matchesLastRun: (name: string) => boolean;
   /** The field's pinned request, kept while it is recounted. */
   saveRequest: (name: string) => T;
-  /** Puts back the request an unfinished recount replaced, so paging stays on it. */
+  /** Puts back the request a failed recount replaced, so paging stays on it. */
   restoreRequest: (name: string, request: T) => void;
-  cancelRequest: (name: string) => void;
   /** True when a settled recount asked nothing, so it brought no counts. */
   askedNothing?: (name: string) => boolean;
 }
@@ -36,7 +35,7 @@ export function useStaleFieldCounts<T>(options: StaleFieldCountsOptions<T>) {
   const failedFields = ref(new Set<string>());
   // Fields whose first load failed, with its error: they have no counts to go back to, so no run can clear them.
   const uncountedFields = ref(new Map<string, string>());
-  // An unfinished recount puts back the old list and the request it came from; a first load that showed nothing has none.
+  // A failed recount puts back the old list and the request it came from; a first load that showed nothing has none.
   const backups = ref<Record<string, RecountBackup<T>>>({}) as Ref<
     Record<string, RecountBackup<T>>
   >;
@@ -139,26 +138,6 @@ export function useStaleFieldCounts<T>(options: StaleFieldCountsOptions<T>) {
     (settled) => settled.forEach(settle),
   );
 
-  /** Stops every recount: old counts come back, read against the last run again; a field that never had any stays failed. */
-  const stopRecounts = () => {
-    for (const [name, errMsg] of uncountedFields.value) {
-      if (!countingFields.value.delete(name)) continue;
-      options.cancelRequest(name);
-      outdated.delete(name);
-      failedFields.value.add(name);
-      const stopped = { values: [], hasMore: false, isLoading: false, errMsg };
-      Object.assign(fieldValues.value[name] ?? {}, stopped);
-      takeBackup(name);
-    }
-    for (const name of Object.keys(backups.value)) {
-      options.cancelRequest(name);
-      countingFields.value.delete(name);
-      takeBackup(name);
-      Object.assign(fieldValues.value[name] ?? {}, { errMsg: "", isLoading: false });
-      markStale(name);
-    }
-  };
-
   const valuesStatus = (name: string): FieldValuesStatus | null => {
     if (countingFields.value.has(name)) {
       const state = fieldValues.value[name];
@@ -169,5 +148,5 @@ export function useStaleFieldCounts<T>(options: StaleFieldCountsOptions<T>) {
     return staleFields.value.has(name) ? "stale" : null;
   };
 
-  return { clearStatus, clearAll, markStale, trackLoad, recount, stopRecounts, valuesStatus };
+  return { clearStatus, clearAll, markStale, trackLoad, recount, valuesStatus };
 }

@@ -199,23 +199,26 @@ describe("useLogsValuesSource run tracking", () => {
       expect(status()).toBe("failed");
     });
 
-    it("stops the retry when a run starts, and stays failed for the new run", async () => {
+    it.each([
+      ["clears once it lands", settle, null],
+      ["stays failed when it fails", () => (fail(), nextTick()), "failed"],
+    ])("lets the retry finish when a run starts, and %s", async (_label, end, expected) => {
       source.refreshValues("method");
-      await nextTick();
-      part("OLD");
-      await nextTick();
+      source.noteRun({ manual: true });
+      expect(status()).toBe("refreshing");
+      expect(inFlight).toHaveLength(1);
+      await end();
+      expect(status()).toBe(expected);
+    });
+
+    it("marks the retry's counts when a run for another query landed meanwhile", async () => {
+      source.refreshValues("method");
       editor = "b";
       run();
-      await nextTick();
-      expect(status()).toBe("failed");
-      expect(source.fieldValues.value.method).toMatchObject({ values: [], isLoading: false });
-      expect(source.fieldValues.value.method.errMsg).not.toBe("");
-      await settle("LATE");
-      expect(values()).toEqual([]);
-      source.refreshValues("method");
-      expect(sentSql()).toEqual(["b"]);
-      await settle();
-      expect(status()).toBeNull();
+      expect(status()).toBe("refreshing");
+      await settle("POST");
+      expect(status()).toBe("stale");
+      expect(values()).toEqual([{ key: "POST", count: 1 }]);
     });
 
     it("stays failed when the retry fails too", async () => {
@@ -266,10 +269,7 @@ describe("useLogsValuesSource run tracking", () => {
       reopen();
     });
 
-    it.each([
-      ["a run stops the retry", () => void source.noteRun()],
-      ["the retry fails before any part", fail],
-    ])("keeps what a failed first load did show when %s", async (_label, endRetry) => {
+    it("keeps what a failed first load did show when the retry fails before any part", async () => {
       end("s1", "GET", 5);
       end("s2", null);
       await nextTick();
@@ -277,23 +277,20 @@ describe("useLogsValuesSource run tracking", () => {
       expect(values()).toEqual([{ key: "GET", count: 5 }]);
       source.refreshValues("method");
       await nextTick();
-      endRetry();
+      fail();
       await nextTick();
       expect(status()).toBe("failed");
       expect(values()).toEqual([{ key: "GET", count: 5 }]);
       expect(source.fieldValues.value.method.isLoading).toBe(false);
     });
 
-    it.each([
-      ["failed", () => end("s2", null)],
-      ["stopped", () => void source.noteRun()],
-    ])("loads the next page without the parts of a refresh that %s", async (_label, endRefresh) => {
+    it("loads the next page without the parts of a refresh that failed", async () => {
       end("s1", "GET", 5);
       end("s2", "GET", 3);
       await nextTick();
       await recounting();
       end("s1", "POST", 50);
-      endRefresh();
+      end("s2", null);
       await nextTick();
       expect(values()).toEqual([{ key: "GET", count: 8 }]);
       inFlight.length = 0;
@@ -369,14 +366,6 @@ describe("useLogsValuesSource run tracking", () => {
       await clearAsksForAll();
     });
 
-    it("fetches the full list after a run stopped that refresh", async () => {
-      await recounting();
-      source.noteRun();
-      source.searchValues("method", "aa");
-      await settle("AA");
-      await clearAsksForAll();
-    });
-
     it("still puts the remembered list back while nothing was refreshed", async () => {
       source.searchValues("method", "ab");
       await settle("AB");
@@ -387,38 +376,59 @@ describe("useLogsValuesSource run tracking", () => {
   });
 
   describe("a run started during a refresh", () => {
-    it("stops it at once: the old counts and their request come back marked", async () => {
+    it("lets it finish, and marks its counts once the run lands for another query", async () => {
       await recounting();
-      part("POST");
       editor = "c";
-      source.noteRun();
+      const id = source.noteRun();
+      expect(status()).toBe("refreshing");
+      await settle("POST");
+      expect(status()).toBeNull();
+      expect(values()).toEqual([{ key: "POST", count: 1 }]);
+      source.markStaleFields(id);
       expect(status()).toBe("stale");
-      expect(values()).toEqual([{ key: "GET", count: 1 }]);
-      expect(source.fieldValues.value.method.isLoading).toBe(false);
-      await settle("LATE");
-      expect(values()).toEqual([{ key: "GET", count: 1 }]);
       source.loadMoreValues("method");
-      expect(sentSql()).toEqual(["a"]);
+      expect(sentSql()).toEqual(["b"]);
     });
 
-    it("also undoes a value search typed during the refresh", async () => {
+    it("marks its counts as they land when the run landed first", async () => {
+      await recounting();
+      editor = "c";
+      run();
+      expect(status()).toBe("refreshing");
+      await settle("POST");
+      expect(status()).toBe("stale");
+      expect(values()).toEqual([{ key: "POST", count: 1 }]);
+    });
+
+    it("puts the old counts back as failed when it fails after the run landed", async () => {
+      await recounting();
+      editor = "c";
+      run();
+      fail();
+      await nextTick();
+      expect(status()).toBe("failed");
+      expect(values()).toEqual([{ key: "GET", count: 1 }]);
+    });
+
+    it("keeps a value search typed during the refresh, and undoes it only on a failure", async () => {
       source.searchValues("method", "ge");
       await settle();
       await recounting();
       source.searchValues("method", "po");
-      expect(source.valueSearchTerm("method")).toBe("po");
       source.noteRun();
+      expect(source.valueSearchTerm("method")).toBe("po");
+      fail();
+      await nextTick();
       expect(source.valueSearchTerm("method")).toBe("ge");
       expect(values()).toEqual([{ key: "GET", count: 1 }]);
-      await settle();
       source.loadMoreValues("method");
       expect(inFlight[0].payload.queryReq).toMatchObject({ sql: "a", keyword: "ge" });
     });
 
-    it("keeps the restored counts when their next page brings nothing", async () => {
+    it("keeps the counts a failure put back when their next page brings nothing", async () => {
       await recounting();
-      source.noteRun();
-      inFlight.length = 0;
+      fail();
+      await nextTick();
       source.loadMoreValues("method");
       inFlight.splice(0).forEach(({ payload, handlers }) => handlers.complete(payload));
       expect(values()).toEqual([{ key: "GET", count: 1 }]);
@@ -504,7 +514,7 @@ describe("useLogsValuesSource run tracking", () => {
       expect(status()).toBe("stale");
     });
 
-    it("neither stops a refresh nor marks it when it lands", async () => {
+    it("leaves a refresh unmarked when it lands", async () => {
       await recounting();
       editor = "c";
       tick();
@@ -585,23 +595,14 @@ describe("useLogsValuesSource run tracking", () => {
       expect(status()).toBe(expected);
     });
 
-    it("stays stale when a run stops a refresh begun while another manual run loaded", async () => {
-      runByHand();
-      source.noteRun({ manual: true });
-      source.refreshValues("method");
-      await nextTick();
-      const id = source.noteRun();
-      expect(status()).toBe("stale");
-      source.markStaleFields(id);
-      expect(status()).toBe("stale");
-    });
-
-    it("goes back to stale when the next run stops the refresh", async () => {
+    it("lets a refresh finish when run again, and marks it as counted before that run", async () => {
       runByHand();
       source.refreshValues("method");
-      await nextTick();
-      source.noteRun();
+      runByHand();
+      expect(status()).toBe("refreshing");
+      await settle("POST");
       expect(status()).toBe("stale");
+      expect(values()).toEqual([{ key: "POST", count: 1 }]);
     });
   });
 
@@ -644,10 +645,6 @@ describe("useLogsValuesSource run tracking", () => {
     expect(status()).toBe("stale");
     captureFails = true;
     run();
-    expect(status()).toBe("stale");
-    captureFails = false;
-    source.refreshValues("method");
-    source.noteRun();
     expect(status()).toBe("stale");
   });
 

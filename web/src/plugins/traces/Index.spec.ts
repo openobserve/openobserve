@@ -9537,7 +9537,7 @@ describe("Index.vue (Main Traces Page)", () => {
         mockSearchObj.data.stream.selectedStreamFields = fields;
       });
 
-      it("marks the open duration field after a run, and a later run stops its refresh", async () => {
+      it("marks the open duration field after a run, and lets its refresh finish through a later run", async () => {
         // The page marks from its `loading` watcher, which only a reactive flag wakes.
         const loading = ref(false);
         Object.defineProperty(mockSearchObj, "loading", {
@@ -9575,6 +9575,9 @@ describe("Index.vue (Main Traces Page)", () => {
         fieldSource.refreshValues("duration");
         expect(status()).toBe("refreshing");
         await runFor("6h");
+        expect(status()).toBe("refreshing");
+        fieldSource.onExpansionLoad("duration", { isLoading: false, hasValues: true, errMsg: "" });
+        await flushPromises();
         expect(status()).toBe("stale");
         fieldSource.refreshValues("duration");
         fieldSource.onExpansionLoad("duration", { isLoading: false, hasValues: true, errMsg: "" });
