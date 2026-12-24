@@ -146,6 +146,44 @@ describe("streamOptions", () => {
     expect(String(cpu.subLabel)).toBe("Counter · seconds · Seconds the CPUs spent in each mode");
     expect(cpu.searchText).toContain("cpus spent");
   });
+
+  it("keeps a metric findable by its name with spaces, even though its fallback help is hidden", () => {
+    const [metric] = streamOptions(
+      [
+        row("api_requests_total", 30_000_000, {
+          stream_type: "metrics",
+          metrics_meta: {
+            metric_type: "Counter",
+            metric_family_name: "api_requests_total",
+            help: "api requests total",
+            unit: "",
+          },
+        }),
+      ],
+      { t, nowUs: NOW },
+    );
+    expect(metric.searchText).toBe("api requests total");
+  });
+
+  it("does not search across help and name, and adds no alias to non-metric streams", () => {
+    const [real, logs] = streamOptions(
+      [
+        row("node_cpu_seconds_total", 30_000_000, {
+          stream_type: "metrics",
+          metrics_meta: {
+            metric_type: "Counter",
+            metric_family_name: "node_cpu_seconds_total",
+            help: "Seconds the CPUs spent in each mode",
+            unit: "seconds",
+          },
+        }),
+        row("k8s_events", 30_000_000),
+      ],
+      { t, nowUs: NOW },
+    );
+    expect(real.searchText).toBe("seconds the cpus spent in each mode");
+    expect(logs.searchText).toBeUndefined();
+  });
 });
 
 describe("value counts", () => {

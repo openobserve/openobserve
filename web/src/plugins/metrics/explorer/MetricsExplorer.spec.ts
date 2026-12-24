@@ -22,6 +22,7 @@ import {
   decodeMetricsConfig,
 } from "@/composables/metrics/metricsUrlState";
 import { b64EncodeUnicode } from "@/utils/formatters";
+import en from "@/locales/languages/en-US.json";
 
 /**
  * These test the EXPLORER'S WIRING, not the grid's logic.
@@ -3694,5 +3695,13 @@ describe("MetricsExplorer wiring", () => {
       expect((wrapper.vm as any).isWorkspace).toBe(true);
       expect(wrapper.find('[data-test="metrics-explorer-mode"]').exists()).toBe(true);
     });
+  });
+});
+
+describe("Favorites empty-state copy (en-US)", () => {
+  // vue-i18n is faked to echo keys in this spec, so the sentence is pinned on the message itself.
+  it("reads the convert hint as a sentence, not a mid-sentence capitalised fragment", () => {
+    const desc = en.metrics.explorer.workspace.emptyScratchpadDesc;
+    expect(desc).toContain("To keep them, convert them to a dashboard.");
   });
 });
