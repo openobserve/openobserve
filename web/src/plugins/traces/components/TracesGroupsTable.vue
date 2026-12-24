@@ -22,6 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :error-code="error.code"
       :error-msg="error.message"
       :error-detail="error.detail"
+      :filter="request.filter"
       data-test="traces-groups-error"
     />
     <div

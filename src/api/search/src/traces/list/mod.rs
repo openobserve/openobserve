@@ -98,13 +98,14 @@ pub async fn run(ctx: &TraceSearchContext, plan: &TraceListPlan) -> Result<Trace
     }
     // The complete list answers with its range notice only, so these are not read.
     let mut notices = ListNotices::default();
-    let hits = ctx
+    let (hits, summary_partial) = ctx
         .summarize_traces(plan, &request, response.hits, options.range, &mut notices)
         .await
         .inspect_err(|error| {
             log::error!("get traces latest full-summary error: {error:?}");
         })?;
     let mut batch = TraceBatch::from_hits(&hits, options.range);
+    batch.is_partial = response.is_partial || summary_partial;
     drop(hits);
     let service_range = batch.range;
     ctx.fill_services(

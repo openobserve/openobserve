@@ -77,7 +77,7 @@ pub struct StreamingAggsState {
     pub cache_dir: String,
     /// Search-time redaction the cache key was built with; every slice must still match it.
     pub redaction_digest: Option<String>,
-    /// The search refreshes the cache, so a window file that exists is written again.
+    /// The search reads no cached window, so a window file that exists is written again.
     pub overwrite_cache: bool,
     files: Mutex<Files>,
 }

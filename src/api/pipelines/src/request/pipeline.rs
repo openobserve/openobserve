@@ -27,7 +27,10 @@ use config::{
         pipeline::Pipeline,
     },
 };
-use openobserve_api_common::{extractors::Headers, request::bulk_change};
+use openobserve_api_common::{
+    extractors::Headers,
+    request::{bulk_change, bulk_change_named},
+};
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
 use openobserve_core::background_access::StreamReadCheck;
@@ -412,7 +415,7 @@ pub async fn list_streams_with_pipeline(Path(org_id): Path<String>) -> Response 
 )]
 pub async fn delete_pipeline(Path((org_id, pipeline_id)): Path<(String, String)>) -> Response {
     match pipeline::delete_user_pipeline(&org_id, &pipeline_id).await {
-        Ok(()) => MetaHttpResponse::json(MetaHttpResponse::message(
+        Ok(_) => MetaHttpResponse::json(MetaHttpResponse::message(
             StatusCode::OK,
             "Pipeline deleted successfully",
         )),
@@ -473,12 +476,14 @@ pub async fn delete_pipeline_bulk(
 
     let mut successful = Vec::with_capacity(req.ids.len());
     let mut unsuccessful = Vec::with_capacity(req.ids.len());
+    let mut names = Vec::with_capacity(req.ids.len());
     let mut err = None;
 
     for id in req.ids {
         match pipeline::delete_user_pipeline(&org_id, &id).await {
-            Ok(()) => {
+            Ok(name) => {
                 successful.push(id);
+                names.push(Some(name));
             }
             Err(e) => {
                 log::error!("error deleting pipeline {org_id}/{id} : {e}");
@@ -488,8 +493,11 @@ pub async fn delete_pipeline_bulk(
         }
     }
 
-    let deleted = successful.iter().map(|id| (ObjectType::Pipeline, id));
-    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+    let deleted = successful
+        .iter()
+        .zip(names)
+        .map(|(id, name)| (ObjectType::Pipeline, id, name));
+    bulk_change_named(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
         BulkDeleteResponse {
             successful,
             unsuccessful,

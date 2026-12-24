@@ -56,6 +56,7 @@ pub struct TraceBatch {
     pub multi_service_ids: Vec<String>,
     pub multi_service_total: i64,
     pub range: (i64, i64),
+    pub is_partial: bool,
 }
 
 impl TraceBatch {
@@ -65,6 +66,7 @@ impl TraceBatch {
             multi_service_ids: Vec::new(),
             multi_service_total: 0,
             range,
+            is_partial: false,
         };
         for item in hits {
             let trace_id = item
@@ -137,7 +139,6 @@ pub struct ListNotices {
     range_error: Option<String>,
     failures: Vec<String>,
     sent: usize,
-    is_partial: bool,
 }
 
 impl ListNotices {
@@ -153,7 +154,6 @@ impl ListNotices {
         if is_permissable_function_error(&response.function_error) {
             return;
         }
-        self.is_partial |= response.is_partial;
         merge_function_errors(
             &mut self.failures,
             std::mem::take(&mut response.function_error),
@@ -167,7 +167,6 @@ impl ListNotices {
     pub(super) fn attach(&mut self, page: &mut SearchResponse) {
         page.function_error.extend(self.range_error.take());
         if self.has_unsent_failure() {
-            page.is_partial = self.is_partial;
             page.function_error
                 .extend_from_slice(&self.failures[self.sent..]);
             self.sent = self.failures.len();
@@ -339,7 +338,6 @@ mod tests {
             page.function_error,
             ["range cut", "cast failed", PARTIAL_ERROR_RESPONSE_MESSAGE]
         );
-        assert!(page.is_partial);
         assert!(!notices.has_unsent_failure());
     }
 
@@ -380,7 +378,6 @@ mod tests {
         let mut page = page_with_hit();
         notices.attach(&mut page);
         assert_eq!(page.function_error, ["range cut"]);
-        assert!(!page.is_partial);
         let mut next = page_with_hit();
         notices.attach(&mut next);
         assert!(next.function_error.is_empty());
