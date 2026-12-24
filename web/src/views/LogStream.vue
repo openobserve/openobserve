@@ -462,7 +462,7 @@ import SchemaIndex from "../components/logstream/schema.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import EmptyStateIngestionChip from "@/lib/core/EmptyState/EmptyStateIngestionChip.vue";
 import analytics from "../services/product_analytics";
-import { getImageURL, verifyOrganizationStatus, formatSizeFromMB } from "../utils/zincutils";
+import { getImageURL, formatSizeFromMB } from "../utils/zincutils";
 import config from "@/aws-exports";
 import useStreams from "@/composables/useStreams";
 import AddStream from "@/components/logstream/AddStream.vue";
@@ -517,7 +517,6 @@ export default defineComponent({
     const batchDeleteCount = ref(0);
     const schemaData = ref({ name: "", schema: [Object], stream_type: "" });
     const selectedIds = ref<string[]>([]);
-    const orgData: any = ref(store.state.selectedOrganization);
     const previousOrgIdentifier = ref("");
     const viewState = useListViewState("logStreams", {
       filterQuery: "",
@@ -540,7 +539,6 @@ export default defineComponent({
     const isRefreshing = ref(false);
     const lastUpdatedAt = ref<number | null>(null);
     const forbidden = ref(false);
-    const searchKeyword = ref("");
     const deleteAssociatedAlertsPipelines = ref(false);
     const streamActiveTab = ref(viewState.streamType);
     const { track } = useReo();
@@ -556,7 +554,6 @@ export default defineComponent({
       logStream.value.filter((s: any) => selectedIds.value.includes(s._rowKey)),
     );
 
-    const streamTabs: never[] = [];
     const { removeStream, getStream, addNewStreams } = useStreams(t);
 
     // Stats are absent until the ingester has flushed a stream, so "no number
@@ -1364,20 +1361,6 @@ export default defineComponent({
       }
     };
 
-    // No reload here: `watch([currentPage, pageSize, sortBy, sortOrder])` above
-    // already loads on these writes, so calling it again would put two identical
-    // requests behind one page or sort change.
-    const onPaginationChange = (params: { page: number; size: number }) => {
-      currentPage.value = params.page;
-      pageSize.value = params.size;
-    };
-
-    const onSortChange = (params: { column: string; order: "asc" | "desc" }) => {
-      sortBy.value = params.column;
-      sortOrder.value = params.order;
-      currentPage.value = 1;
-    };
-
     const filterLogStreamByTab = (tab: string) => {
       streamActiveTab.value = tab;
       onChangeStreamFilter(tab);
@@ -1419,8 +1402,6 @@ export default defineComponent({
       logStream: logStream,
       columns,
       selectedIds,
-      selectedItems,
-      orgData,
       getLogStream: getLogStream,
       refreshStreams,
       streamState,
@@ -1447,17 +1428,12 @@ export default defineComponent({
       sortBy,
       sortOrder,
       totalCount,
-      onPaginationChange,
-      onSortChange,
       showIndexSchemaDialog,
       isSchemaUDSEnabled,
       filterQuery,
       getImageURL,
-      verifyOrganizationStatus,
       exploreStream,
       selectedStreamType,
-      streamTabs,
-      onChangeStreamFilter,
       addStreamDialog,
       addStream,
       streamsEmptyActions,
@@ -1467,7 +1443,6 @@ export default defineComponent({
       lastUpdatedAt,
       forbidden,
       isDeleting,
-      searchKeyword,
       deleteAssociatedAlertsPipelines,
       filterLogStreamByTab,
       streamActiveTab,

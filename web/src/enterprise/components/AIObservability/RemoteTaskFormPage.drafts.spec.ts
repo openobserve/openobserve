@@ -568,4 +568,97 @@ describe("RemoteTaskFormPage drafts", () => {
     expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
     expect(router.currentRoute.value.name).toBe("aiRemoteTasks");
   });
+
+  describe("while the saved task is loading", () => {
+    const EDIT = "/ai/remote-tasks/head-1/edit";
+    const body = () => byTest("ai-remote-task-form-body")!;
+    const saveButton = () => byTest("ai-remote-task-form-submit-btn")!;
+    const hold = (request: unknown) => {
+      let settle!: { resolve: (value: unknown) => void; reject: (reason: unknown) => void };
+      vi.mocked(request as () => Promise<unknown>).mockReturnValue(
+        new Promise((resolve, reject) => (settle = { resolve, reject })),
+      );
+      return settle;
+    };
+    const expectLocked = () => {
+      expect(body().hasAttribute("inert")).toBe(true);
+      expect(body().getAttribute("aria-busy")).toBe("true");
+      expect(saveButton().getAttribute("aria-disabled")).toBe("true");
+    };
+    const expectUnlocked = () => {
+      expect(body().hasAttribute("inert")).toBe(false);
+      expect(body().hasAttribute("aria-busy")).toBe(false);
+      expect(saveButton().getAttribute("aria-disabled")).not.toBe("true");
+    };
+
+    it("locks the fields and Publish, then opens with the saved task", async () => {
+      const task = hold(remoteTasksService.get);
+      await mountAt(EDIT);
+      expectLocked();
+      for (const field of ["ai-remote-task-form-name-input", "ai-remote-task-form-header-add"])
+        expect(body().contains(byTest(field)!)).toBe(true);
+      expect(body().querySelector("remote-task-test-panel-stub")).not.toBeNull();
+      for (const button of ["ai-remote-task-form-back-btn", "ai-remote-task-form-cancel-btn"])
+        expect(byTest(button)!.closest("[inert]")).toBeNull();
+
+      await edit("name", "typed_early");
+      await edit("endpoint", "https://typed.example.com/run");
+      click("ai-remote-task-form-submit-btn");
+      await form().handleSubmit();
+      await flushPromises();
+      expect(remoteTasksService.saveDraft).not.toHaveBeenCalled();
+      expect(remoteTasksService.testConnection).not.toHaveBeenCalled();
+
+      task.resolve(storedTask);
+      await flushPromises();
+      expectUnlocked();
+      expect(form().state.values).toMatchObject({
+        name: "summarizer",
+        endpoint: "https://tasks.example.com/run",
+      });
+      click("ai-remote-task-form-submit-btn");
+      await vi.waitFor(() => expect(remoteTasksService.saveDraft).toHaveBeenCalledTimes(1));
+    });
+
+    it.each([403, 404, 500])("unlocks when the task fails to load with %i", async (status) => {
+      const task = hold(remoteTasksService.get);
+      await mountAt(EDIT);
+      expectLocked();
+      // The page goes back to the list on a failure, so keep it here to see that the lock opened.
+      const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+      task.reject({ response: { status, data: {} } });
+      await flushPromises();
+      expect(push).toHaveBeenCalledTimes(1);
+      expectUnlocked();
+    });
+
+    it("keeps the draft dialog usable and unlocks with the draft in the form", async () => {
+      writeEditorDraft(editScope, {
+        data: { ...remoteTaskToFormValues(storedTask), description: "From draft" },
+      });
+      await mountAt(EDIT);
+      expect(byTest("editor-draft-restore-dialog")!.closest("[inert]")).toBeNull();
+      expectLocked();
+      click("editor-draft-continue");
+      await flushPromises();
+      expectUnlocked();
+      expect(form().state.values.description).toBe("From draft");
+    });
+
+    it("Cancel leaves without asking", async () => {
+      hold(remoteTasksService.get);
+      await mountAt(EDIT);
+      expectLocked();
+      click("ai-remote-task-form-cancel-btn");
+      await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("aiRemoteTasks"));
+      expect(byTest("editor-draft-leave-dialog")).toBeNull();
+    });
+
+    it("never locks a new task", async () => {
+      writeEditorDraft(newScope, { data: { ...remoteTaskFormDefaults(), name: "restored" } });
+      await mountAt("/ai/remote-tasks/new");
+      expect(byTest("editor-draft-restore-dialog")).not.toBeNull();
+      expectUnlocked();
+    });
+  });
 });

@@ -408,7 +408,6 @@ import {
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useRouter, useRoute } from "vue-router";
-import { formatToReadable } from "@/utils/date";
 import { type Incident } from "@/services/incidents";
 import IncidentAiAnalysisCell from "@/components/alerts/IncidentAiAnalysisCell.vue";
 import { isLiveRca } from "@/utils/incidents/rcaCell";
@@ -1057,10 +1056,6 @@ export default defineComponent({
       }
     };
 
-    const formatTimestamp = (timestamp: number) => {
-      return formatToReadable(timestamp);
-    };
-
     const formatDimensions = (dimensions: Record<string, string> | undefined) => {
       if (!dimensions || Object.keys(dimensions).length === 0) {
         return t("common.unknown");
@@ -1257,7 +1252,6 @@ export default defineComponent({
       reopenIncident,
       getStatusColorClass,
       getStatusLabel,
-      formatTimestamp,
       formatDimensions,
       getSortedDimensions,
       displayDimensions,

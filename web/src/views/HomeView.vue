@@ -994,7 +994,6 @@ export default defineComponent({
       pinnedTabPending,
       tabOrder,
       onTabReorder,
-      isEnterpriseOrCloud,
       packsEnabled,
       homePacks,
       hideOverviewPanel,

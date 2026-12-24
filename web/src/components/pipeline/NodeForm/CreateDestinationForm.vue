@@ -884,14 +884,6 @@ watch(
   { immediate: true },
 );
 
-const isValidDestination = computed(() => {
-  return !!(formName.value && formUrl.value && formMethod.value);
-});
-
-// Default URL endpoints for different destination types (shown as hint). Reads
-// the form-owned destination_type (single source of truth).
-const defaultUrlEndpoint = computed(() => endpointForType(destinationType.value));
-
 // Show metadata fields for specific destination types (form-owned read).
 const showMetadataFields = computed(() => {
   return ["splunk", "datadog"].includes(destinationType.value);
@@ -1258,21 +1250,14 @@ const resetForm = () => {
 defineExpose({
   getUUID,
   createDestination,
-  addApiHeader,
   deleteApiHeader,
   resetForm,
   apiHeaders,
-  isValidDestination,
   step,
   nextStep,
-  prevStep,
-  canProceedStep1,
   canProceedStep2,
-  connectionNotes,
   populateFormForEdit,
   isEditMode,
-  defaultUrlEndpoint,
-  showMetadataFields,
   destinationType,
   outputFormat,
   openobserveOrg,
@@ -1280,6 +1265,5 @@ defineExpose({
   // The form itself — the single source of truth for every field.
   form,
   formName,
-  formUrl,
 });
 </script>

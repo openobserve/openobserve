@@ -67,5 +67,5 @@ export function useDowntimeLookup(needed: MaybeRefOrGetter<boolean>) {
       : null;
   };
 
-  return { downtimesEnabled, downtimeOf, nameOf, truncated, notLoaded, orgId, detailRoute };
+  return { downtimesEnabled, downtimeOf, nameOf, truncated, notLoaded, detailRoute };
 }

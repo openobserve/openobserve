@@ -138,6 +138,7 @@ all GetAnnotations
 all GetAnnouncements
 all GetAnnouncementsConfig
 ent GetAnomalyConfig
+ent GetAutoObserveMode
 all GetBackfillJob
 all GetBuiltInModelPricing
 all GetCompositeReferences
