@@ -24766,6 +24766,8 @@
       "lastRun": "Last Run",
       "location": "Location",
       "monitors": "Monitors",
+      "noResultsYet": "No results yet",
+      "noResultsYetDesc": "This check has no stored results. Results appear here after a run finishes.",
       "noRunsInWindow": "No runs in this time range",
       "noRunsInWindowDesc": "No runs were recorded in the selected time range. The check has run before — jump to the last run.",
       "noRunsYet": "No runs yet",

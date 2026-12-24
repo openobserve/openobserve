@@ -285,4 +285,107 @@ describe("useSyntheticResults", () => {
     expect(kpi.value.totalRuns).toBe(0);
     expect(runs.value).toEqual([]);
   });
+
+  // The search stream sends the HTTP status as the code; only the message names the cause.
+  it.each([
+    { code: 400, message: "Search stream not found: synthetics_results" },
+    { code: 20002, message: "no stream" },
+  ])("reads a missing stream as no results, not as a failure ($code)", async (failure) => {
+    executeQuery.mockRejectedValue(
+      Object.assign(new Error(failure.message), { code: failure.code }),
+    );
+    const { kpiError, histogramError, runsError, streamMissing, kpi, fetchAll } =
+      useSyntheticResults(t);
+    await fetchAll("mon-1", 1, 100);
+    expect([kpiError.value, histogramError.value, runsError.value]).toEqual([null, null, null]);
+    expect(streamMissing.value).toBe(true);
+    expect(kpi.value.totalRuns).toBe(0);
+
+    executeQuery.mockResolvedValue([]);
+    await fetchAll("mon-1", 1, 100);
+    expect(streamMissing.value).toBe(false);
+  });
+
+  it("still reports a 400 that is not a missing stream", async () => {
+    executeQuery.mockRejectedValue(Object.assign(new Error("Search SQL not valid"), { code: 400 }));
+    const { kpiError, streamMissing, fetchAll } = useSyntheticResults(t);
+    await fetchAll("mon-1", 1, 100);
+    expect(kpiError.value).toBe("Search SQL not valid");
+    expect(streamMissing.value).toBe(false);
+  });
+
+  it.each([
+    ["failure", (q: PromiseWithResolvers<unknown>) => q.reject(new Error("late"))],
+    [
+      "missing stream",
+      (q: PromiseWithResolvers<unknown>) => q.reject(new Error("Search stream not found: x")),
+    ],
+    ["zero result", (q: PromiseWithResolvers<unknown>) => q.resolve([])],
+  ])("ignores a late %s of an older load", async (_name, settle) => {
+    const older: PromiseWithResolvers<unknown>[] = [];
+    executeQuery.mockImplementation(() => {
+      const query = Promise.withResolvers<unknown>();
+      older.push(query);
+      return query.promise;
+    });
+    const results = useSyntheticResults(t);
+    const olderLoad = results.fetchAll("mon-1", 1, 100);
+    await vi.waitFor(() => expect(older).toHaveLength(4));
+
+    const newer = Promise.withResolvers<void>();
+    executeQuery.mockImplementation(async () => {
+      await newer.promise;
+      return [{ total_runs: 3, passed_runs: 3 }];
+    });
+    const newerLoad = results.fetchAll("mon-1", 200, 300);
+
+    older.slice(0, 2).forEach(settle);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(results.kpiLoading.value).toBe(true);
+    expect(results.histogramLoading.value).toBe(true);
+    newer.resolve();
+    await newerLoad;
+    older.slice(2).forEach(settle);
+    await olderLoad;
+
+    expect(results.kpi.value.totalRuns).toBe(3);
+    expect(results.runs.value).toHaveLength(1);
+    expect(results.streamMissing.value).toBe(false);
+    for (const error of [results.kpiError, results.histogramError, results.runsError]) {
+      expect(error.value).toBeNull();
+    }
+  });
+
+  it.each(["approx_percentile", "ORDER BY"])(
+    "keeps the histogram counts when only one tile query fails (%s)",
+    async (failing) => {
+      executeQuery.mockImplementation(async (sql: string) => {
+        if (sql.includes("histogram(")) return [{ total_runs: 5, failed_runs: 2, passed_runs: 3 }];
+        if (sql.includes(failing)) throw new Error("boom");
+        return [];
+      });
+      const { kpi, kpiError, histogramError, fetchAll } = useSyntheticResults(t);
+      await fetchAll("mon-1", 1, 100);
+      expect(kpiError.value).toBe("boom");
+      expect(histogramError.value).toBeNull();
+      expect(kpi.value).toMatchObject({ totalRuns: 5, failedRuns: 2, lastRunAt: null });
+    },
+  );
+
+  it("still queries an environment scope when the schema could not be read", async () => {
+    executeQuery.mockRejectedValue(new Error("boom"));
+    const { kpiError, runsError, fetchAll } = useSyntheticResults(t);
+    await fetchAll("mon-1", 1, 100, "staging");
+    expect(kpiError.value).toBe("boom");
+    expect(runsError.value).toBe("boom");
+  });
+
+  it("answers an environment scope with no runs when the schema has no environment", async () => {
+    getStreamMock.mockResolvedValue({ schema: [{ name: "status" }] });
+    const { kpiError, kpi, fetchAll } = useSyntheticResults(t);
+    await fetchAll("mon-1", 1, 100, "staging");
+    expect(executeQuery).not.toHaveBeenCalled();
+    expect(kpiError.value).toBeNull();
+    expect(kpi.value.totalRuns).toBe(0);
+  });
 });
