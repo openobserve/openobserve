@@ -43,6 +43,7 @@ import DashboardPanelLink from "./dashboardPages/dashboard-panel-link.js";
 import LogsVisualise from "./dashboardPages/visualise";
 import { DashboardPage } from "./dashboardPages/dashboardPage.js";
 import { DashboardSaveConflictPage } from "./dashboardPages/dashboard-save-conflict.js";
+import { DashboardAnnotationSourcesPage } from "./dashboardPages/dashboard-annotation-sources.js";
 import { ScheduledReportsDrawerPage } from "./dashboardPages/scheduledReportsDrawer.js";
 import { AlertsPage } from "./alertsPages/alertsPage.js";
 import CreateAlertFromSourceDialogPage from "./alertsPages/createAlertFromSourceDialogPage.js";
@@ -273,6 +274,7 @@ class PageManager {
     this.logsVisualise = new LogsVisualise(page);
     this.dashboardPage = new DashboardPage(page);
     this.dashboardSaveConflict = new DashboardSaveConflictPage(page);
+    this.dashboardAnnotationSources = new DashboardAnnotationSourcesPage(page);
     this.scheduledReportsDrawer = new ScheduledReportsDrawerPage(page);
 
     // ===== EXISTING ALERTS PAGE OBJECT =====
