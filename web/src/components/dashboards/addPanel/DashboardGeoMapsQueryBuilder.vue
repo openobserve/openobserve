@@ -602,10 +602,6 @@ export default defineComponent({
       cleanupDraggingFields();
     };
 
-    const onDragStart = (e: any) => {
-      e.preventDefault();
-    };
-
     const onDragOver = (e: any, _columnData?: string) => {
       e.preventDefault();
     };
@@ -708,12 +704,10 @@ export default defineComponent({
       pagination: ref({
         rowsPerPage: 0,
       }),
-      model: ref([]),
       tab: ref("General"),
       getImageURL,
       onDrop,
       onDragEnter,
-      onDragStart,
       onDragEnd,
       onDragOver,
       armDrag,
