@@ -346,12 +346,32 @@ async function saveAoMode(mode: AutoObserveMode, revision: number): Promise<bool
     analytics.track("autoobserve_mode_saved", { mode: view.mode });
     return true;
   } catch (e: any) {
-    if (orgId.value === org) {
-      aoSaveError.value =
-        raw(e?.response?.data?.message) || t("settings.autoobserveMode.saveFailed");
-    }
+    if (orgId.value !== org) return false;
+    if (isStaleModeSave(e)) return adoptModeSavedElsewhere(mode, org);
+    aoSaveError.value = raw(e?.response?.data?.message) || t("settings.autoobserveMode.saveFailed");
     return false;
   }
+}
+
+// A deployment with AutoObserve off also answers 409, but with its own `error` code.
+const isStaleModeSave = (e: any) =>
+  e?.response?.status === 409 && e?.response?.data?.error !== "autoobserve_unavailable";
+
+// Rebases the edit on the newer mode so the next Save sends its revision instead of failing again.
+async function adoptModeSavedElsewhere(mode: AutoObserveMode, org: string): Promise<boolean> {
+  const { data: fresh, error } = await aoQuery.refetch();
+  if (orgId.value !== org) return false;
+  if (error || !fresh) {
+    aoSaveError.value = t("settings.autoobserveMode.saveFailed");
+    return false;
+  }
+  aoBase.value = { mode: fresh.mode, revision: fresh.revision };
+  setSavedAoMode(fresh.mode, mode);
+  if (fresh.mode === mode) return true;
+  aoSaveError.value = t("settings.autoobserveMode.changedElsewhere", {
+    mode: t(`settings.autoobserveMode.modes.${fresh.mode}.label`),
+  });
+  return false;
 }
 
 const saveOrgSettings = async (value: OrganizationSettingsForm) => {
@@ -365,9 +385,11 @@ const saveOrgSettings = async (value: OrganizationSettingsForm) => {
   // The settings write follows the selected org, so after a switch these values have nowhere to go.
   if (orgId.value !== org) return;
   if (othersChanged) {
-    await saveGeneralSettings(value, aoSaved ? value : { ...value, aoMode: base.mode });
+    // A stale save has already adopted the newer mode as the saved one.
+    const savedMode = aoBase.value?.mode ?? base.mode;
+    await saveGeneralSettings(value, aoSaved ? value : { ...value, aoMode: savedMode });
     // The rebase put the saved mode back; a failed mode write keeps the edit as a change.
-    if (!aoSaved && form.state.values.aoMode === base.mode) {
+    if (!aoSaved && form.state.values.aoMode === savedMode) {
       form.setFieldValue("aoMode", aoMode);
     }
   } else if (aoSaved) {

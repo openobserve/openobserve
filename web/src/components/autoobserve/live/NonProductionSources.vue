@@ -332,7 +332,7 @@ function chars(text: string) {
   return [...text].length;
 }
 
-// Each would-page member counts once per value it would suggest for each type.
+// A cohort is one page however many streams it groups, so it counts once per value it suggests.
 function countValues(data: AutoObserveReview | undefined) {
   const out = Object.fromEntries(TYPES.map((type) => [type, new Map<string, number>()])) as Record<
     NonProductionSourceBy,
@@ -340,12 +340,9 @@ function countValues(data: AutoObserveReview | undefined) {
   >;
   for (const cohort of data?.cohorts ?? []) {
     if (!LISTED_KINDS.has(cohort.decision_kind)) continue;
-    for (const member of cohort.members ?? []) {
-      for (const type of TYPES) {
-        for (const v of new Set(valuesOf(member, type))) {
-          out[type].set(v, (out[type].get(v) ?? 0) + 1);
-        }
-      }
+    for (const type of TYPES) {
+      const values = new Set((cohort.members ?? []).flatMap((member) => valuesOf(member, type)));
+      for (const v of values) out[type].set(v, (out[type].get(v) ?? 0) + 1);
     }
   }
   return out;

@@ -55,6 +55,13 @@ const member = (stream_name: string, source_key?: string) => ({
   source_key,
 });
 
+const g = (key: string, named: Record<string, unknown> = {}, plural?: number) =>
+  String(plural === undefined ? i18n.global.t(key, named) : i18n.global.t(key, named, plural));
+const t = (key: string, named: Record<string, unknown> = {}, plural?: number) =>
+  g(`autoobserveLive.paging.sources.${key}`, named, plural);
+const typed = (by: NonProductionSource["by"], value: string) =>
+  `${t(`types.${by}`)}${value}`.replace(/\s+/g, "");
+
 const originalOrg = store.state.selectedOrganization;
 const originalBuild = config.isEnterprise;
 let wrapper: VueWrapper | undefined;
@@ -117,30 +124,39 @@ describe("NonProductionSources", () => {
       list: [E("namespace", "common-dev")],
       empty: false,
       groups: [],
-      rows: ["Namespacecommon-dev"],
+      rows: [typed("namespace", "common-dev")],
     },
     {
       list: [E("stream_prefix", "omp_"), E("namespace", "qa"), E("stream_prefix", "devbox_")],
       empty: false,
-      groups: ["Namespace (1)", "Stream name starts with (2)"],
+      groups: [
+        t("group", { type: t("types.namespace"), count: 1 }),
+        t("group", { type: t("types.stream_prefix"), count: 2 }),
+      ],
       rows: ["qa", "devbox_", "omp_"],
     },
   ])("$list.length entries: one line, one typed row, or groups in type order", async (c) => {
     await mountWith(c.list);
     expect(wrapper!.find(sel("empty")).exists()).toBe(c.empty);
     expect(texts("group-title")).toEqual(c.groups);
-    expect(texts("row").map((t) => t.replace(/\s+/g, ""))).toEqual(c.rows);
+    expect(texts("row").map((r) => r.replace(/\s+/g, ""))).toEqual(c.rows);
     expect(status().text()).toBe("");
   });
 
-  it("adds a suggestion: most-paged first, listed values left out, saved before the row shows", async () => {
+  it("adds a suggestion: most pages first, one page per cohort, listed values left out, saved before the row shows", async () => {
     review.mockResolvedValue({
       data: {
         cohorts: [
           { decision_kind: "stream_silence", members: [member("a", "c1/staging/api")] },
+          { decision_kind: "stream_silence", members: [member("f", "c1/staging/web")] },
           {
             decision_kind: "stream_drop",
-            members: [member("b", "c1/qa/web"), member("c", "c2/qa/web"), member("d", "/old/x")],
+            members: [
+              member("b", "c1/qa/web"),
+              member("c", "c2/qa/web"),
+              member("g", "c2/qa/db"),
+              member("d", "/old/x"),
+            ],
           },
           { decision_kind: "service_errors", members: [member("e", "c1/ignored/x")] },
         ],
@@ -152,10 +168,10 @@ describe("NonProductionSources", () => {
     await openAdd();
     expect(document.activeElement).toBe(valueInput().element);
     expect(options()).toEqual([
-      "qaWould have paged 2 times in the last 28 days",
-      "stagingWould have paged once in the last 28 days",
+      `staging${t("suggestion", { count: 2 }, 2)}`,
+      `qa${t("suggestion", {}, 1)}`,
     ]);
-    (document.body.querySelector(sel("value-option")) as HTMLElement).click();
+    (document.body.querySelectorAll(sel("value-option"))[1] as HTMLElement).click();
     await flushPromises();
     await wrapper!.find(sel("confirm")).trigger("click");
     expect(put).toHaveBeenCalledWith("demo-org", {
@@ -177,25 +193,24 @@ describe("NonProductionSources", () => {
     await openAdd("stream_prefix");
     await valueInput().trigger("click");
     await flushPromises();
-    expect(options().map((o) => o?.split("Would")[0])).toEqual(["omp_", "omp_sessions"]);
+    expect(options().map((o) => o?.replace(t("suggestion", {}, 1), ""))).toEqual([
+      "omp_",
+      "omp_sessions",
+    ]);
   });
 
   it.each([
-    { by: "namespace", typed: "", message: "Enter a value." },
-    { by: "workload", typed: "w".repeat(257), message: "Use 256 characters or fewer." },
-    {
-      by: "stream_prefix",
-      typed: "om",
-      message: "Use at least 3 characters, so the prefix doesn't match most of your streams.",
-    },
-    { by: "stream_prefix", typed: " omp_ ", message: "This source is already in the list." },
-  ] as const)("refuses $by '$typed' without saving: $message", async ({ by, typed, message }) => {
+    { by: "namespace", text: "", error: "empty" },
+    { by: "workload", text: "w".repeat(257), error: "long" },
+    { by: "stream_prefix", text: "om", error: "prefix" },
+    { by: "stream_prefix", text: " omp_ ", error: "duplicate" },
+  ] as const)("refuses $by '$text' without saving: $error", async ({ by, text, error }) => {
     await mountWith([E("stream_prefix", "omp_")]);
     await openAdd(by);
-    if (typed) await type(typed);
+    if (text) await type(text);
     await wrapper!.find(sel("confirm")).trigger("click");
     await flushPromises();
-    expect(wrapper!.find(`${sel("value")} [role="alert"]`).text()).toBe(message);
+    expect(wrapper!.find(`${sel("value")} [role="alert"]`).text()).toBe(t(`errors.${error}`));
     expect(put).not.toHaveBeenCalled();
   });
 
@@ -203,14 +218,16 @@ describe("NonProductionSources", () => {
     await mountWith([]);
     put.mockResolvedValue(settings([E("stream_prefix", "devbox_")]));
     await openAdd("stream_prefix");
-    expect(listbox()).toBe("No recent findings to suggest. Type a value.");
+    expect(listbox()).toBe(t("noSuggestions"));
     await type("  devbox_ ");
     await wrapper!.find(sel("confirm")).trigger("click");
     await flushPromises();
     expect(put).toHaveBeenCalledWith("demo-org", {
       non_production_sources: [E("stream_prefix", "devbox_")],
     });
-    expect(texts("row").map((t) => t.replace(/\s+/g, ""))).toEqual(["Streamnamestartswithdevbox_"]);
+    expect(texts("row").map((r) => r.replace(/\s+/g, ""))).toEqual([
+      typed("stream_prefix", "devbox_"),
+    ]);
   });
 
   it("shows the suggestions loading, then their failure as help, while typing still works", async () => {
@@ -218,12 +235,10 @@ describe("NonProductionSources", () => {
     review.mockReturnValue(new Promise((_, r) => (fail = r)) as never);
     await mountWith([]);
     await openAdd();
-    expect(listbox()).toBe("Loading recent sources…");
+    expect(listbox()).toBe(t("loading"));
     fail(httpError(403));
     await flushPromises();
-    expect(wrapper!.find(sel("value")).text()).toContain(
-      "Couldn't load recent sources. You can still type a value.",
-    );
+    expect(wrapper!.find(sel("value")).text()).toContain(t("suggestionsFailed"));
     await type("qa");
     expect(wrapper!.find(`${sel("value")} [role="alert"]`).exists()).toBe(false);
   });
@@ -233,7 +248,9 @@ describe("NonProductionSources", () => {
     let resolve: (v: unknown) => void = () => {};
     put.mockReturnValue(new Promise((r) => (resolve = r)) as never);
     const [, staging] = wrapper!.findAll(sel("remove"));
-    expect(staging.attributes("aria-label")).toBe("Remove Namespace staging");
+    expect(staging.attributes("aria-label")).toBe(
+      t("remove", { type: t("types.namespace"), value: "staging" }),
+    );
     await staging.trigger("click");
     expect(put).toHaveBeenCalledWith("demo-org", {
       non_production_sources: [E("namespace", "qa")],
@@ -242,15 +259,18 @@ describe("NonProductionSources", () => {
     expect(texts("row")).toEqual(["qa", "staging"]);
     resolve(settings([E("namespace", "qa")]));
     await flushPromises();
-    expect(texts("row").map((t) => t.replace(/\s+/g, ""))).toEqual(["Namespaceqa"]);
+    expect(texts("row").map((r) => r.replace(/\s+/g, ""))).toEqual([typed("namespace", "qa")]);
   });
 
   it.each([
     {
       status: 403,
-      text: "You don't have permission to change this. Ask your administrator for access.",
+      text: g("autoobserveLive.paging.denied", {
+        denied: g("insight.decisions.error.denied"),
+        askAdmin: g("accessBoundary.denied.askAdmin"),
+      }),
     },
-    { status: 500, text: "This couldn't be saved. Try again." },
+    { status: 500, text: g("insight.decisions.error.failed") },
   ])("a $status save keeps the typed value and says so in red", async (c) => {
     await mountWith([]);
     put.mockRejectedValue(httpError(c.status));
@@ -322,7 +342,7 @@ describe("NonProductionSources", () => {
   it("at 100 sources, Add source is unavailable and the status line says why", async () => {
     await mountWith(Array.from({ length: 100 }, (_, i) => E("namespace", `ns-${i}`)));
     expect(wrapper!.find(sel("add")).attributes("aria-disabled")).toBe("true");
-    expect(status().text()).toBe("You can list up to 100 sources. Remove one to add another.");
+    expect(status().text()).toBe(t("cap"));
     expect(status().attributes("role")).toBeUndefined();
   });
 });

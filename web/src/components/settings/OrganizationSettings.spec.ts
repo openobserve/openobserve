@@ -646,13 +646,15 @@ describe("OrganizationSettings", () => {
       wrapper.unmount();
     });
 
-    it("saves a changed mode beside the settings; a failed mode write keeps it unsaved; an org switch during the mode write ends the save", async () => {
-      const stale = "This setting changed since you opened it. Refresh and try again.";
+    it("saves a changed mode beside the settings; a stale mode write adopts the newer mode and the next save sends its revision; an org switch during the mode write ends the save", async () => {
       vi.mocked(autoobserve.setMode)
-        .mockRejectedValueOnce({ response: { status: 409, data: { message: stale } } })
-        .mockResolvedValueOnce({ data: { ...view, mode: "ask", revision: 5 } } as never);
+        .mockRejectedValueOnce({ response: { status: 409, data: { code: 409, message: "" } } })
+        .mockResolvedValueOnce({ data: { ...view, mode: "ask", revision: 6 } } as never);
       const wrapper = createWrapper();
       await flushPromises();
+      vi.mocked(autoobserve.modeSettings).mockResolvedValue({
+        data: { ...view, mode: "full", revision: 5 },
+      } as never);
       const count = () => wrapper.findComponent({ name: "OSaveBar" }).props("changeCount");
 
       await wrapper.get('[data-test="settings-autoobserve-mode-ask"]').trigger("click");
@@ -665,12 +667,20 @@ describe("OrganizationSettings", () => {
         revision: 4,
       });
       expect(mockPostOrganizationSettings.mock.calls[0][1].trace_id_field_name).toBe("other_trace");
-      expect(wrapper.get('[data-test="settings-autoobserve-mode-save-error"]').text()).toBe(stale);
+      expect(wrapper.get('[data-test="settings-autoobserve-mode-save-error"]').text()).toBe(
+        i18n.global.t("settings.autoobserveMode.changedElsewhere", {
+          mode: i18n.global.t("settings.autoobserveMode.modes.full.label"),
+        }),
+      );
       expect(count()).toBe(1);
 
       await getForm(wrapper).vm.form.handleSubmit();
       await flushPromises();
 
+      expect(autoobserve.setMode).toHaveBeenLastCalledWith("test-org-123", {
+        mode: "ask",
+        revision: 5,
+      });
       expect(mockPostOrganizationSettings).toHaveBeenCalledTimes(1);
       expect(wrapper.find('[data-test="settings-autoobserve-mode-save-error"]').exists()).toBe(
         false,

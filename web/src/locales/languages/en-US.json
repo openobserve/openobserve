@@ -18536,6 +18536,7 @@
         }
       },
       "setBy": "Set to {mode} by {name} on {date}.",
+      "changedElsewhere": "Someone changed the mode to {mode} while you were editing. Save again to replace it, or Discard to keep theirs.",
       "appliesOnResume": "Applies when changes resume.",
       "noPermissionMode": "You need permission to change organization settings.",
       "noPermissionPause": "You need permission to edit alerts to pause AutoObserve.",
