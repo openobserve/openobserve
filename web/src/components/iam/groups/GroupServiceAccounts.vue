@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div class="flex h-full flex-col">
     <div
       data-test="iam-service-accounts-selection-filters"
-      class="bg-card-glass-bg flex shrink-0 justify-start px-3 py-2"
+      class="bg-card-glass-bg flex shrink-0 justify-start px-3 py-2 max-md:flex-wrap max-md:gap-y-2"
     >
       <div data-test="iam-service-accounts-selection-show-toggle" class="me-3">
         <div class="flex items-center">
@@ -45,11 +45,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OToggleGroup>
         </div>
       </div>
-      <div data-test="iam-service-accounts-selection-search-input" class="me-3">
+      <div
+        data-test="iam-service-accounts-selection-search-input"
+        class="me-3 max-md:me-0 max-md:min-w-32 max-md:flex-1"
+      >
         <OSearchInput
           data-test="service-accounts-list-search-input"
           v-model="userSearchKey"
-          class="h-9 w-50"
+          class="h-9 w-50 max-md:w-full"
           :placeholder="t('iam.groupServiceAccounts.searchServiceAccounts')"
         />
       </div>
