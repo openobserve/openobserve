@@ -156,11 +156,6 @@ describe("OrganizationSettings", () => {
   });
 
   describe("Component mounting and rendering", () => {
-    it("should mount successfully", () => {
-      const wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render trace and span ID field inputs (data-tests preserved)", () => {
       const wrapper = createWrapper();
       expect(wrapper.find('[data-test="settings-org-trace-id-input"]').exists()).toBe(true);

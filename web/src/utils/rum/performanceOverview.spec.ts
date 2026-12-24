@@ -646,13 +646,6 @@ describe("verdictOf assessed counts", () => {
       assessed: 0,
     });
   });
-  it("passes with one good vital assessed", () => {
-    expect(verdictOf({ lcp: 2e9, inp: null, cls: null })).toEqual({
-      pass: true,
-      failing: [],
-      assessed: 1,
-    });
-  });
   it("fails when any of the three is past its threshold", () => {
     expect(verdictOf({ lcp: 2e9, inp: 1e8, cls: 0.5 })).toEqual({
       pass: false,

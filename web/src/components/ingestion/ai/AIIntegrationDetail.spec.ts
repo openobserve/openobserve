@@ -126,10 +126,6 @@ describe("AIIntegrationDetail", () => {
       });
     });
 
-    it("mounts successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders the legacy CredentialCodeBlock snippet", () => {
       expect(wrapper.find('[data-test="ai-integration-detail-copy-content"]').exists()).toBe(true);
       expect(wrapper.find('[data-test="ai-integration-card-stub"]').exists()).toBe(false);

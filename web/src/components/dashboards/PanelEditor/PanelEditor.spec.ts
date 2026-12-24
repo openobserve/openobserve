@@ -1015,6 +1015,24 @@ describe("PanelEditor.vue", () => {
     });
   });
 
+  describe("custom chart scrolling", () => {
+    it("scrolls the column and keeps the query editor at full height when errors take up space", async () => {
+      mockDashboardPanelData.data.type = "custom_chart";
+      wrapper = shallowMount(PanelEditor, {
+        props: { pageType: "dashboard" },
+        global: mountGlobal,
+      });
+      await nextTick();
+
+      const column = wrapper.find('[data-test="panel-editor-custom-chart-scroll"]');
+      expect(column.exists()).toBe(true);
+      expect(column.classes()).toContain("overflow-y-auto");
+      const queryEditor = column.element.lastElementChild as HTMLElement;
+      expect(queryEditor.style.height).toContain("100vh");
+      expect(queryEditor.classList.contains("shrink-0")).toBe(true);
+    });
+  });
+
   describe("ODialog migration (custom chart type selector)", () => {
     // The CustomChartTypeSelector ODialog only renders when type === 'custom_chart'
     // AND pageType === 'dashboard' (the v-if on the wrapping div).

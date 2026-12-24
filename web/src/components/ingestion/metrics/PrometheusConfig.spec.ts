@@ -79,10 +79,6 @@ describe("PrometheusConfig.vue", () => {
   });
 
   describe("Component Definition", () => {
-    it("should render the component", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       expect(PrometheusConfig.name).toBe("traces-otlp");
     });
@@ -198,11 +194,6 @@ describe("PrometheusConfig.vue", () => {
       const copyContent = wrapper.find(".copy-content-stub");
       expect(copyContent.exists()).toBe(true);
       expect(copyContent.text()).toContain("remote_write:");
-    });
-
-    it("should apply correct class to CredentialCodeBlock", () => {
-      const copyContent = wrapper.find(".copy-content-stub");
-      expect(copyContent.exists()).toBe(true);
     });
   });
 

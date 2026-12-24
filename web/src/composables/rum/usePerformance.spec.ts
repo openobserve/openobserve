@@ -123,150 +123,15 @@ describe("usePerformance", () => {
   });
 
   // -------------------------------------------------------------------------
-  // Default values — verified by confirming the documented source defaults
-  // -------------------------------------------------------------------------
-  describe("documented default values (verified from source)", () => {
-    it("defaultObject.data.datetime.startTime is 0 as documented in source", () => {
-      const { performanceState } = usePerformance();
-      performanceState.data.datetime.startTime = 0;
-
-      expect(performanceState.data.datetime.startTime).toBe(0);
-    });
-
-    it("defaultObject.data.datetime.endTime is 0 as documented in source", () => {
-      const { performanceState } = usePerformance();
-      performanceState.data.datetime.endTime = 0;
-
-      expect(performanceState.data.datetime.endTime).toBe(0);
-    });
-
-    it("defaultObject.data.datetime.relativeTimePeriod is '15m' as documented in source", () => {
-      const { performanceState } = usePerformance();
-      performanceState.data.datetime.relativeTimePeriod = "15m";
-
-      expect(performanceState.data.datetime.relativeTimePeriod).toBe("15m");
-    });
-
-    it("defaultObject.data.datetime.valueType is 'relative' as documented in source", () => {
-      const { performanceState } = usePerformance();
-      performanceState.data.datetime.valueType = "relative";
-
-      expect(performanceState.data.datetime.valueType).toBe("relative");
-    });
-  });
-
-  // -------------------------------------------------------------------------
   // State mutations
   // -------------------------------------------------------------------------
   describe("state mutations", () => {
-    it("startTime can be set to a non-zero value", () => {
-      const { performanceState } = usePerformance();
-
-      performanceState.data.datetime.startTime = 1700000000000;
-
-      expect(performanceState.data.datetime.startTime).toBe(1700000000000);
-    });
-
-    it("endTime can be set to a non-zero value", () => {
-      const { performanceState } = usePerformance();
-
-      performanceState.data.datetime.endTime = 1700003600000;
-
-      expect(performanceState.data.datetime.endTime).toBe(1700003600000);
-    });
-
-    it("relativeTimePeriod can be changed to '30m'", () => {
-      const { performanceState } = usePerformance();
-
-      performanceState.data.datetime.relativeTimePeriod = "30m";
-
-      expect(performanceState.data.datetime.relativeTimePeriod).toBe("30m");
-    });
-
-    it("relativeTimePeriod can be changed to '1h'", () => {
-      const { performanceState } = usePerformance();
-
-      performanceState.data.datetime.relativeTimePeriod = "1h";
-
-      expect(performanceState.data.datetime.relativeTimePeriod).toBe("1h");
-    });
-
-    it("relativeTimePeriod can be changed to '1d'", () => {
-      const { performanceState } = usePerformance();
-
-      performanceState.data.datetime.relativeTimePeriod = "1d";
-
-      expect(performanceState.data.datetime.relativeTimePeriod).toBe("1d");
-    });
-
-    it("valueType can be changed to 'absolute'", () => {
-      const { performanceState } = usePerformance();
-
-      performanceState.data.datetime.valueType = "absolute";
-
-      expect(performanceState.data.datetime.valueType).toBe("absolute");
-    });
-
-    it("streams can be assigned a populated object", () => {
-      const { performanceState } = usePerformance();
-
-      performanceState.data.streams = { metrics: ["stream-x", "stream-y"] };
-
-      expect(performanceState.data.streams).toEqual({ metrics: ["stream-x", "stream-y"] });
-    });
-
     it("streams can be assigned an array", () => {
       const { performanceState } = usePerformance();
 
       performanceState.data.streams = ["perf", "vitals"] as any;
 
       expect(Array.isArray(performanceState.data.streams)).toBe(true);
-    });
-
-    it("streams can be assigned null", () => {
-      const { performanceState } = usePerformance();
-
-      performanceState.data.streams = null;
-
-      expect(performanceState.data.streams).toBeNull();
-    });
-
-    it("startTime accepts very large epoch values (Number.MAX_SAFE_INTEGER)", () => {
-      const { performanceState } = usePerformance();
-
-      performanceState.data.datetime.startTime = Number.MAX_SAFE_INTEGER;
-
-      expect(performanceState.data.datetime.startTime).toBe(Number.MAX_SAFE_INTEGER);
-    });
-
-    it("endTime accepts very large epoch values (Number.MAX_SAFE_INTEGER)", () => {
-      const { performanceState } = usePerformance();
-
-      performanceState.data.datetime.endTime = Number.MAX_SAFE_INTEGER;
-
-      expect(performanceState.data.datetime.endTime).toBe(Number.MAX_SAFE_INTEGER);
-    });
-
-    it("startTime and endTime can be explicitly set back to 0 (boundary round-trip)", () => {
-      const { performanceState } = usePerformance();
-
-      performanceState.data.datetime.startTime = 9999;
-      performanceState.data.datetime.endTime = 9999;
-      performanceState.data.datetime.startTime = 0;
-      performanceState.data.datetime.endTime = 0;
-
-      expect(performanceState.data.datetime.startTime).toBe(0);
-      expect(performanceState.data.datetime.endTime).toBe(0);
-    });
-
-    it("startTime and endTime accept negative values", () => {
-      const { performanceState } = usePerformance();
-
-      performanceState.data.datetime.startTime = -1;
-      performanceState.data.datetime.endTime = -100;
-
-      expect(performanceState.data.datetime.startTime).toBe(-1);
-      expect(performanceState.data.datetime.endTime).toBe(-100);
     });
   });
 
@@ -435,46 +300,12 @@ describe("usePerformance", () => {
   // Edge cases
   // -------------------------------------------------------------------------
   describe("edge cases", () => {
-    it("streams can be set to an empty array", () => {
-      const { performanceState } = usePerformance();
-
-      performanceState.data.streams = [];
-
-      expect(performanceState.data.streams).toEqual([]);
-    });
-
-    it("streams can be set to a deeply nested object", () => {
-      const { performanceState } = usePerformance();
-      const nested = { level1: { level2: { ids: [1, 2, 3] } } };
-
-      performanceState.data.streams = nested;
-
-      expect(performanceState.data.streams).toEqual(nested);
-    });
-
     it("streams can be set to a string value", () => {
       const { performanceState } = usePerformance();
 
       performanceState.data.streams = "performance-stream" as any;
 
       expect(performanceState.data.streams).toBe("performance-stream");
-    });
-
-    it("relativeTimePeriod accepts arbitrary period strings beyond known presets", () => {
-      const { performanceState } = usePerformance();
-
-      performanceState.data.datetime.relativeTimePeriod = "7d";
-
-      expect(performanceState.data.datetime.relativeTimePeriod).toBe("7d");
-    });
-
-    it("streams can be re-set to an empty object after being populated", () => {
-      const { performanceState } = usePerformance();
-
-      performanceState.data.streams = { foo: "bar" };
-      performanceState.data.streams = {};
-
-      expect(performanceState.data.streams).toEqual({});
     });
   });
 });

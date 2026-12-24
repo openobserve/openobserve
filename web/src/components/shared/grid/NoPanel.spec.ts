@@ -50,10 +50,6 @@ describe("NoPanel", () => {
       wrapper = mountNoPanel();
     });
 
-    it("should mount without errors", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should show the descriptive message", () => {
       expect(wrapper.text()).toContain(
         "Add a panel to start visualizing logs, metrics, and traces.",

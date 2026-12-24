@@ -82,13 +82,6 @@ describe("ErrorStackTrace Component", () => {
     });
   });
 
-  it("mounts successfully", () => {
-    // Arrange + Act handled in beforeEach
-
-    // Assert
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("shows the Error Stack title", () => {
     // Arrange + Act handled in beforeEach
 
