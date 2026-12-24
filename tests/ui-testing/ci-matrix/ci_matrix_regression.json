@@ -276,7 +276,8 @@
     "browser": "chrome",
     "run_files": [
       "reports-regression-bugs.spec.js",
-      "reports-list-refresh.spec.js"
+      "reports-list-refresh.spec.js",
+      "reports-18393-list-load-error.spec.js"
     ],
     "disabled": []
   },
