@@ -1110,7 +1110,7 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
       >
         <template #toolbar>
           <div class="contents">
-            <div class="w-40 shrink-0">
+            <div class="w-40 shrink-0 max-md:w-28">
               <OSelect
                 :aria-label="t('siem.aria.severityFilter')"
                 :model-value="ruleLevel"
@@ -1123,7 +1123,7 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
             </div>
             <OSearchInput
               v-model="ruleSearch"
-              class="min-w-0 flex-1 md:min-w-48"
+              class="min-w-0 flex-1 max-md:min-w-32 md:min-w-48"
               :placeholder="t('siem.content.searchRules')"
               data-test="security-content-search-rules"
             />
@@ -1144,6 +1144,7 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
               variant="outline"
               size="sm"
               icon-left="check-box"
+              class="max-md:order-1"
               :disabled="installPending || checksLoading || !ruleCounts.ready"
               data-test="security-content-select-runnable"
               @click="selectRunnable"
@@ -1278,7 +1279,7 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
         <template #toolbar>
           <OSearchInput
             v-model="sourceSearch"
-            class="min-w-0 flex-1 md:min-w-48"
+            class="min-w-0 flex-1 max-md:min-w-32 md:min-w-48"
             :placeholder="t('siem.content.searchSources')"
             data-test="security-content-search-sources"
           />

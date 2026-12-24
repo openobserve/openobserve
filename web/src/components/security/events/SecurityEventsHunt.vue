@@ -260,7 +260,7 @@ function onRow(row: HuntRow) {
         <OSearchInput
           v-model="value"
           :placeholder="t(`siem.events.hunt.placeholder.${kind}`)"
-          class="max-w-md min-w-0 flex-1 max-md:min-w-40"
+          class="max-w-md min-w-0 flex-1 max-md:min-w-32"
           data-test="security-events-hunt-value"
           @keydown.enter="run()"
           @clear="run()"

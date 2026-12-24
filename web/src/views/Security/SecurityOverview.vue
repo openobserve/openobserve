@@ -642,12 +642,12 @@ function nav(path: string, query: Record<string, string> = {}) {
         @select="onStat"
       />
 
-      <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
+      <div class="grid grid-cols-1 gap-4 xl:grid-cols-3 xl:@max-4xl/page:grid-cols-1">
         <SecurityPanel
           :title="t('siem.overview.activity')"
           :hint="t('siem.overview.activityHint', totalFirings)"
           icon="stacked-line-chart"
-          class="h-80 xl:col-span-2"
+          class="h-80 xl:col-span-2 xl:@max-4xl/page:col-span-1"
           data-test="security-overview-activity"
         >
           <template #actions>
@@ -749,14 +749,14 @@ function nav(path: string, query: Record<string, string> = {}) {
         </SecurityPanel>
       </div>
 
-      <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
+      <div class="grid grid-cols-1 gap-4 xl:grid-cols-3 xl:@max-4xl/page:grid-cols-1">
         <SecurityPanel
           :title="t('siem.overview.triage')"
           :hint="t('siem.overview.triageHint')"
           :count="totalFirings"
           icon="inbox"
           tone="error"
-          class="h-96 xl:col-span-2"
+          class="h-96 xl:col-span-2 xl:@max-4xl/page:col-span-1"
           data-test="security-overview-triage"
         >
           <template #actions>
@@ -889,15 +889,17 @@ function nav(path: string, query: Record<string, string> = {}) {
         </SecurityPanel>
       </div>
 
-      <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
+      <div class="grid grid-cols-1 gap-4 xl:grid-cols-3 xl:@max-4xl/page:grid-cols-1">
         <SecurityPanel
           :title="t('siem.overview.mitre')"
           :hint="t('siem.overview.mitreHint', { covered: coveredTactics, total: coverage.length })"
           icon="grid-on"
-          class="xl:col-span-2"
+          class="xl:col-span-2 xl:@max-4xl/page:col-span-1"
           data-test="security-overview-mitre"
         >
-          <div class="grid grid-cols-2 gap-2 p-4 sm:grid-cols-4 lg:grid-cols-7">
+          <div
+            class="grid grid-cols-2 gap-2 p-4 sm:grid-cols-4 lg:grid-cols-7 lg:@max-4xl/page:grid-cols-4"
+          >
             <div
               v-for="entry in coverage"
               :key="entry.tactic"
@@ -939,7 +941,7 @@ function nav(path: string, query: Record<string, string> = {}) {
           :hint="t('siem.overview.sourcesHint', { live: liveSources, total: sources.length })"
           icon="database"
           :tone="quietSources ? 'warning' : 'primary'"
-          class="h-96 xl:h-auto xl:max-h-96"
+          class="h-96 xl:h-auto xl:max-h-96 xl:@max-4xl/page:h-96"
           data-test="security-overview-sources"
         >
           <template #actions>

@@ -563,7 +563,7 @@ function openDetections() {
             :data-test="`security-mitre-column-${col.tactic}`"
           >
             <div
-              class="border-border-default bg-surface-panel sticky top-0 flex min-h-14 flex-col justify-between border-b px-2 py-2"
+              class="border-border-default bg-surface-panel sticky top-0 flex min-h-16 flex-col justify-between border-b px-2 py-2"
             >
               <div class="text-text-heading text-xs leading-tight font-semibold">
                 {{ t(`siem.mitre.tactics.${col.tactic}`) }}

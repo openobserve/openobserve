@@ -74,7 +74,7 @@ function onSeverityChange(v: unknown) {
 
 <template>
   <div class="contents">
-    <div v-if="hasSeverity" class="w-52 shrink-0">
+    <div v-if="hasSeverity" class="w-52 shrink-0 max-md:w-full">
       <OSelect
         :aria-label="t('siem.aria.severityFilter')"
         :model-value="severity"
@@ -86,8 +86,8 @@ function onSeverityChange(v: unknown) {
         @update:model-value="onSeverityChange"
       />
     </div>
-    <OSeparator vertical class="mx-1 h-5" />
-    <div class="w-48 shrink-0">
+    <OSeparator vertical class="mx-1 h-5 max-lg:hidden @max-4xl/page:hidden" />
+    <div class="w-48 shrink-0 max-md:w-[calc(50%-0.25rem)]">
       <OSelect
         :aria-label="t('siem.aria.filterField')"
         v-model="builderField"
@@ -97,7 +97,7 @@ function onSeverityChange(v: unknown) {
         data-test="security-events-builder-field"
       />
     </div>
-    <div class="w-36 shrink-0">
+    <div class="w-36 shrink-0 max-md:w-[calc(50%-0.25rem)]">
       <OSelect
         :aria-label="t('siem.aria.filterOperator')"
         v-model="builderOp"
@@ -105,7 +105,7 @@ function onSeverityChange(v: unknown) {
         data-test="security-events-builder-op"
       />
     </div>
-    <div class="w-56 shrink-0">
+    <div class="w-56 shrink-0 max-md:w-auto max-md:min-w-32 max-md:flex-1">
       <OSelect
         :aria-label="t('siem.aria.filterValue')"
         v-model="builderValue"

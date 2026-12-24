@@ -68,7 +68,7 @@ const toneLabel = (tone: NoticeTone) => t(`siem.notices.tone.${tone}`);
       <div
         v-for="(notice, index) in expanded ? ordered : [lead]"
         :key="notice.key"
-        class="flex min-w-0 items-center gap-2"
+        class="flex min-w-0 items-center gap-2 max-md:flex-wrap"
         :data-test="notice.dataTest"
       >
         <OIcon
