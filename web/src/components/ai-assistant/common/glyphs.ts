@@ -147,5 +147,3 @@ export const agentGlyph = {
   sre: assistantGlyph.agentInvestigator,
   "generate-query": assistantGlyph.agentQueryBuilder,
 } as const satisfies Record<AgentId, IconName>;
-
-export type AssistantGlyph = keyof typeof assistantGlyph;

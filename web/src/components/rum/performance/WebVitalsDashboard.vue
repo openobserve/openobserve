@@ -142,7 +142,6 @@ export default defineComponent({
     const viewOnly = ref(true);
     const eventLog = ref([]);
 
-    const refDateTime: any = ref(null);
     const refreshInterval = ref(0);
     const selectedDate = ref();
     const webVitalsChartsRef = ref(null);
@@ -243,8 +242,6 @@ export default defineComponent({
       t,
       getDashboard,
       store,
-      refDateTime,
-      filterQuery: ref(""),
       filterData(rows: string | any[], terms: string) {
         const filtered = [];
         terms = terms.toLowerCase();
@@ -256,7 +253,6 @@ export default defineComponent({
         return filtered;
       },
       refreshInterval,
-      selectedDate,
       viewOnly,
       eventLog,
       onVariablesManagerReady,

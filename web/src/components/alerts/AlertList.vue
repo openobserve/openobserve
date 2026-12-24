@@ -1696,8 +1696,6 @@ import { useAiDashboardEvents, type AiDashboardEvent } from "@/composables/useAi
 // The toolbar turns icon-only once the list beside a pinned assistant is narrower than this.
 const COMPACT_TOOLBAR_MAIN_REM = 68;
 
-// import alertList from "./alerts";
-
 const ALERT_STATE_KEYS = [
   "active",
   "paused",

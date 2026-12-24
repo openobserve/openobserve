@@ -75,6 +75,11 @@ interface LastSeenHit {
   k8s_cluster?: string;
   k8s_cluster_name?: string;
   os_type?: string;
+  cloud_provider?: string;
+  cloud_region?: string;
+  host_type?: string;
+  azure_vm_size?: string;
+  host_id?: string;
 }
 
 const sqlHits = (rows: LastSeenHit[]): any => [rows];
@@ -94,12 +99,13 @@ const trendFrame = (result: TrendSeries[]) => ({
 const callsOf = (type: string) =>
   fetchStreamMock.mock.calls.map((c) => c[0]).filter((payload: any) => payload.type === type);
 
-/** The last-seen SQL requests, decoded. */
-const sqlCalls = () =>
-  callsOf("search").map((payload: any) => ({
-    ...payload.queryReq.query,
-    sql: b64DecodeUnicode(payload.queryReq.query.sql) as string,
-  }));
+const sqlOf = (payload: any) => b64DecodeUnicode(payload.queryReq.query.sql) as string;
+
+/** The SQL requests over one stream, decoded. */
+const sqlCalls = (streamName = "system_cpu_load_average_15m") =>
+  callsOf("search")
+    .map((payload: any) => ({ ...payload.queryReq.query, sql: sqlOf(payload) }))
+    .filter(({ sql }) => sql.includes(`FROM "${streamName}"`));
 
 type FleetResponses = Partial<{
   liveness: any;
@@ -112,6 +118,9 @@ type FleetResponses = Partial<{
   cores: any;
   /** One array of hits per streamed chunk, or an Error. */
   lastSeen: any;
+  /** The kube_node_info and k8s_node_cpu_usage answers, shaped like lastSeen. */
+  nodeInfo: any;
+  podNodes: any;
   /** One array of series per streamed chunk, or an Error. */
   trend: any;
 }>;
@@ -216,6 +225,8 @@ function primeFleet(overrides: FleetResponses = {}) {
       { host_name: "web-02", last_seen: 1_700_000_880_000_000 },
       { host_name: "db-01", last_seen: 1_700_000_100_000_000 },
     ]),
+    nodeInfo: [[]],
+    podNodes: [[]],
     trend: [[]],
     ...overrides,
   };
@@ -240,7 +251,13 @@ function primeFleet(overrides: FleetResponses = {}) {
   });
   fetchStreamMock.mockImplementation((payload: any, handlers: any) => {
     const isTrend = payload.type === "promql";
-    const chunks = isTrend ? r.trend : r.lastSeen;
+    const chunks = isTrend
+      ? r.trend
+      : sqlOf(payload).includes("kube_node_info")
+        ? r.nodeInfo
+        : sqlOf(payload).includes("k8s_node_cpu_usage")
+          ? r.podNodes
+          : r.lastSeen;
     queueMicrotask(() => {
       if (chunks instanceof Error) {
         handlers.error(payload, { content: { message: chunks.message } });
@@ -570,7 +587,10 @@ describe("useHostsList — join & window anchoring", () => {
     // A failed check is not kept: the next refresh asks again, and groups by node once it can.
     await h.list.refresh(args);
     await flushPromises();
-    expect(schemaMock).toHaveBeenCalledTimes(2);
+    const asked = schemaMock.mock.calls.filter(
+      ([, name]) => name === "system_cpu_load_average_15m",
+    );
+    expect(asked).toHaveLength(2);
     expect(sqlCalls()[0].sql).toContain("k8s_node_name");
     expect(h.list.banners.value.lastSeen).toBe(false);
   });
@@ -1193,7 +1213,7 @@ describe("useHostsList — one row per machine", () => {
       status: "ACTIVE",
       cpu: 20,
       lastSeenUs: agoUs(0),
-      kind: "kubernetes",
+      kubernetes: true,
     });
     expect(row.hostNames.map((p) => [p.host_name, p.status, p.lastSeenUs])).toEqual([
       ["pod-new", "ACTIVE", agoUs(0)],
@@ -1228,10 +1248,10 @@ describe("useHostsList — one row per machine", () => {
       ]),
       lastSeen: sqlHits([]),
     });
-    expect(list.rows.value.map((r) => [r.rowKey, r.kind])).toEqual([
-      ["pod-a", "kubernetes"],
-      ["pod-b", "kubernetes"],
-      ["vm-1", "other"],
+    expect(list.rows.value.map((r) => [r.rowKey, r.kubernetes])).toEqual([
+      ["pod-a", true],
+      ["pod-b", true],
+      ["vm-1", false],
     ]);
   });
 
@@ -1796,38 +1816,63 @@ describe("useHostsList — filters and counts", () => {
 
   it("counts each facet under every other filter, never under its own", async () => {
     const list = await loadFleet(mixed);
-    list.kindFilter.value = ["other"];
+    list.kubernetesFilter.value = ["no"];
     const { facets } = list;
-    expect(counts(facets.value.kind.options)).toEqual({ kubernetes: 2, other: 2 });
+    expect(counts(facets.value.kubernetes.options)).toEqual({ yes: 2, no: 2 });
     expect(counts(facets.value.os.options)).toEqual({ linux: 1, windows: 1 });
     expect(facets.value.total).toBe(2);
     expect(counts(facets.value.status)).toEqual({ ACTIVE: 1, INACTIVE: 1 });
     list.statusFilter.value = "INACTIVE";
-    expect(counts(facets.value.kind.options)).toEqual({ kubernetes: 0, other: 1 });
+    expect(counts(facets.value.kubernetes.options)).toEqual({ yes: 0, no: 1 });
     expect(facets.value.total).toBe(2);
     expect(names(list)).toEqual(["vm-2"]);
   });
 
   it("combines several values of one filter with OR and different filters with AND", async () => {
     const list = await loadFleet(mixed);
-    list.kindFilter.value = ["kubernetes", "other"];
+    list.kubernetesFilter.value = ["yes", "no"];
     list.osFilter.value = ["linux"];
     expect(names(list)).toEqual(["p1", "p2", "vm-2"]);
   });
 
-  it("offers Kind only for 2+ values or while set, and OS once any is known", async () => {
+  it("offers Cloud and Kubernetes only for 2+ values or while set, and OS once any is known", async () => {
     const list = await loadFleet({
-      liveness: live([{ host_name: "vm-1", os_type: "linux", k8s_cluster: "east" }]),
+      liveness: live([{ host_name: "vm-1", os_type: "linux" }]),
       lastSeen: sqlHits([]),
     });
-    const shown = () => (["kind", "os"] as const).filter((f) => list.facets.value[f].visible);
+    const shown = () =>
+      (["cloud", "kubernetes", "os"] as const).filter((f) => list.facets.value[f].visible);
     expect(shown()).toEqual(["os"]);
     // A value from a link must be visible to be cleared, even when no host has it.
-    list.kindFilter.value = ["kubernetes"];
-    expect(shown()).toEqual(["kind", "os"]);
-    list.kindFilter.value = [];
+    list.cloudFilter.value = ["aws"];
+    list.kubernetesFilter.value = ["yes"];
+    expect(shown()).toEqual(["cloud", "kubernetes", "os"]);
+    list.cloudFilter.value = [];
+    list.kubernetesFilter.value = [];
     list.osFilter.value = ["gone"];
     expect(counts(list.facets.value.os.options)).toEqual({ linux: 1, gone: 0 });
+  });
+
+  it("counts a cloud nobody reported as a value of its own, and combines it with Kubernetes", async () => {
+    const list = await loadFleet({
+      liveness: live([
+        { host_name: "ec2", cloud_provider: "aws" },
+        { host_name: "eks", cloud_provider: "aws", k8s_node_uid: "u1", k8s_node_name: "n1" },
+        { host_name: "rack" },
+        { host_name: "k3s", k8s_node_uid: "u2", k8s_node_name: "n2" },
+      ]),
+      lastSeen: sqlHits([]),
+    });
+    const { facets } = list;
+    expect(counts(facets.value.cloud.options)).toEqual({ aws: 2, "not-reported": 2 });
+    list.kubernetesFilter.value = ["yes"];
+    expect(counts(facets.value.cloud.options)).toEqual({ aws: 1, "not-reported": 1 });
+    expect(facets.value.cloud.visible).toBe(true);
+    list.cloudFilter.value = ["aws"];
+    expect(names(list)).toEqual(["eks"]);
+    list.cloudFilter.value = ["not-reported"];
+    expect(names(list)).toEqual(["k3s"]);
+    expect(counts(facets.value.kubernetes.options)).toEqual({ yes: 1, no: 1 });
   });
 
   it("offers no OS filter while no host reports its OS", async () => {
@@ -1840,7 +1885,7 @@ describe("useHostsList — filters and counts", () => {
 
   it("keeps a facet visible while another filter leaves it one value", async () => {
     const list = await loadFleet(mixed);
-    list.kindFilter.value = ["kubernetes"];
+    list.kubernetesFilter.value = ["yes"];
     expect(list.facets.value.os.visible).toBe(true);
   });
 
@@ -1887,10 +1932,11 @@ describe("useHostsList — filters and counts", () => {
     const list = await loadFleet(mixed);
     list.nameFilter.value = "zzz";
     list.statusFilter.value = "INACTIVE";
-    list.kindFilter.value = ["other"];
+    list.cloudFilter.value = ["aws"];
+    list.kubernetesFilter.value = ["no"];
     list.osFilter.value = ["linux"];
     expect(list.filtered.value).toBe(true);
-    expect(list.filterCount.value).toBe(3);
+    expect(list.filterCount.value).toBe(4);
     list.clearFilters();
     expect(list.filtered.value).toBe(false);
     expect(list.filteredRows.value).toHaveLength(4);
@@ -1938,6 +1984,21 @@ describe("useHostsList — sorting", () => {
     list.statusFilter.value = "";
     expect(list.activeSort.value).toEqual({ by: "cpu", desc: true });
     expect(order(list)[0]).toBe("live-hot");
+  });
+
+  it("sorts OS by the name it shows, not by the label", async () => {
+    const list = await loadFleet({
+      liveness: live([
+        { host_name: "win", os_type: "windows" },
+        { host_name: "mac", os_type: "darwin" },
+        { host_name: "lin", os_type: "linux" },
+        { host_name: "none" },
+      ]),
+      lastSeen: sqlHits([]),
+    });
+    list.sortBy.value = "os_type";
+    list.sortDesc.value = false;
+    expect(order(list)).toEqual(["lin", "mac", "win", "none"]);
   });
 
   it("never overrides a sort the user chose", async () => {
@@ -2039,5 +2100,827 @@ describe("useHostsList — load trend", () => {
   it("asks for no trend when the list is empty", async () => {
     await loadFleet({ liveness: live([]), lastSeen: sqlHits([]) });
     expect(callsOf("promql")).toHaveLength(0);
+  });
+});
+
+let orgs = 0;
+const LOAD_COLUMNS = ["host_name", "k8s_node_name", "k8s_node_uid", "k8s_cluster"];
+const NODE_COLUMNS = ["k8s_cluster", "node", "provider_id"];
+const POD_COLUMNS = ["host_name", "k8s_cluster", "k8s_node_name", "k8s_node_uid"];
+
+/** Each case asks for its own org, since the columns are cached per org; an Error is a missing stream. */
+const primeColumns = (streams: Record<string, string[] | Error> = {}) => {
+  const all: Record<string, string[] | Error> = {
+    system_cpu_load_average_15m: LOAD_COLUMNS,
+    kube_node_info: NODE_COLUMNS,
+    k8s_node_cpu_usage: POD_COLUMNS,
+    ...streams,
+  };
+  schemaMock.mockImplementation((_org: string, name: string) => {
+    const columns = all[name];
+    return columns instanceof Error
+      ? Promise.reject(columns)
+      : (Promise.resolve({ data: { schema: columns.map((n) => ({ name: n })) } }) as any);
+  });
+  return { ...refreshArgs, orgId: `location-${orgs++}` };
+};
+
+const NO_VALUES = {
+  cpu: vector([]),
+  diskUsed: vector([]),
+  diskTotal: vector([]),
+  load: vector([]),
+  cores: vector([]),
+  memUtilization: vector([]),
+  memUsage: vector([]),
+  lastSeen: sqlHits([]),
+};
+
+const loadLocated = async (
+  overrides: FleetResponses,
+  streams?: Record<string, string[] | Error>,
+) => {
+  const args = primeColumns(streams);
+  primeFleet({ ...NO_VALUES, ...overrides });
+  const h = withHostsList();
+  mounted = h.wrapper;
+  await h.list.refresh(args);
+  await flushPromises();
+  return h.list;
+};
+
+const nodeOf = (host_name: string, uid: string, name = "node-a", cluster = "east"): Labels => ({
+  host_name,
+  k8s_node_uid: uid,
+  k8s_node_name: name,
+  k8s_cluster: cluster,
+});
+
+const nodeInfo = (provider_id: string, last_seen = agoUs(0), over: object = {}) => ({
+  k8s_cluster: "east",
+  node: "node-a",
+  provider_id,
+  last_seen,
+  ...over,
+});
+
+describe("useHostsList — cloud", () => {
+  beforeEach(resetAll);
+  afterEach(() => mounted?.unmount());
+
+  it("reads the host's own cloud label, with its size, region and instance", async () => {
+    const list = await loadLocated({
+      liveness: live([
+        {
+          host_name: "vm-1",
+          cloud_provider: "aws",
+          cloud_region: "us-east-2",
+          host_type: "t3.medium",
+          host_id: "i-0a1b",
+        },
+        { host_name: "vm-2", cloud_provider: "azure", azure_vm_size: "Standard_D2s_v3" },
+        { host_name: "vm-3", cloud_provider: "acme" },
+      ]),
+    });
+    expect(rowByName(list, "vm-1")).toMatchObject({
+      cloud: "aws",
+      region: "us-east-2",
+      machineSize: "t3.medium",
+      instanceId: "i-0a1b",
+      kubernetes: false,
+    });
+    expect(rowByName(list, "vm-2")).toMatchObject({
+      cloud: "azure",
+      machineSize: "Standard_D2s_v3",
+    });
+    expect(rowByName(list, "vm-3").cloud).toBe("acme");
+  });
+
+  it("takes a silent host's cloud from last-seen", async () => {
+    const list = await loadLocated({
+      liveness: live([]),
+      lastSeen: sqlHits([
+        { host_name: "vm-1", last_seen: agoUs(60), cloud_provider: "gcp", cloud_region: "west" },
+      ]),
+    });
+    expect(list.rows.value[0]).toMatchObject({ cloud: "gcp", region: "west" });
+  });
+
+  it("claims no size, region or instance for a host without a cloud label of its own", async () => {
+    // On a plain machine host_id is the machine id of its operating system.
+    const list = await loadLocated({
+      liveness: live([
+        { host_name: "rack", host_id: "os-machine-id", host_type: "x", cloud_region: "y" },
+        { ...nodeOf("pod-a", "uid-1"), host_id: "os-machine-id" },
+      ]),
+      nodeInfo: [[nodeInfo("aws:///us-east-2c/i-1")]],
+    });
+    const nothing = { machineSize: null, region: null, instanceId: null };
+    expect(rowByName(list, "rack")).toMatchObject({ cloud: null, ...nothing });
+    expect(rowByName(list, "pod-a")).toMatchObject({ cloud: "aws", ...nothing });
+  });
+
+  const osOnly = { host_id: "os-machine-id", host_type: "x", cloud_region: "y" };
+  const ec2 = { cloud_provider: "aws", host_id: "i-0a1b" };
+  const uid = { k8s_node_uid: "uid-1" };
+  it.each([
+    ["one host", { host_name: "vm-1" }, { host_name: "vm-1" }],
+    ["two pods of one machine", { host_name: "a", ...uid }, { host_name: "b", ...uid }],
+    ["a pod with and without its machine id", { host_name: "a" }, { host_name: "a", ...uid }],
+  ])("reads size, region and instance only beside a cloud label: %s", async (_label, a, b) => {
+    for (const [first, second] of [
+      [osOnly, ec2],
+      [ec2, osOnly],
+    ]) {
+      const sets = [
+        { ...a, ...first },
+        { ...b, ...second },
+      ];
+      for (const labels of [sets, [...sets].reverse()]) {
+        const list = await loadLocated({ liveness: live(labels) });
+        expect(list.rows.value).toHaveLength(1);
+        expect(list.rows.value[0]).toMatchObject({
+          cloud: "aws",
+          instanceId: "i-0a1b",
+          machineSize: null,
+          region: null,
+        });
+        mounted?.unmount();
+      }
+    }
+  });
+
+  it.each([
+    ["aws:///us-east-2c/i-0", "aws"],
+    ["gce://project/us-central1-a/gke-1", "gcp"],
+    ["azure:///subscriptions/1", "azure"],
+    ["k3s://factory-1", null],
+    ["ocid1.instance.oc1", null],
+    ["", null],
+  ])("reads provider id %j as %j", async (providerId, cloud) => {
+    const list = await loadLocated({
+      liveness: live([nodeOf("pod-a", "uid-1")]),
+      nodeInfo: [[nodeInfo(providerId)]],
+    });
+    expect(list.rows.value[0]).toMatchObject({ cloud, kubernetes: true });
+  });
+
+  it("prefers the host's own label over its node's provider id", async () => {
+    const list = await loadLocated({
+      liveness: live([{ ...nodeOf("pod-a", "uid-1"), cloud_provider: "azure" }]),
+      nodeInfo: [[nodeInfo("aws:///us-east-2c/i-1")]],
+    });
+    expect(list.rows.value[0].cloud).toBe("azure");
+  });
+
+  it("uses the newest provider id of a reused node name, skipping empty ones", async () => {
+    const list = await loadLocated({
+      liveness: live([nodeOf("pod-a", "uid-1")]),
+      nodeInfo: [
+        [nodeInfo("aws:///a/i-1", agoUs(60)), nodeInfo("gce://p/z/n", agoUs(5)), nodeInfo("")],
+      ],
+    });
+    expect(list.rows.value[0].cloud).toBe("gcp");
+  });
+
+  it("matches a node by its cluster and its name, in either cluster spelling", async () => {
+    const list = await loadLocated(
+      {
+        liveness: live([
+          nodeOf("pod-a", "uid-1", "node-a", "east"),
+          nodeOf("pod-b", "uid-2", "node-a", "west"),
+          { host_name: "pod-c", k8s_node_uid: "uid-3", k8s_node_name: "node-a" },
+        ]),
+        nodeInfo: [
+          [
+            {
+              k8s_cluster_name: "west",
+              node: "node-a",
+              provider_id: "azure:///x",
+              last_seen: agoUs(0),
+            },
+          ],
+        ],
+      },
+      { kube_node_info: ["k8s_cluster_name", "node", "provider_id"] },
+    );
+    expect(list.rows.value.map((r) => r.cloud)).toEqual([null, "azure", null]);
+    expect(sqlCalls("kube_node_info")[0].sql).toContain("GROUP BY k8s_cluster_name, node");
+  });
+
+  it("never reads the platform label as Kubernetes", async () => {
+    const list = await loadLocated({
+      liveness: live([
+        { host_name: "oci", cloud_provider: "oracle_cloud", cloud_platform: "oracle_cloud_oke" },
+      ]),
+    });
+    expect(list.rows.value[0]).toMatchObject({ cloud: "oracle_cloud", kubernetes: false });
+  });
+
+  it("takes a cluster name alone as Kubernetes", async () => {
+    const list = await loadLocated({
+      liveness: live([{ host_name: "pod-a", k8s_cluster_name: "east" }]),
+    });
+    expect(list.rows.value[0].kubernetes).toBe(true);
+  });
+});
+
+describe("useHostsList — the node's provider id query", () => {
+  beforeEach(resetAll);
+  afterEach(() => mounted?.unmount());
+
+  const node = { liveness: live([nodeOf("pod-a", "uid-1")]) };
+
+  it("covers the selected range, beside the list's own queries", async () => {
+    await loadLocated(node);
+    expect(sqlCalls("kube_node_info")).toEqual([
+      expect.objectContaining({ start_time: PICKER.start, end_time: PICKER.end }),
+    ]);
+  });
+
+  it("is never asked where the load stream has no cluster column", async () => {
+    await loadLocated(node, { system_cpu_load_average_15m: ["host_name", "k8s_node_name"] });
+    expect(sqlCalls("kube_node_info")).toEqual([]);
+    expect(schemaMock.mock.calls.map(([, name]) => name)).not.toContain("kube_node_info");
+  });
+
+  it("is asked where the load stream has no node name, which the pod lookup can supply", async () => {
+    const list = await loadLocated(
+      {
+        liveness: live([{ host_name: "pod-x", k8s_cluster: "east" }]),
+        nodeInfo: [[nodeInfo("aws:///a/i-1")]],
+        podNodes: [[{ host_name: "pod-x", k8s_cluster: "east", k8s_node_name: "node-a" }]],
+      },
+      { system_cpu_load_average_15m: ["host_name", "k8s_cluster"] },
+    );
+    expect(list.rows.value[0]).toMatchObject({ display_name: "node-a", cloud: "aws" });
+  });
+
+  it.each(["k8s_cluster", "node", "provider_id"])(
+    "is not sent where its stream lacks %s, which would fail it",
+    async (column) => {
+      const list = await loadLocated(node, {
+        kube_node_info: NODE_COLUMNS.filter((name) => name !== column),
+      });
+      expect(sqlCalls("kube_node_info")).toEqual([]);
+      expect(list.rows.value[0].cloud).toBeNull();
+    },
+  );
+
+  it.each([
+    ["the query fails", { nodeInfo: new Error("down") }, {}],
+    ["its stream is missing", {}, { kube_node_info: new Error("404") }],
+  ])("leaves the list and its banners as they are when %s", async (_label, over, streams) => {
+    const list = await loadLocated({ ...node, ...over }, streams);
+    expect(list.rows.value).toHaveLength(1);
+    expect(list.rows.value[0]).toMatchObject({ cloud: null, kubernetes: true });
+    expect(Object.values(list.banners.value)).toEqual([false, false, false, false]);
+    expect(list.pageError.value).toBeNull();
+  });
+
+  it("keeps a refused read of its optional stream out of the page's access notices", async () => {
+    await loadLocated(node);
+    const config = (stream: string) =>
+      schemaMock.mock.calls.find(([, name]) => name === stream)![3];
+    expect(config("kube_node_info")).toEqual({ silentForbidden: true });
+    expect(config("system_cpu_load_average_15m")).toBeUndefined();
+  });
+
+  it("never saves the page from its error when it alone answers", async () => {
+    const down = new Error("down");
+    const failed = Object.fromEntries(
+      [...Object.keys(NO_VALUES), "liveness"].map((key) => [key, down]),
+    );
+    const list = await loadLocated({ ...failed, nodeInfo: [[nodeInfo("aws:///a/i-1")]] });
+    expect(list.pageError.value).toBe("down");
+    expect(list.rows.value).toEqual([]);
+  });
+});
+
+describe("useHostsList — a pod that lost its machine id", () => {
+  beforeEach(resetAll);
+  afterEach(() => mounted?.unmount());
+
+  const lost = (host_name: string, over: Labels = {}): Labels => ({
+    host_name,
+    k8s_node_name: "node-a",
+    k8s_cluster: "east",
+    ...over,
+  });
+
+  it("joins the machine with its cluster and node name, and keeps that machine's id", async () => {
+    const list = await loadLocated({
+      liveness: live([lost("pod-new")]),
+      cpu: values({ "pod-new": 20 }),
+      lastSeen: sqlHits([
+        { ...nodeOf("pod-old", "uid-1"), host_name: "pod-old", last_seen: agoUs(60) },
+      ]),
+    });
+    expect(list.rows.value).toHaveLength(1);
+    expect(list.rows.value[0]).toMatchObject({
+      rowKey: "uid-1",
+      k8s_node_uid: "uid-1",
+      host_name: "pod-new",
+      cpu: 20,
+    });
+    expect(list.rows.value[0].hostNames.map((p) => p.host_name)).toEqual(["pod-new", "pod-old"]);
+  });
+
+  it("joins the live machine of a reused node name, else the newest", async () => {
+    const dead = (uid: string, minutes: number) => ({
+      ...nodeOf(`pod-${uid}`, uid),
+      host_name: `pod-${uid}`,
+      last_seen: agoUs(minutes),
+    });
+    const lastSeen = sqlHits([
+      { ...lost("pod-x"), host_name: "pod-x", last_seen: agoUs(90) },
+      dead("uid-1", 60),
+      dead("uid-2", 30),
+    ]);
+    const machineOf = (list: any) =>
+      list.rows.value.find((r: any) => r.hostNames.some((p: any) => p.host_name === "pod-x"))
+        .rowKey;
+    const newest = await loadLocated({ liveness: live([]), lastSeen });
+    expect(machineOf(newest)).toBe("uid-2");
+    mounted.unmount();
+    const alive = await loadLocated({ liveness: live([nodeOf("pod-uid-1", "uid-1")]), lastSeen });
+    expect(machineOf(alive)).toBe("uid-1");
+  });
+
+  it.each([
+    ["it has no cluster", { host_name: "pod-x", k8s_node_name: "node-a" }],
+    ["its cluster is another one", lost("pod-x", { k8s_cluster: "west" })],
+    ["no machine has that node name", lost("pod-x", { k8s_node_name: "node-b" })],
+  ])("stays on its own row when %s", async (_label, labels) => {
+    const list = await loadLocated({ liveness: live([nodeOf("pod-a", "uid-1"), labels]) });
+    expect(list.rows.value.map((r) => [r.rowKey, r.k8s_node_uid])).toEqual([
+      ["uid-1", "uid-1"],
+      ["pod-x", null],
+    ]);
+  });
+});
+
+describe("useHostsList — looking up a missing node name", () => {
+  beforeEach(resetAll);
+  afterEach(() => mounted?.unmount());
+
+  const nameless = { host_name: "pod-x", k8s_cluster: "east" };
+  const answer = { k8s_cluster: "east", k8s_node_name: "node-a", host_name: "pod-x" };
+  const startSec = Math.floor((END - 14 * MINUTE_US) / MINUTE_US) * 60;
+  const trend = [
+    [
+      {
+        metric: { host_name: "pod-x" },
+        values: Array.from({ length: 15 }, (_, i) => [startSec + i * 60, "2"]) as any,
+      },
+    ],
+  ];
+  const fleet = {
+    liveness: live([nameless]),
+    lastSeen: sqlHits([
+      { ...nodeOf("pod-old", "uid-1"), host_name: "pod-old", last_seen: agoUs(60) },
+    ]),
+    load: values({ "pod-x": 4 }),
+    cores: values({ "pod-x": 4 }),
+    nodeInfo: [[nodeInfo("azure:///x")]],
+    podNodes: [[{ ...answer, last_seen: agoUs(0) }]],
+    trend,
+  };
+
+  /** Loads the list while the lookup is held back, and hands out its release. */
+  const holdLookup = async (over: FleetResponses = {}) => {
+    const args = primeColumns();
+    primeFleet({ ...NO_VALUES, ...fleet, ...over });
+    const reply = fetchStreamMock.getMockImplementation()!;
+    let release = () => {};
+    fetchStreamMock.mockImplementation((payload: any, handlers: any) => {
+      if (payload.type === "search" && sqlOf(payload).includes("k8s_node_cpu_usage"))
+        release = () => reply(payload, handlers);
+      else reply(payload, handlers);
+    });
+    const h = withHostsList();
+    mounted = h.wrapper;
+    await h.list.refresh(args);
+    await flushPromises();
+    return { ...h, args, release: () => release() };
+  };
+
+  it("shows the list first, then fills in the name, the cloud and the machine", async () => {
+    const { list, release } = await holdLookup();
+    expect(rowByName(list, "pod-x")).toMatchObject({
+      rowKey: "pod-x",
+      display_name: "pod-x",
+      cloud: null,
+      kubernetes: true,
+    });
+    release();
+    await flushPromises();
+    expect(list.rows.value).toHaveLength(1);
+    expect(list.rows.value[0]).toMatchObject({
+      rowKey: "uid-1",
+      host_name: "pod-x",
+      display_name: "node-a",
+      cloud: "azure",
+      load: 4,
+    });
+  });
+
+  it("keeps the load trend of a row whose key the fill-in changes", async () => {
+    const { list, release } = await holdLookup();
+    expect(list.trends.value.get("pod-x")).toMatchObject({ latest: 0.5 });
+    release();
+    await flushPromises();
+    expect(list.trends.value.get("uid-1")).toMatchObject({ latest: 0.5 });
+    expect(list.trendState.value).toBe("ready");
+  });
+
+  it("asks over the same range and only for the pods without a node name", async () => {
+    await loadLocated({
+      ...fleet,
+      liveness: live([nameless, nodeOf("pod-a", "uid-1"), { host_name: "vm-1" }]),
+    });
+    const [query, ...others] = sqlCalls("k8s_node_cpu_usage");
+    expect(others).toEqual([]);
+    expect(query).toMatchObject({ start_time: PICKER.start, end_time: PICKER.end });
+    expect(query.sql).toContain("host_name IN ('pod-x')");
+  });
+
+  it("asks nothing when every Kubernetes row has its node name", async () => {
+    await loadLocated({ liveness: live([nodeOf("pod-a", "uid-1"), { host_name: "vm-1" }]) });
+    expect(sqlCalls("k8s_node_cpu_usage")).toEqual([]);
+    expect(schemaMock.mock.calls.map(([, name]) => name)).not.toContain("k8s_node_cpu_usage");
+  });
+
+  it("uses the newest node a pod was seen on", async () => {
+    const list = await loadLocated({
+      ...fleet,
+      podNodes: [
+        [
+          { ...answer, k8s_node_name: "node-old", last_seen: agoUs(60) },
+          { ...answer, last_seen: agoUs(0) },
+        ],
+      ],
+    });
+    expect(list.rows.value[0].display_name).toBe("node-a");
+  });
+
+  it("makes one row of two pods without a machine id when the lookup knows it", async () => {
+    const found = (host_name: string) => ({ ...answer, host_name, k8s_node_uid: "uid-7" });
+    const list = await loadLocated({
+      liveness: live([nameless, { ...nameless, host_name: "pod-y" }]),
+      podNodes: [[found("pod-x"), found("pod-y")]],
+    });
+    expect(list.rows.value).toHaveLength(1);
+    expect(list.rows.value[0]).toMatchObject({ rowKey: "uid-7", k8s_node_uid: "uid-7" });
+    expect(list.rows.value[0].hostNames).toHaveLength(2);
+  });
+
+  it("joins the machine the lookup names, not the live one of a reused node name", async () => {
+    const list = await loadLocated({
+      liveness: live([nodeOf("pod-new", "uid-2")]),
+      lastSeen: sqlHits([
+        { ...nodeOf("pod-old", "uid-1"), host_name: "pod-old", last_seen: agoUs(60) },
+        { ...nameless, last_seen: agoUs(50) },
+      ]),
+      podNodes: [[{ ...answer, k8s_node_uid: "uid-1", last_seen: agoUs(50) }]],
+    });
+    const old = list.rows.value.find((r) => r.rowKey === "uid-1")!;
+    expect(old.hostNames.map((p) => p.host_name)).toEqual(["pod-x", "pod-old"]);
+  });
+
+  it.each([
+    ["cluster", nameless, { k8s_cluster: "west" }],
+    ["machine id", { ...nameless, k8s_node_uid: "uid-1" }, { k8s_node_uid: "uid-2" }],
+  ])("skips an answer for a pod of the same name with another %s", async (_label, pod, other) => {
+    const elsewhere = { ...answer, ...other, k8s_node_name: "node-z", last_seen: agoUs(0) };
+    const fleetOf = { liveness: live([pod]) };
+    const alone = await loadLocated({ ...fleetOf, podNodes: [[elsewhere]] });
+    expect(alone.rows.value[0]).toMatchObject({ rowKey: pod.k8s_node_uid ?? "pod-x" });
+    expect(alone.rows.value[0].k8s_node_name).toBeNull();
+    mounted.unmount();
+    const both = await loadLocated({
+      ...fleetOf,
+      podNodes: [[elsewhere, { ...answer, last_seen: agoUs(5) }]],
+    });
+    expect(both.rows.value[0].k8s_node_name).toBe("node-a");
+  });
+
+  it("asks for 500 pods at most, the live ones first, then by name", async () => {
+    await loadLocated({
+      liveness: live(["live-b", "live-a"].map((host_name) => ({ ...nameless, host_name }))),
+      // Later names are newer, so an order by age would ask for the other end of the list.
+      lastSeen: sqlHits([
+        { ...nameless, host_name: "live-a", last_seen: agoUs(2) },
+        { ...nameless, host_name: "live-b", last_seen: agoUs(1) },
+        ...Array.from({ length: 600 }, (_, i) => ({
+          ...nameless,
+          host_name: `gone-${100 + i}`,
+          last_seen: agoUs(700 - i),
+        })),
+      ]),
+    });
+    const names = /IN \((.*?)\)/.exec(sqlCalls("k8s_node_cpu_usage")[0].sql)![1].split(",");
+    expect(names).toHaveLength(500);
+    expect(names.slice(0, 3)).toEqual(["'live-a'", "'live-b'", "'gone-100'"]);
+    expect(names.at(-1)).toBe("'gone-597'");
+  });
+
+  it.each([
+    ["fails", { podNodes: new Error("down") }, {}],
+    ["has no stream", {}, { k8s_node_cpu_usage: new Error("404") }],
+    ["has no node name column", {}, { k8s_node_cpu_usage: ["host_name"] }],
+  ])("leaves the list as it was when the lookup %s", async (_label, over, streams) => {
+    const list = await loadLocated({ ...fleet, ...over }, streams);
+    expect(list.rows.value.map((r) => r.rowKey)).toEqual(["pod-x", "uid-1"]);
+    expect(Object.values(list.banners.value)).toEqual([false, false, false, false]);
+    expect(list.pageError.value).toBeNull();
+    expect(list.trends.value.has("pod-x")).toBe(true);
+  });
+
+  it.each(["refresh", "reset"] as const)("drops its answer after a %s", async (action) => {
+    const { list, args, release } = await holdLookup();
+    primeFleet({ ...NO_VALUES, liveness: live([{ host_name: "vm-9" }]) });
+    if (action === "refresh") await list.refresh(args);
+    else list.reset();
+    release();
+    await flushPromises();
+    expect(list.rows.value.map((r) => r.rowKey)).toEqual(action === "refresh" ? ["vm-9"] : []);
+  });
+});
+
+describe("useHostsList — the late answers", () => {
+  beforeEach(resetAll);
+  afterEach(() => mounted?.unmount());
+
+  const CLOUDS = "kube_node_info";
+  const NODES = "k8s_node_cpu_usage";
+  const pod = { host_name: "pod-x", k8s_cluster: "east" };
+  const fleet = {
+    ...NO_VALUES,
+    liveness: live([pod, nodeOf("pod-b", "uid-b", "node-b")]),
+    nodeInfo: [
+      [nodeInfo("aws:///a/i-1"), nodeInfo("gce://p/z/n", agoUs(0), { node: "node-b" })],
+    ] as any,
+    podNodes: [[{ ...pod, k8s_node_name: "node-a", last_seen: agoUs(0) }]] as any,
+  };
+
+  /** Holds back both late queries of the primed fleet until released by stream name. */
+  const hold = () => {
+    const reply = fetchStreamMock.getMockImplementation()!;
+    const held: Record<string, () => void> = {};
+    fetchStreamMock.mockImplementation((payload: any, handlers: any) => {
+      const name =
+        payload.type === "search" && [CLOUDS, NODES].find((n) => sqlOf(payload).includes(n));
+      if (name) held[name] = () => reply(payload, handlers);
+      else reply(payload, handlers);
+    });
+    return async (name: string) => {
+      held[name]();
+      await flushPromises();
+    };
+  };
+
+  const start = async (held: boolean) => {
+    const args = primeColumns();
+    primeFleet(fleet);
+    const release = held ? hold() : async () => {};
+    const h = withHostsList();
+    mounted = h.wrapper;
+    void h.list.refresh(args);
+    await flushPromises();
+    return { ...h, args, release };
+  };
+
+  const shown = (list: any) =>
+    Object.fromEntries(list.rows.value.map((r: any) => [r.host_name, [r.display_name, r.cloud]]));
+  const FULL = { "pod-x": ["node-a", "aws"], "pod-b": ["node-b", "gcp"] };
+  const BARE = { "pod-x": ["pod-x", null], "pod-b": ["node-b", null] };
+
+  it.each([
+    [CLOUDS, NODES, { "pod-x": ["pod-x", null], "pod-b": ["node-b", "gcp"] }],
+    [NODES, CLOUDS, { "pod-x": ["node-a", null], "pod-b": ["node-b", null] }],
+  ])("shows the list without them, then keeps both when %s lands first", async (a, b, between) => {
+    const { list, release } = await start(true);
+    expect(shown(list)).toEqual(BARE);
+    await release(a);
+    expect(shown(list)).toEqual(between);
+    await release(b);
+    expect(shown(list)).toEqual(FULL);
+  });
+
+  it.each(["refresh", "org switch", "reset", "unmount"] as const)(
+    "drops both after a newer %s",
+    async (action) => {
+      const { list, args, release, wrapper } = await start(true);
+      primeFleet({ ...fleet, nodeInfo: [[]], podNodes: [[]] });
+      if (action === "refresh") await list.refresh(args);
+      else if (action === "org switch") await list.refresh(primeColumns());
+      else if (action === "reset") list.reset();
+      else wrapper.unmount();
+      await release(CLOUDS);
+      await release(NODES);
+      expect(shown(list)).toEqual(action === "reset" ? {} : BARE);
+    },
+  );
+
+  it("keeps the names and clouds of the last refresh until the new ones land", async () => {
+    const { list, args } = await start(false);
+    expect(shown(list)).toEqual(FULL);
+    primeFleet({
+      ...fleet,
+      nodeInfo: [[nodeInfo("azure:///x", agoUs(0), { node: "node-c" })]],
+      podNodes: [[{ ...pod, k8s_node_name: "node-c", last_seen: agoUs(0) }]],
+    });
+    const release = hold();
+    await list.refresh(args);
+    await flushPromises();
+    expect(shown(list)).toEqual(FULL);
+    // A pod named only by the last lookup is asked for again, or its name could never change.
+    await release(NODES);
+    await release(CLOUDS);
+    expect(shown(list)).toEqual({ "pod-x": ["node-c", "azure"], "pod-b": ["node-b", null] });
+  });
+
+  it("keeps the last answers when the new reads fail, without a notice", async () => {
+    const { list, args } = await start(false);
+    primeFleet({ ...fleet, nodeInfo: new Error("down"), podNodes: new Error("down") });
+    await list.refresh(args);
+    await flushPromises();
+    expect(shown(list)).toEqual(FULL);
+    expect(Object.values(list.banners.value)).toEqual([false, false, false, false]);
+    expect(list.pageError.value).toBeNull();
+  });
+
+  /** 60 nodes on one cloud, opened from a link to page 2 of a filter that needs the late answers. */
+  const openPage2 = async (over: FleetResponses = {}, pick = { cloud: ["aws"], name: "" }) => {
+    const args = primeColumns();
+    const names = Array.from({ length: 60 }, (_, i) => `n-${i}`);
+    primeFleet({
+      ...NO_VALUES,
+      liveness: live(names.map((n) => nodeOf(`pod-${n}`, `uid-${n}`, n))),
+      nodeInfo: [names.map((node) => nodeInfo("aws:///a/i-1", agoUs(0), { node }))],
+      ...over,
+    });
+    const release = hold();
+    const h = withHostsList();
+    mounted = h.wrapper;
+    h.list.page.value = 2;
+    h.list.cloudFilter.value = pick.cloud;
+    h.list.nameFilter.value = pick.name;
+    await h.list.refresh(args);
+    await flushPromises();
+    return { ...h, args, release };
+  };
+
+  it("keeps the page of a cloud link until the clouds land", async () => {
+    const { list, release } = await openPage2();
+    expect([list.fleetSize.value, list.filteredRows.value.length]).toEqual([60, 0]);
+    expect([list.page.value, list.settling.value]).toEqual([2, true]);
+    await release(CLOUDS);
+    expect([list.page.value, list.settling.value]).toEqual([2, false]);
+    expect(list.pagedRows.value).toHaveLength(10);
+  });
+
+  it("keeps the page of a link to a name until the pod lookup lands too", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const pods = Array.from({ length: 60 }, (_, i) => ({ ...pod, host_name: `pod-${i}` }));
+      const { list, release } = await openPage2(
+        {
+          liveness: live(pods),
+          podNodes: [pods.map((p, i) => ({ ...p, k8s_node_name: `n-${i}`, last_seen: agoUs(0) }))],
+        },
+        { cloud: [], name: "n-" },
+      );
+      vi.advanceTimersByTime(300);
+      await release(CLOUDS);
+      expect(list.filteredRows.value).toHaveLength(0);
+      expect([list.page.value, list.settling.value]).toEqual([2, true]);
+      await release(NODES);
+      expect([list.page.value, list.settling.value]).toEqual([2, false]);
+      expect(list.pagedRows.value).toHaveLength(10);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clamps the page once a failed read settles", async () => {
+    const { list, release } = await openPage2({ nodeInfo: new Error("down") });
+    expect(list.page.value).toBe(2);
+    await release(CLOUDS);
+    expect([list.page.value, list.settling.value]).toEqual([1, false]);
+  });
+
+  it("settles at once when no late read has anything to ask", async () => {
+    const list = await loadFleet({
+      liveness: live([{ host_name: "vm-1" }]),
+      lastSeen: sqlHits([]),
+    });
+    expect(list.settling.value).toBe(false);
+  });
+
+  it("settles when every query of the list failed, though the clouds are still out", async () => {
+    const down = new Error("down");
+    const failed = Object.fromEntries(
+      [...Object.keys(NO_VALUES), "liveness"].map((key) => [key, down]),
+    );
+    const { list } = await openPage2(failed);
+    expect(list.pageError.value).toBe("down");
+    expect(list.settling.value).toBe(false);
+  });
+
+  it("stays unsettled when only a replaced refresh settles, until a reset", async () => {
+    const { list, args, release: releaseOld } = await openPage2();
+    const release = hold();
+    void list.refresh(args);
+    await flushPromises();
+    await releaseOld(CLOUDS);
+    expect([list.page.value, list.settling.value]).toEqual([2, true]);
+    list.reset();
+    expect(list.settling.value).toBe(false);
+    await release(CLOUDS);
+    expect(list.settling.value).toBe(false);
+  });
+
+  it("settles once per org: a refresh of the same one is not a first load", async () => {
+    const { list, args } = await start(false);
+    expect(list.settling.value).toBe(false);
+    const release = hold();
+    await list.refresh(args);
+    expect(list.settling.value).toBe(false);
+    await release(CLOUDS);
+    void list.refresh(primeColumns());
+    expect(list.settling.value).toBe(true);
+  });
+
+  it("stays unsettled through a replaced first load until the newer one settles", async () => {
+    const { list, args, release: releaseOld } = await start(true);
+    primeFleet(fleet);
+    const release = hold();
+    await list.refresh(args);
+    await releaseOld(CLOUDS);
+    await releaseOld(NODES);
+    expect(list.settling.value).toBe(true);
+    await release(CLOUDS);
+    await release(NODES);
+    expect(list.settling.value).toBe(false);
+  });
+
+  it("counts a retry after a whole-list failure as a first load", async () => {
+    const { list, args } = await start(false);
+    const down = new Error("down");
+    primeFleet(Object.fromEntries(Object.keys(fleet).map((key) => [key, down])));
+    await list.refresh(args);
+    expect([list.pageError.value, list.settling.value]).toEqual(["down", false]);
+    primeFleet(fleet);
+    const release = hold();
+    await list.refresh(args);
+    await flushPromises();
+    expect(list.settling.value).toBe(true);
+    await release(CLOUDS);
+    await release(NODES);
+    expect(list.settling.value).toBe(false);
+  });
+
+  it("calls a Kubernetes node's cloud not reported only once the clouds have settled", async () => {
+    const args = primeColumns();
+    primeFleet({
+      ...NO_VALUES,
+      liveness: live([
+        nodeOf("pod-a", "uid-a", "node-a"),
+        nodeOf("pod-b", "uid-b", "node-b"),
+        { host_name: "rack" },
+      ]),
+      nodeInfo: [[nodeInfo("aws:///a/i-1")]],
+    });
+    const release = hold();
+    const h = withHostsList();
+    mounted = h.wrapper;
+    h.list.cloudFilter.value = ["not-reported"];
+    await h.list.refresh(args);
+    await flushPromises();
+    const seen = () => [
+      h.list.filteredRows.value.map((r) => r.host_name).sort(),
+      h.list.facets.value.cloud.options,
+    ];
+    expect(seen()).toEqual([["rack"], [{ value: "not-reported", count: 1 }]]);
+    await release(CLOUDS);
+    expect(seen()).toEqual([
+      ["pod-b", "rack"],
+      [
+        { value: "aws", count: 1 },
+        { value: "not-reported", count: 2 },
+      ],
+    ]);
+  });
+
+  it.each(["reset", "org switch"])("forgets the last answers on a %s", async (action) => {
+    const { list, args } = await start(false);
+    if (action === "reset") list.reset();
+    const next = action === "reset" ? args : primeColumns();
+    hold();
+    await list.refresh(next);
+    await flushPromises();
+    expect(shown(list)).toEqual(BARE);
   });
 });

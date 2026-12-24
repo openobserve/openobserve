@@ -85,6 +85,8 @@ pub enum DestinationError {
     JiraTokenChanged,
     #[error("{0}")]
     JiraAlertsUnsupported(String),
+    #[error("{0}")]
+    ServiceNowSignIn(String),
     /// The store's error code for a header ref the save refused.
     #[error("a {{{{secrets.NAME}}}} reference can't be used here ({0})")]
     SecretRef(&'static str),

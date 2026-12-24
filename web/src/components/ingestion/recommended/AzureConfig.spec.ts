@@ -39,7 +39,6 @@ vi.mock("../../../utils/azureIntegrations", () => ({
   generateARMTemplateURL: vi.fn(
     () => "https://portal.azure.com/#create/Microsoft.Template/uri/mock",
   ),
-  generateAzureDashboardURL: vi.fn(() => "https://mock-dashboard-url"),
 }));
 
 vi.mock("@/services/product_analytics", () => ({

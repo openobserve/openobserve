@@ -417,16 +417,6 @@ export default {
       return funcValidation?.args?.[argIndex]?.required ?? false;
     };
 
-    const getNonSeparatorArgs = (field: any) => {
-      // Return the first n-1 arguments (non-separator)
-      return field.args.slice(0, field.args.length - 1);
-    };
-
-    const getSeparatorArg = (field: any) => {
-      // Return the last argument (separator)
-      return field.args[field.args.length - 1];
-    };
-
     // Helper function to adjust the index based on allowAddArgAt
     const getAdjustedIndex = (argsValidation: any, argIndex: number, allowAddArgAt: any) => {
       const totalArgs = argsValidation.length;
@@ -540,13 +530,6 @@ export default {
       }
     };
 
-    const setArgType = (argIndex: number, type: string) => {
-      const arg = fields.value.args[argIndex];
-      if (!arg || arg.type === type) return;
-      arg.type = type;
-      onArgTypeChange(arg);
-    };
-
     // Keyed by field as well as index so changing the field re-offers the cast.
     const suggestionKey = (argIndex: number) => {
       const fieldRef = fields.value.args?.[argIndex]?.value as { field?: string } | undefined;
@@ -642,15 +625,12 @@ export default {
       addArgument,
       removeArgument,
       isRequired,
-      getNonSeparatorArgs,
-      getSeparatorArg,
       getSupportedTypeBasedOnFunctionNameAndIndex,
       filteredFunctions,
       filterFunctionsOptions,
       onFunctionSearch,
       initializeFunctions,
       onArgTypeChange,
-      setArgType,
       getAllSelectedStreams,
       getIconBasedOnArgType,
       getParameterLabel,

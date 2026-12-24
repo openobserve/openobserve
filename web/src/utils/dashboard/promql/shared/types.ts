@@ -13,11 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-/**
- * Shared tooltip overflow CSS style for chart tooltips
- */
-import type { I18nText } from "@/types/i18n";
-
 export const TOOLTIP_SCROLL_STYLE =
   // eslint-disable-next-line local/no-hardcoded-px -- ECharts serialises this into its own container — no CSS cascade resolves rem
   "max-height: 200px; overflow: auto; max-width: 400px; word-wrap: break-word; user-select: text; scrollbar-width: thin; scrollbar-color: rgba(128,128,128,0.5) transparent; border-radius: 8px !important; box-shadow: 0 4px 16px rgba(0,0,0,0.12) !important;";
@@ -152,19 +147,6 @@ export interface ConversionContext {
  */
 export type AggregationFunction =
   "last" | "first" | "min" | "max" | "avg" | "sum" | "count" | "range" | "diff";
-
-/**
- * Configuration options for table charts
- */
-export interface TableColumnConfig {
-  name: string;
-  field: string;
-  label: I18nText;
-  align: "left" | "center" | "right";
-  sortable: boolean;
-  format?: (val: any) => string;
-  type?: "string" | "number" | "timestamp" | "duration" | "bytes" | "boolean" | "link" | "json";
-}
 
 /**
  * Configuration options for geomap charts

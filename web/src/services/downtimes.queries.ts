@@ -233,13 +233,6 @@ export const deleteDowntimeMutation = (org: string) =>
     },
   });
 
-export const moveDowntimesMutation = (org: string) =>
-  mutationOptions({
-    mutationFn: (vars: { ids: string[]; dstFolderId: string; folder?: string }) =>
-      downtimes.move(org, vars.ids, vars.dstFolderId, vars.folder),
-    meta: { invalidates: [downtimeKeys.all(org)], silentError: true },
-  });
-
 // The server sends through the path a real start uses, so the test reads the same body.
 export const sendDowntimeTestMutation = (org: string) =>
   mutationOptions({

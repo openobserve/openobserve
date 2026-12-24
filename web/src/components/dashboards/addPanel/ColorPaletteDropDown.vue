@@ -369,7 +369,6 @@ export default defineComponent({
       onColorModeChange,
       selectedOptionLabel,
       selectedOptionPalette,
-      isByValueMode,
       showSeriesBy,
     };
   },

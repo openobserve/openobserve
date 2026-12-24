@@ -47,7 +47,6 @@ vi.mock("./shared/gridBuilder", () => ({
     radius: isDonut ? ["40%", "70%"] : "70%",
     center: ["50%", "50%"],
   })),
-  buildLegendConfig: vi.fn(() => ({ show: true })),
 }));
 
 vi.mock("../colorPalette", () => ({

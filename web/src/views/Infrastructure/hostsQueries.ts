@@ -16,7 +16,7 @@
 // Liveness, last-seen and the link lookup ride system_cpu_load_average_15m, ONE series per collector pod;
 // system_cpu_time has one per state and CPU, which explodes the row count.
 
-import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
+import { sqlIn, sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 
 export const HOSTS_DEVICE_EXCLUSION = "/dev/loop.*|tmpfs|nsfs|squashfs|overlay";
 
@@ -39,21 +39,36 @@ export const HOSTS_DEFAULT_WINDOW_US = 3 * 60 * 60 * 1000 * 1000;
 
 // k8s_node_name rides liveness because host_name is the collector's hostname — a pod name on a DaemonSet.
 // k8s_node_uid is the machine: a node name is reused, and a pod name can appear on two machines.
-export const HOSTS_LIVENESS_QUERY = `count by (host_name, os_type, k8s_node_name, k8s_node_uid, k8s_cluster, k8s_cluster_name) (last_over_time(system_cpu_load_average_15m{${HOSTS_PRODUCER_GUARD}}[10m]))`;
+export const HOSTS_LIVENESS_QUERY = `count by (host_name, os_type, k8s_node_name, k8s_node_uid, k8s_cluster, k8s_cluster_name, cloud_provider, cloud_region, host_type, azure_vm_size, host_id) (last_over_time(system_cpu_load_average_15m{${HOSTS_PRODUCER_GUARD}}[10m]))`;
 
 export const LOAD_15M_STREAM = "system_cpu_load_average_15m";
+
+/** Carries each node's provider ID, which names its cloud. */
+export const NODE_INFO_STREAM = "kube_node_info";
+
+/** Still names a pod's node when the load stream lost that label. */
+export const NODE_CPU_STREAM = "k8s_node_cpu_usage";
+
+const CLUSTER_COLUMNS = ["k8s_cluster", "k8s_cluster_name"] as const;
 
 // Naming a column the stream lacks fails the whole query, and a stream from Linux hosts alone has none of these.
 export const HOSTS_OPTIONAL_COLUMNS = [
   "k8s_node_name",
   "k8s_node_uid",
-  "k8s_cluster",
-  "k8s_cluster_name",
+  ...CLUSTER_COLUMNS,
   "os_type",
+  "cloud_provider",
+  "cloud_region",
+  "host_type",
+  "azure_vm_size",
+  "host_id",
 ] as const;
 
 // The search stops here without an error, so an answer this long may be cut.
 export const HOSTS_LAST_SEEN_LIMIT = 10_000;
+
+/** A longer IN list slows the pod lookup until it times out. */
+export const POD_NODES_LIMIT = 500;
 
 // A stream without the column has no such producer, so every row passes and the guard is left out.
 const lastSeenWhere = (columns: ReadonlySet<string>, ...conditions: string[]) => {
@@ -72,6 +87,28 @@ export const hostsLastSeenSql = (columns: ReadonlySet<string>) => {
 export const hostSeenSql = (hostName: string, columns: ReadonlySet<string>) => {
   const keys = columns.has("k8s_node_uid") ? "host_name, k8s_node_uid" : "host_name";
   return `SELECT ${keys}, max(_timestamp) AS last_seen FROM "${LOAD_15M_STREAM}"${lastSeenWhere(columns, `host_name = ${sqlLiteral(hostName)}`)} GROUP BY ${keys}`;
+};
+
+/** Nodes are matched by cluster too, so without one no cloud can be found; the pod lookup can supply the node name. */
+export const namesCluster = (loadColumns: ReadonlySet<string>) =>
+  CLUSTER_COLUMNS.some((c) => loadColumns.has(c));
+
+/** Null when the stream lacks a column the answer needs. */
+export const nodeCloudsSql = (columns: ReadonlySet<string>) => {
+  const clusters = CLUSTER_COLUMNS.filter((c) => columns.has(c));
+  if (!clusters.length || !columns.has("node") || !columns.has("provider_id")) return null;
+  const keys = [...clusters, "node", "provider_id"].join(", ");
+  // A new node sends a few samples before it knows its provider ID. Newest first, so the row limit drops old nodes.
+  return `SELECT ${keys}, max(_timestamp) AS last_seen FROM "${NODE_INFO_STREAM}" WHERE provider_id != '' GROUP BY ${keys} ORDER BY last_seen DESC`;
+};
+
+/** Null when the stream lacks a column the answer needs. */
+export const podNodesSql = (hostNames: string[], columns: ReadonlySet<string>) => {
+  if (!columns.has("host_name") || !columns.has("k8s_node_name")) return null;
+  const clusters = CLUSTER_COLUMNS.filter((c) => columns.has(c));
+  const uid = columns.has("k8s_node_uid") ? ["k8s_node_uid"] : [];
+  const keys = ["host_name", ...clusters, "k8s_node_name", ...uid].join(", ");
+  return `SELECT ${keys}, max(_timestamp) AS last_seen FROM "${NODE_CPU_STREAM}" WHERE ${sqlIn("host_name", hostNames)} AND k8s_node_name != '' GROUP BY ${keys}`;
 };
 
 // A ratio, not 1 - avg(idle): collectors >= 0.157 drop the cpu label and sum idle across cores.
