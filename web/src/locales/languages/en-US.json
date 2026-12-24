@@ -32,6 +32,9 @@
       "floatingDocs": {
         "ariaLabel": "No items yet"
       },
+      "function": {
+        "ariaLabel": "Nothing created yet"
+      },
       "waveBars": {
         "ariaLabel": "Waiting for a signal"
       },

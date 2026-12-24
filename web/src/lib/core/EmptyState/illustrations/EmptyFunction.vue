@@ -27,7 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     fill="none"
     xmlns="http://www.w3.org/2000/svg"
     role="img"
-    :aria-label="t('emptyState.noFunctions.title')"
+    :aria-label="t('emptyState.illustrations.function.ariaLabel')"
   >
     <ellipse cx="120" cy="150" rx="72" ry="9" fill="var(--color-primary-900)" opacity="0.1" />
     <g fill="var(--color-border-default)" opacity="0.5">
