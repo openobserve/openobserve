@@ -516,7 +516,9 @@ impl Iterator for ResponseChunkIterator {
         }
 
         // Create the next chunk of hits
-        let mut current_chunk: Vec<crate::utils::json::Value> = Vec::with_capacity(self.chunk_size);
+        // The byte budget can be millions of times larger than the number of hits.
+        let mut current_chunk: Vec<crate::utils::json::Value> =
+            Vec::with_capacity(self.remaining_hits.len().min(1024));
         let mut current_chunk_size: usize = 0;
 
         // Keep adding hits until we reach the target chunk size
@@ -1896,7 +1898,7 @@ impl StreamResponses {
     /// Convert a response to an iterator of formatted chunks
     /// For SearchResponse, this will apply the ResponseChunkIterator to break it into multiple
     /// chunks For other response types, this will return an iterator with a single chunk
-    pub fn to_chunks(&self) -> StreamResponseChunks {
+    pub fn into_chunks(self) -> StreamResponseChunks {
         // Helper function to format event data
         let format_event = |event_type: &str, data: &str| -> BytesImpl {
             let formatted = format!("event: {event_type}\ndata: {data}\n\n");
@@ -1917,9 +1919,9 @@ impl StreamResponses {
                 );
 
                 // Create the iterator
+                let empty = results.hits.is_empty();
                 let iterator = ResponseChunkIterator::new(
-                    results.clone(),
-                    None, // Use configured chunk size from environment
+                    results, None, // Use configured chunk size from environment
                 );
 
                 // Add a log message to show the chunk size being used
@@ -1928,18 +1930,13 @@ impl StreamResponses {
                     get_config().http_streaming.streaming_response_chunk_size
                 );
 
-                // Capture needed values for the closure
-                let streaming_aggs = *streaming_aggs;
-                let time_offset = time_offset.clone();
-                let streaming_id = streaming_id.clone();
-
-                if results.hits.is_empty() {
+                if empty {
                     // Send metadata first
                     let metadata = StreamResponses::SearchResponseMetadata {
-                        results: results.clone(),
+                        results: iterator.response,
                         streaming_aggs,
-                        time_offset: time_offset.clone(),
-                        streaming_id: streaming_id.clone(),
+                        time_offset,
+                        streaming_id,
                     };
                     let metadata_data = serde_json::to_string(&metadata).unwrap_or_else(|_| {
                         log::error!("Failed to serialize metadata: {metadata:?}");
@@ -1948,9 +1945,7 @@ impl StreamResponses {
                     let metadata_bytes = format_event("search_response_metadata", &metadata_data);
 
                     // Send empty hits
-                    let hits = StreamResponses::SearchResponseHits {
-                        hits: results.hits.clone(),
-                    };
+                    let hits = StreamResponses::SearchResponseHits { hits: Vec::new() };
                     let hits_data = serde_json::to_string(&hits).unwrap_or_else(|_| {
                         log::error!("Failed to serialize hits: {hits:?}");
                         String::new()
@@ -1967,6 +1962,7 @@ impl StreamResponses {
                     };
                 }
 
+                // Capture needed values for the closure
                 // Create an iterator that maps each chunk to a formatted BytesImpl
                 let chunks_iter = iterator.map(move |chunk| {
                     let (event_type, data) = match chunk {
@@ -2009,7 +2005,7 @@ impl StreamResponses {
 
             // Handle other response types with a single chunk
             StreamResponses::SearchResponseMetadata { .. } => {
-                let data = serde_json::to_string(self).unwrap_or_default();
+                let data = serde_json::to_string(&self).unwrap_or_default();
                 let bytes = format_event("search_response_metadata", &data);
                 StreamResponseChunks {
                     chunks_iter: None,
@@ -2017,7 +2013,7 @@ impl StreamResponses {
                 }
             }
             StreamResponses::SearchResponseHits { .. } => {
-                let data = serde_json::to_string(self).unwrap_or_default();
+                let data = serde_json::to_string(&self).unwrap_or_default();
                 let bytes = format_event("search_response_hits", &data);
                 StreamResponseChunks {
                     chunks_iter: None,
@@ -2025,7 +2021,7 @@ impl StreamResponses {
                 }
             }
             StreamResponses::PromqlResponse { .. } => {
-                let data = serde_json::to_string(self).unwrap_or_default();
+                let data = serde_json::to_string(&self).unwrap_or_default();
                 let bytes = format_event("promql_response", &data);
                 StreamResponseChunks {
                     chunks_iter: None,
@@ -2033,7 +2029,7 @@ impl StreamResponses {
                 }
             }
             StreamResponses::PromqlMetadata { .. } => {
-                let data = serde_json::to_string(self).unwrap_or_default();
+                let data = serde_json::to_string(&self).unwrap_or_default();
                 let bytes = format_event("promql_metadata", &data);
                 StreamResponseChunks {
                     chunks_iter: None,
@@ -2041,7 +2037,7 @@ impl StreamResponses {
                 }
             }
             StreamResponses::Progress { .. } => {
-                let data = serde_json::to_string(self).unwrap_or_default();
+                let data = serde_json::to_string(&self).unwrap_or_default();
                 let bytes = format_event("progress", &data);
                 StreamResponseChunks {
                     chunks_iter: None,
@@ -2049,7 +2045,7 @@ impl StreamResponses {
                 }
             }
             StreamResponses::Error { .. } => {
-                let data = serde_json::to_string(self).unwrap_or_default();
+                let data = serde_json::to_string(&self).unwrap_or_default();
                 let bytes = format_event("error", &data);
                 StreamResponseChunks {
                     chunks_iter: None,
@@ -2630,6 +2626,99 @@ mod tests {
         assert_eq!(converted_stats.idx_took, 50);
         assert_eq!(converted_stats.file_list_took, 30);
         assert_eq!(converted_stats.aggs_cache_ratio, 80);
+    }
+
+    #[test]
+    fn test_response_chunk_capacity_counts_rows() {
+        let mut response = Response::new(0, 1);
+        response.hits.push(json::json!({"id": 1}));
+        let mut chunks = ResponseChunkIterator::new(response, Some(1024 * 1024));
+        assert!(matches!(
+            chunks.next(),
+            Some(ResponseChunk::Metadata { .. })
+        ));
+        let Some(ResponseChunk::Hits { hits }) = chunks.next() else {
+            panic!("missing row");
+        };
+        assert_eq!(hits.capacity(), 1);
+        assert!(chunks.next().is_none());
+    }
+
+    #[test]
+    fn test_stream_response_wire_frames() {
+        for count in [0, 1] {
+            let mut results = Response::new(0, 5);
+            let hits: Vec<_> = (0..count)
+                .map(|id| json::json!({"id": id, "s": "β\n"}))
+                .collect();
+            results.total = hits.len();
+            let time_offset = TimeOffset {
+                start_time: 21,
+                end_time: 55,
+            };
+            let streaming_id = Some("page".to_string());
+            let metadata = StreamResponses::SearchResponseMetadata {
+                results: results.clone(),
+                streaming_aggs: true,
+                streaming_id: streaming_id.clone(),
+                time_offset: time_offset.clone(),
+            };
+            results.hits = hits.clone();
+            let event = StreamResponses::SearchResponse {
+                results,
+                streaming_aggs: true,
+                streaming_id,
+                time_offset,
+            };
+            let mut frames = event.into_chunks();
+            for (kind, value) in [
+                ("search_response_metadata", metadata),
+                (
+                    "search_response_hits",
+                    StreamResponses::SearchResponseHits { hits },
+                ),
+            ] {
+                let data = serde_json::to_string(&value).unwrap();
+                let expected = format!("event: {kind}\ndata: {data}\n\n");
+                assert_eq!(
+                    frames.next().unwrap().unwrap().as_ref(),
+                    expected.as_bytes()
+                );
+            }
+            assert!(frames.next().is_none());
+        }
+    }
+
+    #[test]
+    fn test_response_chunk_roundtrip_for_small_budgets() {
+        for budget in [0, 1, 8, 32, 63, 128, 256] {
+            for len in 0_usize..32 {
+                let mut results = Response::new(0, len as i64);
+                results.hits = (0..len)
+                    .map(|i| json::json!({"seq": i, "text": "x".repeat((i * 17) % 77)}))
+                    .collect();
+                let expected = results.hits.clone();
+                let mut chunks = ResponseChunkIterator::new(results, Some(budget));
+                assert!(matches!(
+                    chunks.next(),
+                    Some(ResponseChunk::Metadata { .. })
+                ));
+                let mut got = Vec::new();
+                for chunk in chunks.take(len + 1) {
+                    let ResponseChunk::Hits { hits } = chunk else {
+                        panic!("extra metadata")
+                    };
+                    let bytes = hits
+                        .iter()
+                        .map(crate::utils::json::estimate_json_bytes)
+                        .sum::<usize>();
+                    assert!(!hits.is_empty());
+                    assert!(hits.len() == 1 || bytes <= budget);
+                    got.extend(hits);
+                }
+                assert_eq!(got, expected);
+            }
+        }
     }
 
     #[test]

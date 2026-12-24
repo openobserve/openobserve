@@ -1895,7 +1895,7 @@ async fn search_streaming(
     let trace_id = trace_id.to_string();
     let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |result| {
         let chunks_iter = match result {
-            Ok(v) => v.to_chunks(),
+            Ok(v) => v.into_chunks(),
             Err(err) => {
                 log::error!("[PROMQL_STREAM trace_id {trace_id}] Error in search stream: {err}");
                 let err_res = match err {
@@ -1920,7 +1920,7 @@ async fn search_streaming(
                     }
                     _ => StreamResponses::error(500, err.to_string(), None),
                 };
-                err_res.to_chunks()
+                err_res.into_chunks()
             }
         };
 

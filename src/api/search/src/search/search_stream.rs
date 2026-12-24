@@ -310,7 +310,7 @@ fn sse_response<E: StreamError>(
                 err.event()
             }
         };
-        futures::stream::iter(event.to_chunks())
+        futures::stream::iter(event.into_chunks())
     });
 
     Response::builder()
