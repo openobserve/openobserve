@@ -392,7 +392,7 @@ function setNamespaces(namespaces: string[]) {
       </template>
     </K8sListHeader>
 
-    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:@max-4xl/page:grid-cols-2">
       <section
         v-for="card in cards"
         :key="card.kind"

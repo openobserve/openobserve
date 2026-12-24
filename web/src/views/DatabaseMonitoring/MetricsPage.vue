@@ -214,7 +214,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
             <template v-if="loading && !hasMetricStreams">
               <div
-                class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3"
+                class="grid grid-cols-1 gap-2.5 lg:grid-cols-2 xl:grid-cols-3 lg:@max-4xl/page:grid-cols-1"
                 data-test="dbm-metrics-skeleton"
               >
                 <OSkeleton
@@ -261,7 +261,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <!-- auto-fit: one panel owns the whole line, several wrap into
                  columns — a fixed column count strands a lone card beside a
                  row of empty space. -->
-                <div class="grid grid-cols-[repeat(auto-fit,minmax(22rem,1fr))] gap-2.5 p-3 pt-1">
+                <div
+                  class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] gap-2.5 p-3 pt-1"
+                >
                   <DbmMetricPanel
                     v-for="entry in sections.featured"
                     :key="`${entry.key}::${chartEpoch}`"
@@ -299,7 +301,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <template #hint>
                   <span class="text-text-label text-2xs">{{ t("dbm.metrics.triageOrder") }}</span>
                 </template>
-                <div class="grid grid-cols-[repeat(auto-fit,minmax(22rem,1fr))] gap-2.5 p-3 pt-1">
+                <div
+                  class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] gap-2.5 p-3 pt-1"
+                >
                   <DbmMetricPanel
                     v-for="entry in group.panels"
                     :key="`${entry.key}::${chartEpoch}`"
@@ -725,8 +729,8 @@ onBeforeUnmount(() => {
  */
 const sectionGridClass = (count: number): string => {
   if (count === 1) return "";
-  if (count === 2 || count === 4) return "md:grid-cols-2";
-  return "md:grid-cols-2 xl:grid-cols-3";
+  if (count === 2 || count === 4) return "lg:grid-cols-2 lg:@max-4xl/page:grid-cols-1";
+  return "lg:grid-cols-2 xl:grid-cols-3 lg:@max-4xl/page:grid-cols-1";
 };
 
 const groupTitle = (system: string): I18nText => {

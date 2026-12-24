@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         v-for="filter in primaryFilters"
         :key="filter.key"
-        class="w-44 shrink-0 max-md:w-auto max-md:min-w-0 max-md:flex-1"
+        class="w-44 shrink-0 max-md:w-auto max-md:min-w-16 max-md:flex-1"
       >
         <OSelect
           :model-value="filter.value ?? ALL"
@@ -68,7 +68,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </OPopover>
       <!-- Wrapper sets the width because OSearchInput's own w-full beats a class on it. -->
-      <div v-if="searchDataTest" class="min-w-48 flex-1 max-md:w-full max-md:basis-full">
+      <div v-if="searchDataTest" class="min-w-48 flex-1 max-md:basis-[calc(100%-2.75rem)]">
         <OSearchInput
           :model-value="search"
           :placeholder="placeholder"
