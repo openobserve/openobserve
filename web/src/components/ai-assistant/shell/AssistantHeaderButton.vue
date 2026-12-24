@@ -34,6 +34,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         'relative max-md:after:absolute max-md:after:-inset-2 pointer-coarse:after:absolute pointer-coarse:after:-inset-2',
         view.state === 'open' ? OPEN_CLASS : '',
       ]"
+      @pointerenter="emit('warmUp')"
+      @focus="emit('warmUp')"
       @click="onClick"
     >
       <span class="relative inline-flex">
@@ -260,6 +262,9 @@ import { useLockedPanel } from "./shellHelpers";
 
 // Overlays opened from here are teleported to body, so they carry the assistant colour roles with them.
 provideAssistantSurface();
+
+/** The user is about to open the panel, so its code can load ahead of the click. */
+const emit = defineEmits<{ warmUp: [] }>();
 
 const { t } = useI18nTyped();
 const { product } = useAssistantName();

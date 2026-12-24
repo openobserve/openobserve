@@ -17,6 +17,7 @@ import { ref, watch } from "vue";
 import { createI18n } from "vue-i18n"; // import from runtime only
 import { getLanguage } from "../utils/cookies";
 import { setBadgeTranslator } from "@/lib/core/Badge/badgeI18n";
+import { whenPageQuiet } from "@/utils/whenPageQuiet";
 
 // Only the fallback locale (en-us) is bundled into the main chunk. Every other
 // language is code-split and loaded on demand via loadLocaleMessages() so we
@@ -117,12 +118,10 @@ export const warmLocaleSections = (): void => {
     const load = queue.shift();
     return load ? load().then(next, next) : Promise.resolve();
   };
-  const run = () => {
+  whenPageQuiet(() => {
     void next();
     void next();
-  };
-  if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 3000 });
-  else setTimeout(run, 1500);
+  });
 };
 
 setLocaleSectionSink((messages) => i18n.global.mergeLocaleMessage("en-us", messages as never));

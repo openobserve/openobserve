@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { whenPageQuiet } from "@/utils/whenPageQuiet";
+
 let warmed = false;
 
 const loadSharedPanelCode = () =>
@@ -40,12 +42,7 @@ export function warmSharedPanelCode() {
   if (warmed) return;
   warmed = true;
   if (navigator.connection?.saveData) return;
-  const run = () => {
+  whenPageQuiet(() => {
     loadSharedPanelCode().catch(() => {});
-  };
-  if (typeof window.requestIdleCallback === "function") {
-    window.requestIdleCallback(run, { timeout: 3000 });
-  } else {
-    setTimeout(run, 1500);
-  }
+  });
 }

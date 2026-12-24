@@ -263,7 +263,10 @@ describe("Header Component", () => {
       plugins: [i18n],
       stubs: {
         ThemeSwitcher: true,
-        AssistantHeaderButton: { template: '<div data-test="assistant-header-button-stub" />' },
+        AssistantHeaderButton: {
+          emits: ["warmUp"],
+          template: `<div data-test="assistant-header-button-stub" @focus="$emit('warmUp')" />`,
+        },
       },
     };
 
@@ -551,6 +554,14 @@ describe("Header Component", () => {
       await aiWrapper.vm.$nextTick();
       expect(aiWrapper.find(ASSISTANT_BUTTON).exists()).toBe(true);
       expect(aiWrapper.find('[data-test="menu-link-ai-locked"]').exists()).toBe(false);
+      aiWrapper.unmount();
+    });
+
+    it("passes on that the user is about to open the assistant", async () => {
+      const aiWrapper = aiWrapperFor({ ai_enabled: true, features: { ai_assistant: "enabled" } });
+      await aiWrapper.vm.$nextTick();
+      await aiWrapper.find(ASSISTANT_BUTTON).trigger("focus");
+      expect(aiWrapper.emitted("warmUpAssistant")).toHaveLength(1);
       aiWrapper.unmount();
     });
 
