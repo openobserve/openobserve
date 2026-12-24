@@ -1442,14 +1442,6 @@ describe("OnCallResponseDetail", () => {
       expect(stats.find((s: { key: string }) => s.key === "firing").value).toBe("1 time");
     });
 
-    /// The escalation panel used to live in this rail; the section is gone
-    /// now, not just its data.
-    it("no longer renders a dedicated escalation panel", async () => {
-      const wrapper = await renderWith();
-
-      expect(wrapper.findComponent({ name: "OnCallEscalation" }).exists()).toBe(false);
-    });
-
     // The alert fetched for the subject is the one the Overview's What fired reads.
     it("hands the fetched alert to the Overview", async () => {
       alerts.get_by_alert_id.mockResolvedValue(

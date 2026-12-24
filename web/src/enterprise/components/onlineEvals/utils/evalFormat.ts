@@ -1,24 +1,5 @@
 import { toast } from "@/lib/feedback/Toast/useToast";
-import { gt, raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
-
-export function parseJson(value: string, label: string) {
-  try {
-    return JSON.parse(value);
-  } catch {
-    // Module scope, no setup context — `gt` resolves against the active locale.
-    throw new Error(gt("onlineEvals.validation.mustBeValidJson", { label }));
-  }
-}
-
-export function parseOptionalJson(value: string, label: string) {
-  if (!value.trim()) return null;
-  return parseJson(value, label);
-}
-
-export function stringifyJson(value: any) {
-  if (value === undefined || value === null || value === "") return "";
-  return JSON.stringify(value, null, 2);
-}
+import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
 
 export function splitCsv(value: string) {
   return value
@@ -52,26 +33,6 @@ export function defaultTestValue(variable: string, t: TranslateFn) {
   return "";
 }
 
-export function defaultOutputSchema() {
-  return {
-    type: "object",
-    properties: {
-      score: { type: "number" },
-      reasoning: { type: "string" },
-    },
-  };
-}
-
-export function formatDate(value: number) {
-  if (!value) return "Never";
-  return new Date(value).toLocaleString("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 /** "12s ago" / "5m ago" / "3h ago" / "2d ago"; "—" for a future or invalid time. */
 export function relativeTime(timestampMs: number, t: TranslateFn): string {
   const diff = Date.now() - timestampMs;
@@ -101,14 +62,6 @@ const ERROR_KIND_LABELS: Record<string, I18nKey> = {
 export function errorKindLabel(kind: string, t: TranslateFn): I18nText {
   const key = ERROR_KIND_LABELS[kind];
   return key ? t(key) : raw(kind);
-}
-
-export function statusClass(status: string) {
-  return {
-    "is-good": ["active", "default", "configured"].includes(status),
-    "is-warn": ["draft", "paused"].includes(status),
-    "is-muted": ["archived", "inactive"].includes(status),
-  };
 }
 
 export function showError(err: any, fallback: string) {

@@ -507,7 +507,6 @@ export default defineComponent({
     const appliedPatternsExpandedRef = ref(false);
     const allPatternsExpandedRef = ref(false);
     const isFormDirty = ref(false);
-    const queryEditorRef = ref<any>(null);
     const testLoading = ref(false);
     const showWarningDialogToRemovePattern = ref(false);
     const outputString = ref("");
@@ -834,7 +833,6 @@ export default defineComponent({
     };
 
     return {
-      store,
       closeDialog,
       filterPattern,
       selectedPatterns,
@@ -863,13 +861,11 @@ export default defineComponent({
       isFormDirty,
       getImageURL,
       t,
-      queryEditorRef,
       testLoading,
       testStringOutput,
       outputString,
       testedPolicy,
       expandState,
-      outlinedLightbulb: "lightbulb",
       resetInputValues,
       // Additional exposed methods for testing
       checkIfPatternIsAppliedAndUpdate,

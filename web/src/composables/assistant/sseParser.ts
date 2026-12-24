@@ -70,16 +70,6 @@ export function extractFrames(buffer: string): ExtractedFrames {
   return { events, rest };
 }
 
-export function extractTailFrames(buffer: string): string[] {
-  if (!buffer.trim()) return [];
-  const events: string[] = [];
-  for (const line of buffer.split("\n")) {
-    const payload = payloadOf(line);
-    if (payload !== null) events.push(payload);
-  }
-  return events;
-}
-
 export function createSseParser(handlers: SseHandlers): SseParser {
   let carry = "";
   let lastEventId: string | null = null;

@@ -127,13 +127,6 @@ export function noVerdictBaselineRule(
 function scopeFlag(reason: NoVerdict, context: NoVerdictContext) {
   return reason === "pre_existing" ? context.scopeStarted : false;
 }
-/** The state a compare shows: its no-verdict reason's chip state, or its leading verdict. */
-export function compareState(result: CompareResponse, context: NoVerdictContext) {
-  const reason = noVerdict(result, context);
-  if (reason) return reason === "pre_existing" ? "pre_existing" : "no_verdict";
-  const leading = leadingVerdict(result);
-  return leading ? verdictCode(leading) : "no_verdict";
-}
 /** True when the user picked the baseline; such a compare judges its own two windows once. */
 export function manualCompare(result: CompareResponse) {
   return result.baseline_rule === "manual";

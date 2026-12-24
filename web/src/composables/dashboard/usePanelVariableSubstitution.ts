@@ -372,11 +372,6 @@ export const usePanelVariableSubstitution = ({
       log("Step4: 2: Regular variables >= 1 and Dynamic variables  = 0");
       // 2. Regular variables >= 1 and Dynamic variables  = 0
 
-      // log(
-      //   "Step4: 2: checking against old values, currentDependentVariablesData",
-      //   JSON.stringify(currentDependentVariablesData, null, 2)
-      // );
-
       // check if the values have changed or not
       const isAllRegularVariablesValuesSame =
         isAllRegularVariablesValuesSameWith(newDependentVariablesData);
@@ -621,9 +616,6 @@ export const usePanelVariableSubstitution = ({
       await getStreamFromQuery(query);
 
       const applicableAdHocVariables = adHocVariables;
-      // .filter((it: any) => {
-      //   return it?.streams?.find((it: any) => it.name == queryStream);
-      // });
 
       applicableAdHocVariables.forEach((variable: any) => {
         metadata.push({

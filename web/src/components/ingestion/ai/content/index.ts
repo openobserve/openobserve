@@ -47,5 +47,3 @@ export const resolveAICardLogo = (slug: string | undefined, logo: string | undef
 
 export const getAICardLogos = (slug: string | undefined): { logo?: string; logoDark?: string } =>
   loaded.value?.getAICardLogos(slug) ?? {};
-
-export const availableCardSlugs = (): string[] => loaded.value?.availableCardSlugs() ?? [];

@@ -46,15 +46,27 @@ vi.mock("@/services/organizations", async (importOriginal) => {
   });
 });
 
+vi.mock("@/services/autoobserve", () => ({
+  default: {
+    modeSettings: vi.fn(),
+    setMode: vi.fn(),
+    pauseChanges: vi.fn(),
+    resumeChanges: vi.fn(),
+  },
+}));
+
 import config from "@/aws-exports";
 import organizations from "@/services/organizations";
+import autoobserve from "@/services/autoobserve";
+import { queryClient } from "@/composables/query/queryClient";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import { confirmLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
 const mockPostOrganizationSettings = organizations.post_organization_settings as any;
 const mockGetOrganizationSettings = organizations.get_organization_settings as any;
 
 // Mock useStore to return our test store
-vi.mock("vuex", () => ({
+vi.mock("vuex", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vuex")>()),
   useStore: () => mockStore,
 }));
 
@@ -586,6 +598,126 @@ describe("OrganizationSettings", () => {
       };
       const wrapper = createWrapper();
       expect(getForm(wrapper).vm.form.state.values.aiRcaThreadToolOutput).toBe(true);
+    });
+  });
+
+  describe("AutoObserve mode", () => {
+    const view = {
+      mode: "auto",
+      effective_mode: "auto",
+      paused: null,
+      mode_set_by: null,
+      mode_set_by_name: null,
+      mode_set_at: null,
+      revision: 4,
+      available: true,
+      spans_regions: false,
+      can_change_mode: true,
+      can_pause: true,
+      open_asks: 0,
+      applying: 0,
+    };
+
+    beforeEach(() => {
+      queryClient.clear();
+      (config as any).isEnterprise = "true";
+      mockStore.state.zoConfig.experimental = true;
+      vi.mocked(autoobserve.modeSettings).mockResolvedValue({ data: view } as never);
+    });
+
+    afterEach(() => {
+      (config as any).isEnterprise = "false";
+      mockStore.state.zoConfig.experimental = undefined;
+    });
+
+    it("discard adopts a newer mode received during an edit", async () => {
+      const wrapper = createWrapper();
+      await flushPromises();
+      await wrapper.get('[data-test="settings-autoobserve-mode-ask"]').trigger("click");
+      queryClient.setQueryData(["org", "test-org-123", "autoobserve", "settings", "mode"], {
+        ...view,
+        mode: "full",
+        revision: 5,
+      });
+      await flushPromises();
+      await wrapper.get('[data-test="organization-settings-save-bar-discard"]').trigger("click");
+      await flushPromises();
+      expect(getForm(wrapper).vm.form.state.values.aoMode).toBe("full");
+      wrapper.unmount();
+    });
+
+    it("saves a changed mode beside the settings; a stale mode write adopts the newer mode and the next save sends its revision; an org switch during the mode write ends the save", async () => {
+      vi.mocked(autoobserve.setMode)
+        .mockRejectedValueOnce({ response: { status: 409, data: { code: 409, message: "" } } })
+        .mockResolvedValueOnce({ data: { ...view, mode: "ask", revision: 6 } } as never);
+      const wrapper = createWrapper();
+      await flushPromises();
+      vi.mocked(autoobserve.modeSettings).mockResolvedValue({
+        data: { ...view, mode: "full", revision: 5 },
+      } as never);
+      const count = () => wrapper.findComponent({ name: "OSaveBar" }).props("changeCount");
+
+      await wrapper.get('[data-test="settings-autoobserve-mode-ask"]').trigger("click");
+      await wrapper.get('[data-test="settings-org-trace-id-input-field"]').setValue("other_trace");
+      await getForm(wrapper).vm.form.handleSubmit();
+      await flushPromises();
+
+      expect(autoobserve.setMode).toHaveBeenCalledWith("test-org-123", {
+        mode: "ask",
+        revision: 4,
+      });
+      expect(mockPostOrganizationSettings.mock.calls[0][1].trace_id_field_name).toBe("other_trace");
+      expect(wrapper.get('[data-test="settings-autoobserve-mode-save-error"]').text()).toBe(
+        i18n.global.t("settings.autoobserveMode.changedElsewhere", {
+          mode: i18n.global.t("settings.autoobserveMode.modes.full.label"),
+        }),
+      );
+      expect(count()).toBe(1);
+
+      await getForm(wrapper).vm.form.handleSubmit();
+      await flushPromises();
+
+      expect(autoobserve.setMode).toHaveBeenLastCalledWith("test-org-123", {
+        mode: "ask",
+        revision: 5,
+      });
+      expect(mockPostOrganizationSettings).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('[data-test="settings-autoobserve-mode-save-error"]').exists()).toBe(
+        false,
+      );
+      expect(count()).toBe(0);
+      wrapper.unmount();
+
+      // The settings write follows the selected org: whatever the mode write answers, nothing lands there.
+      for (const saved of [true, false]) {
+        queryClient.clear();
+        mockPostOrganizationSettings.mockClear();
+        vi.mocked(autoobserve.setMode).mockClear();
+        mockStore.state.selectedOrganization = {
+          identifier: "test-org-123",
+          label: "Test",
+          id: 123,
+        };
+        let finish = () => {};
+        vi.mocked(autoobserve.setMode).mockImplementationOnce(
+          () =>
+            new Promise((resolve, reject) => {
+              finish = () => (saved ? resolve({ data: { ...view, mode: "ask" } }) : reject({}));
+            }) as never,
+        );
+        const switched = createWrapper();
+        await flushPromises();
+        await switched.get('[data-test="settings-autoobserve-mode-ask"]').trigger("click");
+        await switched.get('[data-test="settings-org-trace-id-input-field"]').setValue("x_trace");
+        void getForm(switched).vm.form.handleSubmit();
+        await vi.waitFor(() => expect(autoobserve.setMode).toHaveBeenCalledTimes(1));
+        mockStore.state.selectedOrganization = { identifier: "other-org" };
+        finish();
+        await flushPromises();
+
+        expect(mockPostOrganizationSettings).not.toHaveBeenCalled();
+        switched.unmount();
+      }
     });
   });
 

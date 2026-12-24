@@ -335,7 +335,6 @@ export default defineComponent({
       isIngestionUnlimited,
       isDark,
       t,
-      Math,
     };
   },
   watch: {

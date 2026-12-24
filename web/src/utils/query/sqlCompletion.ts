@@ -1272,23 +1272,6 @@ export const buildCompletionItems = ({
     .map((e) => toMonacoItem(e, word, range, kinds, insertTextRules, tags));
 
 /**
- * True when any entry derives its content from the typed word.
- *
- * Monaco calls a provider once per word and then filters the returned list
- * client-side; it only re-queries mid-word when the list is marked
- * `incomplete`. Nothing in the shared catalog is dynamic, but the `suggestions`
- * prop is public and legacy callers may still pass callables — for those the
- * caller must report the list as incomplete or the content freezes at the first
- * keystroke (the original approx_topk('a', 10) bug).
- */
-export const hasDynamicEntries = (entries: LooseEntry[] = []): boolean =>
-  entries.some((e) => typeof e.label === "function" || typeof e.insertText === "function");
-
-/** Bare function names, for consumers that must recognise a call site (e.g.
- *  natural-language detection). Keyed off `name`, never off the display label. */
-export const getSqlFunctionNames = (): string[] => SQL_FUNCTIONS.map((f) => f.name);
-
-/**
  * Snippet argument list for a custom (VRL) function of `numArgs` arguments.
  *
  * Each argument gets its OWN tab stop. Monaco LINKS placeholders that share an

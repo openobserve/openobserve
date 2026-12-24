@@ -964,8 +964,4 @@ const navigateToSpecificTrace = async (traceId: string) => {
     isResolvingTraceNav.value = false;
   }
 };
-
-defineExpose({
-  outlinedAccountTree: "account-tree",
-});
 </script>

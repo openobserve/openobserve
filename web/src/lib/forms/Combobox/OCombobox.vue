@@ -289,7 +289,7 @@ const hasInsideLabel = computed(
             class="max-h-56 overflow-y-auto max-lg:max-h-[calc(var(--reka-popper-available-height,14rem)-0.5rem)]"
           >
             <ComboboxEmpty class="text-select-placeholder px-3 py-2 text-center text-sm">
-              {{ t("components.combobox.noOptionsFound") }}
+              <slot name="empty">{{ t("components.combobox.noOptionsFound") }}</slot>
             </ComboboxEmpty>
 
             <ComboboxItem

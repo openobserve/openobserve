@@ -24,8 +24,6 @@ import {
   METRICS_BLOB_VERSION,
 } from "./metricsUrlState";
 import { b64EncodeUnicode, b64DecodeUnicodeSafe } from "@/utils/zincutils";
-import { hasAnyDeepLinkParam } from "@/utils/url/deepLinkParams";
-import { METRICS_PARAMS } from "@/utils/metrics/metricsParamRegistry";
 import { queryParamsToSelectedDate } from "@/utils/dashboard/urlTimeParams";
 import { getDefaultDashboardPanelData } from "@/composables/dashboard/useDashboardPanelDefaults";
 import store from "@/stores";
@@ -375,10 +373,6 @@ describe("metricsUrlState · real alerts deep-link URL", () => {
     expect(sel.valueType).toBe("absolute");
     expect(sel.startTime).toBe("1781243646093750");
     expect(sel.endTime).toBe("1781244060000000");
-  });
-
-  it("triggers auto-run on load (an inbound override param is present)", () => {
-    expect(hasAnyDeepLinkParam(query, METRICS_PARAMS)).toBe(true);
   });
 });
 

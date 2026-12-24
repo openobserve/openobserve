@@ -49,21 +49,6 @@ export interface ToolsetTestResult {
 /** A Test answer, checked and bounded before anything renders or announces it. */
 export type CapabilityTestResult = ToolsetTestResult;
 
-/** The capabilities fields Settings renders, checked and bounded; a wrong type reads as not reported. */
-export interface CapabilityStatus {
-  health: {
-    status: string;
-    lastError?: string;
-    checkedAt?: number;
-    approvalsEnforced?: boolean;
-  } | null;
-  model?: string;
-  agentVersion?: string;
-  provider?: string;
-  policyEnforced: boolean;
-  redactionApplied: boolean;
-}
-
 export interface AssistantGrant {
   id: string;
   tool: string;
@@ -77,8 +62,6 @@ export interface AssistantGrant {
 export const MAX_GRANTS = 500;
 
 const MAX_TEXT = 500;
-
-const MAX_LABEL = 100;
 
 // Reads render their own 403 state, so the interceptor's toast would be a second message.
 const READ_REQUEST: AxiosRequestConfig = { silentForbidden: true };
@@ -103,29 +86,6 @@ const time = (value: unknown): number | undefined =>
 
 const clip = (value: unknown, max: number): string | undefined =>
   typeof value === "string" && value ? value.slice(0, max) : undefined;
-
-export function parseCapabilityStatus(body: unknown): CapabilityStatus | null {
-  if (!isRecord(body)) return null;
-  const health = isRecord(body.health) ? body.health : null;
-  return {
-    health:
-      health && typeof health.status === "string"
-        ? {
-            status: health.status.slice(0, MAX_LABEL),
-            lastError: clip(health.last_error, MAX_TEXT),
-            checkedAt: time(health.checked_at),
-            ...(typeof health.approvals_enforced === "boolean" && {
-              approvalsEnforced: health.approvals_enforced,
-            }),
-          }
-        : null,
-    model: clip(body.model, MAX_LABEL),
-    agentVersion: clip(body.agent_version, MAX_LABEL),
-    provider: clip(body.model_provider, MAX_LABEL),
-    policyEnforced: body.policy_enforced === true,
-    redactionApplied: body.redaction_applied === true,
-  };
-}
 
 /** A body that is not an object, or has no boolean `ok`, reads as a failed test; `error` may be `{code, message}`. */
 export function parseTestResult(body: unknown): CapabilityTestResult {

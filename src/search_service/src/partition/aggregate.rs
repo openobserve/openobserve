@@ -217,13 +217,14 @@ pub(crate) async fn prepare_streaming_aggregate(
         hashed_query,
     );
 
-    let cache_files =
-        if input.cache != CacheMode::Use || !crate::cache::is_time_range_cacheable(stream_type) {
-            Vec::new()
-        } else {
-            let (start, end) = (req.query.start_time, req.query.end_time);
-            discover_cache_files(&cache_file_path, start, end, cache_interval).await
-        };
+    let reads_cache =
+        input.cache == CacheMode::Use && crate::cache::is_time_range_cacheable(stream_type);
+    let cache_files = if reads_cache {
+        let (start, end) = (req.query.start_time, req.query.end_time);
+        discover_cache_files(&cache_file_path, start, end, cache_interval).await
+    } else {
+        Vec::new()
+    };
     let cached_files = cache_files.len();
 
     // A window still taking late data must not be cached for other queries.
@@ -239,12 +240,9 @@ pub(crate) async fn prepare_streaming_aggregate(
         "[trace_id {trace_id}] [streaming_id: {streaming_id}] cache_file_path: {cache_file_path}, cached_files={cached_files}, slices={}",
         slices.len()
     );
-    let state = StreamingAggsState::new(
-        streaming_id,
-        cache_file_path,
-        digest,
-        input.cache == CacheMode::Refresh,
-    );
+    // A search that reads no cached window recomputes each one, so an older file must not stand
+    // in for it.
+    let state = StreamingAggsState::new(streaming_id, cache_file_path, digest, !reads_cache);
     let folded = input.mode == SearchMode::FoldedPartitions;
     Ok(Some(StreamingAggsRun::new(state, slices, folded)))
 }

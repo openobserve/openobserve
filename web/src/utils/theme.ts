@@ -379,10 +379,6 @@ export const applyThemeColors = (
     const inactiveTabBg = hexToRgba(themeColor, 1); // 0.1 alpha (10% theme color)
     document.body.style.setProperty("--color-theme-tab-bg-inactive", inactiveTabBg);
 
-    // // Apply header menu background color for dark mode (30% theme color)
-    // const headerMenuBg = hexToRgba(themeColor, 2); // 0.3 alpha (30% theme color)
-    // document.body.style.setProperty('--color-theme-header-menu-bg', headerMenuBg);
-
     // Apply menu gradient colors
     if (isDefault) {
       // Use default menu gradient colors

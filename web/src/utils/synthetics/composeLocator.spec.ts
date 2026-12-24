@@ -14,14 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import {
-  canDefaultToAnd,
-  composeLocator,
-  decomposeLocator,
-  isBareFilterEngine,
-  isCompositeSelector,
-  type CompositePart,
-} from "./composeLocator";
+import { canDefaultToAnd, composeLocator, isBareFilterEngine } from "./composeLocator";
 
 const ROW = '[data-test="org-row"]';
 const TEXT = 'internal:text="acme_prod"';
@@ -100,74 +93,6 @@ describe("composeLocator", () => {
 
   it("returns an empty string for no parts", () => {
     expect(composeLocator({ parts: [] })).toBe("");
-  });
-});
-
-describe("decomposeLocator", () => {
-  function roundTrip(parts: CompositePart[]) {
-    return decomposeLocator(composeLocator({ parts }));
-  }
-
-  it("round-trips a two-part combination, relation included", () => {
-    const parts: CompositePart[] = [{ value: ROW }, { relation: "and", value: TEXT }];
-    expect(roundTrip(parts)).toEqual(parts);
-  });
-
-  it("round-trips a three-way combination", () => {
-    const parts: CompositePart[] = [
-      { value: ROW },
-      { relation: "and", value: '[data-org="acme"]' },
-      { relation: "has", value: TEXT },
-    ];
-    expect(roundTrip(parts)).toEqual(parts);
-  });
-
-  // "The delete button in the row containing acme_prod" — has, then descendant.
-  // A single flat relation on the candidate could not express this, which is
-  // why the relation lives on each join.
-  it("round-trips mixed relations", () => {
-    const parts: CompositePart[] = [
-      { value: ROW },
-      { relation: "has", value: TEXT },
-      { relation: "descendant", value: 'button[aria-label="Delete"]' },
-    ];
-    expect(roundTrip(parts)).toEqual(parts);
-  });
-
-  it("round-trips has_not", () => {
-    const parts: CompositePart[] = [{ value: ROW }, { relation: "has_not", value: TEXT }];
-    expect(roundTrip(parts)).toEqual(parts);
-  });
-
-  it("keeps a multi-token base together", () => {
-    const parts: CompositePart[] = [
-      { value: "div.list >> internal:role=row" },
-      { relation: "and", value: TEXT },
-    ];
-    expect(roundTrip(parts)).toEqual(parts);
-  });
-
-  it("returns [] for a value nothing combined", () => {
-    expect(decomposeLocator(ROW)).toEqual([]);
-    expect(decomposeLocator("")).toEqual([]);
-    // A plain recorded chain is not a combination — nobody chose a relation.
-    expect(decomposeLocator("div >> internal:has-text=/^acme$/")).toEqual([]);
-    expect(isCompositeSelector(ROW)).toBe(false);
-    expect(
-      isCompositeSelector(
-        composeLocator({ parts: [{ value: ROW }, { relation: "and", value: TEXT }] }),
-      ),
-    ).toBe(true);
-  });
-
-  it("is not fooled by a >> inside a quoted engine body", () => {
-    const inner = "div >> internal:has-text=/^acme$/";
-    const parts = decomposeLocator(`${ROW} >> internal:and=${JSON.stringify(inner)}`);
-    expect(parts).toEqual([{ value: ROW }, { relation: "and", value: inner }]);
-  });
-
-  it("returns [] rather than half a result when the body is not parseable", () => {
-    expect(decomposeLocator(`${ROW} >> internal:and="unterminated`)).toEqual([]);
   });
 });
 

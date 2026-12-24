@@ -27,11 +27,6 @@ export interface ResolvedVariable {
   has_value: boolean;
 }
 
-/** Rows the check inherits rather than defines - the Inherited group. */
-export function inheritedVariables(resolved: ResolvedVariable[]): ResolvedVariable[] {
-  return resolved.filter((v) => v.scope !== "check");
-}
-
 export function effectiveVariables(resolved: ResolvedVariable[]): ResolvedVariable[] {
   const own = new Set(resolved.filter((v) => v.scope === "check").map((v) => v.name));
   return resolved.filter((v) => v.scope === "check" || !own.has(v.name));

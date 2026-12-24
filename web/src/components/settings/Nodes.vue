@@ -1374,7 +1374,6 @@ export default defineComponent({
       filterRegionData,
       visibleRegionRows,
       filterClusterQuery,
-      filterClusterData,
       visibleClusterRows,
       flattenObject,
       sectionOpen,

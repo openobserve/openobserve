@@ -539,6 +539,7 @@ pub async fn get_session_details(
                         hits: vec![],
                         trace_id,
                         function_error: String::new(),
+                        is_partial: None,
                     });
                 }
                 (v, session_id_columns)
@@ -686,6 +687,7 @@ pub async fn get_session_details(
             hits: vec![],
             trace_id,
             function_error: String::new(),
+            is_partial: None,
         });
     }
 
@@ -781,6 +783,7 @@ pub async fn get_session_details(
             .collect(),
         trace_id,
         function_error: String::new(),
+        is_partial: None,
     })
 }
 

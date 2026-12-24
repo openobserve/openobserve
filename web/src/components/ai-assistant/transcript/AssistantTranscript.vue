@@ -1050,5 +1050,5 @@ onBeforeUnmount(() => {
   if (walkthrough) walkthrough.entry.value = null;
 });
 
-defineExpose({ jumpToLatest: scroll.jumpToLatest, focusLatestAnswer, root });
+defineExpose({ focusLatestAnswer, root });
 </script>

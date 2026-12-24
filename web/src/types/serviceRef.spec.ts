@@ -4,21 +4,19 @@ import {
   isPlaceholderService,
   isTraceBacked,
   placeholderLineKey,
-  serviceRefFrom,
+  qualifiedName,
   showsDetectedAs,
 } from "./serviceRef";
 import { labelRows } from "@/components/shared/ServiceNameLabel.fixtures";
 
 describe("serviceRef", () => {
   it("keeps the key as the value and the qualified display as the label", () => {
-    expect(serviceRefFrom(labelRows.differs)).toEqual({
-      key: labelRows.differs.service_name,
-      display: labelRows.differs.display_name,
-    });
-    expect(serviceRefFrom(labelRows.qualified)).toEqual({
-      key: labelRows.qualified.service_name,
-      display: `${labelRows.qualified.display_name} · ${labelRows.qualified.display_qualifier}`,
-    });
+    expect(qualifiedName(labelRows.differs.display_name, undefined)).toBe(
+      labelRows.differs.display_name,
+    );
+    expect(
+      qualifiedName(labelRows.qualified.display_name, labelRows.qualified.display_qualifier),
+    ).toBe(`${labelRows.qualified.display_name} · ${labelRows.qualified.display_qualifier}`);
   });
 
   it("shows detected-as only when the names differ case-insensitively", () => {

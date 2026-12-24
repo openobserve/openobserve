@@ -71,18 +71,3 @@ export const suggestErrors = (usualPerHour: number | null | undefined): number |
 
 export const suggestLatency = (p95Ms: number | null | undefined): number | null =>
   measuredThreshold("latency", p95Ms);
-
-/** How many times the series crossed above the threshold; a long incident stays one firing, not one per point. */
-export const firedTimes = (
-  points: ReadonlyArray<number | null | undefined>,
-  threshold: number,
-): number => {
-  let fired = 0;
-  let above = false;
-  for (const point of points) {
-    const now = typeof point === "number" && point > threshold;
-    if (now && !above) fired += 1;
-    above = now;
-  }
-  return fired;
-};

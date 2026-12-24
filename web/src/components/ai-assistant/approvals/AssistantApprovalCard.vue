@@ -951,6 +951,4 @@ watch(
   () =>
     (selected.value = props.card.targets.map((target) => target.key ?? target.id ?? target.name)),
 );
-
-defineExpose({ focusDefault });
 </script>

@@ -31,8 +31,6 @@ import type { StreamInfo } from "@/services/service_streams";
  * (logs correlation tab, traces correlation tab, metrics explorer, etc.)
  */
 
-export type MetricGroupId = string;
-
 export interface DefaultMetricConfig {
   streamName: string;
   filters?: Record<string, string>;

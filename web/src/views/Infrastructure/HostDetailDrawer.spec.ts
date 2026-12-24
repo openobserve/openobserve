@@ -205,6 +205,17 @@ const stripModuloKeys = (doc: any) => {
   return copy;
 };
 
+/** What the panel reads from the list's row, for a plain machine. */
+const ROW = {
+  os_type: null,
+  cloud: null,
+  kubernetes: false,
+  machineSize: null,
+  region: null,
+  instanceId: null,
+  cluster: null,
+};
+
 describe("HostDetailDrawer", () => {
   let wrapper: VueWrapper<any>;
   let router: any;
@@ -399,8 +410,7 @@ describe("HostDetailDrawer", () => {
 
     it("shows last seen from the range end, the pod and the cluster", async () => {
       wrapper = await mountDrawer({
-        kind: "kubernetes",
-        cluster: "east",
+        row: { ...ROW, kubernetes: true, cluster: "east" },
         endUs: RANGE.to,
         lastSeenUs: RANGE.to - 2 * HOUR_US,
       });
@@ -410,9 +420,66 @@ describe("HostDetailDrawer", () => {
     });
 
     it("leaves out what a host does not have", async () => {
-      wrapper = await mountDrawer({ kind: "other", cluster: null, lastSeenUs: null });
-      for (const name of ["last-seen", "pod", "cluster", "newer-pod", "missing-pod", "pod-start"])
+      wrapper = await mountDrawer({ row: ROW, lastSeenUs: null });
+      for (const name of [
+        "last-seen",
+        "size",
+        "region",
+        "instance",
+        "cluster",
+        "pod",
+        "newer-pod",
+        "missing-pod",
+        "pod-start",
+      ])
         expect(note(name).exists(), name).toBe(false);
+      expect(note("cloud").text()).toBe("CloudNot reported");
+    });
+
+    it("lists a cloud node's facts in one fixed order", async () => {
+      wrapper = await mountDrawer({
+        row: {
+          ...ROW,
+          cloud: "aws",
+          kubernetes: true,
+          machineSize: "t3.medium",
+          region: "us-east-2",
+          instanceId: "i-0a1b",
+          cluster: "east",
+        },
+        endUs: RANGE.to,
+        lastSeenUs: RANGE.to,
+      });
+      const facts = wrapper.findAll("dl > div");
+      expect(facts.map((fact) => fact.attributes("data-test"))).toEqual(
+        ["last-seen", "cloud", "size", "region", "instance", "cluster", "pod"].map(
+          (id) => `host-drawer-${id}`,
+        ),
+      );
+      expect(facts.slice(1).map((fact) => fact.text())).toEqual([
+        "CloudAWS",
+        "Machine sizet3.medium",
+        "Regionus-east-2",
+        "Instance IDi-0a1b",
+        "Clustereast",
+        "Collector podweb-01",
+      ]);
+    });
+
+    it("says nothing about the cloud of a host that is not in the list", async () => {
+      wrapper = await mountDrawer({ row: null });
+      expect(note("cloud").exists()).toBe(false);
+    });
+
+    it("leaves out a Kubernetes node's cloud while it is still on its way", async () => {
+      wrapper = await mountDrawer({ row: { ...ROW, kubernetes: true }, settling: true });
+      expect(note("cloud").exists()).toBe(false);
+      await wrapper.setProps({ row: { ...ROW, kubernetes: true, cloud: "aws" } });
+      expect(note("cloud").text()).toBe("CloudAWS");
+      await wrapper.setProps({ row: ROW });
+      expect(note("cloud").text()).toBe("CloudNot reported");
+      await wrapper.setProps({ row: { ...ROW, kubernetes: true }, settling: false });
+      expect(note("cloud").text()).toBe("CloudNot reported");
     });
 
     it("names the newer pod, or the pod it could not chart", async () => {
@@ -770,28 +837,32 @@ describe("HostDetailDrawer", () => {
 
   describe("header chips", () => {
     it("renders an os chip when os_type is known", async () => {
-      wrapper = await mountDrawer({ osType: "linux" });
+      wrapper = await mountDrawer({ row: { ...ROW, os_type: "darwin" } });
       const chip = wrapper.find('[data-test="host-drawer-os-chip"]');
       expect(chip.exists()).toBe(true);
-      expect(chip.text()).toBe("linux");
+      expect(chip.text()).toBe("macOS");
     });
 
     it("renders no os chip when os_type is absent", async () => {
-      wrapper = await mountDrawer({ osType: null });
+      wrapper = await mountDrawer({ row: ROW });
       expect(wrapper.find('[data-test="host-drawer-os-chip"]').exists()).toBe(false);
     });
 
-    it.each([
-      ["kubernetes", "Kubernetes node"],
-      ["other", "Other host"],
-    ])("names a %s host the way the Host column does", async (kind, label) => {
-      wrapper = await mountDrawer({ kind });
-      expect(wrapper.find('[data-test="host-drawer-kind-chip"]').text()).toBe(label);
+    const chip = (id: string) => wrapper.find(`[data-test="host-drawer-${id}-chip"]`);
+
+    it("shows the cloud and Kubernetes the way the Host column does", async () => {
+      wrapper = await mountDrawer({ row: { ...ROW, cloud: "gcp", kubernetes: true } });
+      expect(chip("cloud").text()).toBe("Google Cloud");
+      expect(chip("kubernetes").text()).toBe("Kubernetes node");
     });
 
-    it("renders no kind chip for a host that is not in the list", async () => {
-      wrapper = await mountDrawer({ kind: undefined });
-      expect(wrapper.find('[data-test="host-drawer-kind-chip"]').exists()).toBe(false);
+    it.each([
+      ["a host with neither", { row: "plain" }],
+      ["a host that is not in the list", { row: null }],
+    ])("shows no such chip for %s", async (_label, { row }) => {
+      wrapper = await mountDrawer({ row: row && ROW });
+      expect(chip("cloud").exists()).toBe(false);
+      expect(chip("kubernetes").exists()).toBe(false);
     });
   });
 

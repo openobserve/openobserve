@@ -637,15 +637,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :model-value="searchObj.meta.serviceGraphVisualizationType"
               @update:model-value="onServiceGraphVisualizationChange($event)"
             >
+              <OToggleGroupItem data-test="service-graph-graph-view-btn" value="graph" size="sm">
+                <template #icon-left><OIcon name="share" size="sm" class="shrink-0" /></template>
+                <span class="max-lg:hidden">{{ t("traces.graphView") }}</span>
+              </OToggleGroupItem>
               <OToggleGroupItem data-test="service-graph-tree-view-btn" value="tree" size="sm">
                 <template #icon-left>
                   <OIcon name="git-branch" size="sm" />
                 </template>
                 <span class="max-lg:hidden">{{ t("traces.treeView") }}</span>
-              </OToggleGroupItem>
-              <OToggleGroupItem data-test="service-graph-graph-view-btn" value="graph" size="sm">
-                <template #icon-left><OIcon name="share" size="sm" class="shrink-0" /></template>
-                <span class="max-lg:hidden">{{ t("traces.graphView") }}</span>
               </OToggleGroupItem>
             </OToggleGroup>
             <OSelect
@@ -1866,8 +1866,8 @@ export default defineComponent({
 
     // Service Graph toolbar controls
     const serviceGraphVisualizationTabs = [
-      { label: t("traces.treeView"), value: "tree" },
       { label: t("traces.graphView"), value: "graph" },
+      { label: t("traces.treeView"), value: "tree" },
     ];
 
     const serviceGraphLayoutOptions = computed(() => {

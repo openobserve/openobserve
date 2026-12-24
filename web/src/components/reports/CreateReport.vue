@@ -28,6 +28,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div
       data-test="add-report-section"
       class="create-report-page flex min-h-0 w-full flex-1 flex-col"
+      :inert="isFetchingReport || undefined"
+      :aria-busy="isFetchingReport ? 'true' : undefined"
     >
       <div class="bg-card-glass-bg flex min-h-0 flex-1 overflow-auto">
         <!-- The [style*=width] variant caps the fields' inline widths: max-width beats an inline width. -->
@@ -626,7 +628,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         size="sm-action"
         type="submit"
         :form="formId"
-        :loading="isSaving"
+        :loading="isSaving || isFetchingReport"
       >
         {{ t("alerts.save") }}
       </OButton>
@@ -827,7 +829,10 @@ const selectedReportFolderId = ref<string>(
 );
 useActiveFolderContext("reports", () => selectedReportFolderId.value);
 
-const isFetchingReport = ref(false);
+// Set from the route, so the form is locked from the first render until the saved report is in it.
+const isFetchingReport = ref(
+  !!(router.currentRoute.value.query.report_id || router.currentRoute.value.query.name),
+);
 const isFetchingFolders = ref(false);
 const isFetchingDashboard = ref(false);
 
@@ -861,7 +866,7 @@ const snapshot = () =>
     folderId: selectedReportFolderId.value,
   });
 
-onBeforeMount(async () => {
+const openReport = async () => {
   const initialReportFolderId = selectedReportFolderId.value;
   const initialQuery = router.currentRoute.value.query;
   // Needs nothing fetched, so it is seeded before the user can flip the switch.
@@ -879,8 +884,6 @@ onBeforeMount(async () => {
     originalReportData.value = JSON.stringify({ values: seeded, folderId: initialReportFolderId });
     await reportDraft.start();
   } else {
-    isFetchingReport.value = true;
-
     const reportId = query?.report_id as string | undefined;
     const reportName = (query?.name || "") as string;
     const org = store.state.selectedOrganization.identifier;
@@ -889,7 +892,7 @@ onBeforeMount(async () => {
       ? reports.getReportById(org, reportId)
       : reports.getReport(org, reportName);
 
-    fetchPromise
+    await fetchPromise
       .then(async (res: any) => {
         await setupEditingReport(res.data);
         originalReportData.value = snapshot();
@@ -918,12 +921,15 @@ onBeforeMount(async () => {
             message: err?.response?.data?.message || t("reports.fetchReportError"),
           });
         }
-      })
-      .finally(() => {
-        isFetchingReport.value = false;
       });
   }
-});
+};
+
+onBeforeMount(() =>
+  openReport().finally(() => {
+    isFetchingReport.value = false;
+  }),
+);
 
 // ── OStepper error jump ──────────────────────────────────────────────────────
 // On each Save, reveal step errors + jump to the first erroring step
@@ -1298,6 +1304,7 @@ const reportSave = useMutation(() => saveReportMutation(reportOrgId.value));
 // from component state. Returns the service promise so OForm's awaited
 // isSubmitting drives the footer Save spinner.
 const saveReport = async (value: CreateReportForm) => {
+  if (isFetchingReport.value) return;
   const reportPayload = JSON.parse(JSON.stringify(formData.value));
 
   // Form-owned scalars are the source of truth at submit time.

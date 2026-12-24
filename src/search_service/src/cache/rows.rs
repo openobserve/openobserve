@@ -197,6 +197,7 @@ impl RowsCacheKey {
         res.scan_records = 0;
         res.result_cache_ratio = 100;
         res.peak_memory_usage = None;
+        res.work_group = None;
         Some(res)
     }
 
@@ -440,6 +441,7 @@ mod tests {
         key.write(older, &rows(40));
         let mut newest = rows(30);
         newest.cached_ratio = 40;
+        newest.work_group = Some("long".to_string());
         newest
             .hits
             .iter_mut()
@@ -453,6 +455,7 @@ mod tests {
         assert!(res.hits[30].get("new").is_none());
         assert_eq!((res.scan_size, res.took_detail.total), (0, 0));
         assert_eq!((res.result_cache_ratio, res.cached_ratio), (100, 0));
+        assert_eq!(res.work_group, None);
         let all = key.read_cells(&[older, newer], -1).await.unwrap();
         assert_eq!(all.hits.len(), 70);
 

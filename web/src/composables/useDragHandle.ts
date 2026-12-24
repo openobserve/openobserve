@@ -31,5 +31,5 @@ export default function useDragHandle() {
 
   onScopeDispose(disarm);
 
-  return { dragArmedKey, arm, isArmed };
+  return { arm, isArmed };
 }

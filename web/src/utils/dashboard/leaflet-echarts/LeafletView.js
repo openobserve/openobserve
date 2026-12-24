@@ -1,5 +1,4 @@
 import { ComponentView, getInstanceByDom, throttle } from "echarts/core";
-import { clearLogMap } from "./helper";
 
 const LeafletView = {
   type: "lmap",
@@ -165,7 +164,6 @@ const LeafletView = {
   },
 
   dispose() {
-    clearLogMap();
     const component = this.__model;
     if (component) {
       const leaflet = component.getLeaflet();

@@ -152,11 +152,6 @@ export const issueStreams = (item: AutoObserveIncidentItem): IssueStreamInfo[] =
   return out;
 };
 
-export const issueLead = (item: AutoObserveIncidentItem): IssueStream | null => {
-  const { stream_type, stream_name } = item.finding;
-  return stream_type && stream_name ? { type: stream_type, name: stream_name } : null;
-};
-
 /** What the finding was, such as "Stopped sending data"; a kind this build does not know reads generically. */
 export const issueKindLabel = (t: TranslateFn, kind: string | null): I18nText =>
   t(FINDING_TITLE[kind ?? ""] ?? "alerts.incidents.findingKind.other");

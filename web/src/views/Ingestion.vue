@@ -461,15 +461,9 @@ export default defineComponent({
       return request;
     };
 
-    const showResetDefaultDialogFn = () => {
-      confirmUpdate.value = true;
-    };
-
     const showRUMUpdateDialogFn = () => {
       confirmRUMUpdate.value = true;
     };
-
-    const fetchOrgTokens = () => credential.load();
 
     const navigateToIngestionTokens = () => {
       router.push({
@@ -654,12 +648,9 @@ export default defineComponent({
       currentOrgIdentifier,
       currentUserEmail: store.state.userInfo.email,
       updatePasscode,
-      showResetDefaultDialogFn,
       showRUMUpdateDialogFn,
-      fetchOrgTokens,
       navigateToIngestionTokens,
       isRUMPage,
-      rumLocked,
       confirmUpdate,
       confirmRUMUpdate,
       getImageURL,

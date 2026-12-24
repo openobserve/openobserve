@@ -1458,31 +1458,6 @@ export const MYSQL_DBM_CONFIG_YAML = dbmConfig("mysql");
 export const MARIADB_DBM_CONFIG_YAML = dbmConfig("mariadb");
 export const MSSQL_DBM_CONFIG_YAML = dbmConfig("mssql");
 
-/**
- * Grants for the DBM reader. Postgres needs `pg_monitor` to see OTHER sessions'
- * query text in `pg_stat_activity` — without it every `blocking_query` comes
- * back empty and the Blocked-queries page can show that something is blocking
- * but never what.
- *
- * `pg_stat_statements` is what the receiver's server top-queries read. The
- * CREATE EXTENSION works even before the library is preloaded; the counters
- * only start filling once shared_preload_libraries carries it and Postgres has
- * RESTARTED — which is the logging step's job.
- *
- * Known limit, stated on the card: pg_monitor does not include SELECT on user
- * tables, so on a locked-down instance the receiver's EXPLAIN-based estimated
- * plans silently come back empty while everything else works.
- */
-export const PG_DBM_GRANT_SQL = `GRANT pg_monitor TO myuser;
-CREATE EXTENSION IF NOT EXISTS pg_stat_statements;`;
-/**
- * `SET PERSIST`, not `SET GLOBAL`. `SET GLOBAL` is lost on the next restart, so
- * deadlock history would stop being recorded at the next maintenance window
- * with nothing on screen to say so. `SET PERSIST` (MySQL 8.0+) writes to
- * mysqld-auto.cnf and survives; it needs SYSTEM_VARIABLES_ADMIN (or SUPER).
- */
-export const MYSQL_DBM_GRANT_SQL = `SET PERSIST innodb_print_all_deadlocks = ON;`;
-
 // ── MySQL, hosting-aware card ─────────────────────────────────────────────────
 
 /** One MySQL server setting the card asks for, and the reason it is asked for. */
@@ -1808,35 +1783,8 @@ export function mysqlDbmSetupConfig(opts: MysqlDbmSetupOptions): string {
     .replaceAll("{host}", `{${opts.hostId}}`)
     .replaceAll("{logpath}", `{${opts.logPathId ?? "logpath"}}`);
 }
-/**
- * MariaDB has no `SET PERSIST` — it is a MySQL 8.0 feature that MariaDB never
- * adopted. So the runtime flag is set for the current server lifetime and the
- * durable half has to go in a config file, which is why this string carries the
- * my.cnf line as a comment rather than pretending one statement is enough.
- */
-export const MARIADB_DBM_GRANT_SQL = `SET GLOBAL innodb_print_all_deadlocks = ON;
--- MariaDB has no SET PERSIST: add this to my.cnf ([mysqld] section) so the
--- setting survives a restart, otherwise deadlock history stops silently.
---   innodb_print_all_deadlocks = ON`;
 // VIEW SERVER PERFORMANCE STATE exists only from SQL Server 2022 (major 16); EXEC stops 2016–2019 rejecting the batch at parse time.
 export const MSSQL_2022_PLUS = "IF CAST(SERVERPROPERTY('ProductMajorVersion') AS int) >= 16";
-
-/**
- * SQL Server needs BOTH grants, for two different reads.
- *
- * `VIEW SERVER STATE` covers the blocking join — other sessions in
- * `sys.dm_exec_requests` / `sys.dm_exec_sessions`. On its own it is NOT enough
- * for deadlocks: `sys.fn_xe_file_target_read_file` reads the `system_health`
- * Extended Events target and fails with msg 300 ("VIEW SERVER PERFORMANCE STATE
- * permission was denied"), which leaves the Deadlocks tab empty forever while
- * blocking works — reading as "deadlocks never happen" rather than as a
- * permissions problem. On 2022+ neither grant subsumes the other; 2016–2019
- * have only VIEW SERVER STATE, which covers both reads there.
- */
-export const MSSQL_DBM_GRANT_SQL = `GRANT VIEW SERVER STATE TO otel;
--- SQL Server 2022+ also needs VIEW SERVER PERFORMANCE STATE to read the deadlock history.
-${MSSQL_2022_PLUS}
-  EXEC('GRANT VIEW SERVER PERFORMANCE STATE TO otel');`;
 
 /** How the collector's SQL Server connections are encrypted; measured against a self-signed SQL Server 2022. */
 export type MssqlTls = "trust" | "verify";

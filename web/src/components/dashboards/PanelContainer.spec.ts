@@ -2305,6 +2305,21 @@ describe("PanelContainer", () => {
       expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
     });
 
+    it("shows a heatmap's cut and duplicate rows as their own chips", async () => {
+      wrapper = mountWithChips();
+      const renderer = wrapper.findComponent({ name: "PanelSchemaRenderer" });
+      renderer.vm.$emit("heatmap-notice-update", { limits: ["cut"], duplicateRows: 2 });
+      await flushPromises();
+      expect(wrapper.find('[data-test="panel-notice-chip-heatmap-limit"]').text()).toBe(
+        "Display limited",
+      );
+      expect(wrapper.find('[data-test="panel-notice-chip-duplicate-rows"]').text()).toBe(
+        "Duplicate rows",
+      );
+      expect(wrapper.find('[data-test="panel-notice-chip-series-cap"]').exists()).toBe(false);
+      expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
+    });
+
     it("opens the Query Inspector when a chip is clicked", async () => {
       wrapper = mountWithChips();
       wrapper.vm.metaDataValue({ queries: [{ query: "SELECT 1", variables: [] }] });
@@ -3213,13 +3228,13 @@ describe("PanelContainer", () => {
       },
     });
 
-    it("shows a focusable indicator naming a source showing only its latest 500 markers", async () => {
+    it("shows a focusable indicator naming a source that reached the 500-marker limit", async () => {
       wrapper = createWrapper({}, rendererWithTruncation(["Incidents"]));
       await flushPromises();
       const indicator = wrapper.find('[data-test="dashboard-panel-annotation-source-truncated"]');
       expect(indicator.exists()).toBe(true);
       expect(indicator.attributes("aria-label")).toBe(
-        "Annotation source Incidents is showing only the latest 500 markers in this range.",
+        "Annotation source Incidents reached the limit of 500 markers, so some in this range may be missing.",
       );
       expect(indicator.element.tagName).toBe("BUTTON");
       expect(indicator.attributes("aria-hidden")).toBeUndefined();

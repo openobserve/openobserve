@@ -13,13 +13,17 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use arrow_schema::Schema;
 use axum::{extract::Path, http::HeaderMap, response::Response};
 use config::{
     get_config,
     meta::{
         search::Request,
         stream::StreamType,
-        traces::session::{quote_identifier, quote_sql_string},
+        traces::{
+            GEN_AI_OPERATION_NAME_COLUMN,
+            session::{quote_identifier, quote_sql_string},
+        },
     },
     metrics,
     utils::json,
@@ -107,20 +111,19 @@ pub async fn get_trace_dag(
         }
     }
 
-    let (http_span, internal_trace_id) = if cfg.common.should_create_span() {
-        let uuid_v7_trace_id = config::ider::generate_trace_id();
-        let span = tracing::info_span!(
+    let http_span = if cfg.common.should_create_span() {
+        tracing::info_span!(
             "/api/{org_id}/{stream_name}/traces/{trace_id}/dag",
             org_id = org_id.clone(),
             stream_name = stream_name.clone(),
-            trace_id = uuid_v7_trace_id.clone()
-        );
-
-        (span, uuid_v7_trace_id)
+            trace_id = tracing::field::Empty
+        )
     } else {
-        let internal_trace_id = get_or_create_trace_id(&headers, &Span::none());
-        (Span::none(), internal_trace_id)
+        Span::none()
     };
+    // A caller's trace id header names the search, so its cancel reaches it with tracing on too.
+    let internal_trace_id = get_or_create_trace_id(&headers, &http_span);
+    http_span.record("trace_id", internal_trace_id.as_str());
     let user_id = &user_email.user_id;
 
     if let Some(response) = super::check_stream_permissions(&org_id, &stream_name, user_id).await {
@@ -153,19 +156,17 @@ pub async fn get_trace_dag(
         .get("timeout")
         .map_or(0, |v| v.parse::<i64>().unwrap_or(0));
 
-    // Check whether reference_parent_span_id exists in the stream schema.
-    // If missing, omit it from the SELECT to avoid query errors; the DAG
-    // will still show all spans but without parent-child edges.
-    let has_ref_parent_id = infra::schema::get_stream_schema_from_cache(
+    // Omit optional columns absent from the schema so DataFusion does not reject the query.
+    let columns = infra::schema::get_stream_schema_from_cache(
         org_id.as_str(),
         stream_name.as_str(),
         StreamType::Traces,
     )
     .await
-    .map(|s| s.field_with_name("reference_parent_span_id").is_ok())
-    .unwrap_or(false);
+    .map(|s| DagColumns::of(&s))
+    .unwrap_or_default();
 
-    let query_sql = build_trace_dag_sql(&stream_name, &trace_id, has_ref_parent_id);
+    let query_sql = build_trace_dag_sql(&stream_name, &trace_id, columns);
 
     let req = Request::new(query_sql, start_time, end_time)
         .with_size(10000)
@@ -321,15 +322,36 @@ struct SpanEdge {
     to: String,
 }
 
-fn build_trace_dag_sql(stream_name: &str, trace_id: &str, has_ref_parent_id: bool) -> String {
-    let ref_parent_col = if has_ref_parent_id {
+/// The optional span columns the stream's schema holds; selecting an absent one fails the search.
+#[derive(Debug, Clone, Copy, Default)]
+struct DagColumns {
+    ref_parent_id: bool,
+    gen_ai_operation_name: bool,
+}
+
+impl DagColumns {
+    fn of(schema: &Schema) -> Self {
+        Self {
+            ref_parent_id: schema.field_with_name("reference_parent_span_id").is_ok(),
+            gen_ai_operation_name: schema.field_with_name(GEN_AI_OPERATION_NAME_COLUMN).is_ok(),
+        }
+    }
+}
+
+fn build_trace_dag_sql(stream_name: &str, trace_id: &str, columns: DagColumns) -> String {
+    let ref_parent_col = if columns.ref_parent_id {
         "reference_parent_span_id, "
+    } else {
+        ""
+    };
+    let gen_ai_col = if columns.gen_ai_operation_name {
+        ", gen_ai_operation_name"
     } else {
         ""
     };
     format!(
         "SELECT span_id, trace_id, service_name, operation_name, span_status, \
-         {ref_parent_col}start_time, end_time, gen_ai_operation_name \
+         {ref_parent_col}start_time, end_time{gen_ai_col} \
          FROM {} \
          WHERE trace_id = {}",
         quote_identifier(stream_name),
@@ -339,11 +361,50 @@ fn build_trace_dag_sql(stream_name: &str, trace_id: &str, has_ref_parent_id: boo
 
 #[cfg(test)]
 mod tests {
+    use arrow_schema::{DataType, Field};
+
     use super::*;
+
+    const ALL_COLUMNS: DagColumns = DagColumns {
+        ref_parent_id: true,
+        gen_ai_operation_name: true,
+    };
+
+    fn span_schema(optional: &[&str]) -> Schema {
+        let required = ["span_id", "trace_id", "service_name", "operation_name"];
+        let fields: Vec<Field> = required
+            .iter()
+            .chain(["span_status", "start_time", "end_time"].iter())
+            .chain(optional)
+            .map(|name| Field::new(*name, DataType::Utf8, true))
+            .collect();
+        Schema::new(fields)
+    }
+
+    /// A stream that never stored the gen-AI operation selects without it instead of failing.
+    #[test]
+    fn a_stream_without_an_optional_column_does_not_select_it() {
+        let plain = DagColumns::of(&span_schema(&[]));
+        let sql = build_trace_dag_sql("default", "abc123", plain);
+        assert!(!sql.contains("gen_ai_operation_name"), "{sql}");
+        assert!(!sql.contains("reference_parent_span_id"), "{sql}");
+        assert!(sql.contains("start_time, end_time FROM"), "{sql}");
+
+        let full = span_schema(&["reference_parent_span_id", "gen_ai_operation_name"]);
+        let sql = build_trace_dag_sql("default", "abc123", DagColumns::of(&full));
+        assert!(
+            sql.contains("end_time, gen_ai_operation_name FROM"),
+            "{sql}"
+        );
+        assert!(
+            sql.contains("reference_parent_span_id, start_time"),
+            "{sql}"
+        );
+    }
 
     #[test]
     fn test_build_trace_dag_sql_quotes_stream_and_trace_id() {
-        let sql = build_trace_dag_sql("default", "abc123", true);
+        let sql = build_trace_dag_sql("default", "abc123", ALL_COLUMNS);
         assert_eq!(
             sql,
             "SELECT span_id, trace_id, service_name, operation_name, span_status, \
@@ -354,20 +415,24 @@ mod tests {
 
     #[test]
     fn test_build_trace_dag_sql_omits_missing_ref_parent_column() {
-        let sql = build_trace_dag_sql("default", "abc123", false);
+        let columns = DagColumns {
+            ref_parent_id: false,
+            ..ALL_COLUMNS
+        };
+        let sql = build_trace_dag_sql("default", "abc123", columns);
         assert!(!sql.contains("reference_parent_span_id"));
         assert!(sql.contains("span_status, start_time"));
     }
 
     #[test]
     fn test_build_trace_dag_sql_escapes_quote_in_trace_id() {
-        let sql = build_trace_dag_sql("default", "abc' OR '1'='1", false);
+        let sql = build_trace_dag_sql("default", "abc' OR '1'='1", DagColumns::default());
         assert!(sql.ends_with("WHERE trace_id = 'abc'' OR ''1''=''1'"));
     }
 
     #[test]
     fn test_build_trace_dag_sql_escapes_quote_in_stream_name() {
-        let sql = build_trace_dag_sql("evil\" x", "abc123", false);
+        let sql = build_trace_dag_sql("evil\" x", "abc123", DagColumns::default());
         assert!(sql.contains("FROM \"evil\"\" x\" WHERE"));
     }
 

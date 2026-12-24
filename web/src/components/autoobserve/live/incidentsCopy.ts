@@ -424,11 +424,6 @@ export const analysisLink = (org: string, id: string): IncidentRoute => ({
   query: { org_identifier: org, tab: "incidentAnalysis" },
 });
 
-export const incidentListLink = (org: string): IncidentRoute => ({
-  name: "incidentList",
-  query: { org_identifier: org },
-});
-
 // A run's step attaches just after the run ends and no served time marks that end, so the client notes when it saw it.
 const runEndSeenMs = new Map<string, number>();
 
