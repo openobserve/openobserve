@@ -1658,4 +1658,26 @@ mod tests {
         assert_eq!(stream_status_map["dst"].status.error, "dropped");
         assert_eq!(stream_status_map["other"].status.failed, 1);
     }
+
+    #[test]
+    fn test_negative_zero_labels_keep_the_series_of_zero() {
+        for (zero, negative) in [
+            (r#"{"shard":0}"#, r#"{"shard":-0}"#),
+            (r#"{"shard":[0]}"#, r#"{"shard":[-0]}"#),
+            (r#"{"shard":{"id":0}}"#, r#"{"shard":{"id":-0}}"#),
+        ] {
+            let records = [zero, negative].map(|labels| {
+                let mut row: json::Value = json::from_str(labels).unwrap();
+                row[NAME_LABEL] = "m".into();
+                row[VALUE_LABEL] = 1.into();
+                row[TIMESTAMP_COL_NAME] = 1.into();
+                let json::Value::Object(row) = flatten::flatten(row).unwrap() else {
+                    unreachable!("flatten only returns an object")
+                };
+                (row, "gauge")
+            });
+            let (rows, _) = finish_rows(records.to_vec()).unwrap();
+            assert_eq!(rows[0], rows[1], "{negative}");
+        }
+    }
 }

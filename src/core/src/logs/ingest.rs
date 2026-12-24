@@ -539,6 +539,8 @@ async fn ingest_inner(
         *size += estimate_json_bytes(&item);
 
         if !executable_pipelines.is_empty() {
+            // a function can run before flatten, which reads `-0` as `0`
+            json::drop_zero_sign(&mut item);
             // buffer the records, timestamp, and originals for pipeline batch processing
             pipeline_inputs.push(item);
             original_options.push(original_data);
@@ -1477,7 +1479,8 @@ fn deserialize_aws_record_from_vec(data: Vec<u8>, request_id: &str) -> Result<Ve
             Ok(AWSRecordType::KinesisFHMetrics(kfh_metric_data)) => {
                 // Parse "dimensions" and "values" fields from KinesisFHMetricData
                 let values = json::to_value(kfh_metric_data.value.clone())?;
-                let dimensions = kfh_metric_data.dimensions.clone();
+                let mut dimensions = kfh_metric_data.dimensions.clone();
+                json::drop_zero_sign(&mut dimensions);
                 let timestamp = kfh_metric_data.timestamp;
 
                 let mut parsed_metric_value = json::to_value(kfh_metric_data)?;
@@ -2388,6 +2391,94 @@ mod tests {
             decoded += 1;
         }
         assert_eq!(decoded, body_cap / (1024 * 1024) + 2);
+    }
+
+    #[test]
+    fn kinesis_metric_dimensions_read_negative_zero_as_zero() {
+        let record = r#"{"metric_stream_name":"s","account_id":"1","region":"r","namespace":"n",
+            "metric_name":"m","dimensions":{"Shard":-0},"timestamp":1766000000000,
+            "value":{"count":1,"sum":1,"max":1,"min":1},"unit":"Count"}"#
+            .replace('\n', "");
+        let request = kinesis_request(&[record.as_bytes()]);
+        let IngestionDataIter::KinesisFH(mut events, err) = kinesis_fh_iter(&request, 1000) else {
+            unreachable!()
+        };
+        assert!(err.is_none(), "{err:?}");
+        assert_eq!(events.next().unwrap()["metric_dimensions"], "Shard=[0]");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_function_before_flatten_reads_negative_zero_as_zero() {
+        infra::db::create_table().await.unwrap();
+        let stream = StreamParams::new("negative_zero_org", "negative_zero", StreamType::Logs);
+        // a wrong value moves the record out of the ingest window, so it counts as failed
+        let function = r#"
+            const ok = { int: 0, float: -0, text: "-0" };
+            if (!Object.is(row.code, ok[row.kind])) row._timestamp = 1;"#;
+        transform::QUERY_FUNCTIONS.insert(
+            format!("{}/check_zero", stream.org_id),
+            config::meta::function::Transform {
+                function: function.to_string(),
+                name: "check_zero".to_string(),
+                params: "row".to_string(),
+                num_args: 1,
+                trans_type: Some(1),
+                streams: None,
+            },
+        );
+        let mut pipeline = realtime_pipeline(&stream);
+        pipeline.nodes.push(Node::new(
+            "func".to_string(),
+            NodeData::Function(config::meta::pipeline::components::FunctionParams {
+                name: "check_zero".to_string(),
+                after_flatten: false,
+                num_args: 0,
+                raw_fn: None,
+            }),
+            0.0,
+            0.0,
+            "default".to_string(),
+        ));
+        pipeline.edges = vec![
+            Edge::new("source".to_string(), "func".to_string()),
+            Edge::new("func".to_string(), "dest".to_string()),
+        ];
+        let pipeline = ExecutablePipeline::new(&pipeline).await.unwrap();
+        STREAM_EXECUTABLE_PIPELINES
+            .write()
+            .await
+            .insert(stream.clone(), vec![pipeline]);
+        let mut results = Vec::new();
+        for (kind, code) in [
+            ("int", "-0"),
+            ("int", "0"),
+            ("float", "-0.0"),
+            ("text", r#""-0""#),
+        ] {
+            let body = format!(
+                r#"[{{"_timestamp":{},"kind":"{kind}","code":{code}}}]"#,
+                Utc::now().timestamp_micros()
+            );
+            let response = ingest(
+                0,
+                &stream.org_id,
+                &stream.stream_name,
+                IngestionRequest::JSON(body.into()),
+                IngestUser::from_user_email("root@example.com".to_string()),
+                None,
+                false,
+            )
+            .await
+            .unwrap();
+            let status = &response.status[0].status;
+            results.push((code, status.successful, status.failed));
+        }
+        STREAM_EXECUTABLE_PIPELINES.write().await.remove(&stream);
+        transform::QUERY_FUNCTIONS.remove(&format!("{}/check_zero", stream.org_id));
+        assert_eq!(
+            results,
+            [("-0", 1, 0), ("0", 1, 0), ("-0.0", 1, 0), (r#""-0""#, 1, 0)]
+        );
     }
 
     fn realtime_pipeline(source_stream: &StreamParams) -> Pipeline {

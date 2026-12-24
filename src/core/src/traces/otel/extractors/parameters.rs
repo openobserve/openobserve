@@ -285,4 +285,15 @@ mod tests {
         let params = ParametersExtractor.extract(&attrs, "ai");
         assert_eq!(params.get("finishReason"), Some(&"stop".to_string()));
     }
+
+    #[test]
+    fn test_negative_zero_parameter_is_stored_as_zero() {
+        let attrs = HashMap::from([(
+            "llm.invocation_parameters".to_string(),
+            json::json!(r#"{"seed":-0,"stop":[-0]}"#),
+        )]);
+        let params = ParametersExtractor.extract(&attrs, "");
+        assert_eq!(params["seed"], "0");
+        assert_eq!(params["stop"], "[0]");
+    }
 }

@@ -2623,4 +2623,13 @@ mod tests {
         assert_eq!(plan.muted, vec![key_of("a")]);
         assert_eq!(plan.repeats, 0);
     }
+
+    #[test]
+    fn negative_zero_and_zero_share_a_group_key() {
+        let rows = [r#"{"replica":0}"#, r#"{"replica":-0}"#].map(|row| {
+            let row = crate::utils::flatten::flatten(serde_json::from_str(row).unwrap()).unwrap();
+            row.as_object().unwrap().clone()
+        });
+        assert_eq!(rows_by_group_key(&rows, &["replica".to_string()]).len(), 1);
+    }
 }

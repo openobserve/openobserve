@@ -4246,4 +4246,38 @@ mod tests {
         assert!(!v1.evaluate(row.as_object().unwrap()));
         assert!(!v2.evaluate(row.as_object().unwrap()));
     }
+
+    #[test]
+    fn negative_zero_evaluates_and_builds_sql_as_zero() {
+        let row = serde_json::from_str(r#"{"code":-0}"#).unwrap();
+        let row = config::utils::flatten::flatten(row).unwrap();
+        let condition = |operator: &str, value: &str, fold: bool| {
+            serde_json::from_str::<config::meta::alerts::Condition>(&format!(
+                r#"{{"column":"code","operator":"{operator}","value":{value},"case_insensitive":{fold}}}"#
+            ))
+            .unwrap()
+        };
+        for (operator, value, matched) in [
+            ("Contains", r#""-""#, false),
+            ("Contains", r#""0""#, true),
+            ("re_match", r#""^0$""#, true),
+        ] {
+            let condition = condition(operator, value, false);
+            assert_eq!(
+                condition.evaluate(row.as_object().unwrap()),
+                matched,
+                "{operator}"
+            );
+        }
+        for (operator, value, fold, literal) in [
+            ("=", "-0", false, "'0'"),
+            ("=", "-0", true, "'0'"),
+            ("in", "[-0]", false, "('0')"),
+            ("starts_with", "-0", false, "'0%'"),
+            ("=", r#""-0""#, false, "'-0'"),
+        ] {
+            let sql = build_expr(&condition(operator, value, fold), "", &DataType::Utf8).unwrap();
+            assert!(sql.ends_with(literal), "{operator} {value}: {sql}");
+        }
+    }
 }

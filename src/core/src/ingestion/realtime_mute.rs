@@ -770,4 +770,16 @@ mod tests {
             "a different service must not share it"
         );
     }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn the_discovery_key_is_the_same_for_zero_and_negative_zero() {
+        use config::{meta::correlation::FieldAlias, utils::flatten::flatten};
+        let groups = [FieldAlias::new("shard", "Shard", &["shard"])];
+        let hash = |row: &str| {
+            let row = flatten(serde_json::from_str(row).unwrap()).unwrap();
+            fields_hash(row.as_object().unwrap(), &groups)
+        };
+        assert_eq!(hash(r#"{"shard":0}"#), hash(r#"{"shard":-0}"#));
+    }
 }
