@@ -305,9 +305,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </div>
 
               <!-- ══ Split: Replay Player (left) + Steps Timeline (right) ══ -->
-              <div v-else-if="steps.length > 0 || startRow" class="flex min-h-0 flex-1 items-start">
+              <div
+                v-else-if="steps.length > 0 || startRow"
+                class="flex min-h-0 flex-1 items-start max-lg:flex-col max-lg:overflow-y-auto @max-4xl/page:flex-col @max-4xl/page:overflow-y-auto"
+              >
                 <!-- ── Left: Session Replay Player ── -->
-                <OCard v-if="currentRun.hasReplay" class="w-[30%] min-w-[30rem] gap-0 p-0">
+                <OCard
+                  v-if="currentRun.hasReplay"
+                  class="w-[30%] min-w-[30rem] gap-0 p-0 max-lg:w-full max-lg:min-w-0 max-lg:shrink-0 @max-4xl/page:w-full @max-4xl/page:min-w-0 @max-4xl/page:shrink-0"
+                >
                   <OCardSection role="header" class="gap-2">
                     <OIcon name="smart_display" size="sm" class="text-accent" />
                     <span class="text-text-heading text-sm font-bold">{{
@@ -333,7 +339,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </OCard>
 
                 <!-- ── Right: Execution Timeline ── -->
-                <div class="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+                <div
+                  class="flex h-full min-h-0 min-w-0 flex-1 flex-col max-lg:h-auto max-lg:w-full max-lg:flex-none @max-4xl/page:h-auto @max-4xl/page:w-full @max-4xl/page:flex-none"
+                >
                   <div class="min-h-0 flex-1 overflow-auto pb-2">
                     <!-- JourneySteps in results mode -->
                     <JourneySteps

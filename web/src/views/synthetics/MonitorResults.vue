@@ -74,7 +74,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="h-7.5!"
         @click="editMonitor"
       >
-        {{ t("synthetics.results.editCheck") }}
+        <span class="max-lg:sr-only @max-4xl/page:sr-only">{{
+          t("synthetics.results.editCheck")
+        }}</span>
       </OButton>
       <OButton
         :aria-label="t('common.refresh')"

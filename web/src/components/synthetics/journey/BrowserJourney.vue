@@ -1530,7 +1530,7 @@ function handleStepReplace(row: BrowserStep, next: BrowserStep) {
 <template>
   <div ref="journeyRootRef" class="flex min-h-0 w-full flex-col py-4">
     <div class="ms-6.5 flex items-center gap-2 px-3 pb-3 max-lg:flex-wrap max-lg:gap-y-2">
-      <div class="flex min-w-0 flex-1 items-center gap-2 max-lg:basis-full max-md:basis-auto">
+      <div class="flex min-w-0 flex-1 items-center gap-2 max-lg:basis-full max-md:basis-0">
         <!-- Select-all — visibility:hidden during replay to preserve layout -->
         <OCheckbox
           :model-value="allSelected || undefined"

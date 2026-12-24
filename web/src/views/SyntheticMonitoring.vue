@@ -237,7 +237,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         data-test="synthetic-monitoring-search-this-folder-btn"
                         :title="isMobile ? t('synthetics.search.thisFolder') : undefined"
                       >
-                        <span class="max-md:hidden">{{ t("synthetics.search.thisFolder") }}</span>
+                        <span class="max-md:hidden @max-[42rem]/synthetics-toolbar:hidden">{{
+                          t("synthetics.search.thisFolder")
+                        }}</span>
                       </OToggleGroupItem>
                       <OToggleGroupItem
                         value="all"
@@ -246,7 +248,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         data-test="synthetic-monitoring-search-all-folders-btn"
                         :title="isMobile ? t('synthetics.search.allFolders') : undefined"
                       >
-                        <span class="max-md:hidden">{{ t("synthetics.search.allFolders") }}</span>
+                        <span class="max-md:hidden @max-[42rem]/synthetics-toolbar:hidden">{{
+                          t("synthetics.search.allFolders")
+                        }}</span>
                       </OToggleGroupItem>
                     </OToggleGroup>
                   </template>

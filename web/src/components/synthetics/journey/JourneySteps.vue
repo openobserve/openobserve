@@ -540,7 +540,7 @@ const startRowColspan = computed(
         </span>
 
         <!-- Action label badge -->
-        <div class="w-24!">
+        <div class="w-24! max-md:hidden">
           <OBadge variant="default" size="sm">{{ actionLabel(row) }}</OBadge>
         </div>
 
