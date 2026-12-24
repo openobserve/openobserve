@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mount, VueWrapper } from "@vue/test-utils";
+import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
 import { createStore } from "vuex";
 import { createI18n } from "vue-i18n";
 import enUS from "@/locales/languages/en-US.json";
@@ -159,6 +159,60 @@ describe("AWSIndividualServices.vue", () => {
       wrapper = createWrapper({ initialSearch: "S3" });
       const vm = wrapper.vm as any;
       expect(vm.searchQuery).toBe("S3");
+    });
+  });
+
+  describe("search param from Command K", () => {
+    it("opens already filtered to the picked tile", async () => {
+      await mockRouter.push({ path: "/", query: { search: "S3 Events" } });
+      wrapper = createWrapper();
+      const vm = wrapper.vm as any;
+      expect(vm.filteredIntegrations.map((tile: any) => tile.id)).toEqual(["s3-events"]);
+    });
+
+    it("re-filters when another tile is picked while the page is open, and clears on removal", async () => {
+      await mockRouter.push({ path: "/", query: { search: "S3 Events" } });
+      wrapper = createWrapper();
+      const vm = wrapper.vm as any;
+      await mockRouter.push({ path: "/", query: { search: "GuardDuty" } });
+      await nextTick();
+      expect(vm.filteredIntegrations.map((tile: any) => tile.id)).toEqual(["guardduty"]);
+      await mockRouter.push({ path: "/", query: {} });
+      await nextTick();
+      expect(vm.filteredIntegrations).toHaveLength(4);
+    });
+  });
+
+  describe("first arrival from Command K", () => {
+    it("applies the search once and drops palette_intent from the URL", async () => {
+      await mockRouter.push({ path: "/", query: { search: "S3 Events", palette_intent: "a-1" } });
+      wrapper = createWrapper();
+      await flushPromises();
+      const vm = wrapper.vm as any;
+      expect(vm.filteredIntegrations.map((tile: any) => tile.id)).toEqual(["s3-events"]);
+      expect(mockRouter.currentRoute.value.query).toEqual({ search: "S3 Events" });
+    });
+
+    it("keeps initialSearch when the URL carries no search", async () => {
+      await mockRouter.push({ path: "/", query: {} });
+      wrapper = createWrapper({ initialSearch: "guard" });
+      await flushPromises();
+      expect((wrapper.vm as any).searchQuery).toBe("guard");
+    });
+  });
+
+  describe("repeat pick of the same tile", () => {
+    it("filters to the tile again after the search box was edited by hand", async () => {
+      await mockRouter.push({ path: "/", query: { search: "S3 Events", palette_intent: "a-1" } });
+      wrapper = createWrapper();
+      const vm = wrapper.vm as any;
+      vm.searchQuery = "guard";
+      await nextTick();
+      expect(vm.filteredIntegrations.map((tile: any) => tile.id)).toEqual(["guardduty"]);
+      await mockRouter.push({ path: "/", query: { search: "S3 Events", palette_intent: "a-2" } });
+      await flushPromises();
+      expect(vm.filteredIntegrations.map((tile: any) => tile.id)).toEqual(["s3-events"]);
+      expect(mockRouter.currentRoute.value.query.palette_intent).toBeUndefined();
     });
   });
 

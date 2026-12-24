@@ -486,7 +486,7 @@ import {
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { tracesDoorBase, tracingQueryBuild } from "@/plugins/traces/tracesDoors";
-import { isStreamPick } from "@/components/commandPalette/resourceRoutes";
+import { isStreamPick } from "@/components/commandPalette/streamPick";
 import {
   isNavigationFailure,
   NavigationFailureType,

@@ -728,7 +728,7 @@ async function onSaved(teamId: string, makeDefault = false) {
 function syncFromRoute() {
   if (route.query.action !== "add") return;
 
-  openCreate();
+  if (canConfigure.value) openCreate();
 
   const { action: _action, ...rest } = route.query;
   router.replace({ name: route.name ?? undefined, params: route.params, query: rest });

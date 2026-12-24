@@ -46,6 +46,10 @@ function notePinWrite(org: string): void {
   void queryClient.cancelQueries({ queryKey: settingKeys.one(org, SETTING_KEY), exact: true });
 }
 
+/** The pin already read for this org, or null; it never fetches. */
+export const pinnedHomeFor = (org: string): HomeDashboard | null =>
+  loadedOrg.value === org ? homeDashboard.value : null;
+
 export function useHomeDashboard(t: TranslateFn) {
   const isHome = (dashboardId: string) => homeDashboard.value?.dashboardId === dashboardId;
 

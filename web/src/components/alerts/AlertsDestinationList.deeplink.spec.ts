@@ -22,10 +22,12 @@ import store from "@/test/unit/helpers/store";
 import destinationService from "@/services/alert_destination";
 import templateService from "@/services/alert_templates";
 import { queryClient } from "@/composables/query/queryClient";
+import { templatesQuery } from "@/services/alert_templates.queries";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { readEditorDraft, type EditorDraftScope } from "@/utils/drafts/editorDraftStore";
 import AlertsDestinationList from "./AlertsDestinationList.vue";
 import AddDestination from "./AddDestination.vue";
+import { OPTION_ROWS } from "@/components/commandPalette/optionRows";
 
 vi.mock("@/services/alert_destination", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
@@ -124,6 +126,56 @@ describe("AlertsDestinationList deep link", () => {
   afterEach(() => {
     wrapper?.unmount();
     wrapper = null;
+  });
+
+  it("opens the editor on the type a Command K destination row names", async () => {
+    vi.mocked(destinationService.list).mockResolvedValue({ data: [hook] } as never);
+    const row = OPTION_ROWS.find(
+      (option) => option.host === "alertDestinations:" && option.query.type === "pagerduty",
+    )!;
+    await mountList({ ...row.query, palette_intent: "a" });
+    await vi.waitFor(() => expect(editor().exists()).toBe(true));
+    await flushPromises();
+
+    const { form } = editor().findComponent(OForm).vm as unknown as {
+      form: { state: { values: Record<string, unknown> } };
+    };
+    expect(form.state.values.destination_type).toBe("pagerduty");
+    expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
+  });
+
+  it("opens no editor from a link while the org's template list is known to be empty", async () => {
+    vi.mocked(destinationService.list).mockResolvedValue({ data: [hook] } as never);
+    vi.mocked(templateService.list).mockResolvedValue({ data: [] } as never);
+    queryClient.setQueryData(templatesQuery("default").queryKey, []);
+    await mountList({ action: "add", palette_intent: "a" });
+    await flushPromises();
+    await flushPromises();
+    expect(editor().exists()).toBe(false);
+  });
+
+  it("opens the page's own Add destination blank after a picked type was closed", async () => {
+    vi.mocked(destinationService.list).mockResolvedValue({ data: [hook] } as never);
+    const row = OPTION_ROWS.find(
+      (option) => option.host === "alertDestinations:" && option.query.type === "pagerduty",
+    )!;
+    await mountList({ ...row.query, palette_intent: "a" });
+    await vi.waitFor(() => expect(editor().exists()).toBe(true));
+    await flushPromises();
+
+    editor().vm.$emit("cancel:hideform");
+    await vi.waitFor(() => expect(editor().exists()).toBe(false));
+    expect(router.currentRoute.value.query.type).toBeUndefined();
+
+    byTest("alert-destination-list-add-alert-btn")!.click();
+    await vi.waitFor(() => expect(editor().exists()).toBe(true));
+    await flushPromises();
+
+    const { form } = editor().findComponent(OForm).vm as unknown as {
+      form: { state: { values: Record<string, unknown> } };
+    };
+    expect(form.state.values.destination_type).toBeFalsy();
+    expect(router.currentRoute.value.query.type).toBeUndefined();
   });
 
   it("opens the named edit on a cold cache once the list lands, not a blank new form", async () => {

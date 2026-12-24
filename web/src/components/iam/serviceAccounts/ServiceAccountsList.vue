@@ -521,6 +521,7 @@ import { COL } from "@/lib/core/Table/OTable.types";
 import usePermissions from "@/composables/iam/usePermissions";
 import service_accounts from "@/services/service_accounts";
 import { useReo } from "@/services/reodotdev_analytics";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
@@ -991,6 +992,13 @@ export default defineComponent({
         addUser({ row }, true);
       },
       { immediate: true },
+    );
+
+    watchPaletteAdd(
+      router,
+      () => router.currentRoute.value.query,
+      () => addUser({}, false),
+      { routeName: () => router.currentRoute.value.name },
     );
 
     const redactToken = (token: string): string => {

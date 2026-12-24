@@ -1039,6 +1039,11 @@ function onFolderChange(folderId: string) {
   load(org.value, folderId);
 }
 
+// A link that changes ?folder= while the list is open reads that folder; the rail's own switch has read it already.
+watch(activeFolderId, (folderId) => {
+  if (folderId !== readFolder.value) load(org.value, folderId);
+});
+
 function openMove(targets: SloListItem[]) {
   if (!targets.length) return;
   pendingMove.value = targets;

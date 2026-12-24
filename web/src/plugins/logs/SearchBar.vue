@@ -1869,6 +1869,7 @@ import {
   type RestoreTime,
 } from "@/utils/queryHistory/recentSearches";
 import { openRecentOnItsPage } from "@/utils/queryHistory/routes";
+import { useRecentSearchesIntent } from "@/composables/queryHistory/recentSearchesIntent";
 import {
   isUntouchedLogsQuery,
   logsExampleQueries,
@@ -4775,6 +4776,7 @@ export default defineComponent({
       recentDrawerRef.value?.show(status);
       return true;
     };
+    useRecentSearchesIntent(router, openRecentSearches);
 
     const restoreRecent = (entry: QueryHistoryEntry, when: RestoreTime, run: boolean) => {
       const orgId = store.state.selectedOrganization.identifier;
@@ -5075,6 +5077,26 @@ export default defineComponent({
       () => isNonLogsStream.value && LOGS_ONLY_VIEWS.includes(searchObj.meta.logsVisualizeToggle),
       (stranded) => {
         if (stranded) onLogsVisualizeToggleUpdate("logs");
+      },
+      { immediate: true },
+    );
+
+    // A Command K view pick goes through the toolbar's own handler, so its guards still apply.
+    // The nonce goes first: the handler writes the URL from the current query and would carry it.
+    const ownRouteName = router.currentRoute?.value?.name;
+    watch(
+      () => {
+        const query = router.currentRoute?.value?.query ?? {};
+        return [query.logs_visualize_toggle, query.palette_intent] as const;
+      },
+      async ([view, picked]) => {
+        if (view === undefined || typeof picked !== "string") return;
+        if (router.currentRoute.value.name !== ownRouteName) return;
+        const { palette_intent: _intent, ...rest } = router.currentRoute.value.query;
+        await router.replace({ query: rest });
+        if (view !== searchObj.meta.logsVisualizeToggle && AWAY_TABS.includes(String(view))) {
+          onLogsVisualizeToggleUpdate(view);
+        }
       },
       { immediate: true },
     );

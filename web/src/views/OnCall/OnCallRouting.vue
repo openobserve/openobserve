@@ -143,7 +143,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               type="single"
               mobile-dropdown
               data-test="oncall-routing-tabs"
-              @update:model-value="setTab"
+              @update:model-value="pickTab"
             >
               <OToggleGroupItem value="rules" size="sm" data-test="oncall-routing-tab-rules">
                 {{ t("oncall.ownershipRules") }}
@@ -201,7 +201,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               type="single"
               mobile-dropdown
               data-test="oncall-routing-tabs"
-              @update:model-value="setTab"
+              @update:model-value="pickTab"
             >
               <OToggleGroupItem value="rules" size="sm" data-test="oncall-routing-tab-rules">
                 {{ t("oncall.ownershipRules") }}
@@ -379,8 +379,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { useStore } from "vuex";
 
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
@@ -526,6 +527,19 @@ function setTab(value: unknown) {
   if (value !== tab.value) search.value = "";
   tab.value = value;
 }
+
+// A tab click is written to the URL so a Command K pick of the same tab afterwards is a real change.
+function pickTab(value: unknown) {
+  setTab(value);
+  if (value === tab.value && route.query.tab !== value)
+    void router.replace({ query: { ...route.query, tab: tab.value } });
+}
+
+// A tab picked from Command K arrives as a new `?tab=`; dropping it means Rules.
+watch(
+  () => route.query.tab,
+  (picked, previous) => setTab(picked === undefined && previous !== undefined ? "rules" : picked),
+);
 
 const search = ref("");
 
@@ -782,6 +796,25 @@ function openAdd() {
   claimingSignal.value = null;
   dialogOpen.value = true;
 }
+
+// The New rule button needs loaded teams and the write permission; a pick that came first waits for the load.
+let addWhenLoaded = false;
+function openAddFromPalette() {
+  if (!canConfigure.value) return;
+  if (!loaded.value) addWhenLoaded = true;
+  else if (ready.value && !dialogOpen.value) {
+    setTab("rules");
+    openAdd();
+  }
+}
+const ownRoute = route.name;
+watchPaletteAdd(router, () => route.query, openAddFromPalette, { routeName: () => route.name });
+watch(loaded, (done) => {
+  if (!done || !addWhenLoaded) return;
+  addWhenLoaded = false;
+  if (route.name !== ownRoute) return;
+  openAddFromPalette();
+});
 
 function openEdit(rule: OwnershipRuleStats) {
   editingRule.value = rule;

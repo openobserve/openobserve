@@ -419,6 +419,7 @@ const exportGroups = () => {
 const navigateToImport = () => {
   showImportDrawer.value = true;
 };
+defineExpose({ openImport: navigateToImport });
 
 const handleImportApply = (importedGroups: SemanticGroup[]) => {
   // Merge imported groups with existing groups

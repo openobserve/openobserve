@@ -7,15 +7,18 @@ import {
   type FeatureGateContext,
 } from "@/utils/enterpriseFeatures";
 
-export function visibleNavChildren(
-  children: SubnavChild[],
+type GatedChild = Pick<SubnavChild, "name" | "gate" | "feature">;
+type ChildState = Pick<SubnavChild, "locked" | "lockedMessage" | "licenseLocked">;
+
+export function visibleNavChildren<T extends GatedChild>(
+  children: T[],
   context: NavGateContext,
   featureContext: FeatureGateContext,
   hasRoute: (name: string) => boolean,
-): SubnavChild[] {
+): (T & ChildState)[] {
   return children
     .filter((child) => hasRoute(child.name) && !context.hiddenMenus.has(child.name))
-    .flatMap((child): SubnavChild[] => {
+    .flatMap((child): (T & ChildState)[] => {
       if (child.gate && isFeatureKey(child.gate)) {
         const access = checkFeatureAccess(child.gate, featureContext);
         if (!access.visible) return [];

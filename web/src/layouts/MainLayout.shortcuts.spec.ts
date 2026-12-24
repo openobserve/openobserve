@@ -112,10 +112,26 @@ describe("MainLayout — global resource search shortcut", () => {
     document.querySelector('[data-test="other-panel"]')?.remove();
     document.querySelector('[data-test="o-dialog-overlay"]')?.remove();
   });
+  it("opens the palette that was asked for before its chunk finished loading", async () => {
+    resetManager();
+    wrapper = mountMainLayout();
+    getManager()!.handleKeyDown(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }));
+    await vi.waitFor(
+      () => expect(wrapper!.findComponent({ name: "CommandPalette" }).exists()).toBe(true),
+      { timeout: 10000 },
+    );
+    await flushPromises();
+    expect(wrapper!.findComponent({ name: "CommandPalette" }).props("open")).toBe(true);
+  });
   it("registers global Command K, toggles it from an editor and skips composition or open modals", async () => {
     resetManager();
     wrapper = mountMainLayout();
     await flushPromises();
+    // The palette is an async chunk, so wait for it before reading its props.
+    await vi.waitFor(
+      () => expect(wrapper!.findComponent({ name: "CommandPalette" }).exists()).toBe(true),
+      { timeout: 10000 },
+    );
     const shortcut = getManager()?.getById("commandPalette");
     expect(shortcut?.key).toBe("ctrl+k");
     expect(shortcut?.allowInInput).toBe(true);

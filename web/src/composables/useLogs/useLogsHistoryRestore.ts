@@ -15,7 +15,7 @@
 
 import type { Router } from "vue-router";
 
-import { isStreamPick } from "@/components/commandPalette/resourceRoutes";
+import { isStreamPick } from "@/components/commandPalette/streamPick";
 import { changedParams, VIEW_STATE_PARAMS } from "@/composables/useLogs/useLogsUrl";
 
 /** Calls `onRestore` when Back/Forward, or a link to a stream Logs does not show, changes the search. */

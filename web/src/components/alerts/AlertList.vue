@@ -3707,6 +3707,12 @@ export default defineComponent({
         if (!props.row) {
           isUpdated.value = false;
           action = "Add Alert";
+          const requestedType = router.currentRoute.value.query.alert_type;
+          const keepRequested =
+            props.fromQuery &&
+            (requestedType === "scheduled" ||
+              requestedType === "realTime" ||
+              requestedType === "composite");
           await router.push({
             name: "alertList",
             query: {
@@ -3714,7 +3720,7 @@ export default defineComponent({
               action: "add",
               org_identifier: store.state.selectedOrganization.identifier,
               folder: activeFolderId.value,
-              alert_type: activeTab.value,
+              alert_type: keepRequested ? requestedType : activeTab.value,
             },
           });
         } else {
@@ -3746,6 +3752,11 @@ export default defineComponent({
         console.error("Navigation failed:", error);
       }
     };
+    const noTemplatesKnown = () =>
+      !templates.value.length ||
+      queryClient.getQueryData<unknown[]>(
+        templatesQuery(store.state.selectedOrganization.identifier).queryKey,
+      )?.length === 0;
     // The one handler for `?action=…` deep links (hard reload, bookmark, Back).
     // Named so tests can drive it without racing the router.
     const handleActionQuery = async (action: unknown) => {
@@ -3803,9 +3814,9 @@ export default defineComponent({
         }
       }
 
-      // Handle add action
-      if (action === "add") {
-        showAddUpdateFn({ row: undefined });
+      // A link cannot open the form its disabled New alert button refuses, and the list may not have read templates yet.
+      if (action === "add" && !noTemplatesKnown()) {
+        showAddUpdateFn({ row: undefined, fromQuery: true });
       }
 
       // Handle import action
@@ -5067,6 +5078,24 @@ export default defineComponent({
       selectedAlerts.value = [];
       allSelectedAlerts.value = false;
     });
+    // A tab picked from Command K arrives as a new `?tab=`; dropping it means the default.
+    watch(
+      () => router.currentRoute.value.query.tab,
+      (picked, previous) => {
+        // Another page's navigation must not make this list write its own tab into that URL.
+        if (router.currentRoute.value.name !== "alertList") return;
+        const tab = picked === undefined && previous !== undefined ? "all" : picked;
+        if (typeof tab !== "string" || tab === activeTab.value) return;
+        if (!alertTabs.value.some((candidate) => candidate.value === tab)) return;
+        if (
+          tab === "anomalyDetection" &&
+          !anomalyLicenseLocked.value &&
+          !isAnomalyDetectionEnabled.value
+        )
+          return;
+        void onAlertTabChange(tab);
+      },
+    );
     watch(activeTab, async (newVal) => {
       if (tagFilter.value.length) tagFilter.value = [];
       //here we are resetting the filterQuery when the activeTab is changed

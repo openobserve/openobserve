@@ -24,12 +24,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             variant="plain"
             :title="t('settings.general.themeTitle')"
             :description="t('settings.general.themeDescription', { org: deleteOrgName })"
+            data-field="theme"
             data-test="general-settings-theme-section"
           >
             <OSettingRow
               control-at="end"
               :label="t('settings.general.accentColorLabel')"
               :loading="!settingsLoaded"
+              data-field="accent_color"
               data-test="general-settings-theme-row"
             >
               <div class="flex items-center gap-1.5 max-md:flex-wrap">
@@ -86,6 +88,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             variant="plain"
             :title="t('settings.general.queryDefaultsTitle')"
             :description="t('settings.general.queryDefaultsDescription')"
+            data-field="query_defaults"
             data-test="general-settings-query-defaults-section"
           >
             <OSettingRow
@@ -134,6 +137,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="plain"
           :title="t('settings.general.mobileAppTitle')"
           :description="t('settings.general.mobileAppDescription')"
+          data-field="mobile_app"
           data-test="general-settings-mobile-app-section"
         >
           <OSettingRow
@@ -177,6 +181,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="plain"
           :title="t('settings.general.brandingTitle')"
           :description="t('settings.general.brandingDescription')"
+          data-field="branding"
           data-test="general-settings-branding-section"
         >
           <OSettingRow
@@ -213,6 +218,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
           <div
             class="border-border-default border-b px-4 py-3 last:border-b-0"
+            data-field="logo"
             data-test="general-settings-branding-logos"
           >
             <div class="text-text-heading text-sm font-medium">
@@ -266,9 +272,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="plain"
           tone="danger"
           :title="t('settings.dangerZone')"
+          data-field="danger_zone"
           data-test="general-settings-danger-zone"
         >
-          <OSettingRow control-at="end" :label="t('settings.deleteOrganizationTitle')">
+          <OSettingRow
+            control-at="end"
+            data-field="delete_org"
+            :label="t('settings.deleteOrganizationTitle')"
+          >
             <template #description>
               <i18n-t keypath="settings.deleteOrganizationDescription" tag="span">
                 <template #name>

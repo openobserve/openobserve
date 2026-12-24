@@ -593,11 +593,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { makeAddSloSchema } from "./AddSlo.schema";
 import { scrollToFirstError } from "@/lib/forms/Form/scrollToFirstError";
 import { useRoute, useRouter } from "vue-router";
+import { watchPaletteOption } from "@/utils/paletteIntent";
 import { useStore } from "vuex";
 
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
@@ -624,7 +625,7 @@ import { useMutation } from "@tanstack/vue-query";
 import { formatTarget, formatWindow, sliTypeLabel } from "@/composables/useSloFormat";
 import { smallestLegalSlice } from "@/utils/slos/alertSource";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
-import type { SloEligibleAlert } from "@/ts/interfaces/slo";
+import { SLI_TYPES, type SloEligibleAlert } from "@/ts/interfaces/slo";
 import { useEditorDraft } from "@/composables/useEditorDraft";
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
 import { deleteEditorDraftsFor } from "@/utils/drafts/editorDraftStore";
@@ -643,11 +644,15 @@ const isEdit = computed(() => !!sloId.value);
 const isLoadingSlo = ref(isEdit.value);
 const org = computed(() => store.state.selectedOrganization?.identifier);
 
+const isSliType = (type: unknown) => (SLI_TYPES as readonly unknown[]).includes(type);
+const seededType = () =>
+  !isEdit.value && isSliType(route.query.sli_type) ? String(route.query.sli_type) : "count";
+
 const form = reactive<any>({
   name: "",
   description: "",
   tags: [],
-  sli_type: "count",
+  sli_type: seededType(),
   config: { stream_type: "logs", stream: "", scope: "", good_expr: "" },
   target: 99.9,
   window_secs: 30 * 86400,
@@ -1429,6 +1434,23 @@ const sloDraft = useEditorDraft<SloDraftData>({
   },
   base: () => (isEdit.value ? serverSlo : undefined),
   save: () => save({ navigate: false }),
+});
+
+// A Command K type applies only to a form the user has not edited, or one the last pick left as is.
+let pickedForm: string | null = null;
+async function applyPickedType(type: unknown) {
+  if (isEdit.value || !isSliType(type) || type === form.sli_type) return;
+  const untouched =
+    !sloDraft.hasUnsavedChanges() || JSON.stringify(sloDraftSnapshot()) === pickedForm;
+  if (!untouched) return;
+  form.sli_type = String(type);
+  // The type's own watchers normalise defaults on the next tick; the seed must include them.
+  await nextTick();
+  pickedForm = JSON.stringify(sloDraftSnapshot());
+}
+watchPaletteOption(router, () => route.query, "sli_type", applyPickedType, {
+  immediate: true,
+  routeName: () => route.name,
 });
 
 onMounted(async () => {

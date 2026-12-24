@@ -71,3 +71,18 @@ export function enabledResourceKinds(
     return !feature || featureState(context.features, feature) === "enabled";
   });
 }
+
+/**
+ * Modules whose list page filters by `?folder=`, with the palette row of the page that hosts them.
+ * SLOs live in the alert folders, so both hosts read the `alerts` folder type; a `spare` module
+ * repeats another module's folders and only fills the slots the others leave.
+ */
+export const FOLDER_MODULES = [
+  { key: "dashboards", type: "dashboards", page: "dashboards:", route: "dashboards" },
+  { key: "alerts", type: "alerts", page: "alertList:", route: "alertList" },
+  { key: "slos", type: "alerts", page: "sloList:", route: "sloList", spare: true },
+  { key: "reports", type: "reports", page: "reports:", route: "reports" },
+  { key: "synthetics", type: "synthetics", page: "synthetics:", route: "synthetics" },
+  { key: "downtimes", type: "downtimes", page: "downtimes:", route: "downtimes" },
+  { key: "prompts", type: "prompts", page: "aiPrompts:", route: "aiPrompts" },
+] as const;

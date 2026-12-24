@@ -38,6 +38,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, VueWrapper } from "@vue/test-utils";
 import { createStore } from "vuex";
+import { createMemoryHistory, createRouter } from "vue-router";
+import { flushPromises } from "@vue/test-utils";
 
 // ── vi.mock() must be at the top — hoisted by Vitest ──────────────────────────
 
@@ -660,5 +662,60 @@ describe("FrontendRumConfig", () => {
       init = card.props("content").steps.find((s: any) => s.id === "init");
       expect(init.code.raw).toContain(RUM_TOKEN);
     });
+  });
+});
+
+describe("FrontendRumConfig platform from the URL", () => {
+  async function mountAt(search: string, rumToken = RUM_TOKEN) {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/", component: { render: () => null } }],
+    });
+    await router.push(`/${search}`);
+    const store = makeStore({ rumToken });
+    const w = mount(FrontendRumConfig, {
+      props: { currOrgIdentifier: ORG_ID, currUserEmail: "user@example.com" },
+      global: { plugins: [store, router] },
+    });
+    return { w, router, store };
+  }
+  const shown = (w: VueWrapper<any>) =>
+    w.findComponent({ name: "SetupCardRenderer" }).props("content").provider.runtime;
+
+  afterEach(() => vi.clearAllMocks());
+
+  it("switches the guide when ?platform= changes while the page is open", async () => {
+    const { w, router } = await mountAt("?platform=android");
+    expect(shown(w)).toBe("Android");
+    await router.push("/?platform=ios");
+    await flushPromises();
+    expect(shown(w)).toBe("iOS");
+    await router.push("/?platform=nope");
+    await flushPromises();
+    expect(shown(w)).toBe("iOS");
+    w.unmount();
+  });
+
+  it("re-applies a repeat pick whose URL already names the platform, then drops the nonce", async () => {
+    const { w, router } = await mountAt("?platform=android");
+    await w.find('[data-test="rum-setup-platform-ios"]').trigger("click");
+    expect(shown(w)).toBe("iOS");
+    await router.push("/?platform=android&palette_intent=a");
+    await flushPromises();
+    expect(shown(w)).toBe("Android");
+    expect(router.currentRoute.value.query).toEqual({ platform: "android" });
+    w.unmount();
+  });
+
+  it("takes the pick without error while there is no RUM token, and shows it once one exists", async () => {
+    const { w, router, store } = await mountAt("?platform=ios", "");
+    expect(w.find('[data-test="rum-web-no-token-message"]').exists()).toBe(true);
+    await router.push("/?platform=android");
+    await flushPromises();
+    expect(w.find('[data-test="rum-web-no-token-message"]').exists()).toBe(true);
+    store.commit("setRUMToken", { rum_token: RUM_TOKEN });
+    await flushPromises();
+    expect(shown(w)).toBe("Android");
+    w.unmount();
   });
 });

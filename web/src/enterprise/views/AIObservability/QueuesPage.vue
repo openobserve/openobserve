@@ -325,7 +325,8 @@ import { llmQueuesQuery } from "@/services/llm-queues.service.queries";
 import { computed, onMounted, ref } from "vue";
 import { raw, type I18nText, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
@@ -365,6 +366,7 @@ const { t } = useI18nTyped();
 const DASH = raw("—");
 const store = useStore();
 const router = useRouter();
+const route = useRoute();
 const { confirm } = useConfirmDialog();
 
 const orgId = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
@@ -760,6 +762,8 @@ async function removeQueue(row: LlmQueue) {
     toast({ variant: "error", message: t("aiObservability.queues.deleteError") });
   }
 }
+
+watchPaletteAdd(router, () => route.query, openCreate, { routeName: () => route.name });
 
 // Explicitly false: onMounted passes no argument, so `refresh` would fall back
 // to its force default and every visit would bypass the cache.

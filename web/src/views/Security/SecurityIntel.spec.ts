@@ -15,7 +15,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { ref, shallowRef } from "vue";
+import { computed, ref, shallowRef } from "vue";
 import type { Router } from "vue-router";
 import store from "@/test/unit/helpers/store";
 import threatIntel from "@/services/threat_intel";
@@ -40,6 +40,7 @@ const toastMock = vi.hoisted(() => vi.fn());
 const sweepRun = vi.hoisted(() => vi.fn());
 
 const matchesRef = shallowRef<IndicatorMatch[]>([]);
+const accessLoaded = ref(true);
 
 vi.mock("@/services/threat_intel", async (importOriginal) => {
   const { automockService } = await import("@/test/unit/helpers/mockService");
@@ -72,7 +73,11 @@ vi.mock("@/composables/security/useSecurityAccess", async (importOriginal) => {
   const f = await import("./__fixtures__/securityFixtures");
   return {
     ...(await importOriginal<typeof import("@/composables/security/useSecurityAccess")>()),
-    useSecurityAccess: f.mockSecurityAccess,
+    useSecurityAccess: () => ({
+      ...f.mockSecurityAccess(),
+      loaded: computed(() => accessLoaded.value),
+      canAuthor: computed(() => accessLoaded.value && f.accessGrants.author),
+    }),
     loadSecurityAccess: async () => ({ read: true, ...f.accessGrants }),
     isSecurityGated: () => false,
   };
@@ -203,6 +208,17 @@ describe("SecurityIntel", () => {
       expect.objectContaining({ start: expect.any(Number), end: expect.any(Number) }),
       expect.any(AbortSignal),
     );
+  });
+
+  it("follows the tab a command palette pick puts in the URL while the page stays open", async () => {
+    const w = await mountView();
+    expect(w.find('[data-test="security-intel-indicators-table"]').exists()).toBe(false);
+    await router.push({ query: { tab: "indicators" } });
+    await settle();
+    expect(w.find('[data-test="security-intel-indicators-table"]').exists()).toBe(true);
+    await router.push({ query: {} });
+    await settle();
+    expect(w.find('[data-test="security-intel-indicators-table"]').exists()).toBe(false);
   });
 
   it("lists every loaded indicator on the indicators tab", async () => {
@@ -559,5 +575,71 @@ describe("SecurityIntel authoring access", () => {
     expect(lock.text()).toContain("SOC Analyst");
     expect(w.text()).not.toContain("Request failed with status code 403");
     expect(w.find('[data-test="security-intel-tabs"]').exists()).toBe(false);
+  });
+});
+
+describe("SecurityIntel Command K picks", () => {
+  const pick = (action: string, intent: string) =>
+    `/security/intel?org_identifier=default&action=${action}&palette_intent=${intent}`;
+  const addDialog = (w: VueWrapper) => w.findComponent({ name: "SecurityIntelAddDialog" });
+  const importDialog = (w: VueWrapper) => w.findComponent({ name: "SecurityIntelImportDialog" });
+
+  it("opens the add indicator dialog for a pick that arrives with the page, and drops the params", async () => {
+    const w = await mountView(pick("add", "a"));
+    expect(addDialog(w).vm.$attrs.open).toBe(true);
+    expect(router.currentRoute.value.query).toEqual({ org_identifier: "default" });
+  });
+
+  it("opens the file and feed imports for their picks", async () => {
+    const w = await mountView(pick("import", "a"));
+    expect(importDialog(w).vm.$attrs.mode).toBe("file");
+    wrapper?.unmount();
+    const feed = await mountView(pick("importFeed", "a"));
+    expect(importDialog(feed).vm.$attrs.mode).toBe("url");
+  });
+
+  it("opens the add dialog again on a repeat pick after it was closed", async () => {
+    const w = await mountView();
+    await router.push(pick("add", "a"));
+    await settle();
+    expect(addDialog(w).vm.$attrs.open).toBe(true);
+    (w.vm as unknown as { showAdd: boolean }).showAdd = false;
+    await router.push(pick("add", "b"));
+    await settle();
+    expect(addDialog(w).vm.$attrs.open).toBe(true);
+  });
+
+  it("waits for the access grant before it decides, so a grant that loads after the lists still opens the dialog", async () => {
+    accessLoaded.value = false;
+    try {
+      const w = await mountView(pick("add", "a"));
+      expect(addDialog(w).vm.$attrs.open).toBe(false);
+      accessLoaded.value = true;
+      await settle();
+      expect(addDialog(w).vm.$attrs.open).toBe(true);
+      expect(router.currentRoute.value.query).toEqual({ org_identifier: "default" });
+    } finally {
+      accessLoaded.value = true;
+    }
+  });
+
+  it("opens nothing for a user who cannot author, as the disabled buttons do", async () => {
+    triageOnly();
+    const w = await mountView(pick("add", "a"));
+    expect(addDialog(w).vm.$attrs.open).toBe(false);
+    wrapper?.unmount();
+    const imported = await mountView(pick("import", "a"));
+    expect(importDialog(imported).exists()).toBe(false);
+  });
+
+  it("opens nothing while the lists are refused, as the disabled buttons do", async () => {
+    vi.mocked(threatIntel.listTables).mockRejectedValue({ response: { status: 403 } });
+    const w = await mountView(pick("add", "a"));
+    expect(addDialog(w).vm.$attrs.open).toBe(false);
+  });
+
+  it("opens nothing for a link without a nonce", async () => {
+    const w = await mountView("/security/intel?action=add");
+    expect(addDialog(w).vm.$attrs.open).toBe(false);
   });
 });

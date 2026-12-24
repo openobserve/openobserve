@@ -53,6 +53,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :description="
           listed ? t('supportSessions.open.descEveryone') : t('supportSessions.open.descOwn')
         "
+        data-field="open_requests"
         data-test="support-sessions-open"
       >
         <template #title-suffix>
@@ -178,6 +179,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :description="
           listed ? t('supportSessions.closed.descEveryone') : t('supportSessions.closed.descOwn')
         "
+        data-field="closed_requests"
         data-test="support-sessions-closed"
       >
         <template #title-suffix>

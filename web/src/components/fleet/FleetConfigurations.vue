@@ -46,6 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </div>
           <OButton
+            ref="importButton"
             variant="outline"
             size="sm"
             icon-left="file-import"
@@ -144,7 +145,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
@@ -157,14 +158,33 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import { useEditorDraftIds } from "@/composables/useEditorDraft";
 import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
 import { useRoute, useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { isForbidden, setPendingImport, useFleetConfigs, type ConfigRow } from "./useFleetApi";
 
 const { t } = useI18nTyped();
 
 const search = ref("");
 const fileInput = ref<HTMLInputElement | null>(null);
+const importButton = ref<{ $el?: Element } | null>(null);
 const route = useRoute();
 const router = useRouter();
+
+// A click outside a live user gesture is dropped silently, so the button is focused to stay reachable.
+function startImportPick() {
+  (importButton.value?.$el as HTMLElement | undefined)?.focus();
+  if (navigator.userActivation?.isActive) fileInput.value?.click();
+}
+
+// The picker is in the table toolbar, which is not rendered yet when the pick arrives with the page.
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => void nextTick(startImportPick),
+  {
+    routeName: () => route.name,
+    action: "importYaml",
+  },
+);
 
 const list = useFleetConfigs();
 const configDrafts = useEditorDraftIds("fleet_config");

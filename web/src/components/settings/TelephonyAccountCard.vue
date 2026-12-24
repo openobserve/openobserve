@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <OFormSection variant="plain" class="max-w-5xl" :title="title">
+  <OFormSection variant="plain" class="max-w-5xl" :title="title" data-field="telephony_account">
     <template #actions>
       <OTag
         :variant="TAG_VARIANT[health]"

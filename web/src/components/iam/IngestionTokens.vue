@@ -200,14 +200,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="mt-4"
           data-test="ingestion-token-description-input"
         />
-        <OFormCheckbox
-          name="splunk_token"
-          :label="t('ingestion.splunkTokenCreateLabel')"
-          class="mt-4"
-          data-test="ingestion-token-splunk-checkbox"
-        />
-        <div class="text-text-secondary mt-1 text-xs">
-          {{ t("ingestion.splunkTokenCreateHint") }}
+        <div class="mt-4" data-field="splunk_token">
+          <OFormCheckbox
+            name="splunk_token"
+            :label="t('ingestion.splunkTokenCreateLabel')"
+            data-test="ingestion-token-splunk-checkbox"
+          />
+          <div class="text-text-secondary mt-1 text-xs">
+            {{ t("ingestion.splunkTokenCreateHint") }}
+          </div>
         </div>
       </OForm>
     </ODialog>
@@ -299,6 +300,8 @@ import { ingestionTokensQuery } from "@/services/organizations.queries";
 import analytics from "@/services/product_analytics";
 import { ref, computed, defineComponent, onBeforeMount, watch } from "vue";
 import { useStore } from "vuex";
+import { useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
@@ -397,6 +400,13 @@ export default defineComponent({
     });
     const filterQuery = ref("");
     const showCreateForm = ref(false);
+    const router = useRouter();
+    watchPaletteAdd(
+      router,
+      () => router?.currentRoute.value.query ?? {},
+      () => (showCreateForm.value = true),
+      { routeName: () => router?.currentRoute.value.name },
+    );
     const showRevealedDialog = ref(false);
     const revealedToken = ref<{ name: string; token: string; splunk_token?: string } | null>(null);
     const { confirm } = useConfirmDialog();

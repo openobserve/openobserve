@@ -154,6 +154,7 @@ import {
   toOrganizationOption,
 } from "@/utils/organizationSwitch";
 import { orgCreatePending } from "@/utils/orgScopedRoutes";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import useStreams from "@/composables/useStreams";
 import config from "@/aws-exports";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -279,8 +280,11 @@ export default defineComponent({
     watch(
       () => router.currentRoute.value.query?.action,
       (action) => {
+        // A Command K pick is opened by the palette watcher below, which needs the dialog's state as it was.
         if (action == "add") {
-          showAddOrganizationDialog.value = true;
+          if (typeof router.currentRoute.value.query?.palette_intent !== "string") {
+            showAddOrganizationDialog.value = true;
+          }
         } else if (action == "update") {
           showAddOrganizationDialog.value = true;
           toBeUpdatedOrganization.value = {
@@ -306,6 +310,18 @@ export default defineComponent({
         orgCreatePending.value = false;
       },
       { immediate: true },
+    );
+
+    // A Command K pick carries a nonce, which a refreshed `action=add` URL does not.
+    watchPaletteAdd(
+      router,
+      () => router.currentRoute.value.query,
+      () => {
+        if (showAddOrganizationDialog.value) return;
+        resetToBeUpdated();
+        showAddOrganizationDialog.value = true;
+      },
+      { routeName: () => router.currentRoute.value.name },
     );
 
     onMounted(() => {

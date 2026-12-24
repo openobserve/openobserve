@@ -36,9 +36,9 @@ const SCANNERS = {
   updated_at: 1_700_000_000_000_000,
 };
 
-const mountLists = async (access = { canAuthor: true, canAdmin: true }) => {
+const mountLists = async (access = { canAuthor: true, canAdmin: true }, startAdding = false) => {
   wrapper = mount(SecurityAllowlists, {
-    props: { orgId: "acme", ...access },
+    props: { orgId: "acme", ...access, startAdding },
     global: { provide: { store }, plugins: [store, withQueryClient()] },
   });
   await flushPromises();
@@ -168,5 +168,16 @@ describe("SecurityAllowlists", () => {
     const w = await mountLists({ canAuthor: true, canAdmin: false });
     expect(byTest(w, "security-allowlist-edit-scanners").exists()).toBe(true);
     expect(byTest(w, "security-allowlist-delete-scanners").exists()).toBe(false);
+  });
+
+  it("opens on the new allowlist form when a Command K pick asks for it", async () => {
+    const w = await mountLists({ canAuthor: true, canAdmin: true }, true);
+    expect(byTest(w, "security-allowlist-form").exists()).toBe(true);
+    expect(byTest(w, "security-allowlists-add").exists()).toBe(false);
+  });
+
+  it("opens no form for a pick when the user cannot author", async () => {
+    const w = await mountLists({ canAuthor: false, canAdmin: false }, true);
+    expect(byTest(w, "security-allowlist-form").exists()).toBe(false);
   });
 });

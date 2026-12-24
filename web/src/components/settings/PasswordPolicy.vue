@@ -49,6 +49,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OFormSection
             variant="plain"
             :title="t('passwordPolicy.complexity')"
+            data-field="complexity"
             :description="t('passwordPolicy.complexityDesc')"
           >
             <OSettingRow
@@ -158,6 +159,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OFormSection
             variant="plain"
             :title="t('passwordPolicy.rotation')"
+            data-field="rotation"
             :description="t('passwordPolicy.rotationDesc')"
           >
             <OSettingRow
@@ -209,6 +211,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OFormSection
             variant="plain"
             :title="t('passwordPolicy.reuse')"
+            data-field="reuse"
             :description="t('passwordPolicy.reuseDesc')"
           >
             <OSettingRow
@@ -250,6 +253,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OFormSection
             variant="plain"
             :title="t('passwordPolicy.lockout')"
+            data-field="lockout"
             :description="t('passwordPolicy.lockoutDesc')"
           >
             <OSettingRow
@@ -347,6 +351,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OFormSection
             variant="plain"
             :title="t('passwordPolicy.sessionEnforcement')"
+            data-field="session_enforcement"
             :description="t('passwordPolicy.sessionEnforcementDesc')"
           >
             <OSettingRow

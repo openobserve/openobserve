@@ -118,6 +118,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
         <SemanticFieldGroupsConfig
           v-else
+          ref="semanticConfig"
           class="mt-2 max-w-5xl"
           :key="`field-aliases-${fieldAliasesEditorKey}`"
           :semantic-field-groups="draftSemanticGroups"
@@ -153,6 +154,7 @@ import { defineComponent, ref, computed, onMounted, watch } from "vue";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import { useRouter, useRoute } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import DiscoveredServices from "@/components/settings/DiscoveredServices.vue";
 import ServiceIdentitySetup from "@/components/settings/ServiceIdentitySetup.vue";
 import ServiceEnvVersionSettings from "@/components/settings/ServiceEnvVersionSettings.vue";
@@ -277,6 +279,28 @@ export default defineComponent({
         changeCount.value > 0 ||
         (activeTab.value === "discovery" && !correlationLocked.value) ||
         (activeTab.value === "field-aliases" && !alertsLocked.value),
+    );
+
+    // The import drawer belongs to the field aliases editor, which a license lock or a reload may not have mounted yet.
+    const semanticConfig = ref<{ openImport: () => void } | null>(null);
+    const importPending = ref(false);
+    watchPaletteAdd(
+      router,
+      () => route.query,
+      () => (importPending.value = true),
+      {
+        routeName: () => route.name,
+        action: "import",
+      },
+    );
+    watch(
+      [importPending, semanticConfig, alertsLocked],
+      ([pending, editor, locked]) => {
+        if (!pending || (!editor && !locked)) return;
+        importPending.value = false;
+        if (!locked) editor?.openImport();
+      },
+      { flush: "post" },
     );
 
     // Bumped to force-reset SemanticFieldGroupsConfig's internal state on discard
@@ -451,6 +475,7 @@ export default defineComponent({
       onDraftSemanticGroupsChange,
       saveSemanticGroups,
       identitySetup,
+      semanticConfig,
       changeCount,
       saving,
       showSaveBar,

@@ -74,7 +74,10 @@ vi.mock("vuex", () => ({
   useStore: () => ({ state: { selectedOrganization: { identifier: "o" }, timezone: "UTC" } }),
 }));
 
-vi.mock("vue-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("vue-router", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRoute: () => ({ name: "aiBudgets", query: {} }),
+}));
 
 describe("BudgetsPage header and toolbar", () => {
   it("keeps refresh in the header, as on the Users tab, and puts New above the table", async () => {

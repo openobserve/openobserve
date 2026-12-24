@@ -29,7 +29,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useStore } from "vuex";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
+import { watchPaletteOption } from "@/utils/paletteIntent";
 import { useI18nTyped } from "@/types/i18n";
 import { getIngestionURL, maskText } from "@/utils/zincutils";
 import SetupCardRenderer from "@/components/ingestion/setupCard/SetupCardRenderer.vue";
@@ -142,9 +143,21 @@ const PLATFORMS: {
 ];
 
 // A link may name the platform: onboarding's React Native, Android and iOS rows do.
-const linked = String(useRoute()?.query.platform ?? "");
+const route = useRoute();
+const router = useRouter();
+const linked = String(route?.query.platform ?? "");
 /** Which platform's setup guide is shown. */
 const platform = ref<string>(PLATFORMS.some((p) => p.id === linked) ? linked : PLATFORMS[0].id);
+// Command K can pick a platform while this page is already open.
+watchPaletteOption(
+  router,
+  () => route?.query ?? {},
+  "platform",
+  (id) => {
+    if (PLATFORMS.some((p) => p.id === id)) platform.value = String(id);
+  },
+  { immediate: true, routeName: () => route?.name },
+);
 
 const content = computed<RichCardContent>(() =>
   (PLATFORMS.find((p) => p.id === platform.value) ?? PLATFORMS[0]).build(),

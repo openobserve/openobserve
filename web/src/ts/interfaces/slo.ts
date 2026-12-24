@@ -91,7 +91,8 @@ export interface AlertSliPreview {
   would_freeze: boolean;
 }
 
-export type SliType = "count" | "time_slice" | "alert";
+export const SLI_TYPES = ["count", "time_slice", "alert"] as const;
+export type SliType = (typeof SLI_TYPES)[number];
 
 export interface Slo {
   id: string;

@@ -253,6 +253,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import { ref, computed, onMounted, watch, nextTick, reactive, provide } from "vue";
 import { useRouter, useRoute } from "vue-router";
+import { clearPaletteIntent, watchPaletteOption } from "@/utils/paletteIntent";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
@@ -283,6 +284,7 @@ const insightsAccess = computed(() =>
   checkFeatureAccess("alertInsights", buildFeatureGateContext(store.state.zoConfig)),
 );
 const LOCKED_TAB_NAMES = ["frequency", "correlation"];
+const INSIGHT_TABS = ["overview", ...LOCKED_TAB_NAMES, "quality"];
 
 // Composable
 const {
@@ -680,6 +682,22 @@ watch(currentTab, async () => {
   isLoading.value = false;
 });
 
+// A tab picked from Command K while this page is open arrives as a new `?tab=`; dropping it means Overview.
+watchPaletteOption(
+  router,
+  () => route.query,
+  "tab",
+  (picked, previous) => {
+    if (route.name !== "alertInsights") return;
+    const next = picked === undefined && previous !== undefined ? "overview" : picked;
+    if (typeof next !== "string" || !INSIGHT_TABS.includes(next) || next === currentTab.value)
+      return;
+    if (LOCKED_TAB_NAMES.includes(next) && !insightsAccess.value.allowed) return;
+    currentTab.value = next;
+  },
+  { routeName: () => route.name },
+);
+
 // Lifecycle
 onMounted(async () => {
   // Check if there's a tab in query params. Defense in depth: a locked tab
@@ -691,6 +709,7 @@ onMounted(async () => {
   if (queryTab && !isLockedTab) {
     currentTab.value = queryTab;
   }
+  clearPaletteIntent(router, () => route.query);
 
   // Fetch alerts list once on mount
   await fetchAlerts();

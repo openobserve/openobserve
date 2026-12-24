@@ -18,6 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useQuery } from "@tanstack/vue-query";
 import { useStore } from "vuex";
+import { useRouter } from "vue-router";
 import config from "@/aws-exports";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -28,6 +29,7 @@ import { confirmLeave, releaseLeave, useLeaveGuard } from "@/lib/forms/SaveBar/u
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { slackInsightsSettingsQuery, slackInstallationsQuery } from "@/services/slack.queries";
 import { raw, useI18nTyped } from "@/types/i18n";
 import type { InstallationView, SlackInstallConfirmation as Confirmation } from "@/types/slack";
@@ -193,6 +195,23 @@ async function leaveWorkspace(go: () => void): Promise<void> {
   go();
 }
 
+// A Command K add pick waits for the workspace page, the only one that has the Add button.
+const router = useRouter();
+const pickedAdd = ref(false);
+watchPaletteAdd(
+  router,
+  () => router?.currentRoute.value.query ?? {},
+  () => (pickedAdd.value = true),
+  { routeName: () => router?.currentRoute.value.name },
+);
+watch([pickedAdd, installations.isPending, pageSettling, showWorkspace], () => {
+  if (!pickedAdd.value) return;
+  if (slackState.value.enabled && (installations.isPending.value || pageSettling.value)) return;
+  pickedAdd.value = false;
+  if (showWorkspace.value && !readOnly.value && !adding.value)
+    void leaveWorkspace(() => (adding.value = true));
+});
+
 const goToReinstall = async (installationId: string): Promise<void> => {
   if (installationId !== current.value?.id) {
     if (!(await confirmLeave())) return;
@@ -292,7 +311,7 @@ const openDialog = (mode: DialogMode): void => {
       />
       <template v-else-if="current && !adding">
         <SlackSectionBar v-if="showInsights" :sections="sectionLinks" />
-        <SlackPageSection section-id="general">
+        <SlackPageSection section-id="general" data-field="slack_general">
           <div v-if="ordered.length > 1" class="border-border-default border-b">
             <OTabs v-model="selectedTab" class="min-w-0" data-test="slack-workspace-tabs">
               <OTab
@@ -333,6 +352,7 @@ const openDialog = (mode: DialogMode): void => {
         <SlackPageSection
           v-if="showInsights"
           section-id="autoobserve"
+          data-field="slack_autoobserve"
           :title="t('slackApp.sections.autoobserve')"
           :description="t('slackApp.sections.autoobserveDescription')"
         >
@@ -341,6 +361,7 @@ const openDialog = (mode: DialogMode): void => {
       </template>
       <template v-else>
         <SlackConnectEmpty
+          data-field-for="slack_general"
           :is-cloud="isCloud"
           :available="installations.data.value?.available ?? []"
           :upgrade-candidates="installations.data.value?.upgrade_candidates ?? []"

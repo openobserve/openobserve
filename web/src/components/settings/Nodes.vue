@@ -157,6 +157,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :model-value="sectionOpen.nodetype"
                 @update:model-value="(v) => (sectionOpen.nodetype = v)"
                 :label="t('nodes.nodetype')"
+                data-field="node_type"
               >
                 <div class="px-1">
                   <OTable
@@ -207,6 +208,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :model-value="sectionOpen.cpu"
                 @update:model-value="(v) => (sectionOpen.cpu = v)"
                 :label="t('nodes.cpuusage')"
+                data-field="cpu_usage"
               >
                 <div class="px-1 pb-2">
                   <div class="ms-1 grid grid-cols-[1fr_auto_1fr] items-center gap-1 pe-2">
@@ -249,6 +251,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :model-value="sectionOpen.memory"
                 @update:model-value="(v) => (sectionOpen.memory = v)"
                 :label="t('nodes.memoryusage')"
+                data-field="memory_usage"
               >
                 <div class="px-1 pb-2">
                   <div class="ms-1 grid grid-cols-[1fr_auto_1fr] items-center gap-1 pe-2">
