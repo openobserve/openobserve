@@ -437,8 +437,8 @@ const getTimeRangeValue = (dateTime: any) => {
 </script>
 
 <style scoped>
-/* keep(lib-override:o2-table.rum-tabs): table header-row background and the pill-style
-   time-range tabs — target OTable / tab child DOM reached via :deep(). */
+/* keep(lib-override:o2-table): table header-row background — targets OTable child DOM
+   reached via :deep(). */
 .scheduled-dashboards :deep(thead tr) {
   background-color: var(--color-table-header-bg);
 }
