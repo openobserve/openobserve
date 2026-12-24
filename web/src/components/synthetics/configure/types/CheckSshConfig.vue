@@ -36,7 +36,7 @@ function update(patch: Partial<SshCheckConfig>) {
 
 const port = computed({
   get: () => cfg.value.port,
-  set: (v: number) => update({ port: Number(v) || 22 }),
+  set: (v: number | string) => update({ port: v === "" ? 22 : Number(v) }),
 });
 const username = computed({
   get: () => cfg.value.username,
@@ -72,6 +72,8 @@ const timeoutMs = computed({
           type="number"
           :label="t('synthetics.protocolConfig.port')"
           width="xs"
+          :error="!!validationErrors?.['ssh.port']"
+          :error-message="raw(validationErrors?.['ssh.port'])"
           data-test="synthetics-check-ssh-port-input"
         />
         <OInput

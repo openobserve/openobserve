@@ -62,6 +62,8 @@ const responseContains = computed({
           required
           :label="t('synthetics.protocolConfig.port')"
           width="xs"
+          :error="!!validationErrors?.['tcp.port']"
+          :error-message="raw(validationErrors?.['tcp.port'])"
           data-test="synthetics-check-tcp-port-input"
         />
         <OInput

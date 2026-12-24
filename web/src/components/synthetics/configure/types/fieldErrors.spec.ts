@@ -38,6 +38,9 @@ describe("validation errors on the per-type fields", () => {
     ["tcp", "tcp.timeout_ms", "synthetics-check-tcp-timeout-input", CheckTcpConfig],
     ["tls", "tls.timeout_ms", "synthetics-check-tls-timeout-input", CheckTlsConfig],
     ["ssh", "ssh.timeout_ms", "synthetics-check-ssh-timeout-input", CheckSshConfig],
+    ["tcp", "tcp.port", "synthetics-check-tcp-port-input", CheckTcpConfig],
+    ["tls", "tls.port", "synthetics-check-tls-port-input", CheckTlsConfig],
+    ["ssh", "ssh.port", "synthetics-check-ssh-port-input", CheckSshConfig],
     ["ssh", "ssh.username", "synthetics-check-ssh-username-input", CheckSshConfig],
     ["http", "auth.username", "synthetics-check-auth-network-username-input", CheckAuthNetwork],
   ] as [ProtocolCheckType, string, string, any][])(

@@ -111,6 +111,17 @@ describe("makeProtocolCheckSaveSchema", () => {
     expect(withTimeout(1500.5)).toEqual(rejected);
   });
 
+  it.each(HOST_TYPES)("limits the %s port to 1-65535", (type) => {
+    const withPort = (port: number | null) =>
+      errors(type, { [type]: { ...validCheck(type)[type], port } });
+    for (const port of [1, 65535]) expect(withPort(port), String(port)).toEqual({});
+    for (const port of [0, -1, 65536, 22.5, null]) {
+      expect(withPort(port), String(port)).toEqual({
+        [`${type}.port`]: "synthetics.validation.portInvalid",
+      });
+    }
+  });
+
   it("requires a username once HTTP basic auth is on, and never a password", () => {
     expect(errors("http", { auth: { type: "basic", username: " ", password: "x" } })).toEqual({
       "auth.username": "synthetics.validation.usernameRequired",
