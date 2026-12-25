@@ -62,7 +62,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OToggleGroup
           v-model="grouping"
           class="shrink-0"
-          mobile-dropdown
+          mobile-dropdown="narrow"
           data-test="dbm-deadlocks-grouping"
         >
           <OToggleGroupItem value="pairs" size="sm" data-test="dbm-deadlocks-grouping-pairs">

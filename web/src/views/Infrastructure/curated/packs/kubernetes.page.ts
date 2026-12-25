@@ -200,6 +200,10 @@ var solveGrid = function (w, h) {
   };
 };
 
+// In the order of the markArea zones below; the finished handler picks one by the square's size.
+var ZONE_NAMES = ["Over-provisioned", "No headroom", "CPU-bound", "Memory-bound"];
+var ZONE_NAMES_NARROW = ["Over-\\nprovisioned", "No\\nheadroom", "CPU-\\nbound", "Memory-bound"];
+
 var zone = function (x0, x1, y0, y1, fill, text, pos, labelColor) {
   return [
     {
@@ -363,7 +367,7 @@ option = {
     },
   ],
   // Read back by \`finished\` from the live chart option, so the handler and the seeded grid share one source.
-  o2_layout: { axisLeft: AXIS_LEFT, axisTop: AXIS_TOP, axisBottom: AXIS_BOTTOM, axisRight: AXIS_RIGHT },
+  o2_layout: { axisLeft: AXIS_LEFT, axisTop: AXIS_TOP, axisBottom: AXIS_BOTTOM, axisRight: AXIS_RIGHT, zoneNames: ZONE_NAMES, zoneNamesNarrow: ZONE_NAMES_NARROW },
   o2_events: {
     // The option is built before the chart has a size, so the square is solved HERE, where a live chart exists.
     // \`finished\` fires after every render including every resize(), which is what makes this responsive at all.
@@ -405,6 +409,22 @@ option = {
         var ly = Math.max(lh - cfg.axisTop - cfg.axisBottom - lside, 0);
         var lhx = Math.round(lx / 2);
         var lhy = Math.round(ly / 2);
+        // In a small square a zone name on one line would cross into the next zone.
+        var narrow = lside < 460;
+        var names = narrow ? cfg.zoneNamesNarrow : cfg.zoneNames;
+        var type = { fontSize: 11, lineHeight: narrow ? 13 : 11, padding: [8, 10] };
+        if (lside < 370) type = { fontSize: 9, lineHeight: 11, padding: [5, 2] };
+        var scatter = (chart.getOption().series || [])[1] || {};
+        var zones = ((scatter.markArea && scatter.markArea.data) || []).map(function (pair, i) {
+          var label = Object.assign({}, pair[0].label, type, { formatter: names[i] });
+          return [Object.assign({}, pair[0], { label: label }), pair[1]];
+        });
+        // A small square has no room beside it, so there a cluster's name leans inward instead of off the canvas.
+        var named = (scatter.data || []).map(function (point, i) {
+          var side = i % 2 ? "right" : "left";
+          if (narrow) side = point.value[0] > 50 ? "left" : "right";
+          return Object.assign({}, point, { label: Object.assign({}, point.label, { position: side }) });
+        });
         chart.setOption({
           grid: {
             left: cfg.axisLeft + lhx,
@@ -413,6 +433,7 @@ option = {
             bottom: cfg.axisBottom + (ly - lhy),
             containLabel: false,
           },
+          series: [{}, { data: named, markArea: { data: zones } }],
         });
       }, 100);
     },

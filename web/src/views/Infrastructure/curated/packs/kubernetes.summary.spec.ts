@@ -1254,7 +1254,7 @@ describe("summary — the plot stays square at EVERY resolution", () => {
       // o2_layout comes back as the BARE object: ECharts arrays only what it recognises
       // as a component, and an unknown top-level key is handed straight back. Measured in
       // the live app — stubbing it as an array is what hid the handler bailing out.
-      getOption: () => ({ o2_layout: option.o2_layout, grid: [grid] }),
+      getOption: () => ({ o2_layout: option.o2_layout, grid: [grid], series: option.series }),
       setOption: (next: any) => {
         applied = next;
         grid = next.grid;
@@ -1332,6 +1332,35 @@ describe("summary — the plot stays square at EVERY resolution", () => {
       (w - a.grid.left - a.grid.right) / (h - a.grid.top - a.grid.bottom);
     expect(plot(wide, 1760, 624)).toBeCloseTo(1, 2);
     expect(plot(narrow, 900, 500)).toBeCloseTo(1, 2);
+  });
+
+  it("keeps the zone and cluster names inside a phone's square, and restores them on a wide one", () => {
+    const option = runFleet();
+    const seeded = option.series[1];
+    const zoneNames = (applied: any) =>
+      applied.series[1].markArea.data.map((pair: any) => pair[0].label.formatter);
+    const inkOf = (areas: any) => areas.map((pair: any) => [pair[0].coord, pair[0].label.color]);
+
+    const phone = solve(326, 420, option).applied;
+    expect(zoneNames(phone)).toEqual([
+      "Over-\nprovisioned",
+      "No\nheadroom",
+      "CPU-\nbound",
+      "Memory-bound",
+    ]);
+    expect(phone.series[1].markArea.data[1][0].label.fontSize).toBeLessThan(11);
+    // The cluster sits at 50% or below, so its name leans right, towards the middle.
+    expect(phone.series[1].data[0].label.position).toBe("right");
+    expect(inkOf(phone.series[1].markArea.data)).toEqual(inkOf(seeded.markArea.data));
+
+    const wide = solve(1760, 700, option).applied;
+    expect(zoneNames(wide)).toEqual([
+      "Over-provisioned",
+      "No headroom",
+      "CPU-bound",
+      "Memory-bound",
+    ]);
+    expect(wide.series[1].data[0].label.position).toBe(seeded.data[0].label.position);
   });
 
   it("stops re-entering: the same size twice applies exactly one layout", () => {

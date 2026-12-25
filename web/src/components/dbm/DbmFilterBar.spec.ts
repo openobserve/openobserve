@@ -24,6 +24,13 @@ import type { DbmScopeFilter } from "@/utils/dbm/scopeFilter";
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
+const page = vi.hoisted(() => ({ narrow: null as unknown as { value: boolean } }));
+vi.mock("@/composables/useNarrowPage", async () => {
+  const { ref } = await import("vue");
+  page.narrow = ref(false);
+  return { default: () => page.narrow };
+});
+
 const filter = (key: string, value: string | null, onChange = vi.fn()): DbmScopeFilter => ({
   key,
   dimension: raw(key),
@@ -83,6 +90,28 @@ describe("DbmFilterBar", () => {
     expect(row.find('[data-test="dbm-filter-env"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="dbm-more-filters"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="dbm-more-filters-count"]').text()).toBe("1");
+  });
+
+  it("keeps only the instance beside the search on a narrow page, and counts a folded filter", async () => {
+    page.narrow.value = true;
+    const filters = [
+      filter("instance", null),
+      filter("system", "a"),
+      filter("namespace", null),
+      filter("env", null),
+    ];
+    const wrapper = mountBar(filters);
+    const row = wrapper.find('[data-test="dbm-filter-row"]');
+
+    expect(row.find('[data-test="dbm-filter-instance"]').exists()).toBe(true);
+    expect(row.find('[data-test="dbm-filter-system"]').exists()).toBe(false);
+    expect(row.find('[data-test="dbm-filter-namespace"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="dbm-more-filters-count"]').text()).toBe("1");
+    expect(wrapper.find('[data-test="dbm-scope-clear"]').exists()).toBe(true);
+
+    const noSearch = mountBar(filters, { searchDataTest: undefined });
+    expect(noSearch.find('[data-test="dbm-filter-system"]').exists()).toBe(true);
+    page.narrow.value = false;
   });
 
   it("shows no More Filters button when nothing is extra", () => {

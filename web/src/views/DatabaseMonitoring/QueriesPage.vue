@@ -103,7 +103,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OToggleGroup
           :model-value="baseline"
           class="shrink-0"
-          mobile-dropdown
+          mobile-dropdown="narrow"
           data-test="dbm-queries-baseline"
           @update:model-value="onBaselineChange"
         >
