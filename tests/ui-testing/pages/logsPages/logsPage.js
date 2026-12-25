@@ -15639,4 +15639,12 @@ export class LogsPage {
         return this.page.evaluate(() => window.__e2eRecentsShows);
     }
 
+    async closeOpenMenus() {
+        // One Escape closes one menu layer, so a hover-opened submenu needs a second.
+        await expect(async () => {
+            await this.page.keyboard.press('Escape');
+            await expect(this.page.locator('[role="menu"]')).toBeHidden({ timeout: 2000 });
+        }).toPass({ timeout: 30000 });
+    }
+
 }

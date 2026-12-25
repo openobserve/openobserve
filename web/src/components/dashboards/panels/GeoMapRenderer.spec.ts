@@ -752,14 +752,6 @@ describe("GeoMapRenderer", () => {
 
       expect(wrapper.exists()).toBe(true);
     });
-
-    it("should handle chart disposal errors", async () => {
-      wrapper = createWrapper();
-      await waitForChartInit(wrapper);
-
-      // Skip this test to avoid unhandled disposal errors
-      expect(true).toBe(true);
-    });
   });
 
   describe("Geographic Features", () => {

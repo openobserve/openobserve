@@ -851,7 +851,6 @@ export default defineComponent({
       formatCellValue,
       cellStyleFn,
       effectivePageSize,
-      isPivot,
       virtualizeRows,
       tableKey,
       rowsExpandable,
@@ -918,12 +917,6 @@ export default defineComponent({
   transform: none;
 }
 
-/* Pivot table styles */
-.table-wrapper :deep(.pivot-total-row) {
-  font-weight: bold;
-  background-color: var(--color-table-row-striped-bg);
-}
-
 .table-wrapper :deep(.pivot-group-header) {
   font-weight: 600;
   /* 1px so this matches the value→data separator weight; heavier lines on both
@@ -932,54 +925,9 @@ export default defineComponent({
   border-bottom: 1px solid var(--color-table-row-divider);
 }
 
-.table-wrapper :deep(.pivot-section-border) {
-  border-left: 0.125rem solid var(--color-table-row-divider) !important;
-}
-
 .table-wrapper :deep(.pivot-value-header) {
   font-weight: 500;
   font-size: 0.85em;
-}
-
-/* Sticky total row */
-.table-wrapper :deep(.pivot-sticky-total-row) {
-  font-weight: bold;
-}
-
-.table-wrapper :deep(.pivot-sticky-total-row td) {
-  border-top: 0.125rem solid var(--color-table-row-divider);
-}
-
-/* Pivot header sort icons */
-.table-wrapper :deep(.pivot-sort-icon) {
-  opacity: 0;
-  transition: opacity 0.2s;
-}
-
-.table-wrapper :deep(th:hover .pivot-sort-icon) {
-  opacity: 0.4;
-}
-
-/* Touch has no th:hover — keep the sort affordance faintly visible. */
-@media (max-width: 47.99rem) {
-  .table-wrapper :deep(.pivot-sort-icon) {
-    opacity: 0.4;
-  }
-}
-
-.table-wrapper :deep(.pivot-sort-active) {
-  opacity: 1 !important;
-}
-
-/* Sticky total column visual separator */
-.table-wrapper :deep(.pivot-total-col) {
-  box-shadow: var(--shadow-pivot-edge-geom) var(--color-actions-column-shadow) !important;
-}
-
-.table-wrapper :deep(.sticky-column.pivot-total-col) {
-  box-shadow:
-    var(--shadow-pivot-cast-geom) var(--color-actions-column-shadow),
-    var(--shadow-pivot-edge-geom) var(--color-actions-column-shadow) !important;
 }
 
 @media print {

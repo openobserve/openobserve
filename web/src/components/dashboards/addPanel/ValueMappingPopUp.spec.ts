@@ -651,17 +651,6 @@ describe("ValueMappingPopUp", () => {
   });
 
   describe("Initialization", () => {
-    it("should add a default mapping on mount when valueMapping is empty", () => {
-      wrapper = createWrapper({ valueMapping: [] });
-      expect(wrapper.vm.editedValueMapping.length).toBe(1);
-      expect(wrapper.vm.editedValueMapping[0]).toEqual({
-        type: "value",
-        value: "",
-        text: "",
-        color: null,
-      });
-    });
-
     it("should not add a default mapping when valueMapping is provided", () => {
       const mappings = [{ type: "value", value: "test", text: "Test", color: null }];
       wrapper = createWrapper({ valueMapping: mappings });

@@ -25,7 +25,6 @@ import { globalKey, orgKey } from "@/composables/query/keys";
 export const organizationKeys = {
   settings: (org: string) => orgKey(org, "organizations", "settings"),
   summary: (org: string) => orgKey(org, "organizations", "summary"),
-  cleanupTasksAll: (org: string) => orgKey(org, "organizations", "cleanupTasks"),
   cleanupTasks: (org: string, targetOrg: string) =>
     orgKey(org, "organizations", "cleanupTasks", targetOrg),
   ingestionTokens: (org: string) => orgKey(org, "organizations", "ingestionTokens"),

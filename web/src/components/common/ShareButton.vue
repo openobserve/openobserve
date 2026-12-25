@@ -321,7 +321,6 @@ export default defineComponent({
     });
 
     return {
-      raw,
       t,
       isLoading,
       buttonRef,

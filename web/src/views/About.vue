@@ -495,7 +495,6 @@ export default defineComponent({
     const store = useStore();
     const { isDark } = useTheme();
     const { goToLicensePage: navigateToLicense } = useLicensePage();
-    const pageData = ref("Page Data");
     const { t } = useI18nTyped();
     const licenseData = ref<any>(null);
     const loadingLicense = ref(false);
@@ -595,7 +594,6 @@ export default defineComponent({
       t,
       store,
       config,
-      pageData,
       getImageURL,
       formatDate,
       licenseData,

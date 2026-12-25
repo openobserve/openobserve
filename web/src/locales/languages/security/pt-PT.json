@@ -182,7 +182,6 @@
       "addSource": "Adicionar um stream como fonte",
       "removeSource": "Remover das fontes",
       "autoSource": "Selecionado automaticamente: {label}, {n}% de correspondência",
-      "nameSource": "Selecionado porque o nome parece uma fonte de segurança",
       "autoTag": "auto",
       "suggested": "Sugerido",
       "suggestedSource": "Parece {label} ({n}% de correspondência)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "A linha temporal e a distribuição por gravidade seguem os filtros do construtor. Volte ao Construtor para as ver nesta pesquisa.",
       "noStreamTitle": "Sem streams para pesquisar",
       "noStreamHint": "Ingira logs de segurança para iniciar a investigação. Os streams aparecem aqui assim que os dados chegarem.",
-      "showingOf": "A mostrar os {shown} eventos mais recentes de {total}",
       "count": "{n} evento | {n} eventos",
       "hideTimeline": "Ocultar linha temporal",
       "showTimeline": "Mostrar linha temporal",
@@ -233,7 +231,6 @@
       "searchFailed": "A pesquisa falhou",
       "cancel": "Cancelar",
       "cancelled": "Pesquisa cancelada",
-      "latestCount": "{n} evento correspondente mais recente | {n} eventos correspondentes mais recentes",
       "sql": "SQL",
       "invertFilter": "Alternar entre incluir e excluir",
       "timeColumnAlwaysShown": "Sempre apresentado como a coluna de hora",
@@ -385,7 +382,6 @@
         "evaluation": "Duração da avaliação",
         "windowRange": "Janela avaliada",
         "group": "Grupo",
-        "error": "Erro",
         "evaluatedAt": "Avaliado em"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "Casos",
       "subtitle": "Disparos correlacionados, triados até um veredicto",
       "eyebrow": "Caso",
-      "search": "Filtrar esta página por título, id, responsável ou entidade",
       "refresh": "Atualizar",
       "loadError": "Não foi possível carregar os casos",
       "openError": "Não foi possível abrir o caso",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "Prioridade",
         "title": "Caso",
-        "entity": "Entidade",
         "status": "Estado",
         "alerts": "Alertas",
         "assignee": "Responsável",
@@ -639,7 +633,6 @@
         "loadFailed": "Não foi possível carregar as definições de casos",
         "saveFailed": "Não foi possível guardar as definições de casos",
         "wholeNumber": "Introduza um número inteiro",
-        "range": "Introduza um valor de 0 a {max}",
         "quietAfterHours": "Mostrar “Sem novos alertas” após",
         "quietAfterHoursHint": "O campo Última visualização mostra “Sem novos alertas · N d” quando um caso não tem alertas há este período. O estado não muda; o próximo alerta remove esta indicação.",
         "autoCloseLowPriorityDays": "Fechar casos P3/P4 sem atividade após",
@@ -736,7 +729,6 @@
         "error": "Não foi possível suprimir os alertas semelhantes",
         "noEntity": "Suprimir semelhantes não está disponível: este caso não indica nenhum anfitrião, utilizador ou endereço"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Fechar como benigno e suprimir",
       "moreActions": "Mais ações",
       "noEvidence": "Não foram encontrados eventos correspondentes para este disparo.",
@@ -1111,7 +1103,6 @@
         "hours": "há {n}h",
         "days": "há {n}d"
       },
-      "firingsError": "Não foi possível carregar o histórico de disparos",
       "firingsErrorBanner": "As contagens de disparos não estão disponíveis: {reason}",
       "validation": {
         "positive": "Tem de ser pelo menos 1 minuto",
@@ -1616,8 +1607,7 @@
       "stat": {
         "critical": "Risco crítico",
         "high": "Risco elevado",
-        "medium": "Risco médio",
-        "all": "Utilizadores analisados"
+        "medium": "Risco médio"
       },
       "signal": {
         "volume": "Pico de volume",
@@ -1673,7 +1663,6 @@
       "currentPartial": "A janela atual devolveu dados parciais; as contagens podem estar baixas.",
       "limited": "{stream}: ~{rows} linhas em {window} e a sua linha de base de {baseline}. A ler apenas o intervalo mais recente de {slice} e o intervalo de {slice} anterior à janela, pelo que os sinais de primeira observação, novo IP e horas invulgares não são avaliados, nem os sinais de volume e taxa de falhas dos seus utilizadores.",
       "limitedMany": "{n} fontes de grande dimensão são lidas apenas no intervalo mais recente de {slice} de {window} e no intervalo de {slice} anterior, e não na linha de base completa de {baseline}, pelo que os sinais de primeira observação, novo IP e horas invulgares não são avaliados para essas fontes, nem os sinais de volume e taxa de falhas dos seus utilizadores: {streams}",
-      "provisional": "Ainda a ler fontes: os sinais de primeira observação, novo IP e horas invulgares aparecem quando todas as fontes tiverem respondido.",
       "limitedTag": "Janela recente: {slice}",
       "limitedTagHint": "Alguns eventos deste utilizador vêm de uma fonte demasiado grande para a janela completa; esses são contabilizados apenas no intervalo mais recente de {slice}.",
       "excluded": "Excluídos (não foi possível ler os seus dados em ambas as janelas): {streams}.",
@@ -1860,7 +1849,6 @@
     },
     "sources": {
       "title": "Fontes de dados",
-      "comingSoon": "A integração guiada com modelos de normalização OCSF está a chegar. Até lá, ingira logs de segurança como qualquer stream; a página Eventos identifica-os e normaliza-os automaticamente.",
       "subtitle": "Associe um pacote OCSF para normalizar um stream na ingestão, ou inclua-o como fonte de segurança tal como está.",
       "colStream": "Stream",
       "colSourceType": "Tipo de fonte",

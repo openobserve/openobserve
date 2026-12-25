@@ -17,7 +17,7 @@ import { computed, effectScope, shallowRef, watch, type ComputedRef, type Ref } 
 import store from "@/stores";
 import { ORG_SWITCHER_MAX_FAVORITES } from "@/utils/orgSwitcherList";
 
-export { ORG_SWITCHER_MAX_FAVORITES, ORG_SWITCHER_RECENT_SHOWN } from "@/utils/orgSwitcherList";
+export { ORG_SWITCHER_MAX_FAVORITES } from "@/utils/orgSwitcherList";
 export const ORG_SWITCHER_MAX_RECENTS = 10;
 /** Smallest page_size any full org-list load requests; a list this long may be truncated. */
 export const ORG_LIST_FULL_PAGE_SIZE = 100000;

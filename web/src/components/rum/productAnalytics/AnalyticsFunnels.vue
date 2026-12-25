@@ -1788,5 +1788,5 @@ onBeforeUnmount(() => {
   runner.abortAll();
 });
 
-defineExpose({ compute, openDropoff });
+defineExpose({ compute });
 </script>

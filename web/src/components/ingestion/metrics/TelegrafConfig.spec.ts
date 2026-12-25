@@ -83,10 +83,6 @@ describe("TelegrafConfig", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should render correctly", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       expect(wrapper.vm.$options.name).toBe("traces-otlp");
     });
@@ -101,14 +97,6 @@ describe("TelegrafConfig", () => {
   });
 
   describe("Props Validation", () => {
-    it("should accept currOrgIdentifier prop", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should accept currUserEmail prop", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should handle undefined currOrgIdentifier prop", async () => {
       await wrapper.setProps({ currOrgIdentifier: undefined });
       expect(wrapper.exists()).toBe(true);

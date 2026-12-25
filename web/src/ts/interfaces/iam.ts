@@ -13,23 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-export interface Group {
-  group_name: string;
-  users: User[];
-  roles: Role[];
-}
-
 export type PermissionType =
   "AllowAll" | "AllowDelete" | "AllowGet" | "AllowList" | "AllowPost" | "AllowPut";
 
 export interface Permission {
   object: string; // stream:geo or stream:org_id
   permission: PermissionType;
-}
-
-export interface Role {
-  role_name: string;
-  permissions?: Permission[];
 }
 
 export interface Resource {
@@ -115,8 +104,6 @@ export interface Entity {
   top_level: boolean;
   parent?: string;
 }
-
-interface User {}
 
 /** `ListedMembership` of `GET /api/{meta}/all_users`. */
 export interface ListedMembership {

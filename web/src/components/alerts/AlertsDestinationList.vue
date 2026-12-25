@@ -1009,16 +1009,6 @@ export default defineComponent({
       return filtered;
     };
 
-    const routeTo = (name: string) => {
-      router.push({
-        name: name,
-        query: {
-          action: "add",
-          org_identifier: store.state.selectedOrganization.identifier,
-        },
-      });
-    };
-
     const exportDestination = (row: any) => {
       const findDestination: any = getDestinationByName(row.name);
       const destinationByName = { ...findDestination };
@@ -1233,25 +1223,18 @@ export default defineComponent({
       pageSize,
       sortBy,
       sortOrder,
-      filterData,
       editingDestination,
       templates,
       toggleDestinationEditor,
-      getDestinations,
       onDependencyDeleted,
       deletingDestinations,
       deleteDestination,
       cancelDeleteDestination,
       confirmDelete,
-      routeTo,
       exportDestination,
       showImportDestination,
       importDestination,
       store,
-      getTemplates,
-      updateRoute,
-      getDestinationByName,
-      resetEditingDestination,
       visibleRows,
       activeTab,
       selectedDestinationIds,

@@ -180,11 +180,6 @@ describe("ColorPaletteDropDown", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should render the component", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBeTruthy();
-    });
-
     it("should have correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("ColorPaletteDropdown");

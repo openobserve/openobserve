@@ -12,6 +12,11 @@ import {
   settleIntoView,
 } from "./alertSectionHelpers.js";
 import { selectOSelectOption } from "./oselectHelpers.js";
+const {
+  uniq,
+  simpleAlert,
+  createAlertForId,
+} = require("../../playwright-tests/utils/alerts-api-helpers.js");
 
 const CHECK_EVERY_UNIT = '[data-test="alert-check-every-unit-select"]';
 const COMPARE_UNIT = '[data-test="multi-time-range-offset-unit"]';
@@ -43,6 +48,15 @@ export class AlertFormRegressionPage {
       '[data-test="multi-time-range-alerts-add-btn"]',
     );
     this.compareWindows = page.locator('[data-test="add-alert-compare-window"]');
+    this.description = page.locator(
+      '[data-test="add-alert-description-textarea"] textarea',
+    );
+    this.editConflictToast = page
+      .locator('[data-test="o-toast-message"]')
+      .filter({ hasText: "This alert was changed since you opened it" });
+    this.editConflictReload = page.locator(
+      '[data-test="alert-edit-conflict-reload-btn"]',
+    );
     this.importRenameInput = page.locator(
       '[data-test="alert-import-name-input"]',
     );
@@ -161,6 +175,50 @@ export class AlertFormRegressionPage {
     ) {
       await response.finished();
     }
+  }
+
+  async expectEditConflict() {
+    await expect(this.editConflictToast).toBeVisible({ timeout: 15000 });
+    await expect(this.editConflictReload).toHaveText("Reload");
+  }
+
+  /** Presses Reload on the conflict toast; the editor reopens from the stored alert. */
+  async reloadAfterConflict() {
+    await this.editConflictReload.click();
+    await expect(this.editConflictToast).toHaveCount(0, { timeout: 30000 });
+    await expect(this.submit).toBeVisible({ timeout: 30000 });
+    await expect(this.streamTrigger).not.toHaveAttribute(
+      "data-test-selected-value",
+      "",
+      { timeout: 30000 },
+    );
+  }
+
+  /** Opens the same alert in this page and in a new tab of the same context, so the second editor can go stale. */
+  /** Creates an alert and opens two editors on it; `onCreated(id)` runs before the editors open so a failure still gets cleaned up. */
+  async createAlertAndOpenStalePair(onCreated) {
+    const id = await createAlertForId(this.page, simpleAlert(uniq("auto_17666")));
+    onCreated(id);
+    return { id, ...(await this.openStaleEditorPair(id)) };
+  }
+
+  async openStaleEditorPair(alertId) {
+    const extraPage = await this.page.context().newPage();
+    const second = new AlertFormRegressionPage(extraPage);
+    await this.openEditor(alertId);
+    await second.openEditor(alertId);
+    return { extraPage, second };
+  }
+
+  async setDescription(text) {
+    await openAlertAdvancedTab(this.page);
+    await this.description.fill(text);
+    await expect(this.description).toHaveValue(text);
+  }
+
+  async expectDescription(text) {
+    await openAlertAdvancedTab(this.page);
+    await expect(this.description).toHaveValue(text, { timeout: 15000 });
   }
 
   async expectNoPreviewVerdict() {

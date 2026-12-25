@@ -26,7 +26,6 @@ import {
   LEDGER,
   MACHINE_ALERT,
   PROBLEMS,
-  SCENARIOS,
   STALLED,
   chartPoints,
   confidenceBand,
@@ -50,7 +49,7 @@ import {
 } from "@/components/autoobserve/mock/data/facts";
 
 export type { Scenario };
-export { DEMO_DATE, SCENARIOS };
+export { DEMO_DATE };
 
 export type Severity = "p1" | "p2" | "p3" | "p4";
 export type IssueStatus = "open" | "acknowledged" | "resolved";

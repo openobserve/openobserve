@@ -899,15 +899,11 @@ export default defineComponent({
       }
       jsonStr.value = JSON.stringify(jsonObj, null, 2);
     };
-    const onSubmit = () => {
-      // do nothing here
-    };
 
     return {
       validateJsonFile,
       t,
       goBack,
-      onSubmit,
       importFiles,
       jsonFiles,
       importFromUrl,
@@ -915,7 +911,6 @@ export default defineComponent({
       jsonStr,
       importFromJsonStr,
       isLoading,
-      ImportType,
       filesImportResults,
       route,
       selectedFolder,
@@ -970,9 +965,5 @@ export default defineComponent({
   height: calc(100vh - 17.625rem) !important;
   overflow: hidden;
   resize: none;
-}
-.import-folder-dropdown-container :deep(.add-folder-btn) {
-  margin-bottom: 0 !important;
-  margin-top: 0.75rem !important;
 }
 </style>

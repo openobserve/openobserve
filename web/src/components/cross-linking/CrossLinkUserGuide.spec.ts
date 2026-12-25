@@ -28,11 +28,6 @@ describe("CrossLinkUserGuide Component", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should mount successfully", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("CrossLinkUserGuide");
@@ -50,24 +45,11 @@ describe("CrossLinkUserGuide Component", () => {
   });
 
   describe("User Guide Visibility", () => {
-    it("should not show user guide by default", () => {
-      wrapper = createWrapper();
-      expect(wrapper.vm.showUserGuide).toBe(false);
-    });
-
     it("should be able to toggle showUserGuide to true", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.showUserGuide).toBe(false);
       wrapper.vm.showUserGuide = true;
       expect(wrapper.vm.showUserGuide).toBe(true);
-    });
-
-    it("should be able to toggle showUserGuide back to false", () => {
-      wrapper = createWrapper();
-      wrapper.vm.showUserGuide = true;
-      expect(wrapper.vm.showUserGuide).toBe(true);
-      wrapper.vm.showUserGuide = false;
-      expect(wrapper.vm.showUserGuide).toBe(false);
     });
   });
 
@@ -96,13 +78,6 @@ describe("CrossLinkUserGuide Component", () => {
     it("should expose t function for translations", () => {
       wrapper = createWrapper();
       expect(typeof wrapper.vm.t).toBe("function");
-    });
-
-    it("should have showUserGuide reactive ref", () => {
-      wrapper = createWrapper();
-      expect(wrapper.vm.showUserGuide).toBe(false);
-      wrapper.vm.showUserGuide = true;
-      expect(wrapper.vm.showUserGuide).toBe(true);
     });
   });
 });

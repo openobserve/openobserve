@@ -1286,5 +1286,5 @@ const ask = () => {
   });
 };
 
-defineExpose({ copyReport, downloadReport, copyThread, ask, canAsk });
+defineExpose({ copyReport, downloadReport, ask, canAsk });
 </script>

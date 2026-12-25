@@ -71,8 +71,6 @@
 @layer base {
   @media print {
     .h-full,
-    /* eslint-disable-next-line local/no-hardcoded-px -- selector text, not a rendered length: it must spell the escaped Tailwind class name h-[calc(100vh-105px)] literally */
-    .h-\[calc\(100vh-105px\)\],
     .overflow-y-auto,
     .overflow-auto,
     .overflow-hidden,
@@ -84,9 +82,7 @@
       overflow: visible !important;
     }
 
-    .o2-app-header,
-    .o2-sidebar,
-    .o2-sidebar-right {
+    .o2-app-header {
       display: none !important;
     }
   }
@@ -227,8 +223,7 @@ body {
 
   pre,
   kbd,
-  samp,
-  .log-line {
+  samp {
     font-family: var(--font-mono);
     font-size: var(--text-compact);
     line-height: 1.6;
@@ -273,8 +268,7 @@ input:disabled,
 select:disabled,
 textarea:disabled,
 [disabled],
-[aria-disabled="true"],
-.is-disabled {
+[aria-disabled="true"] {
   cursor: not-allowed !important;
 }
 
@@ -287,7 +281,6 @@ textarea:disabled,
 [draggable="true"]:active,
 .draggable:active,
 .drag-handle:active,
-.is-dragging,
 [data-dragging="true"] {
   cursor: grabbing !important;
 }
