@@ -304,8 +304,8 @@ const openDialog = (mode: DialogMode): void => {
               >
                 <span class="inline-flex min-w-0 items-center gap-2">
                   <OTruncatedText>{{ raw(inst.team_name) }}</OTruncatedText
-                  >{{ " " }}
-                  <OTag
+                  >{{ " "
+                  }}<OTag
                     v-if="inst.scope === 'instance'"
                     variant="primary-soft"
                     size="sm"
