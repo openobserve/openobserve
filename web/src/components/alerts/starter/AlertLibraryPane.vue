@@ -583,10 +583,8 @@ const observer =
         markSeen([...now]);
       });
 const observeRow = (instance: unknown) => {
-  // Development builds keep the row's leading template comment, so `$el` is then a text anchor.
-  const root = (instance as { $el?: HTMLElement | Text } | null)?.$el;
-  const el = root instanceof Text ? root.nextElementSibling : root;
-  if (!(el instanceof HTMLElement)) return;
+  const el = (instance as { $el?: HTMLElement } | null)?.$el;
+  if (!el?.dataset) return;
   if (observer) observer.observe(el);
   else markSeen([el.dataset.entryId ?? ""]);
 };
