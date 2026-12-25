@@ -312,8 +312,7 @@ test.describe('Sourcemap Upload & Pretty Stack Trace', () => {
     // Translation resolves to the ORIGINAL file + line from the sourcemap.
     await pm.rumPage.expectPrettyFrameVisible(manifest.originalSourcePath, err.expected.line);
 
-    // Expanding the frame reveals the source context header (Line <l>:<c>).
-    await pm.rumPage.expandPrettyFrameAndExpectSourceContext(
+    await pm.rumPage.expectFirstPrettyFrameToggles(
       manifest.originalSourcePath,
       err.expected.line,
     );
