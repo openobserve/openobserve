@@ -41,7 +41,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="telemetry-advisor-services-table"
       >
         <template #toolbar>
-          <div class="min-w-0 flex-1 max-md:min-w-32">
+          <div class="min-w-0 flex-1 max-md:min-w-32 md:@max-4xl/page:min-w-56">
             <OSearchInput
               v-model="search"
               class="w-full"
@@ -49,9 +49,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="telemetry-advisor-services-search"
             />
           </div>
-          <OText variant="meta" as="p" class="max-md:order-last max-md:basis-full">{{
-            t("telemetryAdvisor.period.spans")
-          }}</OText>
+          <OText
+            variant="meta"
+            as="p"
+            class="max-md:order-last max-md:basis-full md:@max-4xl/page:max-w-48"
+            >{{ t("telemetryAdvisor.period.spans") }}</OText
+          >
         </template>
         <template #toolbar-trailing>
           <ORefreshButton

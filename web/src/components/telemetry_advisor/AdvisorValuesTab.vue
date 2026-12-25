@@ -95,6 +95,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               sampleLoading || (live.state.value === 'running' && !live.groups.value.length)
             "
             :error="live.state.value === 'error' ? live.error.value : null"
+            :row-actions="isMobile ? rowActions : undefined"
             data-test="telemetry-advisor-values-table"
           >
             <template #cell-value="{ row }">
@@ -106,7 +107,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <template #cell-share="{ row }">
               <OProgressBar :value="share(row.count)" size="sm" class="w-full" />
             </template>
-            <template #cell-actions="{ row }">
+            <template v-if="!isMobile" #cell-actions="{ row }">
               <OButton
                 variant="ghost"
                 size="icon-sm"
@@ -181,7 +182,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import OTable from "@/lib/core/Table/OTable.vue";
-import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
+import type { OTableColumnDef, OTableRowAction } from "@/lib/core/Table/OTable.types";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -193,6 +194,7 @@ import OFieldLabel from "@/lib/lists/FieldList/OFieldLabel.vue";
 import type { FieldItem } from "@/lib/lists/FieldList/OFieldList.types";
 import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { formatCount } from "@/utils/formatters";
@@ -214,6 +216,7 @@ const props = defineProps<{ streamType: AdvisorStreamType; stream: string }>();
 const { t } = useI18nTyped();
 const router = useRouter();
 const orgId = useOrgId();
+const { isMobile } = useBreakpoint();
 const {
   sampleQuery,
   sampled,
@@ -278,6 +281,23 @@ const valueColumns = computed<OTableColumnDef<LiveGroup>[]>(() => [
     meta: { align: "right" },
   },
   { id: "actions", header: t("common.actions"), isAction: true, meta: { actionCount: 2 } },
+]);
+
+const rowActions = computed<OTableRowAction<LiveGroup>[]>(() => [
+  {
+    id: "drop",
+    label: t("telemetryAdvisor.actions.drop"),
+    icon: "block",
+    dataTest: (row) => `telemetry-advisor-values-drop-${row.key}`,
+    onSelect: (row) => openDrop(valueTarget(props.stream, selected.value, row.key)),
+  },
+  {
+    id: "logs",
+    label: t("telemetryAdvisor.values.viewRecords"),
+    icon: "search",
+    dataTest: (row) => `telemetry-advisor-values-logs-${row.key}`,
+    onSelect: (row) => openLogs(row.key),
+  },
 ]);
 
 const openLogs = (value: string | null) =>

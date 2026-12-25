@@ -26,7 +26,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     }"
     bleed
     tabs-below
-    overflow-first
     data-test="telemetry-advisor-stream-detail"
   >
     <template #actions-overflow>
@@ -39,8 +38,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ t("telemetryAdvisor.actions.streamSettings") }}
       </OButton>
-    </template>
-    <template #actions>
       <OButton
         v-if="streamType === 'logs'"
         variant="outline"

@@ -28,7 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <OForm :id="formId" :form="form">
       <div class="flex flex-col gap-4">
-        <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+        <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm wrap-anywhere">
           <dt class="text-text-secondary">{{ t("telemetryAdvisor.redaction.stream") }}</dt>
           <dd>
             <OText variant="mono">{{ finding.stream_name }}</OText>

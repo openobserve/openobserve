@@ -127,7 +127,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OButton>
         </template>
         <template #cell-name="{ row }">
-          <span class="inline-flex min-w-0 items-center gap-1.5">
+          <span class="inline-flex max-w-full min-w-0 items-center gap-1.5">
             <OText variant="mono" truncate>{{ row.name }}</OText>
             <OTag v-if="row.unused" variant="amber-soft" size="sm">{{
               t("telemetryAdvisor.fields.unusedTag")
