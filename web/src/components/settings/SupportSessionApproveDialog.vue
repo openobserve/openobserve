@@ -28,7 +28,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @click:secondary="dialogOpen = false"
   >
     <OForm :id="FORM_ID" :form="form" class="flex flex-col gap-4">
-      <dl v-if="request" class="grid grid-cols-[7.5rem_1fr] gap-x-3.5 gap-y-2 text-sm">
+      <dl
+        v-if="request"
+        class="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-3.5 gap-y-2 text-sm max-md:grid-cols-[auto_minmax(0,1fr)]"
+      >
         <dt class="text-text-secondary">{{ t("supportSessions.column.requestedBy") }}</dt>
         <dd class="text-text-heading break-words">{{ request.email }}</dd>
         <dt class="text-text-secondary">{{ t("supportSessions.column.organization") }}</dt>
@@ -50,7 +53,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ t("supportSessions.approveDialog.hours") }}
           <span class="text-text-body"> *</span>
         </OText>
-        <div class="flex items-center gap-2.5">
+        <div class="flex items-center gap-2.5 max-md:flex-wrap">
           <OFormToggleGroup
             name="choice"
             :aria-labelledby="hoursLabelId"
@@ -64,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OToggleGroupItem>
             <template #error />
           </OFormToggleGroup>
-          <div class="w-30">
+          <div class="w-30 max-md:empty:hidden">
             <OFormInput
               v-if="choice === CUSTOM_HOURS"
               name="custom"
