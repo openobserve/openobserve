@@ -25,7 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OIcon :name="meta.icon" size="sm" />
       </span>
       <div class="flex min-w-0 flex-1 flex-col gap-1">
-        <OText variant="body-strong" as="div">{{ finding.title }}</OText>
+        <OText variant="body-strong" as="div" class="wrap-anywhere">{{ finding.title }}</OText>
         <div class="flex flex-wrap items-center gap-1.5">
           <OBadge :variant="SEVERITY_BADGE[finding.severity]" size="sm" shape="rounded">
             {{ t(SEVERITY_LABEL[finding.severity]) }}

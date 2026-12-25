@@ -33,10 +33,14 @@
     :subtitle="unavailable ? raw('') : subtitle"
     :back="backTarget"
     title-data-test="alerts-alertdetail-title"
+    trail-below
     bleed
   >
     <template #title-trail>
-      <div v-if="!unavailable" class="flex items-center gap-2">
+      <div
+        v-if="!unavailable"
+        class="flex items-center gap-2 max-lg:flex-wrap @max-4xl/page:flex-wrap"
+      >
         <OTag
           v-if="isMultiAlert"
           variant="purple-soft"
