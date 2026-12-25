@@ -22,15 +22,9 @@ import { isTrellisActive } from "./chartTypeGroups";
 const LEGEND_CONSTANTS = {
   DEFAULT_WIDTH: 800,
   DEFAULT_HEIGHT: 400,
-  MIN_TEXT_WIDTH: 60,
-  TEXT_WIDTH_OFFSET: 55,
   PADDING: [10, 20, 10, 10] as [number, number, number, number],
   FONT_SIZE: 12,
   PADDING_OFFSET: 10,
-  HEIGHT_OFFSET: 20,
-  MIN_SCROLL_WIDTH: 120,
-  MAX_SCROLL_WIDTH: 150,
-  MIN_SCROLL_RESERVED: 120,
 } as const;
 
 /** The values a pie or donut legend can show beside each name, in display order. */
@@ -800,17 +794,6 @@ export const createBaseLegendConfig = (
   // chartPanelRef?: any, // Add optional chart panel ref for container size calculation
 ) => {
   const legendPosition = getLegendPosition(panelSchema.config?.legends_position);
-
-  // Simple responsive text width: max 120px, but scale down for small containers
-  // const containerWidth = chartPanelRef?.value?.offsetWidth || 800;
-  // const maxTextWidth = 120;
-  // const minTextWidth = 30;
-
-  // // For small containers, scale down proportionally but never go below minimum
-  // const responsiveTextWidth =
-  //   containerWidth < 400
-  //     ? Math.max(containerWidth * 0.2, minTextWidth)
-  //     : maxTextWidth;
 
   const legendConfig: any = {
     show: shouldShowLegends(panelSchema),

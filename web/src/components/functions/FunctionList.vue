@@ -419,7 +419,6 @@ export default defineComponent({
     const bulkDeleteLoading = ref<boolean>(false);
     const { searchObj } = searchState();
     const pipelineList = ref([]);
-    const selectedPipeline = ref("");
     const viewState = useListViewState("functions", {
       filterQuery: "",
       pageSize: 20,
@@ -787,8 +786,6 @@ export default defineComponent({
       confirmForceDelete.value = false;
     };
 
-    const forceDeleteFn = () => {};
-
     const filterData = (rows: any, terms: any) => {
       var filtered = [];
       terms = terms.toLowerCase();
@@ -1028,7 +1025,6 @@ export default defineComponent({
       t,
       raw,
       store,
-      router,
       functionDrafts,
       jsTransforms,
       columns,
@@ -1046,17 +1042,14 @@ export default defineComponent({
       pageSizeOptions,
       sortBy,
       sortOrder,
-      addTransform,
       deleteFn,
       isUpdated,
       functionEditorKey,
       showAddUpdateFn,
       showDeleteDialogFn,
       showAddJSTransformDialog,
-      forceDeleteFn,
       confirmForceDelete,
       pipelineList,
-      selectedPipeline,
       closeDialog,
       onPipelineSelect,
       pipelinesLocked,

@@ -275,7 +275,6 @@ export default defineComponent({
       content,
       raw,
       onSnippetCopy,
-      store,
       endpointUrl,
       authHeader,
       curlContent,

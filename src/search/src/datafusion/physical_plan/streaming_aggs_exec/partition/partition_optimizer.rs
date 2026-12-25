@@ -171,10 +171,7 @@ mod tests {
             ]
         );
         assert!(split_range(five_min, five_min, five_min).is_empty());
-    }
 
-    #[test]
-    fn test_split_range_two_day_interval() {
         let two_days = Interval::TwoDays.get_interval_microseconds();
         let start = 1_700_000_123_000_000;
         let end = start + 100 * 86_400_000_000;

@@ -292,8 +292,6 @@ export default defineComponent({
   setup(props: any, { emit }) {
     const store = useStore();
     const { t } = useI18nTyped();
-    // Alias preserves the same prop reference for in-place mutation.
-    const initialVariableValuesModel = computed(() => props.initialVariableValues);
     // Try to inject variablesManager from parent (for backward compatibility)
     const injectedManager = inject<any>("variablesManager", undefined);
     const manager = props.variablesManager || injectedManager;
@@ -1638,24 +1636,6 @@ export default defineComponent({
       });
     };
 
-    // it is used to change/update initial variables values from outside the component
-    const changeInitialVariableValues = async (newInitialVariableValues: any) => {
-      // reject all promises
-      rejectAllPromises();
-
-      // NOTE: need to re-initialize variables data
-      resetVariablesData();
-
-      // set initial variables values
-      initialVariableValuesModel.value.value = newInitialVariableValues;
-
-      // make list of variables using variables config list
-      initializeVariablesData();
-
-      // load all variables
-      await loadAllVariablesData(true);
-    };
-
     /**
      * Handle query values logic
      * @param {object} currentVariable - current variable
@@ -2612,10 +2592,6 @@ export default defineComponent({
         (variable: any) => !variablesDependencyGraph[variable.name]?.parentVariables?.length,
       );
 
-      // console.groupCollapsed("Loading independent variables:");
-      // console.log(JSON.stringify(independentVariables, null, 2));
-      // console.groupEnd();
-
       try {
         // Load all independent variables
         await Promise.all(
@@ -2892,11 +2868,9 @@ export default defineComponent({
       isVariableOffTab,
       isVariableClearable,
       variablesData,
-      changeInitialVariableValues,
       onVariablesValueUpdated,
       loadVariableOptions,
       onVariableSearch,
-      cancelAllVariableOperations,
       openAddVariable: () => emit("openAddVariable"),
     };
   },

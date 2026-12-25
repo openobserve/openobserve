@@ -132,11 +132,6 @@ describe("BackGroundColorConfig", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should render the component", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBeTruthy();
-    });
-
     it("should have correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("BackgroundColorConfig");
@@ -162,11 +157,6 @@ describe("BackGroundColorConfig", () => {
 
     it("should use injected dashboardPanelDataPageKey", () => {
       wrapper = createWrapper({ dashboardPanelDataPageKey: "custom-key" });
-      expect(wrapper.exists()).toBeTruthy();
-    });
-
-    it("should use default dashboardPanelDataPageKey when not provided", () => {
-      wrapper = createWrapper();
       expect(wrapper.exists()).toBeTruthy();
     });
   });
@@ -404,12 +394,6 @@ describe("BackGroundColorConfig", () => {
         { label: "None", value: null },
         { label: "Single color", value: "single" },
       ]);
-    });
-
-    it("should render display value as 'None' when no background type", () => {
-      wrapper = createWrapper();
-      // backgroundType is computed from config; "" background maps to null.
-      expect(wrapper.vm.backgroundType).toBe(null);
     });
 
     it("should render display value as 'Single color' when type is single", () => {

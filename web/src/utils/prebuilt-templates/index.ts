@@ -20,16 +20,6 @@
 // Types
 export * from "./types";
 
-// Template configurations
-export { slackTemplate, slackConfig, slackDestinationType, slackAppDestinationTile } from "./slack";
-export { discordTemplate, discordConfig, discordDestinationType } from "./discord";
-export { msteamsTemplate, msteamsConfig, msteamsDestinationType } from "./msteams";
-export { pagerdutyTemplate, pagerdutyConfig, pagerdutyDestinationType } from "./pagerduty";
-export { servicenowTemplate, servicenowConfig, servicenowDestinationType } from "./servicenow";
-export { emailTemplate, emailConfig, emailDestinationType } from "./email";
-export { opsgenieTemplate, opsgenieConfig, opsgenieDestinationType } from "./opsgenie";
-export { jiraTemplate, jiraConfig, jiraDestinationType } from "./jira";
-
 import { slackAppDestinationTile, slackConfig, slackDestinationType } from "./slack";
 import { discordConfig, discordDestinationType } from "./discord";
 import { msteamsConfig, msteamsDestinationType } from "./msteams";

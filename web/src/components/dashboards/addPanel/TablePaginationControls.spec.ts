@@ -102,11 +102,6 @@ describe("TablePaginationControls", () => {
   });
 
   describe("Component Rendering", () => {
-    it("should render the component", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render rows per page dropdown when pagination is enabled", () => {
       wrapper = createWrapper({ showPagination: true });
       expect(wrapper.find('[data-test="dashboard-table-rows-per-page-select"]').exists()).toBe(

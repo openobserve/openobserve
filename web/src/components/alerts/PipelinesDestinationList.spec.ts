@@ -164,12 +164,6 @@ describe("PipelinesDestinationList", () => {
   // ── rendering ──────────────────────────────────────────────────────────────
 
   describe("initial rendering", () => {
-    it("renders the component root", async () => {
-      wrapper = mountComponent();
-      await flushPromises();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders the list title", async () => {
       wrapper = mountComponent();
       await flushPromises();

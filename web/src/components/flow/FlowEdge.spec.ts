@@ -65,11 +65,6 @@ describe("FlowEdge.vue", () => {
   });
 
   describe("component mounting", () => {
-    it("mounts without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders a BaseEdge component", () => {
       wrapper = createWrapper();
       expect(wrapper.findComponent({ name: "BaseEdge" }).exists()).toBe(true);
@@ -99,11 +94,6 @@ describe("FlowEdge.vue", () => {
     it("passes markerEnd prop to BaseEdge", () => {
       wrapper = createWrapper({ markerEnd: "url(#arrow)" });
       expect(wrapper.findComponent({ name: "BaseEdge" }).props("markerEnd")).toBe("url(#arrow)");
-    });
-
-    it("works without optional props (data, markerEnd, style, isInView)", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
     });
 
     it("defaults isInView to false", () => {

@@ -3317,9 +3317,6 @@ const loadDashboard = async () => {
 
     // Generate metrics dashboard JSON (if we have metrics)
     if (selectedMetricStreams.value.length > 0) {
-      // selectedMetricStreams.value.forEach(s => {
-      //   console.log(`  ${s.stream_name}:`, s.filters);
-      // });
       const dashboard = generateDashboard(
         selectedMetricStreams.value,
         config,
@@ -4381,9 +4378,6 @@ watch(
 
 <style scoped>
 /* keep(lib-override:o2-traces-tabs): reach child TraceDetails and O2 tab internals via :deep */
-.telemetry-correlation-traces :deep(.trace-details-content) {
-  padding: 0 !important;
-}
 .telemetry-correlation-traces :deep(.trace-combined-header-wrapper) {
   margin-bottom: 0 !important;
 }

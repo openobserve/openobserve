@@ -16,8 +16,6 @@
 import type { I18nText } from "@/types/i18n";
 import type { AnnotationSource } from "@/ts/interfaces/dashboard";
 
-import type { Ref } from "vue";
-
 // ============================================================================
 // Page Type
 // ============================================================================
@@ -416,100 +414,6 @@ export interface PanelEditorEmits {
 // ============================================================================
 // Expose Interface
 // ============================================================================
-
-/**
- * Methods and properties exposed by PanelEditor via ref.
- * Parent components access these via templateRef.value.
- */
-export interface PanelEditorExpose {
-  // ---- Actions ----
-  /**
-   * Run the chart query.
-   * @param withoutCache - If true, bypass cache (enterprise feature)
-   */
-  runQuery: (withoutCache?: boolean) => void;
-
-  /**
-   * Reset error state.
-   */
-  resetErrors: () => void;
-
-  /**
-   * Collapse or expand the field list sidebar.
-   */
-  collapseFieldList: () => void;
-
-  /**
-   * Update the datetime for queries.
-   * @param dateTime - The new datetime object
-   */
-  updateDateTime: (dateTime: PanelEditorDateTime) => void;
-
-  // ---- State Refs ----
-  /**
-   * Current chart data (result of query execution).
-   */
-  chartData: Ref<PanelEditorChartData>;
-
-  /**
-   * Error data from chart queries.
-   */
-  errorData: PanelEditorErrorData;
-
-  /**
-   * Metadata from query execution (for QueryInspector).
-   */
-  metaData: Ref<any>;
-
-  /**
-   * Series data from chart rendering.
-   */
-  seriesData: Ref<any[]>;
-
-  /**
-   * Timestamp of last query execution.
-   */
-  lastTriggeredAt: Ref<Date | null>;
-
-  // ---- Panel Data (from useDashboardPanelData) ----
-  /**
-   * Dashboard panel data object (reactive).
-   * Contains panel configuration, queries, layout, etc.
-   */
-  dashboardPanelData: any;
-
-  /**
-   * Whether the chart is out of date (panel data differs from chart data).
-   */
-  isOutDated: Ref<boolean>;
-
-  // ---- Loading State ----
-  /**
-   * Whether queries are currently running.
-   */
-  isLoading: Ref<boolean>;
-
-  /**
-   * Array of search request trace IDs (for cancel functionality).
-   */
-  searchRequestTraceIds: Ref<string[]>;
-
-  // ---- Warning Messages ----
-  /**
-   * Max query range warning message.
-   */
-  maxQueryRangeWarning: Ref<string>;
-
-  /**
-   * Series limit warning message.
-   */
-  limitNumberOfSeriesWarningMessage: Ref<string>;
-
-  /**
-   * General error message.
-   */
-  errorMessage: Ref<string>;
-}
 
 // ============================================================================
 // Preset Configurations

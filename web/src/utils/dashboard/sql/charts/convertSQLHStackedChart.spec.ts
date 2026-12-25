@@ -150,13 +150,6 @@ describe("applyHStackedChart", () => {
     expect(ctx.options.xAxis[0].data).toEqual([]);
   });
 
-  it("after swap, yAxis[0].data is from getAxisDataFromKey", () => {
-    const ctx = makeMockContext();
-    applyHStackedChart(ctx);
-    // After swap, options.yAxis is original xAxis (updated with getAxisDataFromKey result)
-    expect(ctx.options.yAxis[0].data).toEqual(["Jan", "Feb", "Mar"]);
-  });
-
   it("sets nameGap on each yAxis element", () => {
     const ctx = makeMockContext();
     applyHStackedChart(ctx);

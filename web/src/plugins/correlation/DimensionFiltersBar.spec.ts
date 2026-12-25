@@ -95,11 +95,6 @@ describe("DimensionFiltersBar.vue", () => {
   });
 
   describe("Component Mounting", () => {
-    it("should mount successfully", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render filter label", () => {
       wrapper = createWrapper();
       expect(wrapper.text()).toContain("Filters");

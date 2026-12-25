@@ -115,6 +115,59 @@ describe("explainQueryError", () => {
     });
   });
 
+  describe("a filter the page wrapped in its own SQL", () => {
+    const found = (token: string) =>
+      PARSER(`Expected: end of statement, found: ${token} at Line: 1, Column: 49`);
+
+    it.each([
+      ["BY", "duration >"],
+      ["ORDER", "(duration > 5"],
+      ["group", "duration >"],
+      [")", "duration >"],
+      ["BY", "order_by_id >"],
+      ["BY", "name = 'order by' and duration >"],
+      ["BY", "name = 'it''s order by' and duration >"],
+      ["BY", '"by" = 1 and duration >'],
+      [")", "match_all('x') and duration >"],
+      [")", "name = ':)' and duration >"],
+      [")", "(name = 'a') and duration >"],
+      [")", "ts < now() and duration >"],
+    ])("reads an appended %s after %s as a filter that ends early", (token, filter) => {
+      expect(explainQueryError(found(token), { filter })).toEqual({
+        titleKey: "queryError.sqlError",
+        messageKey: "queryError.explain.unexpectedEnd",
+        params: {},
+      });
+    });
+
+    it("names the keyword the filter ends in", () => {
+      expect(explainQueryError(found("BY"), { filter: "duration > 5 and " })).toEqual({
+        titleKey: "queryError.sqlError",
+        messageKey: "queryError.explain.unexpectedEndAfter",
+        params: { keyword: "AND" },
+      });
+    });
+
+    it.each([
+      ["BY", "duration > 5 order by duration"],
+      [")", "duration > 5)"],
+      [")", "(duration >) and status = 'a'"],
+      [")", "(status = 'a' and ) or duration > 5"],
+      [")", "status in ()"],
+      [")", "(duration > 5)) and (status = 'a')"],
+      ["ANDD", "duration > 5 ANDD status = 'a'"],
+      ["LIMIT", "duration >"],
+      ["BY", ""],
+      ["BY", undefined],
+    ])("still names %s for the filter %s", (token, filter) => {
+      expect(explainQueryError(found(token), { filter })).toEqual({
+        titleKey: "queryError.sqlError",
+        messageKey: "queryError.explain.unexpectedToken",
+        params: { token: `"${token}"` },
+      });
+    });
+  });
+
   describe("unclosed quotes", () => {
     it("explains an unterminated string literal", () => {
       expect(

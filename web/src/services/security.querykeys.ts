@@ -16,7 +16,6 @@
 import { orgKey } from "@/composables/query/keys";
 
 export const securityKeys = {
-  all: (org: string) => orgKey(org, "security"),
   access: (org: string) => orgKey(org, "security", "access"),
   audit: (org: string, params?: unknown) =>
     params === undefined

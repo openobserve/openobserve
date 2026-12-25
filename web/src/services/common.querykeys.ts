@@ -30,6 +30,5 @@ export const folderKeys = {
 };
 
 export const nodeKeys = {
-  all: (org: string) => orgKey(org, "settings", "nodes"),
   list: (org: string) => orgKey(org, "settings", "nodes"),
 };

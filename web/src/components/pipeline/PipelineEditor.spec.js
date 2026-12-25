@@ -244,11 +244,6 @@ describe("PipelineEditor", () => {
 
   // ─────────────────────────────────────────────────────────────────────────────
   describe("Component Mount and Initialization", () => {
-    it("mounts successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-      expect(wrapper.vm).toBeTruthy();
-    });
-
     it("initializes isPipelineSaving as false", () => {
       expect(wrapper.vm.isPipelineSaving).toBe(false);
     });

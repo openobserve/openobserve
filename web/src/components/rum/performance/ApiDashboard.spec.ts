@@ -481,17 +481,6 @@ describe("ApiDashboard", () => {
       wrapper = createWrapper();
     });
 
-    it("handles variablesData updates", () => {
-      // Arrange
-      const newData = { isVariablesLoading: true, values: [{ variable1: "value1" }] };
-
-      // Act
-      wrapper.vm.variablesData = newData;
-
-      // Assert
-      expect(wrapper.vm.variablesData).toEqual(newData);
-    });
-
     it("onVariablesManagerReady does not throw", () => {
       // Arrange
       const mockManager = { test: "manager" };

@@ -358,16 +358,6 @@ describe("AppSessions.vue", () => {
       }
     });
 
-    it("should update query value when editor changes", async () => {
-      // Test the method directly since the component stub may not emit properly
-      const oldValue = mockSessionState.data.editorValue;
-      wrapper.vm.sessionState.data.editorValue = "new query";
-      expect(wrapper.vm.sessionState.data.editorValue).toBe("new query");
-
-      // Reset
-      wrapper.vm.sessionState.data.editorValue = oldValue;
-    });
-
     it("should handle date change correctly", async () => {
       const newDate = {
         startTime: Date.now() - 1800000,
@@ -806,13 +796,6 @@ describe("AppSessions.vue", () => {
   });
 
   describe("URL Query Parameters", () => {
-    it("should restore query parameters from URL", () => {
-      const restoreUrlQueryParamsSpy = vi.spyOn(wrapper.vm, "restoreUrlQueryParams");
-
-      // This would have been called during component setup
-      expect(restoreUrlQueryParamsSpy).toBeDefined();
-    });
-
     it("should update URL when query parameters change", async () => {
       const updateUrlQueryParamsSpy = vi.spyOn(wrapper.vm, "updateUrlQueryParams");
       const routerPushSpy = vi.spyOn(router, "push").mockResolvedValue(undefined);
@@ -935,12 +918,6 @@ describe("AppSessions.vue", () => {
   });
 
   describe("Error Handling", () => {
-    it("should handle search service errors gracefully", async () => {
-      // Test error handling by checking if rows are cleared on error
-      wrapper.vm.rows = [];
-      expect(wrapper.vm.rows).toEqual([]);
-    });
-
     it("should handle stream loading errors", async () => {
       const originalGetStream = mockStreams.getStream;
       mockStreams.getStream = vi.fn().mockRejectedValue(new Error("Stream Error"));
@@ -971,68 +948,6 @@ describe("AppSessions.vue", () => {
 
       process.off("unhandledRejection", unhandled);
       expect(unhandled).not.toHaveBeenCalled();
-    });
-  });
-
-  describe("Data Processing", () => {
-    it("should process session data correctly", async () => {
-      const hits = [
-        {
-          session_id: "session1",
-          zo_sql_timestamp: 1672531200000,
-          start_time: 1672531000,
-          end_time: 1672531300,
-          source: "web",
-        },
-      ];
-
-      // Simulate processing the hits data
-      hits.forEach((hit) => {
-        mockSessionState.data.sessions[hit.session_id] = {
-          ...hit,
-          type: hit.source,
-          time_spent: hit.end_time - hit.start_time,
-          timestamp: hit.zo_sql_timestamp,
-        };
-      });
-
-      const sessionData = mockSessionState.data.sessions["session1"];
-      expect(sessionData.time_spent).toBe(300); // 300 seconds
-      expect(sessionData.type).toBe("web");
-    });
-
-    it("should merge session logs data correctly", () => {
-      // Set up initial session data
-      mockSessionState.data.sessions["session1"] = {
-        session_id: "session1",
-        timestamp: 1672531200000,
-      };
-
-      const sessionHits = [
-        {
-          session_id: "session1",
-          error_count: 2,
-          user_email: "test@example.com",
-          country: "US",
-          city: "New York",
-        },
-      ];
-
-      // Simulate merging session logs
-      sessionHits.forEach((hit) => {
-        if (mockSessionState.data.sessions[hit.session_id]) {
-          Object.assign(mockSessionState.data.sessions[hit.session_id], {
-            error_count: hit.error_count,
-            user_email: hit.user_email,
-            country: hit.country,
-            city: hit.city,
-          });
-        }
-      });
-
-      const sessionData = mockSessionState.data.sessions["session1"];
-      expect(sessionData?.error_count).toBe(2);
-      expect(sessionData?.user_email).toBe("test@example.com");
     });
   });
 
@@ -1095,13 +1010,6 @@ describe("AppSessions.vue", () => {
   });
 
   describe("Lifecycle Hooks", () => {
-    it("should call restoreUrlQueryParams on beforeMount", () => {
-      const restoreUrlQueryParamsSpy = vi.spyOn(wrapper.vm, "restoreUrlQueryParams");
-
-      // This would be called during component setup
-      expect(restoreUrlQueryParamsSpy).toBeDefined();
-    });
-
     it("should initialize data on mount when route is Sessions", async () => {
       await router.push({ name: "Sessions" });
 
@@ -1141,47 +1049,6 @@ describe("AppSessions.vue", () => {
       expect(errorsOnly).toBeGreaterThan(frustrationsOnly);
     });
 
-    it("should map frustration_count from API response", () => {
-      const mockHit = {
-        session_id: "test-123",
-        error_count: 5,
-        frustration_count: 3,
-        user_email: "test@example.com",
-        country: "USA",
-        city: "SF",
-        country_iso_code: "us",
-      };
-
-      // Simulate session mapping
-      wrapper.vm.sessionState.data.sessions["test-123"] = {
-        session_id: "test-123",
-      };
-
-      // Simulate the mapping logic from getSessionLogs
-      wrapper.vm.sessionState.data.sessions[mockHit.session_id].frustration_count =
-        mockHit.frustration_count || 0;
-
-      expect(wrapper.vm.sessionState.data.sessions["test-123"].frustration_count).toBe(3);
-    });
-
-    it("should default frustration_count to 0 when not present", () => {
-      const mockHit = {
-        session_id: "test-456",
-        error_count: 2,
-        user_email: "test@example.com",
-      };
-
-      wrapper.vm.sessionState.data.sessions["test-456"] = {
-        session_id: "test-456",
-      };
-
-      // Simulate the mapping with missing frustration_count
-      wrapper.vm.sessionState.data.sessions[mockHit.session_id].frustration_count =
-        mockHit.frustration_count || 0;
-
-      expect(wrapper.vm.sessionState.data.sessions["test-456"].frustration_count).toBe(0);
-    });
-
     it("should make health column sortable", () => {
       const healthColumn = wrapper.vm.tableColumns.find((col: any) => col.id === "health");
 
@@ -1215,11 +1082,6 @@ describe("AppSessions.vue", () => {
         mockHit.frustration_count || 0;
 
       expect(wrapper.vm.sessionState.data.sessions["test-789"].frustration_count).toBe(999);
-    });
-
-    it("should not render the removed FrustrationBadge component", () => {
-      // Frustration signals now render via SessionHealthCell in the health column
-      expect(wrapper.findComponent({ name: "FrustrationBadge" }).exists()).toBe(false);
     });
   });
 

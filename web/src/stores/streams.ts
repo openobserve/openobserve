@@ -10,7 +10,6 @@ export default {
     profiles: null,
     streamsIndexMapping: {},
     areAllStreamsFetched: false,
-    evalTemplatesByOrg: {} as Record<string, any[]>,
   }),
   getters: {
     getAllStreams(state: any) {
@@ -23,9 +22,6 @@ export default {
         metadata: state.metadata,
         profiles: state.profiles,
       };
-    },
-    getStream(state: any, streamType: string) {
-      return state[streamType];
     },
     getStreamIndexMapping(state: any) {
       return state.streamsIndexMapping;
@@ -56,17 +52,11 @@ export default {
     updateProfiles(state: any, profiles: any) {
       state.profiles = profiles;
     },
-    updateStreams(state: any, streams: any) {
-      state.streams = streams;
-    },
     updateStreamIndexMapping(state: any, streamIndexMapping: any) {
       state.streamsIndexMapping = streamIndexMapping;
     },
     updateStreamsFetched(state: any, areAllStreamsFetched: any) {
       state.areAllStreamsFetched = areAllStreamsFetched;
-    },
-    updateEvalTemplates(state: any, { orgId, templates }: { orgId: string; templates: any[] }) {
-      state.evalTemplatesByOrg = { ...state.evalTemplatesByOrg, [orgId]: templates };
     },
   },
   actions: {
@@ -110,9 +100,6 @@ export default {
     },
     setStreamsFetched(context: any, areAllStreamsFetched: any) {
       context.commit("updateStreamsFetched", areAllStreamsFetched);
-    },
-    setEvalTemplates(context: any, payload: { orgId: string; templates: any[] }) {
-      context.commit("updateEvalTemplates", payload);
     },
   },
 };

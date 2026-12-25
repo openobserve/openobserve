@@ -655,12 +655,6 @@ export const useSearchResponseHandler = () => {
     return !queryReq.query.sql?.includes("LIMIT") && !queryReq.query.sql?.includes("DISTINCT");
   };
 
-  // const refreshPagination = (regenerateFlag: boolean = false) => {
-  //   // This would typically call a pagination composable
-  //   // For now, it's a placeholder
-  //   console.log("Refreshing pagination", regenerateFlag);
-  // };
-
   return {
     handleSearchResponse,
     handleStreamingHits,

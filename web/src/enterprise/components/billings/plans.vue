@@ -350,13 +350,10 @@ export default defineComponent({
   setup() {
     const { t } = useI18nTyped();
     const store = useStore();
-    const frmPayment = ref();
     const planType = ref("");
     const isActiveSubscription = ref(false);
     const loading = ref(false);
     const hostedResponse: any = ref();
-    const updatePaymentResponse: any = ref();
-    const subscriptionref = ref();
     const listSubscriptionResponse: any = ref({});
     const proLoading: any = ref(false);
     const currentPlanDetail = ref();
@@ -387,14 +384,11 @@ export default defineComponent({
       t,
       store,
       config,
-      frmPayment,
       planType,
       isActiveSubscription,
       loading,
       hostedResponse,
-      subscriptionref,
       listSubscriptionResponse,
-      updatePaymentResponse,
       retrieveHostedPage,
       proLoading,
       currentPlanDetail,

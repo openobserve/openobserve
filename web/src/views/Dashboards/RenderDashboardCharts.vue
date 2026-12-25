@@ -1277,20 +1277,6 @@ export default defineComponent({
     };
     watch(() => props.fitToScreen, observeFit, { flush: "post" });
 
-    // Add a method to reset grid layout
-    const resetGridLayout = async () => {
-      if (!gridStackInstance) return;
-
-      // Remove all widgets
-      gridStackInstance.removeAll(false);
-
-      // Wait for cleanup
-      await nextTick();
-
-      // Refresh with current panels
-      await refreshGridStack();
-    };
-
     const getPanelLayout = (panelData, position) => {
       if (position == "x") {
         return panelData.layout?.x || 0;
@@ -2036,11 +2022,9 @@ export default defineComponent({
       updateRunId,
       updateInitialVariableValues,
       isDashboardVariablesAndPanelsDataLoadedDebouncedValue,
-      currentQueryTraceIds,
       openEditLayout,
       saveDashboardData,
       currentVariablesDataRef,
-      resetGridLayout,
       refreshGridStack,
       syncGridToLayout,
       isGridInteracting,

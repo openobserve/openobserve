@@ -435,8 +435,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 
 import { formatTokens, formatCost, isLLMTrace } from "@/utils/llmUtils";
 import type { CacheUse } from "./threadView.utils";
-import { getServiceIconDataUrl, getSpanTechIconDataUrl } from "@/utils/traces/convertTraceData";
-import { getKindIcon } from "@/composables/traces/useTraceProcessing";
+import { getSpanTechIconDataUrl } from "@/utils/traces/convertTraceData";
 import { useVirtualizer, type VirtualItem } from "@tanstack/vue-virtual";
 import { useRouter } from "vue-router";
 import { useTraceNavigate } from "@/plugins/traces/composables/useTraceNavigation";
@@ -889,21 +888,6 @@ export default defineComponent({
       emit("search-result", newValue.length);
     });
 
-    // ── Icon maps ────────────────────────────────────────────────────────────
-    const spanServiceIconUrlMap = computed(() => {
-      const cache = new Map<string, string>();
-      for (const span of props.spans as any[]) {
-        const key = `${span.serviceName}/${span.style?.color ?? ""}`;
-        if (!cache.has(key)) {
-          cache.set(
-            key,
-            getServiceIconDataUrl(span.serviceName, isDark.value, span.style?.color ?? "#9e9e9e"),
-          );
-        }
-      }
-      return cache;
-    });
-
     const getSpanTech = (span: any): string | undefined => {
       const attrs = span || {};
       return (
@@ -1032,7 +1016,6 @@ export default defineComponent({
       onHoverSpan,
       onUnhoverSpan,
       highlightedSpanId,
-      store,
       viewSpanLogs,
       logsLocked,
       logsLockedReason,
@@ -1058,12 +1041,9 @@ export default defineComponent({
       metricColumns,
       isLLMTrace,
       rowMetrics,
-      spanServiceIconUrlMap,
-      spanTechIconUrlMap,
       getSpanTech,
       raw,
       getSpanTechIcon,
-      getKindIcon,
       getHttpStatus,
       getHttpStatusVars,
       // virtualizer

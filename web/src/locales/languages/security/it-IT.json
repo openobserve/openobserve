@@ -182,7 +182,6 @@
       "addSource": "Aggiungi uno stream come origine",
       "removeSource": "Rimuovi dalle origini",
       "autoSource": "Selezionato automaticamente: {label}, {n}% di corrispondenza",
-      "nameSource": "Selezionato perché il nome sembra un'origine di sicurezza",
       "autoTag": "auto",
       "suggested": "Suggerito",
       "suggestedSource": "Sembra {label} ({n}% di corrispondenza)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "La timeline e la suddivisione per gravità seguono i filtri del builder. Torna al Builder per vederle per questa ricerca.",
       "noStreamTitle": "Nessuno stream da cercare",
       "noStreamHint": "Ingerisci log di sicurezza per iniziare la ricerca. Gli stream compaiono qui non appena arrivano i dati.",
-      "showingOf": "Visualizzazione degli ultimi {shown} eventi su {total}",
       "count": "{n} evento | {n} eventi",
       "hideTimeline": "Nascondi timeline",
       "showTimeline": "Mostra timeline",
@@ -233,7 +231,6 @@
       "searchFailed": "Ricerca non riuscita",
       "cancel": "Annulla",
       "cancelled": "Ricerca annullata",
-      "latestCount": "{n} evento corrispondente più recente | {n} eventi corrispondenti più recenti",
       "sql": "SQL",
       "invertFilter": "Alterna tra inclusione ed esclusione",
       "timeColumnAlwaysShown": "Sempre mostrato come colonna Ora",
@@ -385,7 +382,6 @@
         "evaluation": "Durata valutazione",
         "windowRange": "Finestra valutata",
         "group": "Gruppo",
-        "error": "Errore",
         "evaluatedAt": "Valutato alle"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "Casi",
       "subtitle": "Attivazioni correlate, valutate fino a un verdetto",
       "eyebrow": "Caso",
-      "search": "Filtra questa pagina per titolo, id, assegnatario o entità",
       "refresh": "Aggiorna",
       "loadError": "Impossibile caricare i casi",
       "openError": "Impossibile aprire il caso",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "Priorità",
         "title": "Caso",
-        "entity": "Entità",
         "status": "Stato",
         "alerts": "Avvisi",
         "assignee": "Proprietario",
@@ -639,7 +633,6 @@
         "loadFailed": "Impossibile caricare le impostazioni dei casi",
         "saveFailed": "Impossibile salvare le impostazioni dei casi",
         "wholeNumber": "Inserisci un numero intero",
-        "range": "Inserisci un valore da 0 a {max}",
         "quietAfterHours": "Mostra «Nessun nuovo avviso» dopo",
         "quietAfterHoursHint": "L'ultima visualizzazione mostra «Nessun nuovo avviso · N g» quando un caso non riceve avvisi per questo periodo. Il suo stato non cambia; il successivo avviso lo azzera.",
         "autoCloseLowPriorityDays": "Chiudi i casi P3/P4 silenziosi dopo",
@@ -736,7 +729,6 @@
         "error": "Impossibile sopprimere gli avvisi simili",
         "noEntity": "Sopprimi simili non è disponibile: questo caso non indica alcun host, utente o indirizzo"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Chiudi come benigno e sopprimi",
       "moreActions": "Altre azioni",
       "noEvidence": "Nessun evento corrispondente trovato per questa attivazione.",
@@ -1111,7 +1103,6 @@
         "hours": "{n}h fa",
         "days": "{n}g fa"
       },
-      "firingsError": "Impossibile caricare la cronologia delle attivazioni",
       "firingsErrorBanner": "I conteggi delle attivazioni non sono disponibili: {reason}",
       "validation": {
         "positive": "Deve essere almeno 1 minuto",
@@ -1616,8 +1607,7 @@
       "stat": {
         "critical": "Rischio critico",
         "high": "Rischio alto",
-        "medium": "Rischio medio",
-        "all": "Utenti analizzati"
+        "medium": "Rischio medio"
       },
       "signal": {
         "volume": "Picco di volume",
@@ -1673,7 +1663,6 @@
       "currentPartial": "La finestra corrente ha restituito dati parziali; i conteggi potrebbero essere bassi.",
       "limited": "{stream}: ~{rows} righe in {window} e nella sua baseline di {baseline}. Vengono letti solo l'ultimo {slice} e il {slice} precedente la finestra, quindi i segnali di prima apparizione, nuovo IP e ore insolite non vengono valutati, né i segnali di volume e tasso di errore per i suoi utenti.",
       "limitedMany": "{n} origini di grandi dimensioni vengono lette solo sull'ultimo {slice} di {window} e sul {slice} precedente, non sull'intera baseline di {baseline}, quindi per esse non vengono valutati i segnali di prima apparizione, nuovo IP e ore insolite, né i segnali di volume e tasso di errore per i loro utenti: {streams}",
-      "provisional": "Lettura delle origini ancora in corso: i segnali di prima apparizione, nuovo IP e ore insolite compaiono quando tutte le origini hanno risposto.",
       "limitedTag": "Ultimo {slice}",
       "limitedTagHint": "Alcuni eventi di questo utente provengono da un'origine troppo grande per l'intera finestra; questi vengono conteggiati solo sull'ultimo {slice}.",
       "excluded": "Esclusi (i loro dati non sono stati leggibili in entrambe le finestre): {streams}.",
@@ -1860,7 +1849,6 @@
     },
     "sources": {
       "title": "Origini dei dati",
-      "comingSoon": "L'onboarding guidato con template di normalizzazione OCSF è in arrivo. Fino ad allora, ingerisci i log di sicurezza come qualsiasi stream; la pagina Eventi li identifica e normalizza automaticamente.",
       "subtitle": "Allega un pacchetto OCSF per normalizzare uno stream in fase di ingestione, oppure includilo così com'è come origine di sicurezza.",
       "colStream": "Stream",
       "colSourceType": "Tipo di origine",

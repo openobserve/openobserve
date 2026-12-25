@@ -223,7 +223,6 @@ export function useAlertAutoResolveAttach(alert: () => { id: string; name: strin
     title,
     subTitle,
     attach,
-    remove,
     toList,
     leave,
     openPicker,

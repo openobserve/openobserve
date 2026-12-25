@@ -275,7 +275,6 @@ export default defineComponent({
     const { t } = useI18nTyped();
     const store = useStore();
     return {
-      raw,
       t,
       store,
     };

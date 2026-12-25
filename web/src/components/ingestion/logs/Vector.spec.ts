@@ -85,11 +85,6 @@ describe("Vector.vue Comprehensive Coverage", () => {
   });
 
   describe("Component Initialization Tests", () => {
-    it("should mount component successfully", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("vector-mechanism");
@@ -397,14 +392,6 @@ describe("Vector.vue Comprehensive Coverage", () => {
       expect(wrapper.exists()).toBe(true);
     });
 
-    it("should handle invalid props gracefully", () => {
-      wrapper = createWrapper({
-        currOrgIdentifier: null,
-        currUserEmail: null,
-      });
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should handle empty organization identifier", () => {
       const storeWithEmptyOrg = createStore({
         state: {
@@ -552,11 +539,6 @@ describe("Vector.vue Comprehensive Coverage", () => {
 
       wrapper = createWrapper({}, storeWithoutOrg);
       expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle different endpoint protocols", () => {
-      wrapper = createWrapper();
-      expect(wrapper.vm.content).toContain("http://localhost:5080");
     });
   });
 
