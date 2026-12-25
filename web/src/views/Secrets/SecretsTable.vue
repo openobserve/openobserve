@@ -205,6 +205,7 @@ const columns = computed<OTableColumnDef<SecretItem>[]>(() => [
     sortable: true,
     resizable: true,
     hideable: true,
+    minSize: 140,
     meta: { autoWidth: true, fillRemaining: true },
   },
   {
