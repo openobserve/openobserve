@@ -48,6 +48,43 @@ export interface CatalogRule {
   yaml: string;
   /** Source type ids the rule was written for. */
   sources: string[];
+  /** The shipped version this text is; absent or null for a rule that is not shipped content. */
+  version?: number | null;
+  contentHash?: string | null;
+  /** SPDX id of the shipped rule's licence. */
+  license?: string | null;
+  sourceRepo?: string | null;
+  deprecated?: boolean;
+  /** The Sigma id of the rule replacing a deprecated one. */
+  supersededBy?: string | null;
+}
+
+/** How an installed detection stands against the shipped content; the alert list's `sigma_content`. */
+export type ContentState = "current" | "update_available" | "edited" | "deprecated" | "custom";
+
+/** Who wrote a rule; shown wherever its matches are. */
+export interface Attribution {
+  author: string;
+  license?: string | null;
+  source?: string | null;
+}
+
+/** A detection's update preview: both texts for the diff, and why a click would be refused. */
+export interface DetectionContent {
+  state: ContentState;
+  installed_version: number | null;
+  latest_version: number | null;
+  superseded_by: string | null;
+  superseded_by_title?: string;
+  installed_yaml: string;
+  latest_yaml?: string;
+  refusal?: string;
+}
+
+export interface UpdatedContent {
+  id: string;
+  version: number;
+  sql: string;
 }
 
 export interface CompiledSigma {
@@ -95,6 +132,7 @@ export interface DetectionEvidence {
   /** False when the firing predates stored groups and they were re-derived from its window. */
   stored: boolean;
   groups: EvidenceGroup[];
+  attribution?: Attribution;
   error?: string;
 }
 
@@ -154,6 +192,8 @@ export interface SigmaCompileResponse {
 
 export interface SigmaCatalog {
   rules: CatalogRule[];
+  /** Never offered for install; listed so detections installed from them can be flagged. */
+  deprecated?: CatalogRule[];
   errors: { message: string; yaml: string }[];
 }
 
@@ -348,6 +388,15 @@ const securitySigma = {
     http().put<UpdatedDetection>(
       `/api/${org}/security/detections/${encodeURIComponent(alertId)}`,
       body,
+    ),
+  detectionContent: (org: string, alertId: string) =>
+    http().get<DetectionContent>(
+      `/api/${org}/security/detections/${encodeURIComponent(alertId)}/content`,
+    ),
+  /** Refused with 409 when the detection was edited, is deprecated or is already current. */
+  updateDetectionContent: (org: string, alertId: string) =>
+    http().put<UpdatedContent>(
+      `/api/${org}/security/detections/${encodeURIComponent(alertId)}/content`,
     ),
   previewDetection: (org: string, body: DetectionPreviewRequest) =>
     http().post<DetectionPreview>(`/api/${org}/security/detections/preview`, body),

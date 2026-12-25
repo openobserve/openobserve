@@ -2,8 +2,14 @@
 
 import type { DetectionRow } from "@/composables/security/useSiemDetections";
 import { isErrorOutcome } from "@/utils/alerts/runOutcome";
-import type { ApplicableRule, CatalogRule, CompiledSigma } from "@/services/securitySigma";
+import type {
+  ApplicableRule,
+  CatalogRule,
+  CompiledSigma,
+  ContentState,
+} from "@/services/securitySigma";
 import type { SourceType } from "@/services/securitySources";
+import { detectionAlertName } from "@/utils/security/detection";
 
 /** Sigma ids already running as a SIEM detection, with the detections using each. */
 export function installedBySigmaId(rows: DetectionRow[]): Map<string, DetectionRow[]> {
@@ -162,4 +168,134 @@ export function detectionState(alert: Record<string, any>): DetectionState {
   // The rule matched but its notification never landed, so nobody was told.
   if (alert.last_outcome === "notify_failed") return "notifyFailing";
   return "enabled";
+}
+
+const CONTENT_STATES: ContentState[] = [
+  "current",
+  "update_available",
+  "edited",
+  "deprecated",
+  "custom",
+];
+
+/** The server's `sigma_content` state for a detection; a server that predates it sends none. */
+export function contentStateOf(row: DetectionRow): ContentState | null {
+  const value = row.alert.context_attributes?.sigma_content;
+  return (CONTENT_STATES as unknown[]).includes(value) ? (value as ContentState) : null;
+}
+
+/** The released version the detection runs; unrecorded installs came from v1. */
+export function installedVersionOf(row: DetectionRow): number {
+  const n = Number(row.alert.context_attributes?.sigma_version);
+  return Number.isInteger(n) && n > 0 ? n : 1;
+}
+
+/** An edited detection still has a newer version to offer, as a separate detection. */
+export function hasNewerVersion(row: DetectionRow, latest: number | null | undefined): boolean {
+  const state = contentStateOf(row);
+  if (state === "update_available") return true;
+  return state === "edited" && !!latest && latest > installedVersionOf(row);
+}
+
+export type ContentBadge = "deprecated" | "update" | "edited";
+
+/** The one badge a rule shows for its detections: deprecated, then an update, then an edit. */
+export function contentBadge(
+  rows: DetectionRow[],
+  latest: number | null | undefined,
+): ContentBadge | null {
+  if (rows.some((r) => contentStateOf(r) === "deprecated")) return "deprecated";
+  if (rows.some((r) => hasNewerVersion(r, latest))) return "update";
+  if (rows.some((r) => contentStateOf(r) === "edited")) return "edited";
+  return null;
+}
+
+/** Detections of a rule that the Content page should offer a review for. */
+export function needsReview(
+  rows: DetectionRow[],
+  latest: number | null | undefined,
+): DetectionRow[] {
+  return rows.filter((r) => contentStateOf(r) === "deprecated" || hasNewerVersion(r, latest));
+}
+
+/** The fork keeps the edited detection, so the new one needs a name of its own. */
+export function forkDetectionName(title: string, version: number, stream: string): string {
+  return detectionAlertName(`${title} v${version}`, stream);
+}
+
+export interface DiffLine {
+  kind: "same" | "added" | "removed";
+  text: string;
+}
+
+/** Past this many line pairs the diff shows every line as replaced instead of aligning them. */
+const MAX_DIFF_CELLS = 1_000_000;
+
+/** A line diff by longest common subsequence; rule files are short enough to align whole. */
+export function yamlLineDiff(before: string, after: string): DiffLine[] {
+  const a = before.replace(/\s+$/, "").split("\n");
+  const b = after.replace(/\s+$/, "").split("\n");
+  if (a.length * b.length > MAX_DIFF_CELLS) {
+    return [
+      ...a.map((text) => ({ kind: "removed" as const, text })),
+      ...b.map((text) => ({ kind: "added" as const, text })),
+    ];
+  }
+  const width = b.length + 1;
+  const lcs = new Uint32Array((a.length + 1) * width);
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      lcs[i * width + j] =
+        a[i] === b[j]
+          ? lcs[(i + 1) * width + j + 1] + 1
+          : Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1]);
+    }
+  }
+  const out: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      out.push({ kind: "same", text: a[i] });
+      i++;
+      j++;
+    } else if (lcs[(i + 1) * width + j] >= lcs[i * width + j + 1]) {
+      out.push({ kind: "removed", text: a[i++] });
+    } else {
+      out.push({ kind: "added", text: b[j++] });
+    }
+  }
+  while (i < a.length) out.push({ kind: "removed", text: a[i++] });
+  while (j < b.length) out.push({ kind: "added", text: b[j++] });
+  return out;
+}
+
+export type DiffRow = DiffLine | { kind: "folded"; count: number };
+
+/** Unchanged runs longer than twice the context fold into one row, so the change stays in view. */
+export function foldDiff(lines: DiffLine[], context = 3): DiffRow[] {
+  const out: DiffRow[] = [];
+  let run: DiffLine[] = [];
+  const flush = (atStart: boolean, atEnd: boolean) => {
+    const keepHead = atStart ? 0 : context;
+    const keepTail = atEnd ? 0 : context;
+    if (run.length > keepHead + keepTail + 1) {
+      out.push(...run.slice(0, keepHead));
+      out.push({ kind: "folded", count: run.length - keepHead - keepTail });
+      out.push(...run.slice(run.length - keepTail));
+    } else {
+      out.push(...run);
+    }
+    run = [];
+  };
+  for (const line of lines) {
+    if (line.kind === "same") {
+      run.push(line);
+      continue;
+    }
+    flush(out.length === 0, false);
+    out.push(line);
+  }
+  flush(out.length === 0, true);
+  return out;
 }
