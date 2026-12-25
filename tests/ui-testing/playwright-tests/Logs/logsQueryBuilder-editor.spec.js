@@ -272,6 +272,8 @@ test.describe("Logs Query Builder - Query Mode Toggle", () => {
 
         await pm.logsPage.disableSqlModeIfNeeded();
         await pm.logsPage.setQueryEditorContent("code = '200'");
+        // Build reads its WHERE from search state, which drops editor commits while stream fields load.
+        await pm.logsPage.waitForSearchQueryCommitted("code = '200'");
 
         await pm.logsPage.clickBuildToggle();
         await pm.logsPage.waitForBuildTabLoaded();
