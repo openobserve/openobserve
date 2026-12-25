@@ -1,0 +1,12 @@
+appId: ${APP_ID}
+---
+- launchApp:
+    stopApp: true
+- assertVisible: "O2 Coexist"
+- tapOn: "Crash"
+- waitForAnimationToEnd:
+    timeout: 4000
+# Crash reports are sent on the next launch.
+- launchApp:
+    stopApp: true
+- assertVisible: "O2 Coexist"
