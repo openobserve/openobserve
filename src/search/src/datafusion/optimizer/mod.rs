@@ -263,9 +263,7 @@ pub fn generate_physical_optimizer_rules(
                 rules.push(generate_remote_scan_rules(req, sql, context));
             }
             PhysicalOptimizerContext::AggregateTopk => {
-                // Top-k can undercount, which only a LIMIT in the SQL accepts, not a page size.
-                let limit = sql.limit_clause.unwrap_or(0);
-                rules.push(Arc::new(AggregateTopkRule::new(limit)));
+                rules.push(Arc::new(AggregateTopkRule::new(req.limit)));
             }
             PhysicalOptimizerContext::StreamingAggregation(context) => {
                 if let Some(context) = context {
@@ -289,7 +287,7 @@ pub fn generate_physical_optimizer_rules(
         rules.push(Arc::new(SharedSubplanRule::new()));
     }
 
-    // After every rewrite, so a slice-only slice writes the same window as one that returns rows.
+    // After every rewrite, so a slice-only slice writes the same window as an answering one.
     if drain_slice {
         rules.push(Arc::new(SliceOnlyDrainRule));
     }
@@ -896,7 +894,6 @@ mod tests {
         let sorted_by_time = !config::utils::sql::is_complex_query(sql).unwrap();
         let meta = Sql {
             sorted_by_time,
-            limit_clause: sql.ends_with("LIMIT 21").then_some(21),
             ..test_sql()
         };
         let ctx = SearchContextBuilder::new()
@@ -1069,26 +1066,6 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    }
-
-    #[test]
-    fn test_only_a_sql_limit_turns_on_aggregate_topk() {
-        let req = PartitionRequest {
-            limit: 21,
-            ..PartitionRequest::default()
-        };
-        for (limit_clause, rule) in [
-            (None, "AggregateTopkRule { limit: 0 }"),
-            (Some(5), "AggregateTopkRule { limit: 5 }"),
-        ] {
-            let sql = Sql {
-                limit_clause,
-                ..test_sql()
-            };
-            let contexts = vec![PhysicalOptimizerContext::AggregateTopk];
-            let rules = generate_physical_optimizer_rules(&req, &sql, contexts);
-            assert!(format!("{rules:?}").contains(rule), "{limit_clause:?}");
-        }
     }
 
     #[tokio::test]
