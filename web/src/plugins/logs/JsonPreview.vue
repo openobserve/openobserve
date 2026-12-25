@@ -1,6 +1,6 @@
 <template>
   <div>
-    <div class="copy-log-btn flex justify-start px-3 pb-1">
+    <div class="copy-log-btn flex justify-start px-3 pb-1 max-md:flex-wrap">
       <AppTabs
         v-if="filteredTabs.length"
         class="border-card-glass-border rounded-default me-2 mb-1.5 h-fit overflow-hidden border-s border-e border-t border-solid"
