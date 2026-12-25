@@ -19,11 +19,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     class="rounded-default border-border-default mt-4 border p-3"
     data-test="error-session-replay-card"
   >
-    <div class="flex items-center justify-between gap-2">
+    <div class="flex items-center justify-between gap-2 max-md:flex-wrap">
       <div class="min-w-0">
         <h4>{{ t("rum.sessionReplay") }}</h4>
         <small data-test="error-session-replay-hint">{{ t("rum.replayAtFailureHint") }}</small>
-        <div class="mt-1.5 flex">
+        <div class="mt-1.5 flex min-w-0 max-md:flex-wrap">
           <template v-for="(value, tag) in getSessionTags" :key="tag">
             <ErrorTag :tag="{ key: tag, value }" />
           </template>
