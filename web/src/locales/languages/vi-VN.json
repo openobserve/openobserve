@@ -20887,6 +20887,7 @@
       "annotate": {
         "button": "Thêm vào hàng đợi gán nhãn",
         "success": "Đã thêm vào {queue}",
+        "alreadyQueued": "Đã được thêm vào {queue} trước đó",
         "error": "Không thể thêm mục này vào hàng đợi gán nhãn"
       },
       "dataset": {
@@ -20972,6 +20973,9 @@
         "manageQueues": "Quản lý hàng đợi gán nhãn"
       },
       "addSuccess": "Đã thêm vào {queue} — dòng vẫn ở trong Discovery và hàng đợi gán nhãn theo dõi trạng thái đánh giá của dòng đó.",
+      "addSuccessWithSkipped": "Đã thêm {enqueued} vào {queue} ({skipped} đã có trong hàng đợi).",
+      "addAlreadyQueued": "Tất cả {count} mục đã chọn đều đã có trong {queue}.",
+      "addPartial": "Đã thêm {enqueued} vào {queue}, {skipped} đã có trong hàng đợi, {failed} thất bại.",
       "addError": "Không thể thêm các mục vào hàng đợi gán nhãn",
       "openQueue": "Mở hàng đợi gán nhãn",
       "queuesError": "Không thể tải hàng đợi gán nhãn"

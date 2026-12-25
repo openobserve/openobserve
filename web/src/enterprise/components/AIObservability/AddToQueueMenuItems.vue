@@ -35,7 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <ODropdownItem
         v-for="queue in queues"
         :key="queue.id"
-        :disabled="!accepts(queue)"
+        :disabled="disabled || !accepts(queue)"
         :data-test="`add-to-queue-menu-item-${queue.id}`"
         @select="onSelect(queue)"
       >
@@ -86,8 +86,9 @@ const props = withDefaults(
     scope: DiscoveryScope;
     queues: LlmQueue[];
     loading?: boolean;
+    disabled?: boolean;
   }>(),
-  { loading: false },
+  { loading: false, disabled: false },
 );
 
 const emit = defineEmits<{

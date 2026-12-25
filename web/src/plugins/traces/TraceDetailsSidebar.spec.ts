@@ -3426,7 +3426,7 @@ describe("TraceDetailsSidebar — add span to queue", () => {
   const QUEUE = '[data-test="queue-submenu-stub"]';
   const queueStub = {
     AddToQueueSubmenu: {
-      props: ["scope", "queues", "loading", "label"],
+      props: ["scope", "queues", "loading", "disabled", "label"],
       emits: ["open", "select"],
       template: '<div data-test="queue-submenu-stub" :data-label="label" />',
     },
@@ -3455,7 +3455,9 @@ describe("TraceDetailsSidebar — add span to queue", () => {
 
   it("loads the queues once and adds the span itself, so a closing menu can't drop the add", async () => {
     const listSpy = vi.spyOn(llmQueuesService, "list").mockResolvedValue([SAFETY_QUEUE]);
-    const addSpy = vi.spyOn(llmDiscoveryService, "addToQueue").mockResolvedValue(1);
+    const addSpy = vi
+      .spyOn(llmDiscoveryService, "addToQueue")
+      .mockResolvedValue({ enqueued: 1, skipped: 0, errors: [] });
     const w = mountSidebar({ showAnnotateButtons: true }, queueStub);
     const submenu = w.findComponent(queueStub.AddToQueueSubmenu);
 
@@ -3467,7 +3469,10 @@ describe("TraceDetailsSidebar — add span to queue", () => {
     expect(submenu.props("queues")).toEqual([SAFETY_QUEUE]);
 
     submenu.vm.$emit("select", SAFETY_QUEUE);
+    await w.vm.$nextTick();
+    expect(submenu.props("disabled")).toBe(true);
     await flushPromises();
+    expect(submenu.props("disabled")).toBe(false);
     expect(addSpy).toHaveBeenCalledWith("test-org", "q1", [
       {
         scope: "span",

@@ -9,6 +9,7 @@ use std::collections::HashSet;
 
 use axum::{
     extract::{Path, Query},
+    http::StatusCode,
     response::Response,
 };
 use config::{meta::stream::StreamType, utils::str::into_ofga_supported_format};
@@ -16,10 +17,17 @@ use db::authz::{list_permitted_objects, remove_ownership, set_ownership};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     auth::{UserEmail, is_ofga_object_visible},
-    authz::{StreamPermissionResourceType, try_check_stream_permissions},
+    authz::{
+        StreamAccessChecker, StreamPermissionResourceType,
+        list::{
+            SITE_ANNOTATION_QUEUES, Scope, StreamSet, authz_unavailable_response, readable_streams,
+        },
+        try_check_stream_permissions,
+    },
     llm_evaluations::annotation_queues::{
-        self, AnnotationQueue, AnnotationQueueError, AnnotationQueueItem,
-        ListAnnotationQueueItemsFilter, PinnedScoreConfig,
+        self, AnnotationQueue, AnnotationQueueError, AnnotationQueueItem, BatchItemError,
+        EnqueueAnnotationQueueItem, ListAnnotationQueueItemsFilter, PinnedScoreConfig,
+        ResolvedBatchEnqueueItem,
     },
     self_reporting::llm_scores_writer,
 };
@@ -30,19 +38,23 @@ use crate::{
         annotation_queues::{
             AnnotationQueueItemDetailResponseBody, AnnotationQueueItemResponseBody,
             AnnotationQueueItemSelectionRequestBody, AnnotationQueueResponseBody,
-            ArchiveAnnotationQueueItemsResponseBody, ClearAnnotationQueueItemsResponseBody,
-            CreateAnnotationQueueRequestBody, EnqueueAnnotationQueueItemRequestBody,
-            ListAnnotationQueueItemsQuery, ListAnnotationQueueItemsResponseBody,
-            ListAnnotationQueuesResponseBody, ListQueueReviewsResponseBody,
+            ArchiveAnnotationQueueItemsResponseBody, BatchEnqueueAnnotationQueueItemsRequestBody,
+            BatchEnqueueAnnotationQueueItemsResponseBody, BatchEnqueueItemErrorResponseBody,
+            ClearAnnotationQueueItemsResponseBody, CreateAnnotationQueueRequestBody,
+            EnqueueAnnotationQueueItemRequestBody, ListAnnotationQueueItemsQuery,
+            ListAnnotationQueueItemsResponseBody, ListAnnotationQueuesResponseBody,
+            ListQueueReviewsResponseBody, MAX_BATCH_ENQUEUE_ITEMS,
             ReviewAnnotationQueueItemRequestBody, UpdateAnnotationQueueRequestBody,
         },
         annotations::AnnotateResponseBody,
     },
 };
 
+pub const MAX_BATCH_ENQUEUE_BODY_BYTES: usize = 1024 * 1024;
+
 /// If `err`'s root cause is a retryable search-admission error (cancellation or
-/// ratelimit), return the 429 response it should map to instead of a 500.
-fn retryable_search_error_response(err: &anyhow::Error) -> Option<Response> {
+/// ratelimit), return the 429 message it should map to instead of a 500.
+fn retryable_search_error_message(err: &anyhow::Error) -> Option<String> {
     let infra::errors::Error::ErrorCode(code) = err.downcast_ref::<infra::errors::Error>()? else {
         return None;
     };
@@ -51,52 +63,76 @@ fn retryable_search_error_response(err: &anyhow::Error) -> Option<Response> {
         infra::errors::ErrorCodes::SearchCancelQuery(_)
             | infra::errors::ErrorCodes::RatelimitExceeded(_)
     )
-    .then(|| MetaHttpResponse::too_many_requests(code.get_message()))
+    .then(|| code.get_message())
 }
 
-fn annotation_queue_error_response(value: AnnotationQueueError) -> Response {
+fn annotation_queue_error_parts(value: AnnotationQueueError) -> (StatusCode, String) {
     match value {
         AnnotationQueueError::Database(err) => {
             log::error!("[AnnotationQueue] internal error: {err}");
-            MetaHttpResponse::internal_error("Internal server error")
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal server error".to_string(),
+            )
         }
         AnnotationQueueError::Publish(err) => {
             log::error!("[AnnotationQueue] failed to publish review Scores: {err}");
-            MetaHttpResponse::internal_error("Failed to publish review Scores")
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to publish review Scores".to_string(),
+            )
         }
         AnnotationQueueError::Search(err) => {
-            if let Some(response) = retryable_search_error_response(&err) {
+            if let Some(message) = retryable_search_error_message(&err) {
                 log::warn!(
                     "[AnnotationQueue] Workbench Scores query cancelled/rate-limited: {err}"
                 );
-                return response;
+                return (StatusCode::TOO_MANY_REQUESTS, message);
             }
             log::error!("[AnnotationQueue] failed to query Workbench Scores: {err}");
-            MetaHttpResponse::internal_error("Failed to query Workbench Scores")
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to query Workbench Scores".to_string(),
+            )
         }
         AnnotationQueueError::MalformedReviewScore(err) => {
             log::error!("[AnnotationQueue] malformed review Score: {err}");
-            MetaHttpResponse::internal_error("Malformed review Score")
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Malformed review Score".to_string(),
+            )
         }
         AnnotationQueueError::MalformedMachineScore(err) => {
             log::error!("[AnnotationQueue] malformed machine Score: {err}");
-            MetaHttpResponse::internal_error("Malformed machine Score")
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Malformed machine Score".to_string(),
+            )
         }
         AnnotationQueueError::QueueItemSourceStreamNotFound => {
             log::error!("[AnnotationQueue] Queue Item has no machine Score source stream");
-            MetaHttpResponse::internal_error("Queue Item source stream not found")
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Queue Item source stream not found".to_string(),
+            )
         }
         AnnotationQueueError::AmbiguousQueueItemSourceStream => {
             log::error!("[AnnotationQueue] Queue Item resolves to multiple source streams");
-            MetaHttpResponse::internal_error("Queue Item source stream is ambiguous")
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Queue Item source stream is ambiguous".to_string(),
+            )
         }
         AnnotationQueueError::Hydration(err) => {
-            if let Some(response) = retryable_search_error_response(&err) {
+            if let Some(message) = retryable_search_error_message(&err) {
                 log::warn!("[AnnotationQueue] Queue Item hydration cancelled/rate-limited: {err}");
-                return response;
+                return (StatusCode::TOO_MANY_REQUESTS, message);
             }
             log::error!("[AnnotationQueue] failed to hydrate Queue Item: {err}");
-            MetaHttpResponse::internal_error("Failed to hydrate Queue Item")
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to hydrate Queue Item".to_string(),
+            )
         }
         error @ (AnnotationQueueError::MissingName
         | AnnotationQueueError::MissingScoreConfigs
@@ -110,21 +146,38 @@ fn annotation_queue_error_response(value: AnnotationQueueError) -> Response {
         | AnnotationQueueError::MissingQueueItemIds
         | AnnotationQueueError::InvalidQueueItemIds
         | AnnotationQueueError::DuplicateQueueItemIds
-        | AnnotationQueueError::Annotation(_)) => MetaHttpResponse::bad_request(error),
+        | AnnotationQueueError::Annotation(_)) => (StatusCode::BAD_REQUEST, error.to_string()),
         error @ AnnotationQueueError::InvalidScoreConfigRowIds(_) => {
-            MetaHttpResponse::bad_request(error)
+            (StatusCode::BAD_REQUEST, error.to_string())
         }
         error @ AnnotationQueueError::DuplicateLogicalScoreConfig { .. } => {
-            MetaHttpResponse::bad_request(error)
+            (StatusCode::BAD_REQUEST, error.to_string())
         }
-        AnnotationQueueError::NotFound => MetaHttpResponse::not_found("Annotation Queue not found"),
-        AnnotationQueueError::QueueItemNotFound => {
-            MetaHttpResponse::not_found("Annotation Queue Item not found")
-        }
+        AnnotationQueueError::NotFound => (
+            StatusCode::NOT_FOUND,
+            "Annotation Queue not found".to_string(),
+        ),
+        AnnotationQueueError::QueueItemNotFound => (
+            StatusCode::NOT_FOUND,
+            "Annotation Queue Item not found".to_string(),
+        ),
         error @ (AnnotationQueueError::DuplicateName
         | AnnotationQueueError::StaleBindings
         | AnnotationQueueError::ArchivedQueueItem
-        | AnnotationQueueError::QueueItemAlreadyQueued) => MetaHttpResponse::conflict(error),
+        | AnnotationQueueError::QueueItemAlreadyQueued) => {
+            (StatusCode::CONFLICT, error.to_string())
+        }
+    }
+}
+
+fn annotation_queue_error_response(value: AnnotationQueueError) -> Response {
+    let (status, message) = annotation_queue_error_parts(value);
+    match status {
+        StatusCode::BAD_REQUEST => MetaHttpResponse::bad_request(message),
+        StatusCode::NOT_FOUND => MetaHttpResponse::not_found(message),
+        StatusCode::CONFLICT => MetaHttpResponse::conflict(message),
+        StatusCode::TOO_MANY_REQUESTS => MetaHttpResponse::too_many_requests(message),
+        _ => MetaHttpResponse::internal_error(message),
     }
 }
 
@@ -306,6 +359,91 @@ fn hide_unreadable_previews(
     items
 }
 
+fn validate_batch_enqueue_len(len: usize) -> Result<(), Response> {
+    if len == 0 {
+        return Err(MetaHttpResponse::bad_request("items cannot be empty"));
+    }
+    if len > MAX_BATCH_ENQUEUE_ITEMS {
+        return Err(MetaHttpResponse::bad_request(format!(
+            "Cannot enqueue more than {MAX_BATCH_ENQUEUE_ITEMS} items in a single batch"
+        )));
+    }
+    Ok(())
+}
+
+async fn readable_traces_streams_with(
+    checker: &dyn StreamAccessChecker,
+    org_id: &str,
+    user_id: &str,
+    streams: HashSet<String>,
+) -> Result<Option<HashSet<String>>, Response> {
+    if streams.is_empty() {
+        return Ok(None);
+    }
+    let wanted: StreamSet = streams
+        .into_iter()
+        .map(|name| (StreamType::Traces, name))
+        .collect();
+    readable_streams(
+        checker,
+        SITE_ANNOTATION_QUEUES,
+        user_id,
+        org_id,
+        wanted,
+        &Scope::every(),
+    )
+    .await
+    .map(|allowed| allowed.map(|set| set.into_iter().map(|(_, name)| name).collect()))
+    .map_err(authz_unavailable_response)
+}
+
+fn partition_authorized_batch_items(
+    items: Vec<ResolvedBatchEnqueueItem>,
+    readable: Option<&HashSet<String>>,
+) -> (
+    Vec<ResolvedBatchEnqueueItem>,
+    Vec<BatchEnqueueItemErrorResponseBody>,
+) {
+    let mut authorized = Vec::with_capacity(items.len());
+    let mut denied = Vec::new();
+    for item in items {
+        if readable.is_none_or(|allowed| allowed.contains(item.source_stream())) {
+            authorized.push(item);
+        } else {
+            denied.push(BatchEnqueueItemErrorResponseBody {
+                index: item.index(),
+                ref_type: item.ref_type().to_string(),
+                ref_id: item.ref_id().to_string(),
+                status: StatusCode::FORBIDDEN.as_u16(),
+                error: format!(
+                    "Read access to traces stream '{}' is required to add this item",
+                    item.source_stream()
+                ),
+            });
+        }
+    }
+    (authorized, denied)
+}
+
+fn batch_item_error(
+    index: usize,
+    ref_type: String,
+    ref_id: String,
+    err: BatchItemError,
+) -> BatchEnqueueItemErrorResponseBody {
+    let (status, error) = match err {
+        BatchItemError::AlreadyArchived => (StatusCode::CONFLICT, err.to_string()),
+        BatchItemError::Queue(err) => annotation_queue_error_parts(err),
+    };
+    BatchEnqueueItemErrorResponseBody {
+        index,
+        ref_type,
+        ref_id,
+        status: status.as_u16(),
+        error,
+    }
+}
+
 /// EnqueueAnnotationQueueItem
 #[utoipa::path(
     post,
@@ -359,6 +497,101 @@ pub async fn enqueue_annotation_queue_item(
         Ok(item) => MetaHttpResponse::json(AnnotationQueueItemResponseBody::from(item)),
         Err(err) => annotation_queue_error_response(err),
     }
+}
+
+/// EnqueueAnnotationQueueItemsBatch
+#[utoipa::path(
+    post,
+    path = "/{org_id}/annotation_queues/{queue_id}/items/batch",
+    context_path = "/api",
+    tag = "AnnotationQueues",
+    operation_id = "EnqueueAnnotationQueueItemsBatch",
+    summary = "Add a batch of discovered items to an Annotation Queue",
+    description = "Adds up to 500 discovered spans, traces, or sessions to one Annotation Queue in a single request, performing one queue visibility check and one traces stream list check.",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("queue_id" = String, Path, description = "Destination Annotation Queue ID"),
+    ),
+    request_body(content = inline(BatchEnqueueAnnotationQueueItemsRequestBody), description = "Discovered item references"),
+    responses(
+        (status = 200, body = inline(BatchEnqueueAnnotationQueueItemsResponseBody)),
+        (status = 400, description = "Bad Request", body = ()),
+        (status = 403, description = "One or more Queue Score Configs are not accessible", body = ()),
+        (status = 404, description = "Annotation Queue not found", body = ()),
+    ),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "create"}))),
+)]
+pub async fn enqueue_annotation_queue_items_batch(
+    Path((org_id, queue_id)): Path<(String, String)>,
+    Headers(user): Headers<UserEmail>,
+    axum::Json(body): axum::Json<BatchEnqueueAnnotationQueueItemsRequestBody>,
+) -> Response {
+    if let Err(response) = validate_batch_enqueue_len(body.items.len()) {
+        return response;
+    }
+    let queue = match ensure_annotation_queue_score_configs_visible(
+        &org_id,
+        &user.user_id,
+        &queue_id,
+    )
+    .await
+    {
+        Ok(queue) => queue,
+        Err(response) => return response,
+    };
+    let items: Vec<EnqueueAnnotationQueueItem> = body.items.into_iter().map(Into::into).collect();
+    let resolved =
+        match annotation_queues::resolve_enqueue_items_batch(&org_id, &queue, items).await {
+            Ok(resolved) => resolved,
+            Err(err) => return annotation_queue_error_response(err),
+        };
+    let distinct_streams: HashSet<String> = resolved
+        .items
+        .iter()
+        .map(|item| item.source_stream().to_string())
+        .collect();
+    let checker = openobserve_core::authz::active_checker();
+    let readable = match readable_traces_streams_with(
+        checker.as_ref(),
+        &org_id,
+        &user.user_id,
+        distinct_streams,
+    )
+    .await
+    {
+        Ok(readable) => readable,
+        Err(response) => return response,
+    };
+
+    let mut errors: Vec<BatchEnqueueItemErrorResponseBody> = resolved
+        .errors
+        .into_iter()
+        .map(|err| batch_item_error(err.index, err.ref_type, err.ref_id, err.error))
+        .collect();
+    let (authorized, denied) = partition_authorized_batch_items(resolved.items, readable.as_ref());
+    errors.extend(denied);
+
+    let insert_outcome =
+        match annotation_queues::insert_enqueue_items_batch(&org_id, &queue_id, authorized).await {
+            Ok(outcome) => outcome,
+            Err(err) => return annotation_queue_error_response(err),
+        };
+    for err in insert_outcome.errors {
+        errors.push(batch_item_error(
+            err.index,
+            err.ref_type,
+            err.ref_id,
+            err.error,
+        ));
+    }
+    errors.sort_by_key(|err| err.index);
+
+    MetaHttpResponse::json(BatchEnqueueAnnotationQueueItemsResponseBody {
+        enqueued: insert_outcome.enqueued,
+        skipped: insert_outcome.skipped,
+        errors,
+    })
 }
 
 /// GetAnnotationQueueItem
@@ -971,5 +1204,133 @@ mod tests {
             .as_u16(),
             500
         );
+    }
+
+    #[test]
+    fn validates_batch_enqueue_item_count() {
+        assert_eq!(
+            validate_batch_enqueue_len(0).unwrap_err().status().as_u16(),
+            400
+        );
+        assert!(validate_batch_enqueue_len(1).is_ok());
+        assert!(validate_batch_enqueue_len(MAX_BATCH_ENQUEUE_ITEMS).is_ok());
+        assert_eq!(
+            validate_batch_enqueue_len(MAX_BATCH_ENQUEUE_ITEMS + 1)
+                .unwrap_err()
+                .status()
+                .as_u16(),
+            400
+        );
+    }
+
+    #[tokio::test]
+    async fn authorizes_batch_traces_streams_via_shared_list_helper_and_surfaces_outages() {
+        use openobserve_core::authz::{
+            FakeStreamChecker, TypedStream,
+            list::{ListMode, UnavailableReason},
+            unavailable::AUTHZ_HEADER,
+        };
+
+        let fake = FakeStreamChecker::default();
+        let user = "annotator@example.com";
+        fake.set_role("org-1", user, "user");
+        fake.set_list_mode(user, ListMode::On);
+        fake.grant_read(
+            user,
+            &TypedStream {
+                org_id: "org-1".to_string(),
+                stream_type: StreamType::Traces,
+                name: "s1".to_string(),
+            },
+        );
+
+        let allowed = readable_traces_streams_with(
+            &fake,
+            "org-1",
+            user,
+            HashSet::from(["s1".to_string(), "s2".to_string()]),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(allowed.contains("s1"));
+        assert!(!allowed.contains("s2"));
+
+        assert!(
+            readable_traces_streams_with(&fake, "org-1", user, HashSet::new())
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        fake.fail_list_once(user, UnavailableReason::Timeout);
+        let outage =
+            readable_traces_streams_with(&fake, "org-1", user, HashSet::from(["s1".to_string()]))
+                .await
+                .unwrap_err();
+        assert_eq!(outage.status().as_u16(), 503);
+        assert_eq!(
+            outage
+                .headers()
+                .get(AUTHZ_HEADER)
+                .and_then(|v| v.to_str().ok()),
+            Some("unavailable")
+        );
+    }
+
+    #[test]
+    fn maps_and_sanitizes_batch_item_errors() {
+        let client_err = batch_item_error(
+            4,
+            "span".to_string(),
+            "span-9".to_string(),
+            AnnotationQueueError::InvalidQueueItemScope("run".to_string()).into(),
+        );
+        assert_eq!(client_err.index, 4);
+        assert_eq!(client_err.ref_type, "span");
+        assert_eq!(client_err.ref_id, "span-9");
+        assert_eq!(client_err.status, 400);
+        assert!(client_err.error.contains("run"));
+
+        let db_err = batch_item_error(
+            1,
+            "trace".to_string(),
+            "trace-1".to_string(),
+            AnnotationQueueError::Database(sea_orm::DbErr::Custom("secret sql detail".to_string()))
+                .into(),
+        );
+        assert_eq!(db_err.status, 500);
+        assert_eq!(db_err.error, "Internal server error");
+        assert!(!db_err.error.contains("secret sql detail"));
+
+        let search_err = batch_item_error(
+            2,
+            "trace".to_string(),
+            "trace-2".to_string(),
+            AnnotationQueueError::Search(anyhow::anyhow!("internal table password")).into(),
+        );
+        assert_eq!(search_err.status, 500);
+        assert_eq!(search_err.error, "Failed to query Workbench Scores");
+        assert!(!search_err.error.contains("password"));
+
+        let throttled = batch_item_error(
+            3,
+            "trace".to_string(),
+            "trace-3".to_string(),
+            AnnotationQueueError::Search(anyhow::anyhow!(infra::errors::Error::ErrorCode(
+                infra::errors::ErrorCodes::SearchCancelQuery("canceled".to_string())
+            )))
+            .into(),
+        );
+        assert_eq!(throttled.status, 429);
+
+        let archived = batch_item_error(
+            5,
+            "trace".to_string(),
+            "trace-archived".to_string(),
+            BatchItemError::AlreadyArchived,
+        );
+        assert_eq!(archived.status, 409);
+        assert_eq!(archived.error, "Item is archived in this Annotation Queue");
     }
 }

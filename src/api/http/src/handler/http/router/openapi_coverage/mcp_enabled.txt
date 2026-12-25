@@ -114,6 +114,7 @@ all EnableSlo
 all EndAlertLease
 ent EndRemoteTaskSigningGrace
 ent EnqueueAnnotationQueueItem
+ent EnqueueAnnotationQueueItemsBatch
 ent EnsureScoreConfig
 all ExportAlert
 all ExtendAlertLease

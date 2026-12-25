@@ -1521,9 +1521,12 @@
       "vsValue": "495188eddbc3b6e4"
     },
     "discovery": {
+      "addAlreadyQueued": "4e934a01692e407f",
       "addError": "79011d92bab0e8a3",
+      "addPartial": "3d7de68ce0fe5f40",
       "addSelectedToQueue": "49458bf5769b5a37",
       "addSuccess": "0cce28d459c73bc4",
+      "addSuccessWithSkipped": "51f0be007d49b507",
       "addToQueueMenu": {
         "accepts": "752edc9a6c7c7a6a",
         "dimensions": "69a6155c1816c3db",
@@ -2865,6 +2868,7 @@
     "title": "207a795d37dc4181",
     "traceActions": {
       "annotate": {
+        "alreadyQueued": "272cfc860199e514",
         "button": "6a9590e42a2d6e4a",
         "error": "57f65c2af5866d0b",
         "success": "91af2d3b27c2f435"

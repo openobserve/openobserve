@@ -20887,6 +20887,7 @@
       "annotate": {
         "button": "어노테이션 큐에 추가",
         "success": "{queue}에 추가됨",
+        "alreadyQueued": "이미 {queue}에 추가됨",
         "error": "이 항목을 어노테이션 큐에 추가하지 못했습니다"
       },
       "dataset": {
@@ -20972,6 +20973,9 @@
         "manageQueues": "어노테이션 큐 관리"
       },
       "addSuccess": "{queue}에 추가했습니다 — 행은 Discovery에 그대로 남고, 어노테이션 큐가 검토 상태를 추적합니다.",
+      "addSuccessWithSkipped": "{enqueued}개를 {queue}에 추가했습니다 ({skipped}개는 이미 대기열에 있음).",
+      "addAlreadyQueued": "선택한 {count}개 항목이 모두 이미 {queue}에 있습니다.",
+      "addPartial": "{enqueued}개를 {queue}에 추가, {skipped}개는 이미 대기열에 있음, {failed}개 실패.",
       "addError": "항목을 어노테이션 큐에 추가하지 못했습니다",
       "openQueue": "어노테이션 큐 열기",
       "queuesError": "어노테이션 큐를 불러오지 못했습니다"

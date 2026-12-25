@@ -21,8 +21,10 @@
 // that enqueuing goes through one path for a row and for a bulk selection.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { queryClient } from "@/composables/query/queryClient";
+import { llmQueueKeys } from "@/services/llm-queues.service.querykeys";
 
-import { ref } from "vue";
+import { reactive, ref } from "vue";
 import type * as Vuex from "vuex";
 import { useStore } from "vuex";
 import {
@@ -135,9 +137,12 @@ vi.mock("@/lib/core/Table/OTable.vue", () => ({
     template: `<div class="o-table" :data-table-id="tableId" :data-total="totalCount"
       :data-page="currentPage" :data-pagination="pagination"
       :data-columns="(columns || []).map(c => c.id).join(',')">
+      <button data-test="o2-table-select-all"
+        @click="(data || []).length && $emit('update:selectedIds', data.map(r => r.targetId))" />
       <slot name="toolbar" /><slot name="selection-actions" /><slot name="footer-note" />
       <div v-for="row in data || []" class="o-row" @click="$emit('rowClick', row)">
-        <slot name="cell-trace" :row="row" /><slot name="cell-quality" :row="row" /></div></div>`,
+        <slot name="cell-trace" :row="row" /><slot name="cell-quality" :row="row" />
+        <slot name="cell-actions" :row="row" /></div></div>`,
   },
 }));
 
@@ -154,7 +159,7 @@ vi.mock("@/lib/forms/Select/OSelect.vue", () => ({
 vi.mock("@/enterprise/components/AIObservability/AddToQueueMenu.vue", () => ({
   default: {
     name: "AddToQueueMenu",
-    props: ["scope", "queues", "loading", "busy", "label", "variant", "dataTest"],
+    props: ["scope", "queues", "loading", "busy", "disabled", "label", "variant", "dataTest"],
     emits: ["select", "open"],
     template: `<button class="add-to-queue-menu" :data-scope="scope" :data-test="dataTest" />`,
   },
@@ -251,7 +256,7 @@ async function mountPage(features: Record<string, string> = {}) {
 beforeEach(() => {
   localStorage.clear();
   mockSearch.mockReset().mockResolvedValue(searchResult());
-  mockAddToQueue.mockReset().mockResolvedValue(1);
+  mockAddToQueue.mockReset().mockResolvedValue({ enqueued: 1, skipped: 0, errors: [] });
   mockListQueues.mockReset().mockResolvedValue([]);
   mockToast.mockReset();
   mockPush.mockReset();
@@ -604,7 +609,9 @@ describe("DiscoveryPage fetching", () => {
 });
 
 describe("DiscoveryPage add to queue", () => {
-  it("enqueues a single row and refetches", async () => {
+  it("enqueues a single row, invalidates queue cache once, and refetches", async () => {
+    mockAddToQueue.mockResolvedValueOnce({ enqueued: 1, skipped: 0, errors: [] });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries").mockClear();
     const wrapper = await mountPage();
     const row = (wrapper.vm as any).$.setupState.items[0];
 
@@ -612,13 +619,17 @@ describe("DiscoveryPage add to queue", () => {
     await flushPromises();
 
     expect(mockAddToQueue).toHaveBeenCalledWith("test-org", "q1", [row]);
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: llmQueueKeys.all("test-org") });
     expect(mockToast).toHaveBeenCalledWith(
       expect.objectContaining({ variant: "success", action: expect.anything() }),
     );
     expect(mockSearch).toHaveBeenCalledTimes(2);
+    invalidateSpy.mockRestore();
   });
 
-  it("enqueues a multi-row selection through the same path", async () => {
+  it("enqueues a multi-row selection through the same batch path", async () => {
+    mockAddToQueue.mockResolvedValueOnce({ enqueued: 2, skipped: 0, errors: [] });
     const wrapper = await mountPage();
     const state = (wrapper.vm as any).$.setupState;
     const rows = [state.items[0], { ...state.items[0], targetId: "trace-2" }];
@@ -626,7 +637,6 @@ describe("DiscoveryPage add to queue", () => {
     await state.addToQueue({ id: "q1", name: "Safety" }, rows);
     await flushPromises();
 
-    // One call carrying every row — the service fans out the per-item POSTs.
     expect(mockAddToQueue).toHaveBeenCalledTimes(1);
     expect(mockAddToQueue).toHaveBeenCalledWith("test-org", "q1", rows);
   });
@@ -693,6 +703,299 @@ describe("DiscoveryPage add to queue", () => {
 
     expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
     expect(mockSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves failed row selection and shows localized summary on partial item failures", async () => {
+    const row1 = searchResult().items[0];
+    const row2 = { ...row1, targetId: "trace-2" };
+    mockSearch.mockResolvedValue({ ...searchResult(), items: [row1, row2] });
+    mockAddToQueue.mockResolvedValueOnce({
+      enqueued: 1,
+      skipped: 0,
+      errors: [{ index: 1, refType: "trace", refId: "trace-2", status: 403, error: "denied" }],
+    });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries").mockClear();
+    const wrapper = await mountPage();
+    const state = (wrapper.vm as any).$.setupState;
+    state.selectedIds = ["trace-1", "trace-2"];
+
+    await state.addToQueue({ id: "q1", name: "Safety" }, [row1, row2]);
+    await flushPromises();
+
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variant: "error",
+        message: "Added 1 to Safety, 0 already queued, 1 failed.",
+      }),
+    );
+    expect(state.selectedIds).toEqual(["trace-2"]);
+    invalidateSpy.mockRestore();
+  });
+
+  it.each([
+    [1, "Already added to Safety"],
+    [2, "All 2 selected items are already in Safety."],
+  ])("says so when all %i items were already queued", async (count, message) => {
+    mockAddToQueue.mockResolvedValueOnce({ enqueued: 0, skipped: count, errors: [] });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries").mockClear();
+    const wrapper = await mountPage();
+    const state = (wrapper.vm as any).$.setupState;
+    const rows = Array.from({ length: count }, (_, i) => ({
+      ...state.items[0],
+      targetId: `trace-${i}`,
+    }));
+
+    await state.addToQueue({ id: "q1", name: "Safety" }, rows);
+    await flushPromises();
+
+    expect(invalidateSpy).not.toHaveBeenCalled();
+    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "info", message }));
+    invalidateSpy.mockRestore();
+  });
+
+  it("counts new and already queued items separately", async () => {
+    mockAddToQueue.mockResolvedValueOnce({ enqueued: 2, skipped: 1, errors: [] });
+    const wrapper = await mountPage();
+    const state = (wrapper.vm as any).$.setupState;
+    const rows = ["a", "b", "c"].map((targetId) => ({ ...state.items[0], targetId }));
+
+    await state.addToQueue({ id: "q1", name: "Safety" }, rows);
+    await flushPromises();
+
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variant: "success",
+        message: "Added 2 to Safety (1 already queued).",
+      }),
+    );
+  });
+
+  it("keeps the page as it was when every item is rejected", async () => {
+    mockAddToQueue.mockResolvedValueOnce({
+      enqueued: 0,
+      skipped: 0,
+      errors: [{ index: 0, refType: "trace", refId: "trace-1", status: 403, error: "denied" }],
+    });
+    const wrapper = await mountPage();
+    const state = (wrapper.vm as any).$.setupState;
+
+    await state.addToQueue({ id: "q1", name: "Safety" }, [state.items[0]]);
+    await flushPromises();
+
+    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
+    expect(mockSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables the menu of every row and of the selection while one add runs", async () => {
+    const row = searchResult().items[0];
+    const rows = ["trace-1", "trace-2"].map((targetId) => ({ ...row, targetId }));
+    mockSearch.mockResolvedValue({ ...searchResult(), items: rows });
+    let finish!: (val: { enqueued: number; skipped: number; errors: [] }) => void;
+    mockAddToQueue.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const wrapper = await mountPage();
+    (wrapper.vm as any).$.setupState.selectedIds = ["trace-2"];
+    await flushPromises();
+    const menus = () =>
+      wrapper
+        .findAllComponents({ name: "AddToQueueMenu" })
+        .map((menu) => [menu.props("dataTest"), menu.props("busy"), menu.props("disabled")]);
+    const idle = [
+      ["ai-discovery-bulk-add", false, false],
+      ["ai-discovery-add-trace-1", false, false],
+      ["ai-discovery-add-trace-2", false, false],
+    ];
+    expect(menus()).toEqual(idle);
+
+    wrapper
+      .findComponent('[data-test="ai-discovery-add-trace-1"]')
+      .vm.$emit("select", { id: "q1", name: "Safety" });
+    await flushPromises();
+    expect(menus()).toEqual([
+      ["ai-discovery-bulk-add", false, true],
+      ["ai-discovery-add-trace-1", true, true],
+      ["ai-discovery-add-trace-2", false, true],
+    ]);
+
+    finish({ enqueued: 1, skipped: 0, errors: [] });
+    await flushPromises();
+    expect(menus()).toEqual(idle);
+  });
+
+  it("ignores overlapping addToQueue submissions while one is in flight", async () => {
+    let resolveFirst!: (val: { enqueued: number; skipped: number; errors: [] }) => void;
+    mockAddToQueue.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFirst = resolve;
+      }),
+    );
+    const wrapper = await mountPage();
+    const state = (wrapper.vm as any).$.setupState;
+    const row = state.items[0];
+
+    const first = state.addToQueue({ id: "q1", name: "Safety" }, [row]);
+    await state.addToQueue({ id: "q2", name: "Other" }, [row]);
+    expect(mockAddToQueue).toHaveBeenCalledTimes(1);
+
+    resolveFirst({ enqueued: 1, skipped: 0, errors: [] });
+    await first;
+    await flushPromises();
+    expect(state.addingId).toBeNull();
+  });
+
+  describe("when the page changes while the add runs", () => {
+    function slowAdd() {
+      let finish!: (val: { enqueued: number; skipped: number; errors: [] }) => void;
+      mockAddToQueue.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      return () => finish({ enqueued: 1, skipped: 0, errors: [] });
+    }
+
+    afterEach(() => {
+      vi.mocked(useStore).mockReset();
+      vi.mocked(useStore).mockImplementation(
+        () =>
+          ({
+            state: { selectedOrganization: { identifier: "test-org" } },
+          }) as unknown as ReturnType<typeof useStore>,
+      );
+    });
+
+    it("does not reload the list after the organization changed", async () => {
+      const store = reactive({ state: { selectedOrganization: { identifier: "test-org" } } });
+      vi.mocked(useStore).mockReturnValue(store as unknown as ReturnType<typeof useStore>);
+      const finish = slowAdd();
+      const wrapper = await mountPage();
+      const state = (wrapper.vm as any).$.setupState;
+      const pending = state.addToQueue({ id: "q1", name: "Safety" }, [state.items[0]]);
+
+      store.state.selectedOrganization.identifier = "other-org";
+      finish();
+      await pending;
+
+      expect(mockSearch).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps rows picked meanwhile and drops only the added ones", async () => {
+      const row = searchResult().items[0];
+      const rows = ["added", "picked"].map((targetId) => ({ ...row, targetId }));
+      mockSearch.mockResolvedValue({ ...searchResult(), items: rows });
+      const finish = slowAdd();
+      const wrapper = await mountPage();
+      const state = (wrapper.vm as any).$.setupState;
+      state.selectedIds = ["added"];
+      const pending = state.addToQueue({ id: "q1", name: "Safety" }, [rows[0]]);
+
+      state.selectedIds = ["added", "picked"];
+      finish();
+      await pending;
+
+      expect(mockSearch).toHaveBeenCalledTimes(2);
+      expect(state.selectedIds).toEqual(["picked"]);
+    });
+
+    it("selects nothing in the new scope when the add ends before that scope has loaded", async () => {
+      const item = searchResult().items[0];
+      const page = (scope: string) => ({
+        ...searchResult(),
+        items: [{ ...item, scope, targetId: "abc" }],
+      });
+      mockSearch.mockResolvedValueOnce(page("trace"));
+      const finish = slowAdd();
+      const wrapper = await mountPage();
+      const state = (wrapper.vm as any).$.setupState;
+      state.selectedIds = ["abc"];
+      const pending = state.addToQueue({ id: "q1", name: "Safety" }, [state.items[0]]);
+
+      mockSearch.mockReturnValueOnce(new Promise(() => {}));
+      state.onScopeChange("session");
+      expect(state.selectedIds).toEqual([]);
+      mockSearch.mockResolvedValueOnce(page("session"));
+      finish();
+      await pending;
+
+      expect(mockSearch).toHaveBeenCalledTimes(3);
+      expect(state.items[0].scope).toBe("session");
+      expect(state.selectedIds).toEqual([]);
+    });
+
+    it("lets Select all pick no row of the old scope while the new one loads", async () => {
+      const item = searchResult().items[0];
+      const page = (scope: string) => ({
+        ...searchResult(),
+        items: [{ ...item, scope, targetId: "abc" }],
+      });
+      const selectAll = () => wrapper.find('[data-test="o2-table-select-all"]').trigger("click");
+      mockSearch.mockResolvedValueOnce(page("trace"));
+      const finish = slowAdd();
+      const wrapper = await mountPage();
+      const state = (wrapper.vm as any).$.setupState;
+      await selectAll();
+      expect(state.selectedIds).toEqual(["abc"]);
+      const pending = state.addToQueue({ id: "q1", name: "Safety" }, [state.items[0]]);
+
+      mockSearch.mockReturnValueOnce(new Promise(() => {}));
+      state.onScopeChange("session");
+      await flushPromises();
+      await selectAll();
+      expect(state.selectedIds).toEqual([]);
+
+      // The add ends now, and its reload brings a session with the same ID.
+      mockSearch.mockResolvedValueOnce(page("session"));
+      finish();
+      await pending;
+      expect(state.items[0].scope).toBe("session");
+      expect(state.selectedIds).toEqual([]);
+    });
+
+    it("keeps an object of another scope that has the ID of the added one", async () => {
+      const item = searchResult().items[0];
+      mockSearch.mockImplementation(async (_org: string, { scope }: { scope: string }) => ({
+        ...searchResult(),
+        items: [{ ...item, scope, targetId: "abc" }],
+      }));
+      const finish = slowAdd();
+      const wrapper = await mountPage();
+      const state = (wrapper.vm as any).$.setupState;
+      const pending = state.addToQueue({ id: "q1", name: "Safety" }, [state.items[0]]);
+
+      state.onScopeChange("session");
+      await flushPromises();
+      state.selectedIds = ["abc"];
+      finish();
+      await pending;
+
+      expect(state.items[0].scope).toBe("session");
+      expect(state.selectedIds).toEqual(["abc"]);
+    });
+  });
+
+  it("never aborts the add when the page is left, and still reports it without a refetch", async () => {
+    let resolveReq!: (val: { enqueued: number; skipped: number; errors: [] }) => void;
+    mockAddToQueue.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveReq = resolve;
+      }),
+    );
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries").mockClear();
+    const wrapper = await mountPage();
+    const state = (wrapper.vm as any).$.setupState;
+    const row = state.items[0];
+    const pending = state.addToQueue({ id: "q1", name: "Safety" }, [row]);
+
+    wrapper.unmount();
+    // The exact arguments prove that no abort signal reaches the write.
+    expect(mockAddToQueue).toHaveBeenCalledWith("test-org", "q1", [row]);
+    resolveReq({ enqueued: 1, skipped: 0, errors: [] });
+    await pending;
+
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
+    expect(mockSearch).toHaveBeenCalledTimes(1);
+    invalidateSpy.mockRestore();
   });
 });
 

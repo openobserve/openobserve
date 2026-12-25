@@ -20887,6 +20887,7 @@
       "annotate": {
         "button": "Ajouter à la file d'attente d'annotation",
         "success": "Ajouté à {queue}",
+        "alreadyQueued": "Déjà ajouté à {queue}",
         "error": "Impossible d'ajouter cet élément à la file d'attente d'annotation"
       },
       "dataset": {
@@ -20972,6 +20973,9 @@
         "manageQueues": "Gérer les files d'attente d'annotation"
       },
       "addSuccess": "Ajouté à {queue} — la ligne reste dans Découverte, et la file d'attente d'annotation suit son statut de revue.",
+      "addSuccessWithSkipped": "{enqueued} ajoutés à {queue} ({skipped} déjà en file).",
+      "addAlreadyQueued": "Les {count} éléments sélectionnés sont déjà dans {queue}.",
+      "addPartial": "{enqueued} ajoutés à {queue}, {skipped} déjà en file, {failed} en échec.",
       "addError": "Impossible d'ajouter des éléments à la file d'attente d'annotation",
       "openQueue": "Ouvrir la file d'attente d'annotation",
       "queuesError": "Impossible de charger les files d'attente d'annotation"
