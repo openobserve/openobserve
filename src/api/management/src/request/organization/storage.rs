@@ -119,7 +119,11 @@ pub async fn save(
         Ok(None) => {}
     }
 
-    let validated_data = match enforce_checks(req.provider, req.data.to_string()) {
+    let data = match req.provider.trim(&req.data.to_string()) {
+        Ok(v) => v,
+        Err(e) => return HttpResponse::bad_request(e),
+    };
+    let validated_data = match enforce_checks(req.provider, data) {
         Ok(v) => v,
         Err(e) => {
             return HttpResponse::bad_request(e);
@@ -256,16 +260,18 @@ pub async fn update(
         return HttpResponse::bad_request("cannot change provider type after initial setup");
     }
 
-    let new_creds = match openobserve_org_storage::merge_configs(
-        existing.provider_type,
-        &existing.data,
-        &req.data.to_string(),
-    ) {
+    let data = match req.provider.trim(&req.data.to_string()) {
         Ok(v) => v,
-        Err(e) => {
-            return HttpResponse::bad_request(format!("error setting new config : {e}"));
-        }
+        Err(e) => return HttpResponse::bad_request(e),
     };
+    let new_creds =
+        match openobserve_org_storage::merge_configs(existing.provider_type, &existing.data, &data)
+        {
+            Ok(v) => v,
+            Err(e) => {
+                return HttpResponse::bad_request(format!("error setting new config : {e}"));
+            }
+        };
 
     let validated_data = match enforce_checks(req.provider, new_creds) {
         Ok(v) => v,

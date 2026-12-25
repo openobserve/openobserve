@@ -18,6 +18,7 @@
 mod aws_role_utils;
 mod checks;
 mod db;
+mod gcp_utils;
 mod utils;
 pub mod watch;
 
@@ -29,13 +30,13 @@ pub use db::get_for_org;
 use infra::{
     storage::accounts::UnavailableStore,
     table::org_storage_providers::{
-        AwsCredentials, AwsRoleArn, AzureCredentials, GcpCredentials, OrgStorageProvider,
+        AwsCredentials, AwsRoleArn, AzureCredentials, GcpServiceAccount, OrgStorageProvider,
         ProviderType,
     },
 };
 use o2_enterprise::enterprise::secret_refs::org_storage as refs;
 use object_store::ObjectStore;
-use utils::{get_aws, get_azure, get_gcp, get_with_refs, test_provider};
+use utils::{get_aws, get_azure, get_with_refs, test_provider};
 
 const BUILD_CONCURRENCY: usize = 16;
 
@@ -135,9 +136,9 @@ pub(crate) async fn get_provider(
             let store = aws_role_utils::get_aws_from_role(org_id, creds).await?;
             Box::new(store)
         }
-        ProviderType::GcpCredentials => {
-            let creds: GcpCredentials = serde_json::from_str(data)?;
-            let store = get_gcp(creds)?;
+        ProviderType::GcpServiceAccount => {
+            let creds: GcpServiceAccount = serde_json::from_str(data)?;
+            let store = gcp_utils::get_gcp_from_service_account(org_id, creds).await?;
             Box::new(store)
         }
         ProviderType::AzureCredentials => {
@@ -537,16 +538,17 @@ mod tests {
 
     #[tokio::test]
     async fn failing_or_unreadable_credentials_fail_closed_instead_of_using_node_storage() {
-        use infra::table::org_storage_providers::GcpCredentials;
-        let missing_key = serde_json::to_string(&GcpCredentials {
+        use infra::table::org_storage_providers::AzureCredentials;
+        let undecodable_key = serde_json::to_string(&AzureCredentials {
             bucket_name: "b".to_string(),
             server_url: String::new(),
-            access_key: "/nonexistent/o2/service-account.json".to_string(),
+            storage_account: "acct".to_string(),
+            secret_key: "not base64 !".to_string(),
         })
         .unwrap();
         let failing = OrgStorageProvider {
-            provider_type: ProviderType::GcpCredentials,
-            data: missing_key,
+            provider_type: ProviderType::AzureCredentials,
+            data: undecodable_key,
             ..row(&format!("osp_failing_{}", config::ider::ksuid()), 3)
         };
         let unreadable = row(&format!("osp_unreadable_{}", config::ider::ksuid()), 4);
