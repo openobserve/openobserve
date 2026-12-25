@@ -66,11 +66,11 @@ const measureHeader = (): void => {
   headerScrolls.value = !!el && el.scrollWidth > el.clientWidth + 1;
 };
 
-// Below md the header scrolls sideways; centring the active trigger keeps it in view after Next.
+// A header too long for its box scrolls sideways; centring the active trigger keeps it in view after Next.
 const revealActiveStep = (): void => {
   const el = headerEl.value;
   const active = el?.querySelector<HTMLElement>('[aria-current="step"]');
-  if (!el || !active || !isMobile.value) return;
+  if (!el || !active || !headerScrolls.value) return;
   el.scrollLeft = active.offsetLeft - (el.clientWidth - active.offsetWidth) / 2;
 };
 
@@ -173,7 +173,11 @@ function triggerClasses(step: StepRegistration): string {
         ref="headerEl"
         role="list"
         :aria-label="t('components.stepper.steps')"
-        class="relative flex w-full items-start pb-2 max-md:[scrollbar-width:none] max-md:overflow-x-auto max-md:[&::-webkit-scrollbar]:hidden"
+        class="relative flex w-full items-start pb-2"
+        :class="
+          (isMobile || headerScrolls) &&
+          '[scrollbar-width:none] overflow-x-auto [&::-webkit-scrollbar]:hidden'
+        "
       >
         <template v-for="(step, index) in sortedSteps" :key="step.name">
           <!-- Step trigger (indicator circle + title) -->
@@ -237,12 +241,12 @@ function triggerClasses(step: StepRegistration): string {
       </div>
       <div
         v-if="headerScrolls"
-        class="from-surface-base pointer-events-none absolute inset-y-0 right-0 w-10 bg-linear-to-l to-transparent md:hidden"
+        class="from-surface-base pointer-events-none absolute inset-y-0 right-0 w-10 bg-linear-to-l to-transparent"
         aria-hidden="true"
       />
       <p
-        v-if="sortedSteps.length > 1 && activePosition > 0"
-        class="text-text-secondary m-0 px-2 pb-2 text-xs md:hidden"
+        v-if="(isMobile || headerScrolls) && sortedSteps.length > 1 && activePosition > 0"
+        class="text-text-secondary m-0 px-2 pb-2 text-xs"
         data-test="o-stepper-count"
       >
         {{ t("components.stepper.stepOf", { current: activePosition, total: sortedSteps.length })

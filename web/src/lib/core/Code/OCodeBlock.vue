@@ -29,6 +29,7 @@ import { copyToClipboard } from "@/utils/clipboard";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useI18nTyped } from "@/types/i18n";
 import type { CodeBlockProps, CodeBlockEmits, CodeBlockSlots } from "./OCodeBlock.types";
@@ -214,12 +215,12 @@ const onNativeCopy = () => {
       </span>
       <span
         v-else-if="chrome === 'editor'"
-        class="o2-code-head bg-theme-tab-bg inline-flex min-w-0 items-center gap-2"
+        class="o2-code-head bg-theme-tab-bg inline-flex min-w-0 items-center gap-2 max-md:max-w-[calc(100%-2.5rem)]"
       >
-        <OIcon name="code" size="xs" class="opacity-60" />
-        <span class="font-mono text-xs font-semibold tracking-[0.01em] opacity-75">{{
+        <OIcon name="code" size="xs" class="shrink-0 opacity-60" />
+        <OTruncatedText class="font-mono text-xs font-semibold tracking-[0.01em] opacity-75">{{
           filename || lang || t("common.plainText")
-        }}</span>
+        }}</OTruncatedText>
       </span>
       <span v-else class="o2-code-lang font-mono text-xs" :class="langLabelClass">{{
         lang || t("common.plainText")

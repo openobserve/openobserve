@@ -622,7 +622,9 @@ watch(shown, (open) => {
             <div v-if="title || subTitle" class="min-w-0 shrink-0 max-lg:shrink">
               <OTruncatedText
                 v-if="title"
-                class="text-dialog-header-text block text-base font-semibold"
+                :lines="isMobile ? 2 : 1"
+                class="text-dialog-header-text text-base font-semibold"
+                :class="{ block: !isMobile }"
                 :data-test="titleDataTest"
               >
                 {{ title }}

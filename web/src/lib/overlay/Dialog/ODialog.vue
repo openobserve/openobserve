@@ -28,12 +28,14 @@ import {
 } from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { useScrollShadow } from "@/lib/overlay/useScrollShadow";
 import { FORM_SUBMIT_STATE_KEY } from "@/lib/forms/Form/OForm.types";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
 import { useI18nTyped } from "@/types/i18n";
 
 const { t } = useI18nTyped();
+const { isMobile } = useBreakpoint();
 
 defineOptions({ inheritAttrs: false });
 const $attrs = useAttrs();
@@ -560,7 +562,9 @@ const overlayScope = useOverlayScope();
             <div v-if="title || subTitle" class="min-w-0">
               <OTruncatedText
                 v-if="title"
-                class="text-dialog-header-text block text-base font-semibold"
+                :lines="isMobile ? 2 : 1"
+                class="text-dialog-header-text text-base font-semibold"
+                :class="{ block: !isMobile }"
               >
                 {{ title }}
               </OTruncatedText>
