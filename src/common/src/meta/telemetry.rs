@@ -19,6 +19,7 @@ use config::{
     SIZE_IN_MB,
     cluster::LOCAL_NODE,
     get_config, get_instance_id,
+    meta::user::UserRole,
     utils::{json, sysinfo},
 };
 use hashbrown::HashSet;
@@ -27,8 +28,8 @@ use infra::{
     cluster::{
         get_cached_online_ingester_nodes, get_cached_online_nodes, get_cached_online_querier_nodes,
     },
-    db as infra_db,
-    schema::STREAM_SCHEMAS_LATEST,
+    schema::{STREAM_SCHEMAS_LATEST, user_data_org},
+    table::dashboards,
 };
 use segment::{Message, message::Track};
 use transform::QUERY_FUNCTIONS;
@@ -38,6 +39,7 @@ use crate::infra::config::*;
 static TELEMETRY_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(10))
         .build()
         .unwrap()
 });
@@ -155,8 +157,7 @@ impl Telemetry {
             "timestamp": time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap()
         });
 
-        let client = reqwest::Client::new();
-        let res = client
+        let res = TELEMETRY_CLIENT
             .post(&cfg.common.keyevent_telemetry_url)
             .header("Content-Type", "application/json")
             .json(&payload)
@@ -179,12 +180,25 @@ impl Telemetry {
     }
 }
 
+#[derive(Debug, Default, PartialEq)]
+struct StreamCounts {
+    orgs: usize,
+    streams: usize,
+    logs: usize,
+    metrics: usize,
+    traces: usize,
+    user: usize,
+}
+
 pub fn get_base_info(data: &mut HashMap<String, json::Value>) -> HashMap<String, json::Value> {
     let cfg = get_config();
-    let mem_info = sysinfo::mem::get_memory_stats();
-    data.insert("cpu_count".to_string(), sysinfo::cpu::get_cpu_num().into());
-    data.insert("total_memory".to_string(), mem_info.total_memory.into());
-    data.insert("free_memory".to_string(), mem_info.free_memory.into());
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reports node memory, sizes nothing"
+    )]
+    let total_memory = sysinfo::get_memory_limit();
+    data.insert("cpu_count".to_string(), sysinfo::get_cpu_limit().into());
+    data.insert("total_memory".to_string(), total_memory.into());
     data.insert("os".to_string(), sysinfo::os::get_os_name().into());
     data.insert(
         "os_release".to_string(),
@@ -198,6 +212,7 @@ pub fn get_base_info(data: &mut HashMap<String, json::Value>) -> HashMap<String,
         "host_name".to_string(),
         cfg.common.instance_name.clone().into(),
     );
+    data.insert("node_role".to_string(), cfg.common.node_role.clone().into());
     data.insert(
         "meta_store".to_string(),
         cfg.common.meta_store.clone().into(),
@@ -220,32 +235,22 @@ pub fn get_base_info(data: &mut HashMap<String, json::Value>) -> HashMap<String,
 }
 
 pub async fn add_zo_info(data: &mut HashMap<String, json::Value>) {
-    let mut num_streams = 0;
-    let mut logs_streams = 0;
-    let mut metrics_streams = 0;
-    let mut orgs = HashSet::new();
     let r = STREAM_SCHEMAS_LATEST.read().await;
-    for key in r.keys() {
-        num_streams += 1;
-        let stream_type = key.split('/').collect::<Vec<&str>>();
-        orgs.insert(stream_type[0].to_string());
-        if stream_type.len() < 2 {
-            continue;
-        }
-        match stream_type[1] {
-            "logs" => logs_streams += 1,
-            "metrics" => metrics_streams += 1,
-            _ => (),
-        }
-    }
+    let counts = count_streams(r.keys().map(|key| key.as_str()));
     drop(r);
 
     let cfg = get_config();
-    data.insert("num_org".to_string(), orgs.len().into());
-    data.insert("num_streams".to_string(), num_streams.into());
-    data.insert("num_logs_streams".to_string(), logs_streams.into());
-    data.insert("num_metrics_streams".to_string(), metrics_streams.into());
+    data.insert("num_org".to_string(), counts.orgs.into());
+    data.insert("num_streams".to_string(), counts.streams.into());
+    data.insert("num_logs_streams".to_string(), counts.logs.into());
+    data.insert("num_metrics_streams".to_string(), counts.metrics.into());
+    data.insert("num_traces_streams".to_string(), counts.traces.into());
+    data.insert("num_user_streams".to_string(), counts.user.into());
     data.insert("num_users".to_string(), USERS.len().into());
+    data.insert(
+        "num_service_accounts".to_string(),
+        count_service_accounts(ORG_USERS.iter().map(|m| (m.email.clone(), m.role.clone()))).into(),
+    );
     data.insert(
         "is_local_mode".to_string(),
         json::Value::Bool(cfg.common.local_mode),
@@ -256,10 +261,9 @@ pub async fn add_zo_info(data: &mut HashMap<String, json::Value>) {
             cfg.common.local_mode_storage.clone().into(),
         );
     }
-    let db = infra_db::get_db().await;
-    match db.list_keys("/dashboard/").await {
-        Ok(keys) => {
-            data.insert("num_dashboards".to_string(), keys.len().into());
+    match dashboards::count_all().await {
+        Ok(count) => {
+            data.insert("num_dashboards".to_string(), count.into());
         }
         Err(e) => {
             log::error!("Error getting dashboards {e}");
@@ -378,8 +382,42 @@ pub async fn add_zo_info(data: &mut HashMap<String, json::Value>) {
     data.insert("scheduled_alerts".to_string(), scheduled_alerts.into());
 }
 
+/// Counts streams from their `org/type/name` keys.
+fn count_streams<'a>(keys: impl Iterator<Item = &'a str>) -> StreamCounts {
+    let mut counts = StreamCounts::default();
+    let mut orgs = HashSet::new();
+    for key in keys {
+        counts.streams += 1;
+        let mut parts = key.splitn(3, '/');
+        orgs.extend(parts.next());
+        match parts.next() {
+            Some("logs") => counts.logs += 1,
+            Some("metrics") => counts.metrics += 1,
+            Some("traces") => counts.traces += 1,
+            _ => (),
+        }
+        if user_data_org(key).is_some() {
+            counts.user += 1;
+        }
+    }
+    counts.orgs = orgs.len();
+    counts
+}
+
+/// Counts distinct emails that are a service account in every org they belong to.
+fn count_service_accounts(memberships: impl Iterator<Item = (String, UserRole)>) -> usize {
+    let mut service_only: HashMap<String, bool> = HashMap::new();
+    for (email, role) in memberships {
+        // `USERS` is keyed by lowercase email, and `num_users` counts those keys.
+        *service_only.entry(email.to_lowercase()).or_insert(true) &= role.is_service_account();
+    }
+    service_only.values().filter(|only| **only).count()
+}
+
 #[cfg(test)]
 mod test_telemetry {
+    use tokio::{io::AsyncReadExt, net::TcpListener};
+
     use super::*;
 
     #[tokio::test]
@@ -391,11 +429,85 @@ mod test_telemetry {
     }
 
     #[tokio::test]
-    async fn test_telemetry_send_track_event_without_base_info_or_zo_data() {
-        let mut telemetry = Telemetry::new();
-        telemetry
-            .send_track_event("test_event", None, false, false)
-            .await;
+    async fn telemetry_client_gives_up_on_a_server_that_never_answers() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let request = tokio::spawn(TELEMETRY_CLIENT.post(url).body("{}").send());
+        let (mut stream, _) = listener.accept().await.unwrap();
+        // The client is past its connect timeout once a byte arrives.
+        stream.read_u8().await.unwrap();
+
+        tokio::time::pause();
+        let started = tokio::time::Instant::now();
+        let result = tokio::time::timeout(Duration::from_secs(60), request)
+            .await
+            .expect("the client has no overall timeout")
+            .unwrap();
+        assert!(result.unwrap_err().is_timeout());
+        assert!(started.elapsed() <= Duration::from_secs(11));
+    }
+
+    #[test]
+    fn count_streams_splits_user_streams_from_internal_ones() {
+        let keys = [
+            "acme/logs/app",
+            "acme/logs/slo_slices",
+            "acme/metrics/up/with/slash",
+            "acme/traces/default",
+            "other/traces/_o2_internal",
+            "other/metadata/trace_list_index",
+        ];
+        assert_eq!(
+            count_streams(keys.into_iter()),
+            StreamCounts {
+                orgs: 2,
+                streams: 6,
+                logs: 2,
+                metrics: 1,
+                traces: 2,
+                user: 3,
+            }
+        );
+    }
+
+    #[test]
+    fn count_service_accounts_needs_the_role_in_every_org() {
+        let cases = [
+            (
+                "a person in two orgs",
+                vec![("p@x", UserRole::Admin), ("p@x", UserRole::Viewer)],
+                0,
+            ),
+            (
+                "one account in two orgs",
+                vec![
+                    ("s@x", UserRole::ServiceAccount),
+                    ("S@x", UserRole::SreAgent),
+                ],
+                1,
+            ),
+            (
+                "a service account and a person",
+                vec![("m@x", UserRole::ServiceAccount), ("M@x", UserRole::Editor)],
+                0,
+            ),
+            (
+                "a person and a service account",
+                vec![("m@x", UserRole::Editor), ("m@x", UserRole::ServiceAccount)],
+                0,
+            ),
+            (
+                "a person beside an account",
+                vec![("p@x", UserRole::User), ("s@x", UserRole::ServiceAccount)],
+                1,
+            ),
+        ];
+        for (name, memberships, expected) in cases {
+            let memberships = memberships
+                .into_iter()
+                .map(|(email, role)| (email.to_string(), role));
+            assert_eq!(count_service_accounts(memberships), expected, "{name}");
+        }
     }
 
     #[test]
@@ -408,6 +520,8 @@ mod test_telemetry {
         assert!(result.contains_key("zo_version"));
         assert!(result.contains_key("deployment_type"));
         assert!(result.contains_key("host_name"));
+        assert_eq!(result["node_role"], get_config().common.node_role);
+        assert!(!result.contains_key("free_memory"));
     }
 
     #[test]
