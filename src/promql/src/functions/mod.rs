@@ -13,14 +13,17 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::VecDeque, sync::Arc, time::Duration};
 
-use config::meta::promql::{
-    is_stale_marker,
-    value::{
-        CounterSeries, EvalContext, ExtrapolationKind, Label, Labels, LabelsExt, RangeValue,
-        Sample, Value,
+use config::{
+    meta::promql::{
+        is_stale_marker,
+        value::{
+            CounterSeries, EvalContext, ExtrapolationKind, Label, Labels, LabelsExt, RangeValue,
+            Sample, Value,
+        },
     },
+    utils::sort::sort_float,
 };
 use datafusion::error::{DataFusionError, Result};
 use hashbrown::HashMap;
@@ -82,6 +85,9 @@ pub(crate) use vector::vector;
 
 /// Range functions that act like an offset, so they keep the metric name.
 const KEEP_METRIC_NAME_FUNCS: [&str; 2] = ["last_over_time", "first_over_time"];
+
+const MIN_OVERLAPPING_WINDOWS: usize = 8;
+const MIN_EXTREMUM_SAMPLES: usize = 32;
 
 /// Reference: https://prometheus.io/docs/prometheus/latest/querying/functions/
 #[derive(Debug, Clone, Copy, PartialEq, EnumString, IntoStaticStr)]
@@ -270,6 +276,10 @@ impl<T: RangeFunc + ?Sized> RangeFunc for Box<T> {
         (**self).exec(samples, eval_ts, range)
     }
 
+    fn extremum(&self) -> Option<Extremum> {
+        (**self).extremum()
+    }
+
     fn counter_extrapolation(&self) -> Option<ExtrapolationKind> {
         (**self).counter_extrapolation()
     }
@@ -290,6 +300,10 @@ impl<T: RangeFunc + ?Sized> RangeFunc for std::sync::Arc<T> {
 
     fn exec(&self, samples: &[Sample], eval_ts: i64, range: &Duration) -> Option<f64> {
         (**self).exec(samples, eval_ts, range)
+    }
+
+    fn extremum(&self) -> Option<Extremum> {
+        (**self).extremum()
     }
 
     fn counter_extrapolation(&self) -> Option<ExtrapolationKind> {
@@ -369,6 +383,10 @@ pub trait RangeFunc: Send + Sync {
     ///   or the result should be omitted)
     fn exec(&self, samples: &[Sample], eval_ts: i64, range: &Duration) -> Option<f64>;
 
+    fn extremum(&self) -> Option<Extremum> {
+        None
+    }
+
     /// Counter functions return their extrapolation kind so evaluators can
     /// replace the per-window reset scan with a per-series prefix.
     fn counter_extrapolation(&self) -> Option<ExtrapolationKind> {
@@ -386,6 +404,44 @@ pub trait RangeFunc: Send + Sync {
     }
 }
 
+pub enum Extremum {
+    Min,
+    Max,
+}
+
+struct RollingExtremum {
+    kind: Extremum,
+    candidates: VecDeque<usize>,
+}
+
+impl RollingExtremum {
+    fn update(&mut self, samples: &[Sample], start: usize, end: usize) -> f64 {
+        while self.candidates.front().is_some_and(|&i| i < start) {
+            self.candidates.pop_front();
+        }
+        // The newest unexpired index is always at the back, including after scalar windows.
+        let next = self.candidates.back().map_or(start, |&i| i + 1);
+        for i in next..end {
+            let value = samples[i].value;
+            while let Some(&last) = self.candidates.back() {
+                let previous = samples[last].value;
+                // The minimum keeps the first numeric tie. max_by keeps the last.
+                let replace = match self.kind {
+                    Extremum::Min => value < previous || previous.is_nan(),
+                    Extremum::Max => !sort_float(&previous, &value).is_gt(),
+                };
+                if !replace {
+                    break;
+                }
+                self.candidates.pop_back();
+            }
+            self.candidates.push_back(i);
+        }
+        // A nonempty window leaves at least one candidate, with its extremum at the front.
+        samples[self.candidates[0]].value
+    }
+}
+
 /// One series' values of a range function, `(slot, value)` per evaluation timestamp that has
 /// one, in slot order: the window advances monotonically over the sorted samples, and a counter
 /// function extrapolates from a per-series reset prefix.
@@ -398,6 +454,7 @@ pub(crate) struct SeriesRange<'a, F: ?Sized> {
     start_index: usize,
     end_index: usize,
     counter: Option<CounterSeries<'a>>,
+    extremum: Option<RollingExtremum>,
     /// The window end an `@` modifier pins every step to.
     pinned: Option<i64>,
 }
@@ -411,7 +468,20 @@ impl<'a, F: RangeFunc + ?Sized> SeriesRange<'a, F> {
         timestamps: &'a [i64],
     ) -> Self {
         let range_micros = micros(range);
+        // A few overlapping evaluations rarely recover the cost of maintaining candidates.
+        let extremum = if timestamps.len() >= MIN_OVERLAPPING_WINDOWS
+            && eval_ctx.step > 0
+            && range_micros / eval_ctx.step >= MIN_OVERLAPPING_WINDOWS as i64
+        {
+            func.extremum().map(|kind| RollingExtremum {
+                kind,
+                candidates: VecDeque::new(),
+            })
+        } else {
+            None
+        };
         Self {
+            extremum,
             samples,
             func,
             range,
@@ -450,6 +520,12 @@ impl<F: RangeFunc + ?Sized> Iterator for SeriesRange<'_, F> {
             );
             if window_samples.is_empty() {
                 continue;
+            }
+            if let Some(extremum) = &mut self.extremum
+                && window_samples.len() >= MIN_EXTREMUM_SAMPLES
+            {
+                let value = extremum.update(self.samples, self.start_index, self.end_index);
+                return Some((slot, value));
             }
             let value = match &self.counter {
                 Some(counter) => {
@@ -543,11 +619,18 @@ where
             let time_window = metric.time_window.as_ref().unwrap();
             let range = time_window.range;
             drop_stale_markers(&mut metric.samples, &func);
-            let mut result_samples = Vec::with_capacity(timestamps.len());
+            let ticks = match pinned {
+                Some(_) => timestamps.as_slice(),
+                None => active_timestamps(&timestamps, &metric.samples, range),
+            };
+            if ticks.is_empty() {
+                return None;
+            }
+            let mut result_samples = Vec::with_capacity(ticks.len());
             result_samples.extend(
-                SeriesRange::new(&metric.samples, &func, range, eval_ctx, &timestamps)
+                SeriesRange::new(&metric.samples, &func, range, eval_ctx, ticks)
                     .pinned_at(pinned)
-                    .map(|(slot, value)| Sample::new(timestamps[slot], value)),
+                    .map(|(slot, value)| Sample::new(ticks[slot], value)),
             );
 
             if !result_samples.is_empty() {
@@ -637,6 +720,22 @@ pub(crate) fn merge_same_labelset(matrix: Vec<RangeValue>) -> Result<Vec<RangeVa
     Ok(merged)
 }
 
+// For unpinned (t - range, t] windows only ticks in [first, last + range) can have values.
+fn active_timestamps<'a>(mut ticks: &'a [i64], samples: &[Sample], range: Duration) -> &'a [i64] {
+    let (Some(first), Some(last)) = (samples.first(), samples.last()) else {
+        return &[];
+    };
+    if ticks.first().is_some_and(|&t| t < first.timestamp) {
+        ticks = &ticks[ticks.partition_point(|&t| t < first.timestamp)..];
+    }
+    if let Some(end) = last.timestamp.checked_add(micros(range))
+        && ticks.last().is_some_and(|&t| t >= end)
+    {
+        ticks = &ticks[..ticks.partition_point(|&t| t < end)];
+    }
+    ticks
+}
+
 fn map_samples(data: Value, operation: &str, map: impl Fn(&Sample) -> f64 + Sync) -> Result<Value> {
     match data {
         Value::Matrix(mut matrix) => {
@@ -707,6 +806,45 @@ mod tests {
     }
 
     #[test]
+    fn rolling_extrema_match_scalar_bits_across_gaps_and_ties() {
+        let ctx = EvalContext::new(0, 540, 3, String::new());
+        let ticks = ctx.timestamps();
+        let range = Duration::from_micros(96);
+        for values in [
+            [0.0, -0.0, f64::NAN],
+            [f64::NAN, f64::from_bits(0x7ff8_0000_0000_0001), f64::NAN],
+            [f64::INFINITY, f64::NEG_INFINITY, 3.0],
+        ] {
+            let samples: Vec<_> = (0..150)
+                .chain(300..450)
+                .map(|i| Sample::new(i, values[i as usize % values.len()]))
+                .collect();
+            for name in ["min_over_time", "max_over_time"] {
+                let func = fusable_range_func(name).unwrap();
+                for pinned in [None, Some(119)] {
+                    let actual: Vec<_> = SeriesRange::new(&samples, &func, range, &ctx, &ticks)
+                        .pinned_at(pinned)
+                        .map(|(i, v)| (i, v.to_bits()))
+                        .collect();
+                    let expected: Vec<_> = ticks
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, &tick)| {
+                            let end = pinned.unwrap_or(tick);
+                            let lo =
+                                samples.partition_point(|s| s.timestamp <= end - micros(range));
+                            let hi = samples.partition_point(|s| s.timestamp <= end);
+                            func.exec(&samples[lo..hi], tick, &range)
+                                .map(|v| (i, v.to_bits()))
+                        })
+                        .collect();
+                    assert_eq!(actual, expected, "{name}, pinned {pinned:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn test_series_range_matches_independent_window_selection() {
         let samples = [
             Sample::new(0, 5.0),
@@ -766,6 +904,38 @@ mod tests {
     fn test_func_enum_unknown_returns_err() {
         assert!("unknown_function".parse::<Func>().is_err());
         assert!("".parse::<Func>().is_err());
+    }
+
+    #[test]
+    fn sparse_matrix_keeps_output_timestamps_and_only_reserves_active_ticks() {
+        use config::meta::promql::{STALE_NAN_BITS, value::TimeWindow};
+
+        for base in [-20_i64, 0, i64::MAX - 12] {
+            let end = base.saturating_add(100);
+            let ctx = EvalContext::new(base, end, 1, String::new());
+            let mut input = range_value(&[], &[base, base + 8, base + 12]);
+            input.samples[0].value = f64::from_bits(STALE_NAN_BITS);
+            input.time_window = Some(TimeWindow::new(Duration::from_micros(5)));
+            for pinned in [None, Some(base + 8)] {
+                let Value::Matrix(out) = eval_range_at(
+                    Value::Matrix(vec![input.clone()]),
+                    last_over_time::LastOverTimeFunc,
+                    &ctx,
+                    pinned,
+                )
+                .unwrap() else {
+                    panic!("expected matrix");
+                };
+                let samples = &out[0].samples;
+                let expected = if pinned.is_some() {
+                    base..=end
+                } else {
+                    base + 8..=base.saturating_add(16)
+                };
+                assert!(samples.iter().map(|s| s.timestamp).eq(expected));
+                assert_eq!(samples.capacity(), samples.len());
+            }
+        }
     }
 
     #[test]
