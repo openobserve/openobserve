@@ -1488,6 +1488,11 @@ mod tests {
             verdict: None,
             resolved_by: None,
             triaged_at: None,
+            sla_ack_due_at: None,
+            sla_resolve_due_at: None,
+            sla_started_at: None,
+            team: None,
+            handed_off_at: None,
         }
     }
 

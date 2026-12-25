@@ -1758,6 +1758,11 @@ mod tests {
             verdict: Set(None),
             resolved_by: Set(None),
             triaged_at: Set(None),
+            sla_ack_due_at: Set(None),
+            sla_resolve_due_at: Set(None),
+            sla_started_at: Set(None),
+            team: Set(None),
+            handed_off_at: Set(None),
         }
         .insert(db)
         .await

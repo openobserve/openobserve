@@ -43,6 +43,77 @@ export interface CaseSettings {
   promote_after_hours?: number;
   /** How a detection without its own grouping files cases; null is Automatic. */
   default_grouping?: "entity" | "detection" | null;
+  /** Per-priority minutes to acknowledge and to resolve; absent on older servers. */
+  sla_targets?: SlaTargets;
+}
+
+/** Minutes to acknowledge and to resolve a case of one priority; 0 turns that clock off. */
+export interface SlaTarget {
+  ack_minutes: number;
+  resolve_minutes: number;
+}
+
+export interface SlaTargets {
+  p1: SlaTarget;
+  p2: SlaTarget;
+  p3: SlaTarget;
+  p4: SlaTarget;
+  /** Minutes before a due time from which a case counts as due soon. */
+  due_soon_minutes: number;
+}
+
+export type SlaState = "breached" | "due_soon" | "on_track";
+
+/** A case's earliest running response target. */
+export interface CaseSla {
+  state: SlaState;
+  clock: "ack" | "resolve";
+  /** Microseconds. */
+  due_at: number;
+  ack_due_at?: number | null;
+  resolve_due_at?: number | null;
+}
+
+/** A Security team; a case names its id. */
+export interface SecurityTeam {
+  id: string;
+  name: string;
+  members: string[];
+}
+
+export type QueueSort = "activity" | "sla";
+
+/** What a saved queue view filters on; tokens `me`, `mine` and `none` resolve for each caller. */
+export interface QueueFilters {
+  status: CaseStatus[];
+  priority: CasePriority[];
+  team: string[];
+  assignee?: string | null;
+  sla: SlaState[];
+  sort?: QueueSort | null;
+}
+
+export interface QueueView {
+  id: string;
+  name: string;
+  owner: string;
+  shared: boolean;
+  builtin: boolean;
+  filters: QueueFilters;
+  updated_at: number;
+}
+
+export interface QueueViewRequest {
+  name: string;
+  shared: boolean;
+  filters: QueueFilters;
+}
+
+/** Hands a case on; absent fields stay, empty ones clear. */
+export interface CaseHandoff {
+  assigned_to?: string;
+  team?: string;
+  note?: string;
 }
 
 /** What an escalation did: the incident the case is linked to, and whether it was just opened. */
@@ -99,8 +170,12 @@ export interface CaseSearchFilters {
   alert_id?: string[];
   /** Host, user or address value on the case. */
   entity?: string;
-  /** Assignee email, or `none` for unassigned cases. */
+  /** Assignee email, `me`, or `none` for unassigned cases. */
   assignee?: string;
+  /** Team ids, `mine` or `none`. */
+  team?: string[];
+  sla?: SlaState[];
+  sort?: QueueSort;
   q?: string;
   /** Only cases whose AutoResolve response waits for a person. */
   response?: "needs_approval";
@@ -131,6 +206,12 @@ export interface CaseRow extends Incident {
   last_detection_at?: number | null;
   /** Its AutoResolve response waits for approval, runs, or its newest run failed; absent without one. */
   response?: "needs_approval" | "running" | "failed" | null;
+  /** The Security team whose queue holds it. */
+  team?: string | null;
+  /** Its earliest running response target; absent once met or without one. */
+  sla?: CaseSla | null;
+  /** When it was last handed to its current analyst, in microseconds. */
+  handed_off_at?: number | null;
 }
 
 /** A detection with cases matching the current filters, and how many. */
@@ -152,7 +233,7 @@ export interface CaseSearchResult {
   detection_facets?: DetectionFacet[];
 }
 
-export type BulkCaseAction = "close" | "assign" | "priority" | "status";
+export type BulkCaseAction = "close" | "assign" | "priority" | "status" | "team";
 
 export interface BulkCaseUpdate {
   ids: string[];
@@ -161,6 +242,8 @@ export interface BulkCaseUpdate {
   reason?: string;
   /** Empty string unassigns. */
   assigned_to?: string;
+  /** Empty string takes the cases out of every team. */
+  team?: string;
   severity?: CasePriority;
   status?: CaseStatus;
   /** Close only: P1/P2 cases are skipped unless this is set. */
@@ -257,6 +340,15 @@ export interface SecurityCaseStats {
   };
   /** By detection id; only when asked for. */
   by_detection?: Record<string, DetectionVerdicts>;
+  /** Open cases past or near their response targets; absent on older servers. */
+  sla?: {
+    breached: number;
+    due_soon: number;
+    by_severity: Record<
+      string,
+      { breached: number; due_soon: number; next_breach_seconds: number | null }
+    >;
+  };
 }
 
 /** Query-string form of a search: lists comma-joined, empty filters left out. */
@@ -265,6 +357,9 @@ export function searchQueryOf(params: CaseSearchParams): Record<string, string |
   if (params.status?.length) out.status = params.status.join(",");
   if (params.priority?.length) out.priority = params.priority.join(",");
   if (params.alert_id?.length) out.alert_id = params.alert_id.join(",");
+  if (params.team?.length) out.team = params.team.join(",");
+  if (params.sla?.length) out.sla = params.sla.join(",");
+  if (params.sort && params.sort !== "activity") out.sort = params.sort;
   for (const key of ["entity", "assignee", "q", "response"] as const) {
     const value = params[key]?.trim();
     if (value) out[key] = value;
@@ -330,6 +425,22 @@ const securityCases = {
     http().get<SecurityCaseStats>(`/api/${org}/security/cases/stats`, {
       params: { window, ...(detections ? { detections: true } : {}) },
     }),
+  handoff: (org: string, caseId: string, body: CaseHandoff) =>
+    http().post<Incident & { team?: string | null; ack_moved: boolean }>(
+      `/api/${org}/security/cases/${encodeURIComponent(caseId)}/handoff`,
+      body,
+    ),
+  listTeams: (org: string) => http().get<{ teams: SecurityTeam[] }>(`/api/${org}/security/teams`),
+  updateTeams: (org: string, teams: SecurityTeam[]) =>
+    http().put<{ teams: SecurityTeam[] }>(`/api/${org}/security/teams`, { teams }),
+  listViews: (org: string) =>
+    http().get<{ views: QueueView[] }>(`/api/${org}/security/queue/views`),
+  createView: (org: string, body: QueueViewRequest) =>
+    http().post<QueueView>(`/api/${org}/security/queue/views`, body),
+  updateView: (org: string, id: string, body: QueueViewRequest) =>
+    http().put<QueueView>(`/api/${org}/security/queue/views/${encodeURIComponent(id)}`, body),
+  deleteView: (org: string, id: string) =>
+    http().delete(`/api/${org}/security/queue/views/${encodeURIComponent(id)}`),
   escalate: (org: string, caseId: string, body: EscalateRequest) =>
     http().post<EscalateResult>(
       `/api/${org}/security/cases/${encodeURIComponent(caseId)}/escalate`,

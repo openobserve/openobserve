@@ -35,6 +35,7 @@ pub mod aggregation_level;
 pub mod alert;
 pub mod alert_calibration;
 pub mod auto_investigate;
+pub mod case_sla;
 pub mod composite;
 pub mod condition_ops;
 pub mod content_spec;

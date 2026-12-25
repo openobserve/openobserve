@@ -20,6 +20,7 @@
 use std::collections::{HashMap, HashSet};
 
 use config::meta::alerts::{
+    case_sla::{CaseClocks, SlaTarget, SlaTargets},
     incidents::{IncidentAlertGroup, RowLabels},
     rca_runs::{V1_PREVIOUS_REPORTS_KEY, V1_REPORT_KEY},
 };
@@ -28,7 +29,7 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, QueryTrait, RelationTrait, Set, StreamTrait, TransactionTrait,
     TryIntoModel,
-    sea_query::{Expr, JoinType, LikeExpr, LockType, Query, SimpleExpr},
+    sea_query::{CaseStatement, Expr, JoinType, LikeExpr, LockType, Query, SimpleExpr},
 };
 use svix_ksuid::KsuidLike;
 
@@ -50,6 +51,10 @@ const FIRING_LABELS_IDS_CHUNK: usize = 500;
 const FIRING_ROW_LABELS_READ_MAX_BYTES: usize = 4 * 1024 * 1024;
 /// Ids per `IN` list of the batched reads, far below every backend's bind limit.
 const IDS_PER_QUERY: usize = 500;
+/// Where org settings live in the meta store; `db::organization` owns the same prefix.
+pub const ORG_SETTINGS_KEY_PREFIX: &str = "/organization/setting";
+const MICROS_PER_MINUTE: i64 = 60_000_000;
+const PRIORITIES: [&str; 4] = ["P1", "P2", "P3", "P4"];
 
 #[derive(Debug, sea_orm::FromQueryResult)]
 pub struct CorrelationCandidate {
@@ -81,6 +86,8 @@ pub struct CaseMetricsRow {
     pub verdict: Option<String>,
     pub resolved_by: Option<String>,
     pub historical: bool,
+    pub sla_ack_due_at: Option<i64>,
+    pub sla_resolve_due_at: Option<i64>,
 }
 
 /// A closed security case's verdict and what it names, for per-detection verdicts.
@@ -634,6 +641,19 @@ impl Sql {
     }
 }
 
+/// The part of the stored org settings the SLA clocks read.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(default)]
+struct StoredOrgSla {
+    security_cases: StoredCaseSla,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(default)]
+struct StoredCaseSla {
+    sla_targets: SlaTargets,
+}
+
 /// The row a new incident starts as. One construction site, so the plain create
 /// and the on-call promotion's transaction cannot drift as columns are added.
 #[allow(clippy::too_many_arguments)]
@@ -682,6 +702,11 @@ fn new_incident(
         verdict: Set(None),
         resolved_by: Set(None),
         triaged_at: Set(None),
+        sla_ack_due_at: Set(None),
+        sla_resolve_due_at: Set(None),
+        sla_started_at: Set(None),
+        team: Set(None),
+        handed_off_at: Set(None),
     }
 }
 
@@ -1085,7 +1110,8 @@ pub async fn create_security_case(
     title: Option<String>,
     muted_by_downtime_id: Option<String>,
 ) -> Result<alert_incidents::Model, errors::Error> {
-    new_incident(
+    let targets = sla_targets(org_id).await;
+    let mut row = new_incident(
         org_id,
         severity,
         group_values,
@@ -1094,10 +1120,11 @@ pub async fn create_security_case(
         title,
         muted_by_downtime_id,
         Some(activity.historical),
-    )
-    .insert(get_orm_client_rw().await)
-    .await
-    .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+    );
+    start_sla(&mut row, &targets);
+    row.insert(get_orm_client_rw().await)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
 /// [`create_security_case`] with its opening firing in one transaction, so a link or listing that
@@ -1117,6 +1144,7 @@ pub async fn open_security_case_with<C: TransactionTrait>(
     opening: CaseOpening<'_>,
 ) -> Result<alert_incidents::Model, errors::Error> {
     let db_err = |e: sea_orm::DbErr| Error::DbError(DbError::SeaORMError(e.to_string()));
+    let targets = sla_targets(org_id).await;
     let txn = db.begin().await.map_err(db_err)?;
     let NewCase {
         severity,
@@ -1126,7 +1154,7 @@ pub async fn open_security_case_with<C: TransactionTrait>(
         title,
         muted_by_downtime_id,
     } = case;
-    let case = new_incident(
+    let mut row = new_incident(
         org_id,
         severity,
         group_values,
@@ -1135,10 +1163,9 @@ pub async fn open_security_case_with<C: TransactionTrait>(
         title,
         muted_by_downtime_id,
         Some(activity.historical),
-    )
-    .insert(&txn)
-    .await
-    .map_err(db_err)?;
+    );
+    start_sla(&mut row, &targets);
+    let case = row.insert(&txn).await.map_err(db_err)?;
     let CaseOpening {
         alert,
         fired_at,
@@ -1221,8 +1248,23 @@ async fn list_linked_cases_in<C: ConnectionTrait>(
 
 /// Marks the incident a security case; idempotent, and the marker is never cleared.
 pub async fn mark_security_case(org_id: &str, id: &str) -> Result<(), errors::Error> {
+    use alert_incidents::Column as C;
+
+    let targets = sla_targets(org_id).await;
+    let created: SimpleExpr = Expr::col(C::CreatedAt).into();
+    let closed = sea_orm::Condition::any().add(C::Status.eq("resolved"));
+    let acted = closed.clone().add(C::TriagedAt.is_not_null());
     alert_incidents::Entity::update_many()
-        .col_expr(alert_incidents::Column::SecurityCase, Expr::value(true))
+        .col_expr(C::SecurityCase, Expr::value(true))
+        .col_expr(C::SlaStartedAt, created.clone())
+        .col_expr(
+            C::SlaAckDueAt,
+            due_expr(&targets, created.clone(), |t| t.ack_minutes, acted),
+        )
+        .col_expr(
+            C::SlaResolveDueAt,
+            due_expr(&targets, created, |t| t.resolve_minutes, closed),
+        )
         .filter(alert_incidents::Column::OrgId.eq(org_id))
         .filter(alert_incidents::Column::Id.eq(id))
         .filter(alert_incidents::Column::SecurityCase.eq(false))
@@ -2075,6 +2117,18 @@ pub async fn update_status_with<C: ConnectionTrait>(
     if status == "acknowledged" && incident.status != "open" {
         return Ok(incident);
     }
+    let reopened_case = status == "open" && incident.status == "resolved" && incident.security_case;
+    let reopened_sla = if reopened_case {
+        let targets = sla_targets(org_id).await;
+        Some(targets.due_times(CaseClocks {
+            severity: &incident.severity,
+            started_at: now,
+            triaged: incident.triaged_at.is_some(),
+            resolved: false,
+        }))
+    } else {
+        None
+    };
     let mut active: alert_incidents::ActiveModel = incident.into();
     active.status = Set(status.to_string());
     active.updated_at = Set(now);
@@ -2083,12 +2137,19 @@ pub async fn update_status_with<C: ConnectionTrait>(
         active.resolved_at = Set(Some(now));
         // A manual reopen must run as a live incident, not stay muted forever.
         active.muted_by_downtime_id = Set(None);
+        active.sla_ack_due_at = Set(None);
+        active.sla_resolve_due_at = Set(None);
     } else if status == "open" {
         active.resolved_at = Set(None);
         active.acknowledged_by = Set(None);
         active.acknowledged_at = Set(None);
         active.verdict = Set(None);
         active.resolved_by = Set(None);
+    }
+    if let Some((ack, resolve)) = reopened_sla {
+        active.sla_started_at = Set(Some(now));
+        active.sla_ack_due_at = Set(ack);
+        active.sla_resolve_due_at = Set(resolve);
     }
 
     active
@@ -2470,9 +2531,17 @@ pub async fn update_assigned_to(
         .await?
         .ok_or_else(|| Error::DbError(DbError::SeaORMError("Incident not found".to_string())))?;
 
+    let now = chrono::Utc::now().timestamp_micros();
+    let handed_off = matches!(
+        (incident.assigned_to.as_deref(), assigned_to),
+        (Some(from), Some(to)) if from != to
+    );
     let mut active: alert_incidents::ActiveModel = incident.into();
     active.assigned_to = Set(assigned_to.map(str::to_string));
-    active.updated_at = Set(chrono::Utc::now().timestamp_micros());
+    active.updated_at = Set(now);
+    if handed_off {
+        active.handed_off_at = Set(Some(now));
+    }
     active
         .update(client)
         .await
@@ -2492,9 +2561,17 @@ pub async fn update_severity(
         .await?
         .ok_or_else(|| Error::DbError(DbError::SeaORMError("Incident not found".to_string())))?;
 
+    let due = if incident.security_case {
+        Some(sla_of(&sla_targets(org_id).await, &incident, severity))
+    } else {
+        None
+    };
     let mut active: alert_incidents::ActiveModel = incident.into();
     active.severity = Set(severity.to_string());
     active.updated_at = Set(now);
+    if let Some(due) = due {
+        set_due(&mut active, due);
+    }
 
     active
         .update(client)
@@ -2538,9 +2615,17 @@ where
         return Ok(None);
     };
     let from = incident.severity.clone();
+    let due = if incident.security_case {
+        Some(sla_of(&sla_targets(org_id).await, &incident, &to))
+    } else {
+        None
+    };
     let mut active: alert_incidents::ActiveModel = incident.into();
     active.severity = Set(to.clone());
     active.updated_at = Set(chrono::Utc::now().timestamp_micros());
+    if let Some(due) = due {
+        set_due(&mut active, due);
+    }
     active.update(&txn).await?;
     if event.event_type.person_triage() {
         mark_triaged_in(&txn, org_id, id, event.timestamp).await?;
@@ -3464,6 +3549,19 @@ pub struct CaseSearch {
     pub alert_ids: Vec<String>,
     /// `Some(None)` keeps unassigned cases only.
     pub assignee: Option<Option<String>>,
+    /// Only cases of these teams; `None` keeps every case.
+    pub team: Option<TeamFilter>,
+    /// Only cases with a running due time before this (µs), read through the SLA indexes.
+    pub sla_due_before: Option<i64>,
+}
+
+/// The teams a case search keeps.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TeamFilter {
+    /// Team ids; empty with `unteamed` false matches no case.
+    pub ids: Vec<String>,
+    /// Also keeps cases without a team.
+    pub unteamed: bool,
 }
 
 /// An org's security cases matching `search`, most recent activity first, at most `cap` rows.
@@ -3535,6 +3633,7 @@ pub async fn merge_cases_absorbing_with<C: TransactionTrait>(
 ) -> Result<MergedCases, errors::Error> {
     let db_err = |e: sea_orm::DbErr| Error::DbError(DbError::SeaORMError(e.to_string()));
     let missing = || Error::DbError(DbError::SeaORMError("Incident not found".to_string()));
+    let targets = sla_targets(org_id).await;
     let txn = conn.begin().await.map_err(db_err)?;
     let found = |id: &str| {
         alert_incidents::Entity::find_by_id(id.to_string())
@@ -3621,10 +3720,12 @@ pub async fn merge_cases_absorbing_with<C: TransactionTrait>(
             emptied.status = Set("resolved".to_string());
             emptied.resolved_at = Set(Some(now));
             emptied.muted_by_downtime_id = Set(None);
+            set_due(&mut emptied, (None, None));
             closed.push(source.clone());
         }
         emptied.update(&txn).await.map_err(db_err)?;
     }
+    let due = (raised != into.severity).then(|| sla_of(&targets, &into, &raised));
     let mut active: alert_incidents::ActiveModel = into.into();
     active.alert_count = Set(count);
     active.first_alert_at = Set(first);
@@ -3632,6 +3733,9 @@ pub async fn merge_cases_absorbing_with<C: TransactionTrait>(
     active.historical = Set(historical);
     active.group_values = Set(group_values);
     active.severity = Set(raised);
+    if let Some(due) = due {
+        set_due(&mut active, due);
+    }
     active.updated_at = Set(now);
     active.update(&txn).await.map_err(db_err)?;
     txn.commit().await.map_err(db_err)?;
@@ -3744,8 +3848,18 @@ pub async fn move_entity_firings_with<C: TransactionTrait>(
     emptied.updated_at = Set(now);
     emptied.update(&txn).await.map_err(db_err)?;
     if raised != into.severity {
+        let (ack, resolve) = if into.security_case {
+            sla_of(&sla_targets(org_id).await, &into, &raised)
+        } else {
+            (into.sla_ack_due_at, into.sla_resolve_due_at)
+        };
         alert_incidents::Entity::update_many()
             .col_expr(alert_incidents::Column::Severity, Expr::value(raised))
+            .col_expr(alert_incidents::Column::SlaAckDueAt, Expr::value(ack))
+            .col_expr(
+                alert_incidents::Column::SlaResolveDueAt,
+                Expr::value(resolve),
+            )
             .filter(alert_incidents::Column::OrgId.eq(org_id))
             .filter(alert_incidents::Column::Id.eq(target))
             .exec(&txn)
@@ -4113,9 +4227,29 @@ pub async fn reopen_resolved(
     org_id: &str,
     id: &str,
 ) -> Result<Option<alert_incidents::Model>, errors::Error> {
+    use alert_incidents::Column as C;
+
     let client = get_orm_client_rw().await;
     let now = chrono::Utc::now().timestamp_micros();
+    let targets = sla_targets(org_id).await;
+    let not_case = sea_orm::Condition::any().add(C::SecurityCase.eq(false));
+    let acted = not_case.clone().add(C::TriagedAt.is_not_null());
     let reopened = alert_incidents::Entity::update_many()
+        .col_expr(
+            C::SlaStartedAt,
+            CaseStatement::new()
+                .case(not_case.clone(), Expr::col(C::SlaStartedAt))
+                .finally(Expr::value(now))
+                .into(),
+        )
+        .col_expr(
+            C::SlaAckDueAt,
+            due_expr(&targets, Expr::value(now), |t| t.ack_minutes, acted),
+        )
+        .col_expr(
+            C::SlaResolveDueAt,
+            due_expr(&targets, Expr::value(now), |t| t.resolve_minutes, not_case),
+        )
         .col_expr(alert_incidents::Column::Status, Expr::value("open"))
         .col_expr(
             alert_incidents::Column::ResolvedAt,
@@ -4267,8 +4401,65 @@ pub async fn mark_triaged_in<C: ConnectionTrait>(
                 .add(alert_incidents::Column::TriagedAt.gt(at)),
         )
         .exec(conn)
+        .await?;
+    // Any person's action meets the acknowledgement, however late it lands.
+    alert_incidents::Entity::update_many()
+        .col_expr(
+            alert_incidents::Column::SlaAckDueAt,
+            Expr::value(Option::<i64>::None),
+        )
+        .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::Id.eq(id))
+        .filter(alert_incidents::Column::SecurityCase.eq(true))
+        .filter(alert_incidents::Column::SlaAckDueAt.is_not_null())
+        .exec(conn)
         .await
         .map(|_| ())
+}
+
+/// The org's case response targets as its stored settings name them; the defaults when unreadable.
+pub async fn sla_targets(org_id: &str) -> SlaTargets {
+    #[cfg(test)]
+    {
+        let _ = org_id;
+        tests::SLA_TARGETS
+            .with(std::cell::Cell::get)
+            .unwrap_or_default()
+    }
+    #[cfg(not(test))]
+    {
+        stored_sla_targets(org_id).await.unwrap_or_else(|e| {
+            log::warn!("[SECURITY] SLA targets of {org_id} unreadable, using the defaults: {e}");
+            SlaTargets::default()
+        })
+    }
+}
+
+/// The due times (ack, resolve) still running on `case`: none once closed, no ack once met.
+pub fn running_clocks(case: &alert_incidents::Model) -> (Option<i64>, Option<i64>) {
+    if case.status == "resolved" {
+        return (None, None);
+    }
+    let ack = case.sla_ack_due_at.filter(|_| case.triaged_at.is_none());
+    (ack, case.sla_resolve_due_at)
+}
+
+/// Sets or clears the Security team whose queue holds the case.
+pub async fn update_team(
+    org_id: &str,
+    id: &str,
+    team: Option<&str>,
+) -> Result<alert_incidents::Model, errors::Error> {
+    let incident = get_rw(org_id, id)
+        .await?
+        .ok_or_else(|| Error::DbError(DbError::SeaORMError("Incident not found".to_string())))?;
+    let mut active: alert_incidents::ActiveModel = incident.into();
+    active.team = Set(team.map(str::to_string));
+    active.updated_at = Set(chrono::Utc::now().timestamp_micros());
+    active
+        .update(get_orm_client_rw().await)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
 /// The org's open security cases and those closed since `since`, with the detections of those
@@ -4329,6 +4520,8 @@ pub async fn case_metrics_rows_with<C: ConnectionTrait>(
             C::Verdict,
             C::ResolvedBy,
             C::Historical,
+            C::SlaAckDueAt,
+            C::SlaResolveDueAt,
         ])
         .filter(C::OrgId.eq(org_id))
         .filter(C::SecurityCase.eq(true))
@@ -4689,6 +4882,80 @@ async fn move_firings(
     Ok(opened.id)
 }
 
+#[cfg(not(test))]
+async fn stored_sla_targets(org_id: &str) -> Result<SlaTargets, errors::Error> {
+    let key = format!("{ORG_SETTINGS_KEY_PREFIX}/{org_id}");
+    match crate::db::get_db().await.get(&key).await {
+        Ok(bytes) => stored_targets_of(&bytes).map_err(|e| Error::Message(e.to_string())),
+        Err(Error::DbError(DbError::KeyNotExists(_))) => Ok(SlaTargets::default()),
+        Err(e) => Err(e),
+    }
+}
+
+/// The targets stored org settings carry; settings saved before they existed read the defaults.
+fn stored_targets_of(bytes: &[u8]) -> Result<SlaTargets, serde_json::Error> {
+    serde_json::from_slice::<StoredOrgSla>(bytes).map(|stored| stored.security_cases.sla_targets)
+}
+
+/// The due times `case` runs once its priority is `severity`, from its own clock start.
+fn sla_of(
+    targets: &SlaTargets,
+    case: &alert_incidents::Model,
+    severity: &str,
+) -> (Option<i64>, Option<i64>) {
+    targets.due_times(CaseClocks {
+        severity,
+        started_at: case.sla_started_at.unwrap_or(case.created_at),
+        triaged: case.triaged_at.is_some(),
+        resolved: case.status == "resolved",
+    })
+}
+
+fn set_due(active: &mut alert_incidents::ActiveModel, (ack, resolve): (Option<i64>, Option<i64>)) {
+    active.sla_ack_due_at = Set(ack);
+    active.sla_resolve_due_at = Set(resolve);
+}
+
+/// Starts a new case's clocks at its creation.
+fn start_sla(row: &mut alert_incidents::ActiveModel, targets: &SlaTargets) {
+    use sea_orm::ActiveValue;
+
+    let (ActiveValue::Set(severity), ActiveValue::Set(started_at)) =
+        (&row.severity, &row.created_at)
+    else {
+        return;
+    };
+    let started_at = *started_at;
+    let due = targets.due_times(CaseClocks {
+        severity,
+        started_at,
+        triaged: false,
+        resolved: false,
+    });
+    row.sla_started_at = Set(Some(started_at));
+    set_due(row, due);
+}
+
+/// Per row: `start` plus the target `minutes` picks for the row's priority; NULL where `met`.
+fn due_expr(
+    targets: &SlaTargets,
+    start: SimpleExpr,
+    minutes: fn(SlaTarget) -> u32,
+    met: sea_orm::Condition,
+) -> SimpleExpr {
+    let mut due = CaseStatement::new().case(met, Expr::value(Option::<i64>::None));
+    for severity in PRIORITIES {
+        let Some(after) = targets.target(severity).map(minutes).filter(|m| *m > 0) else {
+            continue;
+        };
+        due = due.case(
+            alert_incidents::Column::Severity.eq(severity),
+            start.clone().add(i64::from(after) * MICROS_PER_MINUTE),
+        );
+    }
+    due.finally(Expr::value(Option::<i64>::None)).into()
+}
+
 /// Built apart from the call so its shape is testable without a database.
 fn security_case_search_query(
     org_id: &str,
@@ -4708,6 +4975,32 @@ fn security_case_search_query(
         Some(Some(user)) => query = query.filter(alert_incidents::Column::AssignedTo.eq(user)),
         Some(None) => query = query.filter(alert_incidents::Column::AssignedTo.is_null()),
         None => {}
+    }
+    if let Some(team) = &search.team {
+        let mut held =
+            sea_orm::Condition::any().add(alert_incidents::Column::Team.is_in(team.ids.clone()));
+        if team.unteamed {
+            held = held.add(alert_incidents::Column::Team.is_null());
+        }
+        query = query.filter(held);
+    }
+    // A union of one range per due-time index; an OR the planner may read as an org-wide scan.
+    if let Some(before) = search.sla_due_before {
+        let due = |column: alert_incidents::Column| {
+            Query::select()
+                .column(alert_incidents::Column::Id)
+                .from(alert_incidents::Entity)
+                .and_where(alert_incidents::Column::OrgId.eq(org_id))
+                .and_where(alert_incidents::Column::SecurityCase.eq(true))
+                .and_where(column.lt(before))
+                .to_owned()
+        };
+        let mut due_ids = due(alert_incidents::Column::SlaAckDueAt);
+        due_ids.union(
+            sea_orm::sea_query::UnionType::Distinct,
+            due(alert_incidents::Column::SlaResolveDueAt),
+        );
+        query = query.filter(alert_incidents::Column::Id.in_subquery(due_ids));
     }
     if !search.alert_ids.is_empty() {
         query = query.filter(
@@ -4982,6 +5275,14 @@ async fn resolve_stale<C: ConnectionTrait + TransactionTrait>(
         .col_expr(
             alert_incidents::Column::MutedByDowntimeId,
             Expr::value(Option::<String>::None),
+        )
+        .col_expr(
+            alert_incidents::Column::SlaAckDueAt,
+            Expr::value(Option::<i64>::None),
+        )
+        .col_expr(
+            alert_incidents::Column::SlaResolveDueAt,
+            Expr::value(Option::<i64>::None),
         );
     if stale.security_case {
         close = close
@@ -5308,6 +5609,11 @@ mod tests {
     use sea_orm::{Database, DatabaseConnection, Schema};
 
     use super::*;
+
+    thread_local! {
+        pub(super) static SLA_TARGETS: std::cell::Cell<Option<SlaTargets>> =
+            const { std::cell::Cell::new(None) };
+    }
 
     // The join, the org scope and the half-open bounds are the whole correctness of this query.
     #[test]
@@ -9230,5 +9536,306 @@ mod tests {
                 stmt.sql
             );
         }
+    }
+
+    const MIN: i64 = MICROS_PER_MINUTE;
+
+    async fn p1_case(db: &DatabaseConnection, team: Option<&str>) -> alert_incidents::Model {
+        let mut row = new_incident(
+            "acme",
+            "P1",
+            serde_json::json!({"security_host": "win-fin-07"}),
+            "alert_id",
+            (1, 1),
+            None,
+            None,
+            Some(false),
+        );
+        start_sla(&mut row, &SlaTargets::default());
+        row.team = Set(team.map(str::to_string));
+        row.insert(db).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_new_case_runs_both_clocks_from_its_creation() {
+        let db = incidents_db().await;
+        let case = p1_case(&db, None).await;
+        assert_eq!(case.sla_started_at, Some(case.created_at));
+        assert_eq!(case.sla_ack_due_at, Some(case.created_at + 15 * MIN));
+        assert_eq!(case.sla_resolve_due_at, Some(case.created_at + 240 * MIN));
+    }
+
+    #[tokio::test]
+    async fn a_first_persons_action_meets_the_ack_and_a_close_meets_both() {
+        let db = incidents_db().await;
+        let case = p1_case(&db, None).await;
+        mark_triaged_in(&db, "acme", &case.id, case.created_at + MIN)
+            .await
+            .unwrap();
+        let triaged = get_with(&db, "acme", &case.id).await.unwrap().unwrap();
+        assert_eq!(triaged.sla_ack_due_at, None);
+        assert_eq!(triaged.sla_resolve_due_at, case.sla_resolve_due_at);
+
+        let closed = update_status_with(&db, "acme", &case.id, "resolved")
+            .await
+            .unwrap();
+        assert_eq!(
+            (closed.sla_ack_due_at, closed.sla_resolve_due_at),
+            (None, None)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reopen_restarts_the_resolve_clock_and_keeps_a_met_ack() {
+        let db = incidents_db().await;
+        let case = p1_case(&db, None).await;
+        mark_triaged_in(&db, "acme", &case.id, case.created_at + MIN)
+            .await
+            .unwrap();
+        update_status_with(&db, "acme", &case.id, "resolved")
+            .await
+            .unwrap();
+        let reopened = update_status_with(&db, "acme", &case.id, "open")
+            .await
+            .unwrap();
+        let started = reopened.sla_started_at.expect("a reopen starts the clock");
+        assert!(started >= case.created_at);
+        assert_eq!(
+            reopened.sla_ack_due_at, None,
+            "the ack was met before the close"
+        );
+        assert_eq!(reopened.sla_resolve_due_at, Some(started + 240 * MIN));
+    }
+
+    #[tokio::test]
+    async fn a_reopen_before_any_action_restarts_the_ack_clock_too() {
+        let db = incidents_db().await;
+        let case = p1_case(&db, None).await;
+        update_status_with(&db, "acme", &case.id, "resolved")
+            .await
+            .unwrap();
+        let reopened = update_status_with(&db, "acme", &case.id, "open")
+            .await
+            .unwrap();
+        let started = reopened.sla_started_at.unwrap();
+        assert_eq!(reopened.sla_ack_due_at, Some(started + 15 * MIN));
+    }
+
+    #[tokio::test]
+    async fn an_unack_is_no_reopen_and_leaves_the_clocks() {
+        let db = incidents_db().await;
+        let case = p1_case(&db, None).await;
+        let acked = update_status_with(&db, "acme", &case.id, "acknowledged")
+            .await
+            .unwrap();
+        let unacked = update_status_with(&db, "acme", &acked.id, "open")
+            .await
+            .unwrap();
+        assert_eq!(unacked.sla_started_at, case.sla_started_at);
+        assert_eq!(unacked.sla_resolve_due_at, case.sla_resolve_due_at);
+    }
+
+    #[test]
+    fn a_priority_change_keeps_the_clock_start_and_a_met_ack() {
+        let targets = SlaTargets::default();
+        let mut case = new_incident(
+            "acme",
+            "P3",
+            serde_json::json!({}),
+            "x",
+            (1, 1),
+            None,
+            None,
+            Some(false),
+        )
+        .try_into_model()
+        .unwrap();
+        case.sla_started_at = Some(1_000);
+        assert_eq!(
+            sla_of(&targets, &case, "P1"),
+            (Some(1_000 + 15 * MIN), Some(1_000 + 240 * MIN))
+        );
+        case.triaged_at = Some(2_000);
+        assert_eq!(
+            sla_of(&targets, &case, "P2"),
+            (None, Some(1_000 + 24 * 60 * MIN))
+        );
+        case.status = "resolved".to_string();
+        assert_eq!(sla_of(&targets, &case, "P1"), (None, None));
+    }
+
+    #[test]
+    fn running_clocks_drop_a_met_ack_and_every_clock_of_a_closed_case() {
+        let mut case = new_incident(
+            "acme",
+            "P1",
+            serde_json::json!({}),
+            "x",
+            (1, 1),
+            None,
+            None,
+            Some(false),
+        )
+        .try_into_model()
+        .unwrap();
+        case.sla_ack_due_at = Some(10);
+        case.sla_resolve_due_at = Some(20);
+        assert_eq!(running_clocks(&case), (Some(10), Some(20)));
+        case.triaged_at = Some(5);
+        assert_eq!(running_clocks(&case), (None, Some(20)));
+        case.status = "resolved".to_string();
+        assert_eq!(running_clocks(&case), (None, None));
+    }
+
+    #[test]
+    fn stored_settings_without_targets_read_the_defaults() {
+        let saved = br#"{"security_cases":{"quiet_after_hours":4}}"#;
+        assert_eq!(stored_targets_of(saved).unwrap(), SlaTargets::default());
+        let tuned =
+            br#"{"security_cases":{"sla_targets":{"p1":{"ack_minutes":5,"resolve_minutes":30}}}}"#;
+        assert_eq!(stored_targets_of(tuned).unwrap().p1.ack_minutes, 5);
+        assert_eq!(stored_targets_of(b"{}").unwrap(), SlaTargets::default());
+    }
+
+    #[tokio::test]
+    async fn opening_reads_the_orgs_targets() {
+        let mut targets = SlaTargets::default();
+        targets.p1.ack_minutes = 5;
+        SLA_TARGETS.with(|t| t.set(Some(targets)));
+        assert_eq!(sla_targets("acme").await.p1.ack_minutes, 5);
+        SLA_TARGETS.with(|t| t.set(None));
+        assert_eq!(sla_targets("acme").await, SlaTargets::default());
+    }
+
+    #[tokio::test]
+    async fn marking_an_incident_a_case_starts_its_clocks_from_its_creation() {
+        let db = incidents_db().await;
+        let incident = new_incident(
+            "acme",
+            "P2",
+            serde_json::json!({}),
+            "x",
+            (1, 1),
+            None,
+            None,
+            None,
+        )
+        .insert(&db)
+        .await
+        .unwrap();
+        let mark = alert_incidents::Entity::update_many()
+            .col_expr(alert_incidents::Column::SecurityCase, Expr::value(true))
+            .col_expr(
+                alert_incidents::Column::SlaResolveDueAt,
+                due_expr(
+                    &SlaTargets::default(),
+                    Expr::col(alert_incidents::Column::CreatedAt).into(),
+                    |t| t.resolve_minutes,
+                    sea_orm::Condition::any().add(alert_incidents::Column::Status.eq("resolved")),
+                ),
+            )
+            .filter(alert_incidents::Column::Id.eq(&incident.id));
+        mark.exec(&db).await.unwrap();
+        let marked = get_with(&db, "acme", &incident.id).await.unwrap().unwrap();
+        assert_eq!(
+            marked.sla_resolve_due_at,
+            Some(incident.created_at + 24 * 60 * MIN)
+        );
+    }
+
+    #[tokio::test]
+    async fn the_breaching_soon_search_reads_through_the_sla_indexes() {
+        use sea_orm::QueryTrait;
+
+        let db = incidents_db().await;
+        for sql in [
+            "CREATE INDEX alert_incidents_org_sla_ack_idx ON alert_incidents (org_id, \
+             security_case, sla_ack_due_at)",
+            "CREATE INDEX alert_incidents_org_sla_resolve_idx ON alert_incidents (org_id, \
+             security_case, sla_resolve_due_at)",
+        ] {
+            db.execute_unprepared(sql).await.unwrap();
+        }
+        let due = p1_case(&db, None).await;
+        let calm = {
+            let mut row = new_incident(
+                "acme",
+                "P4",
+                serde_json::json!({}),
+                "x",
+                (1, 1),
+                None,
+                None,
+                Some(false),
+            );
+            start_sla(&mut row, &SlaTargets::default());
+            row.insert(&db).await.unwrap()
+        };
+        let search = CaseSearch {
+            sla_due_before: Some(due.created_at + 30 * MIN),
+            ..Default::default()
+        };
+        let found = search_security_cases_with(&db, "acme", &search, 10)
+            .await
+            .unwrap();
+        assert_eq!(
+            found.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            [due.id.as_str()]
+        );
+        assert!(calm.sla_ack_due_at > search.sla_due_before);
+
+        let mut stmt = security_case_search_query("acme", &search)
+            .limit(10)
+            .build(db.get_database_backend());
+        stmt.sql = format!("EXPLAIN QUERY PLAN {}", stmt.sql);
+        let plan = db
+            .query_all(stmt)
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.try_get::<String>("", "detail").unwrap())
+            .collect::<Vec<_>>()
+            .join("\n");
+        for range in [
+            "alert_incidents_org_sla_ack_idx (org_id=? AND security_case=? AND sla_ack_due_at<?)",
+            "alert_incidents_org_sla_resolve_idx (org_id=? AND security_case=? AND \
+             sla_resolve_due_at<?)",
+        ] {
+            assert!(plan.contains(range), "{plan}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_team_search_keeps_its_cases_and_unteamed_ones_only_when_asked() {
+        let db = incidents_db().await;
+        let cloud = p1_case(&db, Some("cloud")).await;
+        let nobody = p1_case(&db, None).await;
+        p1_case(&db, Some("identity")).await;
+        let ids = |rows: Vec<alert_incidents::Model>| {
+            let mut ids: Vec<String> = rows.into_iter().map(|r| r.id).collect();
+            ids.sort();
+            ids
+        };
+        let search = |ids: &[&str], unteamed: bool| CaseSearch {
+            team: Some(TeamFilter {
+                ids: ids.iter().map(|s| s.to_string()).collect(),
+                unteamed,
+            }),
+            ..Default::default()
+        };
+        let found = search_security_cases_with(&db, "acme", &search(&["cloud"], false), 10)
+            .await
+            .unwrap();
+        assert_eq!(ids(found), std::slice::from_ref(&cloud.id));
+        let found = search_security_cases_with(&db, "acme", &search(&["cloud"], true), 10)
+            .await
+            .unwrap();
+        let mut both = vec![cloud.id.clone(), nobody.id.clone()];
+        both.sort();
+        assert_eq!(ids(found), both);
+        let none = search_security_cases_with(&db, "acme", &search(&[], false), 10)
+            .await
+            .unwrap();
+        assert!(none.is_empty(), "a caller in no team matches no case");
     }
 }

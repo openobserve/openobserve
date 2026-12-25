@@ -9683,6 +9683,36 @@ pub async fn update_assignee(
     {
         log::error!("[Incidents] Failed to record assignment event: org_id: {org_id}, error: {e}");
     }
+    // A case's new owner hears of it through the case's own destinations, when it has any.
+    #[cfg(feature = "enterprise")]
+    if assigned_to.is_some() && updated.security_case && updated.muted_by_downtime_id.is_none() {
+        let first = infra::table::alert_incidents::incident_alert_ids(incident_id)
+            .await
+            .ok()
+            .and_then(|ids| ids.into_iter().next());
+        if let Some(first) = first
+            && let Some((_, alert)) =
+                crate::db::alerts::alert::get_alert_from_cache(org_id, &first).await
+        {
+            let destinations =
+                collect_incident_destinations(org_id, incident_id, &alert.destinations, None).await;
+            let now = chrono::Utc::now().timestamp_micros();
+            let sent = send_incident_notifications(
+                &alert,
+                &[],
+                None,
+                None,
+                incident_id,
+                "assigned",
+                now,
+                &destinations,
+            )
+            .await;
+            if let Some(e) = sent {
+                log::warn!("[Incidents] assignment notice of {org_id}/{incident_id} failed: {e}");
+            }
+        }
+    }
     Ok(written_incident(updated).await)
 }
 
@@ -15944,6 +15974,11 @@ mod tests {
             verdict: None,
             resolved_by: None,
             triaged_at: None,
+            sla_ack_due_at: None,
+            sla_resolve_due_at: None,
+            sla_started_at: None,
+            team: None,
+            handed_off_at: None,
         }
     }
 

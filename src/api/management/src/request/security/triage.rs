@@ -13,16 +13,28 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Security case queue work: search across every page, bulk triage and merging.
+//! Security case queue work: search across every page, bulk triage, handoff and merging.
+
+use std::collections::HashMap;
 
 use axum::{
     Json,
     extract::{Path, Query},
     response::Response,
 };
-use config::meta::alerts::incidents::{CaseVerdict, Incident, IncidentEvent, IncidentSeverity};
-use infra::table::{alert_incidents::CaseSearch, entity::alert_incidents};
-use o2_enterprise::enterprise::security::{audit, cases, tuning::MAX_TRIAGE_SUPPRESSION_MINUTES};
+use config::meta::alerts::{
+    case_sla::{CaseSla, SlaState},
+    incidents::{CaseVerdict, Incident, IncidentEvent, IncidentSeverity},
+};
+use infra::table::{
+    alert_incidents::{CaseSearch, TeamFilter},
+    entity::alert_incidents,
+};
+use o2_enterprise::enterprise::security::{
+    audit, cases,
+    queue::{self, QueueSettings, QueueSort},
+    tuning::MAX_TRIAGE_SUPPRESSION_MINUTES,
+};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     auth::UserEmail,
@@ -55,8 +67,14 @@ pub struct CaseSearchQuery {
     pub alert_id: Option<String>,
     /// Matches the case's host, user or address.
     pub entity: Option<String>,
-    /// An assignee's email, or `none` for unassigned cases.
+    /// An assignee's email, `me` for the caller, or `none` for unassigned cases.
     pub assignee: Option<String>,
+    /// Comma-separated team ids, `mine` for the caller's teams, or `none` for cases without one.
+    pub team: Option<String>,
+    /// Comma-separated: `breached`, `due_soon`, `on_track`.
+    pub sla: Option<String>,
+    /// `activity` (default) or `sla`, earliest due first.
+    pub sort: Option<String>,
     /// Matches title, id, assignee and entities.
     pub q: Option<String>,
     pub limit: Option<usize>,
@@ -91,6 +109,20 @@ pub struct CaseSearchItem {
     /// The case's AutoResolve response: `failed` when its newest run failed, else `needs_approval`
     /// or `running` while a run is live, else null.
     pub response: Option<&'static str>,
+    /// Id of the Security team whose queue holds it.
+    pub team: Option<String>,
+    /// Its earliest running response target; `None` once met or without one.
+    pub sla: Option<CaseSla>,
+    /// When it was last handed to its current analyst, in microseconds.
+    pub handed_off_at: Option<i64>,
+}
+
+/// What a case row adds to its incident for the queue.
+#[derive(Debug, Default)]
+struct QueueFields {
+    team: Option<String>,
+    sla: Option<CaseSla>,
+    handed_off_at: Option<i64>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -122,6 +154,7 @@ pub enum BulkAction {
     Assign,
     Priority,
     Status,
+    Team,
 }
 
 #[derive(Debug, Deserialize)]
@@ -135,6 +168,9 @@ pub struct BulkRequest {
     /// Empty unassigns.
     #[serde(default)]
     pub assigned_to: Option<String>,
+    /// A team id; empty takes the cases out of every team's queue.
+    #[serde(default)]
+    pub team: Option<String>,
     #[serde(default)]
     pub severity: Option<IncidentSeverity>,
     /// `open` or `acknowledged`; closing goes through `close`.
@@ -245,12 +281,42 @@ pub struct CaseAssignee {
     pub last_name: String,
 }
 
+/// Hands one case to another analyst or team; a move between two owners needs the note.
+#[derive(Debug, Default, Deserialize)]
+pub struct HandoffRequest {
+    /// The new analyst; absent keeps the current one, empty unassigns.
+    #[serde(default)]
+    pub assigned_to: Option<String>,
+    /// The new team id; absent keeps the current one, empty clears it.
+    #[serde(default)]
+    pub team: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// The case after a handoff, with the team the incident does not carry.
+#[derive(Debug, Serialize)]
+pub struct HandoffResponse {
+    #[serde(flatten)]
+    pub incident: Incident,
+    pub team: Option<String>,
+    /// Whether the previous owner's acknowledgement moved to the new analyst.
+    pub ack_moved: bool,
+}
+
+/// Who a handoff gives the case to, as its note names them.
+enum Owner<'a> {
+    Analyst(Option<&'a str>),
+    Team(Option<String>),
+}
+
 /// One bulk change, checked once before it runs on every case.
 enum Change {
     Close(CaseVerdict, String),
     Assign(Option<String>),
     Priority(IncidentSeverity),
     Status(String),
+    Team(Option<String>),
 }
 
 #[utoipa::path(
@@ -268,7 +334,10 @@ enum Change {
         ("priority" = Option<String>, Query, description = "Comma-separated: P1 to P4"),
         ("alert_id" = Option<String>, Query, description = "Comma-separated detection ids; cases any of them fired into"),
         ("entity" = Option<String>, Query, description = "Matches the case's host, user or address"),
-        ("assignee" = Option<String>, Query, description = "An assignee's email, or none for unassigned cases"),
+        ("assignee" = Option<String>, Query, description = "An assignee's email, me for the caller, or none for unassigned cases"),
+        ("team" = Option<String>, Query, description = "Comma-separated team ids, mine for the caller's teams, or none for cases without a team"),
+        ("sla" = Option<String>, Query, description = "Comma-separated: breached, due_soon, on_track"),
+        ("sort" = Option<String>, Query, description = "activity (default) or sla, earliest due time first"),
         ("q" = Option<String>, Query, description = "Matches title, id, assignee and entities"),
         ("limit" = Option<usize>, Query, description = "Cases per page, 1 to 500 (default 50)"),
         ("offset" = Option<usize>, Query, description = "Cases to skip"),
@@ -302,10 +371,29 @@ pub async fn search_cases(
         Some(_) => return MetaHttpResponse::bad_request("response can only be needs_approval"),
         None => None,
     };
+    let states = match sla_states(query.sla.as_deref()) {
+        Ok(states) => states,
+        Err(msg) => return MetaHttpResponse::bad_request(msg),
+    };
+    let sort = match non_empty(query.sort.as_deref()).map(|s| QueueSort::parse(&s)) {
+        Some(None) => return MetaHttpResponse::bad_request("sort is activity or sla"),
+        Some(Some(sort)) => sort,
+        None => QueueSort::Activity,
+    };
     let responses = match incident::case_responses(&org_id).await {
         Ok(responses) => responses,
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
+    let (queue_settings, targets) = match db::organization::read_org_setting(&org_id, |s| {
+        (s.security_queue.clone(), s.security_cases.sla_targets)
+    })
+    .await
+    {
+        Ok(read) => read,
+        Err(e) => return MetaHttpResponse::internal_error(e),
+    };
+    let now = chrono::Utc::now().timestamp_micros();
+    let soon = targets.due_soon_micros();
     let search = CaseSearch {
         statuses: list_param(query.status.as_deref()),
         severities: list_param(query.priority.as_deref())
@@ -313,8 +401,19 @@ pub async fn search_cases(
             .map(|p| p.to_ascii_uppercase())
             .collect(),
         alert_ids: list_param(query.alert_id.as_deref()),
-        assignee: non_empty(query.assignee.as_deref())
-            .map(|a| (!a.eq_ignore_ascii_case(UNASSIGNED)).then_some(a)),
+        assignee: non_empty(query.assignee.as_deref()).map(|a| {
+            if a.eq_ignore_ascii_case(UNASSIGNED) {
+                None
+            } else if a == queue::ME {
+                Some(user_email.user_id.clone())
+            } else {
+                Some(a)
+            }
+        }),
+        team: team_filter(query.team.as_deref(), &queue_settings, &user_email.user_id),
+        // Breached and due soon are both "due before the lead ends", one indexed range each.
+        sla_due_before: (!states.is_empty() && !states.contains(&SlaState::OnTrack))
+            .then_some(now + soon),
     };
     let rows = match infra::table::alert_incidents::search_security_cases(
         &org_id,
@@ -355,8 +454,14 @@ pub async fn search_cases(
                 .unwrap_or_default();
             case_matches(row, text.as_deref(), entity.as_deref(), &names)
                 && wanted.is_none_or(|w| responses.get(&row.id) == Some(&w))
+                && (states.is_empty()
+                    || case_sla(row, now, soon).is_some_and(|sla| states.contains(&sla.state)))
         })
         .collect();
+    let matched = match sort {
+        QueueSort::Activity => matched,
+        QueueSort::Sla => by_due_time(matched, now, soon),
+    };
     let facet_rows = if search.alert_ids.is_empty() {
         None
     } else {
@@ -401,6 +506,17 @@ pub async fn search_cases(
         .take(limit)
         .collect();
     let listed: Vec<(String, i64)> = page.iter().map(|c| (c.id.clone(), c.created_at)).collect();
+    let mut queued: HashMap<String, QueueFields> = page
+        .iter()
+        .map(|c| {
+            let fields = QueueFields {
+                team: c.team.clone(),
+                sla: case_sla(c, now, soon),
+                handed_off_at: c.handed_off_at,
+            };
+            (c.id.clone(), fields)
+        })
+        .collect();
     let failed = match incident::failed_responses(&org_id, &listed).await {
         Ok(failed) => failed,
         Err(e) => return MetaHttpResponse::internal_error(e),
@@ -414,7 +530,8 @@ pub async fn search_cases(
                         true => Some(RESPONSE_FAILED),
                         false => responses.get(&i.id).copied(),
                     };
-                    search_item(i, response)
+                    let fields = queued.remove(&i.id).unwrap_or_default();
+                    search_item(i, response, fields)
                 })
                 .collect(),
             total,
@@ -452,6 +569,25 @@ pub async fn bulk_update(
         Ok(suppress) => suppress,
         Err(msg) => return MetaHttpResponse::bad_request(msg),
     };
+    let teams =
+        match db::organization::read_org_setting(&org_id, |s| s.security_queue.clone()).await {
+            Ok(settings) => settings,
+            Err(e) => return MetaHttpResponse::internal_error(e),
+        };
+    if let Change::Team(Some(team)) = &change
+        && teams.team(team).is_none()
+    {
+        return MetaHttpResponse::bad_request(format!("No Security team has the id {team:?}"));
+    }
+    let note = match non_empty(req.reason.as_deref()) {
+        Some(note) if matches!(change, Change::Assign(_) | Change::Team(_)) => {
+            match queue::handoff_note(Some(&note)) {
+                Ok(note) => Some(note),
+                Err(msg) => return MetaHttpResponse::bad_request(msg),
+            }
+        }
+        _ => None,
+    };
     audit::mark();
     let mut out = BulkResponse::default();
     for id in ids {
@@ -475,7 +611,22 @@ pub async fn bulk_update(
             out.skip(id, case.severity, entity);
             continue;
         }
+        let handoff = hands_off_by(&change, &case);
+        if handoff && note.is_none() {
+            out.record(id, priority, Err(queue::handoff_note(None).unwrap_err()));
+            continue;
+        }
+        let before = case.clone();
         let outcome = apply_change(&org_id, case, &change, &user_id).await;
+        if outcome.is_ok()
+            && let Some(note) = &note
+        {
+            let to = match &change {
+                Change::Assign(user) => Owner::Analyst(user.as_deref()),
+                _ => Owner::Team(team_of(&change).map(|t| team_name(&teams, t))),
+            };
+            finish_handoff(&org_id, &before, to, note, &user_id).await;
+        }
         let outcome = match (&outcome, &change, suppress) {
             (Ok(()), Change::Close(_, reason), Some(minutes))
                 if suppresses(case_suppressed(&org_id, &id).await) =>
@@ -632,6 +783,100 @@ pub async fn list_assignees(
     MetaHttpResponse::json(assignees(users))
 }
 
+/// Hands a case to another analyst or team, noting why and moving the old analyst's ack.
+pub async fn hand_off_case(
+    Path((org_id, case_id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+    Json(req): Json<HandoffRequest>,
+) -> Response {
+    let user_id = user_email.user_id;
+    if let Err(resp) = guard_siem_case(&org_id, &user_id, "PUT", true).await {
+        return resp;
+    }
+    let case = match security_case(&org_id, &case_id).await {
+        Ok(case) if case.status == "resolved" => {
+            return MetaHttpResponse::bad_request("Reopen the case before handing it off");
+        }
+        Ok(case) => case,
+        Err(resp) => return resp,
+    };
+    let assignee = req.assigned_to.as_deref().map(|a| non_empty(Some(a)));
+    let team = req.team.as_deref().map(|t| non_empty(Some(t)));
+    if assignee.is_none() && team.is_none() {
+        return MetaHttpResponse::bad_request("Name the analyst or team to hand the case to");
+    }
+    if let Some(Some(user)) = &assignee
+        && !matches!(db::user::get(Some(&org_id), user).await, Ok(Some(_)))
+    {
+        return MetaHttpResponse::bad_request("The assignee is not a member of this org");
+    }
+    let teams =
+        match db::organization::read_org_setting(&org_id, |s| s.security_queue.clone()).await {
+            Ok(settings) => settings,
+            Err(e) => return MetaHttpResponse::internal_error(e),
+        };
+    if let Some(Some(id)) = &team
+        && teams.team(id).is_none()
+    {
+        return MetaHttpResponse::bad_request(format!("No Security team has the id {id:?}"));
+    }
+    let handoff = assignee
+        .as_ref()
+        .is_some_and(|a| queue::hands_off(case.assigned_to.as_deref(), a.as_deref()))
+        || team
+            .as_ref()
+            .is_some_and(|t| queue::hands_off(case.team.as_deref(), t.as_deref()));
+    let note = match (non_empty(req.note.as_deref()), handoff) {
+        (None, false) => None,
+        (note, _) => match queue::handoff_note(note.as_deref()) {
+            Ok(note) => Some(note),
+            Err(msg) => return MetaHttpResponse::bad_request(msg),
+        },
+    };
+    audit::mark();
+    if let Some(team) = &team
+        && *team != case.team
+        && let Err(e) =
+            infra::table::alert_incidents::update_team(&org_id, &case_id, team.as_deref()).await
+    {
+        return MetaHttpResponse::internal_error(e);
+    }
+    if let Some(user) = &assignee
+        && let Err(e) = openobserve_core::alerts::incidents::update_assignee(
+            &org_id,
+            &case_id,
+            user.as_deref(),
+            &user_id,
+        )
+        .await
+    {
+        return MetaHttpResponse::internal_error(e);
+    }
+    let mut ack_moved = false;
+    if let Some(note) = &note {
+        let to = match (&assignee, &team) {
+            (Some(user), _) => Owner::Analyst(user.as_deref()),
+            (None, team) => Owner::Team(team.clone().flatten().map(|t| team_name(&teams, &t))),
+        };
+        ack_moved = finish_handoff(&org_id, &case, to, note, &user_id).await;
+    }
+    let updated = match infra::table::alert_incidents::get_rw(&org_id, &case_id).await {
+        Ok(Some(updated)) => updated,
+        Ok(None) => return MetaHttpResponse::not_found("Incident not found"),
+        Err(e) => return MetaHttpResponse::internal_error(e),
+    };
+    let team = updated.team.clone();
+    match openobserve_core::alerts::incidents::incidents_with_counts(vec![updated]).await {
+        Ok(mut incidents) if !incidents.is_empty() => MetaHttpResponse::json(HandoffResponse {
+            incident: incidents.remove(0),
+            team,
+            ack_moved,
+        }),
+        Ok(_) => MetaHttpResponse::not_found("Incident not found"),
+        Err(e) => MetaHttpResponse::internal_error(e),
+    }
+}
+
 /// Closes a security case with a verdict on its timeline, ending any acknowledgement.
 pub async fn close_case(
     org_id: &str,
@@ -750,7 +995,109 @@ async fn apply_change(
                 .map(|_| ())
                 .map_err(|e| e.to_string())
         }
+        Change::Team(team) if case.team == *team => Ok(()),
+        Change::Team(team) => {
+            infra::table::alert_incidents::update_team(org_id, id, team.as_deref())
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
     }
+}
+
+/// Records a handoff note and moves the previous analyst's ack to the new one; true when it moved.
+async fn finish_handoff(
+    org_id: &str,
+    case: &alert_incidents::Model,
+    to: Owner<'_>,
+    note: &str,
+    user_id: &str,
+) -> bool {
+    use openobserve_core::alerts::ack;
+
+    let (who, analyst) = match to {
+        Owner::Analyst(Some(user)) => (user.to_string(), Some(user)),
+        Owner::Analyst(None) => ("nobody".to_string(), None),
+        Owner::Team(Some(name)) => (format!("team {name}"), None),
+        Owner::Team(None) => ("no team".to_string(), None),
+    };
+    if let Err(e) = openobserve_core::incidents::append_event(
+        org_id,
+        &case.id,
+        IncidentEvent::comment(user_id, format!("Handed off to {who}: {note}")),
+    )
+    .await
+    {
+        log::error!(
+            "[SECURITY] could not record the handoff of {org_id}/{}: {e}",
+            case.id
+        );
+    }
+    let (Some(new), Some(holder)) = (analyst, case.acknowledged_by.as_deref()) else {
+        return false;
+    };
+    if case.status != "acknowledged" || holder.eq_ignore_ascii_case(new) {
+        return false;
+    }
+    let problem = ack::Problem::Incident {
+        org_id: org_id.to_string(),
+        incident_id: case.id.clone(),
+    };
+    let source = config::meta::alerts::ack::AckSource::Incident;
+    if ack::take_over(&problem, new, source).await.is_ok() {
+        return true;
+    }
+    // A case with nothing firing has no pages to move; its row's ack still changes hands.
+    match infra::table::alert_incidents::take_over_acknowledgement(org_id, &case.id, holder, new)
+        .await
+    {
+        Ok(true) => {
+            if let Err(e) = openobserve_core::incidents::append_event(
+                org_id,
+                &case.id,
+                IncidentEvent::acknowledged(new),
+            )
+            .await
+            {
+                log::error!(
+                    "[SECURITY] could not record the ack of {org_id}/{}: {e}",
+                    case.id
+                );
+            }
+            true
+        }
+        Ok(false) => false,
+        Err(e) => {
+            log::error!(
+                "[SECURITY] could not move the ack of {org_id}/{}: {e}",
+                case.id
+            );
+            false
+        }
+    }
+}
+
+/// Whether a bulk change moves this case from one analyst or team to another.
+fn hands_off_by(change: &Change, case: &alert_incidents::Model) -> bool {
+    match change {
+        Change::Assign(user) => queue::hands_off(case.assigned_to.as_deref(), user.as_deref()),
+        Change::Team(team) => queue::hands_off(case.team.as_deref(), team.as_deref()),
+        _ => false,
+    }
+}
+
+fn team_of(change: &Change) -> Option<&str> {
+    match change {
+        Change::Team(team) => team.as_deref(),
+        _ => None,
+    }
+}
+
+/// A team's name for a note; its id when the team is gone.
+fn team_name(teams: &QueueSettings, id: &str) -> String {
+    teams
+        .team(id)
+        .map_or_else(|| id.to_string(), |t| t.name.clone())
 }
 
 /// Whether an unexpired suppression came from closing case `id` already; unknown when unreadable.
@@ -927,8 +1274,12 @@ fn count_facets(
     facets
 }
 
-/// A listed case with its entities and detection count.
-fn search_item(incident: Incident, response: Option<&'static str>) -> CaseSearchItem {
+/// A listed case with its entities, detection count and queue fields.
+fn search_item(
+    incident: Incident,
+    response: Option<&'static str>,
+    fields: QueueFields,
+) -> CaseSearchItem {
     let entities: Vec<CaseEntity> = cases::case_entities(&incident.group_values)
         .into_iter()
         .map(|(kind, value)| CaseEntity {
@@ -948,7 +1299,54 @@ fn search_item(incident: Incident, response: Option<&'static str>) -> CaseSearch
         detections,
         incident,
         response,
+        team: fields.team,
+        sla: fields.sla,
+        handed_off_at: fields.handed_off_at,
     }
+}
+
+/// The SLA state of a case's running clocks at `now`.
+fn case_sla(case: &alert_incidents::Model, now: i64, soon: i64) -> Option<CaseSla> {
+    let (ack, resolve) = infra::table::alert_incidents::running_clocks(case);
+    CaseSla::of(ack, resolve, now, soon)
+}
+
+/// Earliest running due time first, cases without a clock last; ties keep latest activity first.
+fn by_due_time(
+    mut cases: Vec<alert_incidents::Model>,
+    now: i64,
+    soon: i64,
+) -> Vec<alert_incidents::Model> {
+    cases.sort_by_key(|c| case_sla(c, now, soon).map_or(i64::MAX, |sla| sla.due_at));
+    cases
+}
+
+/// The SLA states a search asks for, or why one is refused.
+fn sla_states(raw: Option<&str>) -> Result<Vec<SlaState>, String> {
+    list_param(raw)
+        .iter()
+        .map(|s| {
+            SlaState::parse(s)
+                .ok_or_else(|| format!("sla is breached, due_soon or on_track, not {s:?}"))
+        })
+        .collect()
+}
+
+/// The teams a search keeps: ids as given, `mine` for the caller's, `none` for no team.
+fn team_filter(raw: Option<&str>, settings: &QueueSettings, user: &str) -> Option<TeamFilter> {
+    let wanted = list_param(raw);
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut filter = TeamFilter::default();
+    for team in wanted {
+        match team.as_str() {
+            queue::NONE => filter.unteamed = true,
+            queue::MINE => filter.ids.extend(settings.teams_of(user)),
+            _ => filter.ids.push(team),
+        }
+    }
+    Some(filter)
 }
 
 /// The change a bulk request asks for, or why it is refused.
@@ -969,6 +1367,7 @@ fn change_of(req: &BulkRequest) -> Result<Change, String> {
             Some(s @ ("open" | "acknowledged")) => Ok(Change::Status(s.to_string())),
             _ => Err("Status is open or acknowledged; close cases with a verdict".to_string()),
         },
+        BulkAction::Team => Ok(Change::Team(non_empty(req.team.as_deref()))),
     }
 }
 
@@ -1032,7 +1431,7 @@ fn dedup_ids(ids: &[String]) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -1094,6 +1493,11 @@ mod tests {
             verdict: None,
             resolved_by: None,
             triaged_at: None,
+            sla_ack_due_at: None,
+            sla_resolve_due_at: None,
+            sla_started_at: None,
+            team: None,
+            handed_off_at: None,
         }
     }
 
@@ -1233,6 +1637,7 @@ mod tests {
             verdict,
             reason: reason.map(str::to_string),
             assigned_to: Some(" ".to_string()),
+            team: None,
             severity: None,
             status: Some("resolved".to_string()),
             include_high: false,
@@ -1299,6 +1704,7 @@ mod tests {
             verdict,
             reason: Some("noise".to_string()),
             assigned_to: None,
+            team: None,
             severity: None,
             status: None,
             include_high: false,
@@ -1358,7 +1764,7 @@ mod tests {
             serde_json::json!({"security_ip": "10.20.13.155", "security_detection": "sigma:k"}),
             None,
         );
-        let item = search_item(listed(&model), None);
+        let item = search_item(listed(&model), None, QueueFields::default());
         assert_eq!(item.entity.as_deref(), Some("10.20.13.155"));
         assert_eq!(item.entity_kind.as_deref(), Some("ip"));
         assert_eq!(item.entities.len(), 1);
@@ -1376,7 +1782,7 @@ mod tests {
         );
         let model = case("Beaconing", rolled, None);
         assert!(case_matches(&model, None, Some("win-eng"), &[]));
-        let item = search_item(listed(&model), None);
+        let item = search_item(listed(&model), None, QueueFields::default());
         assert_eq!(item.entity, None);
         assert_eq!(
             item.entities,
@@ -1401,5 +1807,269 @@ mod tests {
             ["open", "acknowledged"]
         );
         assert!(list_param(None).is_empty());
+    }
+
+    /// Makes `email` a member of `org`, as the user caches hold one.
+    pub(in crate::request::security) fn org_member(org: &str, email: &str) {
+        common::infra::config::USERS.insert(
+            email.to_string(),
+            infra::table::users::UserRecord {
+                email: email.to_string(),
+                first_name: "F".to_string(),
+                last_name: "L".to_string(),
+                password: "hash".to_string(),
+                salt: "salt".to_string(),
+                is_root: false,
+                password_ext: None,
+                user_type: config::meta::user::UserType::Internal,
+                created_at: 0,
+                updated_at: 0,
+                must_reset_password: false,
+                password_reset_reason: None,
+                flagged_at: None,
+                password_updated_at: None,
+            },
+        );
+        common::infra::config::ORG_USERS.insert(
+            format!("{org}/{email}"),
+            infra::table::org_users::OrgUserRecord::new(
+                org,
+                email,
+                config::meta::user::UserRole::Admin,
+                "token",
+                None,
+            ),
+        );
+    }
+
+    fn caller(user: &str) -> Headers<UserEmail> {
+        Headers(UserEmail {
+            user_id: user.to_string(),
+        })
+    }
+
+    async fn p1_case(org: &str) -> String {
+        let now = config::utils::time::now_micros();
+        let activity = infra::table::alert_incidents::CaseActivity {
+            first_event_at: now,
+            last_event_at: now,
+            historical: false,
+        };
+        infra::table::alert_incidents::create_security_case(
+            org,
+            "P1",
+            serde_json::json!({}),
+            "AlertId",
+            activity,
+            Some("Handoff".into()),
+            None,
+        )
+        .await
+        .unwrap()
+        .id
+    }
+
+    #[tokio::test]
+    async fn a_handoff_needs_a_note_needs_triage_and_moves_the_ack() {
+        use axum::http::StatusCode;
+
+        crate::request::security::tests::meta_store().await;
+        let org = format!("handoff_{}", config::ider::ksuid());
+        let (dana, lee, reader) = ("dana@handoff.io", "lee@handoff.io", "reader@handoff.io");
+        for user in [dana, lee] {
+            org_member(&org, user);
+            crate::request::security::tests::grant(user, &["GET", "PUT"]);
+        }
+        crate::request::security::tests::grant(reader, &["GET"]);
+        let case = p1_case(&org).await;
+        infra::table::alert_incidents::update_assigned_to(&org, &case, Some(dana))
+            .await
+            .unwrap();
+        infra::table::alert_incidents::acknowledge(&org, &case, dana)
+            .await
+            .unwrap();
+        let hand = |user: &'static str, req: HandoffRequest| {
+            hand_off_case(Path((org.clone(), case.clone())), caller(user), Json(req))
+        };
+        let to_lee = |note: Option<&str>| HandoffRequest {
+            assigned_to: Some(lee.to_string()),
+            team: None,
+            note: note.map(str::to_string),
+        };
+
+        assert_eq!(
+            hand(dana, to_lee(None)).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            hand(reader, to_lee(Some("shift change"))).await.status(),
+            StatusCode::FORBIDDEN,
+            "only Security triage hands a case off"
+        );
+        let unknown_team = HandoffRequest {
+            team: Some("no-such-team".into()),
+            ..to_lee(Some("x"))
+        };
+        assert_eq!(
+            hand(dana, unknown_team).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        let resp = hand(dana, to_lee(Some("shift change"))).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["ack_moved"], true, "{body}");
+        let after = infra::table::alert_incidents::get_rw(&org, &case)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.assigned_to.as_deref(), Some(lee));
+        assert_eq!(after.acknowledged_by.as_deref(), Some(lee));
+        assert!(after.handed_off_at.is_some());
+        assert_eq!(
+            after.sla_ack_due_at, None,
+            "the first assignment met the ack"
+        );
+        let events = infra::table::incident_events::get(&org, &case)
+            .await
+            .unwrap();
+        assert!(
+            events.iter().any(|e| serde_json::to_string(e)
+                .unwrap()
+                .contains("Handed off to lee@handoff.io: shift change")),
+            "the note is on the timeline"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_team_handoff_and_the_team_search_read_the_callers_teams() {
+        use axum::http::StatusCode;
+        use o2_enterprise::enterprise::security::queue::SecurityTeam;
+
+        crate::request::security::tests::meta_store().await;
+        let org = format!("teamq_{}", config::ider::ksuid());
+        let (dana, lee) = ("dana@teamq.io", "lee@teamq.io");
+        for user in [dana, lee] {
+            org_member(&org, user);
+            crate::request::security::tests::grant(user, &["GET", "PUT"]);
+        }
+        let teams = vec![SecurityTeam {
+            id: "cloud".into(),
+            name: "Cloud".into(),
+            members: vec![lee.into()],
+        }];
+        db::organization::update_org_setting(&org, move |data| {
+            data.security_queue.teams = teams;
+            true
+        })
+        .await
+        .unwrap();
+        let case = p1_case(&org).await;
+        p1_case(&org).await;
+        let req = HandoffRequest {
+            assigned_to: None,
+            team: Some("cloud".into()),
+            note: None,
+        };
+        let resp = hand_off_case(Path((org.clone(), case.clone())), caller(dana), Json(req)).await;
+        assert_eq!(resp.status(), StatusCode::OK, "a first team needs no note");
+
+        let search = |user: &'static str, query: CaseSearchQuery| {
+            search_cases(Path(org.clone()), Query(query), caller(user))
+        };
+        let ids = |resp: Response| async move {
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            body["incidents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["id"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        let mine = |team: &str| CaseSearchQuery {
+            team: Some(team.to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            ids(search(lee, mine("mine")).await).await,
+            std::slice::from_ref(&case)
+        );
+        assert!(
+            ids(search(dana, mine("mine")).await).await.is_empty(),
+            "dana is in no team"
+        );
+        assert_eq!(ids(search(dana, mine("none")).await).await.len(), 1);
+
+        let soon = CaseSearchQuery {
+            sla: Some("due_soon".into()),
+            sort: Some("sla".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            ids(search(dana, soon).await).await.len(),
+            2,
+            "both P1 cases are due within the hour lead"
+        );
+        let breached = CaseSearchQuery {
+            sla: Some("breached".into()),
+            ..Default::default()
+        };
+        assert!(ids(search(dana, breached).await).await.is_empty());
+        let bad = CaseSearchQuery {
+            sla: Some("late".into()),
+            ..Default::default()
+        };
+        assert_eq!(search(dana, bad).await.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn only_a_move_between_two_owners_is_a_bulk_handoff() {
+        let mut model = case("Beaconing", serde_json::json!({}), Some("a@acme.io"));
+        let to = |user: Option<&str>| Change::Assign(user.map(str::to_string));
+        assert!(hands_off_by(&to(Some("b@acme.io")), &model));
+        assert!(!hands_off_by(&to(None), &model));
+        assert!(!hands_off_by(&Change::Team(Some("cloud".into())), &model));
+        model.team = Some("identity".into());
+        assert!(hands_off_by(&Change::Team(Some("cloud".into())), &model));
+        assert!(!hands_off_by(
+            &Change::Priority(IncidentSeverity::P1),
+            &model
+        ));
+    }
+
+    #[test]
+    fn the_sla_filter_takes_known_states_and_the_due_sort_puts_no_clock_last() {
+        assert_eq!(
+            sla_states(Some("breached,due_soon")).unwrap(),
+            [SlaState::Breached, SlaState::DueSoon]
+        );
+        assert!(sla_states(Some("late")).is_err());
+        let now = 1_000_000_000;
+        let mut late = case("a", serde_json::json!({}), None);
+        late.id = "late".into();
+        late.sla_resolve_due_at = Some(now - 1);
+        let mut later = late.clone();
+        later.id = "later".into();
+        later.sla_resolve_due_at = Some(now + 10);
+        let mut none = late.clone();
+        none.id = "none".into();
+        none.sla_resolve_due_at = None;
+        let sorted = by_due_time(vec![none, later, late], now, 60);
+        let order: Vec<&str> = sorted.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(order, ["late", "later", "none"]);
+    }
+
+    #[test]
+    fn the_sla_clocks_read_org_settings_under_the_db_crates_key() {
+        assert_eq!(
+            infra::table::alert_incidents::ORG_SETTINGS_KEY_PREFIX,
+            db::organization::ORG_SETTINGS_KEY_PREFIX
+        );
     }
 }

@@ -1613,7 +1613,7 @@ describe("SecurityCases", () => {
       .findAllComponents({ name: "OSelect" })
       .find((s) => s.attributes("data-test") === "security-cases-filter-assignee");
     const values = (filter?.props("options") as any[]).map((o) => o.value);
-    expect(values).toEqual(["none", "dave@acme.io"]);
+    expect(values).toEqual(["me", "none", "dave@acme.io"]);
   });
 
   it("tells namesakes apart by email in the bulk assign menu", async () => {

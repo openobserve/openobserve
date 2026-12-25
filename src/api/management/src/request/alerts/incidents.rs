@@ -464,6 +464,19 @@ pub async fn update_incident(
             {
                 return MetaHttpResponse::bad_request("The assignee is not a member of this org");
             }
+            // A handoff between analysts needs its note, which only the Security handoff takes.
+            if is_case
+                && let Ok(Some(current)) =
+                    infra::table::alert_incidents::get(&org_id, &incident_id).await
+                && o2_enterprise::enterprise::security::queue::hands_off(
+                    current.assigned_to.as_deref(),
+                    Some(assigned_to).filter(|a| !a.is_empty()),
+                )
+            {
+                return MetaHttpResponse::bad_request(
+                    "A handoff to another analyst needs a note: use the Security case handoff",
+                );
+            }
             match openobserve_core::alerts::incidents::update_assignee(
                 &org_id,
                 &incident_id,
@@ -3669,6 +3682,11 @@ mod tests {
             verdict: None,
             resolved_by: None,
             triaged_at: None,
+            sla_ack_due_at: None,
+            sla_resolve_due_at: None,
+            sla_started_at: None,
+            team: None,
+            handed_off_at: None,
         };
         alert_incidents::Entity::insert(alert_incidents::ActiveModel::from(row).reset_all())
             .exec(conn)

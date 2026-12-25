@@ -339,6 +339,7 @@ async fn settings_response(org_id: &str, mut data: OrganizationSetting) -> Respo
     #[cfg(feature = "enterprise")]
     {
         data.security_tuning = Default::default();
+        data.security_queue = Default::default();
         data.security_risk = Default::default();
     }
     let resolved_data_retention = db::organization::resolved_retention_defaults(
