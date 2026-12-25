@@ -598,9 +598,9 @@
       "actionDesc": "Esegui di nuovo la stessa query"
     },
     "pageCancelled": {
-      "description": "Nothing was loaded. Refresh to load the page.",
+      "description": "Non è stato caricato nulla. Aggiorna per caricare la pagina.",
       "action": "Refresh",
-      "actionDesc": "Load the page again"
+      "actionDesc": "Ricarica la pagina"
     },
     "noOncallUnrouted": {
       "title": "Niente richiede un proprietario",
@@ -1148,18 +1148,18 @@
       "restoreMessage": "Hai modifiche non salvate a questo {entity} del {date}.",
       "changedOnServer": "Questo {entity} ha subito modifiche dopo il salvataggio della tua bozza. Salvando la bozza, tali modifiche verranno sostituite.",
       "credentialsNotSaved": "Password, token e altri segreti non vengono conservati nelle bozze. Reinseriscili prima di salvare.",
-      "changesNotKept": "Your change to the {fields} was not kept. Re-enter it before saving. | Your changes to the {fields} were not kept. Re-enter them before saving.",
-      "reenterField": "Re-enter this value: your change was not kept in the draft.",
-      "reenterBeforeSave": "Re-enter the changes that were not kept in the draft before saving.",
+      "changesNotKept": "La modifica a {fields} non è stata conservata. Reinseriscila prima di salvare. | Le modifiche a {fields} non sono state conservate. Reinseriscile prima di salvare.",
+      "reenterField": "Reinserisci questo valore: la modifica non è stata conservata nella bozza.",
+      "reenterBeforeSave": "Reinserisci le modifiche non conservate nella bozza prima di salvare.",
       "headerField": "{name} header",
-      "extraParamField": "{name} extra parameter",
+      "extraParamField": "Parametro aggiuntivo {name}",
       "stay": "Stay",
       "discard": "Discard",
       "leaveMessageForced": "La tua password è cambiata, quindi la sessione verrà chiusa e non sarà possibile salvare {entity}. Le modifiche apportate verranno scartate.",
       "leaveMessageForcedUnnamed": "La tua password è cambiata, quindi la sessione verrà chiusa e le modifiche non salvate qui non potranno essere conservate. Verranno scartate.",
-      "signOutDiscardsOthers": "Drafts are not kept when you sign out. | Signing out also discards {count} other unsaved draft in this browser. | Signing out also discards {count} other unsaved drafts in this browser.",
-      "changedOnServerInBrowser": "This {entity} was changed after your changes were kept in this browser. Saving them will replace those changes.",
-      "credentialsNotSavedInBrowser": "Passwords, tokens and other secrets are not kept in this browser. Re-enter them before saving.",
+      "signOutDiscardsOthers": "Le bozze non vengono conservate quando esci. | Uscendo verrà scartata anche {count} altra bozza non salvata in questo browser. | Uscendo verranno scartate anche altre {count} bozze non salvate in questo browser.",
+      "changedOnServerInBrowser": "Questo {entity} ha subito modifiche dopo che le tue sono state conservate in questo browser. Salvando le tue modifiche, quelle verranno sostituite.",
+      "credentialsNotSavedInBrowser": "Password, token e altri segreti non vengono conservati in questo browser. Reinseriscili prima di salvare.",
       "urlField": "URL",
       "startingUrlField": "starting URL",
       "endpointUrlField": "endpoint URL",
@@ -1179,8 +1179,8 @@
       "keepDraft": "Mantieni bozza",
       "keepFailed": "Impossibile conservare la bozza: lo spazio di archiviazione di questo browser è pieno o non disponibile. Salva {entity} o scarta le modifiche.",
       "keepFailedSignedOut": "Non è stato possibile conservare la bozza perché la sessione è stata chiusa in un'altra scheda. Accedi di nuovo per salvare {entity}, oppure scarta le modifiche.",
-      "leaveMessageNoDraft": "Save the {entity} or discard your changes.",
-      "leaveMessageDiscardOnly": "This {entity} cannot be saved until you sign in again. Discard your changes to sign out, or stay on this page.",
+      "leaveMessageNoDraft": "Salva {entity} oppure scarta le modifiche.",
+      "leaveMessageDiscardOnly": "Non è possibile salvare {entity} finché non accedi di nuovo. Scarta le modifiche per uscire oppure resta in questa pagina.",
       "rowDot": "Bozza non salvata · {date}",
       "newDot": "{label} · bozza non salvata",
       "newDotDated": "{label} · bozza non salvata · {date}",
@@ -1198,29 +1198,29 @@
         "prompt": "prompt",
         "experiment": "esperimento",
         "dashboard_settings": "dashboard",
-        "cipher_key": "cipher key",
+        "cipher_key": "chiave di cifratura",
         "ai_toolset": "@:{'brand.autobot'} toolset",
-        "announcement_banner": "announcement banner",
-        "status_page": "status page",
-        "rum_named_event": "named event",
+        "announcement_banner": "banner di annuncio",
+        "status_page": "pagina di stato",
+        "rum_named_event": "evento con nome",
         "iam_role": "role",
-        "oncall_policy": "escalation policy",
-        "oncall_schedule": "on-call schedule",
-        "regex_pattern": "regex pattern",
+        "oncall_policy": "policy di escalation",
+        "oncall_schedule": "turno di reperibilità",
+        "regex_pattern": "pattern regex",
         "model_pricing": "prezzo del modello",
-        "remote_task": "remote task",
-        "eval_job": "evaluation job",
+        "remote_task": "attività remota",
+        "eval_job": "job di valutazione",
         "eval_scorer": "scorer",
         "fleet_config": "configurazione del collector"
       },
-      "signOutTitle": "Sign out and discard drafts?",
-      "signOutMessage": "You have {count} unsaved draft in this browser. Signing out discards it. | You have {count} unsaved drafts in this browser. Signing out discards them.",
-      "signOutConfirm": "Sign out",
-      "continueEditing": "Continue editing",
-      "keepInBrowser": "Keep in this browser",
+      "signOutTitle": "Uscire e scartare le bozze?",
+      "signOutMessage": "Hai {count} bozza non salvata in questo browser. Uscendo verrà scartata. | Hai {count} bozze non salvate in questo browser. Uscendo verranno scartate.",
+      "signOutConfirm": "Esci",
+      "continueEditing": "Continua a modificare",
+      "keepInBrowser": "Conserva in questo browser",
       "leaveMessageInBrowser": "Salva {entity}, conserva le modifiche in questo browser oppure scartale.",
       "retentionInBrowser": "Le modifiche vengono conservate in questo browser per {days} giorni o fino a quando non esci. Vengono conservate solo le {max} più recenti di ciascun tipo.",
-      "dotUndated": "Unsaved draft",
+      "dotUndated": "Bozza non salvata",
       "changedOnServerRefused": "Questo {entity} ha subito modifiche dopo il salvataggio della tua bozza, quindi il salvataggio della bozza verrà rifiutato. Scegli «Inizia da zero» per modificare la versione più recente.",
       "changedOnServerRefusedInBrowser": "Questo {entity} ha subito modifiche dopo che le tue modifiche sono state conservate in questo browser, quindi il loro salvataggio verrà rifiutato. Scegli «Inizia da zero» per modificare la versione più recente."
     },
@@ -1816,7 +1816,7 @@
     "scannedSoFar": "Scansionati {size}",
     "quickModeHiddenFields": "La modalità rapida è attiva. Questa riga mostra {shown} campi su {total}.",
     "turnOffQuickMode": "Disattiva modalità rapida",
-    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
+    "quickModeColumnBlank": "Questa colonna sarà vuota perché la modalità rapida recupera solo i campi preferiti. Disattiva la modalità rapida o aggiungi il campo ai preferiti per vederne i valori.",
     "resultsProgressLabel": "Avanzamento ricerca",
     "histogramTitleError": "Errore durante la generazione del titolo dell'istogramma.",
     "selectLogStream": "Seleziona lo stream dei log",
@@ -2086,7 +2086,7 @@
     "searchNoMatches": "Nessuna corrispondenza",
     "runQuery": "Esegui query",
     "runOptions": "Opzioni di esecuzione",
-    "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
+    "runNeedsProfileType": "Scegli uno stream e un tipo di profilo con dati in questo intervallo di tempo",
     "timeSeriesTitle": "Valori dei profili nel tempo",
     "breakdown": "Ripartizione",
     "breakdownNone": "Nessuno",
@@ -4953,10 +4953,10 @@
     "roleAdmin": "Amministratore",
     "modules": {
       "descriptions": {
-        "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
+        "ai": "Chatta con @:{'brand.autobot'}, usa l'aiuto IA per le query ed esegui l'analisi degli incidenti.",
         "ai_chat_share": "Condividi chat all'interno dell'organizzazione e apri le chat condivise da altri. Solo amministratori finché non viene concesso.",
-        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
-        "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
+        "ai_memory": "Leggi la memoria dell'organizzazione e dei set di strumenti usata da @:{'brand.autobot'}. Create propone una modifica da approvare; Update applica le modifiche e approva le proposte.",
+        "ai_toolsets": "Aggiungi e modifica gli strumenti che @:{'brand.autobot'} può usare.",
         "autoobserve": "List e Get consentono a un ruolo di vedere AutoObserve. Create gli consente di approvare, ignorare, annullare e mettere in pausa.",
         "llmObservability": "Tracciamento, valutazione e prompt per le tue applicazioni LLM. Non {product}.",
         "mcp": "Collega client AI esterni ({clients}) a questa organizzazione tramite MCP."
@@ -8084,8 +8084,8 @@
       "variablesSkipped": "{count} variabile della bozza non è stata aggiunta perché il nome è già in uso | {count} variabili della bozza non sono state aggiunte perché i nomi sono già in uso",
       "leaveTitle": "Uscire con modifiche non salvate?",
       "leaveMessage": "Salva il pannello, conserva le modifiche come bozza in questo browser oppure scartale.",
-      "leaveMessageNoDraft": "Save the panel or discard your changes.",
-      "leaveMessageDiscardOnly": "This panel cannot be saved until you sign in again. Discard your changes to sign out, or stay on this page.",
+      "leaveMessageNoDraft": "Salva il pannello oppure scarta le modifiche.",
+      "leaveMessageDiscardOnly": "Non è possibile salvare questo pannello finché non accedi di nuovo. Scarta le modifiche per uscire oppure resta in questa pagina.",
       "keepDraft": "Conserva la bozza",
       "addPanelDot": "Aggiungi pannello · bozza non salvata",
       "panelDot": "Modifiche non salvate in questo browser",
@@ -10800,7 +10800,7 @@
     "agent": {
       "askOff": {
         "budget": "I crediti AI di questo mese sono esauriti, quindi {product} non può rispondere",
-        "oss": "@:{'brand.autobot'} is part of OpenObserve Enterprise. This Open Source build has no @:{'brand.autobot'} and no incidents.",
+        "oss": "@:{'brand.autobot'} fa parte di OpenObserve Enterprise. Questa build Open Source non ha @:{'brand.autobot'} né incidenti.",
         "not_entitled": "{product} non fa parte di questo piano",
         "not_configured": "{product} non è ancora configurato per questa organizzazione",
         "off_for_org": "{product} è disattivato per questa organizzazione",
@@ -13915,7 +13915,7 @@
       "suppressRepeats": "Sopprimi ripetizioni",
       "keepFiringForInvalid": "Inserisci 0 o più secondi",
       "keepFiringForTooLong": "Inserisci al massimo 86400 secondi (24 ore)",
-      "targetRequiredNote": "Required. With no destination, this alert reaches no one.",
+      "targetRequiredNote": "Obbligatorio. Senza una destinazione, questo avviso non raggiunge nessuno.",
       "createsIncidentHelp": "L'incidente notifica le persone; questo avviso smette di inviare i propri messaggi.",
       "suppressRepeatsHelp": "Notifica solo quando inizia a essere attivo o cambia livello; nessuna ripetizione mentre rimane attivo.",
       "suppressRepeatsHelpEach": "Per {labels}: notifica solo quando uno inizia a essere attivo o cambia livello; nessuna ripetizione.",
@@ -16936,7 +16936,7 @@
     "separator_placeholder": "Inserisci il separatore (es., {'|'}, \\n, \\t, spazio)",
     "separator_hint": "Stringa separatrice da utilizzare tra i record (spazi consentiti)",
     "templateDefaultOption": "Predefinito ({name})",
-    "templateUnifiedDefaultOption": "Unified default ({name})",
+    "templateUnifiedDefaultOption": "Predefinito unificato ({name})",
     "templateHelp": "Lascia il valore predefinito per usare il template {type} standard ({name}), oppure scegline uno personalizzato.",
     "loadingData": "Caricamento dei dati della destinazione...",
     "loadFailed": "Impossibile leggere la destinazione salvata.",
@@ -19713,7 +19713,7 @@
     },
     "assistantSet": {
       "label": "Impostato da @:{'brand.autobot'}",
-      "name": "{field} was set by @:{'brand.autobot'}",
+      "name": "{field} è stato impostato da @:{'brand.autobot'}",
       "field": {
         "query": "Query",
         "stream": "Stream",
@@ -19746,13 +19746,13 @@
     "headerKey": "Nome dell'intestazione",
     "headerValue": "Valore dell'intestazione",
     "addHeader": "Aggiungi intestazione",
-    "extraParams": "Extra parameters",
-    "extraParamKey": "Parameter name",
-    "extraParamValue": "Parameter value",
-    "addExtraParam": "Add extra parameter",
-    "extraParamsHelp": "Extra form fields sent to the token URL with each token request, for example audience or resource. Saved values are hidden. Re-enter them if you change the token URL or endpoint URL.",
-    "extraParamNameRequired": "Enter a parameter name",
-    "extraParamReserved": "The token request sets {name} itself. Remove this parameter.",
+    "extraParams": "Parametri aggiuntivi",
+    "extraParamKey": "Nome del parametro",
+    "extraParamValue": "Valore del parametro",
+    "addExtraParam": "Aggiungi parametro aggiuntivo",
+    "extraParamsHelp": "Campi modulo aggiuntivi inviati all'URL del token a ogni richiesta di token, ad esempio audience o resource. I valori salvati sono nascosti. Reinseriscili se modifichi l'URL del token o l'URL dell'endpoint.",
+    "extraParamNameRequired": "Inserisci un nome di parametro",
+    "extraParamReserved": "La richiesta di token imposta {name} autonomamente. Rimuovi questo parametro.",
     "skillContentRequired": "È richiesto il contenuto delle competenze",
     "skillContentLong": "Questa skill è lunga ({chars} caratteri). Ogni messaggio della chat AI include l'intera skill, il che rende ogni messaggio più lento e costoso.",
     "chooseTools": "Scegli gli strumenti",
@@ -19793,8 +19793,8 @@
     "refreshNeedsUrl": "Inserisci l'URL del server, poi fai clic su Connetti.",
     "toolsListing": "Elenco degli strumenti di {server}…",
     "toolsAllOn": "Tutti gli strumenti sono attivi, poiché non è salvato alcun elenco di strumenti.",
-    "toolNameTooLong": "Its full name is over {max} characters, so @:{'brand.autobot'} can't call it.",
-    "toolsNoneOn": "No tools are on yet. Connect to choose which ones @:{'brand.autobot'} can use.",
+    "toolNameTooLong": "Il suo nome completo supera {max} caratteri, quindi @:{'brand.autobot'} non può chiamarlo.",
+    "toolsNoneOn": "Nessuno strumento è ancora attivo. Connettiti per scegliere quali @:{'brand.autobot'} può usare.",
     "viewAll": "Tutti",
     "viewOn": "Attivi",
     "viewOff": "Disattivati",
@@ -19821,7 +19821,7 @@
     "setAll": "Imposta tutti",
     "cannotUndo": "Non può essere annullato",
     "destructiveTitle": "Consentire \"{tool}\" in chat?",
-    "destructiveBody": "@:{'brand.autobot'} can call it when you ask in chat. This cannot be undone.",
+    "destructiveBody": "@:{'brand.autobot'} può chiamarlo quando lo chiedi in chat. L'operazione non può essere annullata.",
     "keepOff": "Mantieni disattivato",
     "allowInChat": "Consenti in chat",
     "notOnServer": "Non offerto dal server",
@@ -25210,7 +25210,7 @@
         "restartConfig": "Riavvio configurazione — copia il comando di configurazione di questo agente per rieseguire l'installazione / il riavvio di docker (ad es. dopo una rotazione del token)",
         "noAgents": "Nessun agente si è ancora registrato per questa posizione.",
         "agentsUnavailable": "Gli agenti di questa posizione sono registrati con un altro cluster e non sono visibili qui.",
-        "loadFailed": "Could not load this location. Check your connection and try again.",
+        "loadFailed": "Impossibile caricare questa posizione. Controlla la connessione e riprova.",
         "retry": "Retry",
         "checksTitle": "Controlli in esecuzione da questa posizione",
         "checkName": "Nome",
@@ -27325,7 +27325,7 @@
       "reason": "Motivo",
       "ends": "Termina",
       "endsValue": "{time} · {left} rimanenti",
-      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "note": "Root funziona in tutte le organizzazioni. @:{'brand.autobot'} non è disponibile in questa sessione.",
       "ended": "Sessione di supporto terminata",
       "endedShort": "Terminata",
       "endedSub": "Accedi per continuare a lavorare",
@@ -30291,7 +30291,7 @@
     "l0OnlySentence": "l'agente indaga; questa priorità invia notifiche solo se i tuoi livelli lo prevedono",
     "l0OffSentence": "@:{'brand.autoInvestigate'} non viene eseguito; la notifica si comporta esattamente come senza triage AI",
     "l0BudgetRange": "Tra 30 e 600 secondi — il server rifiuta i valori al di fuori di questo intervallo, invece di forzarli entro i limiti",
-    "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
+    "l0BudgetInvalidNotSaved": "Il budget di attesa deve essere compreso tra 30 e 600 secondi.",
     "l0AllowSuppress": "Sopprimi la notifica",
     "savePolicyFailed": "Non è stato possibile salvare la policy",
     "state_triggered": "Attivato",
@@ -30335,7 +30335,7 @@
     "channel_sms": "SMS",
     "channel_voice": "Chiamata vocale",
     "channel_webhook": "Chat / webhook",
-    "channel_unknown": "Unknown channel",
+    "channel_unknown": "Canale sconosciuto",
     "editOwnershipRule": "Modifica regola",
     "saveRule": "Salva",
     "removeRule": "Rimuovi regola",
@@ -32158,8 +32158,8 @@
       },
       "loading": "Caricamento dei risultati notificati…",
       "loaded": "Risultati notificati caricati",
-      "subtitleWho": "Findings that opened an incident, who was paged, and its analysis.",
-      "routing": "Set up on-call routing"
+      "subtitleWho": "Rilevazioni che hanno aperto un incidente, chi è stato notificato e la relativa analisi.",
+      "routing": "Configura l'instradamento della reperibilità"
     },
     "issues": {
       "searchPlaceholder": "Cerca cosa è successo o uno stream",
@@ -32220,15 +32220,15 @@
       "title": "Paging",
       "label": "Invia notifica alla reperibilità quando uno stream si interrompe o il tasso di errore di un servizio aumenta bruscamente",
       "description": "Le notifiche vanno al team di reperibilità proprietario del servizio, altrimenti al team predefinito dell'organizzazione. Cali e aumenti nel volume di uno stream vengono mostrati nella home di AutoObserve come rilevamenti e non generano mai notifiche.",
-      "routing": "On-call routing",
-      "unavailable": "Paging is turned off for this deployment.",
+      "routing": "Instradamento della reperibilità",
+      "unavailable": "Le notifiche di reperibilità sono disattivate per questo deployment.",
       "denied": "{denied} {askAdmin}",
-      "loadFailed": "Couldn't load the paging setting. Refresh to try again.",
+      "loadFailed": "Impossibile caricare l'impostazione delle notifiche. Aggiorna per riprovare.",
       "deniedTitle": "Non hai l'autorizzazione per vedere l'impostazione delle notifiche",
       "deniedDesc": "Le notifiche vengono impostate una volta per l'intera organizzazione. Chiedi l'accesso a un amministratore dell'organizzazione.",
       "failedTitle": "Impossibile caricare l'impostazione delle notifiche",
       "failedDesc": "Si è verificato un errore durante il caricamento. Riprova tra poco.",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "later": "Chi altro viene avvisato da AutoObserve e fino a che punto agisce in autonomia si imposterà qui quando questi controlli saranno disponibili.",
       "sources": {
         "title": "Origini che non generano mai notifiche",
         "helper": "AutoObserve registra comunque quando queste origini si fermano, diminuiscono o aumentano, ma non invia mai notifiche a nessuno per esse e non compaiono come rilevazioni. Usalo per la telemetria di test, staging e laptop.",
@@ -32266,12 +32266,12 @@
       }
     },
     "learning": {
-      "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",
-      "lineNoDate": "Learning {count} stream; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams; AutoObserve needs {days} days of history to judge a stream.",
-      "emptyTitle": "Learning your streams",
-      "emptyDesc": "AutoObserve needs {days} days of history to judge a stream. The stream is ready on {date}. | AutoObserve needs {days} days of history to judge a stream. The first of {count} streams is ready on {date}.",
-      "emptyDescNoDate": "AutoObserve needs {days} days of history to judge a stream. It is learning {count} stream now. | AutoObserve needs {days} days of history to judge a stream. It is learning {count} streams now.",
-      "until": "Learning until {date} · {streams}",
+      "line": "Apprendimento di {count} stream. Sarà pronto il {date}; ad AutoObserve servono {days} giorni di cronologia per valutare uno stream. | Apprendimento di {count} stream. Il primo sarà pronto il {date}; ad AutoObserve servono {days} giorni di cronologia per valutare uno stream.",
+      "lineNoDate": "Apprendimento di {count} stream; ad AutoObserve servono {days} giorni di cronologia per valutare uno stream. | Apprendimento di {count} stream; ad AutoObserve servono {days} giorni di cronologia per valutare uno stream.",
+      "emptyTitle": "Apprendimento dei tuoi stream",
+      "emptyDesc": "Ad AutoObserve servono {days} giorni di cronologia per valutare uno stream. Lo stream sarà pronto il {date}. | Ad AutoObserve servono {days} giorni di cronologia per valutare uno stream. Il primo di {count} stream sarà pronto il {date}.",
+      "emptyDescNoDate": "Ad AutoObserve servono {days} giorni di cronologia per valutare uno stream. Ora sta apprendendo {count} stream. | Ad AutoObserve servono {days} giorni di cronologia per valutare uno stream. Ora sta apprendendo {count} stream.",
+      "until": "Apprendimento fino al {date} · {streams}",
       "streams": "Learning {count} stream | Learning {count} streams",
       "streamUntil": "until {date}"
     }
@@ -35213,15 +35213,15 @@
         "noEnd": "Ignorato: {title}.",
         "markedOne": "{title} contrassegnato come report intenzionale.",
         "marked": "{count} avviso contrassegnato come report intenzionale. | {count} avvisi contrassegnati come report intenzionali.",
-        "applied": "Applied to {title}.",
-        "appliedEditor": "Saved and recorded for {title}.",
-        "notRecorded": "Saved. This change was not recorded, so it can't be undone from AutoObserve."
+        "applied": "Applicato a {title}.",
+        "appliedEditor": "Salvato e registrato per {title}.",
+        "notRecorded": "Salvato. Questa modifica non è stata registrata, quindi non può essere annullata da AutoObserve."
       },
       "undone": {
         "one": "Annullato: {title} è di nuovo visibile.",
         "many": "Annullato: {count} elemento è di nuovo visibile. | Annullato: {count} elementi sono di nuovo visibili.",
-        "applyOne": "Undone: {title} is back to how it was.",
-        "applyMany": "Undone: {count} change is back to how it was. | Undone: {count} changes are back to how they were."
+        "applyOne": "Annullato: {title} è tornato com'era.",
+        "applyMany": "Annullato: {count} modifica è tornata com'era. | Annullato: {count} modifiche sono tornate com'erano."
       },
       "error": {
         "changed": "È cambiato da quando l'hai aperto. Aggiorna e riprova.",
@@ -35281,25 +35281,25 @@
         "next": "Pagina successiva"
       },
       "apply": {
-        "edit": "Edit in alert editor",
+        "edit": "Modifica nell'editor degli avvisi",
         "button": "Apply",
         "where": "Folder {folder} · notifies {destinations}",
         "whereTeam": "Folder {folder} · team {team} · notifies {destinations}",
         "whereNoOne": "Cartella {folder} · non notifica nessuno",
         "whereTeamNoOne": "Cartella {folder} · team {team} · non notifica nessuno",
-        "acknowledged": "{count} of the {of} acknowledged firings would no longer alert. Check it before applying.",
+        "acknowledged": "{count} delle {of} attivazioni prese in carico non genererebbero più un avviso. Verifica prima di applicare.",
         "acknowledgedFirst": "{count} dei {of} attivamenti presi in carico non genererebbero più avvisi, il primo il {first}. Verificalo prima di applicare.",
-        "note": "Only the settings above change; the rest of the alert stays as it is. You can undo it while nobody else has changed the alert.",
-        "changed": "This alert changed. Open it to review.",
+        "note": "Cambiano solo le impostazioni qui sopra; il resto dell'avviso rimane invariato. Puoi annullare finché nessun altro ha modificato l'avviso.",
+        "changed": "Questo avviso è cambiato. Aprilo per controllarlo.",
         "offerChanged": "La modifica suggerita è stata aggiornata. Rivedila di nuovo.",
         "reviewAgain": "Rivedi di nuovo",
-        "loadFailed": "Couldn't check what this changes, so it can't be applied here. Edit it in the alert editor instead.",
-        "offline": "Apply isn't available here yet. Edit it in the alert editor; nothing changes until you save.",
-        "cardNote": "Shows what changes before anything is saved.",
-        "gone": "This suggestion is no longer available. Open the alert to review it."
+        "loadFailed": "Impossibile verificare cosa viene modificato, quindi non si può applicare qui. Modificalo invece nell'editor degli avvisi.",
+        "offline": "L'applicazione non è ancora disponibile qui. Modificalo nell'editor degli avvisi; nulla cambia finché non salvi.",
+        "cardNote": "Mostra cosa cambia prima che venga salvato qualcosa.",
+        "gone": "Questo suggerimento non è più disponibile. Apri l'avviso per controllarlo."
       },
       "applied": {
-        "title": "Applied changes",
+        "title": "Modifiche applicate",
         "by": "by {actor} at {when}",
         "undoneBy": "annullato da {actor} alle {when}",
         "undone": "Undone",
@@ -35493,41 +35493,41 @@
       "paged": {
         "page": {
           "paged": "Paged {team}",
-          "pagedTeam": "Paged the on-call team",
+          "pagedTeam": "Team di reperibilità notificato",
           "unrouted": "Nessuno è stato notificato: nessun team di reperibilità era proprietario di questo servizio e l'organizzazione non aveva un team predefinito.",
-          "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
+          "failed": "Notifica non riuscita: il servizio di reperibilità non ha accettato la notifica. Apri l'incidente per notificare qualcuno manualmente.",
           "pending": "Notifiche di reperibilità: il servizio di reperibilità non ha ancora confermato la notifica."
         },
         "nextRouting": "Configura l'instradamento della reperibilità in modo che il prossimo incidente notifichi qualcuno.",
         "recoveredAt": "Ripristinato alle {time}.",
         "stream_silence": {
-          "headline": "{count} streams stopped sending data",
-          "why": "No data has arrived on {stream} ({type}) since {time}.",
-          "whyMany": "{streams} have sent no data since {time}.",
-          "next": "Check the sender or collector that writes it. The incident resolves once data arrives again.",
-          "nextMany": "One cause is likely, such as a shared collector.",
+          "headline": "{count} stream hanno smesso di inviare dati",
+          "why": "Nessun dato è arrivato su {stream} ({type}) da {time}.",
+          "whyMany": "{streams} non inviano dati da {time}.",
+          "next": "Controlla il mittente o il collector che vi scrive. L'incidente si risolve quando i dati tornano ad arrivare.",
+          "nextMany": "È probabile una causa unica, ad esempio un collector condiviso.",
           "whyOne": "{stream} non invia dati da {time}.",
           "recovered": "{stream} ({type}) sta di nuovo inviando dati. Si è fermato alle {time}.",
           "recoveredMany": "{streams} stanno di nuovo inviando dati. Si sono fermati alle {time}.",
           "recoveredSome": "Di nuovo in invio: {streams}."
         },
         "stream_drop": {
-          "headline": "{count} streams dropped sharply",
-          "why": "{stream} ({type}) has received much less data than usual since {time}.",
-          "whyMany": "{streams} have received much less data than usual since {time}.",
-          "next": "Check whether a sender stopped or a filter changed.",
-          "nextMany": "One cause is likely, such as a shared collector or filter.",
+          "headline": "{count} stream sono calati bruscamente",
+          "why": "{stream} ({type}) riceve molti meno dati del solito da {time}.",
+          "whyMany": "{streams} ricevono molti meno dati del solito da {time}.",
+          "next": "Controlla se un mittente si è fermato o se un filtro è cambiato.",
+          "nextMany": "È probabile una causa unica, ad esempio un collector o un filtro condiviso.",
           "whyOne": "{stream} ha ricevuto molti meno dati del solito da {time}.",
           "recovered": "{stream} ({type}) è tornato al volume abituale. Il calo è iniziato alle {time}.",
           "recoveredMany": "{streams} sono tornati al volume abituale. Il calo è iniziato alle {time}.",
           "recoveredSome": "Tornati alla norma: {streams}."
         },
         "stream_rise": {
-          "headline": "{count} streams rose sharply",
-          "why": "{stream} ({type}) has received much more data than usual since {time}.",
-          "whyMany": "{streams} have received much more data than usual since {time}.",
-          "next": "Check for a retry loop or a new sender writing to it.",
-          "nextMany": "One cause is likely, such as a shared sender retrying.",
+          "headline": "{count} stream sono aumentati bruscamente",
+          "why": "{stream} ({type}) riceve molti più dati del solito da {time}.",
+          "whyMany": "{streams} ricevono molti più dati del solito da {time}.",
+          "next": "Controlla se c'è un ciclo di nuovi tentativi o un nuovo mittente che vi scrive.",
+          "nextMany": "È probabile una causa unica, ad esempio un mittente condiviso che ritenta l'invio.",
           "whyOne": "{stream} ha ricevuto molti più dati del solito da {time}.",
           "recovered": "{stream} ({type}) è tornato al volume abituale. La crescita è iniziata alle {time}.",
           "recoveredMany": "{streams} sono tornati al volume abituale. La crescita è iniziata alle {time}.",
@@ -37249,13 +37249,13 @@
   "autoInvestigate": {
     "greeting": "Cosa dovremmo analizzare?",
     "greetingNamed": "Cosa dovremmo analizzare, {name}?",
-    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "tagline": "@:{'brand.autoInvestigate'} risale da un avviso, un incidente o un picco di errori alla sua causa attraverso log, tracce e metriche.",
     "homeTagline": "Sono {product}. Posso risalire dalla causa di un avviso, di un incidente o di un picco di errori nei tuoi log, tracce e metriche.",
     "placeholder": "Descrivi cosa è andato storto oppure incolla un link a un avviso o a un incidente",
     "cards": {
       "whyAlertFired": {
         "title": "Perché il mio avviso è stato attivato?",
-        "description": "Pick an alert. @:{'brand.autobot'} checks the data behind it and explains the cause.",
+        "description": "Scegli un avviso. @:{'brand.autobot'} controlla i dati sottostanti e spiega la causa.",
         "prompt": "Perché il mio ultimo avviso è stato attivato?"
       },
       "investigateIncident": {
@@ -37380,7 +37380,7 @@
         "forbidden": "Il tuo ruolo non può apportare questa modifica. Chiedi l'accesso a un amministratore.",
         "grantRevoked": "Questa approvazione non è più valida, quindi non è stato modificato nulla.",
         "notAttempted": "Non tentato: il batch approvato ha esaurito il tempo. Chiedi di nuovo per il resto.",
-        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "notConfigured": "Le modifiche da parte di @:{'brand.autobot'} non sono attivate su questo server, quindi non è stato modificato nulla. Chiedi a un amministratore di attivarle.",
         "replayed": "Questa modifica potrebbe essere già stata apportata; verifica prima di chiedere di nuovo.",
         "unknown": "Non è stato possibile apportare questa modifica.",
         "unverified": "OpenObserve non ha potuto verificare la tua approvazione, quindi non è stato modificato nulla."
@@ -37421,7 +37421,7 @@
         "failedItem": "{name} non riuscito: {reason}",
         "failedRows": "Nessuna modifica effettuata.",
         "itemsName": "Risultato di ciascun elemento",
-        "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
+        "narrowed": "@:{'brand.autobot'} proporrà di nuovo questi {count} per la tua approvazione",
         "open": "Apri {name} (si apre in una nuova scheda)",
         "sending": "Invio della tua decisione…",
         "stop": "Interrompi",
@@ -37500,7 +37500,7 @@
       "recheckFailed": "Impossibile verificare le modifiche, quindi non è stato scritto nulla",
       "more": "Altre azioni",
       "revokeFailed": "Impossibile revocare. Riprova.",
-      "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
+      "grantNotStored": "Approvato una volta. @:{'brand.autobot'} chiederà di nuovo la prossima volta.",
       "actionPhrase": {
         "create": "creazione di {entity}",
         "pause": "mettere in pausa {entity}",
@@ -37523,7 +37523,7 @@
         "credits": "Potresti abilitare l'utilizzo AI a pagamento per {org}? Fatturazione › Utilizzo a pagamento: {link}",
         "enable": "Potresti attivare {product} per {org}?",
         "share_read": "Potresti concedermi l'accesso alla condivisione chat ({whereToGrant}, Condivisione chat) in {org}?",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "tool_policy": "@:{'brand.autobot'} non è stato autorizzato a eseguire {tool} in {org}. Potresti controllare le autorizzazioni di @:{'brand.autobot'}?",
         "agent_access": "Potresti consentirmi di usare {agent} in {product} per {org}?",
         "settings": "Potresti modificare le impostazioni di {product} per {org}?"
       },
@@ -37536,7 +37536,7 @@
         "share_read": "Accesso alla condivisione chat per {org}",
         "tool_policy": "Permessi di {product} per {org}",
         "agent_access": "Accesso a {agent} per {org}",
-        "settings": "{product} settings for {org}"
+        "settings": "Impostazioni di {product} per {org}"
       },
       "title": "Chiedi a un amministratore",
       "withPrompt": "{message} La mia domanda inizia con: \"{prompt}\""
@@ -37562,7 +37562,7 @@
       },
       "managePaidUsage": "Gestisci uso a pagamento",
       "mode": {
-        "consentRequired": "Included credits are used up. Allow paid usage to keep using @:{'brand.autobot'}.",
+        "consentRequired": "I crediti inclusi sono esauriti. Consenti l'utilizzo a pagamento per continuare a usare @:{'brand.autobot'}.",
         "exhaustedContract": "I crediti AI sono esauriti. Contatta il tuo account manager.",
         "exhaustedContractMember": "I crediti AI sono esauriti. Chiedi a un amministratore dell'organizzazione di contattare il tuo account manager.",
         "exhaustedSubscribe": "I crediti AI sono esauriti. Abbonati per continuare.",
@@ -37663,7 +37663,7 @@
       "recalled": "Prompt richiamato {n} di {count}",
       "noAccess": "Puoi leggere le tue chat. Avviarne o continuarne una richiede l'accesso all'AI.",
       "replyHelper": "Rispondi rifiuta la richiesta",
-      "replyPlaceholder": "Reply to @:{'brand.autobot'}",
+      "replyPlaceholder": "Rispondi a @:{'brand.autobot'}",
       "running": "Attendi che questa risposta termini, oppure interrompila.",
       "sendEmpty": "Scrivi un messaggio o aggiungi contesto per inviare",
       "undo": "Annulla",
@@ -37683,7 +37683,7 @@
         "showRunning": "Mostra le chat in esecuzione",
         "creditsOut": "Crediti AI esauriti",
         "managePaid": "Gestisci l'utilizzo a pagamento",
-        "orgBusy": "@:{'brand.autobot'} is busy for your organization",
+        "orgBusy": "@:{'brand.autobot'} è occupato per la tua organizzazione",
         "retry": "Riprova",
         "micBlocked": "Microfono bloccato",
         "howToAllow": "Come consentire",
@@ -37757,8 +37757,8 @@
         "vrl": "VRL · {count} riga | VRL · {count} righe"
       },
       "chipName": "{label}, {secondary}",
-      "disclosure": "Attached data is sent to @:{'brand.autobot'} and saved with this chat.",
-      "disclosureShared": "Attached data is sent to @:{'brand.autobot'}, saved with this chat and included in any share.",
+      "disclosure": "I dati allegati vengono inviati a @:{'brand.autobot'} e salvati con questa chat.",
+      "disclosureShared": "I dati allegati vengono inviati a @:{'brand.autobot'}, salvati con questa chat e inclusi in ogni condivisione.",
       "field": {
         "alert": "Avviso",
         "attachments": "Allegati",
@@ -37957,7 +37957,7 @@
       "explainSeries": "Spiega questa serie",
       "explainService": "Spiega questo servizio",
       "explainSpan": "Spiega questo span",
-      "fix": "@:{'brand.askAutobot'} how to fix this",
+      "fix": "@:{'brand.askAutobot'} come risolvere il problema",
       "inChat": "Nella chat",
       "inChatRemove": "Nella chat. Rimuovilo con la sua × nella barra del contesto.",
       "lockedName": "{label}, bloccato: chiedi a un amministratore l'accesso all'AI",
@@ -37977,8 +37977,8 @@
       },
       "tooltip": {
         "add": "Aggiungi alla chat",
-        "createRegex": "Write a regex pattern with @:{'brand.autobot'}",
-        "dockedAsk": "Open @:{'brand.autobot'} for this editor",
+        "createRegex": "Scrivi un pattern regex con @:{'brand.autobot'}",
+        "dockedAsk": "Apri @:{'brand.autobot'} per questo editor",
         "emptyResult": "Chiedi perché non c'è stata alcuna corrispondenza",
         "explainAlert": "Spiega questo avviso",
         "explainEdge": "Verifica questa dipendenza",
@@ -37989,7 +37989,7 @@
         "explainSpan": "Spiega questo span",
         "ingestion": "Acquisisci i primi dati",
         "noStream": "Invia i primi dati",
-        "sidebarAsk": "Open @:{'brand.autobot'} with this function",
+        "sidebarAsk": "Apri @:{'brand.autobot'} con questa funzione",
         "troubleshootAlert": "Chiedi perché questo avviso si è attivato",
         "troubleshootQuery": "Correggi questa query",
         "troubleshootSpan": "Chiedi perché questo span è fallito"
@@ -38006,12 +38006,12 @@
       },
       "admission_busy": {
         "action": "Riprova",
-        "title": "@:{'brand.autobot'} is busy starting another answer. Your message wasn't sent."
+        "title": "@:{'brand.autobot'} sta già avviando un'altra risposta. Il tuo messaggio non è stato inviato."
       },
       "agent_unavailable": {
         "action": "Riprova",
         "body": "I rilevamenti effettuati finora restano sopra.",
-        "title": "@:{'brand.autobot'} didn't respond. Nothing was changed.",
+        "title": "@:{'brand.autobot'} non ha risposto. Non è stato modificato nulla.",
         "titleAfterChange": "@:{'brand.autobot'} didn't respond."
       },
       "already_submitted": {
@@ -38023,14 +38023,14 @@
       },
       "approval_delivery_failed": {
         "action": "Invia di nuovo",
-        "title": "Your decision didn't reach @:{'brand.autobot'}. Nothing was changed."
+        "title": "La tua decisione non è arrivata a @:{'brand.autobot'}. Non è stato modificato nulla."
       },
       "approval_elsewhere": {
         "title": "Un'altra scheda è in attesa della tua approvazione su questa chat. Il tuo messaggio non è stato inviato."
       },
       "approval_expired": {
         "action": "Chiedi di nuovo",
-        "title": "No answer in time, so @:{'brand.autobot'} didn't run this action."
+        "title": "Nessuna risposta in tempo, quindi @:{'brand.autobot'} non ha eseguito questa azione."
       },
       "authorization_unavailable": {
         "action": "Riprova",
@@ -38100,7 +38100,7 @@
         "action": "Apri ruoli IAM",
         "actionAdmin": "Apri ruoli IAM",
         "actionMember": "Chiedi a un amministratore",
-        "body": "This chat stays readable. An admin can grant access in IAM › Roles › @:{'brand.autobot'}.",
+        "body": "Questa chat rimane leggibile. Un amministratore può concedere l'accesso in IAM › Ruoli › @:{'brand.autobot'}.",
         "title": "Il tuo ruolo non può più usare {product}. Il tuo messaggio non è stato inviato."
       },
       "permission_denied_tool": {
@@ -38108,7 +38108,7 @@
         "actionAdmin": "Apri autorizzazioni @:{'brand.autobot'}",
         "actionMember": "Chiedi a un amministratore",
         "body": "La policy @:{'brand.autobot'} della tua organizzazione lo blocca.",
-        "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
+        "title": "@:{'brand.autobot'} non è stato autorizzato a eseguire {tool}."
       },
       "persistence_failed": {
         "action": "Riprova salvataggio",
@@ -38153,14 +38153,14 @@
         "title": "Questa chat è stata reimpostata sul server. Ricarica per continuare."
       },
       "resume_refused": {
-        "title": "This approval result was already sent to @:{'brand.autobot'}."
+        "title": "Questo risultato di approvazione è già stato inviato a @:{'brand.autobot'}."
       },
       "service_account": {
-        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+        "title": "@:{'brand.autobot'} non è disponibile mentre agisci come account di servizio."
       },
       "caller_invalid": {
-        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
-        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "title": "@:{'brand.autobot'} non ha potuto confermare chi ha inviato questa richiesta.",
+        "body": "Un amministratore può trovare il motivo nei log di @:{'brand.autobot'}.",
         "action": "Chiedi a un amministratore"
       },
       "session_expired": {
@@ -38202,7 +38202,7 @@
         "action": "Vedi i piani",
         "actionAdmin": "Vedi i piani",
         "actionMember": "Chiedi a un amministratore",
-        "body": "Subscribe to keep using @:{'brand.autobot'}.",
+        "body": "Abbonati per continuare a usare @:{'brand.autobot'}.",
         "title": "I crediti AI inclusi sono esauriti per {org}."
       },
       "turn_busy": {
@@ -38329,7 +38329,7 @@
       "divider": "La tua chat inizia qui",
       "failed": "Impossibile continuare questa chat",
       "regionName": "Continuazione di {title}",
-      "seedLost": "The shared chat is no longer available, so @:{'brand.autobot'} won't have its earlier messages.",
+      "seedLost": "La chat condivisa non è più disponibile, quindi @:{'brand.autobot'} non avrà i messaggi precedenti.",
       "seedMissing": "Trascrizione condivisa non disponibile su questo dispositivo",
       "sendAnyway": "Invia comunque",
       "showTurns": "Mostra {count} turno condiviso | Mostra {count} turni condivisi",
@@ -38364,7 +38364,7 @@
         "title": "Non hai accesso alle chat condivise in questa organizzazione"
       },
       "notConfigured": {
-        "body": "No agent target is configured for this deployment, so @:{'brand.autobot'} is off for everyone.",
+        "body": "Nessun target agente è configurato per questo deployment, quindi @:{'brand.autobot'} è disattivato per tutti.",
         "setup": "Set up @:{'brand.autobot'}",
         "title": "{product} non è ancora configurato"
       },
@@ -38383,7 +38383,7 @@
       },
       "tryAgain": "Riprova",
       "unhealthy": {
-        "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
+        "body": "Il servizio @:{'brand.autobot'} non risponde. Riprova tra qualche minuto.",
         "notice": "{product} non risponde. Il tuo ultimo messaggio non ha ricevuto risposta.",
         "title": "{product} non è disponibile al momento",
         "tooltip": "{product} non è disponibile al momento"
@@ -38391,7 +38391,7 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
+      "revoked": "Approvazione revocata. @:{'brand.autobot'} chiederà di nuovo la prossima volta."
     },
     "header": {
       "announceFailed": "Risposta non riuscita: {title}.",
@@ -38596,10 +38596,10 @@
       "askAgain": "Chiedi di nuovo",
       "edited": "Modificato dopo {product}",
       "provenance": "Informazioni su questa modifica",
-      "restoredAssistant": "Restored the version from @:{'brand.autobot'}.",
+      "restoredAssistant": "Ripristinata la versione di @:{'brand.autobot'}.",
       "restoredOriginal": "Ripristinato il tuo originale.",
       "revert": "Ripristina",
-      "revertAi": "Revert to the version from @:{'brand.autobot'}",
+      "revertAi": "Torna alla versione di @:{'brand.autobot'}",
       "revertMine": "Ripristina il mio originale",
       "revertName": "Ripristina la modifica di @:{'brand.autobot'}",
       "short": "AI",
@@ -38741,11 +38741,11 @@
       "unlisted": "{count} altro elemento non ha un nome ed è incluso | {count} altri elementi non hanno un nome e sono inclusi"
     },
     "policy": {
-      "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
+      "autoDeclined": "Rifiutato dalle impostazioni di sicurezza di @:{'brand.autobot'}",
       "denied": "Bloccato dalla policy: {tool}. {detail}",
       "deniedAdmin": "Un amministratore può consentirlo.",
       "deniedPlain": "Bloccato dalla policy: {tool}.",
-      "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
+      "unreviewed": "@:{'brand.autobot'} ha modificato {count} {entity} senza un passaggio di revisione.",
       "unreviewedAction": "Vedi cosa è cambiato",
       "unreviewedActionName": "Vedi cosa è cambiato (si apre in una nuova scheda)"
     },
@@ -38765,7 +38765,7 @@
       "openRange": "Apri in {explorer} · {range}"
     },
     "record": {
-      "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
+      "compacted": "Il contesto precedente è stato riassunto da @:{'brand.autobot'} alle {time}",
       "theModel": "il modello"
     },
     "scroll": {
@@ -38779,7 +38779,7 @@
         "levelRaw": "Schema, aggregati e righe grezze",
         "levelSchema": "Solo schema"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
+      "offInDeployment": "@:{'brand.autobot'} è disattivato in questo deployment."
     },
     "runs": {
       "agent": {
@@ -39127,7 +39127,7 @@
     "toolsets": {
       "add": "Nuovo toolset",
       "clash": "Collisione di nomi",
-      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
+      "clashTip": "Conflitti tra nomi di set di strumenti, rinomina il set. La memoria di @:{'brand.autobot'} non può essere aggiornata dall'agente finché non è risolto",
       "columns": {
         "actions": "Azioni",
         "kind": "Tipo",
@@ -39139,15 +39139,15 @@
       "deleteMessage": "{product} e l'analisi degli incidenti perderanno questo strumento dalla prossima risposta.",
       "deleteTitle": "Eliminare {name}?",
       "deleted": "{name} eliminato",
-      "empty": "Add an MCP server or a skill @:{'brand.autobot'} can use.",
+      "empty": "Aggiungi un server MCP o una skill che @:{'brand.autobot'} può usare.",
       "emptyTitle": "Nessun toolset per ora",
       "enableFailed": "Impossibile aggiornare {name}.",
       "form": {
         "added": "Toolset aggiunto",
-        "agentName": "@:{'brand.autobot'} calls this {agent}",
+        "agentName": "@:{'brand.autobot'} lo chiama {agent}",
         "back": "Torna ai toolset",
         "descriptionHelp": "Descrivi cosa fa e quando usarlo.",
-        "descriptionLabel": "What @:{'brand.autobot'} should use this tool for",
+        "descriptionLabel": "Per cosa @:{'brand.autobot'} deve usare questo strumento",
         "editTitle": "Modifica toolset",
         "enterAgain": "Inserisci di nuovo il valore",
         "wholeNumber": "Inserisci un numero intero maggiore di 0",
@@ -39157,8 +39157,8 @@
         "loadFailed": "Impossibile caricare questo toolset.",
         "maskValue": "*** è il modo in cui viene inviato un segreto conservato. Inserisci il valore reale.",
         "mcpSection": "Server MCP",
-        "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
-        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
+        "nameClash": "Un altro set di strumenti raggiunge già @:{'brand.autobot'} come {agent}",
+        "renameWarning": "Rinominando, la memoria di @:{'brand.autobot'} di questo set di strumenti passa al nuovo nome. Potrebbe essere necessario aggiornare i ricordi, poiché i riferimenti al vecchio nome potrebbero non funzionare più.",
         "newTitle": "Nuovo toolset",
         "reenterDestination": "Inserisci di nuovo ogni segreto prima di salvare un URL modificato.",
         "reenterRefused": "Il server ha eliminato i segreti memorizzati per questa modifica. Inserisci di nuovo ogni segreto, poi salva.",
@@ -39182,7 +39182,7 @@
         "keep": "Mantieni attuale",
         "keyLocked": "Sostituisci il valore per rinominare",
         "removeHeader": "Rimuovi intestazione {key}",
-        "removeExtraParam": "Remove parameter {key}",
+        "removeExtraParam": "Rimuovi parametro {key}",
         "replace": "Sostituisci",
         "show": "Mostra valore",
         "unchanged": "Invariato",
@@ -39390,7 +39390,7 @@
         }
       },
       "whatCanYouDo": "Cosa puoi fare?",
-      "capabilities": "What @:{'brand.autobot'} can help with",
+      "capabilities": "In cosa può aiutarti @:{'brand.autobot'}",
       "tagline": "Sono {product}. Posso scrivere le tue query {sql}, {vrl} e {promql} e guidarti tra log, tracce, metriche e incidenti."
     },
     "rca": {
@@ -39405,7 +39405,7 @@
       }
     },
     "oncall": {
-      "continue": "Continue in @:{'brand.autobot'}"
+      "continue": "Continua in @:{'brand.autobot'}"
     },
     "autoobserve": {
       "askChip": "Richiesta AutoObserve · {name}",
@@ -39598,7 +39598,7 @@
     "auto": "Auto",
     "off": "Disattivato",
     "empty": "Nessun elemento salvato.",
-    "notesEmpty": "Notes are empty.",
+    "notesEmpty": "Le note sono vuote.",
     "conflict": "Qualcuno ha salvato la revisione {rev} mentre stavi modificando. Testo corrente:",
     "reapply": "Mantieni il mio testo",
     "takeCurrent": "Usa il testo corrente",
@@ -39661,7 +39661,7 @@
     "sizeOutOfRange": "Inserisci una dimensione da {min} a {max} KiB",
     "sizeHint": "{size} di {max} utilizzati",
     "placeholder": "Nessun contenuto salvato. Scrivi note che l'AI deve leggere in ogni chat.",
-    "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
+    "placeholderCleared": "Le note sono vuote. Scrivi le note che l'IA deve leggere in ogni chat.",
     "modeHint": {
       "default": "Usa l'impostazione predefinita: l'AI propone modifiche e un amministratore le approva.",
       "inherit": "Usa l'impostazione della memoria dell'organizzazione.",
