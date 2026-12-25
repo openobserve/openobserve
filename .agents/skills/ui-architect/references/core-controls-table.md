@@ -339,7 +339,7 @@ Authoring reference for O2's core control components (Button, Navbar, RefreshBut
 
 - **Display / layout**
   - `loading` (default false), `streaming` (default false — pulsing incremental indicator), `error` (`string|null`), `emptyMessage`
-    - A refetch (`loading` true again after a settled, non-empty answer) keeps the last rows on screen; if it runs past 150 ms they dim, go inert and the bottom bar pulses. A first load, or the load after an error or an empty answer, shows the skeleton.
+    - A refetch (`loading` true again after a settled, non-empty answer) keeps the last rows on screen; if it runs past 150 ms they dim to 60% and the bottom bar pulses. Reading, scrolling, copying and row/cell clicks keep working; selection, reorder, the context menu and the actions column are blocked until it settles. A first load, or the load after an error or an empty answer, shows the skeleton.
     - `loadingResetKey` — bind the folder, tab or entity the rows belong to; changing it drops the kept rows, so a switch shows the skeleton instead of the previous context's rows.
     - `skeletonOnRefetch` — skeleton on every load, for tables whose old rows mislead once the query changes (log search results).
   - `dense` (default `true`), `bordered` (default `true`), `frame` (default `false` — outer frame border), `striped` (default false)
