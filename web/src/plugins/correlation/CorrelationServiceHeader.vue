@@ -15,7 +15,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="flex w-full min-w-0 items-center gap-3" data-test="svcver-correlation-header">
+  <div
+    class="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
+    data-test="svcver-correlation-header"
+  >
     <OIcon name="link" size="md" class="shrink-0" />
     <div v-if="!serviceName && !displayServiceName" class="flex shrink-0 flex-col">
       <span class="text-dialog-header-text text-base font-semibold">{{
@@ -27,7 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
     <ServiceNameLabel
       v-else
-      class="shrink-0"
+      class="max-w-[calc(100%-2.25rem)] shrink-0"
       :service-key="serviceName"
       :display-name="displayServiceName"
       :display-source="serviceDisplay?.display_source"
