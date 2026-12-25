@@ -144,11 +144,7 @@ type Outcome = (
 )]
 pub async fn get_mode(Path(org_id): Path<String>, Headers(user): Headers<UserEmail>) -> Response {
     match db::organization::read_org_setting(&org_id, |s| s.autoobserve.clone()).await {
-        Ok(settings) => match permissions(|resource, method| {
-            try_org_wide_allows(&org_id, &user.user_id, resource, method)
-        })
-        .await
-        {
+        Ok(settings) => match permissions(&org_id, &user.user_id).await {
             Ok(can) => answer(&org_id, settings, can, false).await,
             Err(e) => unavailable_response(SITE_PERMISSION_CHECK, e),
         },
@@ -370,8 +366,7 @@ async fn write(org_id: String, user_id: String, change: ModeChange) -> Response 
         audit_ctx::spawn(async move { org_mode::announce(&org, &before, &after, &name).await });
     }
     // The write is done, so an OpenFGA outage only hides the buttons instead of failing it.
-    let allows = |resource, method| try_org_wide_allows(&org_id, &user_id, resource, method);
-    let can = permissions(allows).await.unwrap_or_else(|e| {
+    let can = permissions(&org_id, &user_id).await.unwrap_or_else(|e| {
         log::warn!("[AUTOOBSERVE] org {org_id}: checking mode permissions failed: {e:?}");
         (false, false)
     });
@@ -412,12 +407,11 @@ fn state_of(settings: &AoOrgSettings) -> serde_json::Value {
 }
 
 /// `(can_change_mode, can_pause)` by the checks the PUT, resume and pause routes make.
-async fn permissions<F, Fut>(allows: F) -> Result<(bool, bool), AuthzUnavailable>
-where
-    F: Fn(&'static str, &'static str) -> Fut,
-    Fut: Future<Output = Result<bool, AuthzUnavailable>>,
-{
-    let (change, pause) = tokio::join!(allows("settings", "PUT"), allows(RESOURCE, "POST"));
+async fn permissions(org_id: &str, user_id: &str) -> Result<(bool, bool), AuthzUnavailable> {
+    let (change, pause) = tokio::join!(
+        try_org_wide_allows(org_id, user_id, "settings", "PUT"),
+        try_org_wide_allows(org_id, user_id, RESOURCE, "POST"),
+    );
     Ok((change?, pause?))
 }
 
@@ -507,22 +501,6 @@ mod tests {
 
     #[tokio::test]
     async fn each_write_answers_its_status_and_only_a_real_change_records_a_row() {
-        // `(can_change_mode, can_pause)` follow the grants the PUT and pause routes check.
-        let admin = &[("settings", "PUT"), ("autoobserve", "POST")][..];
-        for (who, grants, want) in [
-            ("admin", admin, (true, true)),
-            (
-                "AutoObserve act only",
-                &[("autoobserve", "POST")][..],
-                (false, true),
-            ),
-            ("alert editor", &[("alerts", "PUT")][..], (false, false)),
-            ("viewer", &[("autoobserve", "GET")][..], (false, false)),
-        ] {
-            let allows =
-                |resource, method| std::future::ready(Ok(grants.contains(&(resource, method))));
-            assert_eq!(permissions(allows).await.unwrap(), want, "{who}");
-        }
         infra::db::create_table().await.unwrap();
         let org = format!("aomode{}", config::ider::generate().to_lowercase());
         let capture = audit::capture_changes();

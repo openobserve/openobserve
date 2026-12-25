@@ -53,6 +53,7 @@ use o2_enterprise::enterprise::autoobserve::{
     },
     contract::EntityRef,
     coverage_scope::CoverageReader,
+    decisions::NOT_FOUND,
     marks::MarkSource,
     names::{dims, kinds},
 };
@@ -761,7 +762,7 @@ pub async fn list_marks(
         (status = 200, description = "`change` is created, updated or unchanged", content_type = "application/json", body = Object),
         (status = 400, description = "An unknown mark or entity type, a malformed id, an over-long field, or an invalid body", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-        (status = 404, description = "AutoObserve is disabled for this deployment", content_type = "application/json", body = Object),
+        (status = 404, description = "The caller cannot read the marked item, or AutoObserve is disabled for this deployment", content_type = "application/json", body = Object),
         (status = 500, description = "The write failed, or the mark changed but its history row was not written", content_type = "application/json", body = Object),
         (status = 503, description = "The engine is not running on this node", content_type = "application/json", body = Object),
     ),
@@ -797,10 +798,15 @@ pub async fn put_mark(
         source: MarkSource::Manual,
         suggestion_id: None,
     };
-    serve(|deps| async move {
-        api::put_mark(&deps, &org_id, &put, &user.user_id, now_micros()).await
-    })
-    .await
+    let deps = match Deps::live() {
+        Ok(deps) => deps,
+        Err(e) => return failed(&e),
+    };
+    let latch = AuthzLatch::default();
+    if let Some(hidden) = unreadable_mark(&org_id, &user.user_id, &put.target, &latch).await {
+        return hidden;
+    }
+    respond(api::put_mark(&deps, &org_id, &put, &user.user_id, now_micros()).await)
 }
 
 #[utoipa::path(
@@ -823,7 +829,7 @@ pub async fn put_mark(
         (status = 200, description = "`change` is deleted or absent", content_type = "application/json", body = Object),
         (status = 400, description = "An unknown mark or entity type, a malformed id or query, or a request body", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-        (status = 404, description = "AutoObserve is disabled for this deployment", content_type = "application/json", body = Object),
+        (status = 404, description = "The caller cannot read the marked item, or AutoObserve is disabled for this deployment", content_type = "application/json", body = Object),
         (status = 500, description = "The delete failed, or the mark was removed but its history row was not written", content_type = "application/json", body = Object),
         (status = 503, description = "The engine is not running on this node", content_type = "application/json", body = Object),
     ),
@@ -854,10 +860,15 @@ pub async fn delete_mark(
         entity_id,
         group_key: query.group_key.unwrap_or_default(),
     };
-    serve(|deps| async move {
-        api::delete_mark(&deps, &org_id, &target, &user.user_id, now_micros()).await
-    })
-    .await
+    let deps = match Deps::live() {
+        Ok(deps) => deps,
+        Err(e) => return failed(&e),
+    };
+    let latch = AuthzLatch::default();
+    if let Some(hidden) = unreadable_mark(&org_id, &user.user_id, &target, &latch).await {
+        return hidden;
+    }
+    respond(api::delete_mark(&deps, &org_id, &target, &user.user_id, now_micros()).await)
 }
 
 pub(crate) async fn readable_streams(
@@ -1072,6 +1083,25 @@ async fn readable_subjects(
             vec![false; subjects.len()]
         }
     }
+}
+
+/// A mark on an item the caller cannot read is missing, as the marks list hides it.
+/// An outage answers 503, as every latched read here does.
+async fn unreadable_mark(
+    org_id: &str,
+    user_id: &str,
+    target: &MarkTarget,
+    latch: &AuthzLatch,
+) -> Option<Response> {
+    let subject = EntityRef::new(&target.entity_type, &[(dims::ENTITY_ID, &target.entity_id)]);
+    let readable = readable_subjects(org_id, user_id, vec![subject], latch).await;
+    if readable.first().copied().unwrap_or(false) {
+        return None;
+    }
+    Some(with_authz_failure(
+        latch,
+        MetaHttpResponse::not_found(NOT_FOUND),
+    ))
 }
 
 /// Each stream needs the read right a search of it needs, decided by `try_readable_org_streams`.

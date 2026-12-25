@@ -24,7 +24,7 @@ use axum::{
 };
 use config::utils::time::now_micros;
 use o2_enterprise::enterprise::autoobserve::review::{
-    self, KindSummary, Review, ReviewCohort, ReviewStatus, ReviewWindow, Verdict, VerdictPut,
+    self, KindSummary, Review, ReviewWindow, Verdict, VerdictPut,
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::authz::{StreamAccessChecker, list::AuthzLatch};
@@ -200,33 +200,13 @@ async fn readable_cohorts(
         all
     });
     review.cohorts.retain(|_| shown.next().unwrap_or(false));
+    // ENT's summaries include groups past the list cap whose streams were never checked.
     for summary in &mut review.kinds {
-        recount(summary, &review.cohorts);
+        let kind = summary.decision_kind.clone();
+        let listed = review.cohorts.iter().filter(|c| c.decision_kind == kind);
+        *summary = KindSummary::of(&kind, listed);
     }
     review
-}
-
-/// Counts only the listed groups, because ENT's summaries include groups past the list cap
-/// whose streams were never checked.
-fn recount(s: &mut KindSummary, listed: &[ReviewCohort]) {
-    let (mut cohorts, mut confirmed, mut false_alarm, mut unclear) = (0, 0, 0, 0);
-    for c in listed.iter().filter(|c| c.decision_kind == s.decision_kind) {
-        cohorts += 1;
-        match c.verdict.as_ref().map(|v| v.verdict) {
-            Some(Verdict::Confirmed) => confirmed += 1,
-            Some(Verdict::FalseAlarm) => false_alarm += 1,
-            Some(Verdict::Unclear) => unclear += 1,
-            None => {}
-        }
-    }
-    let decided = confirmed + false_alarm;
-    s.cohorts = cohorts;
-    s.confirmed = confirmed;
-    s.false_alarm = false_alarm;
-    s.unclear = unclear;
-    s.reviewed = decided + unclear;
-    s.precision = (decided > 0).then_some(confirmed as f64 / decided as f64);
-    s.status = ReviewStatus::of(cohorts, s.reviewed, s.precision);
 }
 
 #[cfg(test)]
@@ -245,7 +225,7 @@ mod tests {
             decision_kinds, fields, kinds, reasons, source_silence as source_label, stream_silence,
             stream_volume,
         },
-        review::{CohortVerdict, ReviewMember, Verdicts, assemble},
+        review::{CohortVerdict, ReviewCohort, ReviewMember, ReviewStatus, Verdicts, assemble},
         source_silence::source_group_key,
         stream_silence::cohort_key,
         stream_volume::{Direction, volume_cohort_key},

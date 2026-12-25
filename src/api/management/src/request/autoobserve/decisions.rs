@@ -148,7 +148,7 @@ impl Access for LiveAccess<'_> {
         self.latched(answer)
     }
 
-    async fn reads_notes(&self, _family: Family) -> bool {
+    async fn reads_notes(&self) -> bool {
         self.noted(self.acts().await)
     }
 
@@ -1225,7 +1225,7 @@ mod tests {
                 false
             }
 
-            async fn reads_notes(&self, _family: Family) -> bool {
+            async fn reads_notes(&self) -> bool {
                 true
             }
 
