@@ -22,8 +22,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <div
         ref="toolbarLeftRef"
-        class="flex min-w-0 flex-1 flex-row items-center gap-2 max-lg:flex-wrap max-lg:gap-y-1 max-md:-order-1 max-md:min-w-[calc(100%-2.75rem)] md:max-lg:w-full md:max-lg:flex-none"
-        :class="tightToolbar ? 'w-full flex-none' : ''"
+        class="flex min-w-0 flex-1 flex-row items-center gap-2 max-lg:flex-wrap max-lg:gap-y-1 max-md:-order-1 md:max-lg:w-full md:max-lg:flex-none"
+        :class="[
+          tightToolbar ? 'w-full flex-none' : '',
+          searchObj.meta.searchMode === 'service-graph'
+            ? 'max-md:min-w-[calc(100%-5.25rem)]'
+            : 'max-md:min-w-[calc(100%-2.75rem)]',
+        ]"
       >
         <!-- Clips its overflow so More, a shrink-0 sibling, is never clipped. -->
         <div
@@ -361,12 +366,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         ref="toolbarRightRef"
         class="ms-auto flex flex-shrink-0 items-center max-lg:w-full max-lg:justify-end"
-        :class="
-          searchObj.meta.searchMode !== 'service-graph' &&
-          searchObj.meta.searchMode !== 'services-catalog'
-            ? 'max-md:contents'
-            : ''
-        "
+        :class="searchObj.meta.searchMode !== 'services-catalog' ? 'max-md:contents' : ''"
       >
         <div
           v-if="
@@ -613,8 +613,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <!-- Service Graph right toolbar: DateTime, Refresh, Tree/Graph tabs, Layout -->
-        <div v-if="searchObj.meta.searchMode === 'service-graph'" class="ms-auto max-lg:ms-0">
-          <div class="flex items-center gap-2 max-lg:w-full max-lg:justify-end max-lg:gap-1.5">
+        <div
+          v-if="searchObj.meta.searchMode === 'service-graph'"
+          class="ms-auto max-lg:ms-0 max-md:contents"
+        >
+          <div
+            class="flex items-center gap-2 max-lg:w-full max-lg:justify-end max-lg:gap-1.5 max-md:contents"
+          >
             <OPageHeaderStatus />
             <DateTime
               ref="dateTimeRef"
@@ -642,25 +647,38 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @click="$emit('service-graph-refresh')"
             />
             <OToggleGroup
+              class="max-md:-order-1"
               :model-value="searchObj.meta.serviceGraphVisualizationType"
               @update:model-value="onServiceGraphVisualizationChange($event)"
             >
-              <OToggleGroupItem data-test="service-graph-graph-view-btn" value="graph" size="sm">
+              <OToggleGroupItem
+                data-test="service-graph-graph-view-btn"
+                value="graph"
+                size="sm"
+                :aria-label="t('traces.graphView')"
+                :tooltip="narrowPage ? t('traces.graphView') : undefined"
+              >
                 <template #icon-left><OIcon name="share" size="sm" class="shrink-0" /></template>
-                <span class="max-lg:hidden">{{ t("traces.graphView") }}</span>
+                <span v-if="!narrowPage">{{ t("traces.graphView") }}</span>
               </OToggleGroupItem>
-              <OToggleGroupItem data-test="service-graph-tree-view-btn" value="tree" size="sm">
+              <OToggleGroupItem
+                data-test="service-graph-tree-view-btn"
+                value="tree"
+                size="sm"
+                :aria-label="t('traces.treeView')"
+                :tooltip="narrowPage ? t('traces.treeView') : undefined"
+              >
                 <template #icon-left>
                   <OIcon name="git-branch" size="sm" />
                 </template>
-                <span class="max-lg:hidden">{{ t("traces.treeView") }}</span>
+                <span v-if="!narrowPage">{{ t("traces.treeView") }}</span>
               </OToggleGroupItem>
             </OToggleGroup>
             <OSelect
               v-model="searchObj.meta.serviceGraphLayoutType"
               :options="serviceGraphLayoutOptions"
               :searchable="false"
-              class="h-[2.125rem]! min-h-[2.125rem]! w-[7.5rem] max-lg:w-24!"
+              class="h-[2.125rem]! min-h-[2.125rem]! w-[7.5rem] max-lg:w-24! max-md:min-w-0 max-md:flex-1"
               :disabled="searchObj.meta.serviceGraphVisualizationType === 'graph'"
               @update:model-value="onServiceGraphLayoutChange"
             />
@@ -936,6 +954,7 @@ import { useToolbarResponsive } from "@/composables/useToolbarResponsive";
 import { useToolbarPins } from "@/composables/useToolbarPins";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { useMainWidth } from "@/composables/useMainWidth";
+import useNarrowPage from "@/composables/useNarrowPage";
 import useSqlSuggestions from "@/composables/useSuggestions";
 import { pageValuesSetting, pageValuesWindow } from "@/composables/fieldValueStore";
 import { applyFilterTerm, removeFieldCondition } from "@/utils/traces/filterUtils";
@@ -2114,6 +2133,7 @@ export default defineComponent({
     // Under this width a laptop's one-row toolbar cuts the view switch, so it wraps as it does below lg.
     const TIGHT_TOOLBAR_PX = 760;
     const mainWidthPx = useMainWidth();
+    const narrowPage = useNarrowPage();
     const tightToolbar = computed(
       () => lgUp.value && mainWidthPx.value > 0 && mainWidthPx.value < TIGHT_TOOLBAR_PX,
     );
@@ -2294,6 +2314,7 @@ export default defineComponent({
       activeView,
       isSearchMode,
       tightToolbar,
+      narrowPage,
       isPinned,
       togglePin,
       showPinnedMetrics,
