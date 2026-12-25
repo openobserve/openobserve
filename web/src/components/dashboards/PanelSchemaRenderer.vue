@@ -285,11 +285,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </div>
 
+      <!-- Page-level Escape handlers stand down while any role="menu" is in the page, so a closed one has none. -->
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the role is bound: it is a menu while open -->
       <div
         class="rounded-default bg-dropdown-bg shadow-overlay absolute top-0 left-0 z-9999999 hidden min-w-50 border border-transparent px-0 py-1 whitespace-nowrap"
         data-test="drilldown-menu"
         ref="drilldownPopUpRef"
-        role="menu"
+        :role="drilldownMenuOpen ? 'menu' : undefined"
         tabindex="-1"
         @focusout="onDrilldownMenuFocusOut"
         @keydown.escape.stop="closeDrilldownMenuByKey"
@@ -2752,6 +2754,7 @@ export default defineComponent({
     const { findRelatedTelemetry, semanticGroups } = useServiceCorrelation();
     const {
       drilldownArray,
+      drilldownMenuOpen,
       pointExplore,
       explorePoint,
       metricPointHasRows,
@@ -3365,6 +3368,7 @@ export default defineComponent({
       tableRowKeyFields,
       drilldownAllColumns,
       drilldownArray,
+      drilldownMenuOpen,
       pointExplore,
       pointExploreItems,
       cellDrawerTitle,

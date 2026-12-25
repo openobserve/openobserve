@@ -212,6 +212,7 @@ export function usePanelDrilldown({
   const panelWhereByStream = ref<Record<string, string>>({});
 
   const drilldownArray: any = ref([]);
+  const drilldownMenuOpen = ref(false);
 
   const licenseLocks = useLicenseLocks();
 
@@ -845,6 +846,7 @@ export function usePanelDrilldown({
   };
 
   const hidePopupsAndOverlays = () => {
+    drilldownMenuOpen.value = false;
     if (drilldownPopUpRef.value) {
       drilldownPopUpRef.value.style.display = "none";
     }
@@ -1547,6 +1549,7 @@ export function usePanelDrilldown({
       hideChartTooltip?.();
       // Show drilldown popup first
       drilldownPopUpRef.value.style.display = "block";
+      drilldownMenuOpen.value = true;
       await nextTick();
 
       const drilldownOffset = calculatePopupOffset(
@@ -2327,6 +2330,7 @@ export function usePanelDrilldown({
 
   return {
     drilldownArray,
+    drilldownMenuOpen,
     crossLinksData,
     pointExplore,
     explorePoint,

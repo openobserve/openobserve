@@ -1499,14 +1499,18 @@ describe("PanelSchemaRenderer", () => {
         document.body.appendChild(wrapper.element);
         const zone = wrapper.findAll('[data-test="dashboard-metric-zone"]')[1];
         const menu = wrapper.find<HTMLElement>('[data-test="drilldown-menu"]');
+        // Page-level Escape handlers look for any role="menu", so a closed one must not carry it.
+        expect(menu.attributes("role")).toBeUndefined();
         (zone.element as HTMLElement).focus();
         await zone.trigger("keydown", { key: "Enter" });
         await flushPromises();
         const entry = wrapper.find('[data-test="drilldown-menu-item-Details"]');
         expect(document.activeElement).toBe(entry.element);
+        expect(menu.attributes("role")).toBe("menu");
 
         await entry.trigger("keydown", { key: "Escape" });
         expect(menu.element.style.display).toBe("none");
+        expect(menu.attributes("role")).toBeUndefined();
         expect(document.activeElement).toBe(zone.element);
       });
 
