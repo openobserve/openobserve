@@ -40,14 +40,14 @@
   --color-button-outline-text: var(--color-text-heading);
   --color-button-outline-border: var(--color-border-control);
   --color-button-outline-hover-bg: var(--color-interactive-hover-bg);
-  --color-button-outline-hover-border: var(--color-primary-500);
+  --color-button-outline-hover-border: var(--color-primary-600);
   --color-button-outline-active-bg: var(--color-surface-accent-active);
 
   /* Button — ghost */
   --color-button-ghost-text: var(--color-text-heading);
   --color-button-ghost-hover-bg: var(--color-surface-accent-hover);
   --color-button-ghost-active-bg: var(--color-surface-accent-active);
-  --color-button-ghost-hover-ring: var(--color-primary-500);
+  --color-button-ghost-hover-ring: var(--color-primary-600);
   --color-button-ghost-focus-ring: var(--color-focus-ring-accent);
 
   /* Button — ghost-primary (flat + primary color text) */
@@ -335,7 +335,7 @@
   /* Badge — primary */
   --color-badge-primary-solid-bg: var(--color-primary-600);
   --color-badge-primary-solid-text: var(--color-white);
-  --color-badge-primary-ol-border: var(--color-primary-500);
+  --color-badge-primary-ol-border: var(--color-primary-600);
   --color-badge-primary-ol-text: var(--color-primary-700);
   --color-badge-primary-soft-bg: var(--color-primary-100);
   --color-badge-primary-soft-text: var(--color-primary-700);
@@ -415,8 +415,8 @@
   --color-badge-teal-soft-text: var(--color-teal-700);
 
   /* Badge — orange */
-  --color-badge-orange-solid-bg: var(--color-orange-700);
-  --color-badge-orange-solid-text: var(--color-white);
+  --color-badge-orange-solid-bg: var(--color-orange-600);
+  --color-badge-orange-solid-text: var(--color-grey-900);
   --color-badge-orange-ol-border: var(--color-orange-600);
   --color-badge-orange-ol-text: var(--color-orange-700);
   --color-badge-orange-soft-bg: var(--color-orange-50);
@@ -431,8 +431,8 @@
   --color-badge-lime-soft-text: var(--color-lime-700);
 
   /* Badge — amber */
-  --color-badge-amber-solid-bg: var(--color-amber-700);
-  --color-badge-amber-solid-text: var(--color-white);
+  --color-badge-amber-solid-bg: var(--color-amber-600);
+  --color-badge-amber-solid-text: var(--color-grey-900);
   --color-badge-amber-ol-border: var(--color-amber-600);
   --color-badge-amber-ol-text: var(--color-amber-700);
   --color-badge-amber-soft-bg: var(--color-amber-50);
@@ -686,7 +686,7 @@
   /* Checkbox (OCheckbox) */
   --color-checkbox-bg: var(--color-surface-base);
   --color-checkbox-border: var(--color-border-strong);
-  --color-checkbox-hover-border: var(--color-primary-500);
+  --color-checkbox-hover-border: var(--color-primary-600);
   --color-checkbox-checked-bg: var(--color-primary-600);
   --color-checkbox-checked-border: var(--color-primary-600);
   --color-checkbox-checked-fg: var(--color-white);
@@ -727,7 +727,7 @@
   /* File (OFile) */
   --color-file-bg: var(--color-surface-base);
   --color-file-border: var(--color-border-strong);
-  --color-file-hover-border: var(--color-primary-500);
+  --color-file-hover-border: var(--color-primary-600);
   --color-file-focus-border: var(--color-primary-500);
   --color-file-focus-ring: var(--color-focus-ring-accent);
   --color-file-disabled-bg: var(--color-surface-subtle);
@@ -753,8 +753,8 @@
   /* Date / Time / Color (ODate, OTime, OColor) — share input surface */
   --color-datepicker-bg: var(--color-surface-base);
   --color-datepicker-border: var(--color-border-default);
-  --color-datepicker-hover-border: var(--color-primary-500);
-  --color-datepicker-focus-border: var(--color-primary-500);
+  --color-datepicker-hover-border: var(--color-primary-600);
+  --color-datepicker-focus-border: var(--color-primary-600);
   --color-datepicker-focus-ring: var(--color-focus-ring-accent);
   --color-datepicker-disabled-bg: var(--color-surface-subtle);
   --color-datepicker-disabled-border: var(--color-border-default);
@@ -775,7 +775,7 @@
   --color-datepicker-day-selected-text: var(--color-white);
   /* Picker labels on the popup itself; primary-600 falls to 3.6:1 there under the lighter presets. */
   --color-datepicker-accent-text: var(--color-primary-700);
-  --color-datepicker-day-today-border: var(--color-primary-500);
+  --color-datepicker-day-today-border: var(--color-primary-600);
   --color-datepicker-day-outside-text: var(--color-text-disabled);
   --color-datepicker-day-disabled-text: var(--color-text-disabled);
   --color-datepicker-nav-hover-bg: var(--color-surface-accent-hover);
@@ -984,10 +984,8 @@
   --color-glyph-plate: transparent;
 }
 
-/* Ingestion empty-state card icon accents (EmptyStateIngestionCard `iconVariant`).
-   Same five palette values the card used to read from its own style block, named
-   so a utility can reach them. Each is read on its own tint below; purple also
-   labels the header chips, so it is the one held to the text ratio. */
+/* Ingestion empty-state card icon accents, each read on its own tint below; purple
+   also labels the header chips, so it is held to the text ratio. */
 :root {
   --color-ingest-accent-blue: var(--color-blue-500);
   --color-ingest-accent-teal: var(--color-teal-600);
