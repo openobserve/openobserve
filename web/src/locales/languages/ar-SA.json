@@ -598,9 +598,9 @@
       "actionDesc": "شغّل الاستعلام نفسه مرة أخرى"
     },
     "pageCancelled": {
-      "description": "Nothing was loaded. Refresh to load the page.",
+      "description": "لم يتم تحميل أي شيء. حدّث الصفحة لتحميلها.",
       "action": "Refresh",
-      "actionDesc": "Load the page again"
+      "actionDesc": "تحميل الصفحة مرة أخرى"
     },
     "noOncallUnrouted": {
       "title": "لا شيء يحتاج إلى مسؤول",
@@ -1148,18 +1148,18 @@
       "restoreMessage": "لديك تغييرات غير محفوظة على {entity} بتاريخ {date}.",
       "changedOnServer": "تم تغيير {entity} بعد حفظ مسودتك. سيؤدي حفظ المسودة إلى استبدال تلك التغييرات.",
       "credentialsNotSaved": "لا تُحفظ كلمات المرور والرموز وغيرها من البيانات السرية في المسودات. أعد إدخالها قبل الحفظ.",
-      "changesNotKept": "Your change to the {fields} was not kept. Re-enter it before saving. | Your changes to the {fields} were not kept. Re-enter them before saving.",
-      "reenterField": "Re-enter this value: your change was not kept in the draft.",
-      "reenterBeforeSave": "Re-enter the changes that were not kept in the draft before saving.",
+      "changesNotKept": "لم يُحتفظ بتغييرك في: {fields}. أعد إدخاله قبل الحفظ. | لم يُحتفظ بتغييراتك في: {fields}. أعد إدخالها قبل الحفظ.",
+      "reenterField": "أعد إدخال هذه القيمة: لم يُحتفظ بتغييرك في المسودة.",
+      "reenterBeforeSave": "أعد إدخال التغييرات التي لم يُحتفظ بها في المسودة قبل الحفظ.",
       "headerField": "{name} header",
-      "extraParamField": "{name} extra parameter",
+      "extraParamField": "المعلمة الإضافية {name}",
       "stay": "Stay",
       "discard": "Discard",
       "leaveMessageForced": "تغيّرت كلمة المرور الخاصة بك، لذا سيتم تسجيل خروجك ولا يمكن حفظ {entity}. سيتم تجاهل تغييراتك.",
       "leaveMessageForcedUnnamed": "تغيّرت كلمة المرور الخاصة بك، لذا سيتم تسجيل خروجك ولا يمكن حفظ تغييراتك غير المحفوظة هنا. سيتم تجاهلها.",
-      "signOutDiscardsOthers": "Drafts are not kept when you sign out. | Signing out also discards {count} other unsaved draft in this browser. | Signing out also discards {count} other unsaved drafts in this browser.",
-      "changedOnServerInBrowser": "This {entity} was changed after your changes were kept in this browser. Saving them will replace those changes.",
-      "credentialsNotSavedInBrowser": "Passwords, tokens and other secrets are not kept in this browser. Re-enter them before saving.",
+      "signOutDiscardsOthers": "لا يُحتفظ بالمسودات عند تسجيل الخروج. | يؤدي تسجيل الخروج أيضًا إلى تجاهل مسودات أخرى غير محفوظة في هذا المتصفح: {count}. | يؤدي تسجيل الخروج أيضًا إلى تجاهل مسودات أخرى غير محفوظة في هذا المتصفح: {count}.",
+      "changedOnServerInBrowser": "تم تغيير هذا العنصر ({entity}) بعد الاحتفاظ بتغييراتك في هذا المتصفح. سيؤدي حفظها إلى استبدال تلك التغييرات.",
+      "credentialsNotSavedInBrowser": "لا يُحتفظ بكلمات المرور والرموز المميزة والأسرار الأخرى في هذا المتصفح. أعد إدخالها قبل الحفظ.",
       "urlField": "URL",
       "startingUrlField": "starting URL",
       "endpointUrlField": "endpoint URL",
@@ -1179,8 +1179,8 @@
       "keepDraft": "الإبقاء على المسودة",
       "keepFailed": "تعذّر الإبقاء على المسودة لأن مساحة تخزين هذا المتصفح ممتلئة أو غير متاحة. احفظ {entity} أو تجاهل تغييراتك.",
       "keepFailedSignedOut": "تعذّر الاحتفاظ بالمسودة لأنك سجّلت الخروج في علامة تبويب أخرى. سجّل الدخول مرة أخرى لحفظ {entity}، أو تجاهل تغييراتك.",
-      "leaveMessageNoDraft": "Save the {entity} or discard your changes.",
-      "leaveMessageDiscardOnly": "This {entity} cannot be saved until you sign in again. Discard your changes to sign out, or stay on this page.",
+      "leaveMessageNoDraft": "احفظ العنصر ({entity}) أو تجاهل تغييراتك.",
+      "leaveMessageDiscardOnly": "لا يمكن حفظ هذا العنصر ({entity}) حتى تسجّل الدخول مرة أخرى. تجاهل تغييراتك لتسجيل الخروج، أو ابقَ في هذه الصفحة.",
       "rowDot": "مسودة غير محفوظة · {date}",
       "newDot": "{label} · مسودة غير محفوظة",
       "newDotDated": "{label} · مسودة غير محفوظة · {date}",
@@ -1198,29 +1198,29 @@
         "prompt": "الموجّه",
         "experiment": "التجربة",
         "dashboard_settings": "لوحة المعلومات",
-        "cipher_key": "cipher key",
+        "cipher_key": "مفتاح تشفير",
         "ai_toolset": "@:{'brand.autobot'} toolset",
-        "announcement_banner": "announcement banner",
-        "status_page": "status page",
-        "rum_named_event": "named event",
+        "announcement_banner": "لافتة إعلانات",
+        "status_page": "صفحة الحالة",
+        "rum_named_event": "حدث مسمّى",
         "iam_role": "role",
-        "oncall_policy": "escalation policy",
-        "oncall_schedule": "on-call schedule",
-        "regex_pattern": "regex pattern",
+        "oncall_policy": "سياسة التصعيد",
+        "oncall_schedule": "جدول المناوبة",
+        "regex_pattern": "نمط regex",
         "model_pricing": "سعر النموذج",
-        "remote_task": "remote task",
-        "eval_job": "evaluation job",
+        "remote_task": "مهمة عن بعد",
+        "eval_job": "مهمة تقييم",
         "eval_scorer": "scorer",
         "fleet_config": "إعدادات المجمّع"
       },
-      "signOutTitle": "Sign out and discard drafts?",
-      "signOutMessage": "You have {count} unsaved draft in this browser. Signing out discards it. | You have {count} unsaved drafts in this browser. Signing out discards them.",
-      "signOutConfirm": "Sign out",
-      "continueEditing": "Continue editing",
-      "keepInBrowser": "Keep in this browser",
+      "signOutTitle": "تسجيل الخروج وتجاهل المسودات؟",
+      "signOutMessage": "لديك مسودات غير محفوظة في هذا المتصفح: {count}. سيؤدي تسجيل الخروج إلى تجاهلها. | لديك مسودات غير محفوظة في هذا المتصفح: {count}. سيؤدي تسجيل الخروج إلى تجاهلها.",
+      "signOutConfirm": "تسجيل الخروج",
+      "continueEditing": "متابعة التحرير",
+      "keepInBrowser": "الاحتفاظ في هذا المتصفح",
       "leaveMessageInBrowser": "احفظ {entity}، أو احتفظ بتغييراتك في هذا المتصفح، أو تجاهلها.",
       "retentionInBrowser": "تُحفظ التغييرات في هذا المتصفح لمدة {days} من الأيام، أو حتى تسجيل خروجك. لا يُحتفظ إلا بأحدث {max} من كل نوع.",
-      "dotUndated": "Unsaved draft",
+      "dotUndated": "مسودة غير محفوظة",
       "changedOnServerRefused": "تم تغيير {entity} بعد حفظ مسودتك، لذا سيُرفض حفظ المسودة. اختر «البدء من جديد» لتعديل أحدث إصدار.",
       "changedOnServerRefusedInBrowser": "تم تغيير {entity} بعد الاحتفاظ بتغييراتك في هذا المتصفح، لذا سيُرفض حفظها. اختر «البدء من جديد» لتعديل أحدث إصدار."
     },
@@ -1816,7 +1816,7 @@
     "scannedSoFar": "تم فحص {size}",
     "quickModeHiddenFields": "الوضع السريع مفعّل. يعرض هذا الصف {shown} من {total} حقلًا.",
     "turnOffQuickMode": "إيقاف الوضع السريع",
-    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
+    "quickModeColumnBlank": "سيكون هذا العمود فارغًا لأن الوضع السريع يجلب الحقول المميزة بنجمة فقط. أوقف الوضع السريع أو ميّز الحقل بنجمة لرؤية قيمه.",
     "resultsProgressLabel": "تقدم البحث",
     "histogramTitleError": "خطأ أثناء إنشاء عنوان المدرج التكراري.",
     "selectLogStream": "اختر تدفق السجلات",
@@ -2086,7 +2086,7 @@
     "searchNoMatches": "لا توجد نتائج مطابقة",
     "runQuery": "تشغيل الاستعلام",
     "runOptions": "خيارات التشغيل",
-    "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
+    "runNeedsProfileType": "اختر تدفقًا ونوع ملف تعريف يحتويان على بيانات في هذا النطاق الزمني",
     "timeSeriesTitle": "قيم التوصيف عبر الزمن",
     "breakdown": "التفصيل",
     "breakdownNone": "بدون",
@@ -4953,10 +4953,10 @@
     "roleAdmin": "المسؤول",
     "modules": {
       "descriptions": {
-        "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
+        "ai": "الدردشة مع @:{'brand.autobot'}، واستخدام مساعدة الذكاء الاصطناعي في الاستعلامات، وتشغيل تحليل الحوادث.",
         "ai_chat_share": "شارك المحادثات داخل المؤسسة وافتح المحادثات التي شاركها الآخرون. للمسؤول فقط حتى منح الإذن.",
-        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
-        "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
+        "ai_memory": "قراءة ذاكرة المؤسسة ومجموعات الأدوات التي يستخدمها @:{'brand.autobot'}. يقترح «الإنشاء» تعديلًا للموافقة عليه؛ ويطبّق «التحديث» التعديلات ويوافق على المقترحات.",
+        "ai_toolsets": "إضافة الأدوات التي يمكن لـ @:{'brand.autobot'} استخدامها وتغييرها.",
         "autoobserve": "تتيح List وGet للدور رؤية AutoObserve. وتتيح Create له الموافقة والتجاهل والتراجع والإيقاف المؤقت.",
         "llmObservability": "التتبع والتقييم والمطالبات لتطبيقات LLM الخاصة بك. ليس {product}.",
         "mcp": "اربط عملاء الذكاء الاصطناعي الخارجيين ({clients}) بهذه المؤسسة عبر MCP."
@@ -8084,8 +8084,8 @@
       "variablesSkipped": "لم تتم إضافة {count} متغير من مسودتك لأن اسمه مستخدم بالفعل | لم تتم إضافة {count} من المتغيرات من مسودتك لأن أسماءها مستخدمة بالفعل",
       "leaveTitle": "المغادرة مع وجود تغييرات غير محفوظة؟",
       "leaveMessage": "احفظ اللوحة، أو احتفظ بتغييراتك كمسودة في هذا المتصفح، أو تجاهلها.",
-      "leaveMessageNoDraft": "Save the panel or discard your changes.",
-      "leaveMessageDiscardOnly": "This panel cannot be saved until you sign in again. Discard your changes to sign out, or stay on this page.",
+      "leaveMessageNoDraft": "احفظ اللوحة أو تجاهل تغييراتك.",
+      "leaveMessageDiscardOnly": "لا يمكن حفظ هذه اللوحة حتى تسجّل الدخول مرة أخرى. تجاهل تغييراتك لتسجيل الخروج، أو ابقَ في هذه الصفحة.",
       "keepDraft": "الاحتفاظ بالمسودة",
       "addPanelDot": "إضافة لوحة · مسودة غير محفوظة",
       "panelDot": "تغييرات غير محفوظة في هذا المتصفح",
@@ -10800,7 +10800,7 @@
     "agent": {
       "askOff": {
         "budget": "تم استهلاك أرصدة الذكاء الاصطناعي لهذا الشهر، لذا لا يمكن لـ {product} الإجابة",
-        "oss": "@:{'brand.autobot'} is part of OpenObserve Enterprise. This Open Source build has no @:{'brand.autobot'} and no incidents.",
+        "oss": "@:{'brand.autobot'} جزء من OpenObserve Enterprise. لا يتضمن هذا الإصدار مفتوح المصدر @:{'brand.autobot'} ولا الحوادث.",
         "not_entitled": "{product} ليس جزءًا من هذه الخطة",
         "not_configured": "لم يتم إعداد {product} لهذه المؤسسة بعد",
         "off_for_org": "{product} معطّل لهذه المؤسسة",
@@ -13915,7 +13915,7 @@
       "suppressRepeats": "منع التكرارات",
       "keepFiringForInvalid": "أدخل 0 ثانية أو أكثر",
       "keepFiringForTooLong": "أدخل 86400 ثانية (24 ساعة) كحد أقصى",
-      "targetRequiredNote": "Required. With no destination, this alert reaches no one.",
+      "targetRequiredNote": "مطلوب. بدون وجهة، لا يصل هذا التنبيه إلى أحد.",
       "createsIncidentHelp": "يُخطِر الحادث الأشخاص؛ ويتوقف هذا التنبيه عن إرسال رسائله الخاصة.",
       "suppressRepeatsHelp": "يُخطِر فقط عند بدء الإطلاق أو تغيّر المستوى؛ بلا تكرار أثناء بقائه قيد الإطلاق.",
       "suppressRepeatsHelpEach": "لكل {labels}: يُخطِر فقط عندما يبدأ أحدها في الإطلاق أو يتغير مستواه؛ بلا تكرار.",
@@ -16226,7 +16226,7 @@
           },
           "alerts": {
             "template": "{alert_names}. تُطلق لكل مضيف. معطّلة حتى تشغّلها.",
-            "fallback": "Fire for every host. Off until you turn them on."
+            "fallback": "تنطلق لكل مضيف. متوقفة إلى أن تشغّلها."
           }
         },
         "default": {
@@ -16936,7 +16936,7 @@
     "separator_placeholder": "دخل الفاصلة (مثلا، {'|'}، \\n، \\t، المساحة)",
     "separator_hint": "سلسلة فاصل للاستخدام بين السجلات (المسافات مسموح بها)",
     "templateDefaultOption": "الافتراضي ({name})",
-    "templateUnifiedDefaultOption": "Unified default ({name})",
+    "templateUnifiedDefaultOption": "الافتراضي الموحّد ({name})",
     "templateHelp": "اترك كخيار افتراضي لاستخدام قالب {type} القياسي ({name})، أو اختر قالب مخصص.",
     "loadingData": "جاري تحميل بيانات الوجهة...",
     "loadFailed": "تعذرت قراءة الوجهة المحفوظة.",
@@ -19714,7 +19714,7 @@
     },
     "assistantSet": {
       "label": "تم التعيين بواسطة @:{'brand.autobot'}",
-      "name": "{field} was set by @:{'brand.autobot'}",
+      "name": "تم تعيين {field} بواسطة @:{'brand.autobot'}",
       "field": {
         "query": "الاستعلام",
         "stream": "التدفق",
@@ -19747,13 +19747,13 @@
     "headerKey": "اسم الرأس",
     "headerValue": "قيمة الرأس",
     "addHeader": "إضافة الرأس",
-    "extraParams": "Extra parameters",
-    "extraParamKey": "Parameter name",
-    "extraParamValue": "Parameter value",
-    "addExtraParam": "Add extra parameter",
-    "extraParamsHelp": "Extra form fields sent to the token URL with each token request, for example audience or resource. Saved values are hidden. Re-enter them if you change the token URL or endpoint URL.",
-    "extraParamNameRequired": "Enter a parameter name",
-    "extraParamReserved": "The token request sets {name} itself. Remove this parameter.",
+    "extraParams": "معلمات إضافية",
+    "extraParamKey": "اسم المعلمة",
+    "extraParamValue": "قيمة المعلمة",
+    "addExtraParam": "إضافة معلمة إضافية",
+    "extraParamsHelp": "حقول نموذج إضافية تُرسل إلى عنوان URL للرمز المميز مع كل طلب رمز، مثل audience أو resource. القيم المحفوظة مخفية. أعد إدخالها إذا غيّرت عنوان URL للرمز المميز أو عنوان URL لنقطة النهاية.",
+    "extraParamNameRequired": "أدخل اسم المعلمة",
+    "extraParamReserved": "يعيّن طلب الرمز المميز {name} بنفسه. أزل هذه المعلمة.",
     "skillContentRequired": "المحتوى المهوري مطلوب",
     "skillContentLong": "هذه المهارة طويلة ({chars} حرفًا). تتضمن كل رسالة في دردشة الذكاء الاصطناعي المهارة كاملة، ما يجعل كل رسالة أبطأ وأكثر تكلفة.",
     "chooseTools": "اختر الأدوات",
@@ -19794,8 +19794,8 @@
     "refreshNeedsUrl": "أدخل عنوان URL للخادم، ثم انقر على اتصال.",
     "toolsListing": "جارٍ إدراج أدوات {server}…",
     "toolsAllOn": "كل الأدوات مفعّلة، لأنه لم تُحفظ قائمة أدوات.",
-    "toolNameTooLong": "Its full name is over {max} characters, so @:{'brand.autobot'} can't call it.",
-    "toolsNoneOn": "No tools are on yet. Connect to choose which ones @:{'brand.autobot'} can use.",
+    "toolNameTooLong": "يتجاوز اسمها الكامل {max} حرفًا، لذا لا يمكن لـ @:{'brand.autobot'} استدعاؤها.",
+    "toolsNoneOn": "لا توجد أدوات مفعّلة بعد. اتصل لاختيار الأدوات التي يمكن لـ @:{'brand.autobot'} استخدامها.",
     "viewAll": "الكل",
     "viewOn": "مفعّل",
     "viewOff": "معطّل",
@@ -19822,7 +19822,7 @@
     "setAll": "تعيين الكل",
     "cannotUndo": "لا يمكن التراجع عنه",
     "destructiveTitle": "السماح لـ \"{tool}\" في الدردشة؟",
-    "destructiveBody": "@:{'brand.autobot'} can call it when you ask in chat. This cannot be undone.",
+    "destructiveBody": "يمكن لـ @:{'brand.autobot'} استدعاؤها عندما تطلب ذلك في الدردشة. لا يمكن التراجع عن هذا.",
     "keepOff": "إبقاء معطّلًا",
     "allowInChat": "السماح في الدردشة",
     "notOnServer": "غير مقدم من الخادم",
@@ -25211,7 +25211,7 @@
         "restartConfig": "إعادة تشغيل الإعدادات — انسخ أمر إعداد هذا الوكيل لإعادة تشغيل التثبيت / إعادة تشغيل docker (مثلا بعد تدوير الرموز)",
         "noAgents": "لم يسجل أي وكلاء في هذا الموقع حتى الآن.",
         "agentsUnavailable": "وكلاء هذا الموقع مسجلون في مجموعة أخرى ولا يظهرون هنا.",
-        "loadFailed": "Could not load this location. Check your connection and try again.",
+        "loadFailed": "تعذّر تحميل هذا الموقع. تحقق من اتصالك وحاول مرة أخرى.",
         "retry": "Retry",
         "checksTitle": "فحوصات تجري من هذا الموقع",
         "checkName": "الاسم",
@@ -27326,7 +27326,7 @@
       "reason": "السبب",
       "ends": "تنتهي",
       "endsValue": "{time} · {left} متبقٍ",
-      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "note": "يعمل المستخدم الجذر (Root) في كل المؤسسات. @:{'brand.autobot'} غير متاح في هذه الجلسة.",
       "ended": "انتهت جلسة الدعم",
       "endedShort": "انتهت",
       "endedSub": "سجّل الدخول لمواصلة العمل",
@@ -30292,7 +30292,7 @@
     "l0OnlySentence": "يقوم الوكيل بالتحقيق؛ لا تُرسل تنبيهات هذه الأولوية إلا إذا نصّت مستوياتك على ذلك",
     "l0OffSentence": "لا يعمل @:{'brand.autoInvestigate'}؛ يتصرف التنبيه تمامًا كما كان بدون فرز الذكاء الاصطناعي",
     "l0BudgetRange": "بين 30 و600 ثانية — يرفض الخادم القيم خارج هذا النطاق بدلاً من تقييدها.",
-    "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
+    "l0BudgetInvalidNotSaved": "يجب أن تتراوح مهلة الانتظار بين 30 و600 ثانية.",
     "l0AllowSuppress": "كتم الاستدعاء",
     "savePolicyFailed": "تعذّر حفظ السياسة",
     "state_triggered": "مُطلق",
@@ -30336,7 +30336,7 @@
     "channel_sms": "SMS",
     "channel_voice": "مكالمة صوتية",
     "channel_webhook": "الدردشة / webhook",
-    "channel_unknown": "Unknown channel",
+    "channel_unknown": "قناة غير معروفة",
     "editOwnershipRule": "تحرير القاعدة",
     "saveRule": "حفظ",
     "removeRule": "إزالة القاعدة",
@@ -32159,8 +32159,8 @@
       },
       "loading": "جارٍ تحميل النتائج المستدعاة…",
       "loaded": "تم تحميل النتائج المستدعاة",
-      "subtitleWho": "Findings that opened an incident, who was paged, and its analysis.",
-      "routing": "Set up on-call routing"
+      "subtitleWho": "النتائج التي فتحت حادثًا، ومن تم استدعاؤه، وتحليله.",
+      "routing": "إعداد توجيه المناوبة"
     },
     "issues": {
       "searchPlaceholder": "ابحث عمّا حدث أو عن تدفق",
@@ -32221,15 +32221,15 @@
       "title": "Paging",
       "label": "استدعِ المناوبة عندما يتوقف تدفق أو يرتفع معدل أخطاء خدمة بشكل حاد",
       "description": "تذهب النداءات إلى فريق المناوبة الذي يملك الخدمة، وإلا إلى الفريق الافتراضي للمؤسسة. تظهر الانخفاضات والارتفاعات في حجم التدفق في الرئيسية الخاصة بـ AutoObserve كنتائج رصد ولا تؤدي إلى استدعاء أبدًا.",
-      "routing": "On-call routing",
-      "unavailable": "Paging is turned off for this deployment.",
+      "routing": "توجيه المناوبة",
+      "unavailable": "الاستدعاء متوقف في هذا النشر.",
       "denied": "{denied} {askAdmin}",
-      "loadFailed": "Couldn't load the paging setting. Refresh to try again.",
+      "loadFailed": "تعذّر تحميل إعداد الاستدعاء. حدّث الصفحة للمحاولة مرة أخرى.",
       "deniedTitle": "ليس لديك إذن لعرض إعداد الاستدعاء",
       "deniedDesc": "يُضبط الاستدعاء مرة واحدة للمؤسسة بأكملها. اطلب الوصول من مسؤول المؤسسة.",
       "failedTitle": "تعذّر تحميل إعداد الاستدعاء",
       "failedDesc": "حدث خطأ أثناء تحميله. أعد المحاولة بعد لحظة.",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "later": "سيتم هنا تحديد من يُخطره AutoObserve أيضًا، ومدى تصرفه من تلقاء نفسه، عند توفر عناصر التحكم هذه.",
       "sources": {
         "title": "المصادر التي لا ترسل نداءات المناوبة أبدًا",
         "helper": "يسجّل AutoObserve مع ذلك عند توقف هذه المصادر أو انخفاضها أو ارتفاعها، لكنه لا يرسل نداءات مناوبة لأحد بسببها، ولا تظهر كمكتشفات. استخدمه للبيانات التتبعية الخاصة بالاختبار والتجهيز والحواسيب المحمولة.",
@@ -32267,12 +32267,12 @@
       }
     },
     "learning": {
-      "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",
-      "lineNoDate": "Learning {count} stream; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams; AutoObserve needs {days} days of history to judge a stream.",
-      "emptyTitle": "Learning your streams",
-      "emptyDesc": "AutoObserve needs {days} days of history to judge a stream. The stream is ready on {date}. | AutoObserve needs {days} days of history to judge a stream. The first of {count} streams is ready on {date}.",
-      "emptyDescNoDate": "AutoObserve needs {days} days of history to judge a stream. It is learning {count} stream now. | AutoObserve needs {days} days of history to judge a stream. It is learning {count} streams now.",
-      "until": "Learning until {date} · {streams}",
+      "line": "جارٍ تعلّم التدفقات: {count}. يصبح جاهزًا في {date}؛ يحتاج AutoObserve إلى سجل أيام عدده {days} للحكم على تدفق. | جارٍ تعلّم التدفقات: {count}. يصبح أولها جاهزًا في {date}؛ يحتاج AutoObserve إلى سجل أيام عدده {days} للحكم على تدفق.",
+      "lineNoDate": "جارٍ تعلّم التدفقات: {count}؛ يحتاج AutoObserve إلى سجل أيام عدده {days} للحكم على تدفق. | جارٍ تعلّم التدفقات: {count}؛ يحتاج AutoObserve إلى سجل أيام عدده {days} للحكم على تدفق.",
+      "emptyTitle": "جارٍ تعلّم تدفقاتك",
+      "emptyDesc": "يحتاج AutoObserve إلى سجل أيام عدده {days} للحكم على تدفق. يصبح التدفق جاهزًا في {date}. | يحتاج AutoObserve إلى سجل أيام عدده {days} للحكم على تدفق. يصبح أول التدفقات (العدد: {count}) جاهزًا في {date}.",
+      "emptyDescNoDate": "يحتاج AutoObserve إلى سجل أيام عدده {days} للحكم على تدفق. التدفقات قيد التعلّم الآن: {count}. | يحتاج AutoObserve إلى سجل أيام عدده {days} للحكم على تدفق. التدفقات قيد التعلّم الآن: {count}.",
+      "until": "التعلّم حتى {date} · {streams}",
       "streams": "Learning {count} stream | Learning {count} streams",
       "streamUntil": "until {date}"
     }
@@ -35214,15 +35214,15 @@
         "noEnd": "تم التجاهل: {title}.",
         "markedOne": "تم وضع علامة على {title} كتقرير مقصود.",
         "marked": "تم وضع علامة على {count} تنبيه كتقرير مقصود. | تم وضع علامة على {count} تنبيهات كتقارير مقصودة.",
-        "applied": "Applied to {title}.",
-        "appliedEditor": "Saved and recorded for {title}.",
-        "notRecorded": "Saved. This change was not recorded, so it can't be undone from AutoObserve."
+        "applied": "تم التطبيق على {title}.",
+        "appliedEditor": "تم الحفظ والتسجيل لـ {title}.",
+        "notRecorded": "تم الحفظ. لم يُسجَّل هذا التغيير، لذا لا يمكن التراجع عنه من AutoObserve."
       },
       "undone": {
         "one": "تم التراجع: أُظهر {title} مرة أخرى.",
         "many": "تم التراجع: أُظهر {count} عنصر مرة أخرى. | تم التراجع: أُظهرت {count} عناصر مرة أخرى.",
-        "applyOne": "Undone: {title} is back to how it was.",
-        "applyMany": "Undone: {count} change is back to how it was. | Undone: {count} changes are back to how they were."
+        "applyOne": "تم التراجع: عاد {title} إلى ما كان عليه.",
+        "applyMany": "تم التراجع. التغييرات التي عادت إلى ما كانت عليه: {count}. | تم التراجع. التغييرات التي عادت إلى ما كانت عليه: {count}."
       },
       "error": {
         "changed": "تغيّر هذا منذ فتحه. حدّث الصفحة وحاول مرة أخرى.",
@@ -35282,25 +35282,25 @@
         "next": "الصفحة التالية"
       },
       "apply": {
-        "edit": "Edit in alert editor",
+        "edit": "تحرير في محرر التنبيهات",
         "button": "Apply",
         "where": "Folder {folder} · notifies {destinations}",
         "whereTeam": "Folder {folder} · team {team} · notifies {destinations}",
         "whereNoOne": "المجلد {folder} · لا يُخطر أحدًا",
         "whereTeamNoOne": "المجلد {folder} · الفريق {team} · لا يُخطر أحدًا",
-        "acknowledged": "{count} of the {of} acknowledged firings would no longer alert. Check it before applying.",
+        "acknowledged": "من أصل {of} من مرات الإطلاق المُقرّ بها، لن تُنبّه بعد الآن: {count}. تحقق من ذلك قبل التطبيق.",
         "acknowledgedFirst": "لن ترسل {count} من أصل {of} من حالات قيد الإطلاق التي تم الإقرار بها تنبيهًا بعد الآن، وأولها في {first}. تحقق منها قبل التطبيق.",
-        "note": "Only the settings above change; the rest of the alert stays as it is. You can undo it while nobody else has changed the alert.",
-        "changed": "This alert changed. Open it to review.",
+        "note": "تتغير الإعدادات أعلاه فقط؛ ويبقى باقي التنبيه كما هو. يمكنك التراجع ما دام لم يغيّر أحد آخر التنبيه.",
+        "changed": "تغيّر هذا التنبيه. افتحه لمراجعته.",
         "offerChanged": "تم تحديث التغيير المقترح. راجعه مرة أخرى.",
         "reviewAgain": "راجع مرة أخرى",
-        "loadFailed": "Couldn't check what this changes, so it can't be applied here. Edit it in the alert editor instead.",
-        "offline": "Apply isn't available here yet. Edit it in the alert editor; nothing changes until you save.",
-        "cardNote": "Shows what changes before anything is saved.",
-        "gone": "This suggestion is no longer available. Open the alert to review it."
+        "loadFailed": "تعذّر التحقق مما يغيّره هذا، لذا لا يمكن تطبيقه هنا. حرّره في محرر التنبيهات بدلًا من ذلك.",
+        "offline": "التطبيق غير متاح هنا بعد. حرّره في محرر التنبيهات؛ لا يتغير شيء حتى تحفظ.",
+        "cardNote": "يعرض ما سيتغير قبل حفظ أي شيء.",
+        "gone": "لم يعد هذا الاقتراح متاحًا. افتح التنبيه لمراجعته."
       },
       "applied": {
-        "title": "Applied changes",
+        "title": "التغييرات المطبَّقة",
         "by": "by {actor} at {when}",
         "undoneBy": "تم التراجع عنه بواسطة {actor} في {when}",
         "undone": "Undone",
@@ -35494,41 +35494,41 @@
       "paged": {
         "page": {
           "paged": "Paged {team}",
-          "pagedTeam": "Paged the on-call team",
+          "pagedTeam": "تم استدعاء فريق المناوبة",
           "unrouted": "لم يُستدعَ أحد: لم يكن أي فريق مناوبة يملك هذه الخدمة ولم يكن للمؤسسة فريق افتراضي.",
-          "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
+          "failed": "فشل الاستدعاء: لم تقبل خدمة المناوبة الاستدعاء. افتح الحادث لاستدعاء شخص ما يدويًا.",
           "pending": "استدعاء المناوبة: لم تؤكد خدمة المناوبة نداء المناوبة بعد."
         },
         "nextRouting": "أعدّ توجيه المناوبة بحيث يستدعي الحادث التالي شخصًا ما.",
         "recoveredAt": "عاد في {time}.",
         "stream_silence": {
-          "headline": "{count} streams stopped sending data",
-          "why": "No data has arrived on {stream} ({type}) since {time}.",
-          "whyMany": "{streams} have sent no data since {time}.",
-          "next": "Check the sender or collector that writes it. The incident resolves once data arrives again.",
-          "nextMany": "One cause is likely, such as a shared collector.",
+          "headline": "تدفقات توقفت عن إرسال البيانات: {count}",
+          "why": "لم تصل أي بيانات على {stream} ({type}) منذ {time}.",
+          "whyMany": "لم تُرسَل أي بيانات من {streams} منذ {time}.",
+          "next": "تحقق من المرسِل أو المجمّع الذي يكتب إليه. يُحل الحادث بمجرد وصول البيانات مجددًا.",
+          "nextMany": "من المرجح وجود سبب واحد، مثل مجمّع مشترك.",
           "whyOne": "لم يرسل {stream} أي بيانات منذ {time}.",
           "recovered": "{stream} ({type}) يرسل البيانات مجددًا. توقف في {time}.",
           "recoveredMany": "{streams} ترسل البيانات مجددًا. توقفت في {time}.",
           "recoveredSome": "ترسل مجددًا: {streams}."
         },
         "stream_drop": {
-          "headline": "{count} streams dropped sharply",
-          "why": "{stream} ({type}) has received much less data than usual since {time}.",
-          "whyMany": "{streams} have received much less data than usual since {time}.",
-          "next": "Check whether a sender stopped or a filter changed.",
-          "nextMany": "One cause is likely, such as a shared collector or filter.",
+          "headline": "تدفقات انخفضت بشدة: {count}",
+          "why": "استقبل {stream} ({type}) بيانات أقل بكثير من المعتاد منذ {time}.",
+          "whyMany": "استقبلت {streams} بيانات أقل بكثير من المعتاد منذ {time}.",
+          "next": "تحقق مما إذا توقف مرسِل أو تغيّر عامل تصفية.",
+          "nextMany": "من المرجح وجود سبب واحد، مثل مجمّع أو عامل تصفية مشترك.",
           "whyOne": "تلقى {stream} بيانات أقل بكثير من المعتاد منذ {time}.",
           "recovered": "{stream} ({type}) عاد إلى حجمه المعتاد. انخفض في {time}.",
           "recoveredMany": "{streams} عادت إلى حجمها المعتاد. انخفضت في {time}.",
           "recoveredSome": "عادت إلى المعتاد: {streams}."
         },
         "stream_rise": {
-          "headline": "{count} streams rose sharply",
-          "why": "{stream} ({type}) has received much more data than usual since {time}.",
-          "whyMany": "{streams} have received much more data than usual since {time}.",
-          "next": "Check for a retry loop or a new sender writing to it.",
-          "nextMany": "One cause is likely, such as a shared sender retrying.",
+          "headline": "تدفقات ارتفعت بشدة: {count}",
+          "why": "استقبل {stream} ({type}) بيانات أكثر بكثير من المعتاد منذ {time}.",
+          "whyMany": "استقبلت {streams} بيانات أكثر بكثير من المعتاد منذ {time}.",
+          "next": "تحقق من وجود حلقة إعادة محاولة أو مرسِل جديد يكتب إليه.",
+          "nextMany": "من المرجح وجود سبب واحد، مثل مرسِل مشترك يعيد المحاولة.",
           "whyOne": "تلقى {stream} بيانات أكثر بكثير من المعتاد منذ {time}.",
           "recovered": "{stream} ({type}) عاد إلى حجمه المعتاد. ارتفع في {time}.",
           "recoveredMany": "{streams} عادت إلى حجمها المعتاد. ارتفعت في {time}.",
@@ -37250,13 +37250,13 @@
   "autoInvestigate": {
     "greeting": "ما الذي يجب أن نحقّق فيه؟",
     "greetingNamed": "ما الذي يجب أن نحقّق فيه، {name}؟",
-    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "tagline": "@:{'brand.autoInvestigate'} يتتبع تنبيهًا أو حادثًا أو ارتفاعًا في الأخطاء إلى سببه عبر السجلات والتتبعات والمقاييس.",
     "homeTagline": "أنا {product}. أستطيع تتبع التنبيه أو الحادث أو قفزة الأخطاء وصولًا إلى سببها في سجلاتك وتتبعاتك ومقاييسك.",
     "placeholder": "صِف ما حدث من خلل، أو الصق رابط تنبيه أو حادث.",
     "cards": {
       "whyAlertFired": {
         "title": "لماذا أُطلق تنبيهي؟",
-        "description": "Pick an alert. @:{'brand.autobot'} checks the data behind it and explains the cause.",
+        "description": "اختر تنبيهًا. يفحص @:{'brand.autobot'} البيانات الكامنة وراءه ويشرح السبب.",
         "prompt": "لماذا أُطلق تنبيهي الأخير؟"
       },
       "investigateIncident": {
@@ -37381,7 +37381,7 @@
         "forbidden": "لا يمكن لدورك إجراء هذا التغيير. اطلب من المسؤول منحك الوصول.",
         "grantRevoked": "لم تعد هذه الموافقة صالحة، لذا لم يتم تغيير أي شيء.",
         "notAttempted": "لم تتم المحاولة: نفد وقت الدفعة الموافق عليها. اطلب الباقي مرة أخرى.",
-        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "notConfigured": "لم يتم تفعيل التغييرات بواسطة @:{'brand.autobot'} على هذا الخادم، لذا لم يتغير شيء. اطلب من أحد المسؤولين تفعيلها.",
         "replayed": "ربما أُجري هذا التغيير بالفعل؛ تحقق قبل أن تطلب مرة أخرى.",
         "unknown": "تعذّر إجراء هذا التغيير.",
         "unverified": "تعذّر على OpenObserve التحقق من موافقتك، لذا لم يتم تغيير أي شيء."
@@ -37422,7 +37422,7 @@
         "failedItem": "فشل {name}: {reason}",
         "failedRows": "لم يتم تغيير أي شيء.",
         "itemsName": "نتيجة كل عنصر",
-        "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
+        "narrowed": "سيقترح @:{'brand.autobot'} هذه العناصر ({count}) مرة أخرى لتوافق عليها",
         "open": "فتح {name} (يفتح في علامة تبويب جديدة)",
         "sending": "جارٍ إرسال قرارك…",
         "stop": "إيقاف",
@@ -37501,7 +37501,7 @@
       "recheckFailed": "تعذّر التحقق من التغييرات، لذا لم يُكتب أي شيء",
       "more": "المزيد من الإجراءات",
       "revokeFailed": "تعذّر الإبطال. حاول مرة أخرى.",
-      "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
+      "grantNotStored": "تمت الموافقة مرة واحدة. سيسأل @:{'brand.autobot'} في المرة القادمة.",
       "actionPhrase": {
         "create": "إنشاء {entity}",
         "pause": "إيقاف {entity} مؤقتًا",
@@ -37524,7 +37524,7 @@
         "credits": "هل يمكنك تفعيل استخدام الذكاء الاصطناعي المدفوع لمؤسسة {org}؟ الفوترة › الاستخدام المدفوع: {link}",
         "enable": "هل يمكنك تفعيل {product} لـ {org}؟",
         "share_read": "هل يمكنك أن تمنحني صلاحية مشاركة المحادثة ({whereToGrant}، مشاركة المحادثة) في {org}؟",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "tool_policy": "لم يُسمح لـ @:{'brand.autobot'} بتشغيل {tool} في {org}. هل يمكنك مراجعة أذونات @:{'brand.autobot'}؟",
         "agent_access": "هل يمكنك السماح لي باستخدام {agent} في {product} لـ {org}؟",
         "settings": "هل يمكنك تغيير إعدادات {product} لـ {org}؟"
       },
@@ -37537,7 +37537,7 @@
         "share_read": "صلاحية مشاركة المحادثة لمؤسسة {org}",
         "tool_policy": "صلاحيات {product} لمؤسسة {org}",
         "agent_access": "الوصول إلى {agent} لمؤسسة {org}",
-        "settings": "{product} settings for {org}"
+        "settings": "إعدادات {product} لـ {org}"
       },
       "title": "اسأل مسؤولًا",
       "withPrompt": "{message} يبدأ سؤالي بـ: \"{prompt}\""
@@ -37563,7 +37563,7 @@
       },
       "managePaidUsage": "إدارة الاستخدام المدفوع",
       "mode": {
-        "consentRequired": "Included credits are used up. Allow paid usage to keep using @:{'brand.autobot'}.",
+        "consentRequired": "نفدت الأرصدة المضمّنة. اسمح بالاستخدام المدفوع لمواصلة استخدام @:{'brand.autobot'}.",
         "exhaustedContract": "نفدت أرصدة الذكاء الاصطناعي. تواصل مع مدير حسابك.",
         "exhaustedContractMember": "نفدت أرصدة الذكاء الاصطناعي. اطلب من مسؤول المؤسسة التواصل مع مدير حسابك.",
         "exhaustedSubscribe": "نفدت أرصدة الذكاء الاصطناعي. اشترك للمتابعة.",
@@ -37664,7 +37664,7 @@
       "recalled": "تم استرجاع الطلب {n} من {count}",
       "noAccess": "يمكنك قراءة محادثاتك. يتطلب بدء محادثة أو متابعتها الوصول إلى الذكاء الاصطناعي.",
       "replyHelper": "الرد يرفض الطلب",
-      "replyPlaceholder": "Reply to @:{'brand.autobot'}",
+      "replyPlaceholder": "الرد على @:{'brand.autobot'}",
       "running": "انتظر انتهاء هذه الإجابة أو أوقفها.",
       "sendEmpty": "اكتب رسالة أو أضف سياقًا للإرسال",
       "undo": "تراجع",
@@ -37684,7 +37684,7 @@
         "showRunning": "عرض المحادثات الجارية",
         "creditsOut": "نفدت أرصدة الذكاء الاصطناعي",
         "managePaid": "إدارة الاستخدام المدفوع",
-        "orgBusy": "@:{'brand.autobot'} is busy for your organization",
+        "orgBusy": "@:{'brand.autobot'} مشغول لدى مؤسستك",
         "retry": "إعادة المحاولة",
         "micBlocked": "الميكروفون محظور",
         "howToAllow": "كيفية السماح",
@@ -37758,8 +37758,8 @@
         "vrl": "VRL · {count} سطر | VRL · {count} أسطر"
       },
       "chipName": "{label}، {secondary}",
-      "disclosure": "Attached data is sent to @:{'brand.autobot'} and saved with this chat.",
-      "disclosureShared": "Attached data is sent to @:{'brand.autobot'}, saved with this chat and included in any share.",
+      "disclosure": "تُرسل البيانات المرفقة إلى @:{'brand.autobot'} وتُحفظ مع هذه الدردشة.",
+      "disclosureShared": "تُرسل البيانات المرفقة إلى @:{'brand.autobot'}، وتُحفظ مع هذه الدردشة وتُضمَّن في أي مشاركة.",
       "field": {
         "alert": "التنبيه",
         "attachments": "المرفقات",
@@ -37958,7 +37958,7 @@
       "explainSeries": "اشرح هذه السلسلة",
       "explainService": "اشرح هذه الخدمة",
       "explainSpan": "اشرح هذا الامتداد",
-      "fix": "@:{'brand.askAutobot'} how to fix this",
+      "fix": "@:{'brand.askAutobot'} عن كيفية إصلاح هذا",
       "inChat": "في المحادثة",
       "inChatRemove": "في المحادثة. أزله بالضغط على × في شريط السياق.",
       "lockedName": "{label}، مقفل: اطلب من المسؤول منحك وصولًا إلى الذكاء الاصطناعي",
@@ -37978,8 +37978,8 @@
       },
       "tooltip": {
         "add": "إضافة إلى المحادثة",
-        "createRegex": "Write a regex pattern with @:{'brand.autobot'}",
-        "dockedAsk": "Open @:{'brand.autobot'} for this editor",
+        "createRegex": "اكتب نمط regex باستخدام @:{'brand.autobot'}",
+        "dockedAsk": "فتح @:{'brand.autobot'} لهذا المحرر",
         "emptyResult": "اسأل عن سبب عدم تطابق أي شيء",
         "explainAlert": "اشرح هذا التنبيه",
         "explainEdge": "افحص هذه التبعية",
@@ -37990,7 +37990,7 @@
         "explainSpan": "اشرح هذا الامتداد",
         "ingestion": "أدخل أول بيانات",
         "noStream": "أرسل أول بيانات",
-        "sidebarAsk": "Open @:{'brand.autobot'} with this function",
+        "sidebarAsk": "فتح @:{'brand.autobot'} مع هذه الدالة",
         "troubleshootAlert": "اسأل عن سبب إطلاق هذا التنبيه",
         "troubleshootQuery": "أصلح هذا الاستعلام",
         "troubleshootSpan": "اسأل عن سبب فشل هذا الامتداد"
@@ -38007,12 +38007,12 @@
       },
       "admission_busy": {
         "action": "إعادة المحاولة",
-        "title": "@:{'brand.autobot'} is busy starting another answer. Your message wasn't sent."
+        "title": "@:{'brand.autobot'} مشغول ببدء إجابة أخرى. لم تُرسَل رسالتك."
       },
       "agent_unavailable": {
         "action": "إعادة المحاولة",
         "body": "الملاحظات التي جُمعت حتى الآن محفوظة أعلاه.",
-        "title": "@:{'brand.autobot'} didn't respond. Nothing was changed.",
+        "title": "لم يستجب @:{'brand.autobot'}. لم يتغير شيء.",
         "titleAfterChange": "@:{'brand.autobot'} didn't respond."
       },
       "already_submitted": {
@@ -38024,14 +38024,14 @@
       },
       "approval_delivery_failed": {
         "action": "أرسل مرة أخرى",
-        "title": "Your decision didn't reach @:{'brand.autobot'}. Nothing was changed."
+        "title": "لم يصل قرارك إلى @:{'brand.autobot'}. لم يتغير شيء."
       },
       "approval_elsewhere": {
         "title": "علامة تبويب أخرى تنتظر موافقتك على هذه المحادثة. لم تُرسل رسالتك."
       },
       "approval_expired": {
         "action": "اطلب مرة أخرى",
-        "title": "No answer in time, so @:{'brand.autobot'} didn't run this action."
+        "title": "لم تصل إجابة في الوقت المحدد، لذا لم يشغّل @:{'brand.autobot'} هذا الإجراء."
       },
       "authorization_unavailable": {
         "action": "أعد المحاولة",
@@ -38101,7 +38101,7 @@
         "action": "فتح أدوار IAM",
         "actionAdmin": "فتح أدوار IAM",
         "actionMember": "اطلب من المسؤول",
-        "body": "This chat stays readable. An admin can grant access in IAM › Roles › @:{'brand.autobot'}.",
+        "body": "تبقى هذه الدردشة قابلة للقراءة. يمكن لأحد المسؤولين منح الوصول في IAM › الأدوار › @:{'brand.autobot'}.",
         "title": "لم يعد دورك قادرًا على استخدام {product}. لم تُرسل رسالتك."
       },
       "permission_denied_tool": {
@@ -38109,7 +38109,7 @@
         "actionAdmin": "فتح أذونات @:{'brand.autobot'}",
         "actionMember": "اطلب من المسؤول",
         "body": "سياسة @:{'brand.autobot'} في مؤسستك تمنع ذلك.",
-        "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
+        "title": "لم يُسمح لـ @:{'brand.autobot'} بتشغيل {tool}."
       },
       "persistence_failed": {
         "action": "إعادة محاولة الحفظ",
@@ -38154,14 +38154,14 @@
         "title": "أُعيد تعيين هذه المحادثة على الخادم. أعد التحميل للمتابعة."
       },
       "resume_refused": {
-        "title": "This approval result was already sent to @:{'brand.autobot'}."
+        "title": "أُرسلت نتيجة الموافقة هذه بالفعل إلى @:{'brand.autobot'}."
       },
       "service_account": {
-        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+        "title": "@:{'brand.autobot'} غير متاح أثناء تصرفك بصفتك حساب خدمة."
       },
       "caller_invalid": {
-        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
-        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "title": "تعذّر على @:{'brand.autobot'} تأكيد هوية مرسل هذا الطلب.",
+        "body": "يمكن لأحد المسؤولين العثور على السبب في سجلات @:{'brand.autobot'}.",
         "action": "اطلب من المسؤول"
       },
       "session_expired": {
@@ -38203,7 +38203,7 @@
         "action": "اعرض الخطط",
         "actionAdmin": "اعرض الخطط",
         "actionMember": "اطلب من المسؤول",
-        "body": "Subscribe to keep using @:{'brand.autobot'}.",
+        "body": "اشترك لمواصلة استخدام @:{'brand.autobot'}.",
         "title": "نفدت أرصدة الذكاء الاصطناعي المضمّنة لـ {org}."
       },
       "turn_busy": {
@@ -38330,7 +38330,7 @@
       "divider": "تبدأ محادثتك هنا",
       "failed": "تعذّر متابعة هذه المحادثة",
       "regionName": "متابعة من {title}",
-      "seedLost": "The shared chat is no longer available, so @:{'brand.autobot'} won't have its earlier messages.",
+      "seedLost": "لم تعد الدردشة المشتركة متاحة، لذا لن تكون رسائلها السابقة لدى @:{'brand.autobot'}.",
       "seedMissing": "النص المشترك غير متاح على هذا الجهاز",
       "sendAnyway": "أرسل على أي حال",
       "showTurns": "عرض {count} دور مشترك | عرض {count} أدوار مشتركة",
@@ -38365,7 +38365,7 @@
         "title": "ليس لديك وصول إلى المحادثات المشتركة في هذه المؤسسة"
       },
       "notConfigured": {
-        "body": "No agent target is configured for this deployment, so @:{'brand.autobot'} is off for everyone.",
+        "body": "لم يتم تكوين هدف وكيل لهذا النشر، لذا فإن @:{'brand.autobot'} متوقف للجميع.",
         "setup": "Set up @:{'brand.autobot'}",
         "title": "لم يتم إعداد {product} بعد"
       },
@@ -38384,7 +38384,7 @@
       },
       "tryAgain": "إعادة المحاولة",
       "unhealthy": {
-        "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
+        "body": "خدمة @:{'brand.autobot'} لا تستجيب. حاول مرة أخرى بعد بضع دقائق.",
         "notice": "{product} لا يستجيب. لم يتم الرد على رسالتك الأخيرة.",
         "title": "{product} غير متاح الآن",
         "tooltip": "{product} غير متاح الآن"
@@ -38392,7 +38392,7 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
+      "revoked": "أُلغيت الموافقة. سيسأل @:{'brand.autobot'} في المرة القادمة."
     },
     "header": {
       "announceFailed": "فشلت الإجابة: {title}.",
@@ -38597,10 +38597,10 @@
       "askAgain": "اسأل مرة أخرى",
       "edited": "حُرر بعد {product}",
       "provenance": "حول هذا التغيير",
-      "restoredAssistant": "Restored the version from @:{'brand.autobot'}.",
+      "restoredAssistant": "تمت استعادة الإصدار من @:{'brand.autobot'}.",
       "restoredOriginal": "تمت استعادة نسختك الأصلية.",
       "revert": "تراجع",
-      "revertAi": "Revert to the version from @:{'brand.autobot'}",
+      "revertAi": "الرجوع إلى الإصدار من @:{'brand.autobot'}",
       "revertMine": "التراجع إلى نسختي الأصلية",
       "revertName": "التراجع عن تغيير @:{'brand.autobot'}",
       "short": "الذكاء الاصطناعي",
@@ -38742,11 +38742,11 @@
       "unlisted": "{count} عنصر إضافي بلا اسم ومُضمَّن | {count} عناصر إضافية بلا أسماء ومُضمَّنة"
     },
     "policy": {
-      "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
+      "autoDeclined": "رُفض بواسطة إعدادات أمان @:{'brand.autobot'}",
       "denied": "محظور بواسطة السياسة: {tool}. {detail}",
       "deniedAdmin": "يمكن للمسؤول السماح بذلك.",
       "deniedPlain": "محظور بواسطة السياسة: {tool}.",
-      "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
+      "unreviewed": "غيّر @:{'brand.autobot'} عناصر ({entity}) دون خطوة مراجعة. العدد: {count}.",
       "unreviewedAction": "عرض ما تغيّر",
       "unreviewedActionName": "عرض ما تغيّر (يفتح في علامة تبويب جديدة)"
     },
@@ -38766,7 +38766,7 @@
       "openRange": "فتح في {explorer} · {range}"
     },
     "record": {
-      "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
+      "compacted": "لخّص @:{'brand.autobot'} السياق السابق في {time}",
       "theModel": "النموذج"
     },
     "scroll": {
@@ -38780,7 +38780,7 @@
         "levelRaw": "المخطط والتجميعات والصفوف الخام",
         "levelSchema": "المخطط فقط"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
+      "offInDeployment": "@:{'brand.autobot'} متوقف في هذا النشر."
     },
     "runs": {
       "agent": {
@@ -39128,7 +39128,7 @@
     "toolsets": {
       "add": "مجموعة أدوات جديدة",
       "clash": "تعارض في الاسم",
-      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
+      "clashTip": "تعارض في أسماء مجموعات الأدوات، أعد تسمية مجموعة الأدوات. لا يمكن تحديث ذاكرة @:{'brand.autobot'} من الوكيل حتى يُحل التعارض",
       "columns": {
         "actions": "الإجراءات",
         "kind": "النوع",
@@ -39140,15 +39140,15 @@
       "deleteMessage": "ستفقد {product} وتحليل الحوادث هذه الأداة من الإجابة التالية.",
       "deleteTitle": "حذف {name}؟",
       "deleted": "تم حذف {name}",
-      "empty": "Add an MCP server or a skill @:{'brand.autobot'} can use.",
+      "empty": "أضف خادم MCP أو مهارة يمكن لـ @:{'brand.autobot'} استخدامها.",
       "emptyTitle": "لا توجد مجموعات أدوات بعد",
       "enableFailed": "تعذّر تحديث {name}.",
       "form": {
         "added": "تمت إضافة مجموعة الأدوات",
-        "agentName": "@:{'brand.autobot'} calls this {agent}",
+        "agentName": "يطلق @:{'brand.autobot'} على هذا اسم {agent}",
         "back": "العودة إلى مجموعات الأدوات",
         "descriptionHelp": "اذكر ما تفعله ومتى تستخدمها.",
-        "descriptionLabel": "What @:{'brand.autobot'} should use this tool for",
+        "descriptionLabel": "الغرض الذي يجب أن يستخدم @:{'brand.autobot'} هذه الأداة من أجله",
         "editTitle": "تعديل مجموعة الأدوات",
         "enterAgain": "أدخل القيمة مرة أخرى",
         "wholeNumber": "أدخل عددًا صحيحًا أكبر من 0",
@@ -39158,8 +39158,8 @@
         "loadFailed": "تعذّر تحميل مجموعة الأدوات هذه.",
         "maskValue": "تُرسل الأسرار المحتفظ بها على هيئة ***. أدخل القيمة الحقيقية.",
         "mcpSection": "خادم MCP",
-        "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
-        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
+        "nameClash": "هناك مجموعة أدوات أخرى تصل بالفعل إلى @:{'brand.autobot'} باسم {agent}",
+        "renameWarning": "تؤدي إعادة التسمية إلى نقل ذاكرة @:{'brand.autobot'} الخاصة بمجموعة الأدوات هذه إلى الاسم الجديد. قد تحتاج الذاكرة إلى تحديث، لأن أي إشارات إلى الاسم القديم قد تتعطل.",
         "newTitle": "مجموعة أدوات جديدة",
         "reenterDestination": "أدخل كل سر مرة أخرى قبل حفظ عنوان URL مُعدّل.",
         "reenterRefused": "أسقط الخادم الأسرار المخزنة بسبب هذا التغيير. أدخل كل سر مرة أخرى، ثم احفظ.",
@@ -39183,7 +39183,7 @@
         "keep": "الاحتفاظ بالحالي",
         "keyLocked": "استبدل القيمة لإعادة التسمية",
         "removeHeader": "إزالة الترويسة {key}",
-        "removeExtraParam": "Remove parameter {key}",
+        "removeExtraParam": "إزالة المعلمة {key}",
         "replace": "استبدال",
         "show": "إظهار القيمة",
         "unchanged": "دون تغيير",
@@ -39391,7 +39391,7 @@
         }
       },
       "whatCanYouDo": "ماذا يمكنك أن تفعل؟",
-      "capabilities": "What @:{'brand.autobot'} can help with",
+      "capabilities": "ما يمكن أن يساعد فيه @:{'brand.autobot'}",
       "tagline": "أنا {product}. يمكنني كتابة {sql} و{vrl} و{promql} الخاصة بك، ومرافقتك خلال سجلاتك وتتبعاتك ومقاييسك وحوادثك."
     },
     "rca": {
@@ -39406,7 +39406,7 @@
       }
     },
     "oncall": {
-      "continue": "Continue in @:{'brand.autobot'}"
+      "continue": "المتابعة في @:{'brand.autobot'}"
     },
     "autoobserve": {
       "askChip": "استفسار AutoObserve · {name}",
@@ -39599,7 +39599,7 @@
     "auto": "تلقائي",
     "off": "إيقاف",
     "empty": "لم يُحفظ شيء بعد.",
-    "notesEmpty": "Notes are empty.",
+    "notesEmpty": "الملاحظات فارغة.",
     "conflict": "حفظ شخص ما المراجعة {rev} أثناء تحريرك. النص الحالي:",
     "reapply": "احتفظ بنصّي",
     "takeCurrent": "استخدم النص الحالي",
@@ -39662,7 +39662,7 @@
     "sizeOutOfRange": "أدخل حجمًا من {min} إلى {max} KiB",
     "sizeHint": "تم استخدام {size} من {max}",
     "placeholder": "لم يتم حفظ أي شيء بعد. اكتب ملاحظات يقرأها الذكاء الاصطناعي في كل محادثة.",
-    "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
+    "placeholderCleared": "الملاحظات فارغة. اكتب ملاحظات يجب أن يقرأها الذكاء الاصطناعي في كل دردشة.",
     "modeHint": {
       "default": "يستخدم الإعداد الافتراضي: يقترح الذكاء الاصطناعي التغييرات ويوافق عليها المسؤول.",
       "inherit": "يستخدم إعداد ذاكرة المؤسسة.",

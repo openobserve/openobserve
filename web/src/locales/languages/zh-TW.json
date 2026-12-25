@@ -598,9 +598,9 @@
       "actionDesc": "再次執行相同的查詢"
     },
     "pageCancelled": {
-      "description": "Nothing was loaded. Refresh to load the page.",
+      "description": "未載入任何內容。請重新整理以載入頁面。",
       "action": "Refresh",
-      "actionDesc": "Load the page again"
+      "actionDesc": "重新載入頁面"
     },
     "noOncallUnrouted": {
       "title": "沒有需要負責人的項目",
@@ -1148,18 +1148,18 @@
       "restoreMessage": "您對這個{entity}有來自 {date} 的未儲存變更。",
       "changedOnServer": "這個{entity}在您的草稿儲存後已被變更。儲存草稿將會覆蓋這些變更。",
       "credentialsNotSaved": "密碼、權杖及其他機密資訊不會保留在草稿中。儲存前請重新輸入。",
-      "changesNotKept": "Your change to the {fields} was not kept. Re-enter it before saving. | Your changes to the {fields} were not kept. Re-enter them before saving.",
-      "reenterField": "Re-enter this value: your change was not kept in the draft.",
-      "reenterBeforeSave": "Re-enter the changes that were not kept in the draft before saving.",
+      "changesNotKept": "您對{fields}的變更未保留。請在儲存前重新輸入。 | 您對{fields}的變更未保留。請在儲存前重新輸入。",
+      "reenterField": "請重新輸入此值：您的變更未保留在草稿中。",
+      "reenterBeforeSave": "請在儲存前重新輸入未保留在草稿中的變更。",
       "headerField": "{name} header",
-      "extraParamField": "{name} extra parameter",
+      "extraParamField": "{name} 額外參數",
       "stay": "Stay",
       "discard": "Discard",
       "leaveMessageForced": "您的密碼已變更，因此您將被登出，且此{entity}無法儲存。您對其所做的變更將被捨棄。",
       "leaveMessageForcedUnnamed": "您的密碼已變更，因此您將被登出，且此處尚未儲存的變更無法儲存。這些變更將被捨棄。",
-      "signOutDiscardsOthers": "Drafts are not kept when you sign out. | Signing out also discards {count} other unsaved draft in this browser. | Signing out also discards {count} other unsaved drafts in this browser.",
-      "changedOnServerInBrowser": "This {entity} was changed after your changes were kept in this browser. Saving them will replace those changes.",
-      "credentialsNotSavedInBrowser": "Passwords, tokens and other secrets are not kept in this browser. Re-enter them before saving.",
+      "signOutDiscardsOthers": "登出後不會保留草稿。 | 登出也會捨棄此瀏覽器中另外 {count} 個未儲存的草稿。 | 登出也會捨棄此瀏覽器中另外 {count} 個未儲存的草稿。",
+      "changedOnServerInBrowser": "這個{entity}在您的變更保留在此瀏覽器後已被變更。儲存您的變更將取代那些變更。",
+      "credentialsNotSavedInBrowser": "密碼、權杖和其他機密資訊不會保留在此瀏覽器中。請在儲存前重新輸入。",
       "urlField": "URL",
       "startingUrlField": "starting URL",
       "endpointUrlField": "endpoint URL",
@@ -1179,8 +1179,8 @@
       "keepDraft": "保留草稿",
       "keepFailed": "由於此瀏覽器的儲存空間已滿或無法使用，草稿無法保留。請儲存{entity}或捨棄您的變更。",
       "keepFailedSignedOut": "由於您已在另一個分頁登出，因此無法保留草稿。請重新登入以儲存{entity}，或捨棄您的變更。",
-      "leaveMessageNoDraft": "Save the {entity} or discard your changes.",
-      "leaveMessageDiscardOnly": "This {entity} cannot be saved until you sign in again. Discard your changes to sign out, or stay on this page.",
+      "leaveMessageNoDraft": "請儲存{entity}或捨棄您的變更。",
+      "leaveMessageDiscardOnly": "在您重新登入之前，無法儲存這個{entity}。捨棄變更以登出，或留在此頁面。",
       "rowDot": "未儲存的草稿 · {date}",
       "newDot": "{label} · 未儲存的草稿",
       "newDotDated": "{label} · 未儲存草稿 · {date}",
@@ -1198,29 +1198,29 @@
         "prompt": "提示詞",
         "experiment": "實驗",
         "dashboard_settings": "儀表板",
-        "cipher_key": "cipher key",
+        "cipher_key": "加密金鑰",
         "ai_toolset": "@:{'brand.autobot'} toolset",
-        "announcement_banner": "announcement banner",
-        "status_page": "status page",
-        "rum_named_event": "named event",
+        "announcement_banner": "公告橫幅",
+        "status_page": "狀態頁面",
+        "rum_named_event": "具名事件",
         "iam_role": "role",
-        "oncall_policy": "escalation policy",
-        "oncall_schedule": "on-call schedule",
-        "regex_pattern": "regex pattern",
+        "oncall_policy": "升級策略",
+        "oncall_schedule": "值班排程",
+        "regex_pattern": "正規表示式模式",
         "model_pricing": "模型價格",
-        "remote_task": "remote task",
-        "eval_job": "evaluation job",
+        "remote_task": "遠端任務",
+        "eval_job": "評估作業",
         "eval_scorer": "scorer",
         "fleet_config": "收集器設定"
       },
-      "signOutTitle": "Sign out and discard drafts?",
-      "signOutMessage": "You have {count} unsaved draft in this browser. Signing out discards it. | You have {count} unsaved drafts in this browser. Signing out discards them.",
-      "signOutConfirm": "Sign out",
-      "continueEditing": "Continue editing",
-      "keepInBrowser": "Keep in this browser",
+      "signOutTitle": "要登出並捨棄草稿嗎？",
+      "signOutMessage": "此瀏覽器中有 {count} 個未儲存的草稿。登出將會捨棄它們。 | 此瀏覽器中有 {count} 個未儲存的草稿。登出將會捨棄它們。",
+      "signOutConfirm": "登出",
+      "continueEditing": "繼續編輯",
+      "keepInBrowser": "保留在此瀏覽器中",
       "leaveMessageInBrowser": "儲存{entity}、將您的變更保留在此瀏覽器中，或捨棄變更。",
       "retentionInBrowser": "變更會保留在此瀏覽器中 {days} 天，或直到您登出為止。每種類型僅保留最新的 {max} 個。",
-      "dotUndated": "Unsaved draft",
+      "dotUndated": "未儲存的草稿",
       "changedOnServerRefused": "這個{entity}在您的草稿儲存後已被變更，因此儲存草稿將會被拒絕。選擇「重新開始」以編輯最新版本。",
       "changedOnServerRefusedInBrowser": "這個{entity}在您的變更保留在此瀏覽器後已被變更，因此儲存將會被拒絕。選擇「重新開始」以編輯最新版本。"
     },
@@ -1816,7 +1816,7 @@
     "scannedSoFar": "已掃描 {size}",
     "quickModeHiddenFields": "快速模式已開啟。此列顯示 {total} 個欄位中的 {shown} 個。",
     "turnOffQuickMode": "關閉快速模式",
-    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
+    "quickModeColumnBlank": "此欄會是空白的，因為快速模式只擷取加星號的欄位。關閉快速模式或為該欄位加星號即可查看其值。",
     "resultsProgressLabel": "搜尋進度",
     "histogramTitleError": "產生直方圖標題時發生錯誤。",
     "selectLogStream": "選擇日誌串流",
@@ -2086,7 +2086,7 @@
     "searchNoMatches": "無相符項目",
     "runQuery": "執行查詢",
     "runOptions": "執行選項",
-    "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
+    "runNeedsProfileType": "請選擇在此時間範圍內有資料的串流和效能分析類型",
     "timeSeriesTitle": "剖析值隨時間變化",
     "breakdown": "細分",
     "breakdownNone": "無",
@@ -4953,10 +4953,10 @@
     "roleAdmin": "管理員",
     "modules": {
       "descriptions": {
-        "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
+        "ai": "與 @:{'brand.autobot'} 對話、使用 AI 查詢輔助及執行事件分析。",
         "ai_chat_share": "在組織內分享對話，並開啟他人分享的對話。未授權前僅限管理員。",
-        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
-        "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
+        "ai_memory": "讀取 @:{'brand.autobot'} 使用的組織與工具集記憶。「建立」會提出待核准的編輯建議；「更新」會套用編輯並核准建議。",
+        "ai_toolsets": "新增及變更 @:{'brand.autobot'} 可以使用的工具。",
         "autoobserve": "List 與 Get 可讓角色查看 AutoObserve。Create 可讓角色核准、忽略、復原與暫停。",
         "llmObservability": "為您自己的 LLM 應用程式提供追蹤、評估與提示詞。不是 {product}。",
         "mcp": "透過 MCP 將外部 AI 用戶端（{clients}）連線到此組織。"
@@ -7078,7 +7078,7 @@
       "envBody": "在 {product} 上設定這些環境變數並重新啟動。需要 {product} {version} 或更新版本。",
       "tokenBody": "API 金鑰必須是組織資料擷取權杖，開頭為 {prefix}。此組織沒有已啟用的資料擷取權杖，因此不顯示設定片段。請建立資料擷取權杖，然後返回此頁面。",
       "tokenLink": "開啟資料擷取權杖",
-      "featuresOffBody": "The lines after the URLs turn off Agent features that send to {vendor}'s own servers with the same key. {setting} also keeps {component} off, which newer Agent versions run and which does not keep the path in these URLs.",
+      "featuresOffBody": "URL 之後的幾行會關閉那些使用同一金鑰傳送到 {vendor} 自有伺服器的 Agent 功能。{setting} 也會讓 {component} 保持關閉，較新版本的 Agent 會執行它，而它不會保留這些 URL 中的路徑。",
       "logsTitle": "日誌",
       "logsBody": "在 {product} 中，日誌收集預設為關閉。請設定 {setting} 並配置您的日誌來源。",
       "dualTitle": "保留您目前的目標",
@@ -8084,8 +8084,8 @@
       "variablesSkipped": "草稿中的 {count} 個變數因名稱已被使用而未新增 | 草稿中的 {count} 個變數因名稱已被使用而未新增",
       "leaveTitle": "有未儲存的變更，確定離開？",
       "leaveMessage": "儲存面板、將您的變更保留為此瀏覽器中的草稿，或捨棄變更。",
-      "leaveMessageNoDraft": "Save the panel or discard your changes.",
-      "leaveMessageDiscardOnly": "This panel cannot be saved until you sign in again. Discard your changes to sign out, or stay on this page.",
+      "leaveMessageNoDraft": "請儲存面板或捨棄您的變更。",
+      "leaveMessageDiscardOnly": "在您重新登入之前，無法儲存此面板。捨棄變更以登出，或留在此頁面。",
       "keepDraft": "保留草稿",
       "addPanelDot": "新增面板 · 未儲存的草稿",
       "panelDot": "此瀏覽器中有未儲存的變更",
@@ -10795,7 +10795,7 @@
     "agent": {
       "askOff": {
         "budget": "本月 AI 額度已用完，因此 {product} 無法回答",
-        "oss": "@:{'brand.autobot'} is part of OpenObserve Enterprise. This Open Source build has no @:{'brand.autobot'} and no incidents.",
+        "oss": "@:{'brand.autobot'} 是 OpenObserve Enterprise 的一部分。此開放原始碼版本沒有 @:{'brand.autobot'}，也沒有事件功能。",
         "not_entitled": "{product} 不包含在此方案中",
         "not_configured": "此組織尚未設定 {product}",
         "off_for_org": "此組織已關閉 {product}",
@@ -13910,7 +13910,7 @@
       "suppressRepeats": "抑制重複通知",
       "keepFiringForInvalid": "請輸入 0 秒或以上",
       "keepFiringForTooLong": "最多輸入 86400 秒 (24 小時)",
-      "targetRequiredNote": "Required. With no destination, this alert reaches no one.",
+      "targetRequiredNote": "必填。沒有目標，此警示不會傳送給任何人。",
       "createsIncidentHelp": "事件會通知人員；此警示會停止傳送自身的訊息。",
       "suppressRepeatsHelp": "僅在開始觸發或層級變更時通知；持續觸發期間不會重複通知。",
       "suppressRepeatsHelpEach": "每個 {labels}：僅在其中一個開始觸發或層級變更時通知；不會重複。",
@@ -16931,7 +16931,7 @@
     "separator_placeholder": "輸入分隔符（例如 {'|'}、\\n、\\t、空格）",
     "separator_hint": "記錄之間使用的分隔字串 (允許空格)",
     "templateDefaultOption": "預設（{name}）",
-    "templateUnifiedDefaultOption": "Unified default ({name})",
+    "templateUnifiedDefaultOption": "統一預設（{name}）",
     "templateHelp": "保留為預設以使用標準的 {type} 範本（{name}），或選擇自訂範本。",
     "loadingData": "正在載入目標資料...",
     "loadFailed": "無法讀取已儲存的目標。",
@@ -18468,7 +18468,7 @@
       "retireSelectedBodyOthers": "這些使用者將無法再使用 {method} 登入任何組織，包括其中 {count} 位所屬的其他組織。 | 這些使用者將無法再使用 {method} 登入任何組織，包括其中 {count} 位所屬的其他組織。",
       "restoreTitle": "要為 {name} 還原 {method} 嗎？",
       "restoreBody": "{name} 將可在其所屬的每個組織中再次使用 {method} 登入。",
-      "restoreNote": "{method} is not the method of {domain}, which uses {bound}. Restoring keeps {method} for {name} only, and {bound} still sets their roles.",
+      "restoreNote": "{method} 不是 {domain} 的登入方式，該網域使用 {bound}。還原後僅為 {name} 保留 {method}，其角色仍由 {bound} 設定。",
       "restorePickLabel": "要還原的登入方式",
       "allowAgainTitle": "要允許 {name} 再次登入嗎？",
       "allowAgainBody": "{name} 將可在其所屬的每個組織中再次使用 SSO 登入，並可新增登入方式。",
@@ -19709,7 +19709,7 @@
     },
     "assistantSet": {
       "label": "由 @:{'brand.autobot'} 設定",
-      "name": "{field} was set by @:{'brand.autobot'}",
+      "name": "{field} 由 @:{'brand.autobot'} 設定",
       "field": {
         "query": "查詢",
         "stream": "串流",
@@ -19742,13 +19742,13 @@
     "headerKey": "標頭名稱",
     "headerValue": "標頭值",
     "addHeader": "新增標頭",
-    "extraParams": "Extra parameters",
-    "extraParamKey": "Parameter name",
-    "extraParamValue": "Parameter value",
-    "addExtraParam": "Add extra parameter",
-    "extraParamsHelp": "Extra form fields sent to the token URL with each token request, for example audience or resource. Saved values are hidden. Re-enter them if you change the token URL or endpoint URL.",
-    "extraParamNameRequired": "Enter a parameter name",
-    "extraParamReserved": "The token request sets {name} itself. Remove this parameter.",
+    "extraParams": "額外參數",
+    "extraParamKey": "參數名稱",
+    "extraParamValue": "參數值",
+    "addExtraParam": "新增額外參數",
+    "extraParamsHelp": "每次要求權杖時傳送至權杖 URL 的額外表單欄位，例如 audience 或 resource。已儲存的值會隱藏。如果變更權杖 URL 或端點 URL，請重新輸入。",
+    "extraParamNameRequired": "請輸入參數名稱",
+    "extraParamReserved": "權杖要求會自行設定 {name}。請移除此參數。",
     "skillContentRequired": "技能內容為必填",
     "skillContentLong": "此技能很長（{chars} 個字元）。每則 AI 聊天訊息都會包含整個技能，使每則訊息更慢且成本更高。",
     "chooseTools": "選擇工具",
@@ -19789,8 +19789,8 @@
     "refreshNeedsUrl": "輸入伺服器 URL，然後按一下「連線」。",
     "toolsListing": "正在列出 {server} 的工具…",
     "toolsAllOn": "由於未儲存工具清單，所有工具皆為開啟。",
-    "toolNameTooLong": "Its full name is over {max} characters, so @:{'brand.autobot'} can't call it.",
-    "toolsNoneOn": "No tools are on yet. Connect to choose which ones @:{'brand.autobot'} can use.",
+    "toolNameTooLong": "其完整名稱超過 {max} 個字元，因此 @:{'brand.autobot'} 無法呼叫它。",
+    "toolsNoneOn": "尚未啟用任何工具。請連線後選擇 @:{'brand.autobot'} 可以使用哪些工具。",
     "viewAll": "全部",
     "viewOn": "開啟",
     "viewOff": "關閉",
@@ -19817,7 +19817,7 @@
     "setAll": "設定全部",
     "cannotUndo": "無法復原",
     "destructiveTitle": "允許在聊天中使用「{tool}」？",
-    "destructiveBody": "@:{'brand.autobot'} can call it when you ask in chat. This cannot be undone.",
+    "destructiveBody": "當您在對話中提出要求時，@:{'brand.autobot'} 可以呼叫它。此操作無法復原。",
     "keepOff": "保持關閉",
     "allowInChat": "允許在聊天中使用",
     "notOnServer": "伺服器未提供",
@@ -25206,7 +25206,7 @@
         "restartConfig": "重新啟動設定 — 複製此代理程式的設定命令，以重新執行安裝 / docker restart（例如在 Token 輪替之後）",
         "noAgents": "此位置尚未有代理程式註冊。",
         "agentsUnavailable": "此位置的代理程式已向另一個叢集註冊，因此在此處看不到它們。",
-        "loadFailed": "Could not load this location. Check your connection and try again.",
+        "loadFailed": "無法載入此位置。請檢查您的連線後再試一次。",
         "retry": "Retry",
         "checksTitle": "從此位置執行的檢查",
         "checkName": "名稱",
@@ -27321,7 +27321,7 @@
       "reason": "原因",
       "ends": "結束時間",
       "endsValue": "{time} · 剩餘 {left}",
-      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "note": "root 可在所有組織中操作。此工作階段中無法使用 @:{'brand.autobot'}。",
       "ended": "支援工作階段已結束",
       "endedShort": "已結束",
       "endedSub": "請登入以繼續操作",
@@ -30287,7 +30287,7 @@
     "l0OnlySentence": "代理程式會進行調查；此優先等級僅在您的等級設定允許時才會發出呼叫",
     "l0OffSentence": "不會執行 @:{'brand.autoInvestigate'}；呼叫的行為與未啟用 AI 分診時完全相同",
     "l0BudgetRange": "介於 30 至 600 秒 — 伺服器會拒絕此範圍外的數值，而非自動取邊界值。",
-    "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
+    "l0BudgetInvalidNotSaved": "保留時間預算必須介於 30 到 600 秒之間。",
     "l0AllowSuppress": "抑制此呼叫",
     "savePolicyFailed": "無法儲存原則",
     "state_triggered": "已觸發",
@@ -30331,7 +30331,7 @@
     "channel_sms": "簡訊",
     "channel_voice": "語音通話",
     "channel_webhook": "聊天 / webhook",
-    "channel_unknown": "Unknown channel",
+    "channel_unknown": "不明頻道",
     "editOwnershipRule": "編輯規則",
     "saveRule": "儲存",
     "removeRule": "移除規則",
@@ -32154,8 +32154,8 @@
       },
       "loading": "正在載入已發出值班通知的偵測結果…",
       "loaded": "已載入已發出值班通知的偵測結果",
-      "subtitleWho": "Findings that opened an incident, who was paged, and its analysis.",
-      "routing": "Set up on-call routing"
+      "subtitleWho": "引發事件的發現項目、被呼叫的人員及其分析。",
+      "routing": "設定值班路由"
     },
     "issues": {
       "searchPlaceholder": "搜尋發生的事或串流",
@@ -32216,15 +32216,15 @@
       "title": "Paging",
       "label": "當串流停止或服務的錯誤率急遽上升時通知值班人員",
       "description": "通知會發送給負責該服務的值班團隊，否則發送給組織的預設團隊。串流量的下降與上升會作為發現項目顯示在 AutoObserve 首頁，絕不會發出通知。",
-      "routing": "On-call routing",
-      "unavailable": "Paging is turned off for this deployment.",
+      "routing": "值班路由",
+      "unavailable": "此部署已關閉呼叫功能。",
       "denied": "{denied} {askAdmin}",
-      "loadFailed": "Couldn't load the paging setting. Refresh to try again.",
+      "loadFailed": "無法載入呼叫設定。請重新整理後再試一次。",
       "deniedTitle": "您沒有權限查看值班通知設定",
       "deniedDesc": "值班通知是整個組織統一設定的。請向組織管理員要求存取權。",
       "failedTitle": "無法載入值班通知設定",
       "failedDesc": "載入時發生錯誤。請稍後再試。",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "later": "AutoObserve 還會通知誰、可自行處理到什麼程度，將在相關控制項推出後於此設定。",
       "sources": {
         "title": "永不發出值班通知的來源",
         "helper": "AutoObserve 仍會記錄這些來源何時停止、下降或上升，但絕不會因為它們向任何人發出值班通知，且它們不會顯示為發現項目。適用於測試、預備環境與筆記型電腦的遙測資料。",
@@ -32262,12 +32262,12 @@
       }
     },
     "learning": {
-      "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",
-      "lineNoDate": "Learning {count} stream; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams; AutoObserve needs {days} days of history to judge a stream.",
-      "emptyTitle": "Learning your streams",
-      "emptyDesc": "AutoObserve needs {days} days of history to judge a stream. The stream is ready on {date}. | AutoObserve needs {days} days of history to judge a stream. The first of {count} streams is ready on {date}.",
-      "emptyDescNoDate": "AutoObserve needs {days} days of history to judge a stream. It is learning {count} stream now. | AutoObserve needs {days} days of history to judge a stream. It is learning {count} streams now.",
-      "until": "Learning until {date} · {streams}",
+      "line": "正在學習 {count} 個串流。將於 {date} 就緒；AutoObserve 需要 {days} 天的歷史資料才能判斷一個串流。 | 正在學習 {count} 個串流。第一個將於 {date} 就緒；AutoObserve 需要 {days} 天的歷史資料才能判斷一個串流。",
+      "lineNoDate": "正在學習 {count} 個串流；AutoObserve 需要 {days} 天的歷史資料才能判斷一個串流。 | 正在學習 {count} 個串流；AutoObserve 需要 {days} 天的歷史資料才能判斷一個串流。",
+      "emptyTitle": "正在學習您的串流",
+      "emptyDesc": "AutoObserve 需要 {days} 天的歷史資料才能判斷一個串流。該串流將於 {date} 就緒。 | AutoObserve 需要 {days} 天的歷史資料才能判斷一個串流。{count} 個串流中的第一個將於 {date} 就緒。",
+      "emptyDescNoDate": "AutoObserve 需要 {days} 天的歷史資料才能判斷一個串流。目前正在學習 {count} 個串流。 | AutoObserve 需要 {days} 天的歷史資料才能判斷一個串流。目前正在學習 {count} 個串流。",
+      "until": "學習中，至 {date} · {streams}",
       "streams": "Learning {count} stream | Learning {count} streams",
       "streamUntil": "until {date}"
     }
@@ -35209,15 +35209,15 @@
         "noEnd": "已忽略：{title}。",
         "markedOne": "{title} 已標記為預期報表。",
         "marked": "{count} 個警示已標記為預期報表。 | {count} 個警示已標記為預期報表。",
-        "applied": "Applied to {title}.",
-        "appliedEditor": "Saved and recorded for {title}.",
-        "notRecorded": "Saved. This change was not recorded, so it can't be undone from AutoObserve."
+        "applied": "已套用至 {title}。",
+        "appliedEditor": "已為 {title} 儲存並記錄。",
+        "notRecorded": "已儲存。此變更未被記錄，因此無法從 AutoObserve 復原。"
       },
       "undone": {
         "one": "已復原：{title} 會再次顯示。",
         "many": "已復原：{count} 個項目會再次顯示。 | 已復原：{count} 個項目會再次顯示。",
-        "applyOne": "Undone: {title} is back to how it was.",
-        "applyMany": "Undone: {count} change is back to how it was. | Undone: {count} changes are back to how they were."
+        "applyOne": "已復原：{title} 已恢復原狀。",
+        "applyMany": "已復原：{count} 項變更已恢復原狀。 | 已復原：{count} 項變更已恢復原狀。"
       },
       "error": {
         "changed": "自你開啟後，此項目已變更。請重新整理後再試。",
@@ -35277,25 +35277,25 @@
         "next": "下一頁"
       },
       "apply": {
-        "edit": "Edit in alert editor",
+        "edit": "在警示編輯器中編輯",
         "button": "Apply",
         "where": "Folder {folder} · notifies {destinations}",
         "whereTeam": "Folder {folder} · team {team} · notifies {destinations}",
         "whereNoOne": "資料夾 {folder} · 不會通知任何人",
         "whereTeamNoOne": "資料夾 {folder} · 團隊 {team} · 不會通知任何人",
-        "acknowledged": "{count} of the {of} acknowledged firings would no longer alert. Check it before applying.",
+        "acknowledged": "在 {of} 次已確認的觸發中，有 {count} 次將不再發出警示。請在套用前檢查。",
         "acknowledgedFirst": "在 {of} 個已確認的觸發警示中，有 {count} 個將不再發出警示，第一個在 {first}。套用前請先檢查。",
-        "note": "Only the settings above change; the rest of the alert stays as it is. You can undo it while nobody else has changed the alert.",
-        "changed": "This alert changed. Open it to review.",
+        "note": "僅變更上述設定；警示的其餘部分維持不變。只要沒有其他人變更過此警示，您就可以復原。",
+        "changed": "此警示已變更。請開啟檢視。",
         "offerChanged": "建議的變更已更新。請再次檢閱。",
         "reviewAgain": "再次檢閱",
-        "loadFailed": "Couldn't check what this changes, so it can't be applied here. Edit it in the alert editor instead.",
-        "offline": "Apply isn't available here yet. Edit it in the alert editor; nothing changes until you save.",
-        "cardNote": "Shows what changes before anything is saved.",
-        "gone": "This suggestion is no longer available. Open the alert to review it."
+        "loadFailed": "無法檢查此操作會變更什麼，因此無法在此套用。請改用警示編輯器編輯。",
+        "offline": "此處尚無法使用「套用」。請在警示編輯器中編輯；儲存前不會有任何變更。",
+        "cardNote": "在儲存任何內容前顯示將變更的項目。",
+        "gone": "此建議已無法使用。請開啟警示檢視。"
       },
       "applied": {
-        "title": "Applied changes",
+        "title": "已套用的變更",
         "by": "by {actor} at {when}",
         "undoneBy": "已由 {actor} 於 {when} 復原",
         "undone": "Undone",
@@ -35489,41 +35489,41 @@
       "paged": {
         "page": {
           "paged": "Paged {team}",
-          "pagedTeam": "Paged the on-call team",
+          "pagedTeam": "已呼叫值班團隊",
           "unrouted": "未通知任何人：沒有值班團隊負責此服務，且組織沒有預設團隊。",
-          "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
+          "failed": "呼叫失敗：值班服務未接受此呼叫。請開啟事件手動呼叫人員。",
           "pending": "正在傳呼值班：值班服務尚未確認此傳呼。"
         },
         "nextRouting": "設定值班路由，讓下一個事件能通知到人。",
         "recoveredAt": "已於 {time} 恢復。",
         "stream_silence": {
-          "headline": "{count} streams stopped sending data",
-          "why": "No data has arrived on {stream} ({type}) since {time}.",
-          "whyMany": "{streams} have sent no data since {time}.",
-          "next": "Check the sender or collector that writes it. The incident resolves once data arrives again.",
-          "nextMany": "One cause is likely, such as a shared collector.",
+          "headline": "{count} 個串流停止傳送資料",
+          "why": "自 {time} 起，{stream}（{type}）未收到任何資料。",
+          "whyMany": "{streams} 自 {time} 起未傳送任何資料。",
+          "next": "請檢查寫入它的傳送端或收集器。資料恢復送達後，事件會自動解決。",
+          "nextMany": "很可能是同一個原因，例如共用的收集器。",
           "whyOne": "{stream} 自 {time} 起未傳送任何資料。",
           "recovered": "{stream}（{type}）已再次傳送資料。它於 {time} 停止。",
           "recoveredMany": "{streams} 已再次傳送資料。它們於 {time} 停止。",
           "recoveredSome": "已再次傳送：{streams}。"
         },
         "stream_drop": {
-          "headline": "{count} streams dropped sharply",
-          "why": "{stream} ({type}) has received much less data than usual since {time}.",
-          "whyMany": "{streams} have received much less data than usual since {time}.",
-          "next": "Check whether a sender stopped or a filter changed.",
-          "nextMany": "One cause is likely, such as a shared collector or filter.",
+          "headline": "{count} 個串流資料量急遽下降",
+          "why": "自 {time} 起，{stream}（{type}）收到的資料遠少於平時。",
+          "whyMany": "自 {time} 起，{streams} 收到的資料遠少於平時。",
+          "next": "請檢查是否有傳送端停止，或過濾器是否已變更。",
+          "nextMany": "很可能是同一個原因，例如共用的收集器或過濾器。",
           "whyOne": "{stream} 自 {time} 起收到的資料量遠低於平常。",
           "recovered": "{stream}（{type}）已恢復平常的資料量。它於 {time} 下降。",
           "recoveredMany": "{streams} 已恢復平常的資料量。它們於 {time} 下降。",
           "recoveredSome": "已恢復平常：{streams}。"
         },
         "stream_rise": {
-          "headline": "{count} streams rose sharply",
-          "why": "{stream} ({type}) has received much more data than usual since {time}.",
-          "whyMany": "{streams} have received much more data than usual since {time}.",
-          "next": "Check for a retry loop or a new sender writing to it.",
-          "nextMany": "One cause is likely, such as a shared sender retrying.",
+          "headline": "{count} 個串流資料量急遽上升",
+          "why": "自 {time} 起，{stream}（{type}）收到的資料遠多於平時。",
+          "whyMany": "自 {time} 起，{streams} 收到的資料遠多於平時。",
+          "next": "請檢查是否有重試迴圈，或有新的傳送端正在寫入。",
+          "nextMany": "很可能是同一個原因，例如共用的傳送端正在重試。",
           "whyOne": "{stream} 自 {time} 起收到的資料量遠高於平常。",
           "recovered": "{stream}（{type}）已恢復平常的資料量。它於 {time} 上升。",
           "recoveredMany": "{streams} 已恢復平常的資料量。它們於 {time} 上升。",
@@ -37245,13 +37245,13 @@
   "autoInvestigate": {
     "greeting": "我們要調查什麼？",
     "greetingNamed": "{name}，我們要調查什麼？",
-    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "tagline": "@:{'brand.autoInvestigate'} 可跨日誌、追蹤和指標，將警示、事件或錯誤激增追溯至其根本原因。",
     "homeTagline": "我是 {product}。我能將警示、事件或錯誤激增，透過您的日誌、追蹤與指標追溯回根本原因。",
     "placeholder": "描述發生了什麼問題，或貼上警示或事件連結",
     "cards": {
       "whyAlertFired": {
         "title": "我的警示為何觸發？",
-        "description": "Pick an alert. @:{'brand.autobot'} checks the data behind it and explains the cause.",
+        "description": "選擇一個警示。@:{'brand.autobot'} 會檢查其背後的資料並說明原因。",
         "prompt": "我上一次的警示為何觸發？"
       },
       "investigateIncident": {
@@ -37376,7 +37376,7 @@
         "forbidden": "您的角色無法進行此變更。請向管理員要求存取權。",
         "grantRevoked": "此核准已失效，因此未變更任何內容。",
         "notAttempted": "未嘗試：已核准的批次逾時。請再次要求其餘項目。",
-        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "notConfigured": "此伺服器未開啟由 @:{'brand.autobot'} 進行變更的功能，因此未做任何變更。請管理員開啟。",
         "replayed": "此變更可能已完成；再次要求前請先確認。",
         "unknown": "無法進行此變更。",
         "unverified": "OpenObserve 無法驗證您的核准，因此未變更任何內容。"
@@ -37417,7 +37417,7 @@
         "failedItem": "{name} 失敗：{reason}",
         "failedRows": "未做任何變更。",
         "itemsName": "各項目的結果",
-        "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
+        "narrowed": "@:{'brand.autobot'} 將再次提出這 {count} 項供您核准",
         "open": "開啟 {name}（會在新分頁開啟）",
         "sending": "正在傳送您的決定…",
         "stop": "停止",
@@ -37496,7 +37496,7 @@
       "recheckFailed": "無法檢查變更，因此未寫入任何內容",
       "more": "更多動作",
       "revokeFailed": "無法撤銷。請重試。",
-      "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
+      "grantNotStored": "僅核准這一次。下次 @:{'brand.autobot'} 會再詢問。",
       "actionPhrase": {
         "create": "建立 {entity}",
         "pause": "暫停 {entity}",
@@ -37519,7 +37519,7 @@
         "credits": "能否為 {org} 啟用付費 AI 用量？帳務 › 付費用量：{link}",
         "enable": "可以為 {org} 啟用 {product} 嗎？",
         "share_read": "能否在 {org} 中授予我對話分享存取權（{whereToGrant}，對話分享）？",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "tool_policy": "@:{'brand.autobot'} 未獲准在 {org} 中執行 {tool}。能否協助檢查 @:{'brand.autobot'} 的權限？",
         "agent_access": "可以讓我在 {org} 的 {product} 中使用 {agent} 嗎？",
         "settings": "可以變更 {org} 的 {product} 設定嗎？"
       },
@@ -37532,7 +37532,7 @@
         "share_read": "{org} 的對話分享存取權",
         "tool_policy": "{org} 的 {product} 權限",
         "agent_access": "{org} 的 {agent} 存取權",
-        "settings": "{product} settings for {org}"
+        "settings": "{org} 的 {product} 設定"
       },
       "title": "詢問管理員",
       "withPrompt": "{message} 我的問題開頭是：「{prompt}」"
@@ -37558,7 +37558,7 @@
       },
       "managePaidUsage": "管理付費用量",
       "mode": {
-        "consentRequired": "Included credits are used up. Allow paid usage to keep using @:{'brand.autobot'}.",
+        "consentRequired": "內含額度已用完。允許付費使用即可繼續使用 @:{'brand.autobot'}。",
         "exhaustedContract": "AI 額度已用完。請聯絡您的客戶經理。",
         "exhaustedContractMember": "AI 額度已用完。請組織管理員聯絡您的客戶經理。",
         "exhaustedSubscribe": "AI 額度已用完。訂閱以繼續使用。",
@@ -37659,7 +37659,7 @@
       "recalled": "已取回提示 {n}，共 {count}",
       "noAccess": "您可以閱讀自己的對話。開始或繼續對話需要 AI 存取權。",
       "replyHelper": "回覆會拒絕此請求",
-      "replyPlaceholder": "Reply to @:{'brand.autobot'}",
+      "replyPlaceholder": "回覆 @:{'brand.autobot'}",
       "running": "請等待此回答完成，或將其停止。",
       "sendEmpty": "輸入訊息或新增脈絡即可傳送",
       "undo": "復原",
@@ -37679,7 +37679,7 @@
         "showRunning": "顯示正在執行的對話",
         "creditsOut": "AI 額度已用完",
         "managePaid": "管理付費用量",
-        "orgBusy": "@:{'brand.autobot'} is busy for your organization",
+        "orgBusy": "@:{'brand.autobot'} 正忙於處理您組織的要求",
         "retry": "重試",
         "micBlocked": "麥克風已封鎖",
         "howToAllow": "如何允許",
@@ -37753,8 +37753,8 @@
         "vrl": "VRL · {count} 行 | VRL · {count} 行"
       },
       "chipName": "{label}，{secondary}",
-      "disclosure": "Attached data is sent to @:{'brand.autobot'} and saved with this chat.",
-      "disclosureShared": "Attached data is sent to @:{'brand.autobot'}, saved with this chat and included in any share.",
+      "disclosure": "附加的資料會傳送給 @:{'brand.autobot'} 並隨此對話一併儲存。",
+      "disclosureShared": "附加的資料會傳送給 @:{'brand.autobot'}、隨此對話一併儲存，並包含在任何分享中。",
       "field": {
         "alert": "警示",
         "attachments": "附件",
@@ -37953,7 +37953,7 @@
       "explainSeries": "解釋這個序列",
       "explainService": "解釋這個服務",
       "explainSpan": "解釋這個 Span",
-      "fix": "@:{'brand.askAutobot'} how to fix this",
+      "fix": "@:{'brand.askAutobot'}：如何修復此問題",
       "inChat": "已在對話中",
       "inChatRemove": "已在對話中。可在上下文匣中按 × 將其移除。",
       "lockedName": "{label}，已鎖定：請洽管理員取得 AI 存取權",
@@ -37973,8 +37973,8 @@
       },
       "tooltip": {
         "add": "加入對話",
-        "createRegex": "Write a regex pattern with @:{'brand.autobot'}",
-        "dockedAsk": "Open @:{'brand.autobot'} for this editor",
+        "createRegex": "使用 @:{'brand.autobot'} 撰寫正規表示式模式",
+        "dockedAsk": "為此編輯器開啟 @:{'brand.autobot'}",
         "emptyResult": "詢問為何沒有符合的結果",
         "explainAlert": "解釋這個警示",
         "explainEdge": "檢查這個相依性",
@@ -37985,7 +37985,7 @@
         "explainSpan": "解釋這個 Span",
         "ingestion": "開始匯入第一批資料",
         "noStream": "送出第一批資料",
-        "sidebarAsk": "Open @:{'brand.autobot'} with this function",
+        "sidebarAsk": "使用此函式開啟 @:{'brand.autobot'}",
         "troubleshootAlert": "詢問此警示為何觸發",
         "troubleshootQuery": "修正此查詢",
         "troubleshootSpan": "詢問此 Span 為何失敗"
@@ -38002,12 +38002,12 @@
       },
       "admission_busy": {
         "action": "重試",
-        "title": "@:{'brand.autobot'} is busy starting another answer. Your message wasn't sent."
+        "title": "@:{'brand.autobot'} 正忙於啟動另一個回覆。您的訊息未送出。"
       },
       "agent_unavailable": {
         "action": "重試",
         "body": "目前的發現項目保留於上方。",
-        "title": "@:{'brand.autobot'} didn't respond. Nothing was changed.",
+        "title": "@:{'brand.autobot'} 沒有回應。未做任何變更。",
         "titleAfterChange": "@:{'brand.autobot'} didn't respond."
       },
       "already_submitted": {
@@ -38019,14 +38019,14 @@
       },
       "approval_delivery_failed": {
         "action": "重新傳送",
-        "title": "Your decision didn't reach @:{'brand.autobot'}. Nothing was changed."
+        "title": "您的決定未送達 @:{'brand.autobot'}。未做任何變更。"
       },
       "approval_elsewhere": {
         "title": "另一個分頁正在等待您對此對話的核准。您的訊息未送出。"
       },
       "approval_expired": {
         "action": "重新詢問",
-        "title": "No answer in time, so @:{'brand.autobot'} didn't run this action."
+        "title": "未及時回覆，因此 @:{'brand.autobot'} 未執行此動作。"
       },
       "authorization_unavailable": {
         "action": "重試",
@@ -38096,7 +38096,7 @@
         "action": "開啟 IAM 角色",
         "actionAdmin": "開啟 IAM 角色",
         "actionMember": "詢問管理員",
-        "body": "This chat stays readable. An admin can grant access in IAM › Roles › @:{'brand.autobot'}.",
+        "body": "此對話仍可閱讀。管理員可在 IAM › 角色 › @:{'brand.autobot'} 中授予存取權。",
         "title": "您的角色已無法使用 {product}。您的訊息未送出。"
       },
       "permission_denied_tool": {
@@ -38104,7 +38104,7 @@
         "actionAdmin": "開啟 @:{'brand.autobot'} 權限",
         "actionMember": "詢問管理員",
         "body": "您組織的 @:{'brand.autobot'} 政策封鎖了此操作。",
-        "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
+        "title": "@:{'brand.autobot'} 未獲准執行 {tool}。"
       },
       "persistence_failed": {
         "action": "重試儲存",
@@ -38149,14 +38149,14 @@
         "title": "此對話已在伺服器上重設。請重新載入以繼續。"
       },
       "resume_refused": {
-        "title": "This approval result was already sent to @:{'brand.autobot'}."
+        "title": "此核准結果已傳送給 @:{'brand.autobot'}。"
       },
       "service_account": {
-        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+        "title": "以服務帳戶身分操作時，無法使用 @:{'brand.autobot'}。"
       },
       "caller_invalid": {
-        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
-        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "title": "@:{'brand.autobot'} 無法確認此要求的傳送者。",
+        "body": "管理員可以在 @:{'brand.autobot'} 日誌中查明原因。",
         "action": "請洽管理員"
       },
       "session_expired": {
@@ -38198,7 +38198,7 @@
         "action": "查看方案",
         "actionAdmin": "查看方案",
         "actionMember": "詢問管理員",
-        "body": "Subscribe to keep using @:{'brand.autobot'}.",
+        "body": "訂閱以繼續使用 @:{'brand.autobot'}。",
         "title": "{org} 的內含 AI 額度已用完。"
       },
       "turn_busy": {
@@ -38325,7 +38325,7 @@
       "divider": "您的對話從這裡開始",
       "failed": "無法繼續此對話",
       "regionName": "接續自 {title}",
-      "seedLost": "The shared chat is no longer available, so @:{'brand.autobot'} won't have its earlier messages.",
+      "seedLost": "分享的對話已無法使用，因此 @:{'brand.autobot'} 不會有其先前的訊息。",
       "seedMissing": "此裝置上無法取得共享的對話記錄",
       "sendAnyway": "仍要傳送",
       "showTurns": "顯示 {count} 個共享回合 | 顯示 {count} 個共享回合",
@@ -38360,7 +38360,7 @@
         "title": "您無權在此組織中存取共享對話"
       },
       "notConfigured": {
-        "body": "No agent target is configured for this deployment, so @:{'brand.autobot'} is off for everyone.",
+        "body": "此部署未設定代理程式目標，因此 @:{'brand.autobot'} 對所有人皆為關閉。",
         "setup": "Set up @:{'brand.autobot'}",
         "title": "{product} 尚未設定"
       },
@@ -38379,7 +38379,7 @@
       },
       "tryAgain": "重試",
       "unhealthy": {
-        "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
+        "body": "@:{'brand.autobot'} 服務沒有回應。請幾分鐘後再試一次。",
         "notice": "{product} 未回應。您的最後一則訊息未獲回覆。",
         "title": "{product} 目前無法使用",
         "tooltip": "{product} 目前無法使用"
@@ -38387,7 +38387,7 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
+      "revoked": "已撤銷核准。下次 @:{'brand.autobot'} 會再詢問。"
     },
     "header": {
       "announceFailed": "回答失敗：{title}。",
@@ -38592,10 +38592,10 @@
       "askAgain": "再次詢問",
       "edited": "在 {product} 之後編輯",
       "provenance": "關於此變更",
-      "restoredAssistant": "Restored the version from @:{'brand.autobot'}.",
+      "restoredAssistant": "已還原 @:{'brand.autobot'} 提供的版本。",
       "restoredOriginal": "已還原您的原始版本。",
       "revert": "還原",
-      "revertAi": "Revert to the version from @:{'brand.autobot'}",
+      "revertAi": "回復到 @:{'brand.autobot'} 提供的版本",
       "revertMine": "還原為我的原始版本",
       "revertName": "還原 @:{'brand.autobot'} 的變更",
       "short": "AI",
@@ -38737,11 +38737,11 @@
       "unlisted": "另有 {count} 個項目沒有名稱，已一併納入 | 另有 {count} 個項目沒有名稱，已一併納入"
     },
     "policy": {
-      "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
+      "autoDeclined": "已遭 @:{'brand.autobot'} 安全設定拒絕",
       "denied": "已被政策封鎖：{tool}。{detail}",
       "deniedAdmin": "管理員可以允許此操作。",
       "deniedPlain": "已被政策封鎖：{tool}。",
-      "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
+      "unreviewed": "@:{'brand.autobot'} 在未經審核步驟的情況下變更了 {count} 個{entity}。",
       "unreviewedAction": "查看變更內容",
       "unreviewedActionName": "查看變更內容（在新分頁中開啟）"
     },
@@ -38761,7 +38761,7 @@
       "openRange": "在 {explorer} 中開啟 · {range}"
     },
     "record": {
-      "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
+      "compacted": "先前的內容脈絡已於 {time} 由 @:{'brand.autobot'} 摘要",
       "theModel": "模型"
     },
     "scroll": {
@@ -38775,7 +38775,7 @@
         "levelRaw": "結構描述、彙總與原始資料列",
         "levelSchema": "僅結構描述"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
+      "offInDeployment": "此部署中 @:{'brand.autobot'} 已關閉。"
     },
     "runs": {
       "agent": {
@@ -39123,7 +39123,7 @@
     "toolsets": {
       "add": "新增工具集",
       "clash": "名稱衝突",
-      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
+      "clashTip": "工具集名稱衝突，請重新命名工具集。解決之前，代理程式無法更新 @:{'brand.autobot'} 記憶",
       "columns": {
         "actions": "操作",
         "kind": "類型",
@@ -39135,15 +39135,15 @@
       "deleteMessage": "{product} 與事件分析在下次回答時將無法使用此工具。",
       "deleteTitle": "刪除 {name}？",
       "deleted": "{name} 已刪除",
-      "empty": "Add an MCP server or a skill @:{'brand.autobot'} can use.",
+      "empty": "新增 @:{'brand.autobot'} 可以使用的 MCP 伺服器或技能。",
       "emptyTitle": "尚無工具集",
       "enableFailed": "無法更新 {name}。",
       "form": {
         "added": "工具集已新增",
-        "agentName": "@:{'brand.autobot'} calls this {agent}",
+        "agentName": "@:{'brand.autobot'} 將其稱為 {agent}",
         "back": "返回工具集",
         "descriptionHelp": "說明它的用途以及何時使用。",
-        "descriptionLabel": "What @:{'brand.autobot'} should use this tool for",
+        "descriptionLabel": "@:{'brand.autobot'} 應將此工具用於什麼",
         "editTitle": "編輯工具集",
         "enterAgain": "再次輸入值",
         "wholeNumber": "輸入大於 0 的整數",
@@ -39153,8 +39153,8 @@
         "loadFailed": "無法載入此工具集。",
         "maskValue": "保留的密鑰會以 *** 形式傳送。請輸入真實值。",
         "mcpSection": "MCP 伺服器",
-        "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
-        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
+        "nameClash": "另一個工具集已以 {agent} 的名稱連接至 @:{'brand.autobot'}",
+        "renameWarning": "重新命名會將此工具集的 @:{'brand.autobot'} 記憶移至新名稱。由於對舊名稱的參照可能會失效，記憶可能需要更新。",
         "newTitle": "新增工具組",
         "reenterDestination": "變更 URL 後，請重新輸入所有密鑰再儲存。",
         "reenterRefused": "伺服器已因這項變更捨棄所儲存的密鑰。請重新輸入所有密鑰，然後儲存。",
@@ -39178,7 +39178,7 @@
         "keep": "保留目前值",
         "keyLocked": "取代值後即可重新命名",
         "removeHeader": "移除標頭 {key}",
-        "removeExtraParam": "Remove parameter {key}",
+        "removeExtraParam": "移除參數 {key}",
         "replace": "取代",
         "show": "顯示值",
         "unchanged": "未變更",
@@ -39386,7 +39386,7 @@
         }
       },
       "whatCanYouDo": "你能做什麼？",
-      "capabilities": "What @:{'brand.autobot'} can help with",
+      "capabilities": "@:{'brand.autobot'} 可以協助的事項",
       "tagline": "我是 {product}。我可以為你撰寫 {sql}、{vrl} 和 {promql}，並帶你逐步了解你的日誌、追蹤、指標和事件。"
     },
     "rca": {
@@ -39401,7 +39401,7 @@
       }
     },
     "oncall": {
-      "continue": "Continue in @:{'brand.autobot'}"
+      "continue": "在 @:{'brand.autobot'} 中繼續"
     },
     "autoobserve": {
       "askChip": "AutoObserve 提問 · {name}",
@@ -39594,7 +39594,7 @@
     "auto": "自動",
     "off": "關閉",
     "empty": "尚未儲存任何內容。",
-    "notesEmpty": "Notes are empty.",
+    "notesEmpty": "備註是空的。",
     "conflict": "有人在你編輯時儲存了修訂版本 {rev}。目前的文字：",
     "reapply": "保留我的文字",
     "takeCurrent": "使用目前文字",
@@ -39657,7 +39657,7 @@
     "sizeOutOfRange": "請輸入 {min} 至 {max} KiB 之間的大小",
     "sizeHint": "已使用 {size}，共 {max}",
     "placeholder": "尚未儲存任何內容。撰寫 AI 在每次對話中都應讀取的筆記。",
-    "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
+    "placeholderCleared": "備註是空的。請寫下 AI 在每次對話中都應閱讀的備註。",
     "modeHint": {
       "default": "使用預設值：由 AI 提出變更，並由管理員核准。",
       "inherit": "使用組織記憶設定。",
