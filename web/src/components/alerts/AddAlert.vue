@@ -1087,7 +1087,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="border-border-default flex shrink-0 items-center justify-end gap-2 border-t px-3 py-2.5 max-md:flex-wrap"
         data-test="add-alert-footer"
       >
-        <div class="me-auto flex min-w-0 flex-1 items-center gap-4">
+        <div
+          class="me-auto flex min-w-0 flex-1 items-center gap-4 max-md:basis-full max-md:empty:hidden"
+        >
           <AlertUnsavedChanges
             v-if="isEditingAlert"
             :changes="unsavedChanges"
