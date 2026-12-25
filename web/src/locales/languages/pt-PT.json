@@ -13275,13 +13275,14 @@
         "stream_silence": "Deixou de enviar dados",
         "stream_drop": "O volume caiu acentuadamente",
         "stream_rise": "O volume aumentou acentuadamente",
+        "service_errors": "A taxa de erros aumentou acentuadamente",
         "other": "Constatação do stream"
       },
       "findingDetailsHeader": "Detalhes da constatação",
       "findingWhatHappened": "O que aconteceu",
       "findingStarted": "Início",
-      "findingNote": "O AutoObserve abriu este incidente a partir de uma constatação de stream, pelo que não há nenhuma regra de alerta para mostrar.",
-      "findingNoteNoFacts": "O AutoObserve abriu este incidente a partir de uma constatação de stream. Os detalhes do stream não estão disponíveis.",
+      "findingNote": "O AutoObserve abriu este incidente a partir de uma constatação, pelo que não há regra de alerta para mostrar.",
+      "findingNoteNoFacts": "O AutoObserve abriu este incidente a partir de uma constatação. Os seus detalhes não estão disponíveis.",
       "clickOnTriggerToViewDetails": "Clique num disparo na tabela para ver os detalhes",
       "refreshCorrelatedData": "Atualizar dados correlacionados",
       "showingCorrelatedTraces": "A mostrar traces correlacionados do período do incidente",
@@ -13649,6 +13650,8 @@
       "correlatedByFinding": "Descoberta do AutoObserve",
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
+      "findingService": "Serviço",
+      "findingWindow": "Avaliado durante",
       "findingStreamType": "Tipo de stream",
       "findingStreamName": "Nome do stream",
       "map": {
@@ -31186,7 +31189,7 @@
       "leads": {
         "coverage": "O que o AutoObserve faz quando um serviço não tem um alerta para um sinal que devia monitorizar.",
         "alerts": "O que o AutoObserve faz quando as definições de um alerta o tornam ruidoso ou silencioso.",
-        "investigation": "Quem é acionado quando um stream monitorizado para e como os incidentes são analisados.",
+        "investigation": "Quem é acionado quando um stream monitorizado para ou a taxa de erros de um serviço aumenta acentuadamente, e como os incidentes são analisados.",
         "channels": "Onde o AutoObserve lhe comunica o que encontrou."
       },
       "modes": {
@@ -31723,8 +31726,8 @@
       "logs": {
         "title": "Ver as linhas de {stream} em Logs",
         "titleMany": "Ver {stream} e mais {count} streams em Logs",
-        "descOpen": "Abre Logs desde uma hora antes de o incidente começar até agora. Os logs correlacionados precisam de um alerta, e o AutoObserve abriu este incidente a partir do próprio stream.",
-        "descEnded": "Abre Logs desde uma hora antes de o incidente começar até uma hora depois de terminar. Os logs correlacionados precisam de um alerta, e o AutoObserve abriu este incidente a partir do próprio stream."
+        "descOpen": "Abre os logs desde uma hora antes do início do incidente até agora. Os logs correlacionados precisam de um alerta, e foi o próprio AutoObserve que abriu este incidente.",
+        "descEnded": "Abre os logs desde uma hora antes do início do incidente até uma hora após o seu fim. Os logs correlacionados precisam de um alerta, e foi o próprio AutoObserve que abriu este incidente."
       },
       "confidence": {
         "label": "Confiança",
@@ -31811,7 +31814,7 @@
       "noCause": "Ainda não foi encontrada nenhuma causa.",
       "noCauseOff": "Ainda não há causa: a análise de IA não está ativada neste servidor, por isso nada a procurou.",
       "noCauseRunning": "Ainda não há causa: a análise ainda está em curso.",
-      "triggersNote": "O AutoObserve gerou estes disparos a partir dos próprios streams, por isso não têm nenhuma regra de alerta para abrir.",
+      "triggersNote": "Foi o próprio AutoObserve que gerou estes disparos, pelo que não têm uma regra de alerta para abrir.",
       "usual": {
         "line": "Nível habitual",
         "band": "Intervalo habitual",
@@ -32148,7 +32151,7 @@
       },
       "empty": {
         "title": "Nada acionou ninguém",
-        "desc": "Quando um stream para ou o seu volume muda abruptamente, o incidente e a análise correspondentes aparecem aqui."
+        "desc": "Quando um stream para ou a taxa de erros de um serviço aumenta acentuadamente, o incidente e a respetiva análise aparecem aqui."
       },
       "emptyOff": {
         "title": "O acionamento está desativado",
@@ -32216,8 +32219,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises show on the AutoObserve home as findings and never page.",
+      "label": "Acionar o piquete quando um stream para ou a taxa de erros de um serviço aumenta acentuadamente",
+      "description": "Os acionamentos vão para a equipa de piquete responsável pelo serviço ou, na sua ausência, para a equipa predefinida da organização. Quedas e aumentos no volume de um stream aparecem no Início do AutoObserve como constatações e nunca acionam o piquete.",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32373,10 +32376,10 @@
       "s1": "Analiso os dados que já envia e encontro neles os serviços. Um novo serviço aparece após a minha próxima verificação; não precisa de o adicionar.",
       "s2Title": "Aprendo o que é normal",
       "s2": "Aprendo quantos dados cada stream envia normalmente a partir de 14 dias do seu histórico. Até um stream ter esse histórico, indico que ainda estou a aprender e não o avalio.",
-      "s3Title": "Só chamo quando um stream para",
-      "s3": "Quando um stream deixa de enviar dados, abro um incidente e, se as chamadas estiverem ativas, chamo a equipa de piquete responsável pelo serviço. Quedas e subidas acentuadas aparecem como constatações e nunca geram chamadas. As coisas menores esperam pelo resumo diário.",
+      "s3Title": "Só aciono o piquete quando um stream para ou a taxa de erros de um serviço aumenta acentuadamente",
+      "s3": "Quando um stream deixa de enviar dados ou a taxa de erros de um serviço aumenta acentuadamente, abro um incidente e, se o acionamento estiver ativado, aciono a equipa de piquete responsável pelo serviço. Quedas e aumentos acentuados no volume de um stream aparecem como constatações e nunca acionam o piquete. As coisas menos importantes aguardam o resumo diário.",
       "s4Title": "Digo o que aconteceu",
-      "s4": "Cada incidente indica o que parou e desde quando. Com a análise de IA ativa, inclui também a melhor estimativa da causa.",
+      "s4": "Cada incidente indica o que parou ou qual serviço teve um aumento de erros, e desde quando. Com a análise de IA ativada, inclui também a melhor interpretação da causa.",
       "s5Title": "É o utilizador que decide o que muda",
       "s5": "Sugiro alertas para o que nada vigia e correções para alertas que não conseguem disparar. Nada muda até que reveja e aplique, e pode anular o que aplicou."
     },
@@ -35492,11 +35495,11 @@
         "page": {
           "paged": "Paged {team}",
           "pagedTeam": "Paged the on-call team",
-          "unrouted": "Nobody was paged: when it stopped, no on-call team owned this service and the org had no default team.",
+          "unrouted": "Ninguém foi acionado: nenhuma equipa de piquete era responsável por este serviço e a organização não tinha equipa predefinida.",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "A acionar o piquete: o serviço de piquete ainda não confirmou o acionamento."
         },
-        "nextRouting": "Set up on-call routing so the next stop pages someone.",
+        "nextRouting": "Configure o encaminhamento de piquete para que o próximo incidente acione alguém.",
         "recoveredAt": "Recuperado às {time}.",
         "stream_silence": {
           "headline": "{count} streams stopped sending data",
@@ -35530,6 +35533,13 @@
           "recovered": "O stream {stream} ({type}) voltou ao seu volume habitual. Registou um aumento às {time}.",
           "recoveredMany": "Os streams {streams} voltaram ao seu volume habitual. Registaram um aumento às {time}.",
           "recoveredSome": "De volta ao habitual: {streams}."
+        },
+        "service_errors": {
+          "headline": "{count} serviços têm uma taxa de erros muito superior à habitual",
+          "why": "O serviço {service} tem uma taxa de erros muito superior à habitual desde {time}.",
+          "next": "Verifique as implementações recentes do serviço e dos serviços que este invoca. O incidente é resolvido quando a taxa de erros voltar ao habitual.",
+          "recovered": "O serviço {service} voltou à sua taxa de erros habitual. A taxa aumentou em {time}.",
+          "nextResolved": "Nada a fazer agora: a taxa de erros voltou ao habitual."
         }
       }
     },

@@ -6284,16 +6284,19 @@
       "findingDimension": "59d032ea6dfc4496",
       "findingKind": {
         "other": "89049909ece33e08",
+        "service_errors": "3cdbb39025115cc6",
         "stream_drop": "78cde699a6de74d4",
         "stream_rise": "50428ba4c8aeb3ff",
         "stream_silence": "79977e03065bbaa1"
       },
-      "findingNote": "be59814cef07c832",
-      "findingNoteNoFacts": "3dd612d503040b77",
+      "findingNote": "72f2ed7f137b595c",
+      "findingNoteNoFacts": "df2b448225ac45a0",
+      "findingService": "d677190e0a9990e7",
       "findingStarted": "ecbc89cd37a03734",
       "findingStreamName": "3a8cdfe48af343f2",
       "findingStreamType": "74e61e305b5bd502",
       "findingWhatHappened": "483bd49023ae2bfb",
+      "findingWindow": "635943ad3c4f6ee2",
       "firedAt": "c784a8509657fd84",
       "firingsAlerts": "c5706d823a88160d",
       "frequency": "16b6668d9831a1b8",
@@ -11327,8 +11330,8 @@
       "eventsFailed": "ba39264f419dec7a",
       "grouped": "ad90eaf7c0ebf1b2",
       "logs": {
-        "descEnded": "785f87a20ed4e561",
-        "descOpen": "96e08561342a1298",
+        "descEnded": "99afb1b9e8819530",
+        "descOpen": "1c2f416fc032a701",
         "title": "87e68a5826faaf65",
         "titleMany": "4e48f89f81a6875d"
       },
@@ -11390,7 +11393,7 @@
       "triggersCount": "5807ef25634d08ff",
       "triggersFailed": "f5b987e4b6c1f0e7",
       "triggersGrouped": "cbd04a67c96cae98",
-      "triggersNote": "869477d95b0574b2",
+      "triggersNote": "f8e2eae8fe2ce265",
       "unfold": {
         "back": "e9589c4f3f147c0d",
         "hint": "13dff24598394ebf",
@@ -11477,7 +11480,7 @@
         "alerts": "351aa731df3c6014",
         "channels": "b919c80944319d12",
         "coverage": "f5e2f5d3358c5ad7",
-        "investigation": "82d969caaf45744e"
+        "investigation": "57b26c24059fdb41"
       },
       "modes": {
         "auto": "0286249762f7c943",
@@ -11617,9 +11620,9 @@
       "s1Title": "e6a7b0269c2eb302",
       "s2": "95e55b6b3ea352e8",
       "s2Title": "0b4dc6d3dccbcec3",
-      "s3": "555c9732c47607bc",
-      "s3Title": "d54d5486c01f8c62",
-      "s4": "1677c80645df9a99",
+      "s3": "299af58ae0e3b1c0",
+      "s3Title": "0baadd25ac41a84c",
+      "s4": "5e53eae034a82c4d",
       "s4Title": "662a5b6c1faca00e",
       "s5": "d992f4560d1b7e4d",
       "s5Title": "e6cfdf0ad37b9719",
@@ -11812,7 +11815,7 @@
         "offOther": "fa01589a92a67b88"
       },
       "empty": {
-        "desc": "b71803c120d4046e",
+        "desc": "6e19761013864b1b",
         "title": "f30f0a6d9a908fab"
       },
       "emptyOff": {
@@ -11970,10 +11973,10 @@
       "denied": "1fd155b254acfdbe",
       "deniedDesc": "b809782575b14ee3",
       "deniedTitle": "1567af924702e39b",
-      "description": "f3e75e39ab81efae",
+      "description": "c87a90f2a9e833f0",
       "failedDesc": "df52cdaae7a35715",
       "failedTitle": "5c22523f8b4efcaf",
-      "label": "5605f5c88152e16d",
+      "label": "667470b487e22ec3",
       "later": "78319efdb79ba98b",
       "loadFailed": "6b26c35f257d03da",
       "routing": "b98ca498acc40f67",
@@ -24330,15 +24333,22 @@
         "why_weak": "60f15289994f6d74"
       },
       "paged": {
-        "nextRouting": "8cd08c75db5e283e",
+        "nextRouting": "bdd487e988536149",
         "page": {
           "failed": "80f7541a6b09634c",
           "paged": "487cab6fe361042a",
           "pagedTeam": "b62cf18b1412eac2",
           "pending": "772c47893377d1f6",
-          "unrouted": "fb75b2a7eb24cded"
+          "unrouted": "775dd51eebcf2c10"
         },
         "recoveredAt": "38a8a8fd6b1965a0",
+        "service_errors": {
+          "headline": "7c35710d764583e4",
+          "next": "5ba3ffae7cd3c393",
+          "nextResolved": "12659dc5cb2f32ea",
+          "recovered": "744e350d2fb67c7f",
+          "why": "ad0f5b6aed6629b8"
+        },
         "stream_drop": {
           "headline": "05172c41e917682f",
           "next": "cfa8cf0133d3e6d7",
@@ -43074,6 +43084,7 @@
       "spansAcrossServices": "9992f5d180b7e240"
     },
     "traceTree": {
+      "childCount": "df64baeb63867653",
       "clickToCollapse": "6b1cc72b8c2ac126",
       "clickToExpand": "2478da41171cd28f",
       "errorSpan": "d2e7b29a55aa2c49",

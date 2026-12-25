@@ -13275,13 +13275,14 @@
         "stream_silence": "Verzendt geen gegevens meer",
         "stream_drop": "Volume daalde sterk",
         "stream_rise": "Volume steeg sterk",
+        "service_errors": "Foutpercentage steeg sterk",
         "other": "Streambevinding"
       },
       "findingDetailsHeader": "Bevindingsdetails",
       "findingWhatHappened": "Wat is er gebeurd",
       "findingStarted": "Gestart",
-      "findingNote": "AutoObserve heeft dit incident geopend op basis van een streambevinding, dus er is geen alarmregel om te tonen.",
-      "findingNoteNoFacts": "AutoObserve heeft dit incident geopend op basis van een streambevinding. De streamdetails zijn niet beschikbaar.",
+      "findingNote": "AutoObserve heeft dit incident geopend vanuit een bevinding, dus er is geen alarmregel om te tonen.",
+      "findingNoteNoFacts": "AutoObserve heeft dit incident geopend vanuit een bevinding. De details zijn niet beschikbaar.",
       "clickOnTriggerToViewDetails": "Klik op een trigger in de tabel om details te bekijken",
       "refreshCorrelatedData": "Gecorreleerde gegevens vernieuwen",
       "showingCorrelatedTraces": "Gecorreleerde traces uit het tijdsbestek van het incident weergeven",
@@ -13649,6 +13650,8 @@
       "correlatedByFinding": "AutoObserve-bevinding",
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
+      "findingService": "Service",
+      "findingWindow": "Beoordeeld over",
       "findingStreamType": "Streamtype",
       "findingStreamName": "Streamnaam",
       "map": {
@@ -31186,7 +31189,7 @@
       "leads": {
         "coverage": "Wat AutoObserve doet wanneer een service geen alarm heeft voor een signaal dat deze zou moeten bewaken.",
         "alerts": "Wat AutoObserve doet wanneer de instellingen van een alarm het luidruchtig of juist stil maken.",
-        "investigation": "Wie wordt opgeroepen wanneer een bewaakte stream stopt, en hoe incidenten worden geanalyseerd.",
+        "investigation": "Wie wordt opgeroepen wanneer een gevolgde stream stopt of het foutpercentage van een service sterk stijgt, en hoe incidenten worden geanalyseerd.",
         "channels": "Waar AutoObserve je vertelt wat het heeft gevonden."
       },
       "modes": {
@@ -31723,8 +31726,8 @@
       "logs": {
         "title": "Bekijk de rijen van {stream} in Logs",
         "titleMany": "Bekijk {stream} en nog {count} streams in Logs",
-        "descOpen": "Opent Logs vanaf een uur voordat het incident begon tot nu. Gecorreleerde logs vereisen een alarm, en AutoObserve heeft dit incident vanuit de stream zelf geopend.",
-        "descEnded": "Opent Logs vanaf een uur voordat het incident begon tot een uur nadat het eindigde. Gecorreleerde logs vereisen een alarm, en AutoObserve heeft dit incident vanuit de stream zelf geopend."
+        "descOpen": "Opent logs vanaf een uur voordat het incident begon tot nu. Gecorreleerde logs hebben een alarm nodig, en AutoObserve heeft dit incident zelf geopend.",
+        "descEnded": "Opent logs vanaf een uur voordat het incident begon tot een uur nadat het eindigde. Gecorreleerde logs hebben een alarm nodig, en AutoObserve heeft dit incident zelf geopend."
       },
       "confidence": {
         "label": "Zekerheid",
@@ -31811,7 +31814,7 @@
       "noCause": "Nog geen oorzaak gevonden.",
       "noCauseOff": "Nog geen oorzaak: AI-analyse is niet ingeschakeld voor deze server, dus er is niet naar gezocht.",
       "noCauseRunning": "Nog geen oorzaak: de analyse loopt nog.",
-      "triggersNote": "AutoObserve heeft deze afgaande alarmen zelf uit de streams opgewekt, dus ze hebben geen alarmregel om te openen.",
+      "triggersNote": "AutoObserve heeft deze afgaande alarmen zelf gegenereerd, dus er is geen alarmregel om te openen.",
       "usual": {
         "line": "Gebruikelijk niveau",
         "band": "Gebruikelijk bereik",
@@ -32148,7 +32151,7 @@
       },
       "empty": {
         "title": "Er is nog niemand opgeroepen",
-        "desc": "Als een stream stopt of het volume sterk verandert, verschijnen het bijbehorende incident en de analyse hier."
+        "desc": "Wanneer een stream stopt of het foutpercentage van een service sterk stijgt, verschijnen het incident en de analyse hier."
       },
       "emptyOff": {
         "title": "Oproepen is uitgeschakeld",
@@ -32216,8 +32219,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises show on the AutoObserve home as findings and never page.",
+      "label": "Piket oproepen wanneer een stream stopt of het foutpercentage van een service sterk stijgt",
+      "description": "Oproepen gaan naar het piketteam dat eigenaar is van de service, anders naar het standaardteam van de organisatie. Dalingen en stijgingen in het volume van een stream verschijnen op de AutoObserve-home als bevindingen en veroorzaken nooit een oproep.",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32373,10 +32376,10 @@
       "s1": "Ik doorzoek de gegevens die je al verstuurt en vind de services daarin. Een nieuwe service verschijnt na mijn volgende controle; je hoeft hem niet toe te voegen.",
       "s2Title": "Ik leer wat normaal is",
       "s2": "Ik leer uit 14 dagen geschiedenis hoeveel gegevens elke stream normaal verstuurt. Tot een stream die geschiedenis heeft, meld ik dat ik nog aan het leren ben en beoordeel ik hem niet.",
-      "s3Title": "Ik roep alleen op wanneer een stream stopt",
-      "s3": "Wanneer een stream geen gegevens meer verstuurt, open ik een incident en roep ik, als oproepen aan staat, het on-callteam op dat eigenaar is van de service. Scherpe dalingen en stijgingen verschijnen als bevindingen en leiden nooit tot een oproep. Kleinere zaken wachten op het dagelijkse overzicht.",
+      "s3Title": "Ik roep alleen op wanneer een stream stopt of het foutpercentage van een service sterk stijgt",
+      "s3": "Wanneer een stream stopt met het verzenden van gegevens of het foutpercentage van een service sterk stijgt, open ik een incident en, als oproepen aan staat, roep ik het piketteam op dat eigenaar is van de service. Sterke dalingen en stijgingen in het volume van een stream verschijnen als bevindingen en veroorzaken nooit een oproep. Kleinere zaken wachten op de dagelijkse samenvatting.",
       "s4Title": "Ik vertel wat er gebeurde",
-      "s4": "Elk incident vermeldt wat er stopte en sinds wanneer. Met AI-analyse aan bevat het ook een beste inschatting van de oorzaak.",
+      "s4": "Elk incident vermeldt wat er is gestopt of bij welke service de fouten zijn toegenomen, en sinds wanneer. Met AI-analyse ingeschakeld bevat het ook een beste inschatting van waarom.",
       "s5Title": "Jij beslist wat er verandert",
       "s5": "Ik stel alerts voor voor wat door niets wordt bewaakt, en correcties voor alerts die niet kunnen afgaan. Er verandert niets totdat je het bekijkt en toepast, en je kunt ongedaan maken wat je hebt toegepast."
     },
@@ -35492,11 +35495,11 @@
         "page": {
           "paged": "Paged {team}",
           "pagedTeam": "Paged the on-call team",
-          "unrouted": "Nobody was paged: when it stopped, no on-call team owned this service and the org had no default team.",
+          "unrouted": "Niemand werd opgeroepen: er was geen piketteam eigenaar van deze service en de organisatie had geen standaardteam.",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "Piket oproepen: de piketdienst heeft de oproep nog niet bevestigd."
         },
-        "nextRouting": "Set up on-call routing so the next stop pages someone.",
+        "nextRouting": "Stel piketroutering in zodat het volgende incident iemand oproept.",
         "recoveredAt": "Hersteld om {time}.",
         "stream_silence": {
           "headline": "{count} streams stopped sending data",
@@ -35530,6 +35533,13 @@
           "recovered": "{stream} ({type}) heeft weer zijn gebruikelijke volume. Het volume steeg om {time}.",
           "recoveredMany": "{streams} hebben weer hun gebruikelijke volume. Ze stegen om {time}.",
           "recoveredSome": "Weer normaal: {streams}."
+        },
+        "service_errors": {
+          "headline": "{count} services hebben een veel hoger foutpercentage dan gewoonlijk",
+          "why": "{service} heeft sinds {time} een veel hoger foutpercentage dan gewoonlijk.",
+          "next": "Controleer recente deploys van de service en de services die deze aanroept. Het incident wordt opgelost zodra het foutpercentage weer normaal is.",
+          "recovered": "{service} heeft weer zijn gebruikelijke foutpercentage. Het steeg om {time}.",
+          "nextResolved": "Nu niets te doen: het foutpercentage is weer normaal."
         }
       }
     },

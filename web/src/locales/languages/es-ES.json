@@ -13275,13 +13275,14 @@
         "stream_silence": "Dejó de enviar datos",
         "stream_drop": "El volumen cayó bruscamente",
         "stream_rise": "El volumen aumentó bruscamente",
+        "service_errors": "La tasa de errores aumentó bruscamente",
         "other": "Hallazgo del stream"
       },
       "findingDetailsHeader": "Detalles del hallazgo",
       "findingWhatHappened": "Qué ocurrió",
       "findingStarted": "Inicio",
-      "findingNote": "AutoObserve abrió este incidente a partir de un hallazgo del stream, así que no hay ninguna regla de alerta que mostrar.",
-      "findingNoteNoFacts": "AutoObserve abrió este incidente a partir de un hallazgo del stream. Los detalles del stream no están disponibles.",
+      "findingNote": "AutoObserve abrió este incidente a partir de un hallazgo, por lo que no hay ninguna regla de alerta que mostrar.",
+      "findingNoteNoFacts": "AutoObserve abrió este incidente a partir de un hallazgo. Sus detalles no están disponibles.",
       "clickOnTriggerToViewDetails": "Haz clic en una activación de la tabla para ver los detalles",
       "refreshCorrelatedData": "Actualizar datos correlacionados",
       "showingCorrelatedTraces": "Mostrando trazas correlacionadas del período del incidente",
@@ -13649,6 +13650,8 @@
       "correlatedByFinding": "Hallazgo de AutoObserve",
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
+      "findingService": "Servicio",
+      "findingWindow": "Evaluado durante",
       "findingStreamType": "Tipo de stream",
       "findingStreamName": "Nombre del stream",
       "map": {
@@ -31186,7 +31189,7 @@
       "leads": {
         "coverage": "Qué hace AutoObserve cuando un servicio no tiene ninguna alerta para una señal que debería vigilar.",
         "alerts": "Qué hace AutoObserve cuando la configuración de una alerta la vuelve ruidosa o silenciosa.",
-        "investigation": "A quién se avisa cuando un stream vigilado se detiene y cómo se analizan los incidentes.",
+        "investigation": "A quién se avisa cuando un stream vigilado se detiene o la tasa de errores de un servicio aumenta bruscamente, y cómo se analizan los incidentes.",
         "channels": "Dónde te informa AutoObserve de lo que ha encontrado."
       },
       "modes": {
@@ -31723,8 +31726,8 @@
       "logs": {
         "title": "Ver las filas de {stream} en Logs",
         "titleMany": "Ver {stream} y {count} streams más en Logs",
-        "descOpen": "Abre Logs desde una hora antes de que empezara el incidente hasta ahora. Los logs correlacionados necesitan una alerta, y AutoObserve abrió este incidente desde el propio stream.",
-        "descEnded": "Abre Logs desde una hora antes de que empezara el incidente hasta una hora después de que terminara. Los logs correlacionados necesitan una alerta, y AutoObserve abrió este incidente desde el propio stream."
+        "descOpen": "Abre logs desde una hora antes del inicio del incidente hasta ahora. Los logs correlacionados requieren una alerta y AutoObserve abrió este incidente por sí mismo.",
+        "descEnded": "Abre logs desde una hora antes del inicio del incidente hasta una hora después de su finalización. Los logs correlacionados requieren una alerta y AutoObserve abrió este incidente por sí mismo."
       },
       "confidence": {
         "label": "Confianza",
@@ -31811,7 +31814,7 @@
       "noCause": "Aún no se ha encontrado ninguna causa.",
       "noCauseOff": "Aún no hay causa: el análisis con IA no está activado en este servidor, así que no se buscó ninguna.",
       "noCauseRunning": "Aún no hay causa: el análisis sigue en curso.",
-      "triggersNote": "AutoObserve generó estas alertas disparadas a partir de los propios streams, así que no tienen una regla de alerta que abrir.",
+      "triggersNote": "AutoObserve originó estas disparadas por sí mismo, por lo que no hay ninguna regla de alerta que abrir.",
       "usual": {
         "line": "Nivel habitual",
         "band": "Rango habitual",
@@ -32148,7 +32151,7 @@
       },
       "empty": {
         "title": "No se ha avisado a nadie",
-        "desc": "Cuando un stream se detiene o su volumen cambia bruscamente, su incidente y su análisis aparecen aquí."
+        "desc": "Cuando un stream se detiene o la tasa de errores de un servicio aumenta bruscamente, su incidente y su análisis aparecen aquí."
       },
       "emptyOff": {
         "title": "Los avisos están desactivados",
@@ -32216,8 +32219,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises show on the AutoObserve home as findings and never page.",
+      "label": "Avisar a guardia cuando un stream se detiene o la tasa de errores de un servicio aumenta bruscamente",
+      "description": "Los avisos van al equipo de guardia responsable del servicio o, de lo contrario, al equipo predeterminado de la organización. Las caídas y subidas en el volumen de un stream se muestran en el inicio de AutoObserve como hallazgos y nunca avisan.",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32373,10 +32376,10 @@
       "s1": "Reviso los datos que ya envías y encuentro los servicios que hay en ellos. Un servicio nuevo aparece después de mi siguiente comprobación; no necesitas añadirlo.",
       "s2Title": "Aprendo cómo es lo normal",
       "s2": "Aprendo qué volumen de datos envía normalmente cada stream a partir de 14 días de su historial. Hasta que un stream tenga ese historial, indico que todavía está aprendiendo y no lo juzgo.",
-      "s3Title": "Solo aviso cuando un stream se detiene",
-      "s3": "Cuando un stream deja de enviar datos, abro un incidente y, si los avisos están activados, aviso al equipo de guardia responsable del servicio. Las caídas y subidas bruscas aparecen como hallazgos y nunca generan avisos. Los cambios más pequeños esperan al resumen diario.",
+      "s3Title": "Solo aviso cuando un stream se detiene o la tasa de errores de un servicio aumenta bruscamente",
+      "s3": "Cuando un stream deja de enviar datos o la tasa de errores de un servicio aumenta bruscamente, abro un incidente y, si la opción de avisos está activada, aviso al equipo de guardia responsable del servicio. Las caídas y subidas bruscas en el volumen de un stream se muestran como hallazgos y nunca avisan. Las cosas menores esperan al resumen diario.",
       "s4Title": "Explico qué pasó",
-      "s4": "Cada incidente indica qué se detuvo y desde cuándo. Con el análisis de IA activado, también incluye la mejor interpretación de por qué.",
+      "s4": "Cada incidente indica qué se detuvo o los errores de qué servicio aumentaron y desde cuándo. Con el análisis de IA activado, también ofrece su mejor interpretación de por qué.",
       "s5Title": "Tú decides qué cambia",
       "s5": "Sugiero alertas para lo que nadie vigila y correcciones para alertas que no pueden dispararse. Nada cambia hasta que lo revises y lo apliques; puedes deshacer lo que hayas aplicado."
     },
@@ -35492,11 +35495,11 @@
         "page": {
           "paged": "Paged {team}",
           "pagedTeam": "Paged the on-call team",
-          "unrouted": "Nobody was paged: when it stopped, no on-call team owned this service and the org had no default team.",
+          "unrouted": "No se avisó a nadie: ningún equipo de guardia era responsable de este servicio y la organización no tenía equipo predeterminado.",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "Avisando a guardia: el servicio de guardia aún no ha confirmado el aviso."
         },
-        "nextRouting": "Set up on-call routing so the next stop pages someone.",
+        "nextRouting": "Configura el enrutamiento de guardia para que el próximo incidente avise a alguien.",
         "recoveredAt": "Recuperado a las {time}.",
         "stream_silence": {
           "headline": "{count} streams stopped sending data",
@@ -35530,6 +35533,13 @@
           "recovered": "{stream} ({type}) ha vuelto a su volumen habitual. Aumentó a las {time}.",
           "recoveredMany": "{streams} han vuelto a su volumen habitual. Aumentaron a las {time}.",
           "recoveredSome": "De vuelta a lo habitual: {streams}."
+        },
+        "service_errors": {
+          "headline": "{count} servicios tienen una tasa de errores mucho más alta de lo habitual",
+          "why": "{service} ha tenido una tasa de errores mucho más alta de lo habitual desde {time}.",
+          "next": "Revisa los despliegues recientes del servicio y de los servicios a los que llama. El incidente se resuelve en cuanto su tasa de errores vuelve a lo habitual.",
+          "recovered": "{service} ha vuelto a su tasa de errores habitual. Aumentó en {time}.",
+          "nextResolved": "No hay nada que hacer ahora: la tasa de errores ha vuelto a lo habitual."
         }
       }
     },

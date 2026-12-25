@@ -13275,13 +13275,14 @@
         "stream_silence": "데이터 전송 중단",
         "stream_drop": "볼륨 급감",
         "stream_rise": "볼륨 급증",
+        "service_errors": "오류율이 급격히 상승했습니다",
         "other": "스트림 탐지 결과"
       },
       "findingDetailsHeader": "탐지 결과 상세",
       "findingWhatHappened": "무슨 일이 있었나요",
       "findingStarted": "시작",
-      "findingNote": "AutoObserve가 스트림 탐지 결과로 이 인시던트를 열었으므로 표시할 알림 규칙이 없습니다.",
-      "findingNoteNoFacts": "AutoObserve가 스트림 탐지 결과로 이 인시던트를 열었습니다. 스트림 상세 정보를 사용할 수 없습니다.",
+      "findingNote": "AutoObserve가 발견 사항에서 이 인시던트를 생성했으므로 표시할 알림 규칙이 없습니다.",
+      "findingNoteNoFacts": "AutoObserve가 발견 사항에서 이 인시던트를 생성했습니다. 세부 정보를 사용할 수 없습니다.",
       "clickOnTriggerToViewDetails": "세부 정보를 보려면 테이블에서 트리거를 클릭하세요",
       "refreshCorrelatedData": "상관 데이터 새로 고침",
       "showingCorrelatedTraces": "인시던트 시간 범위의 연관된 트레이스를 표시 중입니다.",
@@ -13649,6 +13650,8 @@
       "correlatedByFinding": "AutoObserve 발견 사항",
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
+      "findingService": "서비스",
+      "findingWindow": "평가 기간",
       "findingStreamType": "스트림 유형",
       "findingStreamName": "스트림 이름",
       "map": {
@@ -31186,7 +31189,7 @@
       "leads": {
         "coverage": "서비스에 감시해야 할 신호에 대한 알림이 없을 때 AutoObserve가 하는 작업입니다.",
         "alerts": "알림 설정 때문에 알림이 너무 자주 발생하거나 전혀 발생하지 않을 때 AutoObserve가 하는 작업입니다.",
-        "investigation": "감시 중인 스트림이 중단될 때 누구에게 호출이 가는지, 인시던트가 어떻게 분석되는지입니다.",
+        "investigation": "감시 중인 스트림이 중단되거나 서비스의 오류율이 급격히 상승할 때 누구에게 호출이 전송되는지, 그리고 인시던트가 어떻게 분석되는지.",
         "channels": "AutoObserve가 발견한 내용을 알려주는 위치입니다."
       },
       "modes": {
@@ -31723,8 +31726,8 @@
       "logs": {
         "title": "로그에서 {stream}의 행 보기",
         "titleMany": "로그에서 {stream} 외 {count}개 스트림 보기",
-        "descOpen": "인시던트가 시작되기 1시간 전부터 현재까지의 로그를 엽니다. 연관 로그에는 알림이 필요하며, AutoObserve는 스트림 자체에서 이 인시던트를 열었습니다.",
-        "descEnded": "인시던트가 시작되기 1시간 전부터 종료 후 1시간까지의 로그를 엽니다. 연관 로그에는 알림이 필요하며, AutoObserve는 스트림 자체에서 이 인시던트를 열었습니다."
+        "descOpen": "인시던트 시작 1시간 전부터 현재까지 로그를 엽니다. 상관된 로그에는 알림이 필요하며, AutoObserve가 이 인시던트를 직접 생성했습니다.",
+        "descEnded": "인시던트 시작 1시간 전부터 종료 1시간 후까지 로그를 엽니다. 상관된 로그에는 알림이 필요하며, AutoObserve가 이 인시던트를 직접 생성했습니다."
       },
       "confidence": {
         "label": "신뢰도",
@@ -31811,7 +31814,7 @@
       "noCause": "아직 원인을 찾지 못했습니다.",
       "noCauseOff": "아직 원인이 없습니다: 이 서버에서는 AI 분석이 켜져 있지 않아 원인을 찾지 않았습니다.",
       "noCauseRunning": "아직 원인이 없습니다: 분석이 아직 실행 중입니다.",
-      "triggersNote": "AutoObserve가 스트림 자체에서 이 발생들을 생성했으므로 열 수 있는 알림 규칙이 없습니다.",
+      "triggersNote": "AutoObserve가 이 발생들을 직접 생성했으므로 열 수 있는 알림 규칙이 없습니다.",
       "usual": {
         "line": "평소 수준",
         "band": "평소 범위",
@@ -32148,7 +32151,7 @@
       },
       "empty": {
         "title": "아무에게도 호출이 발송되지 않았습니다",
-        "desc": "스트림이 중단되거나 볼륨이 급격히 변하면 해당 인시던트와 분석이 여기에 표시됩니다."
+        "desc": "스트림이 중단되거나 서비스의 오류율이 급격히 상승하면 해당 인시던트와 분석이 여기에 표시됩니다."
       },
       "emptyOff": {
         "title": "호출이 꺼져 있습니다",
@@ -32216,8 +32219,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises show on the AutoObserve home as findings and never page.",
+      "label": "스트림이 중단되거나 서비스의 오류율이 급격히 상승하면 온콜 호출",
+      "description": "호출은 해당 서비스를 소유한 온콜 팀으로 전송되며, 없으면 조직의 기본 팀으로 전송됩니다. 스트림 볼륨의 감소와 증가는 AutoObserve 홈에 발견 사항으로 표시되며 호출은 전송되지 않습니다.",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32373,10 +32376,10 @@
       "s1": "이미 보내고 있는 데이터를 살펴보고 그 안에서 서비스를 찾습니다. 새 서비스는 다음 확인 후에 표시되며, 직접 추가할 필요가 없습니다.",
       "s2Title": "정상 상태를 학습합니다",
       "s2": "각 스트림이 평소 얼마나 많은 데이터를 보내는지 14일간의 기록으로 학습합니다. 스트림에 그만큼의 기록이 쌓일 때까지는 학습 중이라고 표시하고 판단하지 않습니다.",
-      "s3Title": "스트림이 멈출 때만 호출합니다",
-      "s3": "스트림이 데이터 전송을 멈추면 인시던트를 열고, 호출이 켜져 있으면 해당 서비스를 담당하는 온콜 팀을 호출합니다. 급격한 감소와 증가는 발견 사항으로 표시되며 호출하지 않습니다. 작은 일은 일일 요약으로 넘깁니다.",
+      "s3Title": "저는 스트림이 중단되거나 서비스의 오류율이 급격히 상승할 때만 호출합니다.",
+      "s3": "스트림이 데이터 전송을 중단하거나 서비스의 오류율이 급격히 상승하면, 저는 인시던트를 열고 호출이 켜져 있으면 해당 서비스를 소유한 온콜 팀에 호출을 보냅니다. 스트림 볼륨의 급격한 감소와 증가는 발견 사항으로 표시되며 호출하지 않습니다. 사소한 사항은 일일 요약을 기다립니다.",
       "s4Title": "무슨 일이 있었는지 알려 드립니다",
-      "s4": "모든 인시던트에는 무엇이 멈췄고 언제부터인지가 담깁니다. AI 분석이 켜져 있으면 원인에 대한 최선의 추정도 함께 담깁니다.",
+      "s4": "모든 인시던트에는 무엇이 중단되었거나 어느 서비스의 오류가 증가했는지, 그리고 언제부터인지가 표시됩니다. AI 분석이 켜져 있으면 이유에 대한 최선의 해석도 포함합니다.",
       "s5Title": "무엇을 바꿀지는 사용자가 정합니다",
       "s5": "모니터링되지 않는 대상에 대한 알림과, 발생할 수 없는 알림에 대한 수정을 제안합니다. 검토하고 적용하기 전에는 아무것도 바뀌지 않으며, 적용한 내용은 되돌릴 수 있습니다."
     },
@@ -35492,11 +35495,11 @@
         "page": {
           "paged": "Paged {team}",
           "pagedTeam": "Paged the on-call team",
-          "unrouted": "Nobody was paged: when it stopped, no on-call team owned this service and the org had no default team.",
+          "unrouted": "아무도 호출되지 않았습니다. 이 서비스를 소유한 온콜 팀이 없었고 조직에 기본 팀도 없었습니다.",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "온콜 호출: 온콜 서비스가 아직 호출을 확인하지 않았습니다."
         },
-        "nextRouting": "Set up on-call routing so the next stop pages someone.",
+        "nextRouting": "다음 인시던트에서 누군가에게 호출이 전송되도록 온콜 라우팅을 설정하세요.",
         "recoveredAt": "{time}에 복구되었습니다.",
         "stream_silence": {
           "headline": "{count} streams stopped sending data",
@@ -35530,6 +35533,13 @@
           "recovered": "{stream}({type})이 평소 볼륨으로 돌아왔습니다. {time}에 증가했습니다.",
           "recoveredMany": "{streams}이 평소 볼륨으로 돌아왔습니다. {time}에 증가했습니다.",
           "recoveredSome": "평소대로 복귀: {streams}."
+        },
+        "service_errors": {
+          "headline": "{count}개 서비스의 오류율이 평소보다 훨씬 높습니다",
+          "why": "{service}의 오류율이 {time} 이후 평소보다 훨씬 높습니다.",
+          "next": "해당 서비스와 이 서비스가 호출하는 서비스의 최근 배포를 확인하세요. 오류율이 평소 수준으로 돌아오면 인시던트가 해결됩니다.",
+          "recovered": "{service}의 오류율이 평소 수준으로 돌아왔습니다. {time}에 상승했습니다.",
+          "nextResolved": "지금 할 일은 없습니다. 오류율이 평소 수준으로 돌아왔습니다."
         }
       }
     },

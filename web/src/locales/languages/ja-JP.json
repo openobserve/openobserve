@@ -13275,13 +13275,14 @@
         "stream_silence": "データ送信が停止",
         "stream_drop": "ボリュームが急減",
         "stream_rise": "ボリュームが急増",
+        "service_errors": "エラー率が急上昇",
         "other": "ストリームの検出結果"
       },
       "findingDetailsHeader": "検出結果の詳細",
       "findingWhatHappened": "何が起きたか",
       "findingStarted": "開始",
-      "findingNote": "AutoObserve はストリームの検出結果からこのインシデントをオープンしたため、表示できるアラートルールはありません。",
-      "findingNoteNoFacts": "AutoObserve はストリームの検出結果からこのインシデントをオープンしました。ストリームの詳細は利用できません。",
+      "findingNote": "AutoObserve は検出結果からこのインシデントを作成したため、表示するアラートルールはありません。",
+      "findingNoteNoFacts": "AutoObserve は検出結果からこのインシデントを作成しました。詳細は利用できません。",
       "clickOnTriggerToViewDetails": "詳細を表示するには、テーブル内のトリガーをクリックしてください",
       "refreshCorrelatedData": "相関データを更新",
       "showingCorrelatedTraces": "インシデント期間の関連トレースを表示中",
@@ -13649,6 +13650,8 @@
       "correlatedByFinding": "AutoObserve の検出結果",
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
+      "findingService": "サービス",
+      "findingWindow": "判定期間",
       "findingStreamType": "ストリームタイプ",
       "findingStreamName": "ストリーム名",
       "map": {
@@ -31186,7 +31189,7 @@
       "leads": {
         "coverage": "サービスに、監視すべきシグナルに対するアラートがない場合に AutoObserve が実行する内容。",
         "alerts": "アラートの設定により通知が多すぎる、またはまったく通知されない場合に AutoObserve が実行する内容。",
-        "investigation": "監視対象のストリームが停止したときに誰が呼び出されるか、およびインシデントがどのように分析されるか。",
+        "investigation": "監視対象のストリームが停止したとき、またはサービスのエラー率が急上昇したときに誰が呼び出されるか、またインシデントがどのように分析されるか。",
         "channels": "AutoObserve が検出結果を通知する場所。"
       },
       "modes": {
@@ -31723,8 +31726,8 @@
       "logs": {
         "title": "{stream} の行をログで表示",
         "titleMany": "{stream} と他 {count} 件のストリームの行をログで表示",
-        "descOpen": "インシデント開始の1時間前から現在までのログを開きます。相関ログにはアラートが必要ですが、AutoObserve はストリーム自体からこのインシデントを起票しました。",
-        "descEnded": "インシデント開始の1時間前から終了の1時間後までのログを開きます。相関ログにはアラートが必要ですが、AutoObserve はストリーム自体からこのインシデントを起票しました。"
+        "descOpen": "インシデント開始の1時間前から現在までのログを開きます。相関ログにはアラートが必要ですが、このインシデントは AutoObserve 自身が作成したものです。",
+        "descEnded": "インシデント開始の1時間前から終了の1時間後までのログを開きます。相関ログにはアラートが必要ですが、このインシデントは AutoObserve 自身が作成したものです。"
       },
       "confidence": {
         "label": "信頼度",
@@ -31811,7 +31814,7 @@
       "noCause": "原因はまだ見つかっていません。",
       "noCauseOff": "原因はまだ不明です。このサーバーでは AI 分析が有効になっていないため、原因の探索は行われていません。",
       "noCauseRunning": "原因はまだ不明です。分析はまだ実行中です。",
-      "triggersNote": "AutoObserve はこれらの発火をストリーム自体から発生させたため、開くべきアラートルールはありません。",
+      "triggersNote": "これらの発火は AutoObserve 自身が発生させたため、開くべきアラートルールはありません。",
       "usual": {
         "line": "通常の水準",
         "band": "通常の範囲",
@@ -32148,7 +32151,7 @@
       },
       "empty": {
         "title": "まだ誰も呼び出されていません",
-        "desc": "ストリームが停止したり、その量が急激に変化すると、そのインシデントと分析がここに表示されます。"
+        "desc": "ストリームが停止したとき、またはサービスのエラー率が急上昇したとき、そのインシデントと分析がここに表示されます。"
       },
       "emptyOff": {
         "title": "呼び出しがオフになっています",
@@ -32216,8 +32219,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises show on the AutoObserve home as findings and never page.",
+      "label": "ストリームが停止したとき、またはサービスのエラー率が急上昇したときにオンコールを呼び出す",
+      "description": "呼び出しはそのサービスを所有するオンコールチームに送られ、ない場合は組織のデフォルトチームに送られます。ストリームのボリュームの減少や増加は AutoObserve ホームに検出結果として表示され、呼び出しが発生することはありません。",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32373,10 +32376,10 @@
       "s1": "送信済みのデータを調べて、その中のサービスを見つけます。新しいサービスは次回のチェック後に表示されます。追加する必要はありません。",
       "s2Title": "正常な状態を学習します",
       "s2": "各ストリームが通常どれくらいのデータを送信するかを、14 日間の履歴から学習します。ストリームにその履歴がそろうまでは学習中と表示し、判定は行いません。",
-      "s3Title": "ストリームが停止したときだけ呼び出します",
-      "s3": "ストリームがデータの送信を停止すると、インシデントを作成し、ページングが有効な場合はサービスを担当するオンコールチームを呼び出します。急な減少や増加は検出結果として表示され、呼び出しは行いません。小さな事項は日次ダイジェストに回します。",
+      "s3Title": "ストリームが停止したとき、またはサービスのエラー率が急上昇したときにのみ呼び出します",
+      "s3": "ストリームがデータ送信を停止したとき、またはサービスのエラー率が急上昇したとき、インシデントを作成し、呼び出しが有効であればそのサービスを所有するオンコールチームを呼び出します。ストリームのボリュームの急激な減少や増加は検出結果として表示され、呼び出しは行われません。それより小さいものは日次ダイジェストに含まれます。",
       "s4Title": "何が起きたかをお伝えします",
-      "s4": "各インシデントには、何が停止したか、いつからかが記載されます。AI 分析が有効な場合は、原因についての推定も含まれます。",
+      "s4": "すべてのインシデントには、何が停止したか、またはどのサービスのエラーが増加したか、そしていつからかが記載されます。AI 分析が有効な場合、原因についての最善の見解も含まれます。",
       "s5Title": "何を変更するかはあなたが決めます",
       "s5": "監視されていない対象へのアラートと、発火できないアラートの修正を提案します。確認して適用するまで何も変更されず、適用した内容は元に戻せます。"
     },
@@ -35492,11 +35495,11 @@
         "page": {
           "paged": "Paged {team}",
           "pagedTeam": "Paged the on-call team",
-          "unrouted": "Nobody was paged: when it stopped, no on-call team owned this service and the org had no default team.",
+          "unrouted": "誰も呼び出されませんでした。このサービスを所有するオンコールチームがなく、組織にデフォルトチームも設定されていませんでした。",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "オンコールを呼び出し中: オンコールサービスがまだ呼び出しを確認していません。"
         },
-        "nextRouting": "Set up on-call routing so the next stop pages someone.",
+        "nextRouting": "次のインシデントで誰かが呼び出されるように、オンコールルーティングを設定してください。",
         "recoveredAt": "{time} に復旧しました。",
         "stream_silence": {
           "headline": "{count} streams stopped sending data",
@@ -35530,6 +35533,13 @@
           "recovered": "{stream}（{type}）が通常のボリュームに戻りました。{time} に増加していました。",
           "recoveredMany": "{streams} が通常のボリュームに戻りました。{time} に増加していました。",
           "recoveredSome": "通常に復帰: {streams}。"
+        },
+        "service_errors": {
+          "headline": "{count} 個のサービスのエラー率が通常より大幅に高くなっています",
+          "why": "{service} は {time} からエラー率が通常より大幅に高くなっています。",
+          "next": "このサービスと、それが呼び出すサービスの最近のデプロイを確認してください。エラー率が通常に戻るとインシデントは解決します。",
+          "recovered": "{service} のエラー率は通常に戻りました。{time} に上昇しました。",
+          "nextResolved": "現在必要な対応はありません。エラー率は通常に戻っています。"
         }
       }
     },

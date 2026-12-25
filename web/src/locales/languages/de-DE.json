@@ -13275,13 +13275,14 @@
         "stream_silence": "Datenübermittlung eingestellt",
         "stream_drop": "Volumen stark gefallen",
         "stream_rise": "Volumen stark gestiegen",
+        "service_errors": "Fehlerrate stark angestiegen",
         "other": "Stream-Befund"
       },
       "findingDetailsHeader": "Befunddetails",
       "findingWhatHappened": "Was passiert ist",
       "findingStarted": "Begonnen",
-      "findingNote": "AutoObserve hat diesen Vorfall aus einem Stream-Befund geöffnet, daher gibt es keine Alarmregel zum Anzeigen.",
-      "findingNoteNoFacts": "AutoObserve hat diesen Vorfall aus einem Stream-Befund geöffnet. Die Stream-Details sind nicht verfügbar.",
+      "findingNote": "AutoObserve hat diesen Vorfall aus einem Befund eröffnet, daher gibt es keine Alarmregel anzuzeigen.",
+      "findingNoteNoFacts": "AutoObserve hat diesen Vorfall aus einem Befund eröffnet. Die Details sind nicht verfügbar.",
       "clickOnTriggerToViewDetails": "Klicken Sie in der Tabelle auf einen Auslöser, um Details anzuzeigen",
       "refreshCorrelatedData": "Korrelierte Daten aktualisieren",
       "showingCorrelatedTraces": "Korrelierte Traces aus dem Vorfallzeitraum werden angezeigt.",
@@ -13649,6 +13650,8 @@
       "correlatedByFinding": "AutoObserve-Befund",
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
+      "findingService": "Service",
+      "findingWindow": "Bewertet über",
       "findingStreamType": "Stream-Typ",
       "findingStreamName": "Stream-Name",
       "map": {
@@ -31186,7 +31189,7 @@
       "leads": {
         "coverage": "Was AutoObserve tut, wenn ein Dienst keinen Alarm für ein Signal hat, das er überwachen sollte.",
         "alerts": "Was AutoObserve tut, wenn die Einstellungen eines Alarms ihn zu laut oder zu still machen.",
-        "investigation": "Wer alarmiert wird, wenn ein überwachter Stream stoppt, und wie Vorfälle analysiert werden.",
+        "investigation": "Wer alarmiert wird, wenn ein überwachter Stream stoppt oder die Fehlerrate eines Service stark ansteigt, und wie Vorfälle analysiert werden.",
         "channels": "Wo AutoObserve Ihnen mitteilt, was es gefunden hat."
       },
       "modes": {
@@ -31723,8 +31726,8 @@
       "logs": {
         "title": "Zeilen von {stream} in Logs ansehen",
         "titleMany": "Zeilen von {stream} und {count} weiteren Streams in Logs ansehen",
-        "descOpen": "Öffnet Logs von einer Stunde vor Beginn des Vorfalls bis jetzt. Korrelierte Logs erfordern einen Alarm, und AutoObserve hat diesen Vorfall aus dem Stream selbst geöffnet.",
-        "descEnded": "Öffnet Logs von einer Stunde vor Beginn des Vorfalls bis eine Stunde nach seinem Ende. Korrelierte Logs erfordern einen Alarm, und AutoObserve hat diesen Vorfall aus dem Stream selbst geöffnet."
+        "descOpen": "Öffnet Logs von einer Stunde vor Beginn des Vorfalls bis jetzt. Korrelierte Logs erfordern einen Alarm, und AutoObserve hat diesen Vorfall selbst eröffnet.",
+        "descEnded": "Öffnet Logs von einer Stunde vor Beginn des Vorfalls bis eine Stunde nach seinem Ende. Korrelierte Logs erfordern einen Alarm, und AutoObserve hat diesen Vorfall selbst eröffnet."
       },
       "confidence": {
         "label": "Konfidenz",
@@ -31811,7 +31814,7 @@
       "noCause": "Noch keine Ursache gefunden.",
       "noCauseOff": "Noch keine Ursache: Die KI-Analyse ist für diesen Server nicht aktiviert, daher wurde nicht danach gesucht.",
       "noCauseRunning": "Noch keine Ursache: Die Analyse läuft noch.",
-      "triggersNote": "AutoObserve hat diese Auslösungen aus den Streams selbst erzeugt, daher gibt es keine Alarmregel zum Öffnen.",
+      "triggersNote": "AutoObserve hat diese Auslösungen selbst erzeugt, daher gibt es keine Alarmregel zum Öffnen.",
       "usual": {
         "line": "Übliches Niveau",
         "band": "Üblicher Bereich",
@@ -32148,7 +32151,7 @@
       },
       "empty": {
         "title": "Niemand wurde alarmiert",
-        "desc": "Wenn ein Stream stoppt oder sich sein Volumen stark ändert, werden der zugehörige Vorfall und die Analyse hier angezeigt."
+        "desc": "Wenn ein Stream stoppt oder die Fehlerrate eines Service stark ansteigt, erscheinen der Vorfall und die Analyse hier."
       },
       "emptyOff": {
         "title": "Alarmierung ist deaktiviert",
@@ -32216,8 +32219,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises show on the AutoObserve home as findings and never page.",
+      "label": "On-Call alarmieren, wenn ein Stream stoppt oder die Fehlerrate eines Service stark ansteigt",
+      "description": "Alarmierungen gehen an das On-Call-Team, dem der Service gehört, andernfalls an das Standardteam der Organisation. Rückgänge und Anstiege im Volumen eines Streams erscheinen auf der AutoObserve-Startseite als Befunde und alarmieren nie.",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32373,10 +32376,10 @@
       "s1": "Ich durchsuche die Daten, die Sie bereits senden, und finde die Dienste darin. Ein neuer Dienst erscheint nach meiner nächsten Prüfung; Sie müssen ihn nicht hinzufügen.",
       "s2Title": "Ich lerne, was normal ist",
       "s2": "Ich lerne aus 14 Tagen Verlauf, wie viele Daten jeder Stream normalerweise sendet. Solange ein Stream diesen Verlauf nicht hat, sage ich, dass ich noch lerne, und beurteile ihn nicht.",
-      "s3Title": "Ich alarmiere nur, wenn ein Stream stoppt",
-      "s3": "Wenn ein Stream aufhört, Daten zu senden, eröffne ich einen Vorfall und alarmiere, falls die Alarmierung aktiviert ist, das für den Dienst zuständige On-Call-Team. Starke Rückgänge und Anstiege werden als Erkenntnisse angezeigt und lösen nie eine Alarmierung aus. Kleinere Dinge warten auf die tägliche Zusammenfassung.",
+      "s3Title": "Ich alarmiere nur, wenn ein Stream stoppt oder die Fehlerrate eines Service stark ansteigt",
+      "s3": "Wenn ein Stream aufhört, Daten zu senden, oder die Fehlerrate eines Service stark ansteigt, eröffne ich einen Vorfall und alarmiere, wenn die Alarmierung aktiviert ist, das On-Call-Team, dem der Service gehört. Starke Rückgänge und Anstiege im Volumen eines Streams erscheinen als Befunde und alarmieren nie. Kleinere Dinge warten auf die tägliche Zusammenfassung.",
       "s4Title": "Ich sage, was passiert ist",
-      "s4": "Jeder Vorfall gibt an, was nicht mehr sendet und seit wann. Bei aktivierter KI-Analyse enthält er außerdem eine bestmögliche Einschätzung der Ursache.",
+      "s4": "Jeder Vorfall sagt, was gestoppt wurde oder bei welchem Service die Fehler zunahmen und seit wann. Mit aktivierter KI-Analyse enthält er außerdem eine bestmögliche Einschätzung, warum.",
       "s5Title": "Sie entscheiden, was sich ändert",
       "s5": "Ich schlage Alarme für Dinge vor, die derzeit von nichts überwacht werden, sowie Korrekturen für Alarme, die nicht ausgelöst werden können. Nichts ändert sich, bis Sie es prüfen und anwenden; Angewendetes können Sie rückgängig machen."
     },
@@ -35492,11 +35495,11 @@
         "page": {
           "paged": "Paged {team}",
           "pagedTeam": "Paged the on-call team",
-          "unrouted": "Nobody was paged: when it stopped, no on-call team owned this service and the org had no default team.",
+          "unrouted": "Niemand wurde alarmiert: Kein On-Call-Team war für diesen Service zuständig und die Organisation hatte kein Standardteam.",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "On-Call wird alarmiert: Der On-Call-Dienst hat die Alarmierung noch nicht bestätigt."
         },
-        "nextRouting": "Set up on-call routing so the next stop pages someone.",
+        "nextRouting": "Richten Sie das On-Call-Routing ein, damit beim nächsten Vorfall jemand alarmiert wird.",
         "recoveredAt": "Wieder da um {time}.",
         "stream_silence": {
           "headline": "{count} streams stopped sending data",
@@ -35530,6 +35533,13 @@
           "recovered": "{stream} ({type}) hat wieder sein übliches Volumen. Der Anstieg begann um {time}.",
           "recoveredMany": "{streams} haben wieder ihr übliches Volumen. Der Anstieg begann um {time}.",
           "recoveredSome": "Wieder normal: {streams}."
+        },
+        "service_errors": {
+          "headline": "{count} Services haben eine viel höhere Fehlerrate als üblich",
+          "why": "{service} hat seit {time} eine viel höhere Fehlerrate als üblich.",
+          "next": "Prüfen Sie die letzten Deployments des Service und der Services, die er aufruft. Der Vorfall wird aufgelöst, sobald seine Fehlerrate wieder normal ist.",
+          "recovered": "{service} hat wieder seine übliche Fehlerrate. Sie stieg um {time}.",
+          "nextResolved": "Jetzt ist nichts zu tun: Die Fehlerrate ist wieder normal."
         }
       }
     },
