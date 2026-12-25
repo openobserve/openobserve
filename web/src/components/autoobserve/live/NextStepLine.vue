@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <section
-    class="rounded-default border-border-subtle bg-status-info-bg flex h-32 min-w-0 shrink-0 flex-col gap-1.5 overflow-hidden border border-s-4 p-3"
+    class="rounded-default border-border-subtle bg-status-info-bg flex h-32 min-w-0 shrink-0 flex-col gap-1.5 overflow-hidden border border-s-4 p-3 @max-lg:h-auto @max-lg:min-h-32"
     :class="line ? 'border-s-accent' : 'border-s-border-subtle'"
     :aria-busy="!line"
     data-test="autoobserve-next-step-line"
@@ -26,12 +26,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     }}</span>
     <!-- The box is a fixed height: the text stops at two lines (the tooltip keeps the rest), so no step moves anything. -->
     <template v-if="line">
-      <div class="h-10" data-test="autoobserve-next-step-line-text">
-        <OTruncatedText as="p" :lines="2" class="text-text-heading text-sm font-medium">
+      <div class="h-10 @max-lg:h-auto" data-test="autoobserve-next-step-line-text">
+        <OTruncatedText
+          as="p"
+          :lines="2"
+          class="text-text-heading text-sm font-medium wrap-anywhere @max-lg:line-clamp-6"
+        >
           {{ line.text }}
         </OTruncatedText>
       </div>
-      <div class="flex h-8 min-w-0 items-center gap-x-3">
+      <div
+        class="flex h-8 min-w-0 items-center gap-x-3 @max-lg:h-auto @max-lg:flex-wrap @max-lg:gap-y-1.5"
+      >
         <OButton
           v-if="line.link"
           :variant="line.link.primary ? 'primary' : 'outline'"
@@ -44,14 +50,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
         <span
           v-if="note"
-          class="flex min-w-0 items-center gap-1.5 text-xs"
+          class="flex min-w-0 items-center gap-1.5 text-xs @max-lg:order-last @max-lg:basis-full"
           :class="note.failed ? 'text-status-error-text' : 'text-text-secondary'"
           :role="note.failed ? 'alert' : undefined"
           :data-note="note.kind"
           data-test="autoobserve-next-step-line-note"
         >
           <OSpinner v-if="note.kind === 'working'" size="xs" instant />
-          <OTruncatedText>{{ note.text }}</OTruncatedText>
+          <OTruncatedText class="@max-lg:whitespace-normal">{{ note.text }}</OTruncatedText>
         </span>
         <OButton
           v-if="judgeable"

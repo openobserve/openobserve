@@ -31,7 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("alerts.incidents.findingService") }}
           </span>
           <OTruncatedText
-            class="text-text-body text-sm font-medium"
+            class="text-text-body text-sm font-medium max-md:wrap-anywhere max-md:whitespace-normal"
             data-test="incident-finding-service"
           >
             {{ facts.service }}
@@ -59,7 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div class="flex min-w-0 flex-col gap-0.5">
           <span class="text-text-secondary text-3xs">{{ t("alerts.stream_name") }}</span>
           <OTruncatedText
-            class="text-text-body text-sm font-medium"
+            class="text-text-body text-sm font-medium max-md:wrap-anywhere max-md:whitespace-normal"
             data-test="incident-finding-stream-name"
           >
             {{ facts.streamName }}

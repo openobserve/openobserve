@@ -582,10 +582,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                     class="text-accent hover:underline"
                                     data-test="incident-overview-service-link"
                                     ><ServiceNameLabel
+                                      class="max-w-full"
                                       :service-key="service.key"
                                       :display-name="service.display"
                                   /></router-link>
                                   <ServiceNameLabel
+                                    class="max-w-full"
                                     v-else
                                     :service-key="service.key"
                                     :display-name="service.display"
@@ -620,10 +622,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                         class="text-accent hover:underline"
                                         data-test="incident-overview-service-link"
                                         ><ServiceNameLabel
+                                          class="max-w-full"
                                           :service-key="service.key"
                                           :display-name="service.display"
                                       /></router-link>
                                       <ServiceNameLabel
+                                        class="max-w-full"
                                         v-else
                                         :service-key="service.key"
                                         :display-name="service.display"
@@ -680,6 +684,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- Activity Tab Content -->
               <IncidentTimeline
                 v-if="activeTab === 'activity'"
+                class="wrap-anywhere"
                 :org-id="store.state.selectedOrganization.identifier"
                 :incident-id="incidentDetails?.id || ''"
                 :visible="activeTab === 'activity'"

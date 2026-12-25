@@ -23,6 +23,17 @@ import AutoObserveIssueDrawer from "./AutoObserveIssueDrawer.vue";
 const copy = vi.hoisted(() => vi.fn());
 vi.mock("@/utils/clipboard", () => ({ copyToClipboard: copy }));
 
+const screen = vi.hoisted(() => ({ isMobile: false, lgUp: true }));
+vi.mock("@/composables/useBreakpoint", async () => {
+  const { computed } = await import("vue");
+  return {
+    default: () => ({
+      isMobile: computed(() => screen.isMobile),
+      lgUp: computed(() => screen.lgUp),
+    }),
+  };
+});
+
 describe("AutoObserveIssueDrawer for a live incident", () => {
   const liveItem = {
     finding: {
@@ -84,6 +95,35 @@ describe("AutoObserveIssueDrawer for a live incident", () => {
       query: { org_identifier: store.state.selectedOrganization.identifier },
     });
     push.mockRestore();
+    wrapper.unmount();
+  });
+
+  it.each([
+    ["laptop", { isMobile: false, lgUp: true }, 85, "left"],
+    ["tablet", { isMobile: false, lgUp: false }, 85, "right"],
+    ["phone", { isMobile: true, lgUp: false }, 100, "right"],
+  ])("on a %s Copy ID stays clear of the title", (_name, size, width, side) => {
+    Object.assign(screen, size);
+    copy.mockClear();
+    const wrapper = mount(AutoObserveIssueDrawer, {
+      props: { open: true, liveItem },
+      global: {
+        plugins: [i18n, store, router],
+        stubs: {
+          ODrawer: {
+            props: ["width"],
+            template:
+              "<div :data-width='width'><i data-test='left'><slot name='header-left' /></i><i data-test='right'><slot name='header-right' /></i></div>",
+          },
+        },
+      },
+    });
+    expect(wrapper.get("[data-width]").attributes("data-width")).toBe(String(width));
+    expect(wrapper.findAll("[data-test='autoobserve-issue-copy-id']")).toHaveLength(1);
+    const button = wrapper.get(`[data-test='${side}'] [data-test='autoobserve-issue-copy-id']`);
+    void button.trigger("click");
+    expect(copy).toHaveBeenCalledWith("V5wPnqa6c0qfMLxGTdrwcF68Xq8", expect.anything());
+    Object.assign(screen, { isMobile: false, lgUp: true });
     wrapper.unmount();
   });
 });

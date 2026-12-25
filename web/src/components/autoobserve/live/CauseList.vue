@@ -25,7 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-for="impact in impacts"
       :key="impact.line.id"
       class="rounded-default flex min-w-0 flex-col justify-center gap-1 border-s-4 px-3"
-      :class="[IMPACT_FRAME[impact.copy.tone], open ? 'py-2' : 'h-25']"
+      :class="[IMPACT_FRAME[impact.copy.tone], open ? 'py-2' : 'h-25 @max-lg:h-auto @max-lg:py-2']"
       :data-tone="impact.copy.tone"
       data-test="autoobserve-cause-list-impact"
     >
@@ -45,11 +45,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ impact.copy.link.label }}
         </OButton>
       </div>
-      <div class="flex min-w-0 flex-col" :class="open ? '' : 'h-10'">
+      <div class="flex min-w-0 flex-col" :class="open ? '' : 'h-10 @max-lg:h-auto'">
         <OTruncatedText
           as="p"
           :lines="impact.copy.redacted ? 1 : 2"
-          class="text-text-heading text-sm"
+          class="text-text-heading text-sm @max-lg:line-clamp-4 @max-lg:whitespace-normal"
         >
           {{ impact.copy.text }}
         </OTruncatedText>
@@ -66,7 +66,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :aria-busy="loading"
       data-test="autoobserve-cause-list-block"
     >
-      <div class="flex h-6 min-w-0 items-center gap-x-3">
+      <div
+        class="flex h-6 min-w-0 items-center gap-x-3 @max-lg:h-auto @max-lg:min-h-6 @max-lg:flex-wrap @max-lg:gap-y-1.5"
+      >
         <span class="text-text-heading shrink-0 text-xs font-medium">{{
           t("autoobserve.context.title")
         }}</span>
@@ -75,6 +77,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="copy.failed"
             variant="error"
             class="min-w-0"
+            :wrap="isMobile"
             :text="copy.failed"
             data-test="autoobserve-cause-list-failed"
           />
@@ -82,6 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="copy.gap"
             variant="warning"
             class="min-w-0"
+            :wrap="isMobile"
             :text="copy.gap"
             data-test="autoobserve-cause-list-gap"
           />
@@ -97,7 +101,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <li
             v-for="n in CAUSE_SLOTS"
             :key="n"
-            class="grid h-14 grid-cols-[2.5rem_4.5rem_minmax(0,1fr)] items-center gap-x-2"
+            class="grid h-14 grid-cols-[2.5rem_4.5rem_minmax(0,1fr)] items-center gap-x-2 @max-lg:h-20"
           >
             <span />
             <OSkeleton animation="none" class="h-5 w-14" />
@@ -107,7 +111,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </span>
           </li>
         </template>
-        <li v-else-if="copy?.empty" class="flex h-14 items-center">
+        <li v-else-if="copy?.empty" class="flex h-14 items-center @max-lg:h-auto @max-lg:py-2">
           <OTruncatedText
             as="p"
             :lines="2"
@@ -120,11 +124,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <li
           v-for="row in rows"
           :key="row.id"
-          class="grid h-14 min-w-0 grid-cols-[2.5rem_4.5rem_minmax(0,1fr)_auto] items-center gap-x-2"
+          class="grid h-14 min-w-0 grid-cols-[2.5rem_4.5rem_minmax(0,1fr)_auto] items-center gap-x-2 @max-lg:flex @max-lg:h-auto @max-lg:flex-wrap @max-lg:py-2"
           :data-used="row.used"
           data-test="autoobserve-cause-list-row"
         >
-          <span class="text-accent text-xs font-medium">
+          <span class="text-accent text-xs font-medium @max-lg:empty:hidden">
             <template v-if="row.used">{{ t("autoobserve.context.used") }}</template>
           </span>
           <OTag
@@ -133,25 +137,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="justify-self-start"
             :label="gradeLabel(t, row.grade)"
           />
-          <OTruncatedText as="p" :lines="2" class="text-text-body text-sm break-words">
+          <OTruncatedText
+            as="p"
+            :lines="2"
+            class="text-text-body text-sm wrap-anywhere @max-lg:order-last @max-lg:line-clamp-4 @max-lg:basis-full"
+          >
             {{ raw(row.sentence) }}
           </OTruncatedText>
           <OButton
             v-if="row.record.open"
             variant="ghost-primary"
             size="xs"
+            class="@max-lg:ms-auto"
             data-test="autoobserve-cause-list-open"
             @click="go(row.record.open)"
           >
             {{ causeLinkLabel(t, row.record.kind) }}
           </OButton>
-          <span v-else />
+          <span v-else class="@max-lg:hidden" />
         </li>
       </ul>
 
       <div
         class="flex min-w-0 items-center gap-x-3"
-        :class="open ? 'min-h-6 flex-wrap gap-y-1' : 'h-6'"
+        :class="
+          open
+            ? 'min-h-6 flex-wrap gap-y-1'
+            : 'h-6 @max-lg:h-auto @max-lg:min-h-6 @max-lg:flex-wrap @max-lg:gap-y-1'
+        "
       >
         <template v-if="copy">
           <OButton
@@ -188,12 +201,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OSkeleton animation="none" class="h-3 w-full" />
         <OSkeleton animation="none" class="h-3 w-2/5" />
       </span>
-      <div v-else class="h-8">
+      <div v-else class="h-8 @max-lg:h-auto">
         <OTruncatedText
           v-if="copy?.footer"
           as="p"
           :lines="2"
-          class="text-text-secondary text-xs"
+          class="text-text-secondary text-xs @max-lg:line-clamp-4"
           data-test="autoobserve-cause-list-footer"
         >
           {{ copy.footer }}
@@ -208,6 +221,7 @@ import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useOrgId } from "@/composables/query";
+import useBreakpoint from "@/composables/useBreakpoint";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -242,11 +256,17 @@ const props = withDefaults(
 );
 
 const { t } = useI18nTyped();
+const { isMobile } = useBreakpoint();
 const router = useRouter();
 const org = useOrgId();
 const zone = useLiveZone();
 
-const ROWS_HEIGHT: Record<number, string> = { 0: "h-0", 1: "h-14", 2: "h-28", 3: "h-42" };
+const ROWS_HEIGHT: Record<number, string> = {
+  0: "h-0",
+  1: "h-14 @max-lg:h-auto",
+  2: "h-28 @max-lg:h-auto",
+  3: "h-42 @max-lg:h-auto",
+};
 
 const IMPACT_FRAME: Record<ContextTone, string> = {
   error: "bg-status-error-bg border-s-status-error-text",

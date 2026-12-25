@@ -28,8 +28,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         variant="default-soft"
         shape="rounded"
         size="sm"
-        :label="raw(name)"
-      />
+        class="max-w-full"
+      >
+        <OTruncatedText>{{ raw(name) }}</OTruncatedText>
+      </OTag>
       <OTag
         v-if="chips.more"
         variant="default-soft"
@@ -64,7 +66,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             }}</OText>
           </OCardSection>
           <OCardSection role="body" dense class="flex flex-col gap-3">
-            <p class="text-text-body text-sm" data-test="autoobserve-live-issue-why">{{ why }}</p>
+            <p class="text-text-body text-sm wrap-anywhere" data-test="autoobserve-live-issue-why">
+              {{ why }}
+            </p>
             <p
               v-if="!headline && causeNote && !flags.context"
               class="text-text-secondary -mt-2 text-xs"
@@ -109,7 +113,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               class="bg-surface-subtle rounded-surface flex flex-col gap-1.5 p-3"
             >
               <span class="text-text-body text-xs font-medium">{{ check.title }}</span>
-              <p class="text-text-heading text-sm" data-test="autoobserve-live-issue-likely">
+              <p
+                class="text-text-heading text-sm wrap-anywhere"
+                data-test="autoobserve-live-issue-likely"
+              >
                 {{ check.text }}
               </p>
             </div>
@@ -126,7 +133,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
             <p
               v-if="!service && streams.length > 1"
-              class="text-text-secondary text-xs"
+              class="text-text-secondary text-xs wrap-anywhere"
               data-test="autoobserve-issue-chart-note"
             >
               {{
@@ -235,10 +242,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :variant="s.recoveredUs === null ? 'error-soft' : 'default-soft'"
                 shape="rounded"
                 size="sm"
+                class="max-w-full"
                 :title="s.recoveredUs === null ? stillOut : backText"
-                :label="raw(s.name)"
                 data-test="autoobserve-live-issue-blast-stream"
-              />
+              >
+                <OTruncatedText>{{ raw(s.name) }}</OTruncatedText>
+              </OTag>
               <span v-if="blast.more" class="text-text-secondary self-center text-xs">{{
                 blast.more
               }}</span>
@@ -263,6 +272,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTimeline from "@/lib/data/Timeline/OTimeline.vue";
 import OTimelineItem from "@/lib/data/Timeline/OTimelineItem.vue";
 import type { AutoObserveIncidentItem } from "@/services/autoobserve";

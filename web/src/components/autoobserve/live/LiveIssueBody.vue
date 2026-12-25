@@ -225,7 +225,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </template>
     </div>
-    <div v-else-if="tab === 'activity'" class="flex min-h-0 flex-1 flex-col p-4">
+    <div v-else-if="tab === 'activity'" class="flex min-h-0 flex-1 flex-col p-4 wrap-anywhere">
       <IncidentTimeline
         :org-id="org"
         :incident-id="item.incident.id"

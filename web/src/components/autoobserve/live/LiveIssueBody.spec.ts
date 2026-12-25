@@ -288,7 +288,7 @@ describe("LiveIssueBody", () => {
       expect(w.find(sel("autoobserve-issue-timeline")).exists()).toBe(true);
       const analysis = await mountBody(issue, "analysis");
       expect(analysis.find(sel("autoobserve-analysis-comparison")).exists()).toBe(false);
-      const tags = analysis.findAllComponents({ name: "OTag" }).map((c) => c.props("label"));
+      const tags = analysis.findAllComponents({ name: "OTag" }).map((c) => c.text());
       expect(tags).toContain("checkout");
       expect(tags).not.toContain("default");
       const graph = await mountBody(issue, "graph");
