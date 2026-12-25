@@ -55,7 +55,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
       <!-- The overlay's click dismisses; closing on pointerdown would hand that click to the canvas. -->
       <DialogContent
-        class="rounded-surface border-border-default bg-card-bg fixed top-[var(--sp-y)] left-[var(--sp-x)] flex max-h-96 w-80 flex-col overflow-hidden border shadow-lg outline-none"
+        class="rounded-surface border-border-default bg-card-bg fixed top-[var(--sp-y)] left-[var(--sp-x)] z-6000 flex max-h-96 w-80 flex-col overflow-hidden border shadow-lg outline-none"
         :style="{ '--sp-x': panelX + 'px', '--sp-y': panelY + 'px' }"
         :data-test="testPrefix + '-dialog'"
         :aria-describedby="undefined"
