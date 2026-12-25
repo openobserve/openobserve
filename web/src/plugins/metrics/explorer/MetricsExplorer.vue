@@ -134,7 +134,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <!-- ms-auto keeps the actions on the end edge when a narrowed page wraps them to a second line. -->
-      <div class="ms-auto flex shrink-0 items-center gap-2 max-md:gap-1">
+      <div
+        class="ms-auto flex shrink-0 items-center gap-2 max-md:gap-1"
+        :class="mode === 'visualize' ? 'max-md:contents' : ''"
+      >
         <OPageHeaderStatus />
         <!-- Explore keeps Apply: a date change there re-queries the whole card grid. -->
         <DateTimePickerDashboard
