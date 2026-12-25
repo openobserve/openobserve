@@ -100,6 +100,7 @@
     "run_files": [
       "custom-charts.spec.js",
       "dashboard-config-hostmap.spec.js",
+      "dashboard-custom-chart-context.spec.js",
       "dashboard-geoMap.spec.js",
       "dashboard-html-chart.spec.js",
       "dashboard-maps.spec.js",
