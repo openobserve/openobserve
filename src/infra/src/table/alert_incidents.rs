@@ -102,7 +102,8 @@ pub type CaseNote<'a> = dyn FnOnce(
 /// Which incidents a stale sweep may resolve.
 #[derive(Clone, Copy)]
 pub enum StaleScope<'a> {
-    /// Every org's incidents that are not security cases.
+    /// Every org's incidents that are not security cases and hold no unrecovered AutoObserve
+    /// firing.
     Ops,
     /// This org's security cases of a priority the closure takes, unowned, unacknowledged and
     /// uncommented.
@@ -4247,10 +4248,26 @@ fn open_cases_holding_query(
 
 /// The filters `scope` adds to [stale_incidents_query]; the resolving write tests them again.
 fn stale_scope_condition(cutoff: i64, scope: StaleScope<'_>) -> sea_orm::Condition {
-    use config::meta::alerts::incidents::IncidentSeverity;
+    use config::meta::alerts::incidents::{AlertKind, IncidentSeverity};
 
     let StaleScope::OrgCases(org_id, closes) = scope else {
-        return sea_orm::Condition::all().add(alert_incidents::Column::SecurityCase.eq(false));
+        // A finding fires once, so its incident idles while the stream it watches is still down.
+        let open_finding = Query::select()
+            .expr(Expr::val(1))
+            .from(alert_incident_alerts::Entity)
+            .and_where(
+                Expr::col((
+                    alert_incident_alerts::Entity,
+                    alert_incident_alerts::Column::IncidentId,
+                ))
+                .equals((alert_incidents::Entity, alert_incidents::Column::Id)),
+            )
+            .and_where(alert_incident_alerts::Column::AlertKind.eq(AlertKind::AutoObserve.as_str()))
+            .and_where(alert_incident_alerts::Column::ResolvedAt.is_null())
+            .to_owned();
+        return sea_orm::Condition::all()
+            .add(alert_incidents::Column::SecurityCase.eq(false))
+            .add(Expr::exists(open_finding).not());
     };
     let levels = [
         IncidentSeverity::P1,
@@ -4374,6 +4391,16 @@ async fn resolve_stale<C: ConnectionTrait + TransactionTrait>(
         None => None,
     };
     let txn = client.begin().await.map_err(db_err)?;
+    // Joins link under this lock; the UPDATE's snapshot, taken after it, sees a firing one
+    // committed.
+    let _: Option<String> = alert_incidents::Entity::find_by_id(id)
+        .select_only()
+        .column(alert_incidents::Column::Id)
+        .lock(LockType::Update)
+        .into_tuple()
+        .one(&txn)
+        .await
+        .map_err(db_err)?;
     // The whole stale test again, so a firing, owner, ack or priority since the read keeps it open.
     let changed = alert_incidents::Entity::update_many()
         .col_expr(alert_incidents::Column::Status, Expr::value("resolved"))
@@ -5961,6 +5988,8 @@ mod tests {
         let incident = muted_incident(&db, "dt-1").await;
         let now = incident.last_alert_at + 1_000;
         let backend = db.get_database_backend();
+        let stmt = Schema::new(backend).create_table_from_entity(alert_incident_alerts::Entity);
+        db.execute(backend.build(&stmt)).await.unwrap();
         let drop = sea_orm::sea_query::Table::drop()
             .table(incident_events::Entity)
             .to_owned();
@@ -7169,6 +7198,160 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn the_stale_sweep_keeps_an_incident_while_an_autoobserve_firing_is_unrecovered() {
+        use crate::table::entity::incident_events;
+
+        // (row, links as (kind, recovered at), resolved)
+        type Links = &'static [(&'static str, Option<i64>)];
+        let rows: [(&str, Links, bool); 3] = [
+            (
+                "open finding",
+                &[
+                    ("autoobserve", Some(5)),
+                    ("autoobserve", None),
+                    ("internal", Some(5)),
+                ],
+                false,
+            ),
+            ("ordinary alerts only", &[("internal", None)], true),
+            (
+                "findings all recovered",
+                &[("autoobserve", Some(5)), ("internal", None)],
+                true,
+            ),
+        ];
+        for (name, db, schema) in kind_backends().await {
+            let backend = db.get_database_backend();
+            let mut stmt = Schema::new(backend).create_table_from_entity(incident_events::Entity);
+            db.execute(backend.build(stmt.if_not_exists()))
+                .await
+                .unwrap();
+            let mut labels = HashMap::new();
+            for (row, links, _) in rows {
+                let id = incident_at(&db, "acme", 1).await;
+                for (n, (kind, recovered_at)) in (1..).zip(links) {
+                    link_at(&db, &id, &format!("{kind}:{n}"), kind, n).await;
+                    alert_incident_alerts::Entity::update_many()
+                        .col_expr(
+                            alert_incident_alerts::Column::ResolvedAt,
+                            Expr::value(*recovered_at),
+                        )
+                        .filter(alert_incident_alerts::Column::IncidentId.eq(id.as_str()))
+                        .filter(alert_incident_alerts::Column::AlertFiredAt.eq(n))
+                        .exec(&db)
+                        .await
+                        .unwrap();
+                }
+                labels.insert(id, row);
+            }
+            let later = chrono::Utc::now().timestamp_micros() + 1;
+            let (_, swept) = auto_resolve_stale_with(&db, later, later, StaleScope::Ops)
+                .await
+                .unwrap();
+            let mut resolved: Vec<&str> = swept.iter().map(|r| labels[&r.incident_id]).collect();
+            resolved.sort_unstable();
+            let mut expected: Vec<&str> = rows.iter().filter(|r| r.2).map(|r| r.0).collect();
+            expected.sort_unstable();
+            assert_eq!(resolved, expected, "{name}");
+
+            // The write tests the firing again, so one landing after the sweep's read keeps it.
+            let kept = labels
+                .iter()
+                .find(|(_, row)| **row == "open finding")
+                .unwrap()
+                .0;
+            let read = alert_incidents::Entity::find_by_id(kept.clone())
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            let stale = StaleRow {
+                cutoff: later,
+                scope: stale_scope_condition(later, StaleScope::Ops),
+                security_case: false,
+            };
+            assert!(
+                !resolve_stale(&db, &read, &stale, later).await.unwrap(),
+                "{name}"
+            );
+            if let Some(schema) = schema.as_deref() {
+                a_join_holding_the_row_keeps_it_open(&db, schema, later).await;
+            }
+            drop_kind_schema(schema).await;
+        }
+    }
+
+    /// PostgreSQL only: a join holds the incident row while its firing is uncommitted when the
+    /// sweep writes; the sweep waits for it and then sees the firing.
+    async fn a_join_holding_the_row_keeps_it_open(
+        db: &DatabaseConnection,
+        schema: &str,
+        later: i64,
+    ) {
+        use sea_orm::{ConnectOptions, Statement};
+
+        let id = incident_at(db, "acme", 1).await;
+        let read = alert_incidents::Entity::find_by_id(id.clone())
+            .one(db)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut options = ConnectOptions::new(std::env::var("ZO_META_POSTGRES_DSN").unwrap());
+        // One connection holds the join, the other watches the sweep wait.
+        options
+            .max_connections(2)
+            .set_schema_search_path(schema.to_string());
+        let peer = Database::connect(options).await.unwrap();
+        let join = peer.begin().await.unwrap();
+        let _: Option<String> = alert_incidents::Entity::find_by_id(id.clone())
+            .select_only()
+            .column(alert_incidents::Column::Id)
+            .lock(LockType::Update)
+            .into_tuple()
+            .one(&join)
+            .await
+            .unwrap();
+        link_at_with(&join, &id, "autoobserve:late", "autoobserve", 2).await;
+        let backend = db.get_database_backend();
+        let pid: i32 = db
+            .query_one(Statement::from_string(
+                backend,
+                "SELECT pg_backend_pid() AS pid",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "pid")
+            .unwrap();
+        let waiting =
+            format!("SELECT count(*) AS n FROM pg_locks WHERE pid = {pid} AND NOT granted");
+        let commit = async {
+            for _ in 0..400 {
+                let row = peer
+                    .query_one(Statement::from_string(backend, waiting.clone()))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                if row.try_get::<i64>("", "n").unwrap() > 0 {
+                    return join.commit().await.unwrap();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            panic!("the sweep never waited on the joined incident's row");
+        };
+        let stale = StaleRow {
+            cutoff: later,
+            scope: stale_scope_condition(later, StaleScope::Ops),
+            security_case: false,
+        };
+        let (swept, ()) = tokio::join!(resolve_stale(db, &read, &stale, later), commit);
+        assert!(
+            !swept.unwrap(),
+            "a firing joined under the row lock keeps it open"
+        );
+    }
+
     /// Postgres first when `ZO_META_POSTGRES_DSN` is set, so a failure names it; then SQLite.
     async fn kind_backends() -> Vec<(&'static str, DatabaseConnection, Option<String>)> {
         let sqlite = incidents_db().await;
@@ -7236,6 +7419,16 @@ mod tests {
 
     async fn link_at(
         db: &DatabaseConnection,
+        incident_id: &str,
+        alert_id: &str,
+        kind: &str,
+        at: i64,
+    ) {
+        link_at_with(db, incident_id, alert_id, kind, at).await;
+    }
+
+    async fn link_at_with<C: ConnectionTrait>(
+        db: &C,
         incident_id: &str,
         alert_id: &str,
         kind: &str,
