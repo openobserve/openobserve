@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <nav
     data-test="edit-role-module-rail"
-    class="bg-surface-panel border-border-default flex h-full min-h-0 w-60 shrink-0 flex-col border-e @max-3xl/page:h-48 @max-3xl/page:w-full @max-3xl/page:border-e-0 @max-3xl/page:border-b"
+    class="bg-surface-panel border-border-default flex h-full min-h-0 w-60 shrink-0 flex-col border-e @max-3xl/page:h-2/5 @max-3xl/page:min-h-48 @max-3xl/page:w-full @max-3xl/page:border-e-0 @max-3xl/page:border-b"
     :aria-label="t('iam.editRole.modulesTitle')"
   >
     <div

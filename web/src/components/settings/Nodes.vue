@@ -41,13 +41,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ t("nodes.filter_header") }}
                 <OIcon name="filter-list" size="sm" />
               </span>
-              <OButton
-                variant="outline"
-                size="xs"
-                :class="filterApplied ? 'text-primary' : ''"
-                @click="clearAll()"
-                >{{ t("nodes.clear_all") }}</OButton
-              >
+              <span class="flex items-center gap-2">
+                <OButton
+                  variant="outline"
+                  size="xs"
+                  :class="filterApplied ? 'text-primary' : ''"
+                  @click="clearAll()"
+                  >{{ t("nodes.clear_all") }}</OButton
+                >
+                <OButton
+                  v-if="narrowPage"
+                  variant="primary"
+                  size="xs"
+                  data-test="nodes-apply-filter-narrow"
+                  @click="onApplyFilterClick"
+                  >{{ t("nodes.applyFilter") }}</OButton
+                >
+              </span>
             </div>
           </div>
 
@@ -419,7 +429,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OCollapsible>
             </div>
           </div>
-          <div class="flex shrink-0 justify-end border-t px-2 py-2">
+          <div v-if="!narrowPage" class="flex shrink-0 justify-end border-t px-2 py-2">
             <OButton variant="primary" size="sm-action" @click="onApplyFilterClick">
               {{ t("nodes.applyFilter") }}
             </OButton>
@@ -667,7 +677,7 @@ export default defineComponent({
     watch(
       narrowPage,
       (narrow) => {
-        splitterModel.value = narrow ? 180 : 250;
+        splitterModel.value = narrow ? 136 : 250;
       },
       { immediate: true },
     );

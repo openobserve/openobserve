@@ -53,7 +53,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OButton
           variant="primary"
           size="sm-action"
-          class="shrink-0"
+          class="shrink-0 max-md:min-w-0! max-md:px-3!"
           icon-left="key"
           :title="isMobile ? t('ingestion.manageTokensBtnLabel') : undefined"
           data-test="ingestion-manage-tokens-btn"
