@@ -131,8 +131,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           "
           data-test="fleet-config-editor-validation"
         />
-        <div class="flex-1" />
-        <div class="flex items-center gap-1">
+        <div class="flex-1 max-md:hidden" />
+        <div class="flex items-center gap-1 max-md:contents">
           <template v-if="graph">
             <OButton
               v-for="action in iconActions"

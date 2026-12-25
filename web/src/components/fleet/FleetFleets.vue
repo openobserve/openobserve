@@ -68,17 +68,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="px-page-edge border-border-default flex shrink-0 flex-col gap-3 border-b py-3"
           data-test="fleet-fleets-panel"
         >
-          <div class="flex items-center gap-2 max-md:flex-wrap">
-            <OText variant="card-title" truncate data-test="fleet-fleets-name">{{
-              fleetName
-            }}</OText>
-            <OTag
-              v-if="rolloutTag"
-              type="fleetRolloutStatus"
-              :value="rolloutTag"
-              data-test="fleet-fleets-rollout-status"
-            />
-            <div class="ms-auto flex flex-wrap items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="flex min-w-0 grow items-center gap-2">
+              <OText variant="card-title" truncate data-test="fleet-fleets-name">{{
+                fleetName
+              }}</OText>
+              <OTag
+                v-if="rolloutTag"
+                type="fleetRolloutStatus"
+                :value="rolloutTag"
+                data-test="fleet-fleets-rollout-status"
+              />
+            </div>
+            <div class="flex flex-wrap items-center gap-2 @max-4xl/page:gap-x-0">
               <OButton
                 variant="ghost"
                 size="sm"

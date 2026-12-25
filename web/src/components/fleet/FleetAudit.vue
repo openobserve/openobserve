@@ -36,10 +36,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @pagination-change="onPaginationChange"
     >
       <template #toolbar>
-        <div class="flex min-w-0 flex-1 items-center gap-2 max-md:contents">
+        <div class="flex min-w-0 flex-1 flex-wrap items-center gap-2 max-md:contents">
           <OSearchInput
             :model-value="filters.q"
-            class="min-w-0 flex-1"
+            class="min-w-40 flex-1"
             size="sm"
             clearable
             :debounce="300"
