@@ -592,6 +592,7 @@
   --color-thread-tool-link: var(--color-primary-500);
 
   /* Stepper */
+  --color-stepper-indicator-default-text: var(--color-grey-400);
   --color-stepper-connector-done: var(--color-primary-700);
   --color-stepper-trigger-hover: var(--color-surface-subtle-hover);
 

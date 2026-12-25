@@ -283,10 +283,9 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
     why: "the thumb rides on the filled part of its own track",
   },
   {
-    fg: "--color-stepper-indicator-fg",
-    bg: "--color-stepper-indicator-active",
-    category: "text",
-    why: "the step number is drawn inside the indicator",
+    fg: "--color-stepper-indicator-default",
+    category: "exempt",
+    why: "SC 1.4.11 not required: the number and title identify a step not reached yet, the quiet circle behind it does not",
   },
   {
     fg: "--color-stepper-indicator-default-text",

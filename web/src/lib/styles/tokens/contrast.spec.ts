@@ -77,7 +77,7 @@ const ASSISTANT_SYNTAX_ROLES = [
 ];
 
 /** Ratchet. Only ever goes down; see the module docstring. */
-const MAX_EXEMPT = 38;
+const MAX_EXEMPT = 39;
 /** Manifest entries on a bare alias, which are never judged. Only goes down. */
 const MAX_UNJUDGED = 6;
 

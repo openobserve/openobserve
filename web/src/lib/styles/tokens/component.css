@@ -245,12 +245,12 @@
   --color-field-list-expansion-border: var(--color-border-default);
 
   /* Stepper */
-  --color-stepper-indicator-default: var(--color-grey-500);
-  --color-stepper-indicator-default-text: var(--color-white);
+  --color-stepper-indicator-default: var(--color-surface-subtle);
+  --color-stepper-indicator-default-text: var(--color-grey-550);
   --color-stepper-indicator-active: var(--color-primary-600);
   --color-stepper-indicator-done: var(--color-primary-600);
   --color-stepper-indicator-error: var(--color-error-600);
-  --color-stepper-indicator-fg: var(--color-white);
+  --color-stepper-indicator-fg: var(--color-button-primary-foreground);
   --color-stepper-connector: var(--color-border-default);
   --color-stepper-connector-done: var(--color-primary-300);
   --color-stepper-title-default: var(--color-text-secondary);
