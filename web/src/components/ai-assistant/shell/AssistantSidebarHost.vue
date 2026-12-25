@@ -174,6 +174,7 @@ import {
   sidebarWidthFor,
   useAssistantCapability,
   useAssistantName,
+  useAssistantPanelWidth,
   useAssistantPlacement,
   useAssistantShortcuts,
   useAssistantStore,
@@ -181,7 +182,6 @@ import {
   type AssistantSession,
   type WindowGeometry,
 } from "@/composables/assistant";
-import { useAssistantPanelWidth } from "@/composables/assistant/useAssistantPanelWidth";
 import { requestOverviewFocus } from "@/composables/goto/goToRequests";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { useTheme } from "@/composables/useTheme";
