@@ -25,8 +25,9 @@ use config::{
         time::now_micros,
     },
 };
+use db::user::is_root_user;
 use futures::{StreamExt, stream};
-use infra::table::{kv_store, security_intel_indicators};
+use infra::table::{kv_store, security_intel_feeds::Model as Feed, security_intel_indicators};
 use o2_enterprise::enterprise::security::{
     intel::{
         IndicatorType, IntelSeverity,
@@ -41,20 +42,29 @@ use o2_enterprise::enterprise::security::{
     streams::is_security_source,
 };
 
-use crate::alerts::incidents::{CaseEvent, EventCaseOpening, attach_event_to_case};
+use crate::{
+    alerts::incidents::{CaseEvent, EventCaseOpening, attach_event_to_case},
+    authz::unavailable::AuthzUnavailable,
+    security::unreadable_streams,
+    users::get_user,
+};
 
 /// Most new indicators one change sweeps; the plan's query cap bounds it further.
 const MAX_RETRO_INDICATORS: u64 = 10_000;
 const CASE_KEY_PREFIX: &str = "security_intel_match/retro_case/";
 const HOUR_MICROS: i64 = 3_600_000_000;
 
-/// After a feed sync that changed rows: tell every node, then sweep what it added.
-pub async fn feed_synced(org_id: &str, feed_id: &str, feed_name: &str, started_at: i64) {
-    super::publish_change(org_id).await;
-    let (org_id, feed_id, feed_name) = (
-        org_id.to_string(),
-        feed_id.to_string(),
-        feed_name.to_string(),
+/// A Security source: its name, source type and stored columns.
+type Source = (String, String, Vec<String>);
+
+/// After a feed sync that changed rows: tell every node, then sweep what it added as its creator.
+pub async fn feed_synced(feed: &Feed, started_at: i64) {
+    super::publish_change(&feed.org_id).await;
+    let (org_id, feed_id, feed_name, creator) = (
+        feed.org_id.clone(),
+        feed.id.clone(),
+        feed.name.clone(),
+        feed.created_by.clone(),
     );
     tokio::spawn(async move {
         let rows = match security_intel_indicators::added_since(
@@ -82,18 +92,18 @@ pub async fn feed_synced(org_id: &str, feed_id: &str, feed_name: &str, started_a
                 row.last_seen,
             )
         });
-        sweep_added(&org_id, &feed_name, added.collect()).await;
+        sweep_added(&org_id, &feed_name, &creator, added.collect()).await;
     });
 }
 
-/// After the Security add route stored indicators on a list.
-pub fn list_added(org_id: &str, table: &str, added: Vec<Indicator>) {
-    let (org_id, table) = (org_id.to_string(), table.to_string());
-    tokio::spawn(async move { sweep_added(&org_id, &table, added).await });
+/// After the Security add route stored indicators on a list; the sweep runs as `user_id`.
+pub fn list_added(org_id: &str, table: &str, user_id: &str, added: Vec<Indicator>) {
+    let (org_id, table, user_id) = (org_id.to_string(), table.to_string(), user_id.to_string());
+    tokio::spawn(async move { sweep_added(&org_id, &table, &user_id, added).await });
 }
 
-/// Sweeps the org's Security sources for `added` over the lookback; sightings go to one case.
-pub async fn sweep_added(org_id: &str, source: &str, added: Vec<Indicator>) {
+/// Sweeps the Security sources `actor` may read for `added`; sightings go to one case.
+pub async fn sweep_added(org_id: &str, source: &str, actor: &str, added: Vec<Indicator>) {
     if !crate::security::security_licensed() {
         return;
     }
@@ -110,14 +120,32 @@ pub async fn sweep_added(org_id: &str, source: &str, added: Vec<Indicator>) {
     }
     let end = now_micros();
     let start = end - i64::from(settings.retro_hunt_hours) * HOUR_MICROS;
-    let streams = security_streams(org_id).await;
+    if !is_root_user(actor) && get_user(Some(org_id), actor).await.is_none() {
+        log::info!(
+            "[THREAT_INTEL] retro-hunt of {source} in {org_id} skipped: {actor} no longer exists"
+        );
+        return;
+    }
+    let streams = match readable_sources(org_id, actor, security_streams(org_id).await).await {
+        Ok(streams) => streams,
+        Err(e) => {
+            log::warn!("[THREAT_INTEL] retro-hunt of {source} in {org_id} skipped: {e}");
+            return;
+        }
+    };
+    if streams.is_empty() {
+        log::info!(
+            "[THREAT_INTEL] retro-hunt of {source} in {org_id} skipped: {actor} may read no Security source"
+        );
+        return;
+    }
     let tasks = retro_plan(&streams, &indicators);
     let queue = capped(&tasks).to_vec();
     let was_capped = queue.len() < tasks.len();
     let results: Vec<SweepRows> = stream::iter(queue)
         .map(|task| {
             let org_id = org_id.to_string();
-            async move { search(&org_id, task, (start, end)).await }
+            async move { search(&org_id, actor, task, (start, end)).await }
         })
         .buffered(SWEEP_CONCURRENCY)
         .filter_map(|rows| async move { rows })
@@ -152,10 +180,7 @@ fn retro_indicators(
 }
 
 /// The sweep's queries, one stream's columns per indicator type as the Security sweep picks them.
-fn retro_plan(
-    streams: &[(String, String, Vec<String>)],
-    indicators: &[SweepIndicator],
-) -> Vec<SweepTask> {
+fn retro_plan(streams: &[Source], indicators: &[SweepIndicator]) -> Vec<SweepTask> {
     let values = sweep_values(indicators);
     let names: Vec<String> = streams.iter().map(|(name, ..)| name.clone()).collect();
     plan_sweep(
@@ -174,7 +199,7 @@ fn retro_plan(
 }
 
 /// The org's Security sources with their source type and stored columns.
-async fn security_streams(org_id: &str) -> Vec<(String, String, Vec<String>)> {
+async fn security_streams(org_id: &str) -> Vec<Source> {
     let prefix = format!("{org_id}/{}/", StreamType::Logs);
     let mut out = vec![];
     for key in infra::schema::list_stream_settings_keys(org_id) {
@@ -204,15 +229,39 @@ async fn security_streams(org_id: &str) -> Vec<(String, String, Vec<String>)> {
     out
 }
 
-/// One sweep query as the system: the retro-hunt answers to whoever reads the case.
-async fn search(org_id: &str, task: SweepTask, (start, end): (i64, i64)) -> Option<SweepRows> {
+/// The sources `user_id` may read, judged as the interactive sweep judges each one.
+async fn readable_sources(
+    org_id: &str,
+    user_id: &str,
+    streams: Vec<Source>,
+) -> Result<Vec<Source>, AuthzUnavailable> {
+    let unreadable = unreadable_streams(
+        org_id,
+        user_id,
+        streams.iter().map(|(name, ..)| name.as_str()),
+    )
+    .await?;
+    Ok(streams
+        .into_iter()
+        .filter(|(name, ..)| !unreadable.contains(name))
+        .collect())
+}
+
+/// One sweep query under `user_id`'s own grants, as the interactive sweep runs it.
+async fn search(
+    org_id: &str,
+    user_id: &str,
+    task: SweepTask,
+    (start, end): (i64, i64),
+) -> Option<SweepRows> {
     use search_service::input::SearchInput;
 
     let size = sweep_row_limit(&task.parts) + 1;
     let req = config::meta::search::Request::new(sweep_sql(&task.stream, &task.parts), start, end)
         .with_size(size as i64);
     let trace_id = config::ider::generate_trace_id();
-    let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);
+    let input =
+        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
     match search_service::search(input).await {
         Ok(res) => Some(SweepRows {
             stream: task.stream,
@@ -376,6 +425,60 @@ mod tests {
         assert_eq!(ip.columns, ["dst_endpoint_ip"]);
         let dns = tasks.iter().find(|t| t.stream == "dns").unwrap();
         assert!(dns.parts.iter().any(|p| p.kind == SweepType::Domain));
+    }
+
+    #[cfg(feature = "test-utils")]
+    #[tokio::test]
+    async fn test_the_retro_hunt_plans_only_the_sources_its_actor_may_read() {
+        let checker = crate::authz::fake_checker();
+        let org = format!("retro_{}", config::ider::ksuid());
+        let (author, outsider) = (
+            format!("{}@example.com", config::ider::ksuid()),
+            format!("{}@example.com", config::ider::ksuid()),
+        );
+        checker.grant_read(
+            &author,
+            &crate::authz::TypedStream {
+                org_id: org.clone(),
+                stream_type: StreamType::Logs,
+                name: "dns".to_string(),
+            },
+        );
+        let sources = || {
+            vec![
+                (
+                    "sysmon".to_string(),
+                    "windows_sysmon_process".to_string(),
+                    vec!["_timestamp".to_string(), "dst_endpoint_ip".to_string()],
+                ),
+                (
+                    "dns".to_string(),
+                    String::new(),
+                    vec!["_timestamp".to_string(), "query".to_string()],
+                ),
+            ]
+        };
+        let readable = readable_sources(&org, &author, sources()).await.unwrap();
+        let names: Vec<&str> = readable.iter().map(|(name, ..)| name.as_str()).collect();
+        assert_eq!(names, ["dns"]);
+        let indicators = retro_indicators(
+            vec![
+                added(IndicatorType::Ip, "45.137.21.9", 90),
+                added(IndicatorType::Domain, "evil.example", 90),
+            ],
+            "ioc_c2",
+            50,
+        );
+        let tasks = retro_plan(&readable, &indicators);
+        assert!(!tasks.is_empty());
+        assert!(tasks.iter().all(|t| t.stream == "dns"), "{tasks:?}");
+        assert!(
+            readable_sources(&org, &outsider, sources())
+                .await
+                .unwrap()
+                .is_empty(),
+            "no grant reads no source"
+        );
     }
 
     #[test]

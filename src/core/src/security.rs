@@ -36,7 +36,7 @@ use o2_enterprise::enterprise::{
 };
 
 use crate::authz::{
-    Denial, QuerySource, StreamAccessChecker, StreamAccessDenied,
+    Denial, QuerySource, StreamAccessChecker, StreamAccessDenied, TypedStream,
     list::{
         AuthzUnavailable, OrgWideCheck, SITE_SECURITY_SOURCES, Scope, StreamSet, UnavailableReason,
         answer_in_mode, security_sources_query, stream_outcomes_for_query, unavailable,
@@ -362,6 +362,52 @@ pub async fn admit_security_sources(
         }
     }
     if left.is_empty() { Ok(()) } else { Err(left) }
+}
+
+/// The logs streams the caller may not read, as a search judges them; an outage is `Err`.
+pub async fn unreadable_streams<'a>(
+    org_id: &str,
+    user_id: &str,
+    streams: impl IntoIterator<Item = &'a str>,
+) -> Result<HashSet<String>, AuthzUnavailable> {
+    let wanted: HashSet<(StreamType, String)> = streams
+        .into_iter()
+        .map(|name| (StreamType::Logs, name.to_string()))
+        .collect();
+    let Some(readable) =
+        crate::authz::try_readable_org_streams(user_id, org_id, wanted.clone()).await?
+    else {
+        return Ok(HashSet::new());
+    };
+    let denials: Vec<Denial> = wanted
+        .into_iter()
+        .filter(|stream| !readable.contains(stream))
+        .map(|(stream_type, name)| {
+            Denial::Stream(TypedStream {
+                org_id: org_id.to_string(),
+                stream_type,
+                name,
+            })
+        })
+        .collect();
+    if denials.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let denied = match admit_security_sources(user_id, StreamAccessDenied::refused(denials)).await {
+        Ok(()) => return Ok(HashSet::new()),
+        Err(denied) => denied,
+    };
+    if let Some(outage) = denied.any_outage() {
+        return Err(outage);
+    }
+    Ok(denied
+        .denials
+        .into_iter()
+        .filter_map(|d| match d {
+            Denial::Stream(s) => Some(s.name),
+            _ => None,
+        })
+        .collect())
 }
 
 pub async fn admit_security_sources_once(

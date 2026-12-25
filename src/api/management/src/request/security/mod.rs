@@ -62,6 +62,8 @@ use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
 use openobserve_core::auth::UserEmail;
 use openobserve_core::authz::unavailable::{AuthzUnavailable, require_permission};
+#[cfg(feature = "enterprise")]
+pub use openobserve_core::security::unreadable_streams;
 use serde::Serialize;
 #[cfg(feature = "enterprise")]
 use utoipa::ToSchema;
@@ -322,62 +324,6 @@ pub async fn guard_own_stream_read(
     authorize_query_sources(user_id, std::slice::from_ref(&source))
         .await
         .map_err(|denied| stream_access_forbidden(org_id, &denied))
-}
-
-/// The named logs streams the caller may not read, judged as a search on them would be.
-/// An OpenFGA outage is `Err`, so no stream is hidden because of it.
-#[cfg(feature = "enterprise")]
-pub async fn unreadable_streams<'a>(
-    org_id: &str,
-    user_id: &str,
-    streams: impl IntoIterator<Item = &'a str>,
-) -> Result<HashSet<String>, AuthzUnavailable> {
-    use config::meta::stream::StreamType;
-    use openobserve_core::authz::{
-        Denial, StreamAccessDenied, TypedStream, try_readable_org_streams,
-    };
-
-    let wanted: HashSet<(StreamType, String)> = streams
-        .into_iter()
-        .map(|name| (StreamType::Logs, name.to_string()))
-        .collect();
-    let Some(readable) = try_readable_org_streams(user_id, org_id, wanted.clone()).await? else {
-        return Ok(HashSet::new());
-    };
-    let denials: Vec<Denial> = wanted
-        .into_iter()
-        .filter(|stream| !readable.contains(stream))
-        .map(|(stream_type, name)| {
-            Denial::Stream(TypedStream {
-                org_id: org_id.to_string(),
-                stream_type,
-                name,
-            })
-        })
-        .collect();
-    if denials.is_empty() {
-        return Ok(HashSet::new());
-    }
-    let admitted = openobserve_core::security::admit_security_sources(
-        user_id,
-        StreamAccessDenied::refused(denials),
-    )
-    .await;
-    let denied = match admitted {
-        Ok(()) => return Ok(HashSet::new()),
-        Err(denied) => denied,
-    };
-    if let Some(outage) = denied.any_outage() {
-        return Err(outage);
-    }
-    Ok(denied
-        .denials
-        .into_iter()
-        .filter_map(|d| match d {
-            Denial::Stream(s) => Some(s.name),
-            _ => None,
-        })
-        .collect())
 }
 
 /// Refuses a caller who may not read the alert in its folder, as the alert's own `GET` route does.

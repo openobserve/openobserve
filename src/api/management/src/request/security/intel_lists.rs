@@ -207,7 +207,7 @@ pub async fn add_indicators(
             o2_enterprise::enterprise::security::intel::lists::new_indicator(item, now_us)
         })
         .collect();
-    let (org, list) = (org_id.clone(), table.clone());
+    let (org, list, user) = (org_id.clone(), table.clone(), user_email.user_id.clone());
     let job = Job {
         org_id,
         user_id: user_email.user_id,
@@ -216,7 +216,7 @@ pub async fn add_indicators(
     };
     let res = write_list(Arc::new(StoredTables), job).await;
     if res.status().is_success() {
-        openobserve_core::threat_intel::retro::list_added(&org, &list, added);
+        openobserve_core::threat_intel::retro::list_added(&org, &list, &user, added);
     }
     res
 }

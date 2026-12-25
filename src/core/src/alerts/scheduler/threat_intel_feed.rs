@@ -193,8 +193,7 @@ async fn run(
         );
     }
     if outcome.changed {
-        crate::threat_intel::retro::feed_synced(&feed.org_id, &feed.id, &feed.name, started_at)
-            .await;
+        crate::threat_intel::retro::feed_synced(&feed, started_at).await;
     }
     if let Some(error) = &outcome.health.error {
         log::warn!(
