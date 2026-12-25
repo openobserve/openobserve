@@ -27,7 +27,7 @@ use o2_enterprise::enterprise::security::investigate::{
         HuntQuery, HuntRow, HuntSort, hunt_count_sql, hunt_parts, hunt_sql, to_hunt_row,
     },
     entities::{
-        ENTITY_LIMIT, EntityRow, RELATED_LIMIT, RelatedValue, RunWindow, ScoredEntity,
+        ENTITY_LIMIT, EntityRow, RELATED_LIMIT, RelatedValue, RunWindow, ScoredEntity, attach_risk,
         cooccurrence_sql, entity_agg_sql, entity_timeline_sql, merge_entities, merge_related,
         related_sql, run_window, score_entities,
     },
@@ -574,6 +574,8 @@ async fn entities(
         streams: statuses,
         ..Default::default()
     };
+    let settings = super::risk::risk_settings(org_id).await;
+    let now = config::utils::time::now_micros();
     let mut merged = Vec::new();
     for kind in EntityKind::ALL {
         let per: Vec<(&StreamPlan, &[Value])> = hits
@@ -583,7 +585,11 @@ async fn entities(
             .collect();
         let capped = per.iter().any(|(_, h)| h.len() >= ENTITY_LIMIT);
         let rows = merge_entities(&per, Some(kind));
-        let (scored, spread_at) = score_entities(kind, rows.clone(), cases);
+        let (mut scored, spread_at) = score_entities(kind, rows.clone(), cases);
+        match super::risk::stored_risk(org_id, kind, &settings, now).await {
+            Ok(stored) => attach_risk(kind, &mut scored, stored),
+            Err(e) => log::warn!("[SIEM] entity risk of {org_id} unreadable: {e}"),
+        }
         let result = EntityKindResult {
             rows: scored,
             capped,

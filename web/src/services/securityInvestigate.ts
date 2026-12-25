@@ -17,6 +17,7 @@ import http from "./http";
 import type { EntityKind, StreamPlan } from "@/utils/security/streamPlan";
 import type { HuntQuery, HuntSort } from "@/utils/security/huntLink";
 import type { SeverityTone } from "@/utils/security/severity";
+import type { EntityRisk } from "./securityRisk";
 
 export type EntitySignal = "failures" | "fail_then_success" | "open_case" | "spread" | "external";
 
@@ -48,6 +49,8 @@ export interface EntityRow {
 export interface ScoredEntity extends EntityRow {
   signals: EntitySignal[];
   tone: SeverityTone;
+  /** The entity's stored risk; absent when no detection added any. */
+  risk?: EntityRisk;
 }
 
 export interface EntityKindResult {

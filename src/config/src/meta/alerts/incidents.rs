@@ -1185,6 +1185,9 @@ pub enum IncidentEventType {
         to_severity: Option<IncidentSeverity>,
     },
 
+    /// An entity's risk met a notable rule; it is the case's persisted why.
+    RiskNotable(super::risk::RiskNotable),
+
     /// User comment
     Comment {
         user_id: String,
@@ -1790,6 +1793,10 @@ impl IncidentEvent {
             from_severity: raised.map(|(from, _)| from),
             to_severity: raised.map(|(_, to)| to),
         })
+    }
+
+    pub fn risk_notable(notable: super::risk::RiskNotable) -> Self {
+        Self::now(IncidentEventType::RiskNotable(notable))
     }
 
     pub fn comment(user_id: impl Into<String>, comment: impl Into<String>) -> Self {
