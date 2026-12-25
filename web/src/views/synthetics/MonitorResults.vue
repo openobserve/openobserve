@@ -38,6 +38,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :options="envScopeOptions"
         size="sm"
         :aria-label="t('synthetics.results.environmentScope')"
+        class="md:@max-4xl/page:w-44!"
         data-test="synthetic-monitor-results-env-scope"
         @update:model-value="onEnvScopeChange(String($event))"
       />
@@ -122,7 +123,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="synthetics-run-detail-drawer"
     @update:open="onDrawerClose"
   >
-    <template #header-left>
+    <template v-if="lgUp" #header-left>
       <OBadge
         v-if="drawerRunStatus"
         :variant="drawerRunStatus.variant"
@@ -154,17 +155,46 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTruncatedText class="block">{{ drawerUrl }}</OTruncatedText>
       </OBadge>
     </template>
-    <RunDetail
-      :key="checkIdentity"
-      :drawer-mode="true"
-      :override-monitor-id="monitorId"
-      :override-monitor-name="monitorName"
-      :override-run-id="selectedRunId"
-      :override-execution-id="selectedExecutionId"
-      :override-monitor-type="resolvedCheckType"
-      :override-error="drawerErrorRecord"
-      @update-status="onRunStatusUpdate"
-    />
+    <div class="max-lg:flex max-lg:h-full max-lg:flex-col lg:contents">
+      <!-- Below lg a long title takes the whole drawer header, so the badges move into the body. -->
+      <div v-if="!lgUp && drawerRunStatus" class="flex shrink-0 flex-wrap gap-2 px-2 pt-3">
+        <OBadge :variant="drawerRunStatus.variant" size="sm" :icon="drawerRunStatus.icon">
+          {{ drawerRunStatus.label }}
+        </OBadge>
+        <OBadge
+          v-if="drawerEnvironment"
+          variant="default"
+          size="sm"
+          icon="layers"
+          data-test="synthetics-run-drawer-env-badge"
+        >
+          {{ drawerEnvironment }}
+        </OBadge>
+        <OBadge
+          v-if="drawerUrl"
+          variant="default"
+          size="sm"
+          icon="link"
+          class="max-w-xs min-w-0"
+          data-test="synthetics-run-drawer-url-badge"
+        >
+          <OTruncatedText class="block">{{ drawerUrl }}</OTruncatedText>
+        </OBadge>
+      </div>
+      <div class="max-lg:min-h-0 max-lg:flex-1 lg:contents">
+        <RunDetail
+          :key="checkIdentity"
+          :drawer-mode="true"
+          :override-monitor-id="monitorId"
+          :override-monitor-name="monitorName"
+          :override-run-id="selectedRunId"
+          :override-execution-id="selectedExecutionId"
+          :override-monitor-type="resolvedCheckType"
+          :override-error="drawerErrorRecord"
+          @update-status="onRunStatusUpdate"
+        />
+      </div>
+    </div>
   </ODrawer>
 </template>
 
@@ -188,6 +218,7 @@ import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import MonitorRuns from "@/views/synthetics/MonitorRuns.vue";
 import RunDetail from "@/views/synthetics/RunDetail.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { getConsumableRelativeTime } from "@/utils/date";
 import { getFoldersListByType } from "@/utils/commons";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -204,6 +235,7 @@ const { t } = useI18nTyped();
 const route = useRoute();
 const router = useRouter();
 const store = useStore();
+const { lgUp } = useBreakpoint();
 const orgIdentifier = computed(() => store.state.selectedOrganization?.identifier ?? "");
 
 // Fresh check data from the API — avoids a duplicate fetch in MonitorRuns

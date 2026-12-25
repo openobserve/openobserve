@@ -181,7 +181,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- KPI Cards — gated on KPI + last-run queries -->
               <template v-if="kpiLoading || !kpiHasLoadedOnce">
                 <div class="px-page-edge">
-                  <div class="grid grid-cols-7 gap-2.5">
+                  <div class="grid grid-cols-2 gap-2.5 @md/page:grid-cols-4 @4xl/page:grid-cols-7">
                     <div
                       v-for="n in 7"
                       :key="n"
@@ -195,7 +195,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
               <template v-else>
                 <div class="px-page-edge">
-                  <div class="grid grid-cols-7 gap-2.5">
+                  <div class="grid grid-cols-2 gap-2.5 @md/page:grid-cols-4 @4xl/page:grid-cols-7">
                     <div
                       v-for="card in kpiCards"
                       :key="card.key"
@@ -233,7 +233,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- Charts — gated on histogram query -->
               <template v-if="histogramLoading || !histogramHasLoadedOnce">
                 <div class="px-page-edge">
-                  <div class="grid grid-cols-2 gap-2">
+                  <div class="grid grid-cols-1 gap-2 @2xl/page:grid-cols-2">
                     <div
                       class="card-container rounded-default bg-surface-base border-border-default flex flex-col overflow-hidden border"
                     >
@@ -265,7 +265,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
               <template v-else>
                 <div class="px-page-edge">
-                  <div class="grid grid-cols-2 gap-2">
+                  <div class="grid grid-cols-1 gap-2 @2xl/page:grid-cols-2">
                     <div
                       class="card-container rounded-default bg-surface-base border-border-default flex flex-col overflow-hidden border"
                     >
@@ -509,9 +509,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           class="border-border-default flex items-center gap-3 border-b py-2.25 last:border-b-0"
                         >
                           <OIcon :name="l.icon" size="sm" class="text-text-secondary flex-none" />
-                          <OTruncatedText
-                            class="text-text-body w-40 flex-none text-xs font-semibold"
-                          >
+                          <OTruncatedText class="text-text-body w-40 text-xs font-semibold">
                             {{ l.name }}
                           </OTruncatedText>
                           <div
@@ -589,9 +587,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           class="border-border-default flex items-center gap-3 border-b py-2.25 last:border-b-0"
                         >
                           <OIcon :name="d.icon" size="sm" class="text-text-secondary flex-none" />
-                          <OTruncatedText
-                            class="text-text-body w-34 flex-none text-xs font-semibold"
-                          >
+                          <OTruncatedText class="text-text-body w-34 text-xs font-semibold">
                             {{ d.name }}
                           </OTruncatedText>
                           <div
@@ -905,7 +901,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </p>
               <!-- Loading skeleton -->
               <template v-if="stepsLoading || !stepsHasLoadedOnce">
-                <div class="grid grid-cols-2 gap-2">
+                <div class="grid grid-cols-1 gap-2 @2xl/page:grid-cols-2">
                   <div
                     class="card-container rounded-default bg-surface-base border-border-default flex flex-col overflow-hidden border"
                   >
@@ -2005,10 +2001,10 @@ const breakdownDimensions = computed(() => {
 const breakdownCardCount = computed(() => breakdownDimensions.value.length);
 const breakdownGridClass = computed(() =>
   breakdownCardCount.value === 4
-    ? "grid-cols-4"
+    ? "grid-cols-1 @2xl/page:grid-cols-2 @5xl/page:grid-cols-4"
     : breakdownCardCount.value === 3
-      ? "grid-cols-3"
-      : "grid-cols-2",
+      ? "grid-cols-1 @3xl/page:grid-cols-3"
+      : "grid-cols-1 @2xl/page:grid-cols-2",
 );
 
 interface BreakdownItem {
@@ -2407,7 +2403,7 @@ const runColumns = computed<OTableColumnDef[]>(() => {
       id: "status",
       header: t("synthetics.table.status"),
       accessorKey: "statusRank",
-      size: 60,
+      size: 92,
       sortable: true,
     },
   ];
@@ -2432,7 +2428,7 @@ const runColumns = computed<OTableColumnDef[]>(() => {
       id: "duration",
       header: t("synthetics.results.duration"),
       accessorKey: "durationMs",
-      size: 50,
+      size: 70,
       sortable: true,
     },
     {

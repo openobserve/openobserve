@@ -49,8 +49,10 @@ import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import type { StepAction } from "@/types/synthetics";
 import { ACTION_ICONS, stepActionLabelKey } from "@/constants/synthetics";
+import useBreakpoint from "@/composables/useBreakpoint";
 
 const { t } = useI18nTyped();
+const { isMobile } = useBreakpoint();
 
 // ── Props ──────────────────────────────────────────────────────────
 const props = withDefaults(
@@ -261,6 +263,14 @@ const timelineHeader = computed(() =>
     : t("synthetics.journey.timelineHeader"),
 );
 
+function timelineStart(row: TData): number {
+  return ((row as any).offsetMs ?? 0) / timelineTotal.value;
+}
+
+function timelineEnd(row: TData): number {
+  return (((row as any).offsetMs ?? 0) + ((row as any).duration ?? 0)) / timelineTotal.value;
+}
+
 const columns = computed<OTableColumnDef<TData>[]>(() => {
   if (isEditor.value) {
     return [
@@ -289,16 +299,27 @@ const columns = computed<OTableColumnDef<TData>[]>(() => {
   // the run's steps are a table an engineer reads down, and an unlabelled
   // timeline column cannot say what its bars are drawn against.
   return [
-    { id: "step", header: raw(""), size: 44 },
-    { id: "screenshot", header: t("synthetics.journey.shotHeader"), size: 90 },
+    { id: "step", header: raw(""), size: isMobile.value ? 40 : 44 },
+    {
+      id: "screenshot",
+      header: t("synthetics.journey.shotHeader"),
+      size: isMobile.value ? 72 : 90,
+    },
     {
       id: "details",
       header: t("synthetics.journey.stepHeader"),
-      size: 200,
+      size: isMobile.value ? 120 : 200,
       meta: { autoWidth: true },
     },
-    { id: "progress", header: timelineHeader.value, size: 260 },
-    { id: "duration", header: t("synthetics.journey.timeHeader"), size: 80 },
+    // A phone has no width for the timeline column, so its bar sits under the step name instead.
+    ...(isMobile.value
+      ? []
+      : [{ id: "progress", header: timelineHeader.value, size: 260 } as OTableColumnDef<TData>]),
+    {
+      id: "duration",
+      header: t("synthetics.journey.timeHeader"),
+      size: isMobile.value ? 64 : 80,
+    },
   ];
 });
 
@@ -491,7 +512,7 @@ const startRowColspan = computed(
     <!-- ── cell-screenshot: Thumbnail (results mode) ───────────── -->
     <template v-if="mode === 'results'" #cell-screenshot="{ row }">
       <div
-        class="rounded-default border-border-default bg-surface-subtle flex h-12 w-18 shrink-0 items-center justify-center overflow-hidden border"
+        class="rounded-default border-border-default bg-surface-subtle flex h-12 w-18 shrink-0 items-center justify-center overflow-hidden border max-md:h-9 max-md:w-14"
       >
         <slot name="screenshot-thumb" :row="row">
           <OIcon name="image" size="xs" class="text-text-secondary" />
@@ -545,7 +566,21 @@ const startRowColspan = computed(
         </div>
 
         <!-- Step display name -->
+        <div v-if="mode === 'results' && isMobile" class="flex min-w-0 flex-1 flex-col gap-1 py-1">
+          <OTruncatedText class="text-text-body text-sm whitespace-normal" :lines="2">
+            {{ stepName(row) }}
+          </OTruncatedText>
+          <OProgressBar
+            :start="timelineStart(row)"
+            :value="timelineEnd(row)"
+            :variant="(row as any).status === 'fail' ? 'danger' : 'default'"
+            size="xs"
+            class="w-full"
+            data-test="synthetics-journey-step-timeline-bar"
+          />
+        </div>
         <OTruncatedText
+          v-else
           :class="[isSkippedPreview(row) ? 'text-text-muted' : 'text-text-body', 'flex-1 text-sm']"
         >
           {{ stepName(row) }}
@@ -626,8 +661,8 @@ const startRowColspan = computed(
          six bars all anchored to the same left edge. -->
     <template v-if="mode === 'results'" #cell-progress="{ row }">
       <OProgressBar
-        :start="((row as any).offsetMs ?? 0) / timelineTotal"
-        :value="(((row as any).offsetMs ?? 0) + ((row as any).duration ?? 0)) / timelineTotal"
+        :start="timelineStart(row)"
+        :value="timelineEnd(row)"
         :variant="(row as any).status === 'fail' ? 'danger' : 'default'"
         size="xs"
         class="w-full"
