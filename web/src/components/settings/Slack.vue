@@ -303,7 +303,8 @@ const openDialog = (mode: DialogMode): void => {
                 data-test="slack-workspace-tab"
               >
                 <span class="inline-flex min-w-0 items-center gap-2">
-                  <OTruncatedText>{{ raw(inst.team_name) }}</OTruncatedText>
+                  <OTruncatedText>{{ raw(inst.team_name) }}</OTruncatedText
+                  >{{ " " }}
                   <OTag
                     v-if="inst.scope === 'instance'"
                     variant="primary-soft"
