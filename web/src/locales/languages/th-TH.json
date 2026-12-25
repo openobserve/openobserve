@@ -4957,6 +4957,7 @@
         "ai_chat_share": "แชร์แชทภายในองค์กรและเปิดแชทที่ผู้อื่นแชร์ จำกัดเฉพาะผู้ดูแลระบบจนกว่าจะได้รับสิทธิ์",
         "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
         "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
+        "autoobserve": "List และ Get ทำให้บทบาทเห็น AutoObserve ส่วน Create ทำให้บทบาทอนุมัติ ปิดรายการ เลิกทำ และหยุดชั่วคราวได้",
         "llmObservability": "การติดตาม การประเมิน และพรอมต์สำหรับแอปพลิเคชัน LLM ของคุณเอง ไม่ใช่ {product}",
         "mcp": "เชื่อมต่อไคลเอนต์ AI ภายนอก ({clients}) เข้ากับองค์กรนี้ผ่าน MCP"
       },
@@ -14244,6 +14245,7 @@
       "servicenowPickSecret": "เลือกซีเคร็ต",
       "servicenowSecretRequired": "เลือกซีเคร็ต",
       "servicenowUsernameColon": "ชื่อผู้ใช้ต้องไม่มีเครื่องหมายโคลอน (:)",
+      "servicenowSecretAlone": "ใช้ secret เดียวโดยลำพัง โดยไม่มีข้อความอื่น",
       "usernameRequired": "Username is required",
       "passwordRequired": "Password is required",
       "emailRecipients": "Recipient Email Addresses",
@@ -17878,6 +17880,63 @@
       "usageStreamHelp": "เขียนข้อมูลการใช้งานของ {org} ลงในสตรีมขององค์กรเอง ซึ่งคุณสามารถคิวรีได้",
       "settingsUpdated": "Organization settings updated successfully",
       "settingsSaveError": "Error saving organization settings"
+    },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "AutoObserve สามารถทำอะไรได้เองมากเพียงใดในองค์กรนี้ ทุกการเปลี่ยนแปลงจะแสดงตัวอย่างก่อนและสามารถเลิกทำได้",
+      "modeLabel": "โหมด AutoObserve",
+      "defaultTag": "ค่าเริ่มต้น",
+      "modes": {
+        "advise": {
+          "label": "แนะนำ",
+          "sentence": "AutoObserve บอกคุณถึงสิ่งที่เห็นและสิ่งที่มันจะทำ มันไม่เปลี่ยนแปลงอะไรเลย แม้แต่การแจ้งเตือนชั่วคราว"
+        },
+        "ask": {
+          "label": "ถาม",
+          "sentence": "AutoObserve เตรียมทุกขั้นตอนและถามก่อนการเปลี่ยนแปลงแต่ละครั้ง แตะเพียงครั้งเดียว"
+        },
+        "auto": {
+          "label": "อัตโนมัติ",
+          "sentence": "AutoObserve ดูแลการแจ้งเตือนของคุณให้มีสุขภาพดีได้เองและบอกคุณ พร้อม Undo: การแจ้งเตือนชั่วคราว การสลับสถานะเหตุการณ์ขัดข้อง การระงับการเรียกเวรที่ส่งเสียงรบกวน การแก้ไขการส่งการแจ้งเตือน การเปลี่ยนแปลงเส้นทางข้อมูลของคุณ (ไปป์ไลน์ ตัวเก็บข้อมูล) ต้องมีความมั่นใจของมันและคำยืนยันจากคน สิ่งใดก็ตามที่อาจทำให้ข้อมูลสูญหายจะถามเสมอ"
+        },
+        "full": {
+          "label": "อัตโนมัติเต็มรูปแบบ",
+          "sentence": "AutoObserve ยังเปลี่ยนแปลงเส้นทางข้อมูลของคุณเมื่อ它具有ความมั่นใจและการจำลองผ่านไปด้วยดี สิ่งใดก็ตามที่อาจทำให้ข้อมูลสูญหายยังคงถาม"
+        }
+      },
+      "setBy": "ตั้งเป็น {mode} โดย {name} เมื่อ {date}",
+      "changedElsewhere": "มีคนเปลี่ยนโหมดเป็น {mode} ระหว่างที่คุณกำลังแก้ไข บันทึกอีกครั้งเพื่อแทนที่ หรือเลือก ทิ้ง เพื่อเก็บของพวกเขาไว้",
+      "appliesOnResume": "มีผลเมื่อดำเนินการเปลี่ยนแปลงต่อ",
+      "noPermissionMode": "คุณต้องมีสิทธิ์ในการเปลี่ยนการตั้งค่าองค์กร",
+      "noPermissionPause": "คุณต้องมีสิทธิ์ดำเนินการกับ AutoObserve เพื่อหยุดชั่วคราว",
+      "pauseHelp": "หยุดการเปลี่ยนแปลงของ AutoObserve ทั้งหมดทันที คำขอที่เปิดอยู่จะถูกถอนออก การเปลี่ยนแปลงที่ทำไปแล้วยังคงมี Undo",
+      "pauseFromSlack": "คุณยังสามารถหยุดชั่วคราวจาก {product} ด้วย {command}",
+      "pauseButton": "หยุดการเปลี่ยนแปลงชั่วคราว",
+      "resumeButton": "ดำเนินการเปลี่ยนแปลงต่อ",
+      "pausedTitle": "การเปลี่ยนแปลงของ AutoObserve ถูกหยุดชั่วคราว",
+      "pausedFrom": "หยุดชั่วคราวโดย {name} เมื่อ {date}, {time}, จาก {source} AutoObserve ยังคงเฝ้าดูและบอกคุณถึงสิ่งที่เห็น มันไม่เปลี่ยนแปลงอะไรจนกว่าจะมีคนดำเนินการต่อ",
+      "pausedThroughApi": "หยุดชั่วคราวโดย {name} เมื่อ {date}, {time}, ผ่าน API AutoObserve ยังคงเฝ้าดูและบอกคุณถึงสิ่งที่เห็น มันไม่เปลี่ยนแปลงอะไรจนกว่าจะมีคนดำเนินการต่อ",
+      "pausedReason": "เหตุผล: {reason}",
+      "engineOff": "AutoObserve ถูกปิดสำหรับการติดตั้งใช้งานนี้",
+      "spansRegions": "AutoObserve จะไม่ทำการเปลี่ยนแปลงในขณะที่การติดตั้งใช้งานนี้ครอบคลุมหลายภูมิภาค โหมดถูกบันทึกไว้สำหรับทุกภูมิภาคและจะมีผลเมื่อทำงานในภูมิภาคเดียว",
+      "loadFailed": "ไม่สามารถโหลดการตั้งค่า AutoObserve ได้",
+      "saveFailed": "ไม่สามารถบันทึกการตั้งค่า AutoObserve ได้ โปรดลองอีกครั้ง",
+      "pausedToast": "หยุดการเปลี่ยนแปลงของ AutoObserve ชั่วคราวแล้ว",
+      "resumedToast": "ดำเนินการเปลี่ยนแปลงของ AutoObserve ต่อแล้ว",
+      "pauseDialog": {
+        "title": "หยุดการเปลี่ยนแปลงของ AutoObserve ชั่วคราวหรือไม่",
+        "body": "AutoObserve ยังคงเฝ้าดูและรายงาน แต่ไม่เปลี่ยนแปลงอะไรจนกว่าจะมีคนดำเนินการต่อ",
+        "openAsks": "ไม่มีคำขอที่เปิดอยู่ | คำขอที่เปิดอยู่ 1 รายการจะถูกถอนออก | คำขอที่เปิดอยู่ {count} รายการจะถูกถอนออก",
+        "applying": "การเปลี่ยนแปลงที่กำลังดำเนินอยู่ {count} รายการจะหยุดหลังจากเป้าหมายปัจจุบัน | การเปลี่ยนแปลงที่กำลังดำเนินอยู่ {count} รายการจะหยุดหลังจากเป้าหมายปัจจุบัน",
+        "countsUnknown": "คำขอที่เปิดอยู่จะถูกถอนออก การเปลี่ยนแปลงที่กำลังดำเนินอยู่จะหยุดหลังจากเป้าหมายปัจจุบัน",
+        "reason": "เหตุผล (ไม่บังคับ)",
+        "confirm": "หยุดชั่วคราว"
+      },
+      "resumeDialog": {
+        "title": "ดำเนินการเปลี่ยนแปลงของ AutoObserve ต่อหรือไม่",
+        "body": "AutoObserve กลับไปที่ {mode}: {sentence}",
+        "confirm": "ดำเนินการต่อ"
+      }
     },
     "cipherKeysPage": {
       "subtitle": "Encryption keys for sensitive fields",
@@ -32164,7 +32223,42 @@
       "deniedDesc": "การแจ้งเตือนเรียกเวรตั้งค่าเพียงครั้งเดียวสำหรับทั้งองค์กร โปรดขอสิทธิ์จากผู้ดูแลระบบขององค์กร",
       "failedTitle": "ไม่สามารถโหลดการตั้งค่าการแจ้งเตือนเรียกเวรได้",
       "failedDesc": "เกิดข้อผิดพลาดขณะโหลด โปรดลองอีกครั้งในอีกสักครู่",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "sources": {
+        "title": "แหล่งที่มาที่ไม่มีการเรียกเวร",
+        "helper": "AutoObserve ยังคงบันทึกเมื่อแหล่งที่มาเหล่านี้หยุด ลดลง หรือเพิ่มขึ้น แต่จะไม่เรียกเวรใครสำหรับสิ่งเหล่านี้ และจะไม่แสดงเป็นข้อค้นพบ ใช้สำหรับเทเลเมทรีของทดสอบ สเตจจิง และแล็ปท็อป",
+        "empty": "ไม่มีแหล่งที่มาที่ระบุไว้ AutoObserve สามารถเรียกเวรสำหรับแหล่งที่มาใดก็ได้",
+        "add": "เพิ่มแหล่งที่มา",
+        "matchBy": "จับคู่ตาม",
+        "value": "ค่า",
+        "confirm": "เพิ่ม",
+        "cancel": "ยกเลิก",
+        "remove": "นำออก {type} {value}",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "คลัสเตอร์",
+          "namespace": "เนมสเปซ",
+          "workload": "เวิร์กโหลดหรือบริการ",
+          "stream_prefix": "ชื่อสตรีมขึ้นต้นด้วย"
+        },
+        "placeholders": {
+          "cluster": "เช่น ชื่อคลัสเตอร์",
+          "namespace": "เช่น เนมสเปซ",
+          "workload": "เช่น ชื่อดีพลอยเมนต์หรือบริการ",
+          "stream_prefix": "เช่น จุดเริ่มต้นของชื่อสตรีม"
+        },
+        "suggestion": "จะมีการแจ้งเตือนเรียกเวร 1 ครั้งใน 28 วันที่ผ่านมา | จะมีการแจ้งเตือนเรียกเวร {count} ครั้งใน 28 วันที่ผ่านมา",
+        "loading": "กำลังโหลดแหล่งล่าสุด…",
+        "suggestionsFailed": "ไม่สามารถโหลดแหล่งล่าสุดได้ คุณยังสามารถพิมพ์ค่าได้",
+        "noSuggestions": "ไม่มีสิ่งที่ตรวจพบล่าสุดที่จะแนะนำ พิมพ์ค่า",
+        "errors": {
+          "empty": "ป้อนค่า",
+          "long": "ใช้ไม่เกิน 256 อักขระ",
+          "prefix": "ใช้อักขระอย่างน้อย 3 ตัว เพื่อให้คำนำหน้าไม่ตรงกับสตรีมส่วนใหญ่ของคุณ",
+          "duplicate": "แหล่งนี้อยู่ในรายการแล้ว"
+        },
+        "cap": "คุณสามารถระบุแหล่งได้สูงสุด 100 แหล่ง นำออกหนึ่งรายการเพื่อเพิ่มรายการอื่น"
+      }
     },
     "learning": {
       "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",

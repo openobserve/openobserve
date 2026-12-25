@@ -4957,6 +4957,7 @@
         "ai_chat_share": "Sohbetleri kuruluş içinde paylaşın ve başkalarının paylaştığı sohbetleri açın. Yetki verilene kadar yalnızca yöneticiler.",
         "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
         "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
+        "autoobserve": "List ve Get, bir rolün AutoObserve'ı görmesini sağlar. Create ise onaylamasına, yok saymasına, geri almasına ve duraklatmasına izin verir.",
         "llmObservability": "Kendi LLM uygulamalarınız için izleme, değerlendirme ve istemler. {product} için değil.",
         "mcp": "Harici yapay zeka istemcilerini ({clients}) MCP aracılığıyla bu kuruluşa bağlayın."
       },
@@ -14246,6 +14247,7 @@
       "servicenowPickSecret": "Bir gizli değer seçin",
       "servicenowSecretRequired": "Bir gizli değer seçin.",
       "servicenowUsernameColon": "Kullanıcı adı iki nokta üst üste (:) içeremez.",
+      "servicenowSecretAlone": "Tek bir gizli değeri tek başına, başka metin olmadan kullanın.",
       "usernameRequired": "Kullanıcı adı gereklidir",
       "passwordRequired": "Şifre gereklidir",
       "emailRecipients": "Alıcı E-posta Adresleri",
@@ -17880,6 +17882,63 @@
       "usageStreamHelp": "{org}’un kullanımını, sorgulayabileceğiniz kendi akışına yazar.",
       "settingsUpdated": "Kuruluş ayarları başarıyla güncellendi",
       "settingsSaveError": "Kuruluş ayarları kaydedilirken hata oluştu"
+    },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "AutoObserve'ın bu kuruluşta kendi başına ne kadar işlem yapabileceğini belirler. Her değişiklik önizlenir ve geri alınabilir.",
+      "modeLabel": "AutoObserve modu",
+      "defaultTag": "Varsayılan",
+      "modes": {
+        "advise": {
+          "label": "Öner",
+          "sentence": "AutoObserve size gördüklerini ve ne yapacağını söyler. Geçici bir uyarı bile olsa hiçbir şeyi değiştirmez."
+        },
+        "ask": {
+          "label": "Sor",
+          "sentence": "AutoObserve her adımı hazırlar ve her değişiklikten önce tek dokunuşla onay ister."
+        },
+        "auto": {
+          "label": "Otomatik",
+          "sentence": "AutoObserve, kendi başına uyarı sisteminizi sağlıklı tutar ve Geri Al ile size şunları bildirir: geçici uyarılar, vaka açma/kapama, gürültülü çağrıları bekletme, uyarı teslimatını düzeltme. Veri yolunuzdaki değişiklikler (işlem hatları, toplayıcılar) AutoObserve'ın kendinden emin olmasını ve bir kişinin onay vermesini gerektirir. Veri kaybına yol açabilecek her şey her zaman onay ister."
+        },
+        "full": {
+          "label": "Tam otopilot",
+          "sentence": "AutoObserve, kendinden emin olduğunda ve simülasyon temiz çıktığında veri yolunuzu da değiştirir. Veri kaybına yol açabilecek her şey yine de onay ister."
+        }
+      },
+      "setBy": "{name} tarafından {date} tarihinde {mode} olarak ayarlandı.",
+      "changedElsewhere": "Siz düzenlerken birisi modu {mode} olarak değiştirdi. Bunu değiştirmek için yeniden Kaydet'e, onlarınkini korumak için Vazgeç'e basın.",
+      "appliesOnResume": "Değişiklikler sürdürüldüğünde uygulanır.",
+      "noPermissionMode": "Kuruluş ayarlarını değiştirmek için izniniz olması gerekir.",
+      "noPermissionPause": "AutoObserve'ı duraklatmak için işlem yapma izniniz olması gerekir.",
+      "pauseHelp": "Tüm AutoObserve değişikliklerini bir anda durdurur. Açık istekler geri çekilir; yapılmış değişikliklerde Geri Al seçeneği korunur.",
+      "pauseFromSlack": "{product} üzerinden {command} ile de duraklatabilirsiniz.",
+      "pauseButton": "Değişiklikleri duraklat",
+      "resumeButton": "Değişiklikleri sürdür",
+      "pausedTitle": "AutoObserve değişiklikleri duraklatıldı",
+      "pausedFrom": "{name} tarafından {date}, {time} zamanında {source} üzerinden duraklatıldı. AutoObserve izlemeye devam eder ve gördüklerini size söyler; biri sürdürene kadar hiçbir şeyi değiştirmez.",
+      "pausedThroughApi": "{name} tarafından {date}, {time} zamanında API aracılığıyla duraklatıldı. AutoObserve izlemeye devam eder ve gördüklerini size söyler; biri sürdürene kadar hiçbir şeyi değiştirmez.",
+      "pausedReason": "Neden: {reason}",
+      "engineOff": "AutoObserve bu dağıtım için kapalı.",
+      "spansRegions": "Bu dağıtım birden fazla bölgeyi kapsadığı sürece AutoObserve değişiklik yapmaz. Mod her bölge için kaydedilir ve dağıtım tek bir bölgede çalışmaya başladığında uygulanır.",
+      "loadFailed": "AutoObserve ayarı yüklenemedi.",
+      "saveFailed": "AutoObserve ayarı kaydedilemedi. Tekrar deneyin.",
+      "pausedToast": "AutoObserve değişiklikleri duraklatıldı.",
+      "resumedToast": "AutoObserve değişiklikleri sürdürüldü.",
+      "pauseDialog": {
+        "title": "AutoObserve değişiklikleri duraklatılsın mı?",
+        "body": "AutoObserve izlemeye ve bildirmeye devam eder, ancak biri sürdürene kadar hiçbir şeyi değiştirmez.",
+        "openAsks": "Açık istek yok. | 1 açık istek geri çekilecek. | {count} açık istek geri çekilecek.",
+        "applying": "{count} devam eden değişiklik mevcut hedefini tamamladıktan sonra durur. | {count} devam eden değişiklik mevcut hedefini tamamladıktan sonra durur.",
+        "countsUnknown": "Açık istekler geri çekilir; devam eden bir değişiklik mevcut hedefini tamamladıktan sonra durur.",
+        "reason": "Neden (isteğe bağlı)",
+        "confirm": "Duraklat"
+      },
+      "resumeDialog": {
+        "title": "AutoObserve değişiklikleri sürdürülsün mü?",
+        "body": "AutoObserve {mode} moduna döner: {sentence}",
+        "confirm": "Sürdür"
+      }
     },
     "cipherKeysPage": {
       "subtitle": "Hassas alan değerlerini şifreleyen ve şifresini çözen anahtarlar",
@@ -32166,7 +32225,42 @@
       "deniedDesc": "Çağrı gönderme tüm kuruluş için bir kez ayarlanır. Erişim için bir kuruluş yöneticisinden isteyin.",
       "failedTitle": "Çağrı gönderme ayarı yüklenemedi",
       "failedDesc": "Yüklenirken bir sorun oluştu. Biraz sonra tekrar deneyin.",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "sources": {
+        "title": "Asla çağrı göndermeyen kaynaklar",
+        "helper": "AutoObserve bu kaynaklar durduğunda, düştüğünde veya yükseldiğinde yine de kayıt tutar, ancak onlar için kimseye asla çağrı göndermez ve bulgu olarak görünmezler. Test, staging ve dizüstü telemetrisi için kullanın.",
+        "empty": "Listelenen kaynak yok. AutoObserve herhangi bir kaynak için çağrı gönderebilir.",
+        "add": "Kaynak ekle",
+        "matchBy": "Eşleştirme ölçütü",
+        "value": "Değer",
+        "confirm": "Ekle",
+        "cancel": "İptal",
+        "remove": "{type} {value} kaldır",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "Küme",
+          "namespace": "Ad alanı",
+          "workload": "İş yükü veya hizmet",
+          "stream_prefix": "Akış adı şununla başlar"
+        },
+        "placeholders": {
+          "cluster": "ör. bir küme adı",
+          "namespace": "ör. bir ad alanı",
+          "workload": "ör. bir dağıtım veya hizmet adı",
+          "stream_prefix": "ör. bir akış adının başlangıcı"
+        },
+        "suggestion": "Son 28 günde bir kez çağrı gönderirdi | Son 28 günde {count} kez çağrı gönderirdi",
+        "loading": "Son kaynaklar yükleniyor…",
+        "suggestionsFailed": "Son kaynaklar yüklenemedi. Yine de bir değer yazabilirsiniz.",
+        "noSuggestions": "Önerilecek son bulgu yok. Bir değer yazın.",
+        "errors": {
+          "empty": "Bir değer girin.",
+          "long": "En fazla 256 karakter kullanın.",
+          "prefix": "Ön ekin akışlarınızın çoğuyla eşleşmemesi için en az 3 karakter kullanın.",
+          "duplicate": "Bu kaynak zaten listede."
+        },
+        "cap": "En fazla 100 kaynak listeleyebilirsiniz. Başka bir tane eklemek için birini kaldırın."
+      }
     },
     "learning": {
       "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",
