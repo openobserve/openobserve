@@ -343,6 +343,18 @@ export default class DashboardVariables {
     await popover.waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
   }
 
+  /**
+   * Pick several values of a multi-select variable, then close its dropdown.
+   * @param {string} variableName - Variable name
+   * @param {string[]} values - Option values to select, in order
+   */
+  async selectMultiValues(variableName, values) {
+    for (const value of values) {
+      await this.selectVariableOption(variableName, value);
+    }
+    await this.closeVariableDropdown(variableName);
+  }
+
   // Dynamic function to fill input by label
   // Usage: this function is used for select the variable value from dropdown
   // Dynamically fill input and select the same value from dropdown

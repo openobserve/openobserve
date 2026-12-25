@@ -134,6 +134,7 @@
       "dashboard-16395-go-to-logs-aggregate-where.spec.js",
       "dashboard-16808-org-switch-by-id.spec.js",
       "dashboard-16631-promql-table-drilldown-row.spec.js",
+      "dashboard-18523-drilldown-multiselect-new-tab.spec.js",
       "dashboard-16901-multi-query-empty-first.spec.js",
       "dashboard-16935-treemap.spec.js",
       "dashboard-2140-pin-after-move.spec.js",
