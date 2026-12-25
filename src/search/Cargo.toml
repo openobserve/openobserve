@@ -66,10 +66,3 @@ utoipa.workspace = true
 vortex = { workspace = true }
 vortex-btrblocks = { workspace = true }
 vortex-datafusion = { workspace = true }
-
-[dev-dependencies]
-criterion = { version = "0.5", default-features = false, features = ["rayon"] }
-
-[[bench]]
-name = "json_array_cut"
-harness = false
