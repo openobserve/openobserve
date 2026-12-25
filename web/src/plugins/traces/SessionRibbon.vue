@@ -83,9 +83,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :user-text="userText?.(bar.turn)"
           >
             <div
-              class="rounded-t-default relative min-w-0 flex-1 cursor-pointer transition-[height] duration-300 ease-out hover:brightness-110"
+              role="button"
+              tabindex="0"
+              :aria-label="
+                raw(`${t('traces.sessionDetail.turnLabel')} ${bar.index + turnOffset + 1}`)
+              "
+              :data-test="`session-ribbon-bar-${bar.index + turnOffset + 1}`"
+              class="rounded-t-default focus-visible:ring-accent relative min-w-0 flex-1 cursor-pointer transition-[height] duration-300 ease-out hover:brightness-110 focus-visible:ring-2 focus-visible:outline-none"
               :style="{ height: bar.pct + '%', background: bar.color }"
               @click="emit('jump', bar.index + turnOffset + 1)"
+              @keydown.enter.self.prevent="emit('jump', bar.index + turnOffset + 1)"
+              @keydown.space.self.prevent="emit('jump', bar.index + turnOffset + 1)"
             />
           </TurnPreviewCard>
         </div>
@@ -170,7 +178,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts" setup>
 import { ref, computed, watch, onUnmounted } from "vue";
-import { useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import TurnPreviewCard from "./TurnPreviewCard.vue";

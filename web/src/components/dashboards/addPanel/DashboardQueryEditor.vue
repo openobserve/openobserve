@@ -37,6 +37,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :key="index"
               :name="index"
               @click.stop
+              aria-keyshortcuts="F2"
+              @keydown.f2.self.prevent="startEditQueryName(index, tab)"
               :data-test="`dashboard-panel-query-tab-${index}`"
             >
               <!-- Box mirrors the display span (px-0.5, text-sm, OTab's gap-1.5,
@@ -75,6 +77,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <OTooltip :content="t('common.save')" />
                 </span>
               </span>
+              <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- mouse shortcut; F2 on the tab renames from the keyboard -->
               <span
                 v-else
                 @dblclick.stop.prevent="startEditQueryName(index, tab)"
@@ -258,6 +261,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div class="bg-border-default h-full w-1 transition-colors hover:bg-[orange]"></div>
             </template>
             <template #before>
+              <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- handles recent-query shortcut keys bubbling from the editor inside -->
               <div
                 ref="queryEditorBoxRef"
                 class="relative h-full w-full"

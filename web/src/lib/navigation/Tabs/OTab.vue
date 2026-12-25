@@ -34,6 +34,10 @@ const isReorderable = computed<boolean>(() => context?.value.reorderable ?? fals
 const isDraggable = computed<boolean>(() => isReorderable.value && !props.disableDrag);
 // Only a grip press arms a drag; it stops mousedown because the trigger selects on press, which would navigate away.
 const { arm: armDrag, isArmed: isDragArmed } = useDragHandle();
+const reorderKeys = computed<string | undefined>(() => {
+  if (!isDraggable.value) return undefined;
+  return isVertical.value ? "Shift+ArrowUp Shift+ArrowDown" : "Shift+ArrowLeft Shift+ArrowRight";
+});
 /** This tab is the one being dragged → dim it. */
 const isDragging = computed<boolean>(
   () => isReorderable.value && context?.value.draggingName === props.name,
@@ -167,6 +171,7 @@ const heightClasses = computed<string>(() => {
       :class="[baseClasses, stateClasses, heightClasses, isDragging ? 'opacity-40' : '']"
       :draggable="(isDraggable && isDragArmed()) || undefined"
       :data-otab-name="name"
+      :aria-keyshortcuts="reorderKeys"
       v-bind="$attrs"
     >
       <!-- Insertion line — shows where the dragged tab will land (before/after
@@ -185,7 +190,7 @@ const heightClasses = computed<string>(() => {
            hover, Gmail-style: at rest the gutter reads as ordinary padding.
            Dragging is armed only by pressing the grip; while the tab opts out
            (disableDrag, e.g. label editing) the grip stays mounted but inert so
-           nothing shifts. Decorative for AT — drag has no keyboard path. -->
+           nothing shifts. Decorative for AT — Shift with an arrow key is the keyboard path. -->
       <span
         v-if="isReorderable && !isDisabled"
         aria-hidden="true"

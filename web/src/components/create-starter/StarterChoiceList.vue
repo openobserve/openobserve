@@ -16,6 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <!-- The ways to start, one row each, the form last; arrow keys move between rows. -->
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only moves focus between the row buttons inside -->
   <div
     ref="listEl"
     class="flex flex-col gap-2"

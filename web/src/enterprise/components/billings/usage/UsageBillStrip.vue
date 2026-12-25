@@ -28,8 +28,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @keydown="onKeydown"
     >
       <OTooltip v-for="row in segments" :key="row.key" side="bottom" :delay="150" max-width="18rem">
+        <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events -- the tablist around the segments is the Tab stop; Left and Right choose a segment -->
         <div
           role="tab"
+          tabindex="-1"
           :aria-selected="row.key === selected"
           :aria-label="ariaLabelOf(row)"
           class="flex h-full min-w-1.5 items-center gap-1 overflow-hidden border-2 px-2 whitespace-nowrap transition-colors hover:brightness-95"

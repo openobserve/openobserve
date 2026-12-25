@@ -144,6 +144,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="logs-drilldown-card-no-data"
         />
         <template v-else>
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- mouse shortcut on a canvas; the card's field actions menu lists the same entries -->
           <div
             class="min-h-0 flex-1 cursor-pointer"
             data-test="logs-drilldown-card-plot"
@@ -200,6 +201,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="h-full"
         data-test="logs-drilldown-card-no-data"
       />
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- mouse shortcut on a canvas; the card's field actions menu lists the same entries -->
       <div
         v-else
         class="min-h-0 flex-1 cursor-pointer"

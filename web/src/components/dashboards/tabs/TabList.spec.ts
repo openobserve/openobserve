@@ -791,6 +791,16 @@ describe("TabList", () => {
   });
 
   describe("Inline rename", () => {
+    it.each([
+      [false, "tab2"],
+      [true, null],
+    ])("F2 on a focused tab renames it unless view only (%s)", async (viewOnly, editing) => {
+      wrapper = createWrapper({ viewOnly });
+      await wrapper.find('[data-test="dashboard-tab-tab2"]').trigger("keydown", { key: "F2" });
+      await flushPromises();
+      expect(wrapper.vm.editingTabId ?? null).toBe(editing);
+    });
+
     it("should show a rename input for the tab being edited", async () => {
       wrapper = createWrapper();
 

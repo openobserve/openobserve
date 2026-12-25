@@ -21,8 +21,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="panel-sidebar-root"
   >
     <div
+      role="button"
+      tabindex="0"
+      aria-expanded="false"
+      @keydown.enter.prevent="toggleSidebar"
+      @keydown.space.prevent="toggleSidebar"
       v-if="!isOpen"
-      class="flex h-full w-12.5 cursor-pointer flex-col items-center justify-start overflow-y-auto"
+      class="focus-visible:ring-focus-ring-accent flex h-full w-12.5 cursor-pointer flex-col items-center justify-start overflow-y-auto focus-visible:ring-2 focus-visible:ring-inset"
       data-test="panel-sidebar-header-collapsed"
       @click="toggleSidebar"
     >

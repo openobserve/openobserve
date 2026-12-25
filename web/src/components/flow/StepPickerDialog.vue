@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   Purely presentational: the pipeline editor passes the addable `items` and handles the
   chosen one.
 
-  ANCHORED, NOT MODAL. It used to be a centred ODialog, which pulled the eye
+  ANCHORED, NOT CENTRED. It used to be a centred ODialog, which pulled the eye
   away from the node being extended and dimmed the graph you were reasoning
   about. It now opens AT the click, so the choice happens where the work is.
   `anchor` is a viewport point (usually the click coords); with none it falls
@@ -40,19 +40,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     }
 
   Emits `pick(item)` when a row is clicked and `close` when dismissed
-  (outside click or Escape).
+  (outside click or Escape). Focus is trapped inside and returns to the opener.
 -->
 <template>
-  <Teleport to="body">
-    <!-- Transparent click-catcher: dismisses on outside click without dimming
-         the canvas, so the graph stays readable while choosing. -->
-    <div class="fixed inset-0 z-6000" :data-test="testPrefix + '-backdrop'" @click="emit('close')">
-      <div
-        class="rounded-surface border-border-default bg-card-bg absolute top-[var(--sp-y)] left-[var(--sp-x)] flex max-h-96 w-80 flex-col overflow-hidden border shadow-lg"
+  <!-- Reka's primitives, not ODialog, which is always centred over a dimmed page. -->
+  <DialogRoot :open="true" @update:open="emit('close')">
+    <DialogPortal>
+      <!-- Transparent click-catcher: dismisses on outside click without dimming
+           the canvas, so the graph stays readable while choosing. -->
+      <DialogOverlay
+        class="fixed inset-0 z-6000"
+        :data-test="testPrefix + '-backdrop'"
+        @click="emit('close')"
+      />
+      <!-- The overlay's click dismisses; closing on pointerdown would hand that click to the canvas. -->
+      <DialogContent
+        class="rounded-surface border-border-default bg-card-bg fixed top-[var(--sp-y)] left-[var(--sp-x)] flex max-h-96 w-80 flex-col overflow-hidden border shadow-lg outline-none"
         :style="{ '--sp-x': panelX + 'px', '--sp-y': panelY + 'px' }"
         :data-test="testPrefix + '-dialog'"
-        @click.stop
+        :aria-describedby="undefined"
+        @interact-outside.prevent
       >
+        <DialogTitle class="sr-only">{{ t("synthetics.journey.addMenu.addStep") }}</DialogTitle>
         <div class="shrink-0 p-2">
           <OSearchInput
             ref="searchRef"
@@ -96,13 +105,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div v-else class="text-text-secondary py-8 text-center text-sm">
           {{ emptyText }}
         </div>
-      </div>
-    </div>
-  </Teleport>
+      </DialogContent>
+    </DialogPortal>
+  </DialogRoot>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
+import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
@@ -167,12 +177,6 @@ const panelY = computed(() => {
   const y = below + PANEL_H > window.innerHeight && flipped > GAP ? flipped : below;
   return Math.max(GAP, Math.min(y, window.innerHeight - PANEL_H - GAP));
 });
-
-const onKeydown = (e: KeyboardEvent) => {
-  if (e.key === "Escape") emit("close");
-};
-onMounted(() => document.addEventListener("keydown", onKeydown));
-onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
 
 const search = ref("");
 const filtered = computed(() => {

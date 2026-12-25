@@ -41,9 +41,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- Read-only display branch (edit mode, secret present, not editing): pure
          UI outside the form (R1) — not an editable field. -->
     <div v-else>
-      <label class="mb-3 flex">
+      <span class="mb-3 flex">
         <b>{{ t("cipherKey.secret") }}</b>
-      </label>
+      </span>
       <pre class="border-border-default mb-1.25 border p-1.25 [text-wrap:auto] break-words">{{
         localValue
       }}</pre>

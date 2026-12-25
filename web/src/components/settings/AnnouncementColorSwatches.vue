@@ -15,6 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -- roving tabindex: the radios inside take focus, not the group -->
   <div
     class="flex flex-wrap items-center gap-2"
     role="radiogroup"

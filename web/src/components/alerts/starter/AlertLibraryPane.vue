@@ -19,6 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   A row click opens the form prefilled; ticked rows go to the host's bulk add.
 -->
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only records that the user has interacted; the controls inside do the work -->
   <div
     class="flex min-h-0 flex-col gap-2"
     data-test="alert-starter-library-pane"
@@ -582,8 +583,10 @@ const observer =
         markSeen([...now]);
       });
 const observeRow = (instance: unknown) => {
-  const el = (instance as { $el?: HTMLElement } | null)?.$el;
-  if (!el?.dataset) return;
+  // Development builds keep the row's leading template comment, so `$el` is then a text anchor.
+  const root = (instance as { $el?: HTMLElement | Text } | null)?.$el;
+  const el = root instanceof Text ? root.nextElementSibling : root;
+  if (!(el instanceof HTMLElement)) return;
   if (observer) observer.observe(el);
   else markSeen([el.dataset.entryId ?? ""]);
 };

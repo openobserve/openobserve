@@ -248,7 +248,7 @@ const openSelected = () => {
     v-model:open="popupOpen"
     size="xl"
     :show-close="false"
-    :aria-title="t('starterPacks.popup.title')"
+    :ariaTitle="t('starterPacks.popup.title')"
     data-test="starter-pack-popup"
   >
     <div class="-mx-dialog-content-px -my-dialog-content-py h-180 max-h-[calc(90vh-0.125rem)]">

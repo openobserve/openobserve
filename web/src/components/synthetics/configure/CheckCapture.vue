@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, useId } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import type { BrowserCheck } from "@/types/synthetics";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
@@ -24,6 +24,7 @@ const props = defineProps<{ check: BrowserCheck }>();
 const emit = defineEmits<{ "update:check": [value: BrowserCheck] }>();
 
 const { t } = useI18nTyped();
+const screenshotId = useId();
 
 const captureOptions = computed(() => [
   { label: t("synthetics.capture.options.always"), value: "always" },
@@ -62,10 +63,11 @@ const screenshotDescription = computed(() => {
     </div>
     <div class="flex flex-col gap-4 px-3 py-2">
       <div class="flex items-center gap-4">
-        <label class="text-text-body w-24 shrink-0 text-sm font-medium">{{
+        <label :for="screenshotId" class="text-text-body w-24 shrink-0 text-sm font-medium">{{
           t("synthetics.capture.screenshot")
         }}</label>
         <OSelect
+          :id="screenshotId"
           v-model="screenshot"
           :options="captureOptions"
           class="w-40!"

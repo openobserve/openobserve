@@ -190,10 +190,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   >
                     <template v-for="group in groupedFilteredMetricStreams.groups" :key="group.id">
                       <template v-if="group.streams.length > 0">
+                        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- mouse shortcut for the stretched toggle button inside, which is a Tab stop -->
                         <div
                           class="bg-section-header-bg border-border-default sticky top-0 z-10 flex cursor-pointer items-center justify-between border-b border-solid px-2 py-1.5"
                           @click="toggleGroupCollapse(group.id)"
                         >
+                          <!-- Stretched over the row for the keyboard only; its click bubbles to the row's own handler. -->
+                          <button
+                            type="button"
+                            class="rounded-default focus-visible:ring-accent pointer-events-none absolute inset-0 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+                            :aria-label="t(group.labelKey)"
+                            :aria-expanded="!collapsedGroups.has(group.id)"
+                            data-test="telemetry-correlation-metric-group-toggle"
+                          />
                           <div
                             class="text-2xs flex items-center gap-1.5 font-bold tracking-[0.05em] uppercase opacity-75"
                           >
@@ -233,6 +242,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             </OButton>
                           </div>
                         </div>
+                        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the row click is a mouse shortcut; the checkbox inside is the keyboard control -->
                         <div
                           v-for="stream in group.streams"
                           v-show="!collapsedGroups.has(group.id)"
@@ -243,6 +253,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         >
                           <div class="flex shrink-0 items-center">
                             <OCheckbox
+                              :aria-label="raw(stream.stream_name)"
                               :model-value="
                                 selectedMetricStreams.some(
                                   (s) => s.stream_name === stream.stream_name,
@@ -823,10 +834,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
                   <template v-for="group in groupedFilteredMetricStreams.groups" :key="group.id">
                     <template v-if="group.streams.length > 0">
+                      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- mouse shortcut for the stretched toggle button inside, which is a Tab stop -->
                       <div
                         class="bg-section-header-bg border-border-default sticky top-0 z-10 flex cursor-pointer items-center justify-between border-b border-solid px-2 py-1.5"
                         @click="toggleGroupCollapse(group.id)"
                       >
+                        <!-- Stretched over the row for the keyboard only; its click bubbles to the row's own handler. -->
+                        <button
+                          type="button"
+                          class="rounded-default focus-visible:ring-accent pointer-events-none absolute inset-0 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+                          :aria-label="t(group.labelKey)"
+                          :aria-expanded="!collapsedGroups.has(group.id)"
+                          data-test="telemetry-correlation-metric-group-toggle"
+                        />
                         <div
                           class="text-2xs flex items-center gap-1.5 font-bold tracking-[0.05em] uppercase opacity-75"
                         >
@@ -864,6 +884,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           </OButton>
                         </div>
                       </div>
+                      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the row click is a mouse shortcut; the checkbox inside is the keyboard control -->
                       <div
                         v-for="stream in group.streams"
                         v-show="!collapsedGroups.has(group.id)"
@@ -874,6 +895,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       >
                         <div class="flex shrink-0 items-center">
                           <OCheckbox
+                            :aria-label="raw(stream.stream_name)"
                             :model-value="
                               selectedMetricStreams.some(
                                 (s) => s.stream_name === stream.stream_name,
@@ -1391,6 +1413,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <div class="flex shrink-0 items-center">
                 <OCheckbox
+                  :aria-label="raw(stream.stream_name)"
                   :model-value="
                     selectedMetricStreams.some((s) => s.stream_name === stream.stream_name)
                   "

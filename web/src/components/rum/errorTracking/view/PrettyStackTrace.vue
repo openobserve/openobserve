@@ -134,8 +134,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <!-- eslint-enable local/no-hardcoded-px -->
           <!-- Frame header - clickable -->
           <div
-            class="frame-header hover:bg-surface-subtle cursor-pointer !px-4 px-3 !py-3 py-2 transition-all duration-200 ease-in-out"
+            role="button"
+            tabindex="0"
+            :aria-expanded="isFrameExpanded(traceIndex, 0)"
+            class="frame-header hover:bg-surface-subtle focus-visible:ring-accent cursor-pointer !px-4 px-3 !py-3 py-2 transition-all duration-200 ease-in-out focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
             @click="toggleFrame(traceIndex, 0)"
+            @keydown.enter.self.prevent="toggleFrame(traceIndex, 0)"
+            @keydown.space.self.prevent="toggleFrame(traceIndex, 0)"
           >
             <div class="frame-header-content flex items-center gap-2">
               <OIcon
@@ -210,9 +215,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <!-- eslint-disable local/no-hardcoded-px -- hairline: a 1-device-pixel top rule must not scale with text or it smears at fractional zoom -->
           <div
             v-if="!expandedTraces[traceIndex]"
-            class="show-more-button hover:bg-surface-subtle flex cursor-pointer items-center gap-1.5 !px-4 px-3 !py-2.5 py-2 text-xs font-medium transition-all duration-200 ease-in-out"
+            role="button"
+            tabindex="0"
+            class="show-more-button hover:bg-surface-subtle focus-visible:ring-accent flex cursor-pointer items-center gap-1.5 !px-4 px-3 !py-2.5 py-2 text-xs font-medium transition-all duration-200 ease-in-out focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
             :style="{ 'border-top': `1px solid ${borderColor}` }"
             @click="showFrames(traceIndex)"
+            @keydown.enter.self.prevent="showFrames(traceIndex)"
+            @keydown.space.self.prevent="showFrames(traceIndex)"
           >
             <!-- eslint-enable local/no-hardcoded-px -->
             <OIcon name="expand-more" size="xs" class="me-1" />
@@ -233,9 +242,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- eslint-enable local/no-hardcoded-px -->
               <!-- Frame header - clickable -->
               <div
-                class="collapsed-frame-header hover:bg-surface-subtle cursor-pointer !px-4 px-3 !py-2.5 py-1 transition-all duration-200 ease-in-out"
+                role="button"
+                tabindex="0"
+                :aria-expanded="isFrameExpanded(traceIndex, frameIndex + 1)"
+                class="collapsed-frame-header hover:bg-surface-subtle focus-visible:ring-accent cursor-pointer !px-4 px-3 !py-2.5 py-1 transition-all duration-200 ease-in-out focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                 :style="{ 'background-color': backgroundColor }"
                 @click="toggleFrame(traceIndex, frameIndex + 1)"
+                @keydown.enter.self.prevent="toggleFrame(traceIndex, frameIndex + 1)"
+                @keydown.space.self.prevent="toggleFrame(traceIndex, frameIndex + 1)"
               >
                 <div class="collapsed-frame-content flex items-center gap-2">
                   <OIcon

@@ -115,6 +115,7 @@ const onKeydown = (event: KeyboardEvent) => {
     data-test="k8s2-palette"
     @update:open="emit('update:open', $event)"
   >
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only listens to keys bubbling from the controls inside, which hold the focus -->
     <div class="flex flex-col gap-2" @keydown="onKeydown">
       <OSearchInput
         v-model="query"
@@ -152,6 +153,7 @@ const onKeydown = (event: KeyboardEvent) => {
             :class="entry.index === active ? 'bg-dropdown-item-hover-bg' : ''"
             :data-test="`k8s2-palette-item-${entry.index}`"
             @mouseenter="active = entry.index"
+            @focus="active = entry.index"
             @click="choose(entry.item)"
           >
             <OIcon

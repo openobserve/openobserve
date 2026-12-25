@@ -620,6 +620,29 @@ describe("MonitorTable", () => {
     });
   });
 
+  describe("history strip", () => {
+    it("shows the latest tick on focus and steps with Left and Right", async () => {
+      const history = ["09:00", "10:00", "11:00"].map((hour) => ({
+        hour,
+        nextHour: "later",
+        status: "up",
+        avgMs: null,
+        checks: [],
+      }));
+      wrapper = mountMonitorTable({ data: [{ ...mockMonitorList[0], history }] });
+      const strip = wrapper.get('[data-test="monitor-table-history"]');
+      const tip = () => wrapper.get('[role="status"]').text();
+
+      await strip.trigger("focus");
+      expect(tip()).toContain("11:00");
+      await strip.trigger("keydown", { key: "ArrowLeft" });
+      expect(tip()).toContain("10:00");
+      await strip.trigger("keydown", { key: "ArrowRight" });
+      await strip.trigger("keydown", { key: "ArrowRight" });
+      expect(tip()).toContain("11:00");
+    });
+  });
+
   // ── Per-row toggle/trigger spinners ───────────────────────────────────
 
   describe("per-row loading spinners", () => {

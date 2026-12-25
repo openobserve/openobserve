@@ -91,7 +91,7 @@ const emit = defineEmits<{
   "row-click": [row: any, event: MouseEvent];
   "row-dblclick": [row: any, event: MouseEvent];
   "row-auxclick": [row: any, event: MouseEvent];
-  "row-mouseenter": [row: any, event: MouseEvent];
+  "row-mouseenter": [row: any, event: MouseEvent | FocusEvent];
   "row-mouseleave": [row: any];
   "cell-click": [params: { columnId: string; row: any; value: any }];
   "cell-contextmenu": [params: { columnId: string; row: any; value: any }];
@@ -283,7 +283,7 @@ const headingColspan = computed(
       @row-click="(row: any, evt: MouseEvent) => emit('row-click', row, evt)"
       @row-dblclick="(row: any, evt: MouseEvent) => emit('row-dblclick', row, evt)"
       @row-auxclick="(row: any, evt: MouseEvent) => emit('row-auxclick', row, evt)"
-      @row-mouseenter="(row: any, evt: MouseEvent) => emit('row-mouseenter', row, evt)"
+      @row-mouseenter="(row: any, evt: MouseEvent | FocusEvent) => emit('row-mouseenter', row, evt)"
       @row-mouseleave="(row: any) => emit('row-mouseleave', row)"
       @cell-click="emit('cell-click', $event)"
       @cell-contextmenu="emit('cell-contextmenu', $event)"
@@ -349,7 +349,9 @@ const headingColspan = computed(
         @row-click="(row: any, evt: MouseEvent) => emit('row-click', row, evt)"
         @row-dblclick="(row: any, evt: MouseEvent) => emit('row-dblclick', row, evt)"
         @row-auxclick="(row: any, evt: MouseEvent) => emit('row-auxclick', row, evt)"
-        @row-mouseenter="(row: any, evt: MouseEvent) => emit('row-mouseenter', row, evt)"
+        @row-mouseenter="
+          (row: any, evt: MouseEvent | FocusEvent) => emit('row-mouseenter', row, evt)
+        "
         @row-mouseleave="(row: any) => emit('row-mouseleave', row)"
         @cell-click="emit('cell-click', $event)"
         @cell-contextmenu="emit('cell-contextmenu', $event)"
@@ -418,7 +420,7 @@ const headingColspan = computed(
       @row-click="(row: any, evt: MouseEvent) => emit('row-click', row, evt)"
       @row-dblclick="(row: any, evt: MouseEvent) => emit('row-dblclick', row, evt)"
       @row-auxclick="(row: any, evt: MouseEvent) => emit('row-auxclick', row, evt)"
-      @row-mouseenter="(row: any, evt: MouseEvent) => emit('row-mouseenter', row, evt)"
+      @row-mouseenter="(row: any, evt: MouseEvent | FocusEvent) => emit('row-mouseenter', row, evt)"
       @row-mouseleave="(row: any) => emit('row-mouseleave', row)"
       @cell-click="emit('cell-click', $event)"
       @cell-contextmenu="emit('cell-contextmenu', $event)"

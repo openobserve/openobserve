@@ -528,6 +528,16 @@ describe("EnterpriseUpgradeDialog", () => {
       expect(openSpy).toHaveBeenCalledWith("https://o2.ws/sso", "_blank");
     });
 
+    it.each(["keydown.enter", "keydown.space"])(
+      "opens a focused feature item on %s",
+      async (key) => {
+        const item = createWrapper().get('[data-test="enterprise-upgrade-feature-item"]');
+        expect(item.attributes()).toMatchObject({ role: "button", tabindex: "0" });
+        await item.trigger(key);
+        expect(openSpy).toHaveBeenCalledWith("https://o2.ws/sso", "_blank");
+      },
+    );
+
     const autobotCard = (wrapper: ReturnType<typeof createWrapper>) =>
       wrapper
         .findAll('[data-test="enterprise-upgrade-feature-item"]')

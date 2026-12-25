@@ -40,13 +40,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <EdgeLabelRenderer v-if="data?.label">
     <!-- Vue Flow gives edge coordinates in px, so the label offset derived from them is px too. -->
     <div
-      class="text-status-error-text pointer-events-auto absolute top-0 left-0 z-10 [transform:var(--fleet-edge-at)] text-xs font-medium whitespace-nowrap tabular-nums"
+      role="button"
+      tabindex="0"
+      class="text-status-error-text rounded-default focus-visible:ring-focus-ring-accent pointer-events-auto absolute top-0 left-0 z-10 [transform:var(--fleet-edge-at)] text-xs font-medium whitespace-nowrap tabular-nums focus-visible:ring-2 focus-visible:outline-none"
       :class="data.dimmed ? 'opacity-30' : ''"
       :style="{
         '--fleet-edge-at': `translate(0.25rem, -50%) translate(${targetX}px, ${targetY}px)`,
       }"
       :data-test="`fleet-flow-edge-${id}-label`"
       @click="clickEdge"
+      @keydown.enter.prevent="pressEdge"
+      @keydown.space.prevent="pressEdge"
     >
       {{ data.label }}
     </div>
@@ -88,10 +92,14 @@ const path = computed(() =>
 );
 
 // Labels render outside the edge's SVG group, where Vue Flow listens for edge clicks.
-function clickEdge(event: MouseEvent) {
-  hitEl.value?.dispatchEvent(
-    new MouseEvent("click", { bubbles: true, clientX: event.clientX, clientY: event.clientY }),
-  );
+function clickEdge({ clientX, clientY }: Pick<MouseEvent, "clientX" | "clientY">) {
+  hitEl.value?.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX, clientY }));
+}
+
+// The details popover opens at the event's point, and a key press has none.
+function pressEdge(event: KeyboardEvent) {
+  const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  clickEdge({ clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 });
 }
 </script>
 

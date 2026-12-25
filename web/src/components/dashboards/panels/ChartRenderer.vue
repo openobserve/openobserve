@@ -15,6 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- hover crosshair and right-click shortcut; a dashboard panel's own menu offers the Data view and Create alert from the keyboard -->
   <div
     data-test="chart-renderer"
     ref="chartRef"

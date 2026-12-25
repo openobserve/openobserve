@@ -40,8 +40,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <!-- Collapsed field list bar -->
         <div
+          role="button"
+          tabindex="0"
+          aria-expanded="false"
+          @keydown.enter.prevent="collapseFieldList"
+          @keydown.space.prevent="collapseFieldList"
           v-if="!dashboardPanelData.layout.showFieldList && !isMobile"
-          class="bg-surface-panel! border-border-default flex h-full w-12.5 shrink-0 cursor-pointer flex-col items-center justify-start overflow-y-auto border-e"
+          class="focus-visible:ring-focus-ring-accent bg-surface-panel! border-border-default flex h-full w-12.5 shrink-0 cursor-pointer flex-col items-center justify-start overflow-y-auto border-e focus-visible:ring-2 focus-visible:ring-inset"
           data-test="panel-editor-field-list-sidebar-collapsed"
           @click="collapseFieldList"
         >
@@ -549,8 +554,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <!-- Collapsed field list bar for custom chart -->
         <div
+          role="button"
+          tabindex="0"
+          aria-expanded="false"
+          @keydown.enter.prevent="collapseFieldList"
+          @keydown.space.prevent="collapseFieldList"
           v-if="!dashboardPanelData.layout.showFieldList && !isMobile"
-          class="bg-surface-panel! border-border-default flex h-full w-12.5 shrink-0 cursor-pointer flex-col items-center justify-start overflow-y-auto border-e"
+          class="focus-visible:ring-focus-ring-accent bg-surface-panel! border-border-default flex h-full w-12.5 shrink-0 cursor-pointer flex-col items-center justify-start overflow-y-auto border-e focus-visible:ring-2 focus-visible:ring-inset"
           data-test="panel-editor-field-list-sidebar-collapsed"
           @click="collapseFieldList"
         >

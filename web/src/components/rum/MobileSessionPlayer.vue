@@ -384,6 +384,15 @@ function skip(direction: "forward" | "backward") {
   emit("seek-request", Math.max(0, Math.min(timelineMs.value, displayMs.value + delta)));
 }
 
+function onBarKeydown(event: KeyboardEvent) {
+  if (event.key === "ArrowLeft" || event.key === "ArrowDown") skip("backward");
+  else if (event.key === "ArrowRight" || event.key === "ArrowUp") skip("forward");
+  else if (event.key === "Home") emit("seek-request", 0);
+  else if (event.key === "End") emit("seek-request", timelineMs.value);
+  else return;
+  event.preventDefault();
+}
+
 function onBarClick(e: MouseEvent) {
   if (!(timelineMs.value > 0)) return;
   const bar = e.currentTarget as HTMLElement;
@@ -571,7 +580,15 @@ defineExpose({ seekTo, play, pause, playbackState });
       <!-- Controls, matching the browser session player. -->
       <div class="px-3 pt-2 pb-3">
         <div
-          class="bg-card-glass-border relative mt-2 mb-3 h-1.25 w-full cursor-pointer"
+          class="bg-card-glass-border focus-visible:ring-accent relative mt-2 mb-3 h-1.25 w-full cursor-pointer focus-visible:ring-2 focus-visible:outline-none"
+          role="slider"
+          tabindex="0"
+          :aria-label="t('rum.seek')"
+          aria-valuemin="0"
+          :aria-valuemax="Math.round(timelineMs)"
+          :aria-valuenow="Math.round(displayMs)"
+          :aria-valuetext="`${formatReplayTime(displayMs)} / ${formatReplayTime(timelineMs)}`"
+          @keydown="onBarKeydown"
           data-test="rum-mobile-replay-playback-bar"
           @click="onBarClick"
         >
@@ -603,30 +620,33 @@ defineExpose({ seekTo, play, pause, playbackState });
 
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-2">
-            <OIcon
-              name="replay-10"
-              size="md"
-              class="text-text-body hover:text-accent cursor-pointer"
-              :aria-label="t('rum.seek')"
+            <button
+              type="button"
+              class="focus-visible:ring-accent text-text-body hover:text-accent inline-flex shrink-0 cursor-pointer rounded-full align-middle focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+              :aria-label="raw(`${t('rum.seek')} -${SKIP_SECONDS} s`)"
               data-test="rum-mobile-replay-back-btn"
               @click="skip('backward')"
-            />
-            <OIcon
-              :name="playing ? 'pause-circle-filled' : 'play-circle-filled'"
-              size="lg"
-              class="text-text-body hover:text-accent cursor-pointer"
+            >
+              <OIcon name="replay-10" size="md" />
+            </button>
+            <button
+              type="button"
+              class="focus-visible:ring-accent text-text-body hover:text-accent inline-flex shrink-0 cursor-pointer rounded-full align-middle focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
               :aria-label="playing ? t('common.pause') : t('common.play')"
               data-test="rum-mobile-replay-play-btn"
               @click="togglePlay"
-            />
-            <OIcon
-              name="forward-10"
-              size="md"
-              class="text-text-body hover:text-accent cursor-pointer"
-              :aria-label="t('rum.seek')"
+            >
+              <OIcon :name="playing ? 'pause-circle-filled' : 'play-circle-filled'" size="lg" />
+            </button>
+            <button
+              type="button"
+              class="focus-visible:ring-accent text-text-body hover:text-accent inline-flex shrink-0 cursor-pointer rounded-full align-middle focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+              :aria-label="raw(`${t('rum.seek')} +${SKIP_SECONDS} s`)"
               data-test="rum-mobile-replay-forward-btn"
               @click="skip('forward')"
-            />
+            >
+              <OIcon name="forward-10" size="md" />
+            </button>
             <span
               class="text-text-body ms-2 whitespace-nowrap tabular-nums"
               data-test="rum-mobile-replay-time"

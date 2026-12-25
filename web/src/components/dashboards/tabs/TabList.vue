@@ -32,7 +32,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :key="tab.tabId"
         :name="tab.tabId"
         :disable-drag="editingTabId === tab.tabId"
+        :aria-keyshortcuts="canRename ? 'F2' : undefined"
         @click.stop
+        @keydown.f2.self.prevent="canRename ? startRename(tab) : undefined"
         :data-test="`dashboard-tab-${tab.tabId}`"
       >
         <!-- Display and edit share ONE row. Affordances are Gmail-style quiet:
@@ -59,6 +61,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               ref="renameInputRef"
               v-model="editingName"
               type="text"
+              :aria-label="t('dashboard.editTab')"
               size="1"
               :maxlength="60"
               class="text-tabs-active-text col-start-1 row-start-1 w-full min-w-0 bg-transparent px-0.5 text-sm outline-none"
@@ -72,6 +75,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @blur="commitRename(tab)"
             />
           </span>
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- mouse shortcut; F2 on the tab renames from the keyboard -->
           <span
             v-else
             class="min-w-0 flex-1 overflow-hidden px-0.5 text-ellipsis whitespace-nowrap"

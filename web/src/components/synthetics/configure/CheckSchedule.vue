@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, useId, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type { BrowserCheck, BrowserCheckSchedule } from "@/types/synthetics";
 import { getCronIntervalDifferenceInSeconds } from "@/utils/queryUtils";
@@ -38,6 +38,7 @@ const props = defineProps<{
 const emit = defineEmits<{ "update:check": [value: BrowserCheck] }>();
 
 const { t } = useI18nTyped();
+const frequencyLabelId = useId();
 const prefill = useSyntheticPrefillView();
 const prefillView = computed(() => prefill?.value ?? null);
 
@@ -225,10 +226,11 @@ const startTime = computed({
       <div class="flex flex-wrap items-end gap-8">
         <!-- Frequency -->
         <div>
-          <label class="text-text-body mb-1 block text-sm font-medium">
+          <span :id="frequencyLabelId" class="text-text-body mb-1 block text-sm font-medium">
             {{ t("synthetics.scheduleAlert.frequency") }}
-          </label>
+          </span>
           <OToggleGroup
+            :aria-labelledby="frequencyLabelId"
             v-model="frequencyPreset"
             type="single"
             data-test="synthetics-check-schedule-frequency-toggle"

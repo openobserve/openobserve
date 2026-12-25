@@ -25,9 +25,9 @@
             <LeftJoinSvg class="h-4" />
             <span class="text-compact font-semibold">{{ t("dashboard.addJoinPopUp.join") }}</span>
           </div>
-          <label class="text-2xs text-text-secondary font-semibold tracking-wider uppercase">{{
+          <span class="text-2xs text-text-secondary font-semibold tracking-wider uppercase">{{
             t("dashboard.addJoinPopUp.joiningStream")
-          }}</label>
+          }}</span>
           <OSelect
             v-if="isDashboard"
             :model-value="currentStreamType"
@@ -42,6 +42,7 @@
             :options="[]"
             disabled
             data-test="dashboard-config-panel-join-from"
+            :aria-label="t('dashboard.addJoinPopUp.joiningStream')"
           />
         </div>
 
@@ -80,9 +81,9 @@
             <RightJoinSvg class="h-4" />
             <span class="text-compact font-semibold">{{ t("dashboard.addJoinPopUp.on") }}</span>
           </div>
-          <label class="text-2xs text-text-secondary font-semibold tracking-wider uppercase">{{
+          <span class="text-2xs text-text-secondary font-semibold tracking-wider uppercase">{{
             t("dashboard.addJoinPopUp.onStream")
-          }}</label>
+          }}</span>
           <OSelect
             v-if="isDashboard"
             :model-value="listType ?? joinStreamType"
@@ -98,6 +99,7 @@
             :loading="streamsLoading"
             searchable
             data-test="dashboard-config-panel-join-to"
+            :aria-label="t('dashboard.addJoinPopUp.onStream')"
           />
         </div>
       </div>

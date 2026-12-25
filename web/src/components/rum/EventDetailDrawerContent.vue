@@ -296,9 +296,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <div
                   v-for="item in relatedResources"
                   :key="item[`${item.type}_id`] || item.id"
-                  class="bg-surface-accent rounded-default hover:bg-interactive-hover-bg mb-1 cursor-pointer p-1.5 transition-colors"
+                  role="button"
+                  tabindex="0"
+                  class="bg-surface-accent rounded-default hover:bg-interactive-hover-bg focus-visible:ring-accent mb-1 cursor-pointer p-1.5 transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                   data-test="related-resource-item"
                   @click="viewResourceDetails(item)"
+                  @keydown.enter.self.prevent="viewResourceDetails(item)"
+                  @keydown.space.self.prevent="viewResourceDetails(item)"
                 >
                   <!-- Event Type Badge -->
                   <div class="mb-0.5 flex items-center">

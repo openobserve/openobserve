@@ -656,8 +656,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           "
           class="flex items-center gap-2 max-md:order-last max-md:basis-full max-md:justify-center"
         >
-          <label class="font-bold whitespace-nowrap">{{ t("common.noOfRecords") }}</label>
+          <label :for="recordSizeId" class="font-bold whitespace-nowrap">{{
+            t("common.noOfRecords")
+          }}</label>
           <OSelect
+            :id="recordSizeId"
             v-model="selectedRelativeValue"
             :options="recordSizeOptions"
             size="md"
@@ -713,6 +716,7 @@ import {
   onBeforeMount,
   onMounted,
   computed,
+  useId,
   watch,
   type PropType,
 } from "vue";
@@ -977,6 +981,7 @@ export default defineComponent({
     },
   },
   setup(props, { emit }) {
+    const recordSizeId = useId();
     const { t } = useI18nTyped();
     const rowData: any = ref({});
     const router = useRouter();
@@ -1576,6 +1581,7 @@ export default defineComponent({
     };
 
     return {
+      recordSizeId,
       t,
       raw,
       store,

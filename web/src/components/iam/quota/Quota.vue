@@ -173,6 +173,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div
                 v-if="value != '-'"
                 :contenteditable="!isSaving"
+                role="textbox"
+                tabindex="0"
+                :aria-readonly="isSaving"
+                :aria-label="`${row.module_name} ${col}`"
                 debounce="500"
                 v-editable-text="changedValues[row.module_name]?.[col] ?? value"
                 :class="{
@@ -282,6 +286,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <div
                     v-else
                     :contenteditable="!isSaving"
+                    role="textbox"
+                    tabindex="0"
+                    :aria-readonly="isSaving"
+                    :aria-label="`${moduleRow.module_name} ${col}`"
                     debounce="500"
                     v-editable-text="changedValues[moduleRow.module_name]?.[col] ?? moduleRow[col]"
                     :class="{

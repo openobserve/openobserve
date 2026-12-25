@@ -496,7 +496,7 @@ const { t } = useI18nTyped();
         v-if="$slots.label || label || showValue || $slots.tooltip"
         class="flex items-center justify-between gap-2"
       >
-        <label
+        <span
           v-if="$slots.label || label || $slots.tooltip"
           :class="[
             labelSize[resolvedSize],
@@ -513,7 +513,7 @@ const { t } = useI18nTyped();
             class="text-slider-label cursor-help"
             ><slot name="tooltip"
           /></OIcon>
-        </label>
+        </span>
         <span
           v-if="showValue"
           :class="[labelSize[resolvedSize], 'text-slider-value leading-none tabular-nums']"

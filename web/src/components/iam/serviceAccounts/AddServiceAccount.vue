@@ -47,9 +47,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <!-- Read-only: the identifier is the Basic-auth username, immutable after creation. -->
         <div v-if="beingUpdated" class="mt-2">
-          <label class="text-text-secondary mb-1 block text-xs font-medium">
+          <span class="text-text-secondary mb-1 block text-xs font-medium">
             {{ t("serviceAccounts.form.identifier.label") }}
-          </label>
+          </span>
           <div
             data-test="iam-add-service-account-identifier-display"
             class="border-border-default bg-surface-subtle text-text-secondary rounded-default border px-3 py-2 text-sm"
@@ -73,6 +73,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                on this wrapper BEFORE it reaches either — removing `disabled`
                there would let the "real" action fire alongside the dialog. -->
           <OTooltip :content="rbacLockedReason" :disabled="!rbacLocked">
+            <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- Enter and Space on the locked controls inside raise this same click -->
             <div
               @click.capture="
                 !rbacAccess.allowed || rbacLocked ? onLockedRbacClick($event) : undefined

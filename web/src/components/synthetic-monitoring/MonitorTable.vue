@@ -159,7 +159,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <!-- Folder name (cross-folder search mode) — click navigates sidebar to that folder -->
     <template #cell-folder_name="{ row }">
-      <div class="cursor-pointer" @click.stop="emit('navigate-to-folder', (row as any).folderId)">
+      <div
+        role="button"
+        tabindex="0"
+        class="rounded-default focus-visible:ring-accent cursor-pointer focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+        @click.stop="emit('navigate-to-folder', (row as any).folderId)"
+        @keydown.enter.prevent.stop="emit('navigate-to-folder', (row as any).folderId)"
+        @keydown.space.prevent.stop="emit('navigate-to-folder', (row as any).folderId)"
+      >
         {{ (row as any).folder_name || "—" }}
       </div>
     </template>
@@ -173,7 +180,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <!-- History sparkbars -->
     <template #cell-history="{ row }">
-      <div class="flex h-5 items-end gap-px">
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- one Tab stop for the whole strip; Left and Right step through its ticks -->
+      <div
+        class="rounded-default focus-visible:ring-accent flex h-5 items-end gap-px focus-visible:ring-2 focus-visible:outline-none"
+        role="group"
+        tabindex="0"
+        :aria-label="t('synthetics.table.history')"
+        data-test="monitor-table-history"
+        @focus="focusSparkTicks($event, (row as any).history)"
+        @blur="hideSparkTip"
+        @keydown.left.prevent.stop="stepSparkTick($event, (row as any).history, -1)"
+        @keydown.right.prevent.stop="stepSparkTick($event, (row as any).history, 1)"
+      >
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/mouse-events-have-key-events -- the strip around the ticks takes focus and shows the same tip with Left and Right -->
         <span
           v-for="(tick, i) in (row as any).history"
           :key="i"
@@ -185,7 +204,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 ? 'bg-error-500'
                 : 'bg-warning-500'
           "
-          @mouseenter="showSparkTip($event, tick)"
+          @mouseenter="showSparkTip($event.currentTarget as HTMLElement, tick)"
           @mouseleave="hideSparkTip"
         />
       </div>
@@ -557,8 +576,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
   <!-- Spark bar detail tooltip -->
   <Teleport to="body">
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/mouse-events-have-key-events -- hover only keeps the tip open; it holds nothing to focus -->
     <div
       v-if="sparkTip.show && sparkTip.tick"
+      role="status"
       class="rounded-surface bg-surface-overlay border-border-default text-text-body pointer-events-auto fixed z-50 flex w-56 flex-col gap-2 border p-3 text-xs shadow-lg"
       :style="{ left: sparkTip.x + 'px', top: sparkTip.y + 'px' }"
       @mouseenter="keepSparkTip"
@@ -1013,12 +1034,12 @@ interface HistoryTick {
 const sparkTip = ref({ show: false, x: 0, y: 0, tick: null as HistoryTick | null });
 let sparkHideTimer: ReturnType<typeof setTimeout> | null = null;
 
-const showSparkTip = (e: MouseEvent, tick: HistoryTick) => {
+const showSparkTip = (el: HTMLElement, tick: HistoryTick) => {
   if (sparkHideTimer) {
     clearTimeout(sparkHideTimer);
     sparkHideTimer = null;
   }
-  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const rect = el.getBoundingClientRect();
   sparkTip.value = { show: true, x: rect.left + rect.width / 2, y: rect.top - 10, tick };
 };
 const hideSparkTip = () => {
@@ -1026,6 +1047,20 @@ const hideSparkTip = () => {
     sparkTip.value.show = false;
   }, 80);
 };
+let sparkIndex = 0;
+const showSparkTickAt = (strip: HTMLElement, history: HistoryTick[], index: number) => {
+  sparkIndex = Math.max(0, Math.min(history.length - 1, index));
+  const tickEl = strip.children[sparkIndex];
+  if (tickEl instanceof HTMLElement) showSparkTip(tickEl, history[sparkIndex]);
+};
+// A mouse press focuses the strip too, with the hovered tick's tip already open.
+const focusSparkTicks = (e: FocusEvent, history: HistoryTick[] = []) => {
+  if (!sparkTip.value.show) {
+    showSparkTickAt(e.currentTarget as HTMLElement, history, history.length - 1);
+  }
+};
+const stepSparkTick = (e: KeyboardEvent, history: HistoryTick[] = [], step: 1 | -1) =>
+  showSparkTickAt(e.currentTarget as HTMLElement, history, sparkIndex + step);
 const keepSparkTip = () => {
   if (sparkHideTimer) {
     clearTimeout(sparkHideTimer);
