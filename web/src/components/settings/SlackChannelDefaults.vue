@@ -36,6 +36,7 @@ import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
+import useNarrowPage from "@/composables/useNarrowPage";
 import { useSlackReadOnly } from "./slackReadOnly";
 import { destinationsQuery } from "@/services/alert_destination.queries";
 import { alertRoutesByChannel } from "@/utils/slackAppDestination";
@@ -66,6 +67,7 @@ const SEARCH_DEBOUNCE_MS = 300;
 
 const { t } = useI18nTyped();
 const store = useStore();
+const isNarrow = useNarrowPage();
 const org = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
 const orgName = computed<string>(() => store.state.selectedOrganization?.label || org.value);
 const { isMetaOrg } = useIsMetaOrg();
@@ -174,7 +176,7 @@ const columns = computed<OTableColumnDef<SlackChannelDefaultRow>[]>(() => [
   {
     id: "actions",
     header: t("common.actions"),
-    size: ownOrgOnly.value ? 170 : 100,
+    size: ownOrgOnly.value && !isNarrow.value ? 170 : 100,
     isAction: true,
     pinned: "right",
     meta: { align: "center", actionCount: 2 },
@@ -344,7 +346,10 @@ const save = async (value: DefaultForm): Promise<void> => {
             data-test="slack-channel-instance-only"
           >
             <OIcon name="lock" size="xs" />
-            {{ t("slackApp.channels.instanceAdminOnly") }}
+            <span class="max-md:sr-only @max-4xl/page:sr-only">{{
+              t("slackApp.channels.instanceAdminOnly")
+            }}</span>
+            <OTooltip side="bottom" :content="t('slackApp.channels.instanceAdminOnly')" />
           </span>
         </template>
         <template #error>

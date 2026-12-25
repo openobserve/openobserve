@@ -30,6 +30,7 @@ vi.mock("@/composables/useBreakpoint", async (importOriginal) => {
       ...original.default(),
       isMobile: computed(() => breakpoint.mobile),
       mdUp: computed(() => !breakpoint.mobile),
+      lgUp: computed(() => !breakpoint.mobile),
     }),
   };
 });

@@ -145,11 +145,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- CHILD ORG VIEW -->
       <div
         v-else-if="role === 'child'"
-        class="flex min-h-0 flex-1 flex-col justify-center overflow-auto"
+        class="flex min-h-0 flex-1 flex-col overflow-auto"
         data-test="org-group-child-view"
       >
         <div
-          class="flex flex-wrap items-center justify-between gap-14 px-10 py-12 max-md:gap-8 max-md:px-4 max-md:py-6"
+          class="my-auto flex flex-wrap items-center justify-between gap-14 px-10 py-12 max-md:gap-8 max-md:px-4 max-md:py-6"
         >
           <!-- Left: headline + CTA -->
           <div class="max-w-120 min-w-70 flex-1">
@@ -162,7 +162,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div class="mb-4 text-4xl leading-[1.2] font-bold tracking-[-0.0375rem]">
               {{ t("billing.billingGroup.childHeadline") }}
               <span
-                class="text-tabs-active-text inline-block max-w-full cursor-pointer overflow-hidden align-bottom text-ellipsis whitespace-nowrap"
+                class="text-tabs-active-text inline-block max-w-full cursor-pointer overflow-hidden align-bottom text-ellipsis whitespace-nowrap max-md:wrap-anywhere max-md:whitespace-normal"
               >
                 {{ payerName }}
                 <OTooltip side="bottom">
@@ -751,6 +751,7 @@ export default defineComponent({
         id: "actions",
         header: t("billing.billingGroup.actionsColumn"),
         accessorKey: "token",
+        size: 200,
         isAction: true,
         meta: { align: "center" },
       },

@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="rounded-default px-page-edge h-full w-full pt-2.5 pb-2.5">
+  <div class="rounded-default px-page-edge @container/page h-full w-full pt-2.5 pb-2.5">
     <div class="h-full overflow-auto">
       <div class="flex flex-col gap-4">
         <h1 class="sr-only">{{ t("menu.about") }}</h1>
@@ -102,7 +102,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               }}</OText>
             </div>
             <div class="text-text-secondary text-sm">{{ t("about.os_libraries_msg") }}</div>
-            <div class="grid grid-cols-4 gap-2.5 max-md:grid-cols-1">
+            <div class="grid grid-cols-4 gap-2.5 max-md:grid-cols-1 md:@max-4xl/page:grid-cols-2">
               <a
                 href="https://github.com/openobserve/openobserve/blob/main/Cargo.toml"
                 target="_blank"
@@ -297,16 +297,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <tbody>
                     <tr class="border-table-row-divider border-b last:border-b-0">
                       <td
-                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap"
+                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap @max-5xl/page:w-px"
                       >
                         {{ t("about.lincese_id_lbl") }}
                       </td>
                       <td class="text-text-body px-3.5 py-2.5 font-mono text-sm">
                         <div class="flex items-center gap-1.5">
-                          <span>{{ licenseData.license.license_id }}</span>
+                          <span class="min-w-0 wrap-anywhere">{{
+                            licenseData.license.license_id
+                          }}</span>
                           <button
                             @click="copyToClipboard(licenseData.license.license_id)"
-                            class="rounded-default text-text-muted hover:text-accent inline-flex cursor-pointer items-center justify-center border-none bg-transparent p-0.5 transition-colors duration-150"
+                            class="rounded-default text-text-muted hover:text-accent inline-flex shrink-0 cursor-pointer items-center justify-center border-none bg-transparent p-0.5 transition-colors duration-150"
                             :title="t('about.copyLicenseId')"
                           >
                             <OIcon name="content-copy" size="sm" />
@@ -316,7 +318,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </tr>
                     <tr class="border-table-row-divider border-b last:border-b-0">
                       <td
-                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap"
+                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap @max-5xl/page:w-px"
                       >
                         {{ t("about.status_lbl") }}
                       </td>
@@ -340,7 +342,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </tr>
                     <tr class="border-table-row-divider border-b last:border-b-0">
                       <td
-                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap"
+                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap @max-5xl/page:w-px"
                       >
                         {{ t("about.editionLbl") }}
                       </td>
@@ -350,7 +352,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </tr>
                     <tr class="border-table-row-divider border-b last:border-b-0">
                       <td
-                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap"
+                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap @max-5xl/page:w-px"
                       >
                         {{ t("about.create_at_lbl") }}
                       </td>
@@ -360,7 +362,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </tr>
                     <tr class="border-table-row-divider border-b last:border-b-0">
                       <td
-                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap"
+                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap @max-5xl/page:w-px"
                       >
                         {{ t("about.expires_at_lbl") }}
                       </td>

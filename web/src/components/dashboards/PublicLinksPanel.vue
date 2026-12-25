@@ -372,10 +372,10 @@
           />
         </template>
         <template #cell-name="{ row }">
-          <span class="inline-flex min-w-0 items-center gap-1.5">
-            <span class="text-text-body truncate text-sm">
+          <span class="@container/name flex w-full min-w-0 items-center gap-1.5">
+            <OTruncatedText class="text-text-body text-sm">
               {{ row.name ? raw(row.name) : t("dashboard.publicLinks.untitled") }}
-            </span>
+            </OTruncatedText>
             <!-- The server hides the URL of a link whose dashboard the viewer can't read. -->
             <span v-if="!row.slug" class="inline-flex shrink-0">
               <OBadge
@@ -384,7 +384,9 @@
                 icon="lock"
                 :data-test="`dashboards-public-links-panel-${row.id}-url-hidden`"
               >
-                {{ t("dashboard.publicLinks.urlHidden") }}
+                <span class="@max-[10rem]/name:sr-only">{{
+                  t("dashboard.publicLinks.urlHidden")
+                }}</span>
               </OBadge>
               <OTooltip side="bottom" :content="t('dashboard.publicLinks.urlHiddenHint')" />
             </span>
@@ -631,6 +633,7 @@ import OAccessLock from "@/components/access/OAccessLock.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OUserCell from "@/lib/core/Table/cells/OUserCell.vue";
 import BetaBadge from "@/components/common/BetaBadge.vue";

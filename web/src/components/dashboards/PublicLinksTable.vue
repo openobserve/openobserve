@@ -83,13 +83,13 @@
       </template>
 
       <template #cell-name="{ row }">
-        <span class="inline-flex min-w-0 items-center gap-1.5">
-          <span
-            class="text-text-body truncate text-sm"
+        <span class="@container/name flex w-full min-w-0 items-center gap-1.5">
+          <OTruncatedText
+            class="text-text-body text-sm"
             :data-test="`dashboards-public-links-${row.id}-name`"
           >
             {{ row.name ? raw(row.name) : t("dashboard.publicLinks.untitled") }}
-          </span>
+          </OTruncatedText>
           <!-- The server hides the URL of a link whose dashboard the viewer can't read. -->
           <span v-if="!row.slug" class="inline-flex shrink-0">
             <OBadge
@@ -98,7 +98,9 @@
               icon="lock"
               :data-test="`dashboards-public-links-${row.id}-url-hidden`"
             >
-              {{ t("dashboard.publicLinks.urlHidden") }}
+              <span class="@max-[10rem]/name:sr-only">{{
+                t("dashboard.publicLinks.urlHidden")
+              }}</span>
             </OBadge>
             <OTooltip side="bottom" :content="t('dashboard.publicLinks.urlHiddenHint')" />
           </span>
@@ -413,6 +415,7 @@ import OUserCell from "@/lib/core/Table/cells/OUserCell.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";

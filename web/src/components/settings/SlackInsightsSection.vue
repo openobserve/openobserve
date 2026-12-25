@@ -626,7 +626,7 @@ async function save(value: InsightsFormValues): Promise<void> {
           class="border-border-default flex min-h-16 items-center justify-between gap-4 border-t px-4 py-3 max-md:flex-wrap"
         >
           <div
-            class="text-text-secondary text-compact flex min-h-10 flex-1 items-center max-md:basis-full"
+            class="text-text-secondary text-compact flex min-h-10 flex-1 items-center max-md:not-empty:basis-full"
             aria-live="polite"
             data-test="slack-insights-status"
           >
