@@ -41,7 +41,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </div>
     <div
-      class="relative flex flex-nowrap items-center justify-start"
+      class="@container/tics relative flex flex-nowrap items-center justify-start"
       :style="{
         width: `calc(100% - ${splitterWidth}px)`,
       }"
@@ -52,14 +52,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ baseTracePosition.tics?.[0]?.label || "" }}
       </div>
       <div class="w-1/4 ps-1 text-xs" data-test="trace-header-tic-label-1">
-        {{ baseTracePosition.tics?.[1]?.label || "" }}
+        <span class="@max-3xs/tics:hidden">{{ baseTracePosition.tics?.[1]?.label || "" }}</span>
       </div>
       <div class="w-1/4 ps-1 text-xs" data-test="trace-header-tic-label-2">
-        {{ baseTracePosition.tics?.[2]?.label || "" }}
+        <span class="@max-3xs/tics:hidden">{{ baseTracePosition.tics?.[2]?.label || "" }}</span>
       </div>
       <!-- A narrow quarter can't fit two labels, so it keeps only the trace end. -->
       <div
-        class="@container/lastq flex w-1/4 items-center justify-between gap-1 px-1 text-xs"
+        class="@container/lastq flex w-1/4 items-center justify-between gap-1 px-1 text-xs @max-3xs/tics:justify-end"
         data-test="trace-header-tic-label-3"
       >
         <div class="hidden @min-[8rem]/lastq:block">
@@ -72,6 +72,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="trace-tic bg-border-default absolute -top-0.75 z-1 h-6.5 w-px"
         :class="{
           'z-5 hidden': index === 0,
+          '@max-3xs/tics:hidden': index === 3,
         }"
         :key="tick.value + index"
         :style="{

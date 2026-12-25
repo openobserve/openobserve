@@ -32,12 +32,16 @@
         @mouseleave="cursorVisible = false"
       >
         <!-- Timeline Ruler — stays fixed above the scrollable chart -->
-        <div class="bg-card-glass-bg relative flex-shrink-0 select-none" style="height: 1.5rem">
+        <div
+          class="bg-card-glass-bg @container/ruler relative flex-shrink-0 select-none"
+          style="height: 1.5rem"
+        >
           <!-- Static tick labels -->
           <span
             v-for="(tick, index) in timelineTicks"
             :key="'lbl-' + index"
             class="text-3xs text-text-secondary absolute leading-none whitespace-nowrap"
+            :class="{ '@max-sm/ruler:hidden': index === timelineTicks.length - 2 }"
             style="top: 50%; padding-left: 0.1875rem"
             :style="{ left: tick.left, transform: tick.transform }"
             >{{ tick.label }}</span

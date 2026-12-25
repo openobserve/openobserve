@@ -92,7 +92,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             (spans as any[])[virtualRow.index].spanId === selectedSpanId ? 'true' : undefined
           "
         >
-          <div :style="{ width: leftWidth + 'px' }" class="ps-1.5">
+          <div :style="{ width: leftWidth + 'px' }" class="@container/name ps-1.5">
             <div
               :style="{
                 height: '100%',
@@ -351,7 +351,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           : 'default-outline'
                       "
                       icon="event-note"
-                      class="me-1 rounded!"
+                      class="me-1 rounded! @max-3xs/name:hidden"
                       data-test="span-event-count-badge"
                       :data-test-span="`trace-tree-span-event-count-${(spans as any[])[virtualRow.index].spanId}`"
                     >
@@ -1088,10 +1088,12 @@ export default defineComponent({
   display: flex;
 }
 
-/* Touch has no row hover — keep the span quick-action visible. */
+/* Touch has no row hover — keep the span quick-action visible while the names have room for it. */
 @media (max-width: 47.99rem) {
-  .view-span-logs {
-    display: flex;
+  @container name (min-width: 18rem) {
+    .view-span-logs {
+      display: flex;
+    }
   }
 }
 
