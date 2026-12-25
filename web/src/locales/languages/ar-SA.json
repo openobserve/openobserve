@@ -9177,6 +9177,7 @@
     "valueMappingSpecialTrue": "صحيح",
     "valueMappingSpecialFalse": "خطأ",
     "htmlPanelEmbedBlocked": "هذا التضمين محظور. يمكن تضمين صفحات https من موقع آخر فقط.",
+    "htmlPanelEmbedBlockedDataPanel": "لا يتم تحميل المحتوى من مواقع أخرى في هذه اللوحة.",
     "configSectionFieldOverrides": "تنسيق الأعمدة",
     "configSectionFieldOverridesTooltip": "قم بتكوين أنواع الخلايا، الألوان، الوحدات، والقواعد الشرطية لكل عمود.",
     "addFieldOverride": "تكوين تنسيق الأعمدة",

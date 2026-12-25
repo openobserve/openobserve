@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import DOMPurify from "dompurify";
+import { dropReservedScope } from "@/utils/dashboard/htmlPanelSanitizer";
 
 const LINK_TAGS = new Set(["a", "area"]);
 
@@ -31,9 +32,14 @@ export const isCrossOriginLink = (href: string, pageHref: string): boolean => {
   }
 };
 
-/** Sanitize rendered Markdown HTML without `<style>`, which would restyle the whole app; an authored `target` is still stripped, so only the hook decides where a link opens. */
-export const sanitizeMarkdownPanel = (html: string): string =>
-  markdownPanelPurifier.sanitize(html, { FORBID_TAGS: ["style"] });
+/** Sanitize rendered Markdown HTML without `<style>`, which would restyle the whole app; an authored `target` is still stripped, so only the hook decides where a link opens. Mount the fragment directly, never through innerHTML. */
+export const sanitizeMarkdownPanel = (html: string): DocumentFragment =>
+  markdownPanelPurifier.sanitize(html, {
+    FORBID_TAGS: ["style"],
+    RETURN_DOM_FRAGMENT: true,
+  }) ??
+  // DOMPurify returns null for a frameset document, which has no body
+  document.createDocumentFragment();
 
 // Authored tokens such as nofollow survive; "opener" would undo the new-tab protection.
 const withNoopener = (rel: string | null): string => {
@@ -45,6 +51,7 @@ const withNoopener = (rel: string | null): string => {
 };
 
 markdownPanelPurifier.addHook("afterSanitizeAttributes", (node) => {
+  dropReservedScope(node);
   // localName, since an SVG anchor's nodeName is lowercase
   if (!LINK_TAGS.has(node.localName)) return;
   const href = node.getAttribute("href") || node.getAttribute("xlink:href");

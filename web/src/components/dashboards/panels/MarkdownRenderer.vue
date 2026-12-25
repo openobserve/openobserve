@@ -15,19 +15,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="scroll h-full w-full overflow-auto" data-test="markdown-renderer-scroll-container">
+  <div
+    class="scroll h-full w-full overflow-auto [anchor-scope:all]"
+    data-test="markdown-renderer-scroll-container"
+  >
     <div
+      ref="contentRef"
       :class="['prose prose-sm max-w-none px-2 py-1', isDark && 'prose-invert']"
-      v-html="renderedHtml"
       data-test="markdown-renderer"
     ></div>
   </div>
 </template>
 
 <script lang="ts">
-import { computed, defineComponent } from "vue";
+import { defineComponent, inject, ref, watchEffect } from "vue";
 import { useTheme } from "@/composables/useTheme";
 import { renderMarkdownPanel } from "@/utils/dashboard/markdownPanel";
+import { GUARDED_DASHBOARD_KEY } from "@/utils/dashboard/panelResourceGuard";
 import { useI18nTyped } from "@/types/i18n";
 
 export default defineComponent({
@@ -54,19 +58,29 @@ export default defineComponent({
     const { isDark } = useTheme();
     const { t } = useI18nTyped();
 
-    const renderedHtml = computed(() => {
-      const context = {
-        tabId: props.tabId,
-        panelId: props.panelId,
-      };
-      return renderMarkdownPanel(props.markdownContent, props.variablesData, context, {
-        allLabel: t("dashboard.variableQueryValueSelector.all"),
-      });
-    });
+    const contentRef = ref<HTMLElement | null>(null);
+    const guardedDashboard = inject(GUARDED_DASHBOARD_KEY, null);
+
+    // the guarded fragment is the DOM that mounts; re-parsing serialized HTML could differ from it
+    watchEffect(
+      () => {
+        const fragment = renderMarkdownPanel(
+          props.markdownContent,
+          props.variablesData,
+          { tabId: props.tabId, panelId: props.panelId },
+          {
+            allLabel: t("dashboard.variableQueryValueSelector.all"),
+            guardAll: guardedDashboard?.value === true,
+          },
+        );
+        contentRef.value?.replaceChildren(fragment);
+      },
+      { flush: "post" },
+    );
 
     return {
       isDark,
-      renderedHtml,
+      contentRef,
     };
   },
 });

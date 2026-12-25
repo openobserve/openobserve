@@ -9177,6 +9177,7 @@
     "valueMappingSpecialTrue": "Doğru",
     "valueMappingSpecialFalse": "Yanlış",
     "htmlPanelEmbedBlocked": "Bu yerleştirme engellendi. Yalnızca başka bir siteden https sayfaları yerleştirilebilir.",
+    "htmlPanelEmbedBlockedDataPanel": "Bu panelde başka sitelerden içerik yüklenmez.",
     "configSectionFieldOverrides": "Alan Geçersiz Kılma",
     "configSectionFieldOverridesTooltip": "Gelişmiş veri görselleştirmesi için birimleri seçilen sütunlara eşleyin.",
     "addFieldOverride": "Sütun biçimlendirmesini yapılandır",

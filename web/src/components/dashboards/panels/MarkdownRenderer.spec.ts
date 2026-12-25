@@ -44,7 +44,9 @@ vi.mock("@/utils/dashboard/variables/variablesUtils", () => ({
 }));
 
 vi.mock("@/utils/dashboard/markdownPanelSanitizer", () => ({
-  sanitizeMarkdownPanel: vi.fn((content) => content),
+  sanitizeMarkdownPanel: vi.fn((content) =>
+    document.createRange().createContextualFragment(content),
+  ),
 }));
 
 vi.mock("marked", () => ({
@@ -486,7 +488,7 @@ describe("MarkdownRenderer", () => {
         variablesData: { test: "value" },
       });
 
-      expect(wrapper.vm.renderedHtml).toBeDefined();
+      expect(wrapper.find('[data-test="markdown-renderer"]').html()).toContain("<h1>value</h1>");
       // Component now exposes useTheme()'s isDark instead of a raw store.
       expect(wrapper.vm.isDark).toBe(false);
     });
@@ -503,13 +505,11 @@ describe("MarkdownRenderer", () => {
         variablesData: { title: "Initial" },
       });
 
-      const initialRendered = wrapper.vm.renderedHtml;
-
       await wrapper.setProps({
         variablesData: { title: "Updated" },
       });
 
-      expect(wrapper.vm.renderedHtml).not.toBe(initialRendered);
+      expect(wrapper.find('[data-test="markdown-renderer"]').text()).toBe("Updated");
     });
   });
 
