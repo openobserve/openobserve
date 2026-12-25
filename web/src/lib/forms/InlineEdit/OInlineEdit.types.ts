@@ -29,7 +29,7 @@ export interface InlineEditProps {
   modelValue?: string;
   /** Shown (muted) in display mode when the value is empty, and as the input's placeholder. */
   placeholder?: I18nText;
-  /** Accessible name for both the display trigger and the input. */
+  /** Names the input; the display trigger adds the current value or placeholder after it. */
   ariaLabel?: I18nText;
   /** Tooltip/title on the display trigger — e.g. "Click to rename". */
   editHint?: I18nText;

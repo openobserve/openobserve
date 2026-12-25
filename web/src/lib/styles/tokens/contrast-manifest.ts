@@ -294,6 +294,12 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
     why: "the number of a step not reached yet is drawn inside its indicator",
   },
   {
+    fg: "--color-stepper-indicator-error-fg",
+    bg: "--color-stepper-indicator-error",
+    category: "text",
+    why: "the red circle does not follow the accent, so its icon must not either",
+  },
+  {
     fg: "--color-timeline-dot-fg",
     bg: "--color-timeline-dot-primary",
     category: "text",
