@@ -236,7 +236,7 @@ export const useSearchResponseHandler = () => {
     appendResult: boolean = false,
   ) => {
     handleFunctionError(payload.queryReq, response, (payload as any).generationId);
-    handleAggregation(payload.queryReq, response);
+    handleAggregation();
     resetFieldValues();
 
     if (!Object.prototype.hasOwnProperty.call(payload.queryReq.query, "track_total_hits")) {
@@ -278,7 +278,21 @@ export const useSearchResponseHandler = () => {
     }
 
     if (searchObj.data.queryResults) {
-      searchObj.data.queryResults.page_rows = response.content.results.page_rows;
+      // `queryResults.total` becomes the total of every page, so the page keeps its own count.
+      const { from, size, total } = response.content.results;
+      const earlierRows =
+        appendResult && !response.content?.streaming_aggs
+          ? searchObj.data.queryResults.page_rows || 0
+          : 0;
+      searchObj.data.queryResults.page_rows = earlierRows + total;
+
+      // A LIMIT the SQL parser cannot read replaces the requested page, so there is no next one.
+      const asked = payload.queryReq.query;
+      if ((from ?? asked.from) !== asked.from || (size ?? asked.size) !== asked.size) {
+        searchObj.meta.resultGrid.showPagination = false;
+        searchObj.data.resultGrid.currentPage = 1;
+      }
+
       searchObj.data.queryResults.time_offset = response.content?.time_offset;
     }
 
@@ -458,19 +472,13 @@ export const useSearchResponseHandler = () => {
     }
   };
 
-  const handleAggregation = (queryReq: SearchRequestPayload, response: any) => {
+  const handleAggregation = () => {
     const parsedSQL = fnParsedSQL();
 
     if (searchObj.meta.sqlMode) {
       if (hasAggregation(parsedSQL?.columns) || parsedSQL.groupby != null) {
         searchAggData.hasAggregation = true;
         searchObj.meta.resultGrid.showPagination = false;
-
-        if (response.content?.streaming_aggs && response.content?.results?.total) {
-          searchAggData.total = response.content?.results?.total;
-        } else {
-          searchAggData.total = searchAggData.total + response.content?.results?.total;
-        }
       }
     }
   };

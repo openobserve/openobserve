@@ -30,7 +30,7 @@ const createMockState = () => ({
     meta: {
       sqlMode: false,
       refreshHistogram: false,
-      resultGrid: { chartInterval: "1m" },
+      resultGrid: { chartInterval: "1m", showPagination: true },
       histogramDirtyFlag: false,
     },
     loading: false,
@@ -179,6 +179,14 @@ describe("useSearchHistogramManager", () => {
 
       const result = histogramManager.shouldGetPageCount(queryReq, parsedSQL);
       expect(result).toBe(false);
+
+      // Several streams have no histogram, so a paged search counts; a LIMIT that only the response
+      // revealed has no pager and does not.
+      vi.mocked(utils.isLimitQuery).mockReturnValue(false);
+      mockState.searchObj.data.stream.selectedStream = ["stream1", "stream2"];
+      expect(histogramManager.shouldGetPageCount(queryReq, {})).toBe(true);
+      mockState.searchObj.meta.resultGrid.showPagination = false;
+      expect(histogramManager.shouldGetPageCount(queryReq, {})).toBe(false);
     });
   });
 

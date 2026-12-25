@@ -239,7 +239,8 @@ _STREAMING_SQL_QUERIES = [
     ("IN", f"SELECT * FROM \"{STREAM_NAME}\" WHERE kubernetes_container_name IN ('controller', 'ziox')", 0, 100, 100),
     ("str_match_ignore_case", f"SELECT * FROM \"{STREAM_NAME}\" where str_match_ignore_case(kubernetes_container_name, 'ziox')", 0, 100, 100),
     ("Limit", f'SELECT * FROM "{STREAM_NAME}" LIMIT 10', 0, 10, 10),
-    ("DISTINCT", f'SELECT DISTINCT code FROM "{STREAM_NAME}"', 0, 100, 3),
+    # Three codes and the NULL group, which `total` counts though `hits` leaves it out.
+    ("DISTINCT", f'SELECT DISTINCT code FROM "{STREAM_NAME}"', 0, 100, 4),
     ("UNION", f'SELECT * FROM "{STREAM_NAME}" UNION SELECT * FROM "{STREAM_JOIN}"', 0, 50, 50),
     ("UNION ALL", f'SELECT * FROM "{STREAM_NAME}" UNION ALL SELECT * FROM "{STREAM_JOIN}"', 0, 50, 50),
     ("Join", f'SELECT a.kubernetes_namespace_name , b.kubernetes_namespace_name  FROM "{STREAM_NAME}" as a join "{STREAM_JOIN}" as b on a.kubernetes_namespace_name  = b.kubernetes_namespace_name', 0, 50, 50),

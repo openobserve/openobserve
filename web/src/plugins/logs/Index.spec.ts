@@ -2525,6 +2525,11 @@ describe("Logs Index", async () => {
         true,
       );
       expect(wrapper.find('[data-test="logs-drill-down-apply-search-text"]').exists()).toBe(false);
+
+      // The VRL emptied the page, but the search did find rows.
+      wrapper.vm.searchObj.data.queryResults.page_rows = 50;
+      await flushPromises();
+      expect(dashboard().exists()).toBe(true);
     });
 
     it("shows Search cancelled, not no-events, when the run was cancelled before any rows", async () => {

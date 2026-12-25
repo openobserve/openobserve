@@ -31,8 +31,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 export const useHistogram = () => {
   const store = useStore();
   const { t } = useI18nTyped();
-  let { searchObj, notificationMsg, histogramMappedData, histogramResults, searchAggData } =
-    searchState();
+  let { searchObj, notificationMsg, histogramMappedData, histogramResults } = searchState();
 
   const { fnParsedSQL, hasAggregation } = logsUtils();
 
@@ -67,10 +66,6 @@ export const useHistogram = () => {
         } else {
           endCount = searchObj.meta.resultGrid.rowsPerPage * (currentPage + 1);
         }
-      }
-
-      if (searchObj.meta.sqlMode && searchAggData.hasAggregation) {
-        totalCount = searchAggData.total;
       }
 
       if (isNaN(totalCount)) {

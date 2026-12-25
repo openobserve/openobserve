@@ -875,7 +875,7 @@ import {
   onUnmounted,
   onErrorCaptured,
 } from "vue";
-import { emptyPageReason } from "@/utils/logs/emptyPageReason";
+import { emptyPageReason, searchFoundRows } from "@/utils/logs/emptyPageReason";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -2555,7 +2555,7 @@ export default defineComponent({
       const noStreamSelected = !noUserStreamsInOrg.value && stream.selectedStream.length === 0;
       const hasRows = searchObj.loading
         ? drillDownSamples.value.length > 0
-        : searchObj.data.queryResults.hits?.length > 0;
+        : searchFoundRows(searchObj);
       return (
         !searchObj.meta.sqlMode &&
         !drillDownCleared.value &&

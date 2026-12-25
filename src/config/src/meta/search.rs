@@ -365,8 +365,8 @@ pub struct Response {
     pub columns: Vec<String>,
     #[schema(value_type = Vec<Object>)]
     pub hits: Vec<json::Value>,
-    /// The number of hits returned; with `track_total_hits` this is 1 and the count is
-    /// `hits[0].zo_sql_num`.
+    /// The rows found for the page, before all-NULL rows and rows the VRL drops are taken out of
+    /// `hits`; with `track_total_hits` this is 1 and the count is `hits[0].zo_sql_num`.
     pub total: usize,
     pub from: i64,
     pub size: i64,
@@ -383,10 +383,6 @@ pub struct Response {
     pub function_error: Vec<String>,
     #[serde(default)]
     pub is_partial: bool,
-    /// Rows of the requested page the search has found so far. `hits` can hold fewer, because
-    /// all-NULL rows and rows the VRL drops are taken out after the page is cut.
-    #[serde(default)]
-    pub page_rows: usize,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub histogram_interval: Option<i64>, // seconds, for histogram
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -605,7 +601,6 @@ impl Response {
             trace_id: "".to_string(),
             function_error: Vec::new(),
             is_partial: false,
-            page_rows: 0,
             histogram_interval: None,
             new_start_time: None,
             new_end_time: None,
@@ -635,10 +630,12 @@ impl Response {
     pub fn pagination(&mut self, from: i64, size: i64) {
         self.from = from;
         self.size = size;
+        // Pages are cut from the stored rows, which a VRL can leave fewer or more than it was
+        // given.
+        self.total = self.hits.len();
         if from >= self.total as i64 {
             self.hits = Vec::new();
             self.total = 0;
-            self.page_rows = 0;
             return;
         }
 
@@ -649,7 +646,6 @@ impl Response {
             .take(size as usize)
             .cloned()
             .collect();
-        self.page_rows = self.hits.len();
     }
 
     pub fn add_hit(&mut self, hit: json::Value) {
@@ -2204,7 +2200,8 @@ mod tests {
             json::json!({"id": 4}),
             json::json!({"id": 5}),
         ];
-        response.total = 5;
+        // A VRL dropped 3 of the 8 rows the search found.
+        response.total = 8;
 
         // Test normal pagination
         response.pagination(1, 2);
@@ -2213,7 +2210,7 @@ mod tests {
         assert_eq!(response.hits.len(), 2);
         assert_eq!(response.hits[0]["id"], 2);
         assert_eq!(response.hits[1]["id"], 3);
-        assert_eq!(response.page_rows, 2);
+        assert_eq!(response.total, 5);
 
         // Test pagination beyond total
         response.pagination(10, 5);

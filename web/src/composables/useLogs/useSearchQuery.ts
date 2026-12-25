@@ -380,7 +380,6 @@ export const useSearchQuery = (t: TranslateFn) => {
     searchObj.meta.searchApplied = true;
     searchObj.data.functionError = "";
 
-    searchAggData.total = 0;
     searchAggData.hasAggregation = false;
 
     if (

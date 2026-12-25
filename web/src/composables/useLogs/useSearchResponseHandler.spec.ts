@@ -695,10 +695,11 @@ describe("useSearchResponseHandler", () => {
         type: "search_response_metadata",
         content: {
           results: {
-            total: 1000,
+            total: 30,
+            from: 0,
+            size: 100,
             took: 50,
             scan_size: 5000,
-            page_rows: 30,
           },
         },
       };
@@ -708,10 +709,18 @@ describe("useSearchResponseHandler", () => {
       expect(mockSearchPartitionMap["trace-2"]).toBeDefined();
       expect(mockSearchPartitionMap["trace-2"].partition).toBe(1);
 
-      // Each partition carries the count of the whole page so far.
-      response.content.results = { ...response.content.results, page_rows: 100 };
+      // Each partition counts its own rows.
+      response.content.results = { ...response.content.results, total: 70 };
       responseHandler.handleSearchResponse(payload as any, response as any);
       expect(mockState.searchObj.data.queryResults.page_rows).toBe(100);
+      expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(true);
+
+      // A LIMIT the parser missed: the server ignores the page asked for.
+      mockState.searchObj.data.resultGrid.currentPage = 2;
+      payload.queryReq.query.from = 100;
+      responseHandler.handleSearchResponse(payload as any, response as any);
+      expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(false);
+      expect(mockState.searchObj.data.resultGrid.currentPage).toBe(1);
     });
 
     it("should handle histogram_response_hits", () => {
@@ -867,45 +876,10 @@ describe("useSearchResponseHandler", () => {
       });
       vi.mocked(utils.hasAggregation).mockReturnValue(true);
 
-      const queryReq = { query: {} };
-      const response = {
-        content: {
-          results: {
-            total: 500,
-          },
-        },
-      };
-
-      responseHandler.handleAggregation(queryReq as any, response);
+      responseHandler.handleAggregation();
 
       expect(mockState.searchAggData.hasAggregation).toBe(true);
       expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(false);
-    });
-
-    it("should handle streaming aggs total", () => {
-      // Use mockState directly
-      mockState.searchObj.meta.sqlMode = true;
-
-      const utils = logsUtils();
-      vi.mocked(utils.fnParsedSQL).mockReturnValue({
-        columns: [{ name: "COUNT(*)" }],
-        groupby: null,
-      });
-      vi.mocked(utils.hasAggregation).mockReturnValue(true);
-
-      const queryReq = { query: {} };
-      const response = {
-        content: {
-          streaming_aggs: true,
-          results: {
-            total: 1000,
-          },
-        },
-      };
-
-      responseHandler.handleAggregation(queryReq as any, response);
-
-      expect(mockState.searchAggData.total).toBe(1000);
     });
   });
 });

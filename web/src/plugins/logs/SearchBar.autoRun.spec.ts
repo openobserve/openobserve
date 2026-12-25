@@ -970,6 +970,13 @@ describe("SearchBar — auto-run wiring (item 2)", () => {
       markExecuted();
       searchObj.data.customDownloadQueryObj = { query: { sql: "x" } };
       expect(wrapper!.vm.customRangeReason).toBeNull();
+
+      // A VRL can empty the shown page of a search that found rows.
+      Object.assign(searchObj.data.queryResults, { hits: [], page_rows: 50 });
+      expect(wrapper!.vm.customRangeReason).toBeNull();
+      searchObj.data.queryResults.page_rows = 0;
+      expect(wrapper!.vm.customRangeReason).toBe("No data found to download.");
+
       await applyView(viewOf());
 
       expect(searchObj.meta.executed).toBeNull();

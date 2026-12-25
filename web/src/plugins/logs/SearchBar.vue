@@ -696,9 +696,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
             <ODropdownItem
               data-test="logs-search-bar-download-custom-range-btn"
-              :disabled="isDownloadDisabled || !!customRangeReason"
+              :disabled="!!customRangeReason"
               focusable-unavailable
-              :description="customRangeReason || downloadReason || customRangeNote"
+              :description="customRangeReason || customRangeNote"
               @select="toggleCustomDownloadDialog"
             >
               <template #icon-left>
@@ -1931,6 +1931,7 @@ import { allSelectionFieldsHaveAlias } from "@/utils/query/visualizationUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { isExplainQuery } from "@/utils/query/sqlUtils";
 import { applyDownloadRange, partialDownloadReason } from "@/utils/logs/downloadRange";
+import { searchFoundRows } from "@/utils/logs/emptyPageReason";
 import { isSchemaBackedField } from "@/utils/logs/interestingFields";
 import {
   appendConjunct,
@@ -2111,7 +2112,7 @@ export default defineComponent({
       this.deleteSavedViews();
     },
     toggleCustomDownloadDialog() {
-      if (this.blockWithReason(this.customRangeReason || this.downloadReason)) return;
+      if (this.blockWithReason(this.customRangeReason)) return;
       this.customDownloadDialog = true;
     },
     downloadRangeData() {
@@ -4626,6 +4627,9 @@ export default defineComponent({
     const customRangeReason = computed<I18nText | null>(() => {
       if (autoRun.searchAroundActive()) return t("search.autoRunSearchAroundActive");
       if (!searchObj.meta.executed?.complete) return queryRunReason.value;
+      if (!searchObj.data.stream.selectedStream?.length)
+        return t("logs.searchBar.selectStreamBeforeSchedule");
+      if (!searchFoundRows(searchObj)) return t("logs.searchBar.noDataToDownload");
       return null;
     });
     const downloadNote = computed<I18nText | null>(() =>
@@ -4634,7 +4638,7 @@ export default defineComponent({
         : null,
     );
     const customRangeNote = computed<I18nText | null>(() =>
-      !isDownloadDisabled.value && !customRangeReason.value && autoRun.engine.isResultsStale()
+      !customRangeReason.value && autoRun.engine.isResultsStale()
         ? t("search.queryActions.downloadsLastRun")
         : null,
     );

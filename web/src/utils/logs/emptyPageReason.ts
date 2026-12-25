@@ -22,3 +22,8 @@ export function emptyPageReason(searchObj: any): "dropped" | "empty" | null {
   if (queryResults.page_rows > 0 && customDownloadQueryObj?.query?.query_fn) return "dropped";
   return queryResults.page_rows > 0 || resultGrid.currentPage > 1 ? "empty" : null;
 }
+
+/** Whether the search found rows, even when the shown page has none left. */
+export function searchFoundRows(searchObj: any): boolean {
+  return searchObj.data.queryResults?.hits?.length > 0 || emptyPageReason(searchObj) !== null;
+}

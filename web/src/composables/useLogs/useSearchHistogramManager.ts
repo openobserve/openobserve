@@ -232,6 +232,8 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
   const shouldGetPageCount = (queryReq: any, parsedSQL: any): boolean => {
     // The count request would re-run an EXPLAIN ANALYZE scan.
     if (searchObj.meta.sqlMode && isExplainQuery(searchObj.data.query)) return false;
+    // Without a pager the rows shown are all there are, so there is nothing to count.
+    if (searchObj.meta.resultGrid.showPagination === false) return false;
     return shouldShowHistogram(parsedSQL) || (searchObj.meta.sqlMode && isLimitQuery(parsedSQL))
       ? false
       : true;

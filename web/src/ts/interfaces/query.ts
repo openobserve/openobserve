@@ -65,6 +65,7 @@ export interface WebSocketSearchResponse {
       new_end_time?: number;
       scan_size?: number;
       from?: number;
+      size?: number;
       aggs?: any;
       result_cache_ratio?: number;
       order_by?: string;
@@ -72,7 +73,6 @@ export interface WebSocketSearchResponse {
       is_histogram_eligible?: boolean;
       converted_histogram_query?: string;
       histogram_breakdown_field?: string | null;
-      page_rows?: number;
     };
     streaming_aggs?: boolean;
     total?: number;

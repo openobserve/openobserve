@@ -106,7 +106,7 @@ def test_abort_in_query_function_drops_the_rows_on_search(client: OpenObserveCli
     assert [h for h in hits if h.get("n") == "abc"] == [], "aborted rows must not be returned"
     assert len(hits) == ROWS - BAD_ROWS
     assert all(h.get("x") == 1 for h in hits)
-    assert body["total"] == ROWS - BAD_ROWS
+    assert body["total"] == ROWS, "total counts the rows found, before the function drops any"
 
 
 def test_abort_in_query_function_drops_the_rows_on_search_stream(client: OpenObserveClient, stream: str):
@@ -114,4 +114,4 @@ def test_abort_in_query_function_drops_the_rows_on_search_stream(client: OpenObs
     assert [h for h in hits if h.get("n") == "abc"] == [], "aborted rows must not be returned"
     assert len(hits) == ROWS - BAD_ROWS
     assert all(h.get("x") == 1 for h in hits)
-    assert total == ROWS - BAD_ROWS
+    assert total == ROWS, "total counts the rows found, before the function drops any"

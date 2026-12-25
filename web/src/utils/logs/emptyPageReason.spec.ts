@@ -14,19 +14,19 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { emptyPageReason } from "@/utils/logs/emptyPageReason";
+import { emptyPageReason, searchFoundRows } from "@/utils/logs/emptyPageReason";
 
 describe("emptyPageReason", () => {
   it("tells a page the VRL emptied from one past the last row and from a search without rows", () => {
-    const reason = (currentPage: number, page_rows: number, query_fn?: string) =>
-      emptyPageReason({
-        loading: false,
-        data: {
-          queryResults: { hits: [], page_rows },
-          customDownloadQueryObj: { query: { query_fn } },
-          resultGrid: { currentPage },
-        },
-      });
+    const search = (currentPage: number, page_rows: number, query_fn?: string) => ({
+      loading: false,
+      data: {
+        queryResults: { hits: [], page_rows },
+        customDownloadQueryObj: { query: { query_fn } },
+        resultGrid: { currentPage },
+      },
+    });
+    const reason = (...page: Parameters<typeof search>) => emptyPageReason(search(...page));
 
     expect(reason(1, 20, "LmEgPSAx")).toBe("dropped");
     expect(reason(1, 0, "LmEgPSAx")).toBeNull();
@@ -34,5 +34,8 @@ describe("emptyPageReason", () => {
     expect(reason(1, 0)).toBeNull();
     expect(reason(3, 0, "LmEgPSAx")).toBe("empty");
     expect(reason(3, 0)).toBe("empty");
+
+    expect(searchFoundRows(search(1, 20, "LmEgPSAx"))).toBe(true);
+    expect(searchFoundRows(search(1, 0))).toBe(false);
   });
 });
