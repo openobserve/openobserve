@@ -1985,8 +1985,22 @@ fn composite_opens_incident(has_targets: bool, creates_incident: bool) -> bool {
     has_targets && creates_incident
 }
 
-/// A marked composite's run rows carry the SIEM flag, so alert history hides them like a
-/// detection's.
+/// `row` marked as a SIEM run when it belongs to a SIEM detection.
+#[cfg(feature = "enterprise")]
+pub(crate) fn siem_marked(mut row: TriggerData, siem_detection: bool) -> TriggerData {
+    if siem_detection {
+        row.siem = Some(true);
+    }
+    row
+}
+
+/// Without Security no run is a SIEM run.
+#[cfg(not(feature = "enterprise"))]
+pub(crate) fn siem_marked(row: TriggerData, _siem_detection: bool) -> TriggerData {
+    row
+}
+
+/// A marked composite's run rows go to the SIEM run stream, like a detection's.
 #[cfg(feature = "enterprise")]
 fn composite_history_siem(
     definition: &infra::table::entity::alert_composites::Model,
@@ -3750,6 +3764,10 @@ async fn handle_alert_triggers(
     };
     // Set the is_realtime field according to the alert
     new_trigger.is_realtime = alert.is_real_time;
+    // Every run row of a SIEM detection, a skip or an error included, belongs to its SIEM stream.
+    let siem_detection =
+        config::meta::alerts::alert::is_siem_detection(alert.context_attributes.as_ref());
+    let publish_run = |row: TriggerData| publish_triggers_usage(siem_marked(row, siem_detection));
 
     #[cfg(feature = "cloud")]
     {
@@ -3908,7 +3926,7 @@ async fn handle_alert_triggers(
             let skipped_alerts_count = skipped_timestamps.len();
             // If delay is greater than the alert frequency, skip them and report the event
             // to the `triggers` usage stream.
-            publish_triggers_usage(TriggerData {
+            publish_run(TriggerData {
                 _timestamp: now - 1,
                 org: trigger.org.clone(),
                 module: TriggerDataType::Alert,
@@ -4113,7 +4131,7 @@ async fn handle_alert_triggers(
             )
             .await;
         }
-        publish_triggers_usage(trigger_data_stream);
+        publish_run(trigger_data_stream);
 
         return Err(err);
     }
@@ -4345,7 +4363,7 @@ async fn handle_alert_triggers(
             )
             .await;
         }
-        publish_triggers_usage(trigger_data_stream);
+        publish_run(trigger_data_stream);
         return Ok(());
     }
     // Decided after the query, from the fired rows, and never from the definition alone.
@@ -4696,7 +4714,7 @@ async fn handle_alert_triggers(
                     &query_trace_id,
                 )
                 .await?;
-                publish_triggers_usage(trigger_data_stream);
+                publish_run(trigger_data_stream);
                 return Ok(());
             }
             trigger_data_stream.delivery_attempted = Some(dispatch.attempted);
@@ -5090,7 +5108,7 @@ async fn handle_alert_triggers(
         trigger_data_stream.key
     );
     // publish the triggers as stream
-    publish_triggers_usage(trigger_data_stream);
+    publish_run(trigger_data_stream);
 
     Ok(())
 }
@@ -10358,42 +10376,80 @@ mod tests {
     async fn a_repeat_hands_back_the_entity_it_brought_to_its_case() {
         const HOUR: i64 = 3_600_000_000;
         let _db = crate::alerts::rca_runs::tests::db().await;
-        let mut alert = config::meta::alerts::alert::Alert::default();
-        alert.id = Some(<svix_ksuid::Ksuid as svix_ksuid::KsuidLike>::new(
-            None, None,
-        ));
-        alert.org_id = format!("repeat_case_{}", now_micros());
-        alert.name = "kerberoasting".to_string();
-        alert.creates_incident = true;
-        alert.context_attributes = Some(
-            [
-                ("siem", "true"),
-                ("sigma_title", "Kerberoasting"),
-                ("sigma_level", "high"),
-            ]
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .into(),
-        );
-        let mut joined = Vec::new();
-        for (ip, at) in [("198.51.100.7", HOUR), ("198.51.100.9", 2 * HOUR)] {
-            let row = serde_json::json!({ "src_ip": ip, "_timestamp": at });
-            let rows = [row.as_object().unwrap().clone()];
-            let cases = correlate_repeated_incident("t", &alert, &rows, at, None, None, None).await;
-            joined.extend(cases.into_iter().map(|c| {
-                (
-                    c.outcome.incident_id().to_string(),
-                    c.entity.map(|e| e.value),
-                )
-            }));
-        }
-        let case = joined[0].0.clone();
+        let repeat = |automatic: bool| async move {
+            let mut alert = config::meta::alerts::alert::Alert::default();
+            alert.id = Some(<svix_ksuid::Ksuid as svix_ksuid::KsuidLike>::new(
+                None, None,
+            ));
+            alert.org_id = format!("repeat_case_{automatic}_{}", now_micros());
+            alert.name = "kerberoasting".to_string();
+            alert.creates_incident = true;
+            alert.context_attributes = Some(
+                [
+                    ("siem", "true"),
+                    ("sigma_title", "Kerberoasting"),
+                    ("sigma_level", "high"),
+                ]
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .into(),
+            );
+            // Stored settings without a default grouping read as Automatic: one roll-up.
+            if automatic {
+                common::infra::config::ORGANIZATION_SETTING
+                    .write()
+                    .await
+                    .insert(
+                        format!(
+                            "{}/{}",
+                            db::organization::ORG_SETTINGS_KEY_PREFIX,
+                            alert.org_id
+                        ),
+                        common::meta::organization::OrganizationSetting {
+                            security_cases:
+                                o2_enterprise::enterprise::security::cases::CaseSettings {
+                                    default_grouping: None,
+                                    ..Default::default()
+                                },
+                            ..Default::default()
+                        },
+                    );
+            }
+            let mut joined = Vec::new();
+            for (ip, at) in [("198.51.100.7", HOUR), ("198.51.100.9", 2 * HOUR)] {
+                let row = serde_json::json!({ "src_ip": ip, "_timestamp": at });
+                let rows = [row.as_object().unwrap().clone()];
+                let cases =
+                    correlate_repeated_incident("t", &alert, &rows, at, None, None, None).await;
+                joined.extend(cases.into_iter().map(|c| {
+                    (
+                        c.outcome.incident_id().to_string(),
+                        c.entity.map(|e| e.value),
+                    )
+                }));
+            }
+            joined
+        };
+        let rolled = repeat(true).await;
+        let case = rolled[0].0.clone();
         assert_eq!(
-            joined,
+            rolled,
             [
                 (case.clone(), Some("198.51.100.7".to_string())),
                 (case, Some("198.51.100.9".to_string())),
+            ],
+            "an Automatic org lists both addresses on the detection's roll-up"
+        );
+        // An org without stored settings groups by entity (20-case-grouping.md, decision 2).
+        let own = repeat(false).await;
+        let entities: Vec<_> = own.iter().map(|(_, e)| e.clone()).collect();
+        assert_eq!(
+            entities,
+            [
+                Some("198.51.100.7".to_string()),
+                Some("198.51.100.9".to_string())
             ]
         );
+        assert_ne!(own[0].0, own[1].0, "each address gets its own case");
     }
 
     #[cfg(feature = "enterprise")]
@@ -11333,5 +11389,21 @@ mod tests {
             );
             t0 = end;
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_siem_detection_marks_every_run_row_it_publishes() {
+        let marked = siem_marked(TriggerData::default(), true);
+        assert_eq!(marked.siem, Some(true));
+        assert_eq!(siem_marked(TriggerData::default(), false).siem, None);
+        let source = include_str!("handlers.rs");
+        let start = source.find("async fn handle_alert_triggers(").unwrap();
+        let body = &source[start..];
+        let body = &body[..body[1..].find("\nasync fn ").unwrap()];
+        let after_load = &body[body.find("let publish_run").unwrap()..];
+        // Only the marker closure itself may publish once the alert is known.
+        assert_eq!(after_load.matches("publish_triggers_usage(").count(), 1);
+        assert!(after_load.matches("publish_run(").count() >= 5);
     }
 }

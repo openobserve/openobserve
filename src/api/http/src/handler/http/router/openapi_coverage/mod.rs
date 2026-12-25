@@ -29,7 +29,7 @@ use regex::Regex;
 use serde_json::Value;
 use utoipa::OpenApi;
 
-use super::openapi::ApiDoc;
+use super::openapi::{ApiDoc, mcp_spec};
 use crate::router::ratelimit::{
     path_to_regex,
     skip_list::{SKIP_ROUTES, is_skipped},
@@ -43,6 +43,28 @@ const MCP_ENABLED: &str = include_str!("mcp_enabled.txt");
 const MCP_UNTAGGED: &str = include_str!("mcp_untagged.txt");
 const MCP_READ_ONLY_NON_GET: &str = include_str!("mcp_read_only_non_get.txt");
 const UNTYPED_BODIES: &str = include_str!("untyped_bodies.txt");
+
+/// The tools published only to MCP, with their category; designs/siem/24-security-mcp-tools.md.
+#[cfg(feature = "enterprise")]
+const MCP_ONLY_TOOLS: [(&str, &str); 14] = [
+    ("GetIncidentEvents", "alerts"),
+    ("GetMitreCoverage", "security"),
+    ("GetSecurityCaseStats", "security"),
+    ("GetSecurityEntityDetail", "security"),
+    ("GetSecurityEntityGraph", "security"),
+    ("ListSecurityAudit", "security"),
+    ("ListSecurityEntities", "security"),
+    ("ListSecurityIntelIndicators", "security"),
+    ("ListSecurityIntelLists", "security"),
+    ("ListSecuritySources", "security"),
+    ("ScoreSecurityUsers", "security"),
+    ("SearchSecurityCases", "security"),
+    ("SearchSecurityEvents", "security"),
+    ("SweepSecurityIntel", "security"),
+];
+/// The reason `excluded_routes.txt` gives an MCP-only tool's route.
+#[cfg(feature = "enterprise")]
+const MCP_ONLY_REASON: &str = "MCP-only tool (openapi::mcp_spec), kept out of the public spec";
 
 // Sits just below the real counts, so a parser regression that loses routes fails loudly.
 const MIN_PARSED_ROUTES: usize = 900;
@@ -746,6 +768,11 @@ fn route_key(method: &str, path: &str) -> String {
 
 fn published_spec() -> Value {
     serde_json::to_value(ApiDoc::openapi()).unwrap()
+}
+
+/// The spec the MCP registry reads: the public spec plus the MCP-only operations.
+fn tool_spec() -> Value {
+    serde_json::to_value(mcp_spec()).unwrap()
 }
 
 fn published_ops(spec: &Value) -> Vec<PublishedOp> {
@@ -1944,7 +1971,7 @@ fn agent_reads_memory_through_mcp_and_never_writes_it() {
 
 #[test]
 fn enabled_mcp_tools_match_the_snapshot() {
-    let enabled: BTreeSet<String> = enabled_tool_names(&ApiDoc::openapi())
+    let enabled: BTreeSet<String> = enabled_tool_names(&mcp_spec())
         .unwrap()
         .into_iter()
         .collect();
@@ -1961,7 +1988,7 @@ fn enabled_mcp_tools_match_the_snapshot() {
 #[test]
 fn every_tool_states_enabled_and_read_only() {
     let tools = edition_entries(MCP_ENABLED);
-    let spec = published_spec();
+    let spec = tool_spec();
     let untagged: BTreeSet<String> = published_ops(&spec)
         .into_iter()
         .filter_map(|op| {
@@ -1983,7 +2010,7 @@ fn every_tool_states_enabled_and_read_only() {
 #[test]
 fn read_only_tools_other_than_get_match_the_snapshot() {
     let tools = edition_entries(MCP_ENABLED);
-    let spec = published_spec();
+    let spec = tool_spec();
     let found: BTreeSet<String> = published_ops(&spec)
         .into_iter()
         .filter_map(|op| {
@@ -1997,4 +2024,78 @@ fn read_only_tools_other_than_get_match_the_snapshot() {
         &edition_entries(MCP_READ_ONLY_NON_GET),
         "a tool tagged readOnlyHint: true that sends, writes, triggers jobs or spends must say false; list only tools that just read in mcp_read_only_non_get.txt",
     );
+}
+
+// #17967 took these routes out of the public spec; MCP reaches them without putting them back.
+#[cfg(feature = "enterprise")]
+#[test]
+fn mcp_only_tools_are_curated_reads_kept_out_of_the_public_spec() {
+    let public: BTreeSet<String> = published_ops(&published_spec())
+        .iter()
+        .map(|op| route_key(&op.method, &op.path))
+        .collect();
+    let mcp_only: Vec<PublishedOp> = published_ops(&tool_spec())
+        .into_iter()
+        .filter(|op| !public.contains(&route_key(&op.method, &op.path)))
+        .collect();
+    let ids: BTreeSet<&str> = mcp_only
+        .iter()
+        .filter_map(|op| op.op["operationId"].as_str())
+        .collect();
+    let curated: BTreeMap<&str, &str> = MCP_ONLY_TOOLS.into_iter().collect();
+    assert_eq!(ids, curated.keys().copied().collect());
+
+    let exclusions: BTreeMap<&str, &str> = data_lines(EXCLUDED_ROUTES)
+        .filter_map(|line| line.split_once(" | "))
+        .collect();
+    let enabled = enabled_tool_names(&mcp_spec()).unwrap();
+    let public_tools = enabled_tool_names(&ApiDoc::openapi()).unwrap();
+    for op in &mcp_only {
+        let id = op.op["operationId"].as_str().unwrap();
+        let mcp: McpExtension = serde_json::from_value(op.op["x-o2-mcp"].clone()).unwrap();
+        assert!(mcp.enabled && mcp.read_only == Some(true), "{id}");
+        assert_eq!(mcp.category.as_deref(), Some(curated[id]), "{id}");
+        assert!(mcp.description.is_some_and(|d| !d.is_empty()), "{id}");
+        assert!(
+            op.op.get("x-o2-ratelimit").is_none(),
+            "{id}: the limiter never reads the MCP-only spec"
+        );
+        assert!(enabled.iter().any(|name| name == id), "{id}");
+        assert!(!public_tools.iter().any(|name| name == id), "{id}");
+        let route = format!("{} {}", op.method, op.path);
+        assert_eq!(
+            exclusions.get(route.as_str()),
+            Some(&MCP_ONLY_REASON),
+            "{route}"
+        );
+    }
+    let marked = exclusions
+        .values()
+        .filter(|reason| **reason == MCP_ONLY_REASON)
+        .count();
+    assert_eq!(
+        marked,
+        MCP_ONLY_TOOLS.len(),
+        "a route marked MCP-only is no tool"
+    );
+}
+
+#[cfg(feature = "enterprise")]
+#[test]
+fn the_security_category_holds_only_the_security_reads() {
+    let security: BTreeSet<String> = published_ops(&tool_spec())
+        .into_iter()
+        .filter(|op| op.op["x-o2-mcp"]["category"] == "security")
+        .map(|op| {
+            assert_eq!(op.op["x-o2-mcp"]["readOnlyHint"], true, "{}", op.path);
+            op.op["operationId"].as_str().unwrap().to_string()
+        })
+        .collect();
+    let mut expected: BTreeSet<String> = MCP_ONLY_TOOLS
+        .iter()
+        .filter(|(_, category)| *category == "security")
+        .map(|(id, _)| id.to_string())
+        .collect();
+    expected.insert("ListOcsfPacks".to_string());
+    assert_eq!(security, expected);
 }

@@ -30,15 +30,14 @@ use config::{
         function::Transform,
         pipeline::Pipeline,
         search::Request as SearchRequest,
-        stream::{
-            SecuritySourceSetting, StreamField, StreamSettings, StreamType, UpdateStreamSettings,
-        },
+        stream::{SecuritySourceSetting, StreamSettings, StreamType, UpdateStreamSettings},
     },
     utils::{flatten::format_label_name_cow, sql::quote_identifier, time::now_micros},
 };
 use infra::schema::FieldsAdded;
 use o2_enterprise::enterprise::security::{
     ocsf::severity::{SeveritySql, severity_sql},
+    sigma::compile::INGEST_FLATTEN_LEVEL,
     sources::{
         activity::{
             ACTIVITY_LOOKBACK_US, Activity, needs_recount_for, newest_timestamp, record_recount,
@@ -79,6 +78,7 @@ use openobserve_core::{
 use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use utoipa::ToSchema;
 
 use super::try_security_allowed;
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
@@ -188,7 +188,7 @@ pub struct SourceTypeResponse {
     pub setting: SecuritySourceSetting,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct SourcesResponse {
     #[serde(flatten)]
     pub listing: SourceListing,
@@ -198,7 +198,16 @@ pub struct SourcesResponse {
 
 #[derive(Debug, Deserialize)]
 pub struct ColumnsRequest {
-    pub fields: Vec<StreamField>,
+    pub fields: Vec<ColumnField>,
+}
+
+/// A column a detection reads, with the dotted event path it holds when the compiler knows it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct ColumnField {
+    pub name: String,
+    pub r#type: String,
+    #[serde(default)]
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Serialize)]
@@ -216,6 +225,11 @@ enum ColumnRefusal {
     NotASource,
     /// Columns a user-defined schema would pack into the catch-all field instead of filling.
     OutsideUds(Vec<String>),
+    /// Columns nested deeper than the stream flattens, which ingestion keeps inside a parent.
+    TooDeep {
+        names: Vec<String>,
+        level: u32,
+    },
 }
 
 impl ColumnRefusal {
@@ -227,10 +241,39 @@ impl ColumnRefusal {
                  would never fill {}; add them to its user-defined schema first",
                 names.join(", ")
             )),
+            Self::TooDeep { names, level } => MetaHttpResponse::bad_request(format!(
+                "Stream {stream_name} flattens nested fields only {level} levels deep, so \
+                 ingestion keeps {} inside a parent field's JSON and never fills them; raise its \
+                 flatten level to {INGEST_FLATTEN_LEVEL} first",
+                names.join(", ")
+            )),
         }
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/{org_id}/security/sources",
+    context_path = "/api",
+    tag = "Security",
+    operation_id = "ListSecuritySources",
+    summary = "Streams as Security sources",
+    description = "Every stream the caller can read with its Security source state, source type, attached OCSF pack, health and recent activity, plus undecided suggestions and pack notices",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path, description = "Organization name")),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = SourcesResponse),
+        (status = 403, description = "Forbidden", content_type = "application/json"),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
+            "category": "security",
+            "description": "Security sources overview: each log stream's Security source state, source type, health and recent activity; the streams the investigation tools' `plans` name"
+        }))
+    ),
+)]
 pub async fn list_sources(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -392,7 +435,9 @@ pub async fn attach_pack(
     let lock = stream_lock(&org_id, &stream_name);
     let _guard = lock.lock().await;
     match attach(&org_id, &user_id, &stream_name, req).await {
-        Ok(res) => Json(res).into_response(),
+        Ok(res) => config::meta::audit::AuditChange::default()
+            .if_changed(!res.dry_run)
+            .attach(Json(res).into_response()),
         Err(resp) => resp,
     }
 }
@@ -958,13 +1003,13 @@ fn all_values_indexed(setting: Option<&SecuritySourceSetting>) -> Option<bool> {
 
 /// The request's columns, deduplicated, with each type in its canonical spelling.
 /// A name asked for twice with different types is refused, since either choice would be a guess.
-fn checked_columns(fields: Vec<StreamField>) -> Result<Vec<StreamField>, String> {
+fn checked_columns(fields: Vec<ColumnField>) -> Result<Vec<ColumnField>, String> {
     if fields.len() > MAX_NEW_COLUMNS {
         return Err(format!(
             "At most {MAX_NEW_COLUMNS} columns can be added at once"
         ));
     }
-    let mut out: Vec<StreamField> = Vec::with_capacity(fields.len());
+    let mut out: Vec<ColumnField> = Vec::with_capacity(fields.len());
     for field in fields {
         // The stored name must be the one the detection SQL reads, so no rewrite is accepted.
         let valid = !field.name.is_empty()
@@ -982,17 +1027,20 @@ fn checked_columns(fields: Vec<StreamField>) -> Result<Vec<StreamField>, String>
                 field.name, field.r#type
             ));
         };
-        match out.iter().find(|f| f.name == field.name) {
+        match out.iter_mut().find(|f| f.name == field.name) {
             Some(seen) if seen.r#type != *data_type => {
                 return Err(format!(
                     "Column {} is asked for as both {} and {data_type}",
                     field.name, seen.r#type
                 ));
             }
+            // Two paths for one column leave its depth unknown, and an unknown depth is allowed.
+            Some(seen) if seen.path != field.path => seen.path = None,
             Some(_) => {}
-            None => out.push(StreamField {
+            None => out.push(ColumnField {
                 name: field.name,
                 r#type: data_type.to_string(),
+                path: field.path,
             }),
         }
     }
@@ -1001,26 +1049,36 @@ fn checked_columns(fields: Vec<StreamField>) -> Result<Vec<StreamField>, String>
 
 /// Splits checked columns into those to ensure and the names ingestion owns, which stay as they
 /// are.
-fn plan_columns(fields: Vec<StreamField>) -> (Vec<StreamField>, Vec<String>) {
-    let (reserved, wanted): (Vec<StreamField>, Vec<StreamField>) = fields
+fn plan_columns(fields: Vec<ColumnField>) -> (Vec<ColumnField>, Vec<String>) {
+    let (reserved, wanted): (Vec<ColumnField>, Vec<ColumnField>) = fields
         .into_iter()
         .partition(|f| config::is_uds_internal_column(&f.name));
     (wanted, reserved.into_iter().map(|f| f.name).collect())
 }
 
 /// The refusal the stream's settings give the wanted columns, if any.
-fn column_refusal(settings: &StreamSettings, wanted: &[StreamField]) -> Option<ColumnRefusal> {
+fn column_refusal(settings: &StreamSettings, wanted: &[ColumnField]) -> Option<ColumnRefusal> {
     // Without the Streams update grant, this route may only shape what Security already reads.
     if source_reason(settings.security.as_ref()).is_none() {
         return Some(ColumnRefusal::NotASource);
     }
     let uncovered = outside_uds(&settings.defined_schema_fields, wanted);
-    (!uncovered.is_empty()).then_some(ColumnRefusal::OutsideUds(uncovered))
+    if !uncovered.is_empty() {
+        return Some(ColumnRefusal::OutsideUds(uncovered));
+    }
+    let level = settings
+        .flatten_level
+        .filter(|level| *level > 0)
+        .map_or(config::get_config().limit.ingest_flatten_level, |level| {
+            level as u32
+        });
+    let names = too_deep(level, wanted);
+    (!names.is_empty()).then_some(ColumnRefusal::TooDeep { names, level })
 }
 
 /// [column_refusal] judged on the settings a locked schema row stores.
 fn stored_refusal(
-    wanted: Vec<StreamField>,
+    wanted: Vec<ColumnField>,
 ) -> impl FnOnce(&arrow_schema::Schema) -> Option<ColumnRefusal> + Send + 'static {
     move |schema| {
         let settings = infra::schema::unwrap_stream_settings(schema).unwrap_or_default();
@@ -1029,7 +1087,7 @@ fn stored_refusal(
 }
 
 /// Wanted columns a user-defined schema would pack into the catch-all field instead of filling.
-fn outside_uds(defined_schema_fields: &[String], wanted: &[StreamField]) -> Vec<String> {
+fn outside_uds(defined_schema_fields: &[String], wanted: &[ColumnField]) -> Vec<String> {
     if defined_schema_fields.is_empty() {
         return Vec::new();
     }
@@ -1037,6 +1095,22 @@ fn outside_uds(defined_schema_fields: &[String], wanted: &[StreamField]) -> Vec<
     wanted
         .iter()
         .filter(|f| !kept.contains(&f.name))
+        .map(|f| f.name.clone())
+        .collect()
+}
+
+/// Wanted columns whose event path nests deeper than the stream's flatten level (0 is unlimited).
+fn too_deep(level: u32, wanted: &[ColumnField]) -> Vec<String> {
+    // The compiler never reads a column nested deeper than its own level.
+    if level == 0 || level as usize >= INGEST_FLATTEN_LEVEL {
+        return Vec::new();
+    }
+    // A name's underscores may belong to one flat key, so only a known path proves the nesting.
+    let nested_deeper =
+        |path: &str| path.split('.').filter(|s| !s.is_empty()).count() > level as usize;
+    wanted
+        .iter()
+        .filter(|f| f.path.as_deref().is_some_and(nested_deeper))
         .map(|f| f.name.clone())
         .collect()
 }
@@ -1051,11 +1125,11 @@ fn column_type(name: &str) -> arrow_schema::DataType {
 
 /// Reports every wanted column as added by this request or already present.
 fn column_outcome(
-    wanted: Vec<StreamField>,
+    wanted: Vec<ColumnField>,
     reserved: Vec<String>,
     added: &[arrow_schema::Field],
 ) -> ColumnsResponse {
-    let (added_now, present): (Vec<StreamField>, Vec<StreamField>) = wanted
+    let (added_now, present): (Vec<ColumnField>, Vec<ColumnField>) = wanted
         .into_iter()
         .partition(|f| added.iter().any(|a| a.name() == &f.name));
     ColumnsResponse {
@@ -1830,10 +1904,18 @@ mod tests {
         }
     }
 
-    fn column(name: &str, data_type: &str) -> StreamField {
-        StreamField {
+    fn column(name: &str, data_type: &str) -> ColumnField {
+        ColumnField {
             name: name.to_string(),
             r#type: data_type.to_string(),
+            path: None,
+        }
+    }
+
+    fn column_at(name: &str, path: &str) -> ColumnField {
+        ColumnField {
+            path: Some(path.to_string()),
+            ..column(name, "Utf8")
         }
     }
 
@@ -1871,7 +1953,7 @@ mod tests {
 
     #[test]
     fn test_checked_columns_cap_one_request() {
-        let many: Vec<StreamField> = (0..=MAX_NEW_COLUMNS)
+        let many: Vec<ColumnField> = (0..=MAX_NEW_COLUMNS)
             .map(|i| column(&format!("c{i}"), "Utf8"))
             .collect();
         assert!(checked_columns(many[..MAX_NEW_COLUMNS].to_vec()).is_ok());
@@ -1923,6 +2005,63 @@ mod tests {
         );
         let both = ["message".to_string(), "eventtype".to_string()];
         assert!(outside_uds(&both, &wanted).is_empty());
+    }
+
+    #[test]
+    fn test_columns_deeper_than_a_low_flatten_level_are_refused() {
+        let wanted = vec![
+            column_at("eventtype", "eventType"),
+            column_at("user_name", "user.name"),
+            column_at("actor_user_name", "actor.user.name"),
+        ];
+        assert_eq!(too_deep(1, &wanted), ["user_name", "actor_user_name"]);
+        assert_eq!(too_deep(2, &wanted), ["actor_user_name"]);
+        assert!(too_deep(0, &wanted).is_empty(), "0 flattens every level");
+        assert!(too_deep(3, &wanted).is_empty());
+        let settings = StreamSettings {
+            flatten_level: Some(1),
+            security: Some(SecuritySourceSetting {
+                source_type: "aws_cloudtrail".to_string(),
+                included: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let refusal = column_refusal(&settings, &wanted);
+        assert!(
+            matches!(&refusal, Some(ColumnRefusal::TooDeep { level: 1, names }) if names.len() == 2),
+            "{refusal:?}"
+        );
+        assert_eq!(
+            refusal.unwrap().response("web").status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[test]
+    fn test_flat_names_with_underscores_are_never_judged_too_deep() {
+        let flat = vec![
+            column("user_name", "Utf8"),
+            column_at("actor_user_name", "actor_user_name"),
+        ];
+        assert!(too_deep(1, &flat).is_empty());
+        let settings = StreamSettings {
+            flatten_level: Some(1),
+            security: Some(SecuritySourceSetting {
+                source_type: "aws_cloudtrail".to_string(),
+                included: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(column_refusal(&settings, &flat), None);
+        let twice = checked_columns(vec![
+            column_at("user_name", "user.name"),
+            column_at("user_name", "user_name"),
+        ])
+        .unwrap();
+        assert_eq!(twice[0].path, None, "two paths leave the depth unknown");
+        assert!(too_deep(1, &twice).is_empty());
     }
 
     #[test]
@@ -2101,6 +2240,11 @@ mod tests {
                 })),
             )
             .await;
+            let change = resp.extensions().get::<config::meta::audit::AuditChange>();
+            assert!(
+                change.is_some_and(|c| c.unchanged),
+                "a dry run is no change"
+            );
             let (status, body) = body_json(resp).await;
             assert_eq!(status, StatusCode::OK, "{body}");
             assert_eq!(body["dry_run"], true);

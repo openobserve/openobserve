@@ -652,7 +652,17 @@
         "casesPerHour": "每小時案件數",
         "rangeFrom": "請輸入 {min} 至 {max} 的整數",
         "readOnly": "只有安全管理員可以變更案件設定。",
-        "readOnlyOff": "關閉"
+        "readOnlyOff": "關閉",
+        "grouping": "警示如何成為案件",
+        "groupingHint": "適用於保留組織預設設定的偵測；偵測本身的案例分組優先。",
+        "groupingEntity": "依實體",
+        "groupingEntityHint": "每個主機、使用者或位址只有一個案例，在其上觸發的每個偵測都會加入。",
+        "groupingAutomatic": "自動",
+        "groupingAutomaticHint": "每個偵測一個案例，直到第二個偵測在某個實體上觸發，或該實體持續觸發；之後該實體擁有自己的案例。",
+        "groupingDetection": "整項偵測",
+        "groupingDetectionHint": "所有實體都歸入同一個案件，並列於其中。",
+        "groupWindowHours": "在以下時間內將實體上的偵測分組",
+        "groupWindowHint": "同一主機、使用者或位址在此時間內的警示共用一個案例。0 表示每個偵測開一個案例。"
       },
       "assignedTo": "已指派給 {to}",
       "unassignedToast": "案件已取消指派",
@@ -904,6 +914,15 @@
           "cancelled": "已取消"
         },
         "stepRunning": "執行中"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "中位數",
+        "mttaHint": "從案例建立到有人首次處理（確認、指派、留言或關閉）的時間。過去 7 天的中位數。",
+        "mttrHint": "從案例建立到關閉的時間。過去 7 天的中位數。",
+        "detail": "p90 {p90}，平均 {mean}，共 {n} 個案例。 | p90 {p90}，平均 {mean}，共 {n} 個案例。",
+        "excluded": "不包含回溯建立、已合併和自動關閉的案例。"
       }
     },
     "mitrePage": {
@@ -994,7 +1013,8 @@
         "schedule": "排程",
         "enabled": "已啟用",
         "fired24h": "已觸發（24 小時）",
-        "lastRun": "上次執行"
+        "lastRun": "上次執行",
+        "fpRate": "誤報率"
       },
       "state": {
         "enabled": "已啟用",
@@ -1202,8 +1222,8 @@
       "caseGrouping": {
         "heading": "案件分組",
         "grouping": "警示如何成為案件",
-        "default": "自動",
-        "defaultHint": "每項偵測建立一個案件；持續觸發的實體會各自建立案件。",
+        "default": "組織預設",
+        "defaultHint": "遵循組織的案例設定。",
         "entity": "依實體",
         "entityHint": "每個實體各自建立一個案件。",
         "detection": "整項偵測",
@@ -1234,13 +1254,19 @@
         "readOnly": "僅偵測作者可以變更案件分組。",
         "noRule": "此偵測沒有已儲存的規則，因此無法在此編輯其案件分組。",
         "column": "案件分組",
-        "columnHint": "自動：每項偵測建立一個案件；持續觸發的實體會各自建立案件。",
+        "columnHint": "組織預設: 遵循組織的案例設定。",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} 分鐘 | {n} 分鐘",
           "hours": "{n} 小時 | {n} 小時",
           "days": "{n} 天 | {n} 天"
         }
+      },
+      "fpRate": {
+        "hint": "過去 30 天內關閉的此偵測案例的所有判定中誤報判定的比例。已關閉案例達 {min} 個時顯示。",
+        "detail": "過去 30 天內關閉的 {total} 個案例中有 {fp} 個為誤報",
+        "tooFew": "樣本過少",
+        "tooFewHint": "過去 30 天內有 {n} 個附判定的已關閉案例；達 {min} 個時顯示比例 | 過去 30 天內有 {n} 個附判定的已關閉案例；達 {min} 個時顯示比例"
       }
     },
     "tuning": {
@@ -1337,7 +1363,7 @@
         "ready": "可安裝",
         "installed": "已安裝",
         "applies": "符合您的來源",
-        "readyHint": "至少可在您的一個資料流上執行且尚未安裝的規則",
+        "readyHint": "至少可在您的一個資料流上執行、且尚未安裝到該資料流的規則",
         "appliesHint": "適用於您已有日誌來源的規則，無論是否已安裝；包含所有可安裝的規則",
         "allRules": "所有規則",
         "detected": "在您的資料中發現",
@@ -1366,6 +1392,7 @@
       "noMatchingData": "沒有相符的來源",
       "installed": "已安裝",
       "readyToInstall": "可安裝",
+      "readyOnMore": "還可安裝到 {n} 個串流 | 還可安裝到 {n} 個串流",
       "noRules": "沒有符合的規則",
       "noSources": "沒有符合的來源",
       "telemetryOnly": "僅限遙測",
@@ -1413,7 +1440,7 @@
       "showAllRules": "顯示全部規則",
       "installSelected": "安裝所選項目",
       "selectRunnable": "選取可執行項目",
-      "selectRunnableHint": "選取目前顯示、可在您的資料上執行且尚未安裝的所有規則",
+      "selectRunnableHint": "選取目前顯示、可在您的某個資料流上執行且尚未安裝到該資料流的所有規則",
       "bulk": {
         "title": "安裝 {n} 條規則 | 安裝 {n} 條規則",
         "subtitle": "每條規則都會在伺服器上針對其串流編譯，並以這些設定儲存為偵測。",
@@ -1955,7 +1982,9 @@
         "changed": "已變更",
         "deleted": "已刪除",
         "enabled": "已開啟",
-        "disabled": "已關閉"
+        "disabled": "已關閉",
+        "refused": "已拒絕 ({code})",
+        "unchanged": "無變更"
       }
     },
     "access": {

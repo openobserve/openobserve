@@ -36,7 +36,6 @@ use openobserve_core::bootstrap;
 use openobserve_jobs::job;
 use tokio::sync::oneshot;
 use tracing_appender::non_blocking::WorkerGuard;
-use utoipa::OpenApi;
 #[cfg(feature = "enterprise")]
 use {config::Config, o2_enterprise::enterprise::common::config::O2Config};
 
@@ -247,7 +246,7 @@ async fn run() -> Result<(), anyhow::Error> {
 
             // The MCP registry retains tool schemas for the process lifetime.
             if get_config().common.mcp_enabled {
-                let api = openapi::ApiDoc::openapi();
+                let api = openapi::mcp_spec();
                 if let Err(e) = openobserve_mcp::tools::init_mcp_tools(&api) {
                     log::error!("Failed to initialize MCP tools: {e}");
                 } else {

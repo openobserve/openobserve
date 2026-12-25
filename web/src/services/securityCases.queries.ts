@@ -28,6 +28,8 @@ import securityCases, {
   type EscalateRequest,
   type PromoteEvent,
   type PromoteEventOptions,
+  type SecurityCaseStats,
+  type StatsWindow,
   type SuppressFromCase,
   type Suppression,
 } from "./securityCases";
@@ -53,6 +55,10 @@ export const securityCaseKeys = {
   onEntities: (org: string, values: string[]) =>
     orgKey(org, "security", "cases", "on_entities", [...values].sort().join(",")),
   escalationTargets: (org: string) => orgKey(org, "security", "cases", "escalation_targets"),
+  stats: (org: string, window: StatsWindow, detections: boolean) =>
+    orgKey(org, "security", "cases", "stats", window, detections),
+  /** Every window's stats, the Detections page's 30-day verdicts included. */
+  allStats: (org: string) => orgKey(org, "security", "cases", "stats"),
 };
 
 /** Most open cases offered per entity when opening a case from an event. */
@@ -115,6 +121,15 @@ export const caseSettingsQuery = (org: string) =>
   queryOptions({
     queryKey: securityCaseKeys.settings(org),
     queryFn: async (): Promise<CaseSettings> => (await securityCases.getSettings(org)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** MTTA, MTTR and the backlog over `window`; with `detections`, each detection's verdicts too. */
+export const caseStatsQuery = (org: string, window: StatsWindow, detections = false) =>
+  queryOptions({
+    queryKey: securityCaseKeys.stats(org, window, detections),
+    queryFn: async (): Promise<SecurityCaseStats> =>
+      (await securityCases.stats(org, window, detections)).data,
     staleTime: MEDIUM_STALE_TIME,
   });
 

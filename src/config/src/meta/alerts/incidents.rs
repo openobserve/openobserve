@@ -32,6 +32,8 @@ pub const NO_FURTHER_ACTIVITY_REASON: &str = "No further activity";
 
 /// The author of the events and verdicts the system records on its own.
 pub const SYSTEM_USER_EMAIL: &str = "system@openobserve.ai";
+/// The author of system notes on a timeline, as `incident_events::SYSTEM_COMMENTER` writes them.
+const SYSTEM_COMMENTER: &str = "system";
 
 pub const FIRING_LABELS_MAX_KEYS: usize = 64;
 pub const FIRING_LABELS_MAX_BYTES: usize = 4096;
@@ -881,6 +883,106 @@ pub struct IncidentStats {
     pub alerts_per_incident_avg: f64,
 }
 
+/// The span SOC metrics are read over.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub enum StatsWindow {
+    #[serde(rename = "24h")]
+    Day,
+    #[default]
+    #[serde(rename = "7d")]
+    Week,
+    #[serde(rename = "30d")]
+    Month,
+}
+
+impl StatsWindow {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Day => "24h",
+            Self::Week => "7d",
+            Self::Month => "30d",
+        }
+    }
+
+    pub fn micros(&self) -> i64 {
+        const HOUR: i64 = 3_600_000_000;
+        match self {
+            Self::Day => 24 * HOUR,
+            Self::Week => 7 * 24 * HOUR,
+            Self::Month => 30 * 24 * HOUR,
+        }
+    }
+}
+
+impl std::str::FromStr for StatsWindow {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim() {
+            "24h" => Ok(Self::Day),
+            "7d" => Ok(Self::Week),
+            "30d" => Ok(Self::Month),
+            other => Err(format!("window is 24h, 7d or 30d, not {other:?}")),
+        }
+    }
+}
+
+/// Median, p90 and mean of a set of durations, in whole seconds; all `None` when it is empty.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct DurationSummary {
+    pub count: u64,
+    pub median_seconds: Option<i64>,
+    pub p90_seconds: Option<i64>,
+    pub mean_seconds: Option<i64>,
+}
+
+/// The security cases not yet closed, whatever their age.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct OpenCaseStats {
+    pub total: u64,
+    pub by_status: BTreeMap<String, u64>,
+    pub by_severity: BTreeMap<String, u64>,
+    pub oldest_age_seconds: Option<i64>,
+    pub median_age_seconds: Option<i64>,
+}
+
+/// The security cases closed within the window; a close without a verdict counts as `none`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct ClosedCaseStats {
+    pub total: u64,
+    pub by_verdict: BTreeMap<String, u64>,
+    pub by_severity: BTreeMap<String, u64>,
+}
+
+/// Verdicts on one detection's cases closed within the window.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct DetectionVerdicts {
+    pub fp: u64,
+    pub tp: u64,
+    pub benign: u64,
+    /// Every verdict on the merits, stale included, so it can exceed `fp + tp + benign`.
+    pub total: u64,
+    pub fp_rate: Option<f64>,
+}
+
+/// SOC metrics of an org's security cases over a window.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct SecurityCaseStats {
+    pub window: StatsWindow,
+    /// Microseconds.
+    pub from: i64,
+    pub to: i64,
+    /// Creation to first acknowledgement, of cases first acknowledged in the window.
+    pub mtta: DurationSummary,
+    /// Creation to close, of cases closed in the window.
+    pub mttr: DurationSummary,
+    pub open: OpenCaseStats,
+    pub closed: ClosedCaseStats,
+    /// By detection id; only when asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_detection: Option<BTreeMap<String, DetectionVerdicts>>,
+}
+
 // ==================== INCIDENT EVENTS ====================
 
 /// Classification of how AI/RCA analysis was triggered
@@ -932,6 +1034,27 @@ impl CaseVerdict {
             Self::Stale => "stale",
             Self::Undetermined => "undetermined",
         }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [
+            Self::TruePositive,
+            Self::FalsePositive,
+            Self::Benign,
+            Self::Duplicate,
+            Self::Stale,
+            Self::Undetermined,
+        ]
+        .into_iter()
+        .find(|v| v.as_str() == s)
+    }
+
+    /// A judgement of the activity itself, as a detection's false-positive rate counts it.
+    pub fn on_the_merits(&self) -> bool {
+        matches!(
+            self,
+            Self::TruePositive | Self::FalsePositive | Self::Benign | Self::Stale
+        )
     }
 }
 
@@ -1326,6 +1449,32 @@ impl IncidentEventType {
                 .get("type")
                 .and_then(|t| t.as_str())
                 .is_some_and(|tag| tag.starts_with("ai_analysis")),
+            _ => false,
+        }
+    }
+
+    /// A person acting on the case, which ends its wait for an acknowledgement (MTTA).
+    pub fn person_triage(&self) -> bool {
+        match self {
+            Self::Acknowledged { user_id }
+            | Self::SeverityOverride { user_id, .. }
+            | Self::TitleChanged { user_id, .. }
+            | Self::Verdict { user_id, .. }
+            | Self::AlertsAttached { user_id, .. }
+            | Self::EventAttached { user_id, .. }
+            | Self::Comment { user_id, .. } => is_person(user_id),
+            Self::Resolved {
+                user_id: Some(user_id),
+                ..
+            }
+            | Self::AssignmentChanged {
+                to: Some(_),
+                user_id: Some(user_id),
+                ..
+            } => is_person(user_id),
+            Self::AutoResolveDecided {
+                by, reason: None, ..
+            } => is_person(by),
             _ => false,
         }
     }
@@ -1914,6 +2063,12 @@ pub fn firing_label_source(query: &super::QueryCondition) -> LabelSource {
         }
         _ => LabelSource::Nothing,
     }
+}
+
+/// Whether `user` is a person rather than the system writing on its own.
+pub fn is_person(user: &str) -> bool {
+    let user = user.trim();
+    !user.is_empty() && user != SYSTEM_USER_EMAIL && user != SYSTEM_COMMENTER
 }
 
 /// Whether no firing followed the latest manual reopen; metadata edits do not end the wait.
@@ -3935,5 +4090,97 @@ mod tests {
         assert_eq!(services.iter().filter(|s| *s == "checkout").count(), 1);
         assert!(!services.iter().any(|s| s == "unknown" || s.is_empty()));
         assert!(affected_services(&serde_json::json!({"service": "unknown"}), None).is_empty());
+    }
+
+    #[test]
+    fn person_triage_counts_a_persons_action_and_never_the_systems() {
+        let analyst = "a@acme.io";
+        let person = [
+            IncidentEventType::Acknowledged {
+                user_id: analyst.into(),
+            },
+            IncidentEventType::Comment {
+                user_id: analyst.into(),
+                comment: "looking".into(),
+            },
+            IncidentEventType::AssignmentChanged {
+                from: None,
+                to: Some("b@acme.io".into()),
+                user_id: Some(analyst.into()),
+            },
+            IncidentEventType::Resolved {
+                user_id: Some(analyst.into()),
+                reason: None,
+            },
+            IncidentEvent::verdict(analyst, CaseVerdict::Benign, "ok").event_type,
+        ];
+        for event in &person {
+            assert!(event.person_triage(), "{event:?}");
+        }
+        let not = [
+            IncidentEventType::Comment {
+                user_id: "system".into(),
+                comment: "Resolved while muted".into(),
+            },
+            IncidentEvent::verdict(SYSTEM_USER_EMAIL, CaseVerdict::Undetermined, "quiet")
+                .event_type,
+            IncidentEventType::AssignmentChanged {
+                from: None,
+                to: Some("b@acme.io".into()),
+                user_id: None,
+            },
+            IncidentEventType::AssignmentChanged {
+                from: Some("b@acme.io".into()),
+                to: None,
+                user_id: Some(analyst.into()),
+            },
+            IncidentEventType::Resolved {
+                user_id: None,
+                reason: Some(NO_FURTHER_ACTIVITY_REASON.into()),
+            },
+            IncidentEventType::Reopened {
+                user_id: analyst.into(),
+                reason: MANUAL_REOPEN_REASON.into(),
+            },
+            IncidentEventType::Created,
+        ];
+        for event in &not {
+            assert!(!event.person_triage(), "{event:?}");
+        }
+    }
+
+    #[test]
+    fn verdicts_parse_back_and_only_judgements_count_on_the_merits() {
+        for verdict in [
+            CaseVerdict::TruePositive,
+            CaseVerdict::FalsePositive,
+            CaseVerdict::Benign,
+            CaseVerdict::Duplicate,
+            CaseVerdict::Stale,
+            CaseVerdict::Undetermined,
+        ] {
+            assert_eq!(CaseVerdict::parse(verdict.as_str()), Some(verdict));
+        }
+        assert_eq!(CaseVerdict::parse("maybe"), None);
+        assert!(CaseVerdict::Stale.on_the_merits());
+        assert!(!CaseVerdict::Duplicate.on_the_merits());
+        assert!(!CaseVerdict::Undetermined.on_the_merits());
+    }
+
+    #[test]
+    fn stats_windows_parse_and_serialize_as_the_query_spells_them() {
+        assert_eq!("24h".parse::<StatsWindow>(), Ok(StatsWindow::Day));
+        assert_eq!("30d".parse::<StatsWindow>(), Ok(StatsWindow::Month));
+        assert!("1y".parse::<StatsWindow>().is_err());
+        assert_eq!(StatsWindow::default(), StatsWindow::Week);
+        assert_eq!(StatsWindow::Week.micros(), 7 * 86_400_000_000);
+        assert_eq!(
+            serde_json::to_value(StatsWindow::Day).unwrap(),
+            serde_json::json!("24h")
+        );
+        let stats = SecurityCaseStats::default();
+        let json = serde_json::to_value(&stats).unwrap();
+        assert!(json.get("by_detection").is_none());
+        assert!(json["mtta"]["median_seconds"].is_null());
     }
 }

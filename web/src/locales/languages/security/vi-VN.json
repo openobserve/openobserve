@@ -652,7 +652,17 @@
         "casesPerHour": "vụ việc mỗi giờ",
         "rangeFrom": "Nhập một số nguyên từ {min} đến {max}",
         "readOnly": "Chỉ quản trị viên Bảo mật mới có thể thay đổi cài đặt vụ việc.",
-        "readOnlyOff": "Tắt"
+        "readOnlyOff": "Tắt",
+        "grouping": "Cách cảnh báo trở thành vụ việc",
+        "groupingHint": "Áp dụng cho các phát hiện để ở mặc định của tổ chức; cách nhóm vụ việc riêng của phát hiện được ưu tiên.",
+        "groupingEntity": "Theo từng thực thể",
+        "groupingEntityHint": "Mỗi máy chủ, người dùng hoặc địa chỉ có một vụ việc, và mọi phát hiện kích hoạt trên đó đều tham gia.",
+        "groupingAutomatic": "Tự động",
+        "groupingAutomaticHint": "Một vụ việc cho mỗi phát hiện cho đến khi phát hiện thứ hai kích hoạt trên một thực thể, hoặc thực thể tiếp tục kích hoạt; khi đó thực thể có vụ việc riêng.",
+        "groupingDetection": "Toàn bộ phát hiện",
+        "groupingDetectionHint": "Mọi thực thể được gom vào một vụ việc và được liệt kê bên trong.",
+        "groupWindowHours": "Nhóm các phát hiện trên một thực thể trong vòng",
+        "groupWindowHint": "Các cảnh báo về cùng máy chủ, người dùng hoặc địa chỉ trong khoảng thời gian này dùng chung một vụ việc. 0 mở một vụ việc cho mỗi phát hiện."
       },
       "assignedTo": "Giao cho {to}",
       "unassignedToast": "Đã bỏ giao vụ việc",
@@ -904,6 +914,15 @@
           "cancelled": "Đã hủy"
         },
         "stepRunning": "đang chạy"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "trung vị",
+        "mttaHint": "Thời gian từ khi mở vụ việc đến hành động đầu tiên của một người: xác nhận, phân công, bình luận hoặc đóng. Trung vị trong 7 ngày qua.",
+        "mttrHint": "Thời gian từ khi mở vụ việc đến khi đóng. Trung vị trong 7 ngày qua.",
+        "detail": "p90 {p90}, trung bình {mean}, trên {n} vụ việc. | p90 {p90}, trung bình {mean}, trên {n} vụ việc.",
+        "excluded": "Không tính các vụ việc tạo hồi tố, đã gộp và đóng tự động."
       }
     },
     "mitrePage": {
@@ -994,7 +1013,8 @@
         "schedule": "Lịch chạy",
         "enabled": "Đã bật",
         "fired24h": "Đã kích hoạt (24 giờ)",
-        "lastRun": "Lần chạy cuối"
+        "lastRun": "Lần chạy cuối",
+        "fpRate": "Tỷ lệ dương tính giả"
       },
       "state": {
         "enabled": "Đã bật",
@@ -1202,8 +1222,8 @@
       "caseGrouping": {
         "heading": "Nhóm vụ việc",
         "grouping": "Cách cảnh báo trở thành vụ việc",
-        "default": "Tự động",
-        "defaultHint": "Một vụ việc cho mỗi phát hiện; thực thể tiếp tục kích hoạt sẽ có vụ việc riêng.",
+        "default": "Mặc định của tổ chức",
+        "defaultHint": "Theo cài đặt vụ việc của tổ chức.",
         "entity": "Theo từng thực thể",
         "entityHint": "Mỗi thực thể có vụ việc riêng.",
         "detection": "Toàn bộ phát hiện",
@@ -1234,13 +1254,19 @@
         "readOnly": "Chỉ tác giả của phát hiện mới có thể thay đổi nhóm vụ việc.",
         "noRule": "Phát hiện này không có quy tắc được lưu, nên không thể chỉnh sửa nhóm vụ việc ở đây.",
         "column": "Nhóm vụ việc",
-        "columnHint": "Tự động: một vụ việc cho mỗi phát hiện; thực thể tiếp tục kích hoạt sẽ có vụ việc riêng.",
+        "columnHint": "Mặc định của tổ chức: theo cài đặt vụ việc của tổ chức.",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} phút | {n} phút",
           "hours": "{n} giờ | {n} giờ",
           "days": "{n} ngày | {n} ngày"
         }
+      },
+      "fpRate": {
+        "hint": "Tỷ lệ kết luận dương tính giả trong tất cả kết luận của các vụ việc thuộc phát hiện này đã đóng trong 30 ngày qua. Hiển thị từ {min} vụ việc đã đóng.",
+        "detail": "{fp} trên {total} vụ việc đã đóng là dương tính giả trong 30 ngày qua",
+        "tooFew": "mẫu quá nhỏ",
+        "tooFewHint": "{n} vụ việc đã đóng có kết luận trong 30 ngày qua; tỷ lệ hiển thị từ {min} | {n} vụ việc đã đóng có kết luận trong 30 ngày qua; tỷ lệ hiển thị từ {min}"
       }
     },
     "tuning": {
@@ -1337,7 +1363,7 @@
         "ready": "Sẵn sàng cài đặt",
         "installed": "Đã cài đặt",
         "applies": "Khớp với nguồn của bạn",
-        "readyHint": "Các quy tắc chạy trên ít nhất một luồng của bạn và chưa được cài đặt",
+        "readyHint": "Các quy tắc chạy trên ít nhất một luồng của bạn mà chưa được cài đặt trên luồng đó",
         "appliesHint": "Các quy tắc cho một nguồn log bạn có, đã cài đặt hay chưa; bao gồm mọi quy tắc sẵn sàng cài đặt",
         "allRules": "Tất cả quy tắc",
         "detected": "Tìm thấy trong dữ liệu của bạn",
@@ -1366,6 +1392,7 @@
       "noMatchingData": "Không có nguồn phù hợp",
       "installed": "Đã cài đặt",
       "readyToInstall": "Sẵn sàng cài đặt",
+      "readyOnMore": "Sẵn sàng cài đặt trên {n} stream nữa | Sẵn sàng cài đặt trên {n} stream nữa",
       "noRules": "Không có quy tắc nào khớp",
       "noSources": "Không có nguồn nào khớp",
       "telemetryOnly": "Chỉ telemetry",
@@ -1413,7 +1440,7 @@
       "showAllRules": "Hiển thị tất cả quy tắc",
       "installSelected": "Cài đặt mục đã chọn",
       "selectRunnable": "Chọn quy tắc chạy được",
-      "selectRunnableHint": "Chọn mọi quy tắc đang hiển thị chạy được trên dữ liệu của bạn và chưa được cài đặt",
+      "selectRunnableHint": "Chọn mọi quy tắc đang hiển thị chạy được trên một luồng của bạn mà chưa được cài đặt trên luồng đó",
       "bulk": {
         "title": "Cài đặt {n} quy tắc | Cài đặt {n} quy tắc",
         "subtitle": "Mỗi quy tắc được biên dịch cho stream của nó trên máy chủ và lưu thành một phát hiện với các thiết lập này.",
@@ -1955,7 +1982,9 @@
         "changed": "Đã thay đổi",
         "deleted": "Đã xóa",
         "enabled": "Đã bật",
-        "disabled": "Đã tắt"
+        "disabled": "Đã tắt",
+        "refused": "Bị từ chối ({code})",
+        "unchanged": "Không thay đổi"
       }
     },
     "access": {

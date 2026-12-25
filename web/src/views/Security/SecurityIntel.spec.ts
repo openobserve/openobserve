@@ -31,6 +31,7 @@ import {
   makeSecurityRouter,
   nowMicros,
   okResponse,
+  readOnly,
   settle,
   triageOnly,
 } from "./__fixtures__/securityFixtures";
@@ -280,6 +281,39 @@ describe("SecurityIntel list loading", () => {
     expect(threatIntel.readTable).toHaveBeenCalledWith("default", "ioc_stuck", {
       signal: expect.any(AbortSignal),
     });
+  });
+
+  it("shows a viewer every list's indicators, read through the Security routes", async () => {
+    readOnly();
+    const w = await mountView("/security/intel?tab=indicators");
+    expect(w.find('[data-test="security-intel-access-lock"]').exists()).toBe(false);
+    expect(rowOf(w, "security-intel-indicators-table", C2_IP)).toBeDefined();
+    expect(w.find('[data-test="security-intel-unread-tables"]').exists()).toBe(false);
+  });
+
+  it("opens for a viewer whose list rows are refused, naming the lists instead of locking", async () => {
+    readOnly();
+    vi.mocked(threatIntel.readTable).mockRejectedValue({
+      response: { status: 403, data: { code: 403, message: "Unauthorized Access" } },
+      config: { method: "post", url: "/api/default/_search_stream" },
+    });
+    const w = await mountView("/security/intel?tab=indicators");
+    expect(w.find('[data-test="security-intel-access-lock"]').exists()).toBe(false);
+    expect(w.find('[data-test="security-intel-tabs"]').exists()).toBe(true);
+    expect(w.find('[data-test="security-intel-unread-tables"]').text()).toContain(
+      "intel_tor_exits",
+    );
+  });
+
+  it("points a refused Security list read at the viewer preset", async () => {
+    vi.mocked(threatIntel.listTables).mockRejectedValue({
+      response: { status: 403, data: { code: 403, message: "Unauthorized Access" } },
+      config: { method: "get", url: "/api/default/security/intel/lists" },
+    });
+    const w = await mountView();
+    const lock = w.find('[data-test="security-intel-access-lock"]');
+    expect(lock.exists()).toBe(true);
+    expect(lock.text()).toContain("Security Viewer");
   });
 
   it("aborts list reads still in flight when the page closes", async () => {
@@ -539,15 +573,15 @@ describe("SecurityIntel authoring access", () => {
     expect(w.find(sel("security-intel-drawer-hunt")).exists()).toBe(true);
   });
 
-  it("lets an author add and import but not remove an indicator", async () => {
+  it("lets an author add, import and remove an indicator", async () => {
     authorOnly();
     const w = await mountView();
     expect(w.find(sel("security-intel-add")).attributes("disabled")).toBeUndefined();
     expect(w.find(sel("security-intel-import")).attributes("disabled")).toBeUndefined();
     await openAttacker(w);
-    expect(w.find(sel("security-intel-drawer-remove")).exists()).toBe(false);
+    expect(w.find(sel("security-intel-drawer-remove")).exists()).toBe(true);
   });
-  it("locks the page when the threat-intel lists are refused, pointing at the analyst preset", async () => {
+  it("locks the page when an older server refuses the enrichment-table list, naming no preset", async () => {
     vi.mocked(threatIntel.listTables).mockRejectedValue({
       response: { status: 403, data: { code: 403, message: "Unauthorized Access" } },
       message: "Request failed with status code 403",
@@ -556,7 +590,7 @@ describe("SecurityIntel authoring access", () => {
     const w = await mountView();
     const lock = w.find('[data-test="security-intel-access-lock"]');
     expect(lock.exists()).toBe(true);
-    expect(lock.text()).toContain("SOC Analyst");
+    expect(lock.text()).not.toContain("SOC Analyst");
     expect(w.text()).not.toContain("Request failed with status code 403");
     expect(w.find('[data-test="security-intel-tabs"]').exists()).toBe(false);
   });

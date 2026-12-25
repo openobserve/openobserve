@@ -54,9 +54,15 @@ const incident = (id: string, status: string) => ({
   title: `Incident ${id}`,
 });
 
-const mountDialog = async () => {
+const mountDialog = async (grants: { canOpenNew?: boolean; canLink?: boolean } = {}) => {
   wrapper = mount(SecurityCaseEscalateDialog, {
-    props: { open: true, caseId: "case-1", title: "Known-bad IP got a response", priority: "P1" },
+    props: {
+      open: true,
+      caseId: "case-1",
+      title: "Known-bad IP got a response",
+      priority: "P1",
+      ...grants,
+    },
     global: { provide: { store }, plugins: [store, withQueryClient()] },
   });
   await flushPromises();
@@ -94,6 +100,22 @@ afterEach(() => {
 });
 
 describe("SecurityCaseEscalateDialog", () => {
+  it("offers only linking, preselected, to a user who may update but not create incidents", async () => {
+    const w = await mountDialog({ canOpenNew: false });
+    expect(w.find('[data-test="security-case-escalate-new"]').exists()).toBe(false);
+    expect(linkRadio(w).exists()).toBe(true);
+    expect(w.find('[data-test="security-case-escalate-incident"]').exists()).toBe(true);
+    expect(w.find('[data-test="security-case-escalate-title"]').exists()).toBe(false);
+  });
+
+  it("offers only a new incident, without listing incidents, to a user who may not link", async () => {
+    const w = await mountDialog({ canLink: false });
+    expect(w.find('[data-test="security-case-escalate-new"]').exists()).toBe(true);
+    expect(linkRadio(w).exists()).toBe(false);
+    expect(w.find('[data-test="security-case-escalate-title"]').exists()).toBe(true);
+    expect(incidents.list).not.toHaveBeenCalled();
+  });
+
   it("opens a new incident with the case's title and priority, edited by the user", async () => {
     const w = await mountDialog();
     const title = w.find('[data-test="security-case-escalate-title"] input');
@@ -165,6 +187,34 @@ describe("SecurityCaseEscalateDialog", () => {
         incident_id: "inc-1",
       }),
     );
+  });
+
+  it("moves to linking when the create grant goes away, and never sends a new incident", async () => {
+    const w = await mountDialog();
+    expect(w.find('[data-test="security-case-escalate-title"]').exists()).toBe(true);
+    await w.setProps({ canOpenNew: false });
+    await flushPromises();
+    expect(w.find('[data-test="security-case-escalate-new"]').exists()).toBe(false);
+    expect(w.find('[data-test="security-case-escalate-title"]').exists()).toBe(false);
+    expect(w.find('[data-test="security-case-escalate-incident"]').exists()).toBe(true);
+    await submit(w);
+    await vi.waitFor(() =>
+      expect(w.find('[data-test="security-case-escalate-incident"]').text()).toContain(
+        "Choose an incident to link",
+      ),
+    );
+    expect(securityCases.escalate).not.toHaveBeenCalled();
+  });
+
+  it("refuses to submit a mode whose grant is gone when no other mode is left", async () => {
+    const w = await mountDialog({ canLink: false });
+    await w.setProps({ canOpenNew: false });
+    await flushPromises();
+    await submit(w);
+    await vi.waitFor(() =>
+      expect(w.find('[data-test="security-case-escalate-error"]').exists()).toBe(true),
+    );
+    expect(securityCases.escalate).not.toHaveBeenCalled();
   });
 
   it("cannot link when no incident is open", async () => {

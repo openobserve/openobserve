@@ -543,6 +543,7 @@ mod tests {
             composite: false,
             silence_micros: 0,
             evaluates_through_silence: false,
+            siem: false,
         }
     }
 

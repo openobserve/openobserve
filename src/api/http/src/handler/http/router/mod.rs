@@ -2630,8 +2630,11 @@ fn service_route_table() -> Router {
             .route("/{org_id}/security/intel/sweep", post(security::intel::sweep))
             .route("/{org_id}/security/intel/sightings", post(security::intel::sightings))
             .route("/{org_id}/security/intel/validate", post(security::intel::validate))
+            // List names and counts are Security data, so viewers need no enrichment-table grant
+            .route("/{org_id}/security/intel/lists", get(security::intel_inventory::list_intel_lists))
             // Indicator writes run on an ingester, under a per-list lock, from the stored rows
-            .route("/{org_id}/security/intel/lists/{table}/indicators", post(security::intel_lists::add_indicators))
+            // Reading a page is Security read, so viewers see indicators without the table grant
+            .route("/{org_id}/security/intel/lists/{table}/indicators", post(security::intel_lists::add_indicators).get(security::intel_inventory::list_intel_indicators))
             .route("/{org_id}/security/intel/lists/{table}/indicators/remove", post(security::intel_lists::remove_indicators))
             // Investigation reads (Security GET); every search runs with the caller's own permissions
             .route("/{org_id}/security/entities", post(security::investigate::list_entities))
@@ -3530,6 +3533,7 @@ fn security_case_routes() -> Router {
     Router::new()
         .route("/{org_id}/security/cases", post(security::cases::promote_to_case))
         .route("/{org_id}/security/cases/by_alert", get(security::cases::lookup_cases))
+        .route("/{org_id}/security/cases/stats", get(security::cases::case_stats))
         .route("/{org_id}/security/cases/settings", get(security::cases::get_case_settings).put(security::cases::update_case_settings))
         .route("/{org_id}/security/cases/{case_id}/escalate", post(security::cases::escalate_case))
         // Queue work across every page: search is a read, bulk and merge are triage

@@ -22,9 +22,9 @@ use axum::{
     extract::{Path, Query},
     response::Response,
 };
-use config::meta::alerts::incidents::IncidentSeverity;
+use config::meta::alerts::incidents::{IncidentSeverity, StatsWindow};
 use o2_enterprise::enterprise::security::{
-    audit,
+    audit, case_metrics,
     cases::{AttachedFiring, CaseSettings, most_severe, sigma_severity},
 };
 use openobserve_api_common::extractors::Headers;
@@ -126,6 +126,16 @@ pub struct EscalateResponse {
     pub created: bool,
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct CaseStatsQuery {
+    /// `24h`, `7d` (default) or `30d`.
+    #[serde(default)]
+    pub window: Option<String>,
+    /// Adds each detection's verdicts over the window.
+    #[serde(default)]
+    pub detections: bool,
+}
+
 /// One entity an analyst confirms when opening a case from an event.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CaseEntityRequest {
@@ -208,6 +218,60 @@ pub async fn lookup_cases(
         }
     }
     MetaHttpResponse::json(CaseLookupResponse { cases })
+}
+
+/// MTTA, MTTR, the backlog and closes over a window, and on request each detection's verdicts.
+#[utoipa::path(
+    get,
+    path = "/{org_id}/security/cases/stats",
+    context_path = "/api",
+    tag = "Security",
+    operation_id = "GetSecurityCaseStats",
+    summary = "SOC metrics of the security cases over a window",
+    description = "Time to acknowledge and time to resolve (count, median, p90, mean), the open backlog by status and priority, closed cases by verdict and priority, and with `detections=true` each detection's true and false positives and false-positive rate",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("window" = Option<String>, Query, description = "24h, 7d (default) or 30d"),
+        ("detections" = Option<bool>, Query, description = "Add each detection's verdicts and false-positive rate (default false)"),
+    ),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = config::meta::alerts::incidents::SecurityCaseStats),
+        (status = 400, description = "Bad Request", content_type = "application/json"),
+        (status = 403, description = "Needs the Security read grant", content_type = "application/json"),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "category": "security", "description": "SOC metrics over 24h, 7d or 30d: MTTA and MTTR, the open case backlog, closed cases by verdict, and with `detections=true` the false-positive rate of each detection (detection health)"}))
+    ),
+)]
+pub async fn case_stats(
+    Path(org_id): Path<String>,
+    Query(query): Query<CaseStatsQuery>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if let Err(resp) = guard_siem_case(&org_id, &user_email.user_id, "GET", true).await {
+        return resp;
+    }
+    let window = match query.window.as_deref().map(str::parse::<StatsWindow>) {
+        None => StatsWindow::default(),
+        Some(Ok(window)) => window,
+        Some(Err(msg)) => return MetaHttpResponse::bad_request(msg),
+    };
+    let now = chrono::Utc::now().timestamp_micros();
+    let since = now - window.micros();
+    let verdicts = query
+        .detections
+        .then_some(&case_metrics::MERIT_VERDICTS[..]);
+    let snapshot = match infra::table::alert_incidents::case_metrics(&org_id, since, verdicts).await
+    {
+        Ok(snapshot) => snapshot,
+        Err(e) => return MetaHttpResponse::internal_error(e),
+    };
+    let mut stats = case_metrics::case_stats(&snapshot.rows, window, now);
+    stats.by_detection = snapshot
+        .detections
+        .map(|(cases, links)| case_metrics::detection_verdicts(&cases, &links));
+    MetaHttpResponse::json(stats)
 }
 
 pub async fn promote_to_case(

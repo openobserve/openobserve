@@ -20,7 +20,7 @@ pub async fn append_event(
     incident_id: &str,
     event: IncidentEvent,
 ) -> Result<(), anyhow::Error> {
-    infra::table::incident_events::append(org_id, incident_id, event).await?;
+    infra::table::alert_incidents::append_event(org_id, incident_id, event).await?;
     Ok(())
 }
 

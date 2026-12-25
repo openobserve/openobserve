@@ -1681,6 +1681,9 @@ mod tests {
             security_case: Set(false),
             historical: Set(false),
             last_detection_at: Set(None),
+            verdict: Set(None),
+            resolved_by: Set(None),
+            triaged_at: Set(None),
         }
         .insert(db)
         .await

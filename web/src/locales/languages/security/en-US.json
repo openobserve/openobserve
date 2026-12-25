@@ -652,7 +652,17 @@
         "casesPerHour": "cases an hour",
         "rangeFrom": "Enter a whole number from {min} to {max}",
         "readOnly": "Only Security admins can change case settings.",
-        "readOnlyOff": "Off"
+        "readOnlyOff": "Off",
+        "grouping": "How alerts become cases",
+        "groupingHint": "Applies to detections left on Org default; a detection's own case grouping wins.",
+        "groupingEntity": "Per entity",
+        "groupingEntityHint": "Each host, user or address gets one case, and every detection that fires on it joins.",
+        "groupingAutomatic": "Automatic",
+        "groupingAutomaticHint": "One case per detection until a second detection fires on an entity, or it keeps firing; then the entity gets its own case.",
+        "groupingDetection": "Whole detection",
+        "groupingDetectionHint": "Every entity goes into one case and is listed inside it.",
+        "groupWindowHours": "Group detections on an entity within",
+        "groupWindowHint": "Alerts on the same host, user or address this close together share a case. 0 opens one case per detection."
       },
       "assignedTo": "Assigned to {to}",
       "unassignedToast": "Case unassigned",
@@ -904,6 +914,15 @@
           "cancelled": "Cancelled"
         },
         "stepRunning": "running"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "median",
+        "mttaHint": "Time from a case opening to the first person acting on it: an acknowledgement, an assignment, a comment or a close. Median over the last 7 days.",
+        "mttrHint": "Time from a case opening to its close. Median over the last 7 days.",
+        "detail": "p90 {p90}, mean {mean}, over {n} case. | p90 {p90}, mean {mean}, over {n} cases.",
+        "excluded": "Backfilled, merged and automatically closed cases are left out."
       }
     },
     "mitrePage": {
@@ -994,7 +1013,8 @@
         "schedule": "Schedule",
         "enabled": "Enabled",
         "fired24h": "Fired (24h)",
-        "lastRun": "Last run"
+        "lastRun": "Last run",
+        "fpRate": "False positive rate"
       },
       "state": {
         "enabled": "Enabled",
@@ -1202,8 +1222,8 @@
       "caseGrouping": {
         "heading": "Case grouping",
         "grouping": "How alerts become cases",
-        "default": "Automatic",
-        "defaultHint": "One case for the detection; an entity that keeps firing gets its own case.",
+        "default": "Org default",
+        "defaultHint": "Follows the org's case settings.",
         "entity": "Per entity",
         "entityHint": "Each entity gets its own case.",
         "detection": "Whole detection",
@@ -1234,13 +1254,19 @@
         "readOnly": "Only detection authors can change case grouping.",
         "noRule": "This detection has no stored rule, so its case grouping can't be edited here.",
         "column": "Case grouping",
-        "columnHint": "Automatic: one case for the detection; an entity that keeps firing gets its own case.",
+        "columnHint": "Org default: follows the org's case settings.",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} minute | {n} minutes",
           "hours": "{n} hour | {n} hours",
           "days": "{n} day | {n} days"
         }
+      },
+      "fpRate": {
+        "hint": "False positive verdicts out of all verdicts on this detection's cases closed in the last 30 days. Shown from {min} closed cases.",
+        "detail": "{fp} of {total} closed cases were false positives in the last 30 days",
+        "tooFew": "n too small",
+        "tooFewHint": "{n} closed case with a verdict in the last 30 days; the rate shows from {min} | {n} closed cases with a verdict in the last 30 days; the rate shows from {min}"
       }
     },
     "tuning": {
@@ -1337,7 +1363,7 @@
         "ready": "Ready to install",
         "installed": "Installed",
         "applies": "Match your sources",
-        "readyHint": "Rules that run on at least one of your streams and are not installed yet",
+        "readyHint": "Rules that run on at least one of your streams where they are not installed yet",
         "appliesHint": "Rules for a log source you have, installed or not; includes every rule ready to install",
         "allRules": "All rules",
         "detected": "Found in your data",
@@ -1366,6 +1392,7 @@
       "noMatchingData": "No matching source",
       "installed": "Installed",
       "readyToInstall": "Ready to install",
+      "readyOnMore": "Ready to install on {n} more stream | Ready to install on {n} more streams",
       "noRules": "No rules match",
       "noSources": "No sources match",
       "telemetryOnly": "Telemetry only",
@@ -1413,7 +1440,7 @@
       "showAllRules": "Show all rules",
       "installSelected": "Install selected",
       "selectRunnable": "Select runnable",
-      "selectRunnableHint": "Select every rule shown that runs on your data and is not installed yet",
+      "selectRunnableHint": "Select every rule shown that runs on a stream of yours where it is not installed yet",
       "bulk": {
         "title": "Install {n} rule | Install {n} rules",
         "subtitle": "Each rule is compiled for its stream on the server and saved as a detection with these settings.",
@@ -1955,7 +1982,9 @@
         "changed": "Changed",
         "deleted": "Deleted",
         "enabled": "Turned on",
-        "disabled": "Turned off"
+        "disabled": "Turned off",
+        "refused": "Refused ({code})",
+        "unchanged": "No change"
       }
     },
     "access": {

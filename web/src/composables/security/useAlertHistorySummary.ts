@@ -116,8 +116,8 @@ export function useAlertHistorySummary() {
         end_time: endMs * 1000,
         ...(options.bucketMs ? { interval: Math.max(1, Math.round(options.bucketMs / 1000)) } : {}),
         ...(serverIds ? { alert_ids: serverIds.join(",") } : {}),
-        // Too many ids for a URL: the server narrows to SIEM detections, the client to the exact set.
-        ...(options.alertIds && !serverIds ? { siem: true } : {}),
+        // SIEM runs live in their own stream; past the URL limit the client keeps the exact set.
+        siem: true,
       });
       if (mine !== seq) return;
       const parsed = parseSummaryRows(res.data?.rows);

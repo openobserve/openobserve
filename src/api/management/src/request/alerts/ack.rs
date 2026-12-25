@@ -547,6 +547,7 @@ mod tests {
                 composite,
                 silence_micros: 0,
                 evaluates_through_silence: false,
+                siem: false,
             },
             groups: Groups::All,
         };

@@ -23,7 +23,7 @@ use config::{
     SIZE_IN_MB,
     utils::{schema::format_stream_name, ssrf_guard::SsrfGuard},
 };
-use enrichment_data::enrichment_table::{extract_multipart, save_enrichment_data};
+use enrichment_data::enrichment_table::{extract_multipart, save_enrichment_data_as};
 use hashbrown::HashMap;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -78,31 +78,29 @@ pub async fn save_enrichment_table(
     // Format the table name to normalize it (lowercase, replace special chars)
     let table_name = format_stream_name(table_name.trim().to_string());
     #[cfg(feature = "enterprise")]
-    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
-        openobserve_core::security::try_intel_list_write_allowed(
-            &org_id,
-            &user_email.user_id,
-            &table_name,
-            "POST",
-        )
-        .await,
-        openobserve_core::security::INTEL_LIST_REFUSED,
-    ) {
-        return res;
-    }
-    #[cfg(feature = "enterprise")]
-    {
+    let authorized_existing = {
         let has_url_jobs =
             match db::enrichment_table::get_url_jobs_for_table(&org_id, &table_name).await {
                 Ok(jobs) => !jobs.is_empty(),
                 Err(e) => return MetaHttpResponse::internal_error(e.to_string()),
             };
+        let exists = match table_exists(&org_id, &table_name, has_url_jobs).await {
+            Ok(exists) => exists,
+            Err(res) => return res,
+        };
+        if let Err(res) = guard_intel_list(&org_id, &user_email.user_id, &table_name, exists).await
+        {
+            return res;
+        }
         if let Some(refused) =
-            upload_refusal(&org_id, &user_email.user_id, &table_name, has_url_jobs).await
+            upload_refusal(&org_id, &user_email.user_id, &table_name, exists).await
         {
             return refused;
         }
-    }
+        Some(exists)
+    };
+    #[cfg(not(feature = "enterprise"))]
+    let authorized_existing = None;
 
     // Reject if a URL enrichment already exists with this name
     // to prevent cross-type silent overwrite
@@ -163,7 +161,15 @@ pub async fn save_enrichment_table(
             // Extract multipart data using axum's Multipart
             match extract_multipart(payload, append_data).await {
                 Ok(json_record) => {
-                    match save_enrichment_data(&org_id, &table_name, json_record, append_data).await
+                    // The rights were checked for the table as it was; the save re-checks it.
+                    match save_enrichment_data_as(
+                        &org_id,
+                        &table_name,
+                        json_record,
+                        append_data,
+                        authorized_existing,
+                    )
+                    .await
                     {
                         Ok(resp) => resp,
                         Err(e) => MetaHttpResponse::internal_error(e.to_string()),
@@ -319,19 +325,6 @@ pub async fn save_enrichment_table_from_url(
 
     // Format the table name to normalize it (lowercase, replace special chars)
     let table_name = format_stream_name(table_name.trim().to_string());
-    #[cfg(feature = "enterprise")]
-    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
-        openobserve_core::security::try_intel_list_write_allowed(
-            &org_id,
-            &user_email.user_id,
-            &table_name,
-            "POST",
-        )
-        .await,
-        openobserve_core::security::INTEL_LIST_REFUSED,
-    ) {
-        return res;
-    }
     if let Some(violation) = infra::file_list::stream_key_violation(
         &org_id,
         config::meta::stream::StreamType::EnrichmentTables,
@@ -355,11 +348,28 @@ pub async fn save_enrichment_table_from_url(
         }
     };
     #[cfg(feature = "enterprise")]
+    let authorized_existing =
+        match table_exists(&org_id, &table_name, !existing_jobs.is_empty()).await {
+            Ok(exists) => exists,
+            Err(res) => return res,
+        };
+    #[cfg(feature = "enterprise")]
+    if let Err(res) = guard_intel_list(
+        &org_id,
+        &user_email.user_id,
+        &table_name,
+        authorized_existing,
+    )
+    .await
+    {
+        return res;
+    }
+    #[cfg(feature = "enterprise")]
     if let Some(refused) = upload_refusal(
         &org_id,
         &user_email.user_id,
         &table_name,
-        !existing_jobs.is_empty(),
+        authorized_existing,
     )
     .await
     {
@@ -618,8 +628,18 @@ pub async fn save_enrichment_table_from_url(
     }
 
     // ===== PERSIST JOBS TO DATABASE =====
-    // Save jobs to database before triggering processing.
-    if let Err(e) = save_url_jobs_as(user_id, &org_id, &table_name, &jobs, replace_existing).await {
+    // The probe above gives another request time to create or delete the list, so re-check it.
+    #[cfg(feature = "enterprise")]
+    let lock = match unchanged_list(&org_id, &table_name, authorized_existing).await {
+        Ok(lock) => lock,
+        Err(res) => return res,
+    };
+    let saved = save_url_jobs_as(user_id, &org_id, &table_name, &jobs, replace_existing).await;
+    #[cfg(feature = "enterprise")]
+    if let Some(lock) = lock {
+        lock.release().await;
+    }
+    if let Err(e) = saved {
         #[cfg(feature = "enterprise")]
         if let Some(code) = e.downcast_ref::<o2_enterprise::enterprise::secret_store::SecretError>()
         {
@@ -829,28 +849,68 @@ fn reader_url(url: &str) -> String {
     }
 }
 
+/// Refuses creating or editing a threat-intel list without its Security grant, naming which.
+#[cfg(feature = "enterprise")]
+async fn guard_intel_list(
+    org_id: &str,
+    user_id: &str,
+    table_name: &str,
+    exists: bool,
+) -> Result<(), Response> {
+    use o2_enterprise::enterprise::security::intel::ListChange;
+
+    if !o2_enterprise::enterprise::security::intel::is_intel_list(table_name) {
+        return Ok(());
+    }
+    let change = if exists {
+        ListChange::Edit
+    } else {
+        ListChange::Create
+    };
+    openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::security::try_intel_list_write_allowed(
+            org_id,
+            user_id,
+            table_name,
+            change.method(),
+        )
+        .await,
+        change.refusal(),
+    )
+}
+
+/// A table with URL jobs exists before its first download lands any data.
+#[cfg(feature = "enterprise")]
+async fn table_exists(
+    org_id: &str,
+    table_name: &str,
+    has_url_jobs: bool,
+) -> Result<bool, Response> {
+    if has_url_jobs {
+        return Ok(true);
+    }
+    match infra::schema::get(
+        org_id,
+        table_name,
+        config::meta::stream::StreamType::EnrichmentTables,
+    )
+    .await
+    {
+        Ok(schema) => Ok(!schema.fields().is_empty()),
+        Err(e) => Err(MetaHttpResponse::internal_error(e.to_string())),
+    }
+}
+
 /// Refuses an upload unless the caller may edit the stored table, or create one when none exists.
 #[cfg(feature = "enterprise")]
 async fn upload_refusal(
     org_id: &str,
     user_id: &str,
     table_name: &str,
-    has_url_jobs: bool,
+    exists: bool,
 ) -> Option<Response> {
     use crate::request::{Target, allowed};
 
-    // A table with URL jobs exists before its first download lands any data.
-    let exists = has_url_jobs
-        || match infra::schema::get(
-            org_id,
-            table_name,
-            config::meta::stream::StreamType::EnrichmentTables,
-        )
-        .await
-        {
-            Ok(schema) => !schema.fields().is_empty(),
-            Err(e) => return Some(MetaHttpResponse::internal_error(e.to_string())),
-        };
     let (target, method) = if exists {
         (Target::One(table_name), "PUT")
     } else {
@@ -861,6 +921,46 @@ async fn upload_refusal(
         "Unauthorized Access",
     )
     .err()
+}
+
+/// The lock a list's job save holds, once the list still exists as it did when authorized.
+#[cfg(feature = "enterprise")]
+async fn unchanged_list(
+    org_id: &str,
+    table_name: &str,
+    authorized_existing: bool,
+) -> Result<Option<enrichment_data::enrichment_table::write_lock::TableWriteLock>, Response> {
+    use enrichment_data::enrichment_table::{table_exists_now, write_lock::TableWriteLock};
+
+    if !o2_enterprise::enterprise::security::intel::is_intel_list(table_name) {
+        return Ok(None);
+    }
+    let wait = std::time::Duration::from_secs(30);
+    let lock = TableWriteLock::acquire_within(org_id, table_name, wait)
+        .await
+        .map_err(|e| {
+            MetaHttpResponse::service_unavailable(format!(
+                "Threat-intel list {table_name} is being written, try again: {e}"
+            ))
+        })?;
+    let changed = match table_exists_now(org_id, table_name).await {
+        Ok(exists) => (exists != authorized_existing).then(|| {
+            MetaHttpResponse::conflict(format!(
+                "Threat-intel list {table_name} was created or deleted while this request was \
+                 checked; nothing was saved, send it again"
+            ))
+        }),
+        Err(e) => Some(MetaHttpResponse::service_unavailable(format!(
+            "Threat-intel list {table_name} could not be checked, so nothing was saved: {e}"
+        ))),
+    };
+    match changed {
+        None => Ok(Some(lock)),
+        Some(res) => {
+            lock.release().await;
+            Err(res)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -944,7 +1044,7 @@ mod tests {
         use config::meta::stream::StreamType;
         use infra::schema::{STREAM_SCHEMAS_LATEST, SchemaCache, insert_latest};
 
-        use super::super::upload_refusal;
+        use super::super::{table_exists, upload_refusal};
         use crate::request::{Target, tests::grant};
 
         /// The meta store CI configures through `ZO_META_STORE`, migrated once per binary.
@@ -975,6 +1075,17 @@ mod tests {
             refusal.map(|resp| resp.status())
         }
 
+        /// The refusal the upload handler gives, which judges existence before the rights.
+        async fn refusal(
+            org: &str,
+            user: &str,
+            table: &str,
+            has_url_jobs: bool,
+        ) -> Option<axum::response::Response> {
+            let exists = table_exists(org, table, has_url_jobs).await.ok().unwrap();
+            upload_refusal(org, user, table, exists).await
+        }
+
         #[tokio::test]
         async fn uploading_to_a_stored_table_needs_its_edit_right() {
             let schema = Schema::new(vec![Field::new("k", DataType::Utf8, true)]);
@@ -985,11 +1096,11 @@ mod tests {
             );
             let (creator, editor) = creator_and_editor("ur_stored");
             assert_eq!(
-                status(upload_refusal("ur_org1", &creator, "ur_stored", false).await),
+                status(refusal("ur_org1", &creator, "ur_stored", false).await),
                 Some(StatusCode::FORBIDDEN)
             );
             assert_eq!(
-                status(upload_refusal("ur_org1", &editor, "ur_stored", false).await),
+                status(refusal("ur_org1", &editor, "ur_stored", false).await),
                 None
             );
         }
@@ -998,11 +1109,11 @@ mod tests {
         async fn a_url_table_without_data_yet_is_a_stored_table() {
             let (creator, editor) = creator_and_editor("ur_url_only");
             assert_eq!(
-                status(upload_refusal("ur_org2", &creator, "ur_url_only", true).await),
+                status(refusal("ur_org2", &creator, "ur_url_only", true).await),
                 Some(StatusCode::FORBIDDEN)
             );
             assert_eq!(
-                status(upload_refusal("ur_org2", &editor, "ur_url_only", true).await),
+                status(refusal("ur_org2", &editor, "ur_url_only", true).await),
                 None
             );
         }
@@ -1014,11 +1125,11 @@ mod tests {
             }
             let (creator, editor) = creator_and_editor("ur_new");
             assert_eq!(
-                status(upload_refusal("ur_org3", &creator, "ur_new", false).await),
+                status(refusal("ur_org3", &creator, "ur_new", false).await),
                 None
             );
             assert_eq!(
-                status(upload_refusal("ur_org3", &editor, "ur_new", false).await),
+                status(refusal("ur_org3", &editor, "ur_new", false).await),
                 Some(StatusCode::FORBIDDEN)
             );
         }

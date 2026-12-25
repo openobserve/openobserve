@@ -652,7 +652,17 @@
         "casesPerHour": "시간당 케이스",
         "rangeFrom": "{min}에서 {max} 사이의 정수를 입력하세요",
         "readOnly": "보안 관리자만 케이스 설정을 변경할 수 있습니다.",
-        "readOnlyOff": "꺼짐"
+        "readOnlyOff": "꺼짐",
+        "grouping": "알림이 케이스가 되는 방식",
+        "groupingHint": "조직 기본값으로 둔 탐지에 적용됩니다. 탐지 자체의 케이스 그룹화가 우선합니다.",
+        "groupingEntity": "엔티티별",
+        "groupingEntityHint": "각 호스트, 사용자 또는 주소마다 하나의 케이스가 생기며, 해당 대상에서 발생한 모든 탐지가 합류합니다.",
+        "groupingAutomatic": "자동",
+        "groupingAutomaticHint": "두 번째 탐지가 엔터티에서 발생하거나 계속 발생할 때까지는 탐지당 하나의 케이스이며, 그 후 엔터티가 자체 케이스를 갖습니다.",
+        "groupingDetection": "탐지 전체",
+        "groupingDetectionHint": "모든 엔티티가 하나의 케이스에 포함되어 그 안에 나열됩니다.",
+        "groupWindowHours": "엔터티에 대한 탐지를 그룹화할 기간",
+        "groupWindowHint": "같은 호스트, 사용자 또는 주소에 대해 이 기간 안에 발생한 알림은 하나의 케이스를 공유합니다. 0이면 탐지마다 케이스를 엽니다."
       },
       "assignedTo": "{to}에게 할당됨",
       "unassignedToast": "케이스 할당이 해제되었습니다",
@@ -904,6 +914,15 @@
           "cancelled": "취소됨"
         },
         "stepRunning": "실행 중"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "중앙값",
+        "mttaHint": "케이스가 열린 후 사람이 처음 조치하기까지의 시간: 확인, 할당, 댓글 또는 종료. 최근 7일 중앙값입니다.",
+        "mttrHint": "케이스가 열린 후 종료되기까지의 시간. 최근 7일 중앙값입니다.",
+        "detail": "p90 {p90}, 평균 {mean}, 케이스 {n}건 기준. | p90 {p90}, 평균 {mean}, 케이스 {n}건 기준.",
+        "excluded": "소급 생성, 병합, 자동 종료된 케이스는 제외됩니다."
       }
     },
     "mitrePage": {
@@ -994,7 +1013,8 @@
         "schedule": "일정",
         "enabled": "활성화됨",
         "fired24h": "발생 (24시간)",
-        "lastRun": "마지막 실행"
+        "lastRun": "마지막 실행",
+        "fpRate": "오탐률"
       },
       "state": {
         "enabled": "활성화됨",
@@ -1202,8 +1222,8 @@
       "caseGrouping": {
         "heading": "케이스 그룹화",
         "grouping": "알림이 케이스가 되는 방식",
-        "default": "자동",
-        "defaultHint": "탐지당 하나의 케이스이며, 계속 발생하는 엔티티는 자체 케이스를 갖습니다.",
+        "default": "조직 기본값",
+        "defaultHint": "조직의 케이스 설정을 따릅니다.",
         "entity": "엔티티별",
         "entityHint": "각 엔티티마다 자체 케이스가 생성됩니다.",
         "detection": "탐지 전체",
@@ -1234,13 +1254,19 @@
         "readOnly": "탐지 작성자만 케이스 그룹화를 변경할 수 있습니다.",
         "noRule": "이 탐지에는 저장된 규칙이 없으므로 여기에서 케이스 그룹화를 편집할 수 없습니다.",
         "column": "케이스 그룹화",
-        "columnHint": "자동: 탐지당 하나의 케이스이며, 계속 발생하는 엔티티는 자체 케이스를 갖습니다.",
+        "columnHint": "조직 기본값: 조직의 케이스 설정을 따릅니다.",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n}분 | {n}분",
           "hours": "{n}시간 | {n}시간",
           "days": "{n}일 | {n}일"
         }
+      },
+      "fpRate": {
+        "hint": "최근 30일 동안 종료된 이 탐지의 케이스 판정 중 오탐 판정의 비율. 종료된 케이스가 {min}건 이상일 때 표시됩니다.",
+        "detail": "최근 30일 동안 종료된 케이스 {total}건 중 {fp}건이 오탐이었습니다",
+        "tooFew": "표본 부족",
+        "tooFewHint": "최근 30일 동안 판정과 함께 종료된 케이스 {n}건; 비율은 {min}건부터 표시됩니다 | 최근 30일 동안 판정과 함께 종료된 케이스 {n}건; 비율은 {min}건부터 표시됩니다"
       }
     },
     "tuning": {
@@ -1337,7 +1363,7 @@
         "ready": "설치 준비 완료",
         "installed": "설치됨",
         "applies": "소스와 일치",
-        "readyHint": "스트림 중 하나 이상에서 실행되며 아직 설치되지 않은 규칙",
+        "readyHint": "스트림 중 하나 이상에서 실행되며 그 스트림에 아직 설치되지 않은 규칙",
         "appliesHint": "보유한 로그 소스용 규칙(설치 여부와 무관). 설치 준비된 모든 규칙을 포함합니다",
         "allRules": "모든 규칙",
         "detected": "내 데이터에서 발견됨",
@@ -1366,6 +1392,7 @@
       "noMatchingData": "일치하는 소스 없음",
       "installed": "설치됨",
       "readyToInstall": "설치 준비 완료",
+      "readyOnMore": "{n}개 스트림에 추가 설치 가능 | {n}개 스트림에 추가 설치 가능",
       "noRules": "일치하는 규칙 없음",
       "noSources": "일치하는 소스 없음",
       "telemetryOnly": "텔레메트리 전용",
@@ -1413,7 +1440,7 @@
       "showAllRules": "모든 규칙 표시",
       "installSelected": "선택 항목 설치",
       "selectRunnable": "실행 가능 항목 선택",
-      "selectRunnableHint": "표시된 규칙 중 내 데이터에서 실행되고 아직 설치되지 않은 규칙을 모두 선택",
+      "selectRunnableHint": "표시된 규칙 중 내 스트림에서 실행되고 그 스트림에 아직 설치되지 않은 규칙을 모두 선택",
       "bulk": {
         "title": "규칙 {n}개 설치 | 규칙 {n}개 설치",
         "subtitle": "각 규칙은 서버에서 해당 스트림용으로 컴파일되고 이 설정으로 탐지로 저장됩니다.",
@@ -1955,7 +1982,9 @@
         "changed": "변경",
         "deleted": "삭제",
         "enabled": "켰음",
-        "disabled": "껐음"
+        "disabled": "껐음",
+        "refused": "거부됨 ({code})",
+        "unchanged": "변경 없음"
       }
     },
     "access": {

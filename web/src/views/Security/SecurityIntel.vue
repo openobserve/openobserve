@@ -83,8 +83,8 @@ const route = useRoute();
 const router = useRouter();
 const { confirm } = useConfirmDialog();
 const queryClient = useQueryClient();
-// Adding and importing indicators is authoring (POST); removing one is admin (DELETE). The sweep only reads.
-const { canAuthor, canAdmin } = useSecurityAccess();
+// Adding, importing and removing indicators are authoring (POST), like every list change; the sweep only reads.
+const { canAuthor } = useSecurityAccess();
 const orgId = computed(() => store.state.selectedOrganization?.identifier ?? "");
 
 const RANGES = [
@@ -107,13 +107,14 @@ const tables = ref<IntelTable[]>([]);
 const indicators = ref<Indicator[]>([]);
 const loading = ref(false);
 const loadError = ref("");
-/** The list read was refused; threat-intel lists are enrichment tables, read with their own grant. */
+/** The list read was refused: Security read on the Security route, the table grant on an older server. */
 const loadRefusal = shallowRef<unknown>(null);
-const accessDenials = computed(() =>
-  loadRefusal.value
-    ? [viewDenial("enrichment_tables", "list", failedRequests(loadRefusal.value))]
-    : [],
-);
+const accessDenials = computed(() => {
+  if (!loadRefusal.value) return [];
+  const requests = failedRequests(loadRefusal.value);
+  const key = requests.some((r) => r.includes("/security/")) ? "security" : "enrichment_tables";
+  return [viewDenial(key, "list", requests)];
+});
 /** Tables whose read stopped short of their row count. */
 const truncated = ref<string[]>([]);
 /** Tables that could not be read at all. */
@@ -862,7 +863,7 @@ async function removeIndicator() {
   const i = selected.value;
   // Pinned before the confirmation, so a removal confirmed after an org switch writes nowhere.
   const org = orgId.value;
-  if (!i || !org || !canRemove.value || !canAdmin.value) return;
+  if (!i || !org || !canRemove.value || !canAuthor.value) return;
   const ok = await confirm({
     title: t("siem.intel.remove.title"),
     message: t("siem.intel.remove.message", { indicator: i.indicator, table: i.table }),
@@ -1566,7 +1567,7 @@ async function onSaved() {
 
       <template #footer>
         <OButton
-          v-if="canAdmin"
+          v-if="canAuthor"
           variant="outline-destructive"
           size="sm-action"
           icon-left="delete"

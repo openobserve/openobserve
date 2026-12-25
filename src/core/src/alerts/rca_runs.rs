@@ -611,6 +611,9 @@ pub(crate) mod tests {
                         infra::table::entity::alert_pair_verdicts::Entity,
                     ),
                     schema.create_table_from_entity(infra::table::entity::kv_store::Entity),
+                    schema.create_table_from_entity(
+                        infra::table::entity::security_entity_evaluations::Entity,
+                    ),
                 ] {
                     conn.execute(backend.build(table.if_not_exists()))
                         .await
@@ -678,6 +681,9 @@ pub(crate) mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            verdict: None,
+            resolved_by: None,
+            triaged_at: None,
         }
         .into();
         alert_incidents::Entity::insert(row.reset_all())

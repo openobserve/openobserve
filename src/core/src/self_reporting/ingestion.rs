@@ -31,7 +31,8 @@ use config::{
         self_reporting::{
             RowKind,
             usage::{
-                AggregatedData, GroupKey, TRIGGERS_STREAM, USAGE_STREAM, UsageData, UsageEvent,
+                AggregatedData, GroupKey, SIEM_TRIGGERS_STREAM, TRIGGERS_STREAM, USAGE_STREAM,
+                UsageData, UsageEvent,
             },
         },
         stream::{StreamParams, StreamType},
@@ -235,7 +236,11 @@ pub(super) async fn write_destination(write: &PendingWrite) -> WriteOutcome {
     };
     let ensured = match (write.kind, stream) {
         (RowKind::Trigger, TRIGGERS_STREAM) => {
-            super::triggers_schema::ensure_triggers_stream_initialized(org).await
+            super::triggers_schema::ensure_triggers_stream_initialized(org, TRIGGERS_STREAM).await
+        }
+        (RowKind::Trigger, SIEM_TRIGGERS_STREAM) => {
+            super::triggers_schema::ensure_triggers_stream_initialized(org, SIEM_TRIGGERS_STREAM)
+                .await
         }
         (RowKind::Usage, USAGE_STREAM) if org != META_ORG_ID => {
             super::usage_schema::ensure_usage_stream_initialized(org).await
@@ -981,7 +986,12 @@ mod tests {
     fn trigger_writes() -> Vec<PendingWrite> {
         let own = HashMap::from([("a".to_string(), vec![json::json!({"org": "a"})])]);
         let all = vec![json::json!({"org": "a"}), json::json!({"org": "b"})];
-        super::super::persistence::split_triggers(all, &[META_ORG_ID.to_string()], own)
+        super::super::persistence::split_triggers(
+            all,
+            &[META_ORG_ID.to_string()],
+            own,
+            HashMap::new(),
+        )
     }
 
     #[tokio::test(start_paused = true)]

@@ -69,6 +69,32 @@ describe("SecurityAuditPanel", () => {
     expect(table.text()).toContain("Detection");
   });
 
+  it("shows a refused write as Refused with its status code, never as a change", async () => {
+    const event = {
+      timestamp: 1_700_000_000_000_000,
+      user_email: "eve@example.com",
+      path: "default/security/sources/web/include",
+      query: "",
+      category: "source",
+      body: "",
+    };
+    vi.mocked(security.getAudit).mockResolvedValue(
+      page({
+        events: [
+          { ...event, method: "POST", status_code: 403, action: null, verb: "refused" },
+          { ...event, method: "POST", status_code: 200, action: "update", verb: "changed" },
+        ],
+      }) as never,
+    );
+    const w = await mountPanel();
+    const refused = w.findAll('[data-test="security-audit-refused"]');
+    expect(refused).toHaveLength(1);
+    expect(refused[0].text()).toBe("Refused (403)");
+    const table = w.find('[data-test="security-audit-table"]').text();
+    expect(table).toContain("Changed");
+    expect(table).not.toContain("Created");
+  });
+
   it("turns pages on the server and asks for reads only when switched on", async () => {
     vi.mocked(security.getAudit).mockResolvedValue(page({ total: 120 }) as never);
     const w = await mountPanel();

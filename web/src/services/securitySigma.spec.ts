@@ -46,14 +46,14 @@ describe("securitySigma service", () => {
   it("adds a rule's unseen columns through the Security route, not stream settings", async () => {
     await securitySigma.addColumns("acme", "win/sec", [
       { name: "event_id", type: "Int64" },
-      { name: "process_name", type: "Utf8" },
+      { name: "process_name", type: "Utf8", path: "process.name" },
     ]);
     expect(client.post).toHaveBeenCalledWith(
       "/api/acme/security/sources/win%2Fsec/columns",
       {
         fields: [
           { name: "event_id", type: "Int64" },
-          { name: "process_name", type: "Utf8" },
+          { name: "process_name", type: "Utf8", path: "process.name" },
         ],
       },
       { skipAccessToast: true },

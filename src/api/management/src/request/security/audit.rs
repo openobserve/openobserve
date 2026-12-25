@@ -25,12 +25,13 @@ use config::{
 };
 use o2_enterprise::enterprise::{
     common::{auditor::AUDIT_STREAM, config::get_config},
-    security::audit::{SecurityAuditEvent, audit_count_sql, audit_sql, event},
+    security::audit::{AuditColumns, SecurityAuditEvent, audit_count_sql, audit_sql, event},
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{auth::UserEmail, authz::unavailable::require_permission};
 use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
@@ -42,7 +43,7 @@ const MAX_SIZE: i64 = 500;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct SecurityAuditQuery {
-    /// Start time in Unix timestamp microseconds (default: 7 days ago).
+    /// Start time in Unix timestamp microseconds (default: the start of data retention).
     pub start_time: Option<i64>,
     /// End time in Unix timestamp microseconds (default: now).
     pub end_time: Option<i64>,
@@ -53,7 +54,7 @@ pub struct SecurityAuditQuery {
     pub include_reads: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct SecurityAuditResponse {
     /// False when the deployment does not record an audit trail.
     pub audit_enabled: bool,
@@ -64,6 +65,38 @@ pub struct SecurityAuditResponse {
     pub total: usize,
 }
 
+#[utoipa::path(
+    get,
+    path = "/{org_id}/security/audit",
+    context_path = "/api",
+    tag = "Security",
+    operation_id = "ListSecurityAudit",
+    summary = "Changes to the org's Security configuration",
+    description = "Who changed SIEM detections, Security source streams and cases, and when, read from the audit trail so the org's own SOC can review it; newest first",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("start_time" = Option<i64>, Query, description = "Start time in Unix timestamp microseconds (default: the start of data retention)"),
+        ("end_time" = Option<i64>, Query, description = "End time in Unix timestamp microseconds (default: now)"),
+        ("from" = Option<i64>, Query, description = "Offset of the first event"),
+        ("size" = Option<i64>, Query, description = "Events per page (default 100, at most 500)"),
+        ("include_reads" = Option<bool>, Query, description = "Also list Security requests that only read (default false)"),
+    ),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = SecurityAuditResponse),
+        (status = 400, description = "Bad Request", content_type = "application/json"),
+        (status = 403, description = "Forbidden", content_type = "application/json"),
+        (status = 500, description = "Internal Server Error", content_type = "application/json"),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
+            "category": "security",
+            "description": "Security change log: who changed detections, Security sources, cases and intel, when, and whether it was refused; newest first, paged with `from` and `size`"
+        }))
+    ),
+)]
 pub async fn list_security_audit(
     Path(org_id): Path<String>,
     Query(query): Query<SecurityAuditQuery>,
@@ -111,9 +144,14 @@ async fn search_audit(
     if schema.fields().is_empty() {
         return Ok(response);
     }
-    let has_target = schema.field_with_name("target").is_ok();
-    let rows = audit_sql(AUDIT_STREAM, org_id, has_target, include_reads);
-    let count = audit_count_sql(AUDIT_STREAM, org_id, has_target, include_reads);
+    let has = |name: &str| schema.field_with_name(name).is_ok();
+    let columns = AuditColumns {
+        target: has("target"),
+        action: has("action"),
+        schema_version: has("schema_version"),
+    };
+    let rows = audit_sql(AUDIT_STREAM, org_id, columns, include_reads);
+    let count = audit_count_sql(AUDIT_STREAM, org_id, columns, include_reads);
     let (start, end) = (response.start_time, response.end_time);
     let (rows, count) = futures::future::try_join(
         search_meta(rows, start, end, from, size),

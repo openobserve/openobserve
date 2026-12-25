@@ -46,7 +46,8 @@ const rows = computed(() =>
     timestamp: e.timestamp,
     user: e.user_email,
     category: e.category,
-    action: auditAction(e.method, e.path, e.query),
+    action: auditAction(e),
+    status: e.status_code,
     path: e.path,
     detail: e.body,
   })),
@@ -120,7 +121,14 @@ const forbidden = computed(() => (query.error.value ? forbiddenState(query.error
         <OTag variant="default-soft" size="xs">{{ t(`siem.audit.category.${row.category}`) }}</OTag>
       </template>
       <template #cell-action="{ row }">
-        {{ t(`siem.audit.verb.${row.action}`) }}
+        <OTag
+          v-if="row.action === 'refused'"
+          variant="error-soft"
+          size="xs"
+          data-test="security-audit-refused"
+          >{{ t("siem.audit.verb.refused", { code: row.status }) }}</OTag
+        >
+        <template v-else>{{ t(`siem.audit.verb.${row.action}`) }}</template>
       </template>
       <template #cell-path="{ row }">
         <div class="flex min-w-0 flex-col">

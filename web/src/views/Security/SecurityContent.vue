@@ -74,8 +74,11 @@ import {
 import {
   groupByLogsource,
   installedBySigmaId,
+  installedStreamsBySigmaId,
   logsourceKey,
   matchedRunnable,
+  notInstalledOn,
+  isPartlyInstalled,
   rulesForSource,
   streamsBySource,
   ruleCounts as countRules,
@@ -256,6 +259,7 @@ watch(orgId, refresh);
 
 const catalog = computed<CatalogRule[]>(() => catalogQuery.data.value?.rules ?? []);
 const installed = computed(() => installedBySigmaId(siemRows.value));
+const installedStreams = computed(() => installedStreamsBySigmaId(siemRows.value));
 const bySource = computed(() => streamsBySource(streams.value));
 const fieldsByStream = computed(() => new Map(streams.value.map((s) => [s.name, s.fields])));
 /** Installed state is only trustworthy once the alert list has loaded. */
@@ -273,6 +277,8 @@ interface RuleRow {
   runnable: string[];
   /** Of those, the streams of a source the rule was written for; only these make it ready. */
   matched: string[];
+  /** Matched streams no detection runs the rule on yet, so a two-stream rule stays ready after one. */
+  pending: string[];
   checks: StreamCheck[];
   /** Why the rule cannot run on any matching stream yet, from the first stream's compile. */
   blocked: I18nText;
@@ -335,8 +341,15 @@ watch(runnableByStream, (current) => {
   saveRunnableSeen(orgId.value, next);
 });
 
-const installedKeys = computed(
-  () => new Set(catalog.value.filter((r) => installed.value.has(r.id ?? "")).map((r) => r.key)),
+/** Per rule key, the streams a detection already runs it on. */
+const installedOnByKey = computed(
+  () =>
+    new Map(
+      catalog.value.flatMap((r) => {
+        const streams = installedStreams.value.get(r.id ?? "");
+        return streams ? [[r.key, streams] as const] : [];
+      }),
+    ),
 );
 /** Per stream, the not-yet-installed rules that became runnable since the stream was last reviewed. */
 const newByStream = computed(() => {
@@ -344,7 +357,7 @@ const newByStream = computed(() => {
   if (installPending.value) return map;
   for (const [stream, keys] of runnableByStream.value) {
     const fresh = newlyRunnable(seenRunnable.value[stream], keys).filter(
-      (key) => !installedKeys.value.has(key),
+      (key) => !installedOnByKey.value.get(key)?.has(stream),
     );
     if (fresh.length) map.set(stream, fresh);
   }
@@ -364,6 +377,7 @@ function reviewNewRules(stream: string) {
 const ruleRows = computed<RuleRow[]>(() =>
   catalog.value.map((rule) => {
     const ruleChecks = checks.value.get(rule.key) ?? [];
+    const matched = matchedRunnable(rule, ruleChecks);
     return {
       id: rule.key,
       title: rule.title,
@@ -373,7 +387,8 @@ const ruleRows = computed<RuleRow[]>(() =>
       status: rule.status ?? "",
       streams: ruleStreams(rule, bySource.value, ruleChecks),
       runnable: ruleChecks.filter((c) => c.compiled.runnable).map((c) => c.stream),
-      matched: matchedRunnable(rule, ruleChecks),
+      matched,
+      pending: notInstalledOn(matched, installedStreams.value.get(rule.id ?? "")),
       checks: ruleChecks,
       blocked: ruleChecks[0] ? blockedReason(ruleChecks[0].compiled) : raw(""),
       installed: installed.value.has(rule.id ?? ""),
@@ -382,8 +397,8 @@ const ruleRows = computed<RuleRow[]>(() =>
   }),
 );
 
-/** Applies to your data and would run there, but no detection runs it yet. */
-const isReady = (r: RuleRow) => r.matched.length > 0 && !r.installed && !installPending.value;
+/** Applies to your data and would run there, on a stream no detection runs it on yet. */
+const isReady = (r: RuleRow) => r.pending.length > 0 && !installPending.value;
 
 type RuleFacet = "ready" | "installed" | "applies";
 const ruleFacets = ref<RuleFacet[]>([]);
@@ -483,7 +498,11 @@ const canBulkInstall = (row: RuleRow) =>
 const bulkRules = computed<BulkRule[]>(() =>
   ruleRows.value
     .filter((r) => selectedRuleIds.value.includes(r.id) && canBulkInstall(r))
-    .map((r) => ({ rule: r.rule, runnable: r.runnable })),
+    .map((r) => {
+      // A rule already on some streams installs on the rest; one on every stream is reinstalled.
+      const rest = notInstalledOn(r.runnable, installedStreams.value.get(r.rule.id ?? ""));
+      return { rule: r.rule, runnable: rest.length ? rest : r.runnable };
+    }),
 );
 const bulkStreams = computed(
   () =>
@@ -495,7 +514,7 @@ const bulkStreams = computed(
     ),
 );
 const existingNames = computed(() => alertRows.value.map((r) => String(r.alert.name ?? "")));
-/** The rules shown that run on your data and are not installed yet. */
+/** The rules shown that run on a stream of yours no detection runs them on yet. */
 function selectRunnable() {
   selectedRuleIds.value = filteredRules.value.filter(isReady).map((r) => r.id);
 }
@@ -1214,6 +1233,16 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
         </template>
         <template #cell-installed="{ row }">
           <span v-if="installPending" class="text-text-secondary">—</span>
+          <OTag
+            v-else-if="isPartlyInstalled(row)"
+            variant="warning-soft"
+            icon="lightbulb"
+            size="xs"
+            :data-test="`security-content-partial-${row.id}`"
+            >{{
+              t("siem.content.readyOnMore", { n: row.pending.length }, row.pending.length)
+            }}</OTag
+          >
           <OTag v-else-if="row.installed" variant="success-soft" icon="check-circle" size="xs">{{
             t("siem.content.installed")
           }}</OTag>
@@ -1387,6 +1416,15 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
         <OTag v-if="openRule.installed" variant="success-soft" icon="check-circle" size="sm">{{
           t("siem.content.installed")
         }}</OTag>
+        <OTag
+          v-if="isPartlyInstalled(openRule)"
+          variant="warning-soft"
+          icon="lightbulb"
+          size="sm"
+          >{{
+            t("siem.content.readyOnMore", { n: openRule.pending.length }, openRule.pending.length)
+          }}</OTag
+        >
         <OTag v-if="openRule.streams.length" variant="primary-soft" icon="database" size="sm">{{
           t("siem.content.streamCount", openRule.streams.length)
         }}</OTag>

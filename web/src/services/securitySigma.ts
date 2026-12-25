@@ -68,6 +68,8 @@ export interface CompiledSigma {
 export interface UnseenField {
   name: string;
   type: string;
+  /** The dotted event path the column holds, which tells the server its real nesting. */
+  path?: string;
 }
 
 /** Columns a Security source gained, and those it already had or ingestion owns. */
@@ -372,7 +374,13 @@ const securitySigma = {
   addColumns: (org: string, stream: string, fields: UnseenField[]) =>
     http().post<AddedColumns>(
       `/api/${org}/security/sources/${encodeURIComponent(stream)}/columns`,
-      { fields: fields.map((f) => ({ name: f.name, type: f.type })) },
+      {
+        fields: fields.map((f) => ({
+          name: f.name,
+          type: f.type,
+          ...(f.path ? { path: f.path } : {}),
+        })),
+      },
       // A refusal here may be about the stream, not a grant, so the dialog explains it itself.
       { skipAccessToast: true },
     ),

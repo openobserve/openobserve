@@ -6,6 +6,7 @@ import type { HistoryRow } from "@/utils/security/history";
 import alertsService from "@/services/alerts";
 import {
   dedupeHistory,
+  fetchHistoryWindow,
   historyRowKey,
   isComplete,
   useAlertHistoryWindow,
@@ -69,5 +70,20 @@ describe("useAlertHistoryWindow", () => {
     await history.load("acme", 0, 1);
     await history.load("acme", 0, 1);
     expect(history.forbidden.value).toBe(false);
+  });
+});
+
+describe("fetchHistoryWindow", () => {
+  it("reads the SIEM run stream, with ids or without them", async () => {
+    getHistory.mockReset();
+    getHistory.mockResolvedValue({ data: { total: 0, hits: [] } });
+    await fetchHistoryWindow("org", 0, 1, { alertIds: ["a1"] });
+    await fetchHistoryWindow("org", 0, 1, {
+      alertIds: Array.from({ length: 600 }, (_, i) => `a${i}`),
+    });
+    const [withIds, withoutIds] = getHistory.mock.calls.map((call) => call[1]);
+    expect(withIds).toMatchObject({ siem: true, alert_ids: "a1" });
+    expect(withoutIds).toMatchObject({ siem: true });
+    expect(withoutIds).not.toHaveProperty("alert_ids");
   });
 });

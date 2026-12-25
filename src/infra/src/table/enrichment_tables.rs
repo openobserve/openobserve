@@ -18,8 +18,8 @@ use config::{
     utils::time::{BASE_TIME, now_micros},
 };
 use sea_orm::{
-    ColumnTrait, EntityTrait, FromQueryResult, Order, QueryFilter, QueryOrder, QuerySelect, Set,
-    entity::prelude::*,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, FromQueryResult, Order,
+    QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait, entity::prelude::*,
 };
 use serde::{Deserialize, Serialize};
 
@@ -73,6 +73,122 @@ impl EnrichmentTableRecord {
     }
 }
 
+/// A guarded table's fence row locked by an open transaction, so a takeover waits for its commit.
+pub struct FenceHold {
+    /// `None` in local mode: its lock cannot expire, and a hold would block the one SQLite writer.
+    txn: Option<DatabaseTransaction>,
+    org: String,
+    fence_key: String,
+    token: Vec<u8>,
+}
+
+impl FenceHold {
+    /// The hold, or `None` when the fence row no longer holds `token`.
+    pub async fn begin(
+        org: &str,
+        fence_key: &str,
+        token: &[u8],
+    ) -> Result<Option<Self>, errors::Error> {
+        let mut hold = Self {
+            txn: None,
+            org: org.to_string(),
+            fence_key: fence_key.to_string(),
+            token: token.to_vec(),
+        };
+        if !config::get_config().common.local_mode {
+            let txn = get_orm_client_rw().await.begin().await?;
+            if !crate::table::kv_store::compare_and_set_in(&txn, org, fence_key, Some(token), token)
+                .await?
+            {
+                txn.rollback().await?;
+                return Ok(None);
+            }
+            hold.txn = Some(txn);
+        }
+        Ok(hold.is_current().await?.then_some(hold))
+    }
+
+    /// Re-runs the compare-and-set on the open transaction, which fails once its session ended.
+    pub async fn is_current(&self) -> Result<bool, errors::Error> {
+        let (org, key, token) = (&self.org, &self.fence_key, &self.token[..]);
+        match &self.txn {
+            Some(txn) => {
+                crate::table::kv_store::compare_and_set_in(txn, org, key, Some(token), token).await
+            }
+            None => Ok(crate::table::kv_store::get_primary(org, key)
+                .await?
+                .is_some_and(|row| row.value == token)),
+        }
+    }
+
+    /// The table's row write under the hold; false when the fence moved and nothing was written.
+    pub async fn write_rows(
+        &self,
+        table_name: &str,
+        replace: bool,
+        payload: Option<(Vec<u8>, i64)>,
+    ) -> Result<bool, errors::Error> {
+        match &self.txn {
+            Some(txn) => {
+                write_rows_in(txn, &self.org, table_name, replace, payload).await?;
+                Ok(true)
+            }
+            None => {
+                let (key, token) = (&self.fence_key, &self.token);
+                write_fenced(&self.org, table_name, replace, payload, key, token).await
+            }
+        }
+    }
+
+    /// Publishes a guarded table's meta-stream stats with its rows, so readers see both at once.
+    pub async fn put_meta_stats(
+        &self,
+        table_name: &str,
+        stats: &EnrichmentTableMetaStreamStats,
+    ) -> Result<bool, errors::Error> {
+        let key = format!(
+            "{ENRICHMENT_TABLE_META_STREAM_STATS_KEY}/{}/{table_name}",
+            self.org
+        );
+        let value = serde_json::to_string(stats)?;
+        let Some(txn) = &self.txn else {
+            if !self.is_current().await? {
+                return Ok(false);
+            }
+            get_db().await.put(&key, value.into(), false, None).await?;
+            return Ok(true);
+        };
+        let (module, key1, key2) = crate::db::parse_key(&key);
+        // Only cluster mode holds a transaction, and it always runs Postgres.
+        txn.execute(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DbBackend::Postgres,
+            "INSERT INTO meta (module, key1, key2, start_dt, value) VALUES ($1, $2, $3, 0, $4) \
+             ON CONFLICT (module, key1, key2, start_dt) DO UPDATE SET value = EXCLUDED.value",
+            [module.into(), key1.into(), key2.into(), value.into()],
+        ))
+        .await?;
+        Ok(true)
+    }
+
+    /// The table's stored batches as the hold sees them, so a rewrite is checked on the primary.
+    pub async fn records(
+        &self,
+        table_name: &str,
+    ) -> Result<Vec<EnrichmentTableRecord>, errors::Error> {
+        match &self.txn {
+            Some(txn) => records_in(txn, &self.org, table_name).await,
+            None => records_in(get_orm_client_rw().await, &self.org, table_name).await,
+        }
+    }
+
+    pub async fn commit(self) -> Result<(), errors::Error> {
+        if let Some(txn) = self.txn {
+            txn.commit().await?;
+        }
+        Ok(())
+    }
+}
+
 /// Add a new enrichment table record
 ///
 /// # Arguments
@@ -122,6 +238,27 @@ pub async fn delete(org: &str, table_name: &str) -> Result<(), errors::Error> {
     Ok(())
 }
 
+/// A guarded table's row write, committed only while the `kv_store` fence row holds `token`.
+pub async fn write_fenced(
+    org: &str,
+    table_name: &str,
+    replace: bool,
+    payload: Option<(Vec<u8>, i64)>,
+    fence_key: &str,
+    token: &[u8],
+) -> Result<bool, errors::Error> {
+    let txn = get_orm_client_rw().await.begin().await?;
+    // Postgres keeps the updated fence row locked to commit, so a takeover waits for us.
+    if !crate::table::kv_store::compare_and_set_in(&txn, org, fence_key, Some(token), token).await?
+    {
+        txn.rollback().await?;
+        return Ok(false);
+    }
+    write_rows_in(&txn, org, table_name, replace, payload).await?;
+    txn.commit().await?;
+    Ok(true)
+}
+
 /// Get all enrichment table records for a specific organization and table name
 ///
 /// # Arguments
@@ -134,21 +271,7 @@ pub async fn get_by_org_and_name(
     org: &str,
     table_name: &str,
 ) -> Result<Vec<EnrichmentTableRecord>, errors::Error> {
-    let client = get_orm_client_ro().await;
-    let records = Entity::find()
-        .select_only()
-        .column(Column::Org)
-        .column(Column::Name)
-        .column(Column::Data)
-        .column(Column::CreatedAt)
-        .filter(Column::Org.eq(org))
-        .filter(Column::Name.eq(table_name))
-        .order_by(Column::CreatedAt, Order::Desc)
-        .into_model::<EnrichmentTableRecord>()
-        .all(client)
-        .await?;
-
-    Ok(records)
+    records_in(get_orm_client_ro().await, org, table_name).await
 }
 
 /// Get enrichment table records for a specific organization and table name with optional end time
@@ -232,6 +355,80 @@ pub async fn get_data_by_org_and_name(
 pub async fn get_meta_stats(org: &str, table_name: &str) -> Option<EnrichmentTableMetaStreamStats> {
     let key = format!("{ENRICHMENT_TABLE_META_STREAM_STATS_KEY}/{org}/{table_name}");
     let value = get_db().await.get(&key).await.ok()?;
+    serde_json::from_slice(&value)
+        .inspect_err(|err| log::error!("Failed to parse meta stream stats: {err}"))
+        .ok()
+}
+
+/// A number that changes whenever the table's stored batches or visibility cutoff change.
+pub async fn content_version(org: &str, table_name: &str) -> Result<i64, errors::Error> {
+    use std::hash::{Hash, Hasher};
+
+    let ids: Vec<i64> = Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .filter(Column::Org.eq(org))
+        .filter(Column::Name.eq(table_name))
+        .order_by(Column::Id, Order::Asc)
+        .into_tuple()
+        .all(get_orm_client_ro().await)
+        .await?;
+    let cutoff = get_meta_stats(org, table_name).await.map(|s| s.end_time);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (ids, cutoff).hash(&mut hasher);
+    // Kept within 53 bits, so a browser compares it exactly.
+    Ok((hasher.finish() & ((1 << 53) - 1)) as i64)
+}
+
+/// Whether a table has a schema, a meta-stats row or a URL job, read from the primary.
+pub async fn exists_primary(org: &str, table_name: &str) -> Result<bool, errors::Error> {
+    use crate::table::entity::enrichment_table_urls as urls;
+    if schema_exists_primary(org, table_name).await?
+        || get_meta_stats_primary(org, table_name).await.is_some()
+    {
+        return Ok(true);
+    }
+    Ok(urls::Entity::find()
+        .filter(urls::Column::Org.eq(org))
+        .filter(urls::Column::Name.eq(table_name))
+        .one(get_orm_client_rw().await)
+        .await?
+        .is_some())
+}
+
+/// Whether the table's stored schema has a field, read from the primary.
+pub async fn schema_exists_primary(org: &str, table_name: &str) -> Result<bool, errors::Error> {
+    let key = crate::schema::mk_key(org, StreamType::EnrichmentTables, table_name);
+    match get_db().await.get_primary(&key).await {
+        Ok(value) => Ok(has_fields(&value)),
+        Err(errors::Error::DbError(errors::DbError::KeyNotExists(_))) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// The newest stored batch's write time, read from the primary.
+pub async fn max_created_at_primary(
+    org: &str,
+    table_name: &str,
+) -> Result<Option<i64>, errors::Error> {
+    Ok(Entity::find()
+        .select_only()
+        .column_as(Column::CreatedAt.max(), "max")
+        .filter(Column::Org.eq(org))
+        .filter(Column::Name.eq(table_name))
+        .into_tuple::<Option<i64>>()
+        .one(get_orm_client_rw().await)
+        .await?
+        .flatten())
+}
+
+/// [`get_meta_stats`] from the primary, for a guarded write that updates them in place.
+pub async fn get_meta_stats_primary(
+    org: &str,
+    table_name: &str,
+) -> Option<EnrichmentTableMetaStreamStats> {
+    let key = format!("{ENRICHMENT_TABLE_META_STREAM_STATS_KEY}/{org}/{table_name}");
+    let value = get_db().await.get_primary(&key).await.ok()?;
     serde_json::from_slice(&value)
         .inspect_err(|err| log::error!("Failed to parse meta stream stats: {err}"))
         .ok()
@@ -370,6 +567,64 @@ pub async fn delete_by_org(org: &str) -> Result<Vec<String>, errors::Error> {
     let client = get_orm_client_rw().await;
     let delete = Entity::delete_many().filter(Column::Org.eq(org));
     Ok(super::delete_returning(client, delete, &[Column::Name]).await?)
+}
+
+async fn write_rows_in<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    table_name: &str,
+    replace: bool,
+    payload: Option<(Vec<u8>, i64)>,
+) -> Result<(), errors::Error> {
+    if replace {
+        Entity::delete_many()
+            .filter(Column::Org.eq(org))
+            .filter(Column::Name.eq(table_name))
+            .exec(conn)
+            .await?;
+    }
+    if let Some((data, created_at)) = payload {
+        let record = ActiveModel {
+            org: Set(org.to_string()),
+            name: Set(table_name.to_string()),
+            data: Set(data),
+            created_at: Set(created_at),
+            ..Default::default()
+        };
+        Entity::insert(record).exec(conn).await?;
+    }
+    Ok(())
+}
+
+/// Whether a stored schema value, its version list or one schema, has a field in its latest.
+fn has_fields(value: &[u8]) -> bool {
+    if value.is_empty() {
+        return false;
+    }
+    let latest = match serde_json::from_slice::<Vec<arrow::datatypes::Schema>>(value) {
+        Ok(mut versions) => versions.pop(),
+        Err(_) => serde_json::from_slice::<arrow::datatypes::Schema>(value).ok(),
+    };
+    latest.is_some_and(|schema| !schema.fields().is_empty())
+}
+
+async fn records_in<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    table_name: &str,
+) -> Result<Vec<EnrichmentTableRecord>, errors::Error> {
+    Ok(Entity::find()
+        .select_only()
+        .column(Column::Org)
+        .column(Column::Name)
+        .column(Column::Data)
+        .column(Column::CreatedAt)
+        .filter(Column::Org.eq(org))
+        .filter(Column::Name.eq(table_name))
+        .order_by(Column::CreatedAt, Order::Desc)
+        .into_model::<EnrichmentTableRecord>()
+        .all(conn)
+        .await?)
 }
 
 #[cfg(test)]

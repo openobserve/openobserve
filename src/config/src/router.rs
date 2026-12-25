@@ -143,6 +143,12 @@ pub fn is_querier_route(path: &str) -> bool {
     })
 }
 
+/// [`is_querier_route`] for a request, since a path whose GET searches may take writes too.
+pub fn is_querier_request(method: &str, path: &str) -> bool {
+    is_querier_route(path)
+        || is_security_search_request(method, path, &crate::get_config().common.base_uri)
+}
+
 #[inline]
 /// Uses `ends_with`, hence path must end with the QUERIER_ROUTES_BY_BODY routes
 pub fn is_querier_route_by_body(path: &str) -> bool {
@@ -214,6 +220,46 @@ fn is_detection_evidence_route(path: &str) -> bool {
         segments.as_slice(),
         ["api", _, "security", "detections", _, "evidence"]
     )
+}
+
+/// The Security reads that run searches, by method, since some of their paths also take writes.
+fn is_security_search_request(method: &str, path: &str, base_uri: &str) -> bool {
+    let segments: Vec<&str> = extract_path_without_query(path)
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    let base: Vec<&str> = base_uri.split('/').filter(|s| !s.is_empty()).collect();
+    // Callers may have stripped the base already, and a base of `/api` looks like the API prefix.
+    let unprefixed = (!base.is_empty())
+        .then(|| segments.strip_prefix(base.as_slice()))
+        .flatten();
+    [Some(segments.as_slice()), unprefixed]
+        .into_iter()
+        .flatten()
+        .any(|api_path| is_security_search_path(method, api_path))
+}
+
+/// [`is_security_search_request`] on a path that starts at `/api`.
+fn is_security_search_path(method: &str, segments: &[&str]) -> bool {
+    let ["api", _, "security", rest @ ..] = segments else {
+        return false;
+    };
+    // Axum answers HEAD with the GET handler.
+    let reads = method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("HEAD");
+    match rest {
+        ["audit"]
+        | ["sources"]
+        | ["intel", "lists", _, "indicators"]
+        | ["detections", _, "evidence"] => reads,
+        ["intel", "sweep" | "sightings"]
+        | ["entities"]
+        | ["entities", "graph" | "detail"]
+        | ["ueba"]
+        | ["events", "search"]
+        | ["detections", "preview"]
+        | ["sources", "classify"] => method.eq_ignore_ascii_case("POST"),
+        _ => false,
+    }
 }
 
 /// The public routes, and the status calls that answer from the querier owning a link's files.
@@ -471,6 +517,113 @@ mod tests {
         ] {
             assert!(!is_querier_route(path), "{path}");
             assert!(!is_fixed_querier_route(path), "{path}");
+            assert!(!is_querier_request("POST", path), "{path}");
+        }
+    }
+
+    #[test]
+    fn test_an_intel_list_page_read_is_led_by_a_querier() {
+        for path in [
+            "/api/org1/security/intel/lists/ioc_manual/indicators?limit=100",
+            "/api/org1/security/intel/lists/ioc_manual/indicators",
+        ] {
+            assert!(is_querier_request("GET", path), "{path}");
+        }
+        for path in [
+            "/api/org1/security/intel/lists/ioc_manual/indicators/remove",
+            "/api/org1/security/intel/lists",
+            "/api/org1/security/intel/lists/ioc_manual/indicators/extra",
+        ] {
+            assert!(!is_querier_request("GET", path), "{path}");
+        }
+        assert!(is_querier_request("POST", "/api/org1/_search"));
+    }
+
+    // The router strips the base before asking, and the base may itself be `/api`.
+    #[test]
+    fn test_security_reads_find_their_querier_under_any_base_uri() {
+        for base in ["", "/api", "/api/", "/o2", "/o2/api"] {
+            let prefixed = |path: &str| format!("{}{path}", base.trim_end_matches('/'));
+            for path in [
+                "/api/acme/security/audit",
+                "/api/api/security/audit",
+                "/api/acme/security/detections/d1/evidence?firing_time=1",
+            ] {
+                assert!(
+                    is_security_search_request("GET", path, base),
+                    "{base} {path}"
+                );
+                let full = prefixed(path);
+                assert!(
+                    is_security_search_request("GET", &full, base),
+                    "{base} {full}"
+                );
+            }
+            let entities = prefixed("/api/acme/security/entities");
+            assert!(
+                is_security_search_request("POST", &entities, base),
+                "{base}"
+            );
+            for (method, path) in [
+                ("POST", "/api/acme/security/sources/app/attach"),
+                ("POST", "/api/acme/security/intel/lists/ioc/indicators"),
+                ("GET", "/api/acme/security/audit/extra"),
+                ("GET", "/api/acme/streams/api/x/security/audit"),
+            ] {
+                assert!(
+                    !is_security_search_request(method, path, base),
+                    "{base} {path}"
+                );
+                let full = prefixed(path);
+                assert!(
+                    !is_security_search_request(method, &full, base),
+                    "{base} {full}"
+                );
+            }
+        }
+    }
+
+    // MCP loops these back through the router, so its tools land where the UI's calls do.
+    #[test]
+    fn test_security_reads_that_search_are_led_by_a_querier() {
+        for (method, path) in [
+            ("GET", "/api/org1/security/audit?from=0&size=100"),
+            ("HEAD", "/api/org1/security/audit"),
+            ("GET", "/api/org1/security/sources"),
+            ("POST", "/api/org1/security/intel/sweep"),
+            ("POST", "/api/org1/security/intel/sightings"),
+            ("POST", "/api/org1/security/entities"),
+            ("POST", "/api/org1/security/entities/graph"),
+            ("POST", "/api/org1/security/entities/detail"),
+            ("POST", "/api/org1/security/ueba"),
+            ("POST", "/api/org1/security/events/search"),
+            ("POST", "/api/org1/security/detections/preview"),
+            ("POST", "/api/org1/security/sources/classify"),
+            (
+                "GET",
+                "/api/org1/security/intel/lists/ioc_manual/indicators",
+            ),
+            (
+                "HEAD",
+                "/api/org1/security/intel/lists/ioc_manual/indicators",
+            ),
+        ] {
+            assert!(is_querier_request(method, path), "{method} {path}");
+        }
+        for (method, path) in [
+            ("POST", "/api/org1/security/sources"),
+            ("POST", "/api/org1/security/sources/app/attach"),
+            ("GET", "/api/org1/security/entities"),
+            ("PUT", "/api/org1/security/ueba"),
+            ("POST", "/api/org1/security/intel/sweep/extra"),
+            (
+                "POST",
+                "/api/org1/security/intel/lists/ioc_manual/indicators",
+            ),
+            ("POST", "/api/org1/security/detections/preview/x"),
+            ("GET", "/api/org1/audit"),
+        ] {
+            assert!(!is_querier_request(method, path), "{method} {path}");
         }
     }
 

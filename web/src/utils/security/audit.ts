@@ -13,10 +13,35 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-export type AuditAction = "created" | "changed" | "deleted" | "enabled" | "disabled";
+import type { SecurityAuditEvent } from "@/services/security";
 
-/** What a recorded write did, from its method, route and query string. */
-export function auditAction(method: string, path: string, query = ""): AuditAction {
+export type AuditAction =
+  "created" | "changed" | "deleted" | "enabled" | "disabled" | "refused" | "unchanged";
+
+const ACTIONS: readonly AuditAction[] = [
+  "created",
+  "changed",
+  "deleted",
+  "enabled",
+  "disabled",
+  "refused",
+  "unchanged",
+];
+
+type AuditRow = Pick<SecurityAuditEvent, "method" | "path" | "query" | "status_code" | "verb">;
+
+/** What a recorded write did: the server's verb, else read from its status, method and route. */
+export function auditAction(event: AuditRow): AuditAction {
+  if (isAuditAction(event.verb)) return event.verb;
+  if (event.status_code < 200 || event.status_code >= 300) return "refused";
+  return methodAction(event.method, event.path, event.query);
+}
+
+function isAuditAction(verb: string | undefined): verb is AuditAction {
+  return !!verb && (ACTIONS as readonly string[]).includes(verb);
+}
+
+function methodAction(method: string, path: string, query: string): AuditAction {
   if (method === "DELETE") return "deleted";
   if (/\/enable$/.test(path)) return /(^|&)value=false(&|$)/.test(query) ? "disabled" : "enabled";
   if (method === "POST") return "created";

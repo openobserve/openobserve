@@ -652,7 +652,17 @@
         "casesPerHour": "saat başına vaka",
         "rangeFrom": "{min} ile {max} arasında bir tam sayı girin",
         "readOnly": "Vaka ayarlarını yalnızca Güvenlik yöneticileri değiştirebilir.",
-        "readOnlyOff": "Kapalı"
+        "readOnlyOff": "Kapalı",
+        "grouping": "Uyarılar nasıl vakalara dönüşür",
+        "groupingHint": "Kuruluş varsayılanında bırakılan tespitlere uygulanır; bir tespitin kendi vaka gruplaması önceliklidir.",
+        "groupingEntity": "Varlık başına",
+        "groupingEntityHint": "Her ana bilgisayar, kullanıcı veya adres tek bir vaka alır ve onun üzerinde tetiklenen her tespit bu vakaya katılır.",
+        "groupingAutomatic": "Otomatik",
+        "groupingAutomaticHint": "Bir varlık üzerinde ikinci bir tespit tetiklenene ya da varlık tetiklenmeye devam edene kadar tespit başına bir vaka; ardından varlık kendi vakasını alır.",
+        "groupingDetection": "Algılamanın tamamı",
+        "groupingDetectionHint": "Her varlık tek bir vakaya girer ve içinde listelenir.",
+        "groupWindowHours": "Bir varlık üzerindeki tespitleri şu süre içinde grupla",
+        "groupWindowHint": "Aynı ana bilgisayar, kullanıcı veya adres için bu süre içindeki uyarılar bir vakayı paylaşır. 0, tespit başına bir vaka açar."
       },
       "assignedTo": "Atanan: {to}",
       "unassignedToast": "Vaka ataması kaldırıldı",
@@ -904,6 +914,15 @@
           "cancelled": "İptal edildi"
         },
         "stepRunning": "çalışıyor"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "medyan",
+        "mttaHint": "Bir vakanın açılmasından bir kişinin ilk işlemine kadar geçen süre: onaylama, atama, yorum veya kapatma. Son 7 günün medyanı.",
+        "mttrHint": "Bir vakanın açılmasından kapatılmasına kadar geçen süre. Son 7 günün medyanı.",
+        "detail": "p90 {p90}, ortalama {mean}, {n} vaka üzerinden. | p90 {p90}, ortalama {mean}, {n} vaka üzerinden.",
+        "excluded": "Geriye dönük oluşturulan, birleştirilen ve otomatik kapatılan vakalar hariç tutulur."
       }
     },
     "mitrePage": {
@@ -994,7 +1013,8 @@
         "schedule": "Zamanlama",
         "enabled": "Etkin",
         "fired24h": "Tetiklenme (24 sa)",
-        "lastRun": "Son çalıştırma"
+        "lastRun": "Son çalıştırma",
+        "fpRate": "Yanlış pozitif oranı"
       },
       "state": {
         "enabled": "Etkin",
@@ -1202,8 +1222,8 @@
       "caseGrouping": {
         "heading": "Vaka gruplandırma",
         "grouping": "Uyarılar nasıl vakalara dönüşür",
-        "default": "Otomatik",
-        "defaultHint": "Algılama için tek vaka; tetiklenmeye devam eden bir varlık kendi vakasını alır.",
+        "default": "Kuruluş varsayılanı",
+        "defaultHint": "Kuruluşun vaka ayarlarını izler.",
         "entity": "Varlık başına",
         "entityHint": "Her varlık kendi vakasını alır.",
         "detection": "Algılamanın tamamı",
@@ -1234,13 +1254,19 @@
         "readOnly": "Vaka gruplandırmayı yalnızca algılama yazarları değiştirebilir.",
         "noRule": "Bu algılamada kayıtlı kural yok, bu nedenle vaka gruplandırması burada düzenlenemez.",
         "column": "Vaka gruplandırma",
-        "columnHint": "Otomatik: algılama için tek vaka; tetiklenmeye devam eden bir varlık kendi vakasını alır.",
+        "columnHint": "Kuruluş varsayılanı: kuruluşun vaka ayarlarını izler.",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} dakika | {n} dakika",
           "hours": "{n} saat | {n} saat",
           "days": "{n} gün | {n} gün"
         }
+      },
+      "fpRate": {
+        "hint": "Bu tespitin son 30 günde kapatılan vakalarına verilen tüm kararlar içinde yanlış pozitif kararların oranı. {min} kapatılmış vakadan itibaren gösterilir.",
+        "detail": "Son 30 günde kapatılan {total} vakadan {fp} tanesi yanlış pozitifti",
+        "tooFew": "n çok küçük",
+        "tooFewHint": "Son 30 günde kararla kapatılan {n} vaka; oran {min} vakadan itibaren gösterilir | Son 30 günde kararla kapatılan {n} vaka; oran {min} vakadan itibaren gösterilir"
       }
     },
     "tuning": {
@@ -1337,7 +1363,7 @@
         "ready": "Kuruluma hazır",
         "installed": "Kurulu",
         "applies": "Kaynaklarınızla eşleşme",
-        "readyHint": "Akışlarınızdan en az birinde çalışan ve henüz yüklenmemiş kurallar",
+        "readyHint": "Akışlarınızdan en az birinde çalışan ve o akışa henüz yüklenmemiş kurallar",
         "appliesHint": "Sahip olduğunuz bir günlük kaynağı için kurallar, yüklü olsun ya da olmasın; yüklenmeye hazır her kuralı içerir",
         "allRules": "Tüm kurallar",
         "detected": "Verilerinizde bulunanlar",
@@ -1366,6 +1392,7 @@
       "noMatchingData": "Eşleşen kaynak yok",
       "installed": "Kurulu",
       "readyToInstall": "Kuruluma hazır",
+      "readyOnMore": "{n} akışta daha kuruluma hazır | {n} akışta daha kuruluma hazır",
       "noRules": "Eşleşen kural yok",
       "noSources": "Eşleşen kaynak yok",
       "telemetryOnly": "Yalnızca telemetri",
@@ -1413,7 +1440,7 @@
       "showAllRules": "Tüm kuralları göster",
       "installSelected": "Seçilenleri kur",
       "selectRunnable": "Çalıştırılabilirleri seç",
-      "selectRunnableHint": "Gösterilen ve verilerinizde çalışan, henüz kurulmamış tüm kuralları seçin",
+      "selectRunnableHint": "Gösterilen ve akışlarınızdan birinde çalışan, o akışa henüz kurulmamış tüm kuralları seçin",
       "bulk": {
         "title": "{n} kuralı kur | {n} kuralı kur",
         "subtitle": "Her kural sunucuda kendi akışı için derlenir ve bu ayarlarla bir algılama olarak kaydedilir.",
@@ -1955,7 +1982,9 @@
         "changed": "Değiştirildi",
         "deleted": "Silindi",
         "enabled": "Açıldı",
-        "disabled": "Kapatıldı"
+        "disabled": "Kapatıldı",
+        "refused": "Reddedildi ({code})",
+        "unchanged": "Değişiklik yok"
       }
     },
     "access": {
