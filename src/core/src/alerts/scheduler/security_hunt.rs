@@ -283,8 +283,6 @@ pub async fn owner_refusal(
     owner: &str,
     queries: &[HuntQuerySpec],
 ) -> Result<Option<String>, anyhow::Error> {
-    use crate::authz::{Denial, QuerySource, authorize_query_sources};
-
     match crate::security::try_security_allowed(org_id, owner, "GET").await {
         Ok(true) => {}
         Ok(false) => {
@@ -294,6 +292,20 @@ pub async fn owner_refusal(
         }
         Err(e) => anyhow::bail!("the permission service did not answer: {e:?}"),
     }
+    let names = unreadable_sources(org_id, owner, queries).await?;
+    Ok((!names.is_empty())
+        .then(|| format!("the hunt owner {owner} may not read {}", names.join(", "))))
+}
+
+/// The sources of these queries `user_id` may not read; an OpenFGA outage is `Err`.
+#[cfg(feature = "enterprise")]
+pub async fn unreadable_sources(
+    org_id: &str,
+    user_id: &str,
+    queries: &[HuntQuerySpec],
+) -> Result<Vec<String>, anyhow::Error> {
+    use crate::authz::{Denial, QuerySource, authorize_query_sources};
+
     let mut sources = Vec::new();
     for query in queries {
         match query {
@@ -311,17 +323,17 @@ pub async fn owner_refusal(
             }),
         }
     }
-    let admitted = match authorize_query_sources(owner, &sources).await {
-        Ok(()) => return Ok(None),
-        Err(denied) => crate::security::admit_security_sources(owner, denied).await,
+    let admitted = match authorize_query_sources(user_id, &sources).await {
+        Ok(()) => return Ok(Vec::new()),
+        Err(denied) => crate::security::admit_security_sources(user_id, denied).await,
     };
     let Err(denied) = admitted else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     if let Some(outage) = denied.any_outage() {
         anyhow::bail!("the permission service did not answer: {outage:?}");
     }
-    let names: Vec<String> = denied
+    Ok(denied
         .denials
         .iter()
         .map(|d| match d {
@@ -329,11 +341,7 @@ pub async fn owner_refusal(
             Denial::Unparseable { source, .. } => source.clone(),
             other => format!("{other:?}"),
         })
-        .collect();
-    Ok(Some(format!(
-        "the hunt owner {owner} may not read {}",
-        names.join(", ")
-    )))
+        .collect())
 }
 
 #[cfg(feature = "enterprise")]

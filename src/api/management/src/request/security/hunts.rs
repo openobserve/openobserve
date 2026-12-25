@@ -45,6 +45,7 @@ use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 /// Most bookmarks one hunt keeps.
 const MAX_BOOKMARKS: u64 = 1_000;
 const EDIT_REFUSAL: &str = "Only the hunt's owner or a Security admin can change or delete it";
+const EDITOR_READ_REFUSAL: &str = "Saving another user's hunt needs the Security read permission";
 
 /// A hunt as the Hunts page reads it.
 #[derive(Debug, Serialize)]
@@ -236,6 +237,11 @@ pub async fn update_hunt(
     draft.normalize();
     if let Err(message) = draft.validate() {
         return MetaHttpResponse::bad_request(message);
+    }
+    if stored.row.owner != user_id
+        && let Err(resp) = editor_may_save(&org_id, &user_id, &draft).await
+    {
+        return resp;
     }
     if draft.runs_on_schedule()
         && let Err(resp) = owner_may_schedule(&org_id, &stored.row.owner, &draft).await
@@ -530,6 +536,22 @@ async fn owner_may_schedule(org_id: &str, owner: &str, draft: &HuntDraft) -> Res
     }
 }
 
+/// Another user's hunt runs as its owner, so its editor must read every queried source.
+async fn editor_may_save(org_id: &str, editor: &str, draft: &HuntDraft) -> Result<(), Response> {
+    require_permission(
+        try_security_allowed(org_id, editor, "GET").await,
+        EDITOR_READ_REFUSAL,
+    )?;
+    match job::unreadable_sources(org_id, editor, &draft.queries).await {
+        Ok(names) if names.is_empty() => Ok(()),
+        Ok(names) => Err(MetaHttpResponse::forbidden(format!(
+            "Saving this hunt needs a read on every source it queries; you may not read {}",
+            names.join(", ")
+        ))),
+        Err(e) => Err(MetaHttpResponse::service_unavailable(e)),
+    }
+}
+
 /// The chosen bookmarks in event order; every named id must be the hunt's.
 fn choose(all: Vec<Bookmark>, ids: &[String]) -> Result<Vec<Bookmark>, String> {
     let chosen: Vec<Bookmark> = if ids.is_empty() {
@@ -620,6 +642,18 @@ mod tests {
         })
     }
 
+    // The stream checker is process-wide, so each test grants the reads it needs.
+    fn reads(org: &str, user: &str, stream: &str) {
+        openobserve_core::authz::fake_checker().grant_read(
+            user,
+            &openobserve_core::authz::TypedStream {
+                org_id: org.to_string(),
+                stream_type: config::meta::stream::StreamType::Logs,
+                name: stream.to_string(),
+            },
+        );
+    }
+
     fn org() -> String {
         format!("hunts_{}", config::ider::ksuid().to_lowercase())
     }
@@ -699,6 +733,7 @@ mod tests {
         grant(owner, &["GET", "POST"]);
         grant(other, &["GET", "POST"]);
         grant(admin, &["GET", "POST", "PUT", "DELETE"]);
+        reads(&org, admin, "sysmon_process");
         let (_, hunt) = create(&org, owner, "Spray").await;
         let id = hunt["id"].as_str().unwrap().to_string();
         let path = || Path((org.clone(), id.clone()));
@@ -739,6 +774,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_admin_who_is_not_the_owner_saves_only_queries_on_sources_they_read() {
+        super::super::tests::meta_store().await;
+        openobserve_core::authz::fake_checker();
+        let org = org();
+        let (owner, admin) = ("r_owner@acme.io", "r_admin@acme.io");
+        grant(owner, &["GET", "POST"]);
+        grant(admin, &["GET", "POST", "PUT", "DELETE"]);
+        let (status, hunt) = create(&org, owner, "Beacons").await;
+        assert_eq!(status, StatusCode::OK, "{hunt}");
+        let id = hunt["id"].as_str().unwrap().to_string();
+        let path = || Path((org.clone(), id.clone()));
+        let mut edit = draft("Beacons");
+        edit.queries = serde_json::from_value(json!([
+            {"kind": "sql", "sql": "SELECT * FROM \"edr_restricted\"", "stream": "edr_restricted"}
+        ]))
+        .unwrap();
+
+        let (status, refused) =
+            body(update_hunt(path(), caller(admin), Json(edit.clone())).await).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+        assert!(refused.to_string().contains("edr_restricted"), "{refused}");
+        let (_, kept) = body(get_hunt(path(), caller(owner)).await).await;
+        assert_eq!(kept["queries"][0]["stream"], "sysmon_process");
+
+        reads(&org, admin, "edr_restricted");
+        let (status, saved) = body(update_hunt(path(), caller(admin), Json(edit)).await).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(saved["owner"], owner);
+        assert_eq!(saved["queries"][0]["stream"], "edr_restricted");
+    }
+
+    #[tokio::test]
     async fn bookmarks_need_triage_and_their_snapshots_need_security_read() {
         super::super::tests::meta_store().await;
         let org = org();
@@ -752,6 +819,7 @@ mod tests {
         grant(analyst, &["GET", "PUT"]);
         grant(viewer, &["GET"]);
         grant(outsider, &[]);
+        reads(&org, analyst, "sysmon_process");
         let (_, hunt) = create(&org, owner, "Rare pairs").await;
         let id = hunt["id"].as_str().unwrap().to_string();
         let path = || Path((org.clone(), id.clone()));
@@ -816,6 +884,7 @@ mod tests {
         let (owner, analyst) = ("p_owner@acme.io", "p_analyst@acme.io");
         grant(owner, &["GET", "POST"]);
         grant(analyst, &["GET", "PUT"]);
+        reads(&org, analyst, "vpc_flow");
         let (_, hunt) = create(&org, owner, "Exfil").await;
         let id = hunt["id"].as_str().unwrap().to_string();
         for (at, ip) in [(2_000_i64, "45.137.21.9"), (1_000, "10.0.2.21")] {
