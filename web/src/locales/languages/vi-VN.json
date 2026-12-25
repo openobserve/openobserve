@@ -13282,7 +13282,7 @@
       "findingWhatHappened": "Điều gì đã xảy ra",
       "findingStarted": "Bắt đầu",
       "findingNote": "AutoObserve đã mở sự cố này từ một phát hiện, nên không có quy tắc cảnh báo nào để hiển thị.",
-      "findingNoteNoFacts": "AutoObserve đã mở sự cố này từ một phát hiện. Không có thông tin chi tiết.",
+      "findingNoteNoFacts": "AutoObserve đã mở sự cố này từ một phát hiện. Không có thông tin chi tiết về sự cố.",
       "clickOnTriggerToViewDetails": "Nhấp vào một trình kích hoạt trong bảng để xem chi tiết",
       "refreshCorrelatedData": "Làm mới dữ liệu tương quan",
       "showingCorrelatedTraces": "Hiển thị các trace tương quan trong khung thời gian sự cố",
@@ -19604,11 +19604,11 @@
       "loadMoreFailed": "Không thể tải thêm span của trace này"
     },
     "traceTree": {
-      "childCount": "{count} con | {count} con",
       "clickToExpand": "Nhấp để mở rộng",
       "clickToCollapse": "Nhấp để thu gọn",
       "errorSpan": "Span lỗi",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} con | {count} con"
     },
     "sessionDetails": {
       "missingSessionInfo": "Thiếu id phiên hoặc stream trong URL",
@@ -31189,7 +31189,7 @@
       "leads": {
         "coverage": "AutoObserve làm gì khi một dịch vụ không có cảnh báo cho tín hiệu cần theo dõi.",
         "alerts": "AutoObserve làm gì khi cài đặt của một cảnh báo khiến nó gây nhiễu hoặc im lặng.",
-        "investigation": "Ai được gọi trực khi một stream được theo dõi dừng lại hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh, và cách các sự cố được phân tích.",
+        "investigation": "Ai được gọi trực khi một stream được theo dõi ngừng hoạt động hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh, và cách các sự cố được phân tích.",
         "channels": "Nơi AutoObserve thông báo cho bạn những gì nó phát hiện."
       },
       "modes": {
@@ -31726,8 +31726,8 @@
       "logs": {
         "title": "Xem các bản ghi của {stream} trong Nhật ký",
         "titleMany": "Xem {stream} và {count} stream khác trong Nhật ký",
-        "descOpen": "Mở Nhật ký từ một giờ trước khi sự cố bắt đầu đến hiện tại. Nhật ký tương quan cần có cảnh báo, và AutoObserve đã tự mở sự cố này.",
-        "descEnded": "Mở Nhật ký từ một giờ trước khi sự cố bắt đầu đến một giờ sau khi sự cố kết thúc. Nhật ký tương quan cần có cảnh báo, và AutoObserve đã tự mở sự cố này."
+        "descOpen": "Mở Nhật ký từ một giờ trước khi sự cố bắt đầu cho đến hiện tại. Nhật ký tương quan cần một cảnh báo, và AutoObserve đã tự mở sự cố này.",
+        "descEnded": "Mở Nhật ký từ một giờ trước khi sự cố bắt đầu đến một giờ sau khi sự cố kết thúc. Nhật ký tương quan cần một cảnh báo, và AutoObserve đã tự mở sự cố này."
       },
       "confidence": {
         "label": "Độ tin cậy",
@@ -31814,7 +31814,7 @@
       "noCause": "Chưa tìm thấy nguyên nhân.",
       "noCauseOff": "Chưa có nguyên nhân: phân tích AI chưa được bật trên máy chủ này, nên không có gì tìm kiếm nguyên nhân.",
       "noCauseRunning": "Chưa có nguyên nhân: phân tích vẫn đang chạy.",
-      "triggersNote": "AutoObserve đã tự tạo các lần kích hoạt này, nên chúng không có quy tắc cảnh báo nào để mở.",
+      "triggersNote": "AutoObserve đã tự phát sinh các lần kích hoạt này, nên chúng không có quy tắc cảnh báo nào để mở.",
       "usual": {
         "line": "Mức thông thường",
         "band": "Phạm vi thông thường",
@@ -32151,7 +32151,7 @@
       },
       "empty": {
         "title": "Chưa ai được gọi trực",
-        "desc": "Khi một stream dừng lại hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh, sự cố và phân tích của nó sẽ hiển thị tại đây."
+        "desc": "Khi một stream ngừng hoạt động hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh, sự cố và phân tích của nó sẽ hiển thị ở đây."
       },
       "emptyOff": {
         "title": "Gọi trực đang tắt",
@@ -32219,8 +32219,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Gọi đội trực khi một stream dừng lại hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh",
-      "description": "Thông báo trực sẽ được gửi đến đội trực sở hữu dịch vụ, nếu không thì đến đội mặc định của tổ chức. Sự sụt giảm và gia tăng khối lượng của một stream sẽ hiển thị trên trang chủ AutoObserve dưới dạng các phát hiện và không bao giờ gọi trực.",
+      "label": "Gọi trực khi một stream ngừng hoạt động hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh",
+      "description": "Thông báo trực được gửi đến đội trực sở hữu dịch vụ, nếu không thì đến đội mặc định của tổ chức. Sự giảm và tăng khối lượng của một stream hiển thị trên trang chủ AutoObserve dưới dạng các phát hiện và không bao giờ gọi trực.",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32376,10 +32376,10 @@
       "s1": "Tôi xem qua dữ liệu bạn đang gửi và tìm các dịch vụ trong đó. Một dịch vụ mới sẽ xuất hiện sau lần kiểm tra tiếp theo của tôi; bạn không cần thêm nó.",
       "s2Title": "Tôi học trạng thái bình thường",
       "s2": "Tôi học lượng dữ liệu mà mỗi stream thường gửi từ 14 ngày lịch sử của nó. Cho đến khi một stream có đủ lịch sử đó, tôi cho biết là vẫn đang học và không đánh giá nó.",
-      "s3Title": "Tôi chỉ gọi trực khi một stream dừng lại hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh",
-      "s3": "Khi một stream ngừng gửi dữ liệu hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh, tôi mở một sự cố và, nếu tính năng gọi trực đang bật, gọi đội trực sở hữu dịch vụ. Sự sụt giảm và gia tăng mạnh về khối lượng của một stream sẽ hiển thị dưới dạng các phát hiện và không bao giờ gọi trực. Những vấn đề nhỏ hơn sẽ chờ bản tổng hợp hằng ngày.",
+      "s3Title": "Tôi chỉ gọi trực khi một stream ngừng hoạt động hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh",
+      "s3": "Khi một stream ngừng gửi dữ liệu hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh, tôi mở một sự cố và, nếu tính năng gọi trực đang bật, gọi đội trực sở hữu dịch vụ. Sự giảm và tăng mạnh khối lượng của một stream hiển thị dưới dạng các phát hiện và không bao giờ gọi trực. Những vấn đề nhỏ hơn sẽ chờ bản tóm tắt hàng ngày.",
       "s4Title": "Tôi cho biết điều gì đã xảy ra",
-      "s4": "Mỗi sự cố đều cho biết điều gì đã dừng hoặc lỗi của dịch vụ nào đã tăng, và tăng từ khi nào. Khi bật phân tích AI, nó cũng có một nhận định tốt nhất về nguyên nhân.",
+      "s4": "Mỗi sự cố cho biết cái gì đã ngừng hoặc lỗi của dịch vụ nào đã tăng, và từ khi nào. Khi bật phân tích AI, sự cố cũng có nhận định tốt nhất về nguyên nhân.",
       "s5Title": "Bạn quyết định điều gì thay đổi",
       "s5": "Tôi đề xuất cảnh báo cho những gì chưa được giám sát và bản sửa cho những cảnh báo không thể kích hoạt. Không có gì thay đổi cho đến khi bạn xem xét và áp dụng, và bạn có thể hoàn tác những gì đã áp dụng."
     },
@@ -35499,7 +35499,7 @@
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "Đang gọi trực: dịch vụ trực chưa xác nhận thông báo trực."
         },
-        "nextRouting": "Thiết lập định tuyến trực để sự cố tiếp theo gọi được ai đó.",
+        "nextRouting": "Thiết lập định tuyến trực để sự cố tiếp theo gọi trực cho ai đó.",
         "recoveredAt": "Đã trở lại lúc {time}.",
         "stream_silence": {
           "headline": "{count} streams stopped sending data",
@@ -35536,9 +35536,9 @@
         },
         "service_errors": {
           "headline": "{count} dịch vụ có tỷ lệ lỗi cao hơn nhiều so với bình thường",
-          "why": "{service} đã có tỷ lệ lỗi cao hơn nhiều so với bình thường kể từ {time}.",
-          "next": "Kiểm tra các lần triển khai gần đây của dịch vụ và những dịch vụ mà nó gọi đến. Sự cố sẽ được giải quyết khi tỷ lệ lỗi của nó trở lại bình thường.",
-          "recovered": "{service} đã trở lại tỷ lệ lỗi bình thường. Tỷ lệ lỗi đã tăng vào lúc {time}.",
+          "why": "{service} có tỷ lệ lỗi cao hơn nhiều so với bình thường kể từ {time}.",
+          "next": "Kiểm tra các lần triển khai gần đây của dịch vụ và các dịch vụ mà nó gọi. Sự cố sẽ được giải quyết khi tỷ lệ lỗi của nó trở lại bình thường.",
+          "recovered": "{service} đã trở lại tỷ lệ lỗi bình thường. Tỷ lệ lỗi đã tăng lúc {time}.",
           "nextResolved": "Không cần làm gì lúc này: tỷ lệ lỗi đã trở lại bình thường."
         }
       }
@@ -41020,7 +41020,11 @@
       "configExisting": "Đã có quy tắc gộp {labels} của chỉ số này. Để gộp các nhãn khác, trước tiên hãy bỏ quy tắc đó khỏi danh sách đã áp dụng.",
       "stepCopy": "Sao chép YAML vào cấu hình collector của bạn. Thay thế từng {placeholder} bằng tên bạn sử dụng ở đó.",
       "stepRestart": "Khởi động lại collector.",
+      "stepAgents": "Nếu các agent gửi chỉ số này trực tiếp đến OpenObserve, hãy trỏ chúng vào collector này thay vào đó.",
       "stepConfirm": "Nhấp vào \"{button}\". Tab Đã áp dụng sau đó hiển thị liệu việc gộp có hoạt động hay không và nó tiết kiệm được gì.",
+      "gateway": "Bản nháp này thay đổi một collector, thường là gateway của bạn, và chỉ hợp nhất những gì đi qua nó. Sau khi triển khai, hãy trỏ các agent gửi chỉ số này trực tiếp đến OpenObserve vào gateway.",
+      "example": "Cấu hình ví dụ",
+      "draftSaved": "Đã lưu dưới dạng bản nháp Fleet và được theo dõi trong mục Đã áp dụng. Xuất bản và triển khai trong Fleet, sau đó trỏ các agent của bạn vào gateway.",
       "checking": "Đang chuẩn bị cấu hình…"
     },
     "subtitle": "Tìm và xử lý telemetry không dùng, quá lớn và nhạy cảm",

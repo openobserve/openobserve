@@ -13281,8 +13281,8 @@
       "findingDetailsHeader": "Bevindingsdetails",
       "findingWhatHappened": "Wat is er gebeurd",
       "findingStarted": "Gestart",
-      "findingNote": "AutoObserve heeft dit incident geopend vanuit een bevinding, dus er is geen alarmregel om te tonen.",
-      "findingNoteNoFacts": "AutoObserve heeft dit incident geopend vanuit een bevinding. De details zijn niet beschikbaar.",
+      "findingNote": "AutoObserve heeft dit incident geopend op basis van een bevinding, dus er is geen alarmregel om te tonen.",
+      "findingNoteNoFacts": "AutoObserve heeft dit incident geopend op basis van een bevinding. De details zijn niet beschikbaar.",
       "clickOnTriggerToViewDetails": "Klik op een trigger in de tabel om details te bekijken",
       "refreshCorrelatedData": "Gecorreleerde gegevens vernieuwen",
       "showingCorrelatedTraces": "Gecorreleerde traces uit het tijdsbestek van het incident weergeven",
@@ -19604,11 +19604,11 @@
       "loadMoreFailed": "Kon niet meer spans van deze trace laden"
     },
     "traceTree": {
-      "childCount": "{count} kind | {count} kinderen",
       "clickToExpand": "Klik om uit te vouwen",
       "clickToCollapse": "Klik om in te vouwen",
       "errorSpan": "Fout-span",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} kind | {count} kinderen"
     },
     "sessionDetails": {
       "missingSessionInfo": "Ontbrekende sessie-ID of stream in URL",
@@ -31189,7 +31189,7 @@
       "leads": {
         "coverage": "Wat AutoObserve doet wanneer een service geen alarm heeft voor een signaal dat deze zou moeten bewaken.",
         "alerts": "Wat AutoObserve doet wanneer de instellingen van een alarm het luidruchtig of juist stil maken.",
-        "investigation": "Wie wordt opgeroepen wanneer een gevolgde stream stopt of het foutpercentage van een service sterk stijgt, en hoe incidenten worden geanalyseerd.",
+        "investigation": "Wie een oproep krijgt wanneer een geobserveerde stream stopt of het foutpercentage van een service sterk stijgt, en hoe incidenten worden geanalyseerd.",
         "channels": "Waar AutoObserve je vertelt wat het heeft gevonden."
       },
       "modes": {
@@ -31726,8 +31726,8 @@
       "logs": {
         "title": "Bekijk de rijen van {stream} in Logs",
         "titleMany": "Bekijk {stream} en nog {count} streams in Logs",
-        "descOpen": "Opent logs vanaf een uur voordat het incident begon tot nu. Gecorreleerde logs hebben een alarm nodig, en AutoObserve heeft dit incident zelf geopend.",
-        "descEnded": "Opent logs vanaf een uur voordat het incident begon tot een uur nadat het eindigde. Gecorreleerde logs hebben een alarm nodig, en AutoObserve heeft dit incident zelf geopend."
+        "descOpen": "Opent logs vanaf een uur voordat het incident begon tot nu. Gecorreleerde logs vereisen een alarm, en AutoObserve heeft dit incident zelf geopend.",
+        "descEnded": "Opent logs vanaf een uur voordat het incident begon tot een uur nadat het eindigde. Gecorreleerde logs vereisen een alarm, en AutoObserve heeft dit incident zelf geopend."
       },
       "confidence": {
         "label": "Zekerheid",
@@ -31814,7 +31814,7 @@
       "noCause": "Nog geen oorzaak gevonden.",
       "noCauseOff": "Nog geen oorzaak: AI-analyse is niet ingeschakeld voor deze server, dus er is niet naar gezocht.",
       "noCauseRunning": "Nog geen oorzaak: de analyse loopt nog.",
-      "triggersNote": "AutoObserve heeft deze afgaande alarmen zelf gegenereerd, dus er is geen alarmregel om te openen.",
+      "triggersNote": "AutoObserve heeft deze afgaande meldingen zelf opgewekt, dus er is geen alarmregel om te openen.",
       "usual": {
         "line": "Gebruikelijk niveau",
         "band": "Gebruikelijk bereik",
@@ -32220,7 +32220,7 @@
     "paging": {
       "title": "Paging",
       "label": "Piket oproepen wanneer een stream stopt of het foutpercentage van een service sterk stijgt",
-      "description": "Oproepen gaan naar het piketteam dat eigenaar is van de service, anders naar het standaardteam van de organisatie. Dalingen en stijgingen in het volume van een stream verschijnen op de AutoObserve-home als bevindingen en veroorzaken nooit een oproep.",
+      "description": "Oproepen gaan naar het piketteam dat eigenaar is van de service, anders naar het standaardteam van de organisatie. Dalingen en stijgingen in het volume van een stream verschijnen op de AutoObserve-home als bevindingen en geven nooit een oproep.",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32377,9 +32377,9 @@
       "s2Title": "Ik leer wat normaal is",
       "s2": "Ik leer uit 14 dagen geschiedenis hoeveel gegevens elke stream normaal verstuurt. Tot een stream die geschiedenis heeft, meld ik dat ik nog aan het leren ben en beoordeel ik hem niet.",
       "s3Title": "Ik roep alleen op wanneer een stream stopt of het foutpercentage van een service sterk stijgt",
-      "s3": "Wanneer een stream stopt met het verzenden van gegevens of het foutpercentage van een service sterk stijgt, open ik een incident en, als oproepen aan staat, roep ik het piketteam op dat eigenaar is van de service. Sterke dalingen en stijgingen in het volume van een stream verschijnen als bevindingen en veroorzaken nooit een oproep. Kleinere zaken wachten op de dagelijkse samenvatting.",
+      "s3": "Wanneer een stream stopt met het verzenden van gegevens of het foutpercentage van een service sterk stijgt, open ik een incident en, als oproepen is ingeschakeld, roep ik het piketteam op dat eigenaar is van de service. Sterke dalingen en stijgingen in het volume van een stream verschijnen als bevindingen en geven nooit een oproep. Kleinere zaken wachten op de dagelijkse samenvatting.",
       "s4Title": "Ik vertel wat er gebeurde",
-      "s4": "Elk incident vermeldt wat er is gestopt of bij welke service de fouten zijn toegenomen, en sinds wanneer. Met AI-analyse ingeschakeld bevat het ook een beste inschatting van waarom.",
+      "s4": "Elk incident vermeldt wat is gestopt of welke service meer fouten kreeg, en sinds wanneer. Met AI-analyse aan bevat het ook een beste inschatting van waarom.",
       "s5Title": "Jij beslist wat er verandert",
       "s5": "Ik stel alerts voor voor wat door niets wordt bewaakt, en correcties voor alerts die niet kunnen afgaan. Er verandert niets totdat je het bekijkt en toepast, en je kunt ongedaan maken wat je hebt toegepast."
     },
@@ -35495,7 +35495,7 @@
         "page": {
           "paged": "Paged {team}",
           "pagedTeam": "Paged the on-call team",
-          "unrouted": "Niemand werd opgeroepen: er was geen piketteam eigenaar van deze service en de organisatie had geen standaardteam.",
+          "unrouted": "Niemand werd opgeroepen: geen enkel piketteam was eigenaar van deze service en de organisatie had geen standaardteam.",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "Piket oproepen: de piketdienst heeft de oproep nog niet bevestigd."
         },
@@ -35535,10 +35535,10 @@
           "recoveredSome": "Weer normaal: {streams}."
         },
         "service_errors": {
-          "headline": "{count} services hebben een veel hoger foutpercentage dan gewoonlijk",
-          "why": "{service} heeft sinds {time} een veel hoger foutpercentage dan gewoonlijk.",
+          "headline": "{count} services hebben een veel hoger foutpercentage dan gebruikelijk",
+          "why": "{service} heeft sinds {time} een veel hoger foutpercentage dan gebruikelijk.",
           "next": "Controleer recente deploys van de service en de services die deze aanroept. Het incident wordt opgelost zodra het foutpercentage weer normaal is.",
-          "recovered": "{service} heeft weer zijn gebruikelijke foutpercentage. Het steeg om {time}.",
+          "recovered": "{service} is weer terug op het gebruikelijke foutpercentage. Het steeg om {time}.",
           "nextResolved": "Nu niets te doen: het foutpercentage is weer normaal."
         }
       }
@@ -41020,7 +41020,11 @@
       "configExisting": "Een regel voegt {labels} van deze metriek al samen. Haal die regel eerst uit de lijst met toegepaste regels om andere labels samen te voegen.",
       "stepCopy": "Kopieer de YAML naar de configuratie van je collector. Vervang elke {placeholder} door de namen die je daar gebruikt.",
       "stepRestart": "Start de collector opnieuw.",
+      "stepAgents": "Als agents deze metriek rechtstreeks naar OpenObserve sturen, wijs ze dan in plaats daarvan naar deze collector.",
       "stepConfirm": "Klik op \"{button}\". Het tabblad Toegepast toont daarna of de samenvoeging werkt en wat deze bespaart.",
+      "gateway": "Dit concept wijzigt één collector, meestal je gateway, en voegt alleen samen wat erdoorheen gaat. Nadat je het hebt uitgerold, wijs je de agents die deze metriek rechtstreeks naar OpenObserve sturen naar de gateway.",
+      "example": "Voorbeeldconfiguratie",
+      "draftSaved": "Opgeslagen als Fleet-concept en gevolgd onder Toegepast. Publiceer en rol het uit in Fleet en wijs daarna je agents naar de gateway.",
       "checking": "Configuratie voorbereiden…"
     },
     "subtitle": "Vind ongebruikte, te grote en gevoelige telemetrie en onderneem actie",

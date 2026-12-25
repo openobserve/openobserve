@@ -13275,14 +13275,14 @@
         "stream_silence": "Deixou de enviar dados",
         "stream_drop": "O volume caiu acentuadamente",
         "stream_rise": "O volume aumentou acentuadamente",
-        "service_errors": "A taxa de erros aumentou acentuadamente",
+        "service_errors": "A taxa de erro subiu acentuadamente",
         "other": "Constatação do stream"
       },
       "findingDetailsHeader": "Detalhes da constatação",
       "findingWhatHappened": "O que aconteceu",
       "findingStarted": "Início",
-      "findingNote": "O AutoObserve abriu este incidente a partir de uma constatação, pelo que não há regra de alerta para mostrar.",
-      "findingNoteNoFacts": "O AutoObserve abriu este incidente a partir de uma constatação. Os seus detalhes não estão disponíveis.",
+      "findingNote": "O AutoObserve abriu este incidente a partir de uma constatação, pelo que não há qualquer regra de alerta para mostrar.",
+      "findingNoteNoFacts": "O AutoObserve abriu este incidente a partir de uma constatação. Os detalhes não estão disponíveis.",
       "clickOnTriggerToViewDetails": "Clique num disparo na tabela para ver os detalhes",
       "refreshCorrelatedData": "Atualizar dados correlacionados",
       "showingCorrelatedTraces": "A mostrar traces correlacionados do período do incidente",
@@ -19604,11 +19604,11 @@
       "loadMoreFailed": "Não foi possível carregar mais spans deste trace"
     },
     "traceTree": {
-      "childCount": "{count} filho | {count} filhos",
       "clickToExpand": "Clique para expandir",
       "clickToCollapse": "Clique para recolher",
       "errorSpan": "Span de erro",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} filho | {count} filhos"
     },
     "sessionDetails": {
       "missingSessionInfo": "ID da sessão ou stream ausente no URL",
@@ -31189,7 +31189,7 @@
       "leads": {
         "coverage": "O que o AutoObserve faz quando um serviço não tem um alerta para um sinal que devia monitorizar.",
         "alerts": "O que o AutoObserve faz quando as definições de um alerta o tornam ruidoso ou silencioso.",
-        "investigation": "Quem é acionado quando um stream monitorizado para ou a taxa de erros de um serviço aumenta acentuadamente, e como os incidentes são analisados.",
+        "investigation": "Quem é acionado quando um stream monitorizado para ou a taxa de erro de um serviço sobe acentuadamente, e como os incidentes são analisados.",
         "channels": "Onde o AutoObserve lhe comunica o que encontrou."
       },
       "modes": {
@@ -31726,8 +31726,8 @@
       "logs": {
         "title": "Ver as linhas de {stream} em Logs",
         "titleMany": "Ver {stream} e mais {count} streams em Logs",
-        "descOpen": "Abre os logs desde uma hora antes do início do incidente até agora. Os logs correlacionados precisam de um alerta, e foi o próprio AutoObserve que abriu este incidente.",
-        "descEnded": "Abre os logs desde uma hora antes do início do incidente até uma hora após o seu fim. Os logs correlacionados precisam de um alerta, e foi o próprio AutoObserve que abriu este incidente."
+        "descOpen": "Abre os Logs desde uma hora antes do início do incidente até agora. Os logs correlacionados precisam de um alerta e o próprio AutoObserve abriu este incidente.",
+        "descEnded": "Abre os Logs desde uma hora antes do início do incidente até uma hora depois de ter terminado. Os logs correlacionados precisam de um alerta e o próprio AutoObserve abriu este incidente."
       },
       "confidence": {
         "label": "Confiança",
@@ -31814,7 +31814,7 @@
       "noCause": "Ainda não foi encontrada nenhuma causa.",
       "noCauseOff": "Ainda não há causa: a análise de IA não está ativada neste servidor, por isso nada a procurou.",
       "noCauseRunning": "Ainda não há causa: a análise ainda está em curso.",
-      "triggersNote": "Foi o próprio AutoObserve que gerou estes disparos, pelo que não têm uma regra de alerta para abrir.",
+      "triggersNote": "O AutoObserve gerou estes disparos por si próprio, pelo que não têm qualquer regra de alerta para abrir.",
       "usual": {
         "line": "Nível habitual",
         "band": "Intervalo habitual",
@@ -32151,7 +32151,7 @@
       },
       "empty": {
         "title": "Nada acionou ninguém",
-        "desc": "Quando um stream para ou a taxa de erros de um serviço aumenta acentuadamente, o incidente e a respetiva análise aparecem aqui."
+        "desc": "Quando um stream para ou a taxa de erro de um serviço sobe acentuadamente, o incidente e a análise correspondentes aparecem aqui."
       },
       "emptyOff": {
         "title": "O acionamento está desativado",
@@ -32219,8 +32219,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Acionar o piquete quando um stream para ou a taxa de erros de um serviço aumenta acentuadamente",
-      "description": "Os acionamentos vão para a equipa de piquete responsável pelo serviço ou, na sua ausência, para a equipa predefinida da organização. Quedas e aumentos no volume de um stream aparecem no Início do AutoObserve como constatações e nunca acionam o piquete.",
+      "label": "Acionar o piquete quando um stream para ou a taxa de erro de um serviço sobe acentuadamente",
+      "description": "Os acionamentos vão para a equipa de piquete responsável pelo serviço ou, na sua ausência, para a equipa predefinida da organização. Quedas e aumentos no volume de um stream são apresentados no Início do AutoObserve como constatações e nunca acionam ninguém.",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32376,10 +32376,10 @@
       "s1": "Analiso os dados que já envia e encontro neles os serviços. Um novo serviço aparece após a minha próxima verificação; não precisa de o adicionar.",
       "s2Title": "Aprendo o que é normal",
       "s2": "Aprendo quantos dados cada stream envia normalmente a partir de 14 dias do seu histórico. Até um stream ter esse histórico, indico que ainda estou a aprender e não o avalio.",
-      "s3Title": "Só aciono o piquete quando um stream para ou a taxa de erros de um serviço aumenta acentuadamente",
-      "s3": "Quando um stream deixa de enviar dados ou a taxa de erros de um serviço aumenta acentuadamente, abro um incidente e, se o acionamento estiver ativado, aciono a equipa de piquete responsável pelo serviço. Quedas e aumentos acentuados no volume de um stream aparecem como constatações e nunca acionam o piquete. As coisas menos importantes aguardam o resumo diário.",
+      "s3Title": "Só aciono quando um stream para ou a taxa de erro de um serviço sobe acentuadamente",
+      "s3": "Quando um stream deixa de enviar dados ou a taxa de erro de um serviço sobe acentuadamente, abro um incidente e, se o acionamento estiver ativado, aciono a equipa de piquete responsável pelo serviço. Quedas e aumentos acentuados no volume de um stream aparecem como constatações e nunca acionam ninguém. As situações menores aguardam o resumo diário.",
       "s4Title": "Digo o que aconteceu",
-      "s4": "Cada incidente indica o que parou ou qual serviço teve um aumento de erros, e desde quando. Com a análise de IA ativada, inclui também a melhor interpretação da causa.",
+      "s4": "Cada incidente indica o que parou ou em que serviço os erros aumentaram e desde quando. Com a análise de IA ativada, inclui também a melhor interpretação do motivo.",
       "s5Title": "É o utilizador que decide o que muda",
       "s5": "Sugiro alertas para o que nada vigia e correções para alertas que não conseguem disparar. Nada muda até que reveja e aplique, e pode anular o que aplicou."
     },
@@ -35535,11 +35535,11 @@
           "recoveredSome": "De volta ao habitual: {streams}."
         },
         "service_errors": {
-          "headline": "{count} serviços têm uma taxa de erros muito superior à habitual",
-          "why": "O serviço {service} tem uma taxa de erros muito superior à habitual desde {time}.",
-          "next": "Verifique as implementações recentes do serviço e dos serviços que este invoca. O incidente é resolvido quando a taxa de erros voltar ao habitual.",
-          "recovered": "O serviço {service} voltou à sua taxa de erros habitual. A taxa aumentou em {time}.",
-          "nextResolved": "Nada a fazer agora: a taxa de erros voltou ao habitual."
+          "headline": "{count} serviços têm uma taxa de erro muito mais elevada do que o habitual",
+          "why": "{service} tem tido uma taxa de erro muito mais elevada do que o habitual desde {time}.",
+          "next": "Verifique as implementações recentes do serviço e dos serviços que este chama. O incidente fica resolvido quando a taxa de erro regressar ao habitual.",
+          "recovered": "{service} regressou à sua taxa de erro habitual. A subida ocorreu em {time}.",
+          "nextResolved": "Nada a fazer de momento: a taxa de erro regressou ao habitual."
         }
       }
     },
@@ -41020,7 +41020,11 @@
       "configExisting": "Uma regra já une {labels} desta métrica. Para unir outras etiquetas, retire primeiro essa regra da lista de aplicadas.",
       "stepCopy": "Copie o YAML para a configuração do seu coletor. Substitua cada {placeholder} pelos nomes que utiliza aí.",
       "stepRestart": "Reinicie o coletor.",
+      "stepAgents": "Se os agentes enviarem esta métrica diretamente para o OpenObserve, direcione-os para este coletor.",
       "stepConfirm": "Clique em \"{button}\". O separador Aplicado mostra depois se a fusão funciona e o que poupa.",
+      "gateway": "Este rascunho altera um coletor, normalmente o seu gateway, e combina apenas o que passa por ele. Depois de o implementar, direcione para o gateway os agentes que enviam esta métrica diretamente para o OpenObserve.",
+      "example": "Configuração de exemplo",
+      "draftSaved": "Guardado como rascunho na Gestão de frotas e acompanhado em Aplicado. Publique e implemente-o na Gestão de frotas e, em seguida, direcione os seus agentes para o gateway.",
       "checking": "A preparar a configuração…"
     },
     "subtitle": "Encontre telemetria sem utilização, sobredimensionada e sensível e aja sobre ela",

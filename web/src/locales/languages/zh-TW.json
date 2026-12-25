@@ -13270,14 +13270,14 @@
         "stream_silence": "已停止傳送資料",
         "stream_drop": "資料量急劇下降",
         "stream_rise": "資料量急劇上升",
-        "service_errors": "錯誤率急劇上升",
+        "service_errors": "錯誤率急遽上升",
         "other": "串流發現"
       },
       "findingDetailsHeader": "發現詳情",
       "findingWhatHappened": "發生了什麼",
       "findingStarted": "開始時間",
-      "findingNote": "AutoObserve 是根據一項發現開啟此事件，因此沒有可顯示的警示規則。",
-      "findingNoteNoFacts": "AutoObserve 是根據一項發現開啟此事件。其詳細資訊無法取得。",
+      "findingNote": "AutoObserve 是從發現項目開啟此事件，因此沒有可顯示的警示規則。",
+      "findingNoteNoFacts": "AutoObserve 從發現項目開啟了此事件。其詳細資訊無法取得。",
       "clickOnTriggerToViewDetails": "按一下表格中的觸發以檢視詳細資訊",
       "refreshCorrelatedData": "重新整理關聯資料",
       "showingCorrelatedTraces": "顯示事件時間範圍內的關聯追蹤",
@@ -13646,7 +13646,7 @@
       "triggerLabel": "{key}：{value}",
       "triggerLabelKey": "{key}：",
       "findingService": "服務",
-      "findingWindow": "判斷區間",
+      "findingWindow": "判定區間",
       "findingStreamType": "串流類型",
       "findingStreamName": "串流名稱",
       "map": {
@@ -19599,11 +19599,11 @@
       "loadMoreFailed": "無法載入此追蹤的更多 Span"
     },
     "traceTree": {
-      "childCount": "{count} 個子節點 | {count} 個子節點",
       "clickToExpand": "點擊展開",
       "clickToCollapse": "點擊折疊",
       "errorSpan": "錯誤區間",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} 個子節點 | {count} 個子節點"
     },
     "sessionDetails": {
       "missingSessionInfo": "URL 中缺少工作階段 ID 或串流",
@@ -31184,7 +31184,7 @@
       "leads": {
         "coverage": "當服務應監看的訊號沒有警示時，AutoObserve 會怎麼做。",
         "alerts": "當警示的設定使其過度觸發或毫無聲息時，AutoObserve 會怎麼做。",
-        "investigation": "當受監控的串流停止或服務的錯誤率急劇上升時，會向誰發出值班通知，以及事件如何分析。",
+        "investigation": "當受監控的串流停止或服務的錯誤率急遽上升時通知哪位值班人員，以及事件如何進行分析。",
         "channels": "AutoObserve 在哪裡告訴你它發現了什麼。"
       },
       "modes": {
@@ -31721,8 +31721,8 @@
       "logs": {
         "title": "在日誌中查看 {stream} 的資料列",
         "titleMany": "在日誌中查看 {stream} 及另外 {count} 個串流",
-        "descOpen": "開啟日誌，範圍從事件開始前一小時到現在。關聯日誌需要警示，而此事件是 AutoObserve 自行開啟的。",
-        "descEnded": "開啟日誌，範圍從事件開始前一小時到事件結束後一小時。關聯日誌需要警示，而此事件是 AutoObserve 自行開啟的。"
+        "descOpen": "開啟日誌，範圍從事件開始前一小時到現在。關聯日誌需要警示，而此事件是由 AutoObserve 自行開啟的。",
+        "descEnded": "開啟日誌，範圍從事件開始前一小時到事件結束後一小時。關聯日誌需要警示，而此事件是由 AutoObserve 自行開啟的。"
       },
       "confidence": {
         "label": "信心度",
@@ -32146,7 +32146,7 @@
       },
       "empty": {
         "title": "尚未通知任何值班人員",
-        "desc": "當串流停止或服務的錯誤率急劇上升時，其事件與分析會顯示在這裡。"
+        "desc": "當串流停止或服務的錯誤率急遽上升時，其事件與分析會顯示於此。"
       },
       "emptyOff": {
         "title": "值班通知已關閉",
@@ -32214,8 +32214,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "當串流停止或服務的錯誤率急劇上升時，通知值班人員",
-      "description": "值班通知會傳送給擁有該服務的值班團隊；若沒有，則傳送給組織的預設團隊。串流量的下降與上升會在 AutoObserve 首頁顯示為發現，且絕不會發出值班通知。",
+      "label": "當串流停止或服務的錯誤率急遽上升時通知值班人員",
+      "description": "通知會發送給負責該服務的值班團隊，否則發送給組織的預設團隊。串流量的下降與上升會作為發現項目顯示在 AutoObserve 首頁，絕不會發出通知。",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32371,10 +32371,10 @@
       "s1": "我會檢查你已傳送的資料，並從中找出服務。新服務會在我下次檢查後出現；你不需要手動新增。",
       "s2Title": "我會學習正常狀態",
       "s2": "我會從每個串流 14 天的歷史記錄，學習它平常傳送多少資料。在串流累積到這段歷史記錄之前，我會標示仍在學習中，且不會對它做出判斷。",
-      "s3Title": "我只會在串流停止或服務的錯誤率急劇上升時發出值班通知",
-      "s3": "當串流停止傳送資料或服務的錯誤率急劇上升時，我會開啟事件，並在啟用值班通知時，通知擁有該服務的值班團隊。串流量的急劇下降與上升會顯示為發現，且絕不會發出通知。較小的事項會留待每日摘要處理。",
+      "s3Title": "我只會在串流停止或服務的錯誤率急遽上升時發出通知",
+      "s3": "當串流停止傳送資料或服務的錯誤率急遽上升時，我會開啟事件，若已啟用通知，則通知負責該服務的值班團隊。串流量的急遽下降與上升會顯示為發現項目，絕不會發出通知。較小的事情會留待每日摘要。",
       "s4Title": "我會說明發生了什麼事",
-      "s4": "每個事件都會說明什麼停止了或哪個服務的錯誤上升，以及從何時開始。啟用 AI 分析後，事件也會提供對原因的最佳判讀。",
+      "s4": "每個事件都會說明什麼停止了或哪個服務的錯誤上升，以及從何時開始。開啟 AI 分析後，還會附上對原因的最佳解讀。",
       "s5Title": "由你決定要變更什麼",
       "s5": "我會為沒有任何監控的項目建議警示，並為無法觸發的警示建議修正。在你檢閱並套用之前，什麼都不會變更，而且你可以復原已套用的內容。"
     },
@@ -35490,11 +35490,11 @@
         "page": {
           "paged": "Paged {team}",
           "pagedTeam": "Paged the on-call team",
-          "unrouted": "沒有人收到值班通知：沒有值班團隊擁有此服務，且組織沒有預設團隊。",
+          "unrouted": "未通知任何人：沒有值班團隊負責此服務，且組織沒有預設團隊。",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "正在傳呼值班：值班服務尚未確認此傳呼。"
         },
-        "nextRouting": "設定值班路由，以便下一個事件能通知到人。",
+        "nextRouting": "設定值班路由，讓下一個事件能通知到人。",
         "recoveredAt": "已於 {time} 恢復。",
         "stream_silence": {
           "headline": "{count} streams stopped sending data",
@@ -35530,11 +35530,11 @@
           "recoveredSome": "已恢復平常：{streams}。"
         },
         "service_errors": {
-          "headline": "{count} 個服務的錯誤率比平常高出許多",
-          "why": "{service} 自 {time} 起，錯誤率比平常高出許多。",
-          "next": "檢查該服務及其所呼叫服務的近期部署。一旦錯誤率恢復平常水準，事件就會解決。",
-          "recovered": "{service} 已恢復平常的錯誤率。錯誤率於 {time} 上升。",
-          "nextResolved": "現在無需處理：錯誤率已恢復平常水準。"
+          "headline": "有 {count} 個服務的錯誤率遠高於平常",
+          "why": "{service} 自 {time} 起錯誤率遠高於平常。",
+          "next": "檢查該服務及其呼叫的服務最近的部署。錯誤率恢復平常後，事件即會解決。",
+          "recovered": "{service} 的錯誤率已恢復平常。它是在 {time} 上升的。",
+          "nextResolved": "目前無需處理：錯誤率已恢復平常。"
         }
       }
     },
@@ -41015,7 +41015,11 @@
       "configExisting": "已有規則合併此指標的 {labels}。若要合併其他標籤，請先將該規則從「已套用」清單中移除。",
       "stepCopy": "將 YAML 複製到您的收集器設定中。將每個 {placeholder} 替換為您在該處使用的名稱。",
       "stepRestart": "重新啟動收集器。",
+      "stepAgents": "如果代理程式將此指標直接傳送至 OpenObserve，請改為將其指向此收集器。",
       "stepConfirm": "按一下「{button}」。接著「已套用」分頁會顯示合併是否有效以及節省了什麼。",
+      "gateway": "此草稿會變更一個收集器（通常是您的閘道），且只合併經過它的資料。推出後，請將直接傳送此指標至 OpenObserve 的代理程式指向閘道。",
+      "example": "範例設定",
+      "draftSaved": "已儲存為 Fleet 草稿並在「已套用」下追蹤。在 Fleet 中發布並推出，然後將您的代理程式指向閘道。",
       "checking": "正在準備設定…"
     },
     "subtitle": "找出未使用、過大和敏感的遙測資料，並採取行動",

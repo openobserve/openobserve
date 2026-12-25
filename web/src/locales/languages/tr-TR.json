@@ -13275,13 +13275,13 @@
         "stream_silence": "Veri göndermeyi durdurdu",
         "stream_drop": "Hacim keskin şekilde düştü",
         "stream_rise": "Hacim keskin şekilde arttı",
-        "service_errors": "Hata oranı keskin biçimde yükseldi",
+        "service_errors": "Hata oranı keskin şekilde yükseldi",
         "other": "Akış bulgusu"
       },
       "findingDetailsHeader": "Bulgu ayrıntıları",
       "findingWhatHappened": "Ne oldu",
       "findingStarted": "Başlangıç",
-      "findingNote": "AutoObserve bu vakayı bir bulgudan açtı, bu yüzden gösterilecek uyarı kuralı yok.",
+      "findingNote": "AutoObserve bu vakayı bir bulgudan açtı, bu nedenle gösterilecek bir uyarı kuralı yok.",
       "findingNoteNoFacts": "AutoObserve bu vakayı bir bulgudan açtı. Ayrıntıları mevcut değil.",
       "clickOnTriggerToViewDetails": "Ayrıntıları görüntülemek için tablodaki bir tetikleyiciye tıklayın",
       "refreshCorrelatedData": "İlişkilendirilmiş verileri yenile",
@@ -19604,11 +19604,11 @@
       "loadMoreFailed": "Bu izin daha fazla span'ı yüklenemedi"
     },
     "traceTree": {
-      "childCount": "{count} alt öğe | {count} alt öğe",
       "clickToExpand": "Genişletmek için tıklayın",
       "clickToCollapse": "Daraltmak için tıklayın",
       "errorSpan": "Hata Span",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} alt öğe | {count} alt öğe"
     },
     "sessionDetails": {
       "missingSessionInfo": "URL'de eksik oturum id veya akış",
@@ -31189,7 +31189,7 @@
       "leads": {
         "coverage": "Bir hizmetin izlemesi gereken bir sinyal için uyarısı olmadığında AutoObserve'un ne yapacağı.",
         "alerts": "Bir uyarının ayarları onu gürültülü veya sessiz hale getirdiğinde AutoObserve'un ne yapacağı.",
-        "investigation": "İzlenen bir akış durduğunda veya bir hizmetin hata oranı keskin biçimde yükseldiğinde kimlere çağrı gönderileceği ve vakaların nasıl analiz edileceği.",
+        "investigation": "İzlenen bir akış durduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde kime çağrı gönderileceği ve vakaların nasıl analiz edileceği.",
         "channels": "AutoObserve'un bulduklarını nerede bildireceği."
       },
       "modes": {
@@ -31726,8 +31726,8 @@
       "logs": {
         "title": "{stream} akışının satırlarını Günlükler'de gör",
         "titleMany": "{stream} ve {count} akış daha için satırları Günlükler'de gör",
-        "descOpen": "Günlükler'i vakanın başlamasından bir saat öncesinden şimdiye kadar açar. İlişkili günlükler için bir uyarı gerekir ve bu vakayı AutoObserve'un kendisi açtı.",
-        "descEnded": "Günlükler'i vakanın başlamasından bir saat öncesinden bitmesinden bir saat sonrasına kadar açar. İlişkili günlükler için bir uyarı gerekir ve bu vakayı AutoObserve'un kendisi açtı."
+        "descOpen": "Günlükler'i vakanın başlamasından bir saat öncesinden şimdiye kadar açar. İlişkili günlükler için bir uyarı gerekir ve bu vakayı AutoObserve kendisi açtı.",
+        "descEnded": "Günlükler'i vakanın başlamasından bir saat öncesinden bitmesinden bir saat sonrasına kadar açar. İlişkili günlükler için bir uyarı gerekir ve bu vakayı AutoObserve kendisi açtı."
       },
       "confidence": {
         "label": "Güven düzeyi",
@@ -31814,7 +31814,7 @@
       "noCause": "Henüz neden bulunamadı.",
       "noCauseOff": "Henüz neden yok: bu sunucu için yapay zeka analizi açık değil, bu yüzden hiçbir şey aramadı.",
       "noCauseRunning": "Henüz neden yok: analiz hâlâ çalışıyor.",
-      "triggersNote": "Bu tetiklenmeleri AutoObserve'un kendisi oluşturdu, bu yüzden açılacak bir uyarı kuralı yok.",
+      "triggersNote": "Bu tetiklenmeleri AutoObserve kendisi oluşturdu, bu nedenle açılacak bir uyarı kuralı yok.",
       "usual": {
         "line": "Olağan seviye",
         "band": "Olağan aralık",
@@ -32151,7 +32151,7 @@
       },
       "empty": {
         "title": "Henüz kimseye çağrı gönderilmedi",
-        "desc": "Bir akış durduğunda veya bir hizmetin hata oranı keskin biçimde yükseldiğinde, vakası ve analizi burada görünür."
+        "desc": "Bir akış durduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde, vakası ve analizi burada gösterilir."
       },
       "emptyOff": {
         "title": "Çağrı gönderme kapalı",
@@ -32219,8 +32219,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Bir akış durduğunda veya bir hizmetin hata oranı keskin biçimde yükseldiğinde nöbete çağrı gönder",
-      "description": "Çağrılar, hizmetin sahibi olan nöbet ekibine gider; yoksa kuruluşun varsayılan ekibine gider. Bir akışın hacmindeki düşüşler ve yükselişler AutoObserve ana sayfasında bulgu olarak görünür ve asla çağrı göndermez.",
+      "label": "Bir akış durduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde nöbete çağrı gönder",
+      "description": "Çağrılar, hizmetin sahibi olan nöbetçi ekibe, yoksa kuruluşun varsayılan ekibine gider. Bir akışın hacmindeki düşüşler ve artışlar AutoObserve ana sayfasında bulgu olarak gösterilir ve asla çağrı göndermez.",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32376,10 +32376,10 @@
       "s1": "Halihazırda gönderdiğiniz verilere göz atar ve içindeki hizmetleri bulurum. Yeni bir hizmet bir sonraki kontrolümden sonra görünür; eklemenize gerek yok.",
       "s2Title": "Normalin neye benzediğini öğrenirim",
       "s2": "Her akışın normalde ne kadar veri gönderdiğini, 14 günlük geçmişinden öğrenirim. Bir akış bu geçmişe sahip olana kadar onun hâlâ öğrendiğini söylerim ve onu değerlendirmem.",
-      "s3Title": "Yalnızca bir akış durduğunda veya bir hizmetin hata oranı keskin biçimde yükseldiğinde çağrı gönderirim",
-      "s3": "Bir akış veri göndermeyi durdurduğunda veya bir hizmetin hata oranı keskin biçimde yükseldiğinde bir vaka açarım ve çağrı gönderme açıksa hizmetin sahibi olan nöbet ekibine çağrı gönderirim. Bir akışın hacmindeki keskin düşüşler ve yükselişler bulgu olarak görünür ve asla çağrı göndermez. Daha küçük şeyler günlük özeti bekler.",
+      "s3Title": "Yalnızca bir akış durduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde çağrı gönderirim",
+      "s3": "Bir akış veri göndermeyi durdurduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde bir vaka açarım ve çağrı gönderme açıksa hizmetin sahibi olan nöbetçi ekibe çağrı gönderirim. Bir akışın hacmindeki keskin düşüşler ve artışlar bulgu olarak gösterilir ve asla çağrı göndermez. Daha küçük şeyler günlük özeti bekler.",
       "s4Title": "Ne olduğunu söylerim",
-      "s4": "Her vaka neyin durduğunu ya da hangi hizmetin hatalarının yükseldiğini ve bunun ne zamandan beri olduğunu söyler. Yapay zeka analizi açıksa nedenine dair en iyi değerlendirmeyi de sunar.",
+      "s4": "Her vaka, neyin durduğunu veya hangi hizmetin hatalarının yükseldiğini ve bunun ne zamandan beri sürdüğünü belirtir. Yapay zeka analizi açıkken ayrıca nedenine dair en iyi değerlendirmeyi de içerir.",
       "s5Title": "Neyin değişeceğine siz karar verirsiniz",
       "s5": "Hiçbir şeyin izlemediği durumlar için uyarılar, tetiklenemeyen uyarılar içinse düzeltmeler öneririm. Siz inceleyip uygulayana kadar hiçbir şey değişmez ve uyguladığınızı geri alabilirsiniz."
     },
@@ -35495,11 +35495,11 @@
         "page": {
           "paged": "Paged {team}",
           "pagedTeam": "Paged the on-call team",
-          "unrouted": "Kimseye çağrı gönderilmedi: bu hizmetin sahibi olan bir nöbet ekibi yoktu ve kuruluşun varsayılan ekibi yoktu.",
+          "unrouted": "Kimseye çağrı gönderilmedi: bu hizmetin sahibi olan bir nöbetçi ekip yoktu ve kuruluşun varsayılan ekibi yoktu.",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "Nöbete çağrı gönderiliyor: nöbet hizmeti çağrıyı henüz onaylamadı."
         },
-        "nextRouting": "Bir sonraki vakanın birine çağrı göndermesi için nöbet yönlendirmesini ayarlayın.",
+        "nextRouting": "Nöbet yönlendirmesini ayarlayın; böylece sonraki vaka birine çağrı gönderir.",
         "recoveredAt": "{time} itibarıyla geri döndü.",
         "stream_silence": {
           "headline": "{count} streams stopped sending data",
@@ -35536,9 +35536,9 @@
         },
         "service_errors": {
           "headline": "{count} hizmetin hata oranı normalden çok daha yüksek",
-          "why": "{service} hizmetinin hata oranı {time} tarihinden beri normalden çok daha yüksek.",
+          "why": "{service} adlı hizmetin hata oranı {time} tarihinden beri normalden çok daha yüksek.",
           "next": "Hizmetin ve çağırdığı hizmetlerin son dağıtımlarını kontrol edin. Hata oranı normale döndüğünde vaka çözülür.",
-          "recovered": "{service} normal hata oranına döndü. {time} tarihinde yükselmişti.",
+          "recovered": "{service} normal hata oranına döndü. Hata oranı {time} tarihinde yükselmişti.",
           "nextResolved": "Şimdi yapılacak bir şey yok: hata oranı normale döndü."
         }
       }
@@ -41020,7 +41020,11 @@
       "configExisting": "Bir kural bu metriğin {labels} etiketlerini zaten birleştiriyor. Başka etiketleri birleştirmek için önce o kuralı uygulananlar listesinden çıkarın.",
       "stepCopy": "YAML'ı toplayıcınızın yapılandırmasına kopyalayın. Her {placeholder} yer tutucusunu orada kullandığınız adlarla değiştirin.",
       "stepRestart": "Toplayıcıyı yeniden başlatın.",
+      "stepAgents": "Ajanlar bu metriği doğrudan OpenObserve'a gönderiyorsa, bunun yerine onları bu toplayıcıya yönlendirin.",
       "stepConfirm": "\"{button}\" düğmesine tıklayın. Uygulanan sekmesi ardından birleştirmenin çalışıp çalışmadığını ve ne tasarruf sağladığını gösterir.",
+      "gateway": "Bu taslak bir toplayıcıyı, genellikle ağ geçidinizi, değiştirir ve yalnızca ondan geçenleri birleştirir. Dağıttıktan sonra, bu metriği doğrudan OpenObserve'a gönderen ajanları ağ geçidine yönlendirin.",
+      "example": "Örnek yapılandırma",
+      "draftSaved": "Filo taslağı olarak kaydedildi ve Uygulananlar altında izleniyor. Filo'da yayımlayıp dağıtın, ardından ajanlarınızı ağ geçidine yönlendirin.",
       "checking": "Yapılandırma hazırlanıyor…"
     },
     "subtitle": "Kullanılmayan, gereğinden büyük ve hassas telemetriyi bulun ve harekete geçin",
