@@ -374,7 +374,7 @@ async fn push_row(
     start_us: i64,
     now: i64,
 ) -> Result<(), InfraError> {
-    let data = EvalJobTriggerData::starting_at(start_us).to_json()?;
+    let data = EvalJobTriggerData::starting(start_us, now).to_json()?;
     infra::scheduler::push(Trigger {
         org: job.org_id.clone(),
         module: TriggerModule::EvalJob,
@@ -389,14 +389,14 @@ async fn push_row(
 
 async fn resume_row(row: Trigger, start_us: i64, now: i64) -> Result<(), InfraError> {
     let resumed = match EvalJobTriggerData::parse(&row.data) {
-        Ok(data) => data.resumed_at(start_us, now),
+        Ok(data) => data.resumed(start_us, now, now),
         Err(e) => {
             log::warn!(
                 "[EvalJob] org={} job={} parked row unreadable, restarting at the resume time: {e}",
                 row.org,
                 row.module_key
             );
-            EvalJobTriggerData::starting_at(start_us)
+            EvalJobTriggerData::starting(start_us, now)
         }
     };
     let data = resumed.to_json()?;

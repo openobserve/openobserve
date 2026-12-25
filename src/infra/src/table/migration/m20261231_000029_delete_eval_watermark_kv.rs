@@ -110,8 +110,8 @@ mod tests {
         assert_eq!(
             left,
             [
-                "/llm_eval/other/acme".to_string(),
                 "/llmXeval/evaluationXwatermarks/acme/traces/default".to_string(),
+                "/llm_eval/other/acme".to_string(),
             ]
         );
     }
