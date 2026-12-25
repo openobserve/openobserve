@@ -219,7 +219,7 @@
       />
     </OContent>
 
-    <div v-else class="flex h-full min-h-0 flex-col">
+    <div v-else class="flex h-full min-h-0 flex-col max-md:overflow-y-auto">
       <template v-if="isCompositeAlert">
         <OContent class="min-h-0 flex-1 overflow-y-auto py-4">
           <CompositeAlertDetail v-if="alert" :alert="alert" />
@@ -362,7 +362,11 @@
         </OContent>
 
         <!-- Every panel waits for the alert, so an empty box placed early would only be pushed down by the banner. -->
-        <OTabPanels v-if="alert" v-model="activeTab" class="min-h-0 flex-1">
+        <OTabPanels
+          v-if="alert"
+          v-model="activeTab"
+          class="min-h-0 flex-1 max-md:min-h-80 max-md:shrink-0"
+        >
           <OTabPanel v-if="isMultiAlert" name="groups" stretch>
             <AlertGroupsTable
               :groups="groupData?.list || []"
