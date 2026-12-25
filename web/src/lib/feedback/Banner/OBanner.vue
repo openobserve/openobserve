@@ -145,7 +145,7 @@ const barVariantClass = computed(() => {
       bar ? (dense ? 'py-1' : 'py-2') : '',
       bar ? (center ? 'justify-center' : 'justify-between') : '',
       bar ? '' : 'rounded-default',
-      bar ? '' : inlineActions ? 'flex-row items-center gap-3 max-md:flex-wrap' : 'flex-col gap-2',
+      bar ? '' : inlineActions ? 'flex-row flex-wrap items-center gap-3' : 'flex-col gap-2',
       bar ? '' : dense ? 'p-2' : 'p-4',
       colors ? 'bg-banner-custom-bg text-banner-custom-text' : bar ? barVariantClass : variantClass,
     ]"
@@ -162,7 +162,7 @@ const barVariantClass = computed(() => {
             ? 'min-w-0 items-center'
             : 'min-w-0 flex-1 items-center max-md:min-w-48'
           : inlineActions
-            ? 'min-w-0 flex-1 items-center max-md:min-w-48'
+            ? 'min-w-48 flex-1 items-center'
             : preserveWhitespace
               ? 'min-w-0 items-start'
               : 'items-start',
@@ -208,7 +208,7 @@ const barVariantClass = computed(() => {
       v-if="$slots.actions"
       :class="[
         'flex flex-wrap items-center gap-2',
-        bar ? 'shrink-0' : inlineActions ? 'max-md:ms-auto' : '',
+        bar ? 'shrink-0' : inlineActions ? 'ms-auto' : '',
       ]"
     >
       <slot name="actions" />

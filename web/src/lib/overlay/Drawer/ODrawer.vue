@@ -623,7 +623,7 @@ watch(shown, (open) => {
               <OTruncatedText
                 v-if="title"
                 :lines="isMobile ? 2 : 1"
-                class="text-dialog-header-text text-base font-semibold"
+                class="text-dialog-header-text text-base font-semibold wrap-anywhere"
                 :class="{ block: !isMobile }"
                 :data-test="titleDataTest"
               >
