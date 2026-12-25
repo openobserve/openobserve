@@ -13281,8 +13281,8 @@
       "findingDetailsHeader": "Szczegóły wykrycia",
       "findingWhatHappened": "Co się stało",
       "findingStarted": "Rozpoczęto",
-      "findingNote": "AutoObserve utworzył ten incydent na podstawie wykrycia, więc nie ma reguły alertu do pokazania.",
-      "findingNoteNoFacts": "AutoObserve utworzył ten incydent na podstawie wykrycia. Szczegóły nie są dostępne.",
+      "findingNote": "AutoObserve otworzył ten incydent na podstawie ustalenia, więc nie ma reguły alertu do wyświetlenia.",
+      "findingNoteNoFacts": "AutoObserve otworzył ten incydent na podstawie ustalenia. Jego szczegóły nie są dostępne.",
       "clickOnTriggerToViewDetails": "Kliknij na wyzwalacz w tabeli, aby wyświetlić szczegóły",
       "refreshCorrelatedData": "Odśwież dane skorelowane",
       "showingCorrelatedTraces": "Wyświetlanie powiązanych trace z okresu incydentu",
@@ -13651,7 +13651,7 @@
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
       "findingService": "Usługa",
-      "findingWindow": "Oceniany okres",
+      "findingWindow": "Oceniane przez",
       "findingStreamType": "Typ strumienia",
       "findingStreamName": "Nazwa strumienia",
       "map": {
@@ -31188,7 +31188,7 @@
       "leads": {
         "coverage": "Co robi AutoObserve, gdy usługa nie ma alertu dla sygnału, który powinien być obserwowany.",
         "alerts": "Co robi AutoObserve, gdy ustawienia alertu powodują, że jest on zbyt hałaśliwy lub milczy.",
-        "investigation": "Kto otrzymuje wezwanie, gdy obserwowany strumień się zatrzyma lub wskaźnik błędów usługi gwałtownie wzrośnie, i jak analizowane są incydenty.",
+        "investigation": "Kto otrzymuje wezwanie, gdy obserwowany strumień zatrzyma się lub wskaźnik błędów usługi gwałtownie wzrośnie, oraz jak analizowane są incydenty.",
         "channels": "Gdzie AutoObserve informuje Cię o tym, co znalazł."
       },
       "modes": {
@@ -31813,7 +31813,7 @@
       "noCause": "Nie znaleziono jeszcze przyczyny.",
       "noCauseOff": "Brak przyczyny: analiza AI nie jest włączona na tym serwerze, więc nic jej nie szukało.",
       "noCauseRunning": "Brak przyczyny: analiza wciąż trwa.",
-      "triggersNote": "AutoObserve sam wygenerował te wyzwolenia, więc nie mają one reguły alertu do otwarcia.",
+      "triggersNote": "AutoObserve sam wyzwolił te alerty, więc nie mają reguły alertu do otwarcia.",
       "usual": {
         "line": "Zwykły poziom",
         "band": "Zwykły zakres",
@@ -32150,7 +32150,7 @@
       },
       "empty": {
         "title": "Nikt nie otrzymał wezwania",
-        "desc": "Gdy strumień się zatrzyma lub wskaźnik błędów usługi gwałtownie wzrośnie, powiązany incydent i analiza pojawią się tutaj."
+        "desc": "Gdy strumień zatrzyma się lub wskaźnik błędów usługi gwałtownie wzrośnie, jego incydent i analiza pojawią się tutaj."
       },
       "emptyOff": {
         "title": "Wzywanie jest wyłączone",
@@ -32218,8 +32218,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Wzywaj dyżurnego, gdy strumień się zatrzyma lub wskaźnik błędów usługi gwałtownie wzrośnie",
-      "description": "Wezwania trafiają do dyżurnego zespołu odpowiedzialnego za usługę, a w razie jego braku do domyślnego zespołu organizacji. Spadki i wzrosty wolumenu strumienia pojawiają się na stronie głównej AutoObserve jako ustalenia i nigdy nie powodują wezwania.",
+      "label": "Wysyłaj wezwanie do dyżurnego, gdy strumień zatrzyma się lub wskaźnik błędów usługi gwałtownie wzrośnie",
+      "description": "Wezwania trafiają do zespołu dyżurnego, który jest właścicielem usługi, a w przeciwnym razie do domyślnego zespołu organizacji. Spadki i wzrosty wolumenu strumienia są wyświetlane na stronie głównej AutoObserve jako ustalenia i nigdy nie powodują wezwań.",
       "routing": "Routing dyżurów",
       "unavailable": "Wzywanie dyżurnych jest wyłączone w tym wdrożeniu.",
       "denied": "{denied} {askAdmin}",
@@ -32375,10 +32375,10 @@
       "s1": "Przeglądam dane, które już wysyłasz, i znajduję w nich usługi. Nowa usługa pojawi się po mojej następnej kontroli; nie musisz jej dodawać.",
       "s2Title": "Uczę się, jak wygląda normalny stan",
       "s2": "Uczę się, ile danych zwykle wysyła każdy strumień, na podstawie 14 dni jego historii. Dopóki strumień nie ma takiej historii, informuję, że wciąż się uczę, i go nie oceniam.",
-      "s3Title": "Wzywam tylko wtedy, gdy strumień się zatrzyma lub wskaźnik błędów usługi gwałtownie wzrośnie",
-      "s3": "Gdy strumień przestaje wysyłać dane lub wskaźnik błędów usługi gwałtownie rośnie, otwieram incydent i, jeśli wzywanie jest włączone, wzywam dyżurny zespół odpowiedzialny za usługę. Gwałtowne spadki i wzrosty wolumenu strumienia pojawiają się jako ustalenia i nigdy nie powodują wezwania. Drobniejsze sprawy czekają na codzienne podsumowanie.",
+      "s3Title": "Wysyłam wezwania tylko wtedy, gdy strumień zatrzyma się lub wskaźnik błędów usługi gwałtownie wzrośnie",
+      "s3": "Gdy strumień przestanie wysyłać dane lub wskaźnik błędów usługi gwałtownie wzrośnie, otwieram incydent i, jeśli wzywanie jest włączone, wysyłam wezwanie do zespołu dyżurnego, który jest właścicielem usługi. Gwałtowne spadki i wzrosty wolumenu strumienia są wyświetlane jako ustalenia i nigdy nie powodują wezwań. Drobniejsze sprawy czekają na dzienne podsumowanie.",
       "s4Title": "Mówię, co się stało",
-      "s4": "Każdy incydent podaje, co się zatrzymało lub w której usłudze wzrosła liczba błędów, i od kiedy. Przy włączonej analizie AI zawiera też najlepszą ocenę przyczyny.",
+      "s4": "Każdy incydent mówi, co się zatrzymało lub w której usłudze wzrosły błędy i od kiedy. Przy włączonej analizie AI zawiera też najlepszą ocenę przyczyny.",
       "s5Title": "To Ty decydujesz, co się zmienia",
       "s5": "Proponuję alerty dla tego, czego nic nie monitoruje, oraz poprawki dla alertów, które nie mogą się uruchomić. Nic się nie zmienia, dopóki tego nie przejrzysz i nie zastosujesz, a zastosowane zmiany możesz cofnąć."
     },
@@ -35494,11 +35494,11 @@
         "page": {
           "paged": "Paged {team}",
           "pagedTeam": "Wezwano zespół dyżurny",
-          "unrouted": "Nikogo nie wezwano: żaden dyżurny zespół nie odpowiadał za tę usługę, a organizacja nie miała domyślnego zespołu.",
+          "unrouted": "Nikt nie otrzymał wezwania: żaden zespół dyżurny nie był właścicielem tej usługi, a organizacja nie miała domyślnego zespołu.",
           "failed": "Wezwanie nie powiodło się: usługa dyżurów nie przyjęła wezwania. Otwórz incydent, aby wezwać kogoś ręcznie.",
           "pending": "Wzywanie dyżurnego: usługa dyżuru nie potwierdziła jeszcze wezwania."
         },
-        "nextRouting": "Skonfiguruj kierowanie wezwań dyżurnych, aby przy następnym incydencie ktoś został wezwany.",
+        "nextRouting": "Skonfiguruj routing dyżurów, aby następny incydent wysłał komuś wezwanie.",
         "recoveredAt": "Powrót do normy o {time}.",
         "stream_silence": {
           "headline": "Strumienie, które przestały wysyłać dane: {count}",
@@ -35534,11 +35534,11 @@
           "recoveredSome": "Powrót do normy: {streams}."
         },
         "service_errors": {
-          "headline": "Liczba usług ze znacznie wyższym niż zwykle wskaźnikiem błędów: {count}",
-          "why": "{service} ma od {time} znacznie wyższy niż zwykle wskaźnik błędów.",
-          "next": "Sprawdź ostatnie wdrożenia tej usługi i usług, które wywołuje. Incydent zostanie rozwiązany, gdy wskaźnik błędów wróci do normy.",
-          "recovered": "{service} ma znów zwykły wskaźnik błędów. Wzrósł on o {time}.",
-          "nextResolved": "Nic nie trzeba teraz robić: wskaźnik błędów wrócił do normy."
+          "headline": "{count} usług ma znacznie wyższy wskaźnik błędów niż zwykle",
+          "why": "{service} ma znacznie wyższy wskaźnik błędów niż zwykle od {time}.",
+          "next": "Sprawdź ostatnie wdrożenia usługi i usług, które wywołuje. Incydent zostanie rozwiązany, gdy jego wskaźnik błędów wróci do zwykłego poziomu.",
+          "recovered": "{service} wróciła do swojego zwykłego wskaźnika błędów. Wzrósł o {time}.",
+          "nextResolved": "Nic nie trzeba teraz robić: wskaźnik błędów wrócił do zwykłego poziomu."
         }
       }
     },
@@ -41019,7 +41019,11 @@
       "configExisting": "Reguła już scala {labels} tej metryki. Aby scalić inne etykiety, najpierw usuń tę regułę z listy zastosowanych.",
       "stepCopy": "Skopiuj YAML do konfiguracji kolektora. Zastąp każdy {placeholder} nazwami, których tam używasz.",
       "stepRestart": "Uruchom ponownie kolektor.",
+      "stepAgents": "Jeśli agenci wysyłają tę metrykę bezpośrednio do OpenObserve, skieruj ich zamiast tego do tego kolektora.",
       "stepConfirm": "Kliknij \"{button}\". Karta Zastosowane pokaże wtedy, czy scalanie działa i ile oszczędza.",
+      "gateway": "Ten szkic zmienia jeden kolektor, zwykle Twój gateway, i scala tylko to, co przez niego przechodzi. Po wdrożeniu skieruj agentów, którzy wysyłają tę metrykę bezpośrednio do OpenObserve, do gatewaya.",
+      "example": "Przykładowa konfiguracja",
+      "draftSaved": "Zapisano jako szkic w Fleet i jest on śledzony w sekcji Zastosowane. Opublikuj i wdróż go w Fleet, a następnie skieruj agentów do gatewaya.",
       "checking": "Przygotowywanie konfiguracji…"
     },
     "subtitle": "Znajdź nieużywaną, zbyt dużą i wrażliwą telemetrię i podejmij działania",

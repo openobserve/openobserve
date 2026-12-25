@@ -41286,6 +41286,8 @@
       "config": "8cf9715e92b8bb8e",
       "configDoes": "8b91244e28a97d17",
       "configExisting": "aed8ae49ad351b3a",
+      "draftSaved": "241cf128d157ec13",
+      "example": "13aa2ab9a34e217f",
       "gap": {
         "estimateStopped": "cad1fbce86c38f46",
         "historyDays": "8fda779fcd67b9b1",
@@ -41299,6 +41301,7 @@
         "unparsedSearches": "09f9321e4787bc6e"
       },
       "gaps": "3f8418c6eb630c49",
+      "gateway": "daa5f2b5d5d6bbf4",
       "hiddenObjects": "0a49dcd43064da9c",
       "keepsAllLabels": "93af5376217c8892",
       "madeOf": "b710fa6b42af774a",
@@ -41319,6 +41322,7 @@
       "showFewerLabels": "6e1dc1b5c94581a4",
       "state": "bec90c3313357c57",
       "stays": "cd797aae8e52c1e2",
+      "stepAgents": "9bd17f051c24c6df",
       "stepConfirm": "2d6e9e10c5044433",
       "stepCopy": "61d6ef72c567ab26",
       "stepRestart": "36efeb932bb6222e",

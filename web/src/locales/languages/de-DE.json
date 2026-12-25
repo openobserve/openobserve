@@ -13275,14 +13275,14 @@
         "stream_silence": "Datenübermittlung eingestellt",
         "stream_drop": "Volumen stark gefallen",
         "stream_rise": "Volumen stark gestiegen",
-        "service_errors": "Fehlerrate stark gestiegen",
+        "service_errors": "Fehlerrate stark angestiegen",
         "other": "Stream-Befund"
       },
       "findingDetailsHeader": "Befunddetails",
       "findingWhatHappened": "Was passiert ist",
       "findingStarted": "Begonnen",
-      "findingNote": "AutoObserve hat diesen Vorfall aus einem Befund geöffnet, daher gibt es keine Alarmregel zum Anzeigen.",
-      "findingNoteNoFacts": "AutoObserve hat diesen Vorfall aus einem Befund geöffnet. Die Details sind nicht verfügbar.",
+      "findingNote": "AutoObserve hat diesen Vorfall aus einem Befund eröffnet, daher gibt es keine Alarmregel zum Anzeigen.",
+      "findingNoteNoFacts": "AutoObserve hat diesen Vorfall aus einem Befund eröffnet. Seine Details sind nicht verfügbar.",
       "clickOnTriggerToViewDetails": "Klicken Sie in der Tabelle auf einen Auslöser, um Details anzuzeigen",
       "refreshCorrelatedData": "Korrelierte Daten aktualisieren",
       "showingCorrelatedTraces": "Korrelierte Traces aus dem Vorfallzeitraum werden angezeigt.",
@@ -13650,8 +13650,8 @@
       "correlatedByFinding": "AutoObserve-Befund",
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
-      "findingService": "Dienst",
-      "findingWindow": "Bewertungszeitraum",
+      "findingService": "Service",
+      "findingWindow": "Bewertet über",
       "findingStreamType": "Stream-Typ",
       "findingStreamName": "Stream-Name",
       "map": {
@@ -31188,7 +31188,7 @@
       "leads": {
         "coverage": "Was AutoObserve tut, wenn ein Dienst keinen Alarm für ein Signal hat, das er überwachen sollte.",
         "alerts": "Was AutoObserve tut, wenn die Einstellungen eines Alarms ihn zu laut oder zu still machen.",
-        "investigation": "Wer alarmiert wird, wenn ein überwachter Stream stoppt oder die Fehlerrate eines Dienstes stark steigt, und wie Vorfälle analysiert werden.",
+        "investigation": "Wer alarmiert wird, wenn ein überwachter Stream stoppt oder die Fehlerrate eines Service stark ansteigt, und wie Vorfälle analysiert werden.",
         "channels": "Wo AutoObserve Ihnen mitteilt, was es gefunden hat."
       },
       "modes": {
@@ -31725,8 +31725,8 @@
       "logs": {
         "title": "Zeilen von {stream} in Logs ansehen",
         "titleMany": "Zeilen von {stream} und {count} weiteren Streams in Logs ansehen",
-        "descOpen": "Öffnet Logs von einer Stunde vor Beginn des Vorfalls bis jetzt. Korrelierte Logs erfordern einen Alarm, und AutoObserve hat diesen Vorfall selbst geöffnet.",
-        "descEnded": "Öffnet Logs von einer Stunde vor Beginn des Vorfalls bis eine Stunde nach seinem Ende. Korrelierte Logs erfordern einen Alarm, und AutoObserve hat diesen Vorfall selbst geöffnet."
+        "descOpen": "Öffnet Logs von einer Stunde vor Beginn des Vorfalls bis jetzt. Korrelierte Logs erfordern einen Alarm, und AutoObserve hat diesen Vorfall selbst eröffnet.",
+        "descEnded": "Öffnet Logs von einer Stunde vor Beginn des Vorfalls bis eine Stunde nach dessen Ende. Korrelierte Logs erfordern einen Alarm, und AutoObserve hat diesen Vorfall selbst eröffnet."
       },
       "confidence": {
         "label": "Konfidenz",
@@ -32150,7 +32150,7 @@
       },
       "empty": {
         "title": "Niemand wurde alarmiert",
-        "desc": "Wenn ein Stream stoppt oder die Fehlerrate eines Dienstes stark steigt, werden der zugehörige Vorfall und die Analyse hier angezeigt."
+        "desc": "Wenn ein Stream stoppt oder die Fehlerrate eines Service stark ansteigt, erscheinen der Vorfall und die Analyse hier."
       },
       "emptyOff": {
         "title": "Alarmierung ist deaktiviert",
@@ -32218,8 +32218,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "On-Call alarmieren, wenn ein Stream stoppt oder die Fehlerrate eines Dienstes stark steigt",
-      "description": "Alarmierungen gehen an das für den Dienst zuständige On-Call-Team, andernfalls an das Standardteam der Organisation. Rückgänge und Anstiege im Volumen eines Streams erscheinen auf der AutoObserve-Startseite als Befunde und lösen nie eine Alarmierung aus.",
+      "label": "On-Call alarmieren, wenn ein Stream stoppt oder die Fehlerrate eines Service stark ansteigt",
+      "description": "Alarmierungen gehen an das On-Call-Team, dem der Service gehört, andernfalls an das Standardteam der Organisation. Rückgänge und Anstiege im Volumen eines Streams erscheinen auf der AutoObserve-Startseite als Befunde und alarmieren nie.",
       "routing": "On-Call-Routing",
       "unavailable": "Die Alarmierung ist für dieses Deployment deaktiviert.",
       "denied": "{denied} {askAdmin}",
@@ -32375,10 +32375,10 @@
       "s1": "Ich durchsuche die Daten, die Sie bereits senden, und finde die Dienste darin. Ein neuer Dienst erscheint nach meiner nächsten Prüfung; Sie müssen ihn nicht hinzufügen.",
       "s2Title": "Ich lerne, was normal ist",
       "s2": "Ich lerne aus 14 Tagen Verlauf, wie viele Daten jeder Stream normalerweise sendet. Solange ein Stream diesen Verlauf nicht hat, sage ich, dass ich noch lerne, und beurteile ihn nicht.",
-      "s3Title": "Ich alarmiere nur, wenn ein Stream stoppt oder die Fehlerrate eines Dienstes stark steigt",
-      "s3": "Wenn ein Stream aufhört, Daten zu senden, oder die Fehlerrate eines Dienstes stark steigt, eröffne ich einen Vorfall und alarmiere, falls die Alarmierung aktiviert ist, das für den Dienst zuständige On-Call-Team. Starke Rückgänge und Anstiege im Volumen eines Streams werden als Befunde angezeigt und lösen nie eine Alarmierung aus. Kleinere Dinge warten auf die tägliche Zusammenfassung.",
+      "s3Title": "Ich alarmiere nur, wenn ein Stream stoppt oder die Fehlerrate eines Service stark ansteigt",
+      "s3": "Wenn ein Stream keine Daten mehr sendet oder die Fehlerrate eines Service stark ansteigt, eröffne ich einen Vorfall und alarmiere, falls die Alarmierung aktiv ist, das On-Call-Team, dem der Service gehört. Starke Rückgänge und Anstiege im Volumen eines Streams erscheinen als Befunde und alarmieren nie. Kleinere Dinge warten auf die tägliche Zusammenfassung.",
       "s4Title": "Ich sage, was passiert ist",
-      "s4": "Jeder Vorfall gibt an, was nicht mehr sendet oder bei welchem Dienst die Fehler gestiegen sind, und seit wann. Bei aktivierter AI-Analyse enthält er außerdem eine bestmögliche Einschätzung der Ursache.",
+      "s4": "Jeder Vorfall nennt, was gestoppt wurde oder bei welchem Service die Fehler gestiegen sind, und seit wann. Mit aktivierter KI-Analyse enthält er außerdem eine bestmögliche Einschätzung der Ursache.",
       "s5Title": "Sie entscheiden, was sich ändert",
       "s5": "Ich schlage Alarme für Dinge vor, die derzeit von nichts überwacht werden, sowie Korrekturen für Alarme, die nicht ausgelöst werden können. Nichts ändert sich, bis Sie es prüfen und anwenden; Angewendetes können Sie rückgängig machen."
     },
@@ -35494,11 +35494,11 @@
         "page": {
           "paged": "Paged {team}",
           "pagedTeam": "On-Call-Team alarmiert",
-          "unrouted": "Niemand wurde alarmiert: Kein On-Call-Team war für diesen Dienst zuständig, und die Organisation hatte kein Standardteam.",
+          "unrouted": "Niemand wurde alarmiert: Kein On-Call-Team war für diesen Service zuständig und die Organisation hatte kein Standardteam.",
           "failed": "Alarmierung fehlgeschlagen: Der On-Call-Dienst hat die Alarmierung nicht angenommen. Öffnen Sie den Vorfall, um jemanden manuell zu alarmieren.",
           "pending": "On-Call wird alarmiert: Der On-Call-Dienst hat die Alarmierung noch nicht bestätigt."
         },
-        "nextRouting": "Richten Sie das On-Call-Routing ein, damit der nächste Vorfall jemanden alarmiert.",
+        "nextRouting": "Richten Sie das On-Call-Routing ein, damit beim nächsten Vorfall jemand alarmiert wird.",
         "recoveredAt": "Wieder da um {time}.",
         "stream_silence": {
           "headline": "{count} Streams senden keine Daten mehr",
@@ -35534,11 +35534,11 @@
           "recoveredSome": "Wieder normal: {streams}."
         },
         "service_errors": {
-          "headline": "{count} Dienste haben eine viel höhere Fehlerrate als üblich",
-          "why": "{service} hat seit {time} eine viel höhere Fehlerrate als üblich.",
-          "next": "Prüfen Sie die letzten Deployments des Dienstes und die von ihm aufgerufenen Dienste. Der Vorfall wird behoben, sobald die Fehlerrate wieder auf dem üblichen Niveau ist.",
-          "recovered": "{service} hat wieder die übliche Fehlerrate. Sie war um {time} gestiegen.",
-          "nextResolved": "Jetzt ist nichts zu tun: Die Fehlerrate ist wieder auf dem üblichen Niveau."
+          "headline": "{count} Services haben eine deutlich höhere Fehlerrate als üblich",
+          "why": "{service} hat seit {time} eine deutlich höhere Fehlerrate als üblich.",
+          "next": "Prüfen Sie aktuelle Deployments des Service und der von ihm aufgerufenen Services. Der Vorfall wird aufgelöst, sobald die Fehlerrate wieder normal ist.",
+          "recovered": "{service} hat wieder seine übliche Fehlerrate. Sie ist um {time} angestiegen.",
+          "nextResolved": "Jetzt ist nichts zu tun: Die Fehlerrate ist wieder normal."
         }
       }
     },
@@ -41019,7 +41019,11 @@
       "configExisting": "Eine Regel führt bereits {labels} dieser Metrik zusammen. Um andere Labels zusammenzuführen, nehmen Sie diese Regel zuerst aus der Liste der angewendeten Regeln.",
       "stepCopy": "Kopieren Sie das YAML in die Konfiguration Ihres Collectors. Ersetzen Sie jedes {placeholder} durch die Namen, die Sie dort verwenden.",
       "stepRestart": "Starten Sie den Collector neu.",
+      "stepAgents": "Wenn Agenten diese Metrik direkt an OpenObserve senden, richten Sie sie stattdessen auf diesen Collector.",
       "stepConfirm": "Klicken Sie auf \"{button}\". Die Registerkarte \"Angewendet\" zeigt dann an, ob die Zusammenführung funktioniert und was sie einspart.",
+      "gateway": "Dieser Entwurf ändert einen Collector, üblicherweise Ihr Gateway, und führt nur zusammen, was durch ihn läuft. Nach dem Ausrollen richten Sie die Agenten, die diese Metrik direkt an OpenObserve senden, auf das Gateway.",
+      "example": "Beispielkonfiguration",
+      "draftSaved": "Als Fleet-Entwurf gespeichert und unter Angewendet nachverfolgt. Veröffentlichen Sie ihn und rollen Sie ihn in Fleet aus, dann richten Sie Ihre Agenten auf das Gateway.",
       "checking": "Konfiguration wird vorbereitet…"
     },
     "subtitle": "Ungenutzte, überdimensionierte und sensible Telemetrie finden und darauf reagieren",
