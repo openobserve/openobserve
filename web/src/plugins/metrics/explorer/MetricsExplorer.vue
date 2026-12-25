@@ -554,7 +554,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OToggleGroup
             v-model="sortModel"
             type="single"
-            mobile-dropdown
+            mobile-dropdown="narrow"
             class="@max-[24rem]/metrics-toolbar:max-w-full @max-[24rem]/metrics-toolbar:overflow-x-auto"
             data-test="metrics-explorer-sort"
           >

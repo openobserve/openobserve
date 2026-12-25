@@ -48,8 +48,8 @@ export interface ToggleGroupProps {
   reorderable?: boolean;
   /** Reorderable only: `hover` overlays the drag grip on the item's padding and fades it in on hover, so it takes no width. Default: always */
   reorderGrip?: "always" | "hover";
-  /** Below md, render as a dropdown showing the active item (single-select only). */
-  mobileDropdown?: boolean;
+  /** Below md, or on every narrow page with "narrow", render as a dropdown showing the active item (single-select only). */
+  mobileDropdown?: boolean | "narrow";
   /** Single-select only: clicking the active item clears the value (emits `null`). */
   deselectable?: boolean;
 }

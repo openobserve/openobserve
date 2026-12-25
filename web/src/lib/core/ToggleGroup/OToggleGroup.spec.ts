@@ -2,6 +2,9 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { mount } from "@vue/test-utils";
 import { computed, h, nextTick, ref } from "vue";
 
+const narrow = vi.hoisted(() => ({ page: false }));
+vi.mock("@/composables/useNarrowPage", () => ({ default: () => computed(() => narrow.page) }));
+
 const breakpoint = vi.hoisted(() => ({ forceMobile: false }));
 vi.mock("@/composables/useBreakpoint", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/composables/useBreakpoint")>();
@@ -452,6 +455,21 @@ describe("OToggleGroup labelled group", () => {
 describe("OToggleGroup as a mobile dropdown", () => {
   afterEach(() => {
     breakpoint.forceMobile = false;
+    narrow.page = false;
+  });
+
+  it('folds on a narrow page only when asked with "narrow"', () => {
+    narrow.page = true;
+    const folded = (mobileDropdown: boolean | "narrow") =>
+      mount(OToggleGroup, {
+        props: { mobileDropdown, type: "single", modelValue: "a" },
+        attrs: { "data-test": "tier" },
+        slots: { default: () => h(OToggleGroupItem, { value: "a" }, () => "A") },
+      })
+        .find('[data-test="tier-dropdown-btn"]')
+        .exists();
+    expect(folded("narrow")).toBe(true);
+    expect(folded(true)).toBe(false);
   });
 
   it("puts aria-describedby on the dropdown trigger a screen reader enters, once", () => {
