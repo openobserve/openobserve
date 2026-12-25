@@ -13275,13 +13275,14 @@
         "stream_silence": "停止发送数据",
         "stream_drop": "数据量急剧下降",
         "stream_rise": "数据量急剧上升",
+        "service_errors": "错误率急剧上升",
         "other": "数据流发现项"
       },
       "findingDetailsHeader": "发现详情",
       "findingWhatHappened": "发生了什么",
       "findingStarted": "开始时间",
-      "findingNote": "AutoObserve 基于数据流发现项创建了此事件，因此没有可显示的告警规则。",
-      "findingNoteNoFacts": "AutoObserve 基于数据流发现项创建了此事件，其数据流详情不可用。",
+      "findingNote": "AutoObserve 根据一项发现打开了此事件，因此没有可显示的告警规则。",
+      "findingNoteNoFacts": "AutoObserve 根据一项发现打开了此事件。其详细信息不可用。",
       "clickOnTriggerToViewDetails": "点击表格中的触发项以查看详情",
       "refreshCorrelatedData": "刷新关联数据",
       "showingCorrelatedTraces": "显示事件时间范围内的关联追踪",
@@ -13649,6 +13650,8 @@
       "correlatedByFinding": "AutoObserve 发现",
       "triggerLabel": "{key}：{value}",
       "triggerLabelKey": "{key}：",
+      "findingService": "服务",
+      "findingWindow": "评估时段",
       "findingStreamType": "数据流类型",
       "findingStreamName": "数据流名称",
       "map": {
@@ -31185,7 +31188,7 @@
       "leads": {
         "coverage": "当服务缺少应监控信号的告警时，AutoObserve 会做什么。",
         "alerts": "当告警设置导致其频繁告警或不发出通知时，AutoObserve 会做什么。",
-        "investigation": "受监控数据流停止时呼叫谁，以及如何分析事件。",
+        "investigation": "当受监视的数据流停止或服务的错误率急剧上升时，向谁发送值班通知，以及如何分析事件。",
         "channels": "AutoObserve 通过哪些渠道告知你其发现。"
       },
       "modes": {
@@ -31722,8 +31725,8 @@
       "logs": {
         "title": "在日志中查看 {stream} 的数据行",
         "titleMany": "在日志中查看 {stream} 及另外 {count} 个数据流",
-        "descOpen": "打开日志，范围为事件开始前一小时至今。关联日志需要告警，而 AutoObserve 是从数据流本身发现此事件的。",
-        "descEnded": "打开日志，范围为事件开始前一小时至结束后一小时。关联日志需要告警，而 AutoObserve 是从数据流本身发现此事件的。"
+        "descOpen": "打开日志，时间范围从事件开始前一小时至今。关联日志需要告警，而此事件由 AutoObserve 自行创建。",
+        "descEnded": "打开日志，时间范围从事件开始前一小时到事件结束后一小时。关联日志需要告警，而此事件由 AutoObserve 自行创建。"
       },
       "confidence": {
         "label": "置信度",
@@ -31810,7 +31813,7 @@
       "noCause": "尚未找到原因。",
       "noCauseOff": "暂无原因：此服务器未开启 AI 分析，因此没有进行任何查找。",
       "noCauseRunning": "暂无原因：分析仍在运行中。",
-      "triggersNote": "AutoObserve 从数据流本身产生了这些触发，因此它们没有可打开的告警规则。",
+      "triggersNote": "这些触发由 AutoObserve 自行产生，因此没有可打开的告警规则。",
       "usual": {
         "line": "常规水平",
         "band": "常规范围",
@@ -32147,7 +32150,7 @@
       },
       "empty": {
         "title": "尚未通知任何人值班",
-        "desc": "当数据流停止或其数据量剧烈变化时，其事件和分析会显示在此处。"
+        "desc": "当数据流停止或服务的错误率急剧上升时，其事件和分析会显示在这里。"
       },
       "emptyOff": {
         "title": "值班通知已关闭",
@@ -32215,8 +32218,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises show on the AutoObserve home as findings and never page.",
+      "label": "当数据流停止或服务的错误率急剧上升时呼叫值班人员",
+      "description": "值班通知会发送给负责该服务的值班团队，否则发送给组织的默认团队。数据流量的下降和上升会作为发现显示在 AutoObserve 主页上，绝不会发送值班通知。",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32372,10 +32375,10 @@
       "s1": "我会检查您已经发送的数据，并从中发现服务。新服务会在我的下一次检查后出现；您无需手动添加。",
       "s2Title": "我会学习正常状态是什么样的",
       "s2": "我会根据每个数据流过去 14 天的历史，学习它通常发送多少数据。在数据流积累到这段历史之前，我会将其标记为仍在学习中，不会对其做出判断。",
-      "s3Title": "仅在数据流停止时呼叫",
-      "s3": "当数据流停止发送数据时，我会创建一个事件；如果已开启呼叫，则呼叫负责该服务的值班团队。急剧下降和上升会显示为发现项，绝不会触发呼叫。较小的问题则等待每日摘要。",
+      "s3Title": "我只在数据流停止或服务的错误率急剧上升时发送值班通知",
+      "s3": "当数据流停止发送数据或服务的错误率急剧上升时，我会创建一个事件，并且如果已开启值班通知，则通知负责该服务的值班团队。数据流量的急剧下降和上升会作为发现显示，绝不会发送值班通知。较小的事项会等待每日摘要。",
       "s4Title": "我会说明发生了什么",
-      "s4": "每个事件都会说明什么停止了以及从何时开始。开启 AI 分析后，还会附带对原因的最佳解读。",
+      "s4": "每个事件都会说明什么停止了或哪个服务的错误率上升，以及从何时开始。开启 AI 分析后，它还会附带对原因的最佳判断。",
       "s5Title": "由您决定要更改什么",
       "s5": "我会为无人监控的对象建议告警，并为无法触发的告警建议修复。在您审阅并应用之前，不会发生任何更改；您也可以撤销已应用的内容。"
     },
@@ -35491,11 +35494,11 @@
         "page": {
           "paged": "Paged {team}",
           "pagedTeam": "Paged the on-call team",
-          "unrouted": "Nobody was paged: when it stopped, no on-call team owned this service and the org had no default team.",
+          "unrouted": "没有人收到值班通知：没有值班团队负责此服务，且组织没有默认团队。",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "正在呼叫值班人员：值班服务尚未确认该寻呼。"
         },
-        "nextRouting": "Set up on-call routing so the next stop pages someone.",
+        "nextRouting": "设置值班路由，以便下一个事件能通知到人。",
         "recoveredAt": "已于 {time} 恢复。",
         "stream_silence": {
           "headline": "{count} streams stopped sending data",
@@ -35529,6 +35532,13 @@
           "recovered": "{stream}（{type}）已恢复至平常的数据量。它在 {time} 出现上升。",
           "recoveredMany": "{streams} 已恢复至平常的数据量。它们在 {time} 出现上升。",
           "recoveredSome": "已恢复正常：{streams}。"
+        },
+        "service_errors": {
+          "headline": "{count} 个服务的错误率远高于平时",
+          "why": "{service} 自 {time} 起错误率一直远高于平时。",
+          "next": "检查该服务及其调用服务最近的部署。一旦错误率恢复到平时水平，该事件即告解决。",
+          "recovered": "{service} 的错误率已恢复到平时水平。它于 {time} 开始上升。",
+          "nextResolved": "现在无需操作：错误率已恢复到平时水平。"
         }
       }
     },
@@ -41009,7 +41019,11 @@
       "configExisting": "已有规则合并了该指标的 {labels}。要合并其他标签，请先将该规则从“已应用”列表中移除。",
       "stepCopy": "将 YAML 复制到您的采集器配置中。将每个 {placeholder} 替换为您在那里使用的名称。",
       "stepRestart": "重启采集器。",
+      "stepAgents": "如果代理将此指标直接发送到 OpenObserve，请改为将它们指向此收集器。",
       "stepConfirm": "点击 \"{button}\"。随后“已应用”选项卡会显示合并是否生效以及节省了什么。",
+      "gateway": "此草稿会更改一个收集器（通常是您的网关），并仅合并经过它的内容。推出后，请将直接向 OpenObserve 发送此指标的代理指向网关。",
+      "example": "示例配置",
+      "draftSaved": "已保存为 Fleet 草稿，并在“已应用”下跟踪。在 Fleet 中发布并推出，然后将您的代理指向网关。",
       "checking": "正在准备配置…"
     },
     "subtitle": "发现未使用、过大和敏感的遥测数据，并采取行动",

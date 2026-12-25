@@ -111,6 +111,35 @@ describe("AdvisorMergeConfig", () => {
     expect(wrapper.text()).toContain("every 30 seconds");
     expect(wrapper.find(at("steps")).text()).toContain("Replace each <your …>");
     expect(wrapper.find(at("steps")).text()).toContain('Click "I\'ve applied it".');
+    expect(wrapper.find(at("steps")).text()).toContain("point them at this collector");
+    expect(wrapper.find(`${at("steps")} a`).attributes("href")).toContain(
+      "/openobserve-collector/",
+    );
+    wrapper.unmount();
+  });
+
+  it("asks to point agents at the gateway, and offers no YAML, for a Fleet configuration", async () => {
+    previewRule.mockResolvedValue(preview());
+    const { wrapper } = await mountConfig();
+    expect(wrapper.find(at("gateway")).exists()).toBe(false);
+    const picker = wrapper.getComponent(AdvisorFleetPicker);
+    picker.vm.$emit("update:ready", {
+      choice: { config_id: "c", pipeline: "metrics" },
+      token: { latest_version: 1 },
+    });
+    await flushPromises();
+    expect(wrapper.find(at("gateway")).text()).toContain("point the agents");
+    expect(wrapper.find(`${at("gateway")} a`).attributes("href")).toContain(
+      "/otel-fleet-collector/",
+    );
+    expect(wrapper.text()).not.toContain("add the same block by hand");
+    for (const manual of ["note", "steps", "yaml-toggle", "yaml-copy"]) {
+      expect(wrapper.find(at(manual)).exists()).toBe(false);
+    }
+    picker.vm.$emit("update:ready", null);
+    await flushPromises();
+    expect(wrapper.find(at("note")).exists()).toBe(true);
+    expect(wrapper.find(at("yaml-copy")).exists()).toBe(true);
     wrapper.unmount();
   });
 
