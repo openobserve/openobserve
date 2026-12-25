@@ -1061,12 +1061,15 @@ test.describe("Dashboard Joins Feature Tests (Consolidated)", () => {
       await pm.chartTypeSelector.removeField("y_axis_1", "y");
       await pm.chartTypeSelector.searchAndAddField("path", "y");
 
-      await pm.dashboardPanelActions.applyDashboardBtn();
-      await page.waitForTimeout(3000);
+      await pm.dashboardPanelActions.applyAndWaitForSqlQuery();
 
       // Verify we get data without joins
-      const noJoinRowCount = await getTableRowCount(page);
-      expect(noJoinRowCount).toBeGreaterThan(0);
+      let noJoinRowCount = 0;
+      // Rows paint after the search response, so a single read right after Apply can see the empty table.
+      await expect(async () => {
+        noJoinRowCount = await getTableRowCount(page);
+        expect(noJoinRowCount).toBeGreaterThan(0);
+      }).toPass({ timeout: 30000 });
       testLogger.info(`Panel without joins: ${noJoinRowCount} rows`);
 
       // === Scenario 3: Add valid join, remove it, panel still works ===
@@ -1078,11 +1081,13 @@ test.describe("Dashboard Joins Feature Tests (Consolidated)", () => {
       ]);
       await verifyJoinChipIsVisible(page, STREAMS.APP_USERS, 0);
 
-      await pm.dashboardPanelActions.applyDashboardBtn();
-      await page.waitForTimeout(3000);
+      await pm.dashboardPanelActions.applyAndWaitForSqlQuery();
 
-      const withJoinRowCount = await getTableRowCount(page);
-      expect(withJoinRowCount).toBeGreaterThan(0);
+      let withJoinRowCount = 0;
+      await expect(async () => {
+        withJoinRowCount = await getTableRowCount(page);
+        expect(withJoinRowCount).toBeGreaterThan(0);
+      }).toPass({ timeout: 30000 });
       testLogger.info(`Panel with join: ${withJoinRowCount} rows`);
 
       // Now remove the join
@@ -1094,11 +1099,13 @@ test.describe("Dashboard Joins Feature Tests (Consolidated)", () => {
       testLogger.info("Join removed successfully");
 
       // Apply again - should still work
-      await pm.dashboardPanelActions.applyDashboardBtn();
-      await page.waitForTimeout(3000);
+      await pm.dashboardPanelActions.applyAndWaitForSqlQuery();
 
-      const afterRemoveRowCount = await getTableRowCount(page);
-      expect(afterRemoveRowCount).toBeGreaterThan(0);
+      let afterRemoveRowCount = 0;
+      await expect(async () => {
+        afterRemoveRowCount = await getTableRowCount(page);
+        expect(afterRemoveRowCount).toBeGreaterThan(0);
+      }).toPass({ timeout: 30000 });
       testLogger.info(`Panel after removing join: ${afterRemoveRowCount} rows (expected same as without join)`);
 
       // Verify we get back to original row count (without join)
