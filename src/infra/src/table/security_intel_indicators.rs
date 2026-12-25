@@ -355,6 +355,24 @@ pub async fn active_page(
         .await?)
 }
 
+/// A feed's active rows first seen at or after `since`, most confident first: what a sync added.
+pub async fn added_since(
+    org_id: &str,
+    feed_id: &str,
+    since: i64,
+    limit: u64,
+) -> Result<Vec<Model>, errors::Error> {
+    Ok(Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Status.eq(STATUS_ACTIVE))
+        .filter(Column::FeedId.eq(feed_id))
+        .filter(Column::FirstSeen.gte(since))
+        .order_by_desc(Column::Confidence)
+        .limit(limit)
+        .all(get_orm_client_rw().await)
+        .await?)
+}
+
 /// Every feed's row for one canonical value, whatever its status.
 pub async fn lookup(org_id: &str, kind: &str, value: &str) -> Result<Vec<Model>, errors::Error> {
     Ok(Entity::find()

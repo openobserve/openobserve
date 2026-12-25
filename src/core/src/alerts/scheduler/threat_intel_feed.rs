@@ -146,6 +146,7 @@ async fn run(
         FeedHealth, HealthStatus, next_run_at, secrets,
     };
 
+    let started_at = now_micros();
     let outcome = if abandoned {
         let mut health = FeedHealth::read(feed.health.as_deref());
         health.status = HealthStatus::Error;
@@ -190,6 +191,10 @@ async fn run(
             feed.id,
             feed.org_id
         );
+    }
+    if outcome.changed {
+        crate::threat_intel::retro::feed_synced(&feed.org_id, &feed.id, &feed.name, started_at)
+            .await;
     }
     if let Some(error) = &outcome.health.error {
         log::warn!(

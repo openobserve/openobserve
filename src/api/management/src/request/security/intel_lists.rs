@@ -199,13 +199,26 @@ pub async fn add_indicators(
         return refusal(e);
     }
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let now_us = config::utils::time::now_micros();
+    let added: Vec<_> = req
+        .indicators
+        .iter()
+        .filter_map(|item| {
+            o2_enterprise::enterprise::security::intel::lists::new_indicator(item, now_us)
+        })
+        .collect();
+    let (org, list) = (org_id.clone(), table.clone());
     let job = Job {
         org_id,
         user_id: user_email.user_id,
         table,
         edit: Edit::Add(req, now),
     };
-    write_list(Arc::new(StoredTables), job).await
+    let res = write_list(Arc::new(StoredTables), job).await;
+    if res.status().is_success() {
+        openobserve_core::threat_intel::retro::list_added(&org, &list, added);
+    }
+    res
 }
 
 /// Removes every row holding one of the indicators; the list's other rows and columns stay.

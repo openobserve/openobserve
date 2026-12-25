@@ -229,6 +229,7 @@ pub async fn update_feed(
     };
     match save(&org_id, &user, &feed, arm).await {
         Ok(()) => {
+            openobserve_core::threat_intel::publish_change(&org_id).await;
             let next = next_run(&org_id, &feed_id).await;
             Json(FeedView::of(feed, next)).into_response()
         }
@@ -258,7 +259,10 @@ pub async fn delete_feed(
         }
     };
     match delete(&org_id, &feed_id, &fence).await {
-        Ok(true) => MetaHttpResponse::ok(format!("Deleted threat-intel feed {feed_id}")),
+        Ok(true) => {
+            openobserve_core::threat_intel::publish_change(&org_id).await;
+            MetaHttpResponse::ok(format!("Deleted threat-intel feed {feed_id}"))
+        }
         Ok(false) => {
             MetaHttpResponse::conflict("The feed was written meanwhile; try the delete again")
         }
