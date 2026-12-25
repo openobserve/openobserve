@@ -13273,13 +13273,14 @@
         "stream_silence": "หยุดส่งข้อมูล",
         "stream_drop": "ปริมาณลดลงอย่างรวดเร็ว",
         "stream_rise": "ปริมาณเพิ่มขึ้นอย่างรวดเร็ว",
+        "service_errors": "อัตราข้อผิดพลาดเพิ่มขึ้นอย่างรวดเร็ว",
         "other": "ข้อค้นพบของสตรีม"
       },
       "findingDetailsHeader": "รายละเอียดข้อค้นพบ",
       "findingWhatHappened": "เกิดอะไรขึ้น",
       "findingStarted": "เริ่มต้น",
-      "findingNote": "AutoObserve เปิดเหตุการณ์ขัดข้องนี้จากข้อค้นพบของสตรีม จึงไม่มีกฎการแจ้งเตือนให้แสดง",
-      "findingNoteNoFacts": "AutoObserve เปิดเหตุการณ์ขัดข้องนี้จากข้อค้นพบของสตรีม รายละเอียดสตรีมไม่พร้อมใช้งาน",
+      "findingNote": "AutoObserve เปิดเหตุการณ์ขัดข้องนี้จากข้อค้นพบ จึงไม่มีกฎการแจ้งเตือนให้แสดง",
+      "findingNoteNoFacts": "AutoObserve เปิดเหตุการณ์ขัดข้องนี้จากข้อค้นพบ รายละเอียดไม่พร้อมใช้งาน",
       "clickOnTriggerToViewDetails": "Click on a trigger in the table to view details",
       "refreshCorrelatedData": "Refresh correlated data",
       "showingCorrelatedTraces": "Showing correlated traces from incident timeframe",
@@ -13647,6 +13648,8 @@
       "correlatedByFinding": "ข้อค้นพบจาก AutoObserve",
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
+      "findingService": "บริการ",
+      "findingWindow": "ประเมินในช่วง",
       "findingStreamType": "ประเภทสตรีม",
       "findingStreamName": "ชื่อสตรีม",
       "map": {
@@ -31183,7 +31186,7 @@
       "leads": {
         "coverage": "สิ่งที่ AutoObserve ทำเมื่อบริการหนึ่งไม่มีการแจ้งเตือนสำหรับสัญญาณที่ควรเฝ้าดู",
         "alerts": "สิ่งที่ AutoObserve ทำเมื่อการตั้งค่าของการแจ้งเตือนทำให้แจ้งเตือนบ่อยเกินไปหรือไม่แจ้งเตือนเลย",
-        "investigation": "ใครจะถูกเรียกเวรเมื่อสตรีมที่เฝ้าดูหยุดลง และเหตุการณ์ขัดข้องได้รับการวิเคราะห์อย่างไร",
+        "investigation": "ใครจะได้รับการแจ้งเตือนเรียกเวรเมื่อสตรีมที่เฝ้าดูหยุดส่งข้อมูลหรืออัตราข้อผิดพลาดของบริการเพิ่มขึ้นอย่างรวดเร็ว และเหตุการณ์ขัดข้องถูกวิเคราะห์อย่างไร",
         "channels": "ช่องทางที่ AutoObserve แจ้งให้คุณทราบถึงสิ่งที่ค้นพบ"
       },
       "modes": {
@@ -31720,8 +31723,8 @@
       "logs": {
         "title": "ดูแถวของ {stream} ในล็อก",
         "titleMany": "ดู {stream} และอีก {count} สตรีมในล็อก",
-        "descOpen": "เปิดล็อกตั้งแต่หนึ่งชั่วโมงก่อนเหตุการณ์ขัดข้องเริ่มต้นจนถึงปัจจุบัน ล็อกที่เชื่อมโยงกันต้องมีการแจ้งเตือน และ AutoObserve เปิดเหตุการณ์ขัดข้องนี้จากสตรีมเอง",
-        "descEnded": "เปิดล็อกตั้งแต่หนึ่งชั่วโมงก่อนเหตุการณ์ขัดข้องเริ่มต้นจนถึงหนึ่งชั่วโมงหลังสิ้นสุด ล็อกที่เชื่อมโยงกันต้องมีการแจ้งเตือน และ AutoObserve เปิดเหตุการณ์ขัดข้องนี้จากสตรีมเอง"
+        "descOpen": "เปิดล็อกตั้งแต่หนึ่งชั่วโมงก่อนเหตุการณ์ขัดข้องเริ่มต้นจนถึงปัจจุบัน ล็อกที่เกี่ยวข้องต้องมีกฎการแจ้งเตือน และ AutoObserve เป็นผู้เปิดเหตุการณ์ขัดข้องนี้เอง",
+        "descEnded": "เปิดล็อกตั้งแต่หนึ่งชั่วโมงก่อนเหตุการณ์ขัดข้องเริ่มต้นจนถึงหนึ่งชั่วโมงหลังสิ้นสุด ล็อกที่เกี่ยวข้องต้องมีกฎการแจ้งเตือน และ AutoObserve เป็นผู้เปิดเหตุการณ์ขัดข้องนี้เอง"
       },
       "confidence": {
         "label": "ความเชื่อมั่น",
@@ -31808,7 +31811,7 @@
       "noCause": "ยังไม่พบสาเหตุ",
       "noCauseOff": "ยังไม่มีสาเหตุ: การวิเคราะห์ด้วย AI ยังไม่ได้เปิดใช้งานสำหรับเซิร์ฟเวอร์นี้ จึงไม่มีอะไรค้นหาสาเหตุ",
       "noCauseRunning": "ยังไม่มีสาเหตุ: การวิเคราะห์ยังดำเนินอยู่",
-      "triggersNote": "AutoObserve สร้างการแจ้งเตือนที่กำลังแจ้งเตือนเหล่านี้จากตัวสตรีมเอง จึงไม่มีกฎการแจ้งเตือนให้เปิด",
+      "triggersNote": "AutoObserve สร้างรายการกำลังแจ้งเตือนเหล่านี้ขึ้นเอง จึงไม่มีกฎการแจ้งเตือนให้เปิด",
       "usual": {
         "line": "ระดับตามปกติ",
         "band": "ช่วงตามปกติ",
@@ -32145,7 +32148,7 @@
       },
       "empty": {
         "title": "ยังไม่มีเหตุการณ์ใดแจ้งเตือนเรียกเวรถึงใคร",
-        "desc": "เมื่อสตรีมหยุดหรือปริมาณข้อมูลเปลี่ยนแปลงอย่างรวดเร็ว เหตุการณ์ขัดข้องและการวิเคราะห์จะแสดงที่นี่."
+        "desc": "เมื่อสตรีมหยุดหรืออัตราข้อผิดพลาดของบริการเพิ่มขึ้นอย่างรวดเร็ว เหตุการณ์ขัดข้องและการวิเคราะห์จะแสดงที่นี่"
       },
       "emptyOff": {
         "title": "การแจ้งเตือนเรียกเวรปิดอยู่",
@@ -32213,8 +32216,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises show on the AutoObserve home as findings and never page.",
+      "label": "ส่งการแจ้งเตือนเรียกเวรประจำการเมื่อสตรีมหยุดหรืออัตราข้อผิดพลาดของบริการเพิ่มขึ้นอย่างรวดเร็ว",
+      "description": "การแจ้งเตือนเรียกเวรจะส่งไปยังทีมเวรประจำการที่ดูแลบริการนั้น หรือมิฉะนั้นจะส่งไปยังทีมเริ่มต้นขององค์กร การลดลงและการเพิ่มขึ้นของปริมาณสตรีมจะแสดงเป็นข้อค้นพบบนหน้าแรกของ AutoObserve และจะไม่ส่งการแจ้งเตือนเรียกเวร",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32370,10 +32373,10 @@
       "s1": "I look through the data you already send and find the services in it. A new service shows up after my next check; you don't need to add it.",
       "s2Title": "I learn what normal looks like",
       "s2": "I learn how much data each stream normally sends from 14 days of its history. Until a stream has that history, I say it is still learning and don't judge it.",
-      "s3Title": "I page only when a stream stops",
-      "s3": "When a stream stops sending data, I open an incident and, if paging is on, page the on-call team that owns the service. Sharp drops and rises show as findings and never page. Smaller things wait for the daily digest.",
+      "s3Title": "ฉันจะส่งการแจ้งเตือนเรียกเวรเฉพาะเมื่อสตรีมหยุดหรืออัตราข้อผิดพลาดของบริการเพิ่มขึ้นอย่างรวดเร็ว",
+      "s3": "เมื่อสตรีมหยุดส่งข้อมูลหรืออัตราข้อผิดพลาดของบริการเพิ่มขึ้นอย่างรวดเร็ว ฉันจะเปิดเหตุการณ์ขัดข้อง และหากเปิดใช้การแจ้งเตือนเรียกเวรอยู่ ฉันจะส่งการแจ้งเตือนเรียกเวรไปยังทีมเวรประจำการที่ดูแลบริการนั้น การลดลงและเพิ่มขึ้นอย่างรวดเร็วของปริมาณสตรีมจะแสดงเป็นข้อค้นพบและจะไม่ส่งการแจ้งเตือนเรียกเวร สิ่งที่เล็กกว่าจะรอในสรุปรายวัน",
       "s4Title": "I say what happened",
-      "s4": "Every incident says what stopped and since when. With AI analysis on, it also carries a best read on why.",
+      "s4": "เหตุการณ์ขัดข้องทุกครั้งระบุว่าสิ่งใดหยุดทำงานหรือบริการใดมีข้อผิดพลาดเพิ่มขึ้น และตั้งแต่เมื่อใด เมื่อเปิดใช้การวิเคราะห์ด้วย AI จะมีข้อสรุปที่ดีที่สุดเกี่ยวกับสาเหตุด้วย",
       "s5Title": "You decide what changes",
       "s5": "I suggest alerts for what nothing watches and fixes for alerts that can't fire. Nothing changes until you review and apply it, and you can undo what you applied."
     },
@@ -35489,11 +35492,11 @@
         "page": {
           "paged": "Paged {team}",
           "pagedTeam": "Paged the on-call team",
-          "unrouted": "Nobody was paged: when it stopped, no on-call team owned this service and the org had no default team.",
+          "unrouted": "ไม่มีใครได้รับการแจ้งเตือนเรียกเวร: ไม่มีทีมเวรประจำการที่ดูแลบริการนี้ และองค์กรไม่มีทีมเริ่มต้น",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "การแจ้งเตือนเรียกเวร: บริการเวรประจำการยังไม่ยืนยันการแจ้งเตือนนี้."
         },
-        "nextRouting": "Set up on-call routing so the next stop pages someone.",
+        "nextRouting": "ตั้งค่าการกำหนดเส้นทางการแจ้งเตือนเวรประจำการ เพื่อให้เหตุการณ์ขัดข้องครั้งถัดไปมีการแจ้งเตือนเรียกเวรถึงผู้รับผิดชอบ",
         "recoveredAt": "กลับมาเมื่อ {time}.",
         "stream_silence": {
           "headline": "{count} streams stopped sending data",
@@ -35527,6 +35530,13 @@
           "recovered": "{stream} ({type}) กลับมาที่ปริมาณปกติแล้ว เพิ่มขึ้นเมื่อ {time}.",
           "recoveredMany": "{streams} กลับมาที่ปริมาณปกติแล้ว เพิ่มขึ้นเมื่อ {time}.",
           "recoveredSome": "กลับสู่ปกติ: {streams}."
+        },
+        "service_errors": {
+          "headline": "{count} บริการมีอัตราข้อผิดพลาดสูงกว่าปกติมาก",
+          "why": "{service} มีอัตราข้อผิดพลาดสูงกว่าปกติมากตั้งแต่ {time}",
+          "next": "ตรวจสอบการดีพลอยล่าสุดของบริการและบริการที่บริการนี้เรียกใช้ เหตุการณ์ขัดข้องจะคลี่คลายเมื่ออัตราข้อผิดพลาดกลับสู่ระดับปกติ",
+          "recovered": "{service} กลับสู่อัตราข้อผิดพลาดตามปกติแล้ว อัตราดังกล่าวเพิ่มขึ้นเมื่อ {time}",
+          "nextResolved": "ไม่ต้องดำเนินการใดๆ ในตอนนี้: อัตราข้อผิดพลาดกลับสู่ระดับปกติแล้ว"
         }
       }
     },
@@ -41007,7 +41017,11 @@
       "configExisting": "มีกฎที่รวม {labels} ของเมตริกนี้อยู่แล้ว หากต้องการรวมป้ายกำกับอื่น ให้นำกฎนั้นออกจากรายการที่ใช้แล้วก่อน",
       "stepCopy": "คัดลอก YAML ไปยังการกำหนดค่าของคอลเลกเตอร์ของคุณ แทนที่ {placeholder} แต่ละรายการด้วยชื่อที่คุณใช้ที่นั่น",
       "stepRestart": "รีสตาร์ตคอลเลกเตอร์",
+      "stepAgents": "หากเอเจนต์ส่งเมทริกซ์นี้ไปยัง OpenObserve โดยตรง ให้ชี้ไปยังคอลเลกเตอร์นี้แทน",
       "stepConfirm": "คลิก \"{button}\" จากนั้นแท็บ Applied จะแสดงว่าการรวมทำงานหรือไม่และประหยัดอะไรได้บ้าง",
+      "gateway": "ฉบับร่างนี้เปลี่ยนแปลงคอลเลกเตอร์หนึ่งตัว ซึ่งโดยปกติคือเกตเวย์ของคุณ และรวมเฉพาะข้อมูลที่ผ่านคอลเลกเตอร์นั้นเท่านั้น หลังจากคุณนำไปใช้งานแล้ว ให้กำหนดเอเจนต์ที่ส่งเมทริกซ์นี้ไปยัง OpenObserve โดยตรงให้ชี้ไปที่เกตเวย์",
+      "example": "ตัวอย่างการกำหนดค่า",
+      "draftSaved": "บันทึกเป็นฉบับร่างใน Fleet และติดตามภายใต้ Applied เผยแพร่และนำไปใช้งานใน Fleet จากนั้นให้ชี้เอเจนต์ของคุณไปที่เกตเวย์",
       "checking": "กำลังเตรียมการกำหนดค่า…"
     },
     "subtitle": "ค้นหาและจัดการเทเลเมทรีที่ไม่ได้ใช้ ใหญ่เกินไป และอ่อนไหว",

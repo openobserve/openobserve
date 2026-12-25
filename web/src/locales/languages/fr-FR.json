@@ -13275,13 +13275,14 @@
         "stream_silence": "A cessé d'envoyer des données",
         "stream_drop": "Le volume a fortement chuté",
         "stream_rise": "Le volume a fortement augmenté",
+        "service_errors": "Le taux d'erreur a fortement augmenté",
         "other": "Constat sur le flux"
       },
       "findingDetailsHeader": "Détails du constat",
       "findingWhatHappened": "Ce qui s'est passé",
       "findingStarted": "Début",
-      "findingNote": "AutoObserve a ouvert cet incident à partir d'un constat sur le flux, il n'y a donc aucune règle d'alerte à afficher.",
-      "findingNoteNoFacts": "AutoObserve a ouvert cet incident à partir d'un constat sur le flux. Les détails du flux ne sont pas disponibles.",
+      "findingNote": "AutoObserve a ouvert cet incident à partir d'un constat ; il n'y a donc aucune règle d'alerte à afficher.",
+      "findingNoteNoFacts": "AutoObserve a ouvert cet incident à partir d'un constat. Ses détails ne sont pas disponibles.",
       "clickOnTriggerToViewDetails": "Cliquez sur un déclencheur dans le tableau pour afficher les détails",
       "refreshCorrelatedData": "Actualiser les données corrélées",
       "showingCorrelatedTraces": "Affichage des traces corrélées de la période de l'incident",
@@ -13649,6 +13650,8 @@
       "correlatedByFinding": "Constat AutoObserve",
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
+      "findingService": "Service",
+      "findingWindow": "Évalué sur",
       "findingStreamType": "Type de flux",
       "findingStreamName": "Nom du flux",
       "map": {
@@ -31185,7 +31188,7 @@
       "leads": {
         "coverage": "Ce que fait AutoObserve lorsqu'un service n'a aucune alerte pour un signal qu'il devrait surveiller.",
         "alerts": "Ce que fait AutoObserve lorsque les paramètres d'une alerte la rendent bruyante ou l'empêchent de se déclencher.",
-        "investigation": "Qui est notifié lorsqu'un flux surveillé s'arrête, et comment les incidents sont analysés.",
+        "investigation": "Qui est notifié lorsqu'un flux surveillé s'arrête ou que le taux d'erreur d'un service augmente fortement, et comment les incidents sont analysés.",
         "channels": "Où AutoObserve vous indique ce qu'il a trouvé."
       },
       "modes": {
@@ -31722,8 +31725,8 @@
       "logs": {
         "title": "Voir les lignes du flux {stream} dans Logs",
         "titleMany": "Voir {stream} et {count} autres flux dans Logs",
-        "descOpen": "Ouvre les Logs depuis une heure avant le début de l'incident jusqu'à maintenant. Les logs corrélés nécessitent une alerte, et AutoObserve a ouvert cet incident à partir du flux lui-même.",
-        "descEnded": "Ouvre les Logs depuis une heure avant le début de l'incident jusqu'à une heure après sa fin. Les logs corrélés nécessitent une alerte, et AutoObserve a ouvert cet incident à partir du flux lui-même."
+        "descOpen": "Ouvre Logs depuis une heure avant le début de l'incident jusqu'à maintenant. Les logs corrélés nécessitent une alerte, et AutoObserve a ouvert cet incident lui-même.",
+        "descEnded": "Ouvre Logs depuis une heure avant le début de l'incident jusqu'à une heure après sa fin. Les logs corrélés nécessitent une alerte, et AutoObserve a ouvert cet incident lui-même."
       },
       "confidence": {
         "label": "Confiance",
@@ -31810,7 +31813,7 @@
       "noCause": "Aucune cause trouvée pour le moment.",
       "noCauseOff": "Aucune cause pour le moment : l'analyse IA n'est pas activée sur ce serveur, donc rien n'a cherché à en trouver une.",
       "noCauseRunning": "Aucune cause pour le moment : l'analyse est toujours en cours.",
-      "triggersNote": "AutoObserve a émis ces déclenchements à partir des flux eux-mêmes ; ils n'ont donc aucune règle d'alerte à ouvrir.",
+      "triggersNote": "AutoObserve a lui-même émis ces déclenchements ; ils n'ont donc aucune règle d'alerte à ouvrir.",
       "usual": {
         "line": "Niveau habituel",
         "band": "Plage habituelle",
@@ -32147,7 +32150,7 @@
       },
       "empty": {
         "title": "Aucune notification d'astreinte envoyée",
-        "desc": "Lorsqu'un flux s'arrête ou que son volume change brusquement, son incident et son analyse apparaissent ici."
+        "desc": "Lorsqu'un flux s'arrête ou que le taux d'erreur d'un service augmente fortement, l'incident et son analyse s'affichent ici."
       },
       "emptyOff": {
         "title": "Les notifications d'astreinte sont désactivées",
@@ -32215,8 +32218,8 @@
     },
     "paging": {
       "title": "Notifications d'astreinte",
-      "label": "Notifier l'astreinte lorsqu'un flux s'arrête",
-      "description": "Les notifications d'astreinte vont à l'équipe d'astreinte propriétaire du service, sinon à l'équipe par défaut de l'organisation. Les baisses et les hausses apparaissent sur l'accueil d'AutoObserve comme des constats et ne déclenchent jamais de notification.",
+      "label": "Notifier l'astreinte lorsqu'un flux s'arrête ou que le taux d'erreur d'un service augmente fortement",
+      "description": "Les notifications sont envoyées à l'équipe d'astreinte responsable du service, ou sinon à l'équipe par défaut de l'organisation. Les baisses et hausses du volume d'un flux s'affichent comme des constats sur l'accueil AutoObserve et ne déclenchent jamais de notification.",
       "routing": "Routage des astreintes",
       "unavailable": "La notification d'astreinte est désactivée pour ce déploiement.",
       "denied": "{denied} {askAdmin}",
@@ -32372,10 +32375,10 @@
       "s1": "J'examine les données que vous envoyez déjà et j'y trouve les services. Un nouveau service apparaît après ma prochaine vérification ; vous n'avez pas besoin de l'ajouter.",
       "s2Title": "J'apprends ce qui est normal",
       "s2": "J'apprends combien de données chaque flux envoie normalement, à partir de 14 jours de son historique. Tant qu'un flux n'a pas cet historique, j'indique qu'il est encore en apprentissage et je ne le juge pas.",
-      "s3Title": "Je notifie uniquement quand un flux s'arrête",
-      "s3": "Quand un flux cesse d'envoyer des données, j'ouvre un incident et, si la notification est activée, je notifie l'équipe d'astreinte responsable du service. Les chutes et hausses brutales apparaissent comme des constats et ne déclenchent jamais de notification. Les éléments plus mineurs attendent le récapitulatif quotidien.",
+      "s3Title": "Je n'envoie une notification que lorsqu'un flux s'arrête ou que le taux d'erreur d'un service augmente fortement",
+      "s3": "Lorsqu'un flux cesse d'envoyer des données ou que le taux d'erreur d'un service augmente fortement, j'ouvre un incident et, si les notifications sont activées, j'envoie une notification à l'équipe d'astreinte qui possède le service. Les fortes baisses et hausses du volume d'un flux s'affichent comme des constats et ne déclenchent jamais de notification. Les éléments moins importants attendent le résumé quotidien.",
       "s4Title": "Je dis ce qui s'est passé",
-      "s4": "Chaque incident indique ce qui s'est arrêté et depuis quand. Avec l'analyse IA activée, il contient aussi sa meilleure interprétation de la cause.",
+      "s4": "Chaque incident indique ce qui s'est arrêté ou quel service a vu ses erreurs augmenter, et depuis quand. Avec l'analyse IA activée, il contient aussi la meilleure interprétation de la cause.",
       "s5Title": "Vous décidez de ce qui change",
       "s5": "Je suggère des alertes pour ce que personne ne surveille et des correctifs pour les alertes qui ne peuvent pas se déclencher. Rien ne change tant que vous ne l'avez pas examiné et appliqué, et vous pouvez annuler ce que vous avez appliqué."
     },
@@ -35491,11 +35494,11 @@
         "page": {
           "paged": "Équipe {team} notifiée",
           "pagedTeam": "Équipe d'astreinte notifiée",
-          "unrouted": "Personne n'a été notifié : lors de l'arrêt, aucune équipe d'astreinte n'était responsable de ce service et l'organisation n'avait pas d'équipe par défaut.",
+          "unrouted": "Personne n'a été notifié : aucune équipe d'astreinte n'était responsable de ce service et l'organisation n'avait pas d'équipe par défaut.",
           "failed": "Échec de la notification : le service d'astreinte n'a pas accepté la notification. Ouvrez l'incident pour notifier quelqu'un manuellement.",
           "pending": "Notification d'astreinte : le service d'astreinte n'a pas encore confirmé la notification."
         },
-        "nextRouting": "Configurez le routage d'astreinte afin que le prochain arrêt notifie quelqu'un.",
+        "nextRouting": "Configurez le routage d'astreinte pour que le prochain incident notifie quelqu'un.",
         "recoveredAt": "Rétabli à {time}.",
         "stream_silence": {
           "headline": "{count} flux ont cessé d'envoyer des données",
@@ -35529,6 +35532,13 @@
           "recovered": "{stream} ({type}) est revenu à son volume habituel. La hausse s'est produite à {time}.",
           "recoveredMany": "{streams} sont revenus à leur volume habituel. La hausse s'est produite à {time}.",
           "recoveredSome": "Retour à la normale : {streams}."
+        },
+        "service_errors": {
+          "headline": "{count} services ont un taux d'erreur bien plus élevé que d'habitude",
+          "why": "{service} a un taux d'erreur bien plus élevé que d'habitude depuis {time}.",
+          "next": "Vérifiez les déploiements récents du service et des services qu'il appelle. L'incident se résout une fois que son taux d'erreur est revenu à la normale.",
+          "recovered": "{service} a retrouvé son taux d'erreur habituel. Celui-ci avait augmenté à {time}.",
+          "nextResolved": "Rien à faire pour l'instant : le taux d'erreur est revenu à la normale."
         }
       }
     },
@@ -41009,7 +41019,11 @@
       "configExisting": "Une règle fusionne déjà {labels} de cette métrique. Pour fusionner d'autres étiquettes, retirez d'abord cette règle de la liste des règles appliquées.",
       "stepCopy": "Copiez le YAML dans la configuration de votre collecteur. Remplacez chaque {placeholder} par les noms que vous utilisez dans cette configuration.",
       "stepRestart": "Redémarrez le collecteur.",
+      "stepAgents": "Si des agents envoient cette métrique directement à OpenObserve, redirigez-les plutôt vers ce collecteur.",
       "stepConfirm": "Cliquez sur \"{button}\". L'onglet Appliqué indique ensuite si la fusion fonctionne et ce qu'elle économise.",
+      "gateway": "Ce brouillon modifie un collecteur, généralement votre passerelle, et ne fusionne que ce qui transite par lui. Après l'avoir déployé, faites pointer vers la passerelle les agents qui envoient cette métrique directement à OpenObserve.",
+      "example": "Exemple de configuration",
+      "draftSaved": "Enregistré comme brouillon de la flotte et suivi dans Appliqué. Publiez-le et déployez-le dans la flotte, puis faites pointer vos agents vers la passerelle.",
       "checking": "Préparation de la configuration…"
     },
     "subtitle": "Trouvez la télémétrie inutilisée, surdimensionnée et sensible, et agissez dessus",

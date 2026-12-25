@@ -13275,13 +13275,14 @@
         "stream_silence": "Ha smesso di inviare dati",
         "stream_drop": "Volume calato bruscamente",
         "stream_rise": "Volume aumentato bruscamente",
+        "service_errors": "Tasso di errore aumentato bruscamente",
         "other": "Rilevazione sullo stream"
       },
       "findingDetailsHeader": "Dettagli della rilevazione",
       "findingWhatHappened": "Cosa è successo",
       "findingStarted": "Iniziato",
-      "findingNote": "AutoObserve ha aperto questo incidente da una rilevazione sullo stream, quindi non c'è alcuna regola di avviso da mostrare.",
-      "findingNoteNoFacts": "AutoObserve ha aperto questo incidente da una rilevazione sullo stream. I dettagli del relativo stream non sono disponibili.",
+      "findingNote": "AutoObserve ha aperto questo incidente da un rilevamento, quindi non c'è alcuna regola di avviso da mostrare.",
+      "findingNoteNoFacts": "AutoObserve ha aperto questo incidente da un rilevamento. I relativi dettagli non sono disponibili.",
       "clickOnTriggerToViewDetails": "Fai clic su un trigger nella tabella per visualizzare i dettagli",
       "refreshCorrelatedData": "Aggiorna i dati correlati",
       "showingCorrelatedTraces": "Visualizzazione delle tracce correlate dall'intervallo di tempo dell'incidente",
@@ -13649,6 +13650,8 @@
       "correlatedByFinding": "Rilevamento AutoObserve",
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
+      "findingService": "Servizio",
+      "findingWindow": "Valutato su",
       "findingStreamType": "Tipo di stream",
       "findingStreamName": "Nome dello stream",
       "map": {
@@ -31185,7 +31188,7 @@
       "leads": {
         "coverage": "Cosa fa AutoObserve quando un servizio non ha un avviso per un segnale che dovrebbe monitorare.",
         "alerts": "Cosa fa AutoObserve quando le impostazioni di un avviso lo rendono rumoroso o silenzioso.",
-        "investigation": "Chi riceve una notifica quando uno stream monitorato si interrompe e come vengono analizzati gli incidenti.",
+        "investigation": "Chi viene notificato quando uno stream monitorato si interrompe o il tasso di errore di un servizio aumenta bruscamente, e come vengono analizzati gli incidenti.",
         "channels": "Dove AutoObserve ti comunica ciò che ha trovato."
       },
       "modes": {
@@ -31722,8 +31725,8 @@
       "logs": {
         "title": "Vedi le righe di {stream} nei Log",
         "titleMany": "Vedi {stream} e altri {count} stream nei Log",
-        "descOpen": "Apre i Log da un'ora prima dell'inizio dell'incidente fino a ora. I log correlati richiedono un avviso e AutoObserve ha aperto questo incidente dallo stream stesso.",
-        "descEnded": "Apre i Log da un'ora prima dell'inizio dell'incidente a un'ora dopo la sua fine. I log correlati richiedono un avviso e AutoObserve ha aperto questo incidente dallo stream stesso."
+        "descOpen": "Apre Log da un'ora prima dell'inizio dell'incidente fino ad ora. I log correlati richiedono un avviso, e AutoObserve ha aperto direttamente questo incidente.",
+        "descEnded": "Apre Log da un'ora prima dell'inizio dell'incidente a un'ora dopo la sua fine. I log correlati richiedono un avviso, e AutoObserve ha aperto direttamente questo incidente."
       },
       "confidence": {
         "label": "Confidenza",
@@ -31810,7 +31813,7 @@
       "noCause": "Nessuna causa trovata finora.",
       "noCauseOff": "Nessuna causa: l'analisi AI non è attivata su questo server, quindi nulla l'ha cercata.",
       "noCauseRunning": "Nessuna causa: l'analisi è ancora in corso.",
-      "triggersNote": "AutoObserve ha generato queste attivazioni dagli stream stessi, quindi non c'è una regola di avviso da aprire.",
+      "triggersNote": "AutoObserve ha generato direttamente queste attivazioni, quindi non c'è una regola di avviso da aprire.",
       "usual": {
         "line": "Livello abituale",
         "band": "Intervallo abituale",
@@ -32147,7 +32150,7 @@
       },
       "empty": {
         "title": "Nessuno ha ricevuto notifiche",
-        "desc": "Quando uno stream si arresta o il suo volume cambia bruscamente, il relativo incidente e l'analisi compaiono qui."
+        "desc": "Quando uno stream si interrompe o il tasso di errore di un servizio aumenta bruscamente, l'incidente e l'analisi corrispondenti vengono mostrati qui."
       },
       "emptyOff": {
         "title": "Le notifiche sono disattivate",
@@ -32215,8 +32218,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises show on the AutoObserve home as findings and never page.",
+      "label": "Invia notifica alla reperibilità quando uno stream si interrompe o il tasso di errore di un servizio aumenta bruscamente",
+      "description": "Le notifiche vanno al team di reperibilità proprietario del servizio, altrimenti al team predefinito dell'organizzazione. Cali e aumenti nel volume di uno stream vengono mostrati nella home di AutoObserve come rilevamenti e non generano mai notifiche.",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32372,10 +32375,10 @@
       "s1": "Esamino i dati che già invii e individuo i servizi al loro interno. Un nuovo servizio compare dopo il mio prossimo controllo; non devi aggiungerlo.",
       "s2Title": "Imparo com'è la normalità",
       "s2": "Imparo quanti dati invia normalmente ogni stream dai suoi 14 giorni di storico. Finché uno stream non ha questo storico, indico che è ancora in fase di apprendimento e non lo valuto.",
-      "s3Title": "Notifico solo quando uno stream si ferma",
-      "s3": "Quando uno stream smette di inviare dati, apro un incidente e, se le notifiche sono attive, notifico il team di reperibilità che possiede il servizio. Cali e aumenti bruschi compaiono come segnalazioni e non generano mai notifiche. Le cose minori attendono il riepilogo giornaliero.",
+      "s3Title": "Invio notifiche solo quando uno stream si interrompe o il tasso di errore di un servizio aumenta bruscamente",
+      "s3": "Quando uno stream smette di inviare dati o il tasso di errore di un servizio aumenta bruscamente, apro un incidente e, se le notifiche sono attive, notifico il team di reperibilità proprietario del servizio. Cali e aumenti bruschi nel volume di uno stream vengono mostrati come rilevamenti e non generano mai notifiche. Gli eventi minori attendono il riepilogo giornaliero.",
       "s4Title": "Dico cos'è successo",
-      "s4": "Ogni incidente indica cosa si è fermato e da quando. Con l'analisi AI attiva, include anche una valutazione attendibile del perché.",
+      "s4": "Ogni incidente indica cosa si è interrotto o gli errori di quale servizio sono aumentati e da quando. Con l'analisi AI attiva, include anche la migliore interpretazione del motivo.",
       "s5Title": "Decidi tu cosa cambia",
       "s5": "Suggerisco avvisi per ciò che nessuno monitora e correzioni per gli avvisi che non possono attivarsi. Nulla cambia finché non lo esamini e lo applichi, e puoi annullare ciò che hai applicato."
     },
@@ -35491,11 +35494,11 @@
         "page": {
           "paged": "Paged {team}",
           "pagedTeam": "Paged the on-call team",
-          "unrouted": "Nobody was paged: when it stopped, no on-call team owned this service and the org had no default team.",
+          "unrouted": "Nessuno è stato notificato: nessun team di reperibilità era proprietario di questo servizio e l'organizzazione non aveva un team predefinito.",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "Notifiche di reperibilità: il servizio di reperibilità non ha ancora confermato la notifica."
         },
-        "nextRouting": "Set up on-call routing so the next stop pages someone.",
+        "nextRouting": "Configura l'instradamento della reperibilità in modo che il prossimo incidente notifichi qualcuno.",
         "recoveredAt": "Ripristinato alle {time}.",
         "stream_silence": {
           "headline": "{count} streams stopped sending data",
@@ -35529,6 +35532,13 @@
           "recovered": "{stream} ({type}) è tornato al volume abituale. La crescita è iniziata alle {time}.",
           "recoveredMany": "{streams} sono tornati al volume abituale. La crescita è iniziata alle {time}.",
           "recoveredSome": "Tornati alla norma: {streams}."
+        },
+        "service_errors": {
+          "headline": "{count} servizi hanno un tasso di errore molto più alto del normale",
+          "why": "{service} ha un tasso di errore molto più alto del normale da {time}.",
+          "next": "Controlla i deployment recenti del servizio e dei servizi che chiama. L'incidente si risolve quando il suo tasso di errore torna normale.",
+          "recovered": "{service} è tornato al suo tasso di errore normale. L'aumento risale a {time}.",
+          "nextResolved": "Niente da fare ora: il tasso di errore è tornato normale."
         }
       }
     },
@@ -41009,7 +41019,11 @@
       "configExisting": "Una regola unisce già {labels} di questa metrica. Per unire altre etichette, togli prima quella regola dall'elenco delle regole applicate.",
       "stepCopy": "Copia lo YAML nella configurazione del tuo collector. Sostituisci ogni {placeholder} con i nomi che usi lì.",
       "stepRestart": "Riavvia il collector.",
+      "stepAgents": "Se gli agenti inviano questa metrica direttamente a OpenObserve, indirizzali a questo collector.",
       "stepConfirm": "Fai clic su \"{button}\". La scheda Applicato mostra poi se l'unione funziona e cosa fa risparmiare.",
+      "gateway": "Questa bozza modifica un solo collector, di solito il tuo gateway, e unisce solo ciò che vi transita. Dopo averla distribuita, indirizza al gateway gli agenti che inviano questa metrica direttamente a OpenObserve.",
+      "example": "Configurazione di esempio",
+      "draftSaved": "Salvata come bozza di Fleet e monitorata nella sezione Applicate. Pubblicala e distribuiscila in Fleet, quindi indirizza gli agenti al gateway.",
       "checking": "Preparazione della configurazione…"
     },
     "subtitle": "Trova telemetria inutilizzata, sovradimensionata e sensibile e intervieni",
