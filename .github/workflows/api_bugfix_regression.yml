@@ -20,6 +20,7 @@ permissions:
 # (ZO_INGEST_ALLOWED_UPTO gates the backfill tests, ZO_SSRF_ALLOW_LOOPBACK the
 # destination tests), so they are not optional decoration.
 env:
+  ZO_TELEMETRY: "false"
   COLUMNS: 150
   ZO_ROOT_USER_EMAIL: root@example.com
   ZO_ROOT_USER_PASSWORD: Complexpass#123
