@@ -2527,7 +2527,17 @@ describe("Logs Index", async () => {
       expect(wrapper.find('[data-test="logs-drill-down-apply-search-text"]').exists()).toBe(false);
 
       // The VRL emptied the page, but the search did find rows.
-      wrapper.vm.searchObj.data.queryResults.fetched_rows = 50;
+      const { searchObj } = wrapper.vm;
+      searchObj.loading = true;
+      await flushPromises();
+      searchObj.data.queryResults = { hits: [], fetched_rows: 50 };
+      searchObj.loading = false;
+      await flushPromises();
+      expect(dashboard().exists()).toBe(true);
+
+      // It stays mounted while the search runs again.
+      searchObj.loading = true;
+      searchObj.data.queryResults = {};
       await flushPromises();
       expect(dashboard().exists()).toBe(true);
     });

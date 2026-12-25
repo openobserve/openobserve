@@ -1329,6 +1329,8 @@ export default defineComponent({
     const drillDownSamples = ref<Record<string, unknown>[]>(
       searchObj.data.queryResults?.hits ?? [],
     );
+    // The VRL can leave no samples of a search that found rows.
+    const drillDownFoundRows = ref(searchFoundRows(searchObj));
     const drillDownRunKey = ref(0);
     // Set when the query is cleared, so Drill down waits for the next run instead of showing the old search.
     const drillDownCleared = ref(false);
@@ -1369,6 +1371,7 @@ export default defineComponent({
       drillDownHistogramKey.value = histogramQueryKey();
       drillDownRange.value = currentDrillDownRange();
       drillDownSamples.value = searchObj.data.queryResults?.hits ?? [];
+      drillDownFoundRows.value = searchFoundRows(searchObj);
       clearSelectionOutside(drillDownRange.value);
       drillDownRunKey.value++;
     };
@@ -1405,6 +1408,7 @@ export default defineComponent({
       () => searchObj.data.stream.selectedStream.join(","),
       () => {
         drillDownSamples.value = [];
+        drillDownFoundRows.value = false;
         const custom = searchObj.meta.drillDownCustomSelection;
         const selected: string[] = searchObj.data.stream.selectedStream;
         // An empty pick is a transient while a link restores; dropping its stream invalidates the predicate.
@@ -2553,9 +2557,7 @@ export default defineComponent({
       const stream = searchObj.data.stream;
       const noStreamsInOrg = !searchObj.loadingStream && noUserStreamsInOrg.value;
       const noStreamSelected = !noUserStreamsInOrg.value && stream.selectedStream.length === 0;
-      const hasRows = searchObj.loading
-        ? drillDownSamples.value.length > 0
-        : searchFoundRows(searchObj);
+      const hasRows = searchObj.loading ? drillDownFoundRows.value : searchFoundRows(searchObj);
       return (
         !searchObj.meta.sqlMode &&
         !drillDownCleared.value &&

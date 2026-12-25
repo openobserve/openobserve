@@ -1071,15 +1071,23 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     }
 
-    #[tokio::test]
-    async fn test_only_a_sql_limit_cuts_an_aggregate_to_its_top_groups() {
-        let sql = "SELECT event_name, count(*) AS c FROM t GROUP BY event_name ORDER BY c DESC";
-        for (sql, cuts) in [(sql.to_string(), false), (format!("{sql} LIMIT 21"), true)] {
-            let plan = plan_with_every_rule(&sql, false, None, false)
-                .await
-                .unwrap();
-            let shown = displayable(plan.as_ref()).indent(false).to_string();
-            assert_eq!(shown.contains("AggregateTopkExec"), cuts, "{sql}\n{shown}");
+    #[test]
+    fn test_only_a_sql_limit_turns_on_aggregate_topk() {
+        let req = PartitionRequest {
+            limit: 21,
+            ..PartitionRequest::default()
+        };
+        for (limit_clause, rule) in [
+            (None, "AggregateTopkRule { limit: 0 }"),
+            (Some(5), "AggregateTopkRule { limit: 5 }"),
+        ] {
+            let sql = Sql {
+                limit_clause,
+                ..test_sql()
+            };
+            let contexts = vec![PhysicalOptimizerContext::AggregateTopk];
+            let rules = generate_physical_optimizer_rules(&req, &sql, contexts);
+            assert!(format!("{rules:?}").contains(rule), "{limit_clause:?}");
         }
     }
 
