@@ -110,6 +110,16 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { displayOrder, positionOf, stepRow, type NavTable } from "@/utils/security/recordNav";
 import { b64EncodeUnicode } from "@/utils/formatters";
 import { getStreamFromQuery } from "@/utils/query/sqlUtils";
+import OTag from "@/lib/core/Badge/OTag.vue";
+import { useQuery } from "@tanstack/vue-query";
+import SecurityHuntDialog from "@/components/security/hunts/SecurityHuntDialog.vue";
+import SecurityHuntBookmarkDialog, {
+  type BookmarkTarget,
+} from "@/components/security/hunts/SecurityHuntBookmarkDialog.vue";
+import type { HuntRow } from "@/services/securityInvestigate";
+import type { Hunt, HuntDraft } from "@/services/securityHunts";
+import { huntsQuery } from "@/services/securityHunts.queries";
+import { HUNT_ID_PARAM, minutesOfPeriod, storedPlans } from "@/utils/security/hunts";
 
 const CodeQueryEditor = defineAsyncComponent(() => import("@/components/CodeQueryEditor.vue"));
 
@@ -135,7 +145,7 @@ const { showTimeline, showRaw, sidebarWidth, toggleSidebar } = useEventsPrefs(
 
 const secSources = useSecuritySources();
 // Including a source is source administration (author), excluding one weakens coverage (admin).
-const { canAuthor, canAdmin } = useSecurityAccess();
+const { canAuthor, canAdmin, canTriage } = useSecurityAccess();
 const {
   streams: streamList,
   loading: streamsLoading,
@@ -150,6 +160,10 @@ const streamDenials = computed(() => [
 const selectedStream = ref<string | null>(null);
 const isHunt = computed(() => selectedStream.value === ALL_SOURCES);
 const huntState = ref<HuntQuery>({ ...initialState.hunt });
+/** The saved hunt Events was opened from; bookmarks go to it. */
+const activeHuntId = ref<string | null>(
+  route.query[HUNT_ID_PARAM] ? String(route.query[HUNT_ID_PARAM]) : null,
+);
 
 const allStreamNames = computed(() => streamList.value.map((s) => String(s.name)));
 const sourceByName = computed(() => new Map(secSources.sources.value.map((e) => [e.name, e])));
@@ -843,6 +857,7 @@ function switchToSql(value: unknown) {
 
 function buildQuery(pinTime = false): Record<string, string> {
   const q: Record<string, string> = { org_identifier: orgId.value };
+  if (activeHuntId.value) q[HUNT_ID_PARAM] = activeHuntId.value;
   if (selectedStream.value) q.stream = selectedStream.value;
   if (dateState.value.type === "relative" && !pinTime) {
     q.period = dateState.value.period || "15m";
@@ -1156,6 +1171,91 @@ function onHuntQuery(q: HuntQuery) {
   if (mountComplete) syncUrl();
 }
 
+// ── Saved hunts: save the current query, and bookmark rows into the hunt in the URL ──
+const huntList = useQuery(() => ({
+  ...huntsQuery(orgId.value),
+  enabled: !!orgId.value && !!activeHuntId.value,
+}));
+const activeHuntName = computed(
+  () =>
+    (huntList.data.value ?? []).find((h) => h.id === activeHuntId.value)?.name ??
+    activeHuntId.value ??
+    "",
+);
+function leaveHunt() {
+  activeHuntId.value = null;
+  syncUrl();
+}
+
+const huntDialogOpen = ref(false);
+const huntDraft = ref<HuntDraft | null>(null);
+const canSaveHunt = computed(() =>
+  isHunt.value ? !!huntState.value.value.trim() : !!selectedStream.value,
+);
+function saveAsHunt() {
+  if (!canAuthor.value || !canSaveHunt.value) return;
+  const range =
+    dateState.value.type === "relative"
+      ? { relativeMinutes: minutesOfPeriod(dateState.value.period || "15m") }
+      : { start: timeRange.value.start, end: timeRange.value.end };
+  const query = isHunt.value
+    ? {
+        kind: "cross" as const,
+        query: { ...huntState.value },
+        plans: storedPlans(huntRef.value?.plans ?? []),
+      }
+    : { kind: "sql" as const, sql: buildSQL(), stream: selectedStream.value ?? undefined };
+  huntDraft.value = {
+    name: isHunt.value ? huntState.value.value.trim() : (selectedStream.value ?? ""),
+    hypothesis: "",
+    techniques: [],
+    status: "active",
+    outcome: null,
+    timeRange: range,
+    queries: [query],
+    schedule: null,
+    templateId: null,
+  };
+  huntDialogOpen.value = true;
+}
+function onHuntSaved(hunt: Hunt) {
+  activeHuntId.value = hunt.id;
+  syncUrl();
+}
+
+const bookmarkOpen = ref(false);
+const bookmarkTarget = ref<BookmarkTarget | null>(null);
+function bookmarkDrawerEvent() {
+  const event = drawerEvent.value;
+  const stream = selectedStream.value;
+  if (!event || !stream || isHunt.value) return;
+  bookmarkTarget.value = { stream, eventTs: Number(event._timestamp), fields: { ...event } };
+  bookmarkOpen.value = true;
+}
+function bookmarkHuntRow(row: HuntRow) {
+  bookmarkTarget.value = {
+    stream: row.source,
+    eventTs: row.ts,
+    fields: {
+      _timestamp: row.ts,
+      actor_user_name: row.user,
+      src_endpoint_ip: row.ip,
+      dst_endpoint_ip: row.dstIp,
+      device_hostname: row.host,
+      activity_name: row.action,
+      status: row.outcome,
+      message: row.message,
+      http_request_url: row.url,
+    },
+  };
+  bookmarkOpen.value = true;
+}
+function onBookmarked(huntId: string) {
+  if (activeHuntId.value) return;
+  activeHuntId.value = huntId;
+  syncUrl();
+}
+
 function openFromHunt(stream: string, ts: number) {
   huntJump = { stream, ts };
   selectedStream.value = stream;
@@ -1364,6 +1464,17 @@ function widenTo(period: string) {
         >
           {{ t("siem.events.run") }}
         </OButton>
+        <OButton
+          v-if="canAuthor"
+          variant="outline"
+          size="sm"
+          icon-left="saved-search"
+          :disabled="!canSaveHunt"
+          data-test="security-events-save-hunt"
+          @click="saveAsHunt"
+        >
+          {{ t("siem.hunts.saveAsHunt") }}
+        </OButton>
       </div>
     </template>
 
@@ -1396,6 +1507,26 @@ function widenTo(period: string) {
               @update:model-value="selectedStream = $event as string"
             />
           </div>
+          <OTag
+            v-if="activeHuntId"
+            variant="primary-soft"
+            size="sm"
+            icon="saved-search"
+            data-test="security-events-active-hunt"
+            >{{ t("siem.hunts.activeHunt", { name: raw(activeHuntName) }) }}
+            <template #trailing>
+              <OButton
+                variant="ghost"
+                size="icon-xs"
+                icon-left="close"
+                :aria-label="t('siem.hunts.leaveHunt')"
+                data-test="security-events-active-hunt-clear"
+                @click="leaveHunt"
+              >
+                <OTooltip :content="t('siem.hunts.leaveHunt')" />
+              </OButton>
+            </template>
+          </OTag>
           <OToggleGroup
             v-if="!isHunt"
             :model-value="sqlMode ? 'sql' : 'builder'"
@@ -1536,7 +1667,9 @@ function widenTo(period: string) {
         :start="timeRange.start"
         :end="timeRange.end"
         :initial="huntState"
+        :can-bookmark="canTriage"
         @update:query="onHuntQuery"
+        @bookmark="bookmarkHuntRow"
         @open-event="openFromHunt"
         @loading="huntLoading = $event"
       />
@@ -1597,6 +1730,32 @@ function widenTo(period: string) {
       @prev="stepDrawer(-1)"
       @next="stepDrawer(1)"
       @add-filter="addFilter"
+    >
+      <template v-if="canTriage" #actions>
+        <OButton
+          variant="ghost"
+          size="icon-sm"
+          icon-left="bookmark-add"
+          :aria-label="t('siem.hunts.bookmark.action')"
+          data-test="security-events-drawer-bookmark"
+          @click="bookmarkDrawerEvent"
+        >
+          <OTooltip :content="t('siem.hunts.bookmark.action')" />
+        </OButton>
+      </template>
+    </SecurityEventDrawer>
+    <SecurityHuntDialog
+      v-model:open="huntDialogOpen"
+      :org-id="orgId"
+      :draft="huntDraft"
+      @saved="onHuntSaved"
+    />
+    <SecurityHuntBookmarkDialog
+      v-model:open="bookmarkOpen"
+      :org-id="orgId"
+      :target="bookmarkTarget"
+      :hunt-id="activeHuntId"
+      @added="onBookmarked"
     />
     <SecurityNewDetectionDialog
       v-model:open="newDetectionOpen"

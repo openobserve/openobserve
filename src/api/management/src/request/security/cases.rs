@@ -103,6 +103,12 @@ pub struct PromoteRequest {
     /// Recorded on the case timeline as the caller's comment.
     #[serde(default)]
     pub note: Option<String>,
+    /// Open the case from this saved hunt's bookmarks instead of from firings.
+    #[serde(default)]
+    pub hunt_id: Option<String>,
+    /// The hunt's bookmarks to add; empty adds them all.
+    #[serde(default)]
+    pub bookmark_ids: Vec<String>,
 }
 
 /// Where to escalate a security case.
@@ -267,7 +273,13 @@ pub async fn case_stats(
         Ok(snapshot) => snapshot,
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
+    let soon =
+        match db::organization::read_org_setting(&org_id, |s| s.security_cases.sla_targets).await {
+            Ok(targets) => targets.due_soon_micros(),
+            Err(e) => return MetaHttpResponse::internal_error(e),
+        };
     let mut stats = case_metrics::case_stats(&snapshot.rows, window, now);
+    stats.sla = case_metrics::sla_stats(&snapshot.rows, now, soon);
     stats.by_detection = snapshot
         .detections
         .map(|(cases, links)| case_metrics::detection_verdicts(&cases, &links));
@@ -288,6 +300,25 @@ pub async fn promote_to_case(
         return MetaHttpResponse::bad_request(format!(
             "Title cannot exceed {MAX_CASE_TITLE_CHARS} characters"
         ));
+    }
+    if let Some(hunt_id) = req.hunt_id.as_deref() {
+        let opening = match event_opening(req.priority, &req.entities, req.note) {
+            Ok(opening) => opening,
+            Err(message) => return MetaHttpResponse::bad_request(message),
+        };
+        if let Some(case_id) = req.case_id.as_deref()
+            && let Err(resp) = open_security_case(&org_id, case_id).await
+        {
+            return resp;
+        }
+        let promotion = super::hunts::HuntPromotion {
+            hunt_id,
+            bookmark_ids: &req.bookmark_ids,
+            case_id: req.case_id.as_deref(),
+            title,
+            opening,
+        };
+        return super::hunts::promote_hunt(&org_id, &user_id, promotion).await;
     }
     if let Some(event) = req.event {
         let opening = match event_opening(req.priority, &req.entities, req.note) {

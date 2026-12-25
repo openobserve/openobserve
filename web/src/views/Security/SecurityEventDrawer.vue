@@ -377,6 +377,7 @@ function copy(text: string) {
     @prev="emit('prev')"
     @next="emit('next')"
   >
+    <template v-if="$slots.actions" #actions><slot name="actions" /></template>
     <template #chips>
       <OTag
         type="severity"

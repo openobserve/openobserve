@@ -11,7 +11,7 @@ import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
-import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
+import type { OTableColumnDef, OTableRowAction } from "@/lib/core/Table/OTable.types";
 import securityInvestigate, { type HuntRow } from "@/services/securityInvestigate";
 import { useSecurityStreamPlans } from "@/composables/security/useSecurityStreamPlans";
 import SecurityAccessLock from "@/components/security/SecurityAccessLock.vue";
@@ -34,10 +34,13 @@ const props = defineProps<{
   start: number;
   end: number;
   initial: HuntQuery;
+  /** Offers a Bookmark action on each row. */
+  canBookmark?: boolean;
 }>();
 const emit = defineEmits<{
   "update:query": [query: HuntQuery];
   "open-event": [stream: string, timestampUs: number];
+  bookmark: [row: HuntRow];
   loading: [busy: boolean];
 }>();
 const { t } = useI18nTyped();
@@ -183,7 +186,7 @@ function cancel() {
   loading.value = false;
   emit("loading", false);
 }
-defineExpose({ run, cancel });
+defineExpose({ run, cancel, plans });
 
 const kindOptions = computed(() =>
   HUNT_KINDS.map((k) => ({ label: t(`siem.events.hunt.kind.${k}`), value: k })),
@@ -198,8 +201,8 @@ const COLUMN_SIZE: Partial<Record<HuntColumn, number>> = {
   message: 360,
   url: 260,
 };
-const columns = computed<OTableColumnDef<HuntRow>[]>(() =>
-  HUNT_COLUMNS.map((col) => ({
+const columns = computed<OTableColumnDef<HuntRow>[]>(() => [
+  ...HUNT_COLUMNS.map((col) => ({
     id: col,
     header: t(`siem.events.hunt.column.${col}`),
     accessorKey: col,
@@ -207,6 +210,29 @@ const columns = computed<OTableColumnDef<HuntRow>[]>(() =>
     sortable: true,
     meta: { isName: col === "source" },
   })),
+  ...(props.canBookmark
+    ? [
+        {
+          id: "actions",
+          header: t("siem.hunts.column.actions"),
+          isAction: true,
+          pinned: "right" as const,
+        },
+      ]
+    : []),
+]);
+const rowActions = computed<OTableRowAction<HuntRow>[]>(() =>
+  props.canBookmark
+    ? [
+        {
+          id: "bookmark",
+          label: t("siem.hunts.bookmark.action"),
+          icon: "bookmark-add",
+          onSelect: (row) => emit("bookmark", row),
+          dataTest: (_row, index) => `security-events-hunt-bookmark-${index}`,
+        },
+      ]
+    : [],
 );
 
 function fmtTs(ms: number): string {
@@ -229,6 +255,7 @@ function onRow(row: HuntRow) {
   <OTable
     :data="rows"
     :columns="columns"
+    :row-actions="rowActions"
     row-key="_key"
     pagination="server"
     :current-page="page"
