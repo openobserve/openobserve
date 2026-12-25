@@ -14,6 +14,7 @@
 
 import { expect } from '@playwright/test';
 import { openOSelectDropdown } from '../alertsPages/oselectHelpers.js';
+const { holdGet } = require('../../playwright-tests/utils/route-hold.js');
 const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHelper.js');
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 
@@ -35,6 +36,7 @@ export class SloFormPage {
       sliceNote: '[data-test="slos-addslo-slice-note"]',
       groupBy: '[data-test="slos-addslo-group-by"]',
       save: '[data-test="slos-addslo-save"]',
+      formBody: '[data-test="slos-addslo-form-body"]',
       // Save errors are toasts, the same surface the alert form uses — the
       // page-level banner pushed the whole form down to say one sentence.
       error: '[data-test="o-toast-message"]',
@@ -103,6 +105,28 @@ export class SloFormPage {
     await expect(this.page.locator(this.locators.title)).toBeVisible({ timeout: 30000 });
     await this.waitForHydration();
     testLogger.navigation('SLO edit form', { sloId });
+  }
+
+  /** Opens the edit URL with the call that loads the SLO held; resolves once that call is parked. */
+  async openEditHoldingLoad(orgId, sloId) {
+    const hold = await holdGet(this.page, new RegExp(`/api/${orgId}/slos/${sloId}(\\?.*)?$`));
+    await this.page.goto(`/web/slos/edit/${sloId}?org_identifier=${orgId}`);
+    await hold.requested;
+    return hold;
+  }
+
+  async expectFormLocked() {
+    const body = this.page.locator(this.locators.formBody);
+    await expect(body).toHaveAttribute('inert', '');
+    await expect(body).toHaveAttribute('aria-busy', 'true');
+    await expect(this.page.locator(this.locators.save)).toHaveAttribute('aria-busy', 'true');
+  }
+
+  async expectFormUnlocked() {
+    const body = this.page.locator(this.locators.formBody);
+    await expect(body).not.toHaveAttribute('inert');
+    await expect(body).not.toHaveAttribute('aria-busy');
+    await expect(this.page.locator(this.locators.save)).not.toHaveAttribute('aria-busy');
   }
 
   /** Block until the form has been populated from the stored SLO. */

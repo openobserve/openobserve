@@ -277,7 +277,8 @@
     "run_files": [
       "reports-regression-bugs.spec.js",
       "reports-list-refresh.spec.js",
-      "reports-18393-list-load-error.spec.js"
+      "reports-18393-list-load-error.spec.js",
+      "reports-18490-edit-locked-until-loaded.spec.js"
     ],
     "disabled": []
   },
@@ -327,7 +328,8 @@
       "pipeline-default-destination-guard.spec.js",
       "function-import-non-object-entry.spec.js",
       "function-import-rejection-prompt.spec.js",
-      "pipeline-17217-unknown-io-type-node.spec.js"
+      "pipeline-17217-unknown-io-type-node.spec.js",
+      "pipeline-18490-edit-locked-until-loaded.spec.js"
     ],
     "disabled": []
   },
@@ -341,7 +343,8 @@
       "slo-error-messages.spec.js",
       "slo-14273-form-overlay-exclusivity.spec.js",
       "slo-16546-import.spec.js",
-      "slo-16795-health-card-reclick.spec.js"
+      "slo-16795-health-card-reclick.spec.js",
+      "slo-18490-edit-locked-until-loaded.spec.js"
     ],
     "disabled": []
   },
