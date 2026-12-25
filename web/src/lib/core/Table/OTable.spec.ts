@@ -752,6 +752,9 @@ describe("OTable", () => {
       });
       const handle = wrapper.get('[data-test="o2-table-th-name"] [role="separator"]');
       expect(handle.attributes("tabindex")).toBe("0");
+      expect(Number(handle.attributes("aria-valuemax"))).toBeGreaterThanOrEqual(
+        Number(handle.attributes("aria-valuenow")),
+      );
       await handle.trigger("keydown", { key: "ArrowRight", shiftKey: true });
       expect(wrapper.vm.hasResizedColumns).toBe(true);
     });

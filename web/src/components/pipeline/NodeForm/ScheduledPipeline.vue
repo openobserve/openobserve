@@ -1777,6 +1777,11 @@ const onBlurQueryEditor = debounce(async () => {
 const collapseFieldList = () => {
   splitterModel.value = collapseFields.value ? 30 : 0;
   collapseFields.value = !collapseFields.value;
+  // The control that had focus is gone or hidden after the toggle, so its counterpart takes over.
+  const next = collapseFields.value
+    ? "scheduled-pipeline-field-list-collapsed-bar"
+    : "scheduled-pipeline-collapse-btn";
+  nextTick(() => document.querySelector<HTMLElement>(`[data-test="${next}"]`)?.focus());
 };
 
 const getStreamFields = () => {

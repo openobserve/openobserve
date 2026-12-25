@@ -214,7 +214,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OButton
             v-if="m.iconStyle"
             :aria-label="t('common.copyToClipboard')"
-            class="absolute"
+            class="absolute focus-visible:opacity-100"
             :class="{
               'pointer-events-none opacity-0':
                 hoveredMetricIdx !== m.idx && metricCopiedIdx !== m.idx,

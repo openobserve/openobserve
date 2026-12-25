@@ -132,11 +132,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }"
         >
           <!-- eslint-enable local/no-hardcoded-px -->
-          <!-- Frame header - clickable -->
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the role is bound: only a frame with source is a button -->
           <div
-            role="button"
-            tabindex="0"
-            :aria-expanded="isFrameExpanded(traceIndex, 0)"
+            :role="stackTrace.stack[0].source_info ? 'button' : undefined"
+            :tabindex="stackTrace.stack[0].source_info ? 0 : undefined"
+            :aria-expanded="
+              stackTrace.stack[0].source_info ? isFrameExpanded(traceIndex, 0) : undefined
+            "
             class="frame-header hover:bg-surface-subtle focus-visible:ring-accent cursor-pointer !px-4 px-3 !py-3 py-2 transition-all duration-200 ease-in-out focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
             @click="toggleFrame(traceIndex, 0)"
             @keydown.enter.self.prevent="toggleFrame(traceIndex, 0)"
@@ -240,11 +242,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :style="{ 'border-top': `1px solid ${borderColor}` }"
             >
               <!-- eslint-enable local/no-hardcoded-px -->
-              <!-- Frame header - clickable -->
+              <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the role is bound: only a frame with source is a button -->
               <div
-                role="button"
-                tabindex="0"
-                :aria-expanded="isFrameExpanded(traceIndex, frameIndex + 1)"
+                :role="frame.source_info ? 'button' : undefined"
+                :tabindex="frame.source_info ? 0 : undefined"
+                :aria-expanded="
+                  frame.source_info ? isFrameExpanded(traceIndex, frameIndex + 1) : undefined
+                "
                 class="collapsed-frame-header hover:bg-surface-subtle focus-visible:ring-accent cursor-pointer !px-4 px-3 !py-2.5 py-1 transition-all duration-200 ease-in-out focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                 :style="{ 'background-color': backgroundColor }"
                 @click="toggleFrame(traceIndex, frameIndex + 1)"
@@ -411,7 +415,7 @@ const getFrameKey = (traceIndex: number, frameIndex: number) => {
 
 const toggleFrame = async (traceIndex: number, frameIndex: number) => {
   const key = getFrameKey(traceIndex, frameIndex);
-  expandedFrames.value[key] = !expandedFrames.value[key];
+  expandedFrames.value[key] = !isFrameExpanded(traceIndex, frameIndex);
 
   // If expanding, highlight the error line after the editor is mounted
   if (expandedFrames.value[key]) {

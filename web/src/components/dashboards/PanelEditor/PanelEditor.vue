@@ -841,6 +841,7 @@ import {
   provide,
   defineAsyncComponent,
   getCurrentInstance,
+  nextTick,
   shallowRef,
   toRef,
   watch,
@@ -1118,6 +1119,11 @@ const collapseFieldList = (): void => {
   if (isMobile.value && dashboardPanelData.layout.showFieldList) {
     dashboardPanelData.layout.splitter = MOBILE_FIELD_SPLITTER;
   }
+  // The control that had focus is gone after the toggle, so its counterpart takes over.
+  const next = dashboardPanelData.layout.showFieldList
+    ? "panel-field-list-collapse-btn"
+    : "panel-editor-field-list-sidebar-collapsed";
+  nextTick(() => document.querySelector<HTMLElement>(`[data-test="${next}"]`)?.focus());
 };
 // Page init reopens the pane after mount, so on phones only the user's toggle (MOBILE_FIELD_SPLITTER) may open it.
 watch(

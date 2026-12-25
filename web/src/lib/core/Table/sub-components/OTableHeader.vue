@@ -162,7 +162,7 @@ function keyResizeAttrs(header: any) {
 
 /** A column without a sort button has only its resize handle to carry the keys. */
 function resizeHandleAttrs(header: any) {
-  const { header: label, meta } = header.column.columnDef;
+  const { header: label, meta, minSize, maxSize } = header.column.columnDef;
   if (meta?.sortable) return {};
   return {
     ...keyResizeAttrs(header),
@@ -171,6 +171,8 @@ function resizeHandleAttrs(header: any) {
     "aria-orientation": "vertical",
     "aria-label": typeof label === "string" && label ? label : header.column.id,
     "aria-valuenow": Math.round(header.column.getSize()),
+    "aria-valuemin": minSize ?? 0,
+    "aria-valuemax": maxSize,
   };
 }
 

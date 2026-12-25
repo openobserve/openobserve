@@ -136,19 +136,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     "
                   />
                 </OButton>
-                <OIcon
+                <OButton
                   v-if="
                     Number(index) > 0 || (index === 0 && dashboardPanelData.data.queries.length > 1)
                   "
-                  name="close"
-                  size="sm"
-                  class="hover:bg-hover-gray text-text-secondary cursor-pointer opacity-60 transition-all duration-150 hover:rounded-full hover:opacity-100"
+                  variant="ghost"
+                  size="icon-xs-circle"
+                  icon-left="close"
+                  :aria-label="t('common.remove')"
                   :class="{
                     'max-md:hidden': index !== dashboardPanelData.layout.currentQueryIndex,
                   }"
-                  @click.stop.prevent="removeTab(index)"
-                  @mousedown.stop.prevent
-                  @pointerdown.stop.prevent
+                  @click.stop="removeTab(index)"
+                  @mousedown.stop
+                  @pointerdown.stop
                   :data-test="`dashboard-panel-query-tab-remove-${index}`"
                 />
               </template>
