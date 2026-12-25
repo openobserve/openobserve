@@ -2140,7 +2140,7 @@ onMounted(() => {
               />
             </div>
             <div
-              class="flex min-w-0 items-center gap-2 max-lg:max-w-full max-lg:flex-wrap max-md:order-last"
+              class="flex min-w-0 items-center gap-2 max-lg:max-w-full max-lg:flex-wrap max-md:contents"
             >
               <OStatStrip
                 compact-values
@@ -2159,7 +2159,7 @@ onMounted(() => {
                 :loading="responseTotal.isPending.value"
                 selectable
                 :row="false"
-                class="border-border-default border-s ps-2 max-md:border-s-0 max-md:ps-0"
+                class="border-border-default border-s ps-2 max-md:order-2! max-md:basis-auto! max-md:border-s-0 max-md:ps-0"
                 :selected-key="responseFilter"
                 data-test="security-cases-response-stats"
                 @select="onResponseTile"
