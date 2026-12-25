@@ -745,6 +745,17 @@ describe("OTable", () => {
       expect(size()).toBe(grown - 16);
     });
 
+    it("gives a column without a sort button a focusable resize handle", async () => {
+      const columns = makeColumns().map((column) => ({ ...column, sortable: false }));
+      wrapper = mount(OTable, {
+        props: { data: makeRows(3), columns, enableColumnResize: true },
+      });
+      const handle = wrapper.get('[data-test="o2-table-th-name"] [role="separator"]');
+      expect(handle.attributes("tabindex")).toBe("0");
+      await handle.trigger("keydown", { key: "ArrowRight", shiftKey: true });
+      expect(wrapper.vm.hasResizedColumns).toBe(true);
+    });
+
     it("should expose false until a column is resized, then true", async () => {
       wrapper = mount(OTable, {
         props: {

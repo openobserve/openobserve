@@ -1034,7 +1034,9 @@ interface HistoryTick {
 const sparkTip = ref({ show: false, x: 0, y: 0, tick: null as HistoryTick | null });
 let sparkHideTimer: ReturnType<typeof setTimeout> | null = null;
 
+let sparkEl: HTMLElement | null = null;
 const showSparkTip = (el: HTMLElement, tick: HistoryTick) => {
+  sparkEl = el;
   if (sparkHideTimer) {
     clearTimeout(sparkHideTimer);
     sparkHideTimer = null;
@@ -1047,20 +1049,22 @@ const hideSparkTip = () => {
     sparkTip.value.show = false;
   }, 80);
 };
-let sparkIndex = 0;
 const showSparkTickAt = (strip: HTMLElement, history: HistoryTick[], index: number) => {
-  sparkIndex = Math.max(0, Math.min(history.length - 1, index));
-  const tickEl = strip.children[sparkIndex];
-  if (tickEl instanceof HTMLElement) showSparkTip(tickEl, history[sparkIndex]);
+  const shown = Math.max(0, Math.min(history.length - 1, index));
+  const tickEl = strip.children[shown];
+  if (tickEl instanceof HTMLElement) showSparkTip(tickEl, history[shown]);
 };
 // A mouse press focuses the strip too, with the hovered tick's tip already open.
 const focusSparkTicks = (e: FocusEvent, history: HistoryTick[] = []) => {
-  if (!sparkTip.value.show) {
-    showSparkTickAt(e.currentTarget as HTMLElement, history, history.length - 1);
+  const strip = e.currentTarget as HTMLElement;
+  if (!sparkTip.value.show || !strip.contains(sparkEl)) {
+    showSparkTickAt(strip, history, history.length - 1);
   }
 };
-const stepSparkTick = (e: KeyboardEvent, history: HistoryTick[] = [], step: 1 | -1) =>
-  showSparkTickAt(e.currentTarget as HTMLElement, history, sparkIndex + step);
+const stepSparkTick = (e: KeyboardEvent, history: HistoryTick[] = [], step: 1 | -1) => {
+  const strip = e.currentTarget as HTMLElement;
+  showSparkTickAt(strip, history, Array.from(strip.children).indexOf(sparkEl!) + step);
+};
 const keepSparkTip = () => {
   if (sparkHideTimer) {
     clearTimeout(sparkHideTimer);

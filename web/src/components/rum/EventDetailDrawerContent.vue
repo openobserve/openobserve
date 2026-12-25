@@ -293,19 +293,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ t("common.relatedEvents") }} ({{ relatedResources.length }})
               </div>
               <div>
+                <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse area; the button stretched over the row takes the keys -->
                 <div
                   v-for="item in relatedResources"
                   :key="item[`${item.type}_id`] || item.id"
-                  role="button"
-                  tabindex="0"
-                  class="bg-surface-accent rounded-default hover:bg-interactive-hover-bg focus-visible:ring-accent mb-1 cursor-pointer p-1.5 transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+                  class="bg-surface-accent rounded-default hover:bg-interactive-hover-bg relative mb-1 cursor-pointer p-1.5 transition-colors"
                   data-test="related-resource-item"
                   @click="viewResourceDetails(item)"
-                  @keydown.enter.self.prevent="viewResourceDetails(item)"
-                  @keydown.space.self.prevent="viewResourceDetails(item)"
                 >
+                  <!-- Stretched over the row for the keyboard only; its click bubbles to the row's own handler. -->
+                  <button
+                    type="button"
+                    class="rounded-default focus-visible:ring-accent pointer-events-none absolute inset-0 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+                    :aria-labelledby="`related-event-${item[`${item.type}_id`] || item.id}`"
+                    data-test="related-resource-item-key"
+                  />
                   <!-- Event Type Badge -->
-                  <div class="mb-0.5 flex items-center">
+                  <div
+                    :id="`related-event-${item[`${item.type}_id`] || item.id}`"
+                    class="mb-0.5 flex items-center"
+                  >
                     <div
                       class="rounded-default text-3xs me-1.5 px-1 py-0.5 font-semibold uppercase"
                       :class="getEventTypeClass(item.type)"

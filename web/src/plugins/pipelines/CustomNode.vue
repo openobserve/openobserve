@@ -209,13 +209,20 @@ const handleNodeHover = (nodeId: string | undefined, ioType: string | undefined)
   showButtons.value = true;
 };
 
+const scheduleHideButtons = () => {
+  hideButtonsTimeout = window.setTimeout(() => {
+    // Hiding a button the keyboard is on would drop the focus.
+    const focused = document.querySelector(":focus-visible")?.closest("[data-id]");
+    if (focused?.getAttribute("data-id") === props.id) return;
+    showButtons.value = false;
+  }, 200);
+};
+
 const handleNodeLeave = (nodeId: string | undefined) => {
   updateEdgeColors(nodeId, null, true);
 
   // Add delay before hiding buttons
-  hideButtonsTimeout = window.setTimeout(() => {
-    showButtons.value = false;
-  }, 200);
+  scheduleHideButtons();
 };
 
 // Handle mouse enter on action buttons to prevent hiding
@@ -228,9 +235,7 @@ const handleActionButtonsEnter = () => {
 
 // Handle mouse leave on action buttons to hide after delay
 const handleActionButtonsLeave = () => {
-  hideButtonsTimeout = window.setTimeout(() => {
-    showButtons.value = false;
-  }, 200);
+  scheduleHideButtons();
 };
 
 // Handle delete tooltip show/hide

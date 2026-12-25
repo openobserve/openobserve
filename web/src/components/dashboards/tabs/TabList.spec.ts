@@ -755,6 +755,19 @@ describe("TabList", () => {
       expect(wrapper.find('[data-test="dashboard-tab-add-btn"]').exists()).toBe(true);
     });
 
+    it("returns focus to the tab when Escape closes the rename field", async () => {
+      wrapper = createWrapper({ layoutMode: "view" });
+      document.body.appendChild(wrapper.element);
+      const tab = wrapper.find("[data-otab-name]");
+      await tab.trigger("keydown", { key: "F2" });
+      await flushPromises();
+      const input = wrapper.find('[data-test$="-rename-input"]');
+      expect(document.activeElement).toBe(input.element);
+      await input.trigger("keydown", { key: "Escape" });
+      await flushPromises();
+      expect(document.activeElement).toBe(tab.element);
+    });
+
     it("moves a focused tab with Shift and an arrow key in edit mode", async () => {
       wrapper = createWrapper({ layoutMode: "edit" });
       const tab = wrapper.find("[data-otab-name]");

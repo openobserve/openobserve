@@ -641,6 +641,20 @@ describe("MonitorTable", () => {
       await strip.trigger("keydown", { key: "ArrowRight" });
       expect(tip()).toContain("11:00");
     });
+
+    it("shows the newly focused row's tick while the last row's tip is still open", async () => {
+      const row = (id: string, hour: string) => ({
+        ...mockMonitorList[0],
+        id,
+        history: [{ hour, nextHour: "later", status: "up", avgMs: null, checks: [] }],
+      });
+      wrapper = mountMonitorTable({ data: [row("a", "09:00"), row("b", "10:00")] });
+      const [first, second] = wrapper.findAll('[data-test="monitor-table-history"]');
+      await first.trigger("focus");
+      await first.trigger("blur");
+      await second.trigger("focus");
+      expect(wrapper.get('[role="status"]').text()).toContain("10:00");
+    });
   });
 
   // ── Per-row toggle/trigger spinners ───────────────────────────────────

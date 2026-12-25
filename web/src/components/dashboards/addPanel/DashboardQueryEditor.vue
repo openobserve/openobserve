@@ -59,8 +59,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :data-test="`dashboard-panel-query-tab-name-input-${index}`"
                   @mousedown.stop
                   @dblclick.stop
-                  @keydown.enter.stop="saveQueryName(index)"
-                  @keydown.escape.stop="cancelQueryNameEdit"
+                  @keydown.enter.stop="(refocusQueryTab($event), saveQueryName(index))"
+                  @keydown.escape.stop="(refocusQueryTab($event), cancelQueryNameEdit())"
                   @blur="saveQueryName(index)"
                 />
                 <span class="relative inline-flex items-center">
@@ -1158,6 +1158,12 @@ export default defineComponent({
       });
     };
 
+    // The field that holds focus is about to unmount, so hand focus back to its tab.
+    const refocusQueryTab = (event: KeyboardEvent) => {
+      const tab = (event.target as HTMLElement).closest<HTMLElement>('[role="tab"]');
+      nextTick(() => tab?.focus());
+    };
+
     const saveQueryName = (index: number) => {
       if (editingQueryIndex.value !== index) return;
       const trimmed = editingQueryName.value.trim();
@@ -1225,6 +1231,7 @@ export default defineComponent({
       editingQueryName,
       startEditQueryName,
       saveQueryName,
+      refocusQueryTab,
       cancelQueryNameEdit,
       currentEditorKeywords,
       resolveFieldValues,

@@ -70,8 +70,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @mousedown.stop
               @dblclick.stop
               @keydown.stop
-              @keydown.enter.prevent="commitRename(tab)"
-              @keydown.esc.prevent="cancelRename"
+              @keydown.enter.prevent="(refocusTab($event), commitRename(tab))"
+              @keydown.esc.prevent="(refocusTab($event), cancelRename())"
               @blur="commitRename(tab)"
             />
           </span>
@@ -319,6 +319,12 @@ export default defineComponent({
       el?.select();
     };
 
+    // The field that holds focus is about to unmount, so hand focus back to its tab.
+    const refocusTab = (event: KeyboardEvent) => {
+      const tab = (event.target as HTMLElement).closest<HTMLElement>('[role="tab"]');
+      nextTick(() => tab?.focus());
+    };
+
     const cancelRename = () => {
       editingTabId.value = null;
       editingName.value = "";
@@ -370,6 +376,7 @@ export default defineComponent({
       renameInputRef,
       startRename,
       commitRename,
+      refocusTab,
       cancelRename,
     };
   },

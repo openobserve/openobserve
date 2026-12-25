@@ -71,6 +71,11 @@ const emit = defineEmits<{
 
 const { t } = useI18nTyped();
 
+// The card must not close under the keyboard when the pointer leaves it.
+const onMouseLeave = (event: MouseEvent) => {
+  if (!(event.currentTarget as HTMLElement).querySelector(":focus-visible")) emit("leave");
+};
+
 const onFocusOut = (event: FocusEvent) => {
   if (!(event.currentTarget as HTMLElement).matches(":hover")) emit("leave");
 };
@@ -143,7 +148,7 @@ const position = computed(() => {
       data-test="dashboard-panel-exemplar-tooltip"
       :data-trace-state="verdict.state"
       @mouseenter="emit('enter')"
-      @mouseleave="emit('leave')"
+      @mouseleave="onMouseLeave"
       @focusin="emit('enter')"
       @focusout="onFocusOut"
     >

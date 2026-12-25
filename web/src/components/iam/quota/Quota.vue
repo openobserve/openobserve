@@ -176,7 +176,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 role="textbox"
                 tabindex="0"
                 :aria-readonly="isSaving"
-                :aria-label="`${row.module_name} ${col}`"
+                :aria-label="`${row.module_name}: ${columnHeader(apiLimitsColumns, col)}`"
                 debounce="500"
                 v-editable-text="changedValues[row.module_name]?.[col] ?? value"
                 :class="{
@@ -289,7 +289,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     role="textbox"
                     tabindex="0"
                     :aria-readonly="isSaving"
-                    :aria-label="`${moduleRow.module_name} ${col}`"
+                    :aria-label="`${moduleRow.module_name}: ${columnHeader(roleLimitsColumns, col)}`"
                     debounce="500"
                     v-editable-text="changedValues[moduleRow.module_name]?.[col] ?? moduleRow[col]"
                     :class="{
@@ -597,6 +597,9 @@ export default defineComponent({
       };
       return unitMap[activeTimeUnit.value] || t("quota.unitPerSecond");
     };
+
+    const columnHeader = (columns: OTableColumnDef[], id: string) =>
+      columns.find((c) => c.id === id)?.header;
 
     const apiLimitCrudColumnIds = computed(() =>
       apiLimitsColumns.value.filter((c) => c.id !== "module_name").map((c) => c.id),
@@ -1293,6 +1296,7 @@ export default defineComponent({
       getImageURL,
       uploadTemplate,
       uploadingRules,
+      apiLimitsColumns,
       roleLimitsColumns,
       triggerExpand,
       expandedRow,
@@ -1333,6 +1337,7 @@ export default defineComponent({
       activeTimeUnit,
       timeUnitTabs,
       updateTimeUnit,
+      columnHeader,
       apiLimitCrudColumnIds,
       roleLimitCrudColumnIds,
       handleExpandedChange,

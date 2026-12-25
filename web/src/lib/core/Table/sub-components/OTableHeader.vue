@@ -160,6 +160,20 @@ function keyResizeAttrs(header: any) {
   };
 }
 
+/** A column without a sort button has only its resize handle to carry the keys. */
+function resizeHandleAttrs(header: any) {
+  const { header: label, meta } = header.column.columnDef;
+  if (meta?.sortable) return {};
+  return {
+    ...keyResizeAttrs(header),
+    role: "separator",
+    tabindex: 0,
+    "aria-orientation": "vertical",
+    "aria-label": typeof label === "string" && label ? label : header.column.id,
+    "aria-valuenow": Math.round(header.column.getSize()),
+  };
+}
+
 const horizontalScroll = inject<{ value: boolean } | null>("o2TableHorizontalScroll", null);
 const boundedFillTable = inject<{ value: boolean } | null>("o2TableBoundedFill", null);
 const leftGutter = inject<{ value: number } | null>("o2TableLeftGutter", null);
@@ -989,10 +1003,11 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
         </div>
 
         <!-- Column resize handle -->
-        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drag handle; on a sortable column Shift+Left and Shift+Right on the sort button do the same -->
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drag handle; Shift+Left and Shift+Right resize from the sort button, or from the handle where a column has none -->
         <div
           v-if="header.column.getCanResize()"
-          class="resizer group/resizer absolute top-0 right-0 z-10 flex h-full w-1.25 cursor-col-resize touch-none items-center justify-end select-none"
+          v-bind="resizeHandleAttrs(header)"
+          class="resizer group/resizer focus-visible:bg-focus-ring-accent absolute top-0 right-0 z-10 flex h-full w-1.25 cursor-col-resize touch-none items-center justify-end outline-none select-none"
           :title="t('common.dragToResizeResetHint')"
           @dblclick="header.column.resetSize()"
           @mousedown.prevent.stop="startResize(header, $event)"
@@ -1413,10 +1428,11 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
             <OIcon name="tune" size="xs" class="opacity-50" />
           </button>
         </div>
-        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drag handle; on a sortable column Shift+Left and Shift+Right on the sort button do the same -->
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drag handle; Shift+Left and Shift+Right resize from the sort button, or from the handle where a column has none -->
         <div
           v-if="header.column.getCanResize()"
-          class="resizer group/resizer absolute top-0 right-0 z-10 flex h-full w-1.25 cursor-col-resize touch-none items-center justify-end select-none"
+          v-bind="resizeHandleAttrs(header)"
+          class="resizer group/resizer focus-visible:bg-focus-ring-accent absolute top-0 right-0 z-10 flex h-full w-1.25 cursor-col-resize touch-none items-center justify-end outline-none select-none"
           :title="t('common.dragToResizeResetHint')"
           @dblclick="header.column.resetSize()"
           @mousedown.prevent.stop="startResize(header, $event)"
