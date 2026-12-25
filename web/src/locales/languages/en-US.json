@@ -41023,7 +41023,11 @@
       "configExisting": "A rule already merges {labels} of this metric. To merge other labels, take that rule off the Applied list first.",
       "stepCopy": "Copy the YAML into your collector's configuration. Replace each {placeholder} with the names you use there.",
       "stepRestart": "Restart the collector.",
+      "stepAgents": "If agents send this metric straight to OpenObserve, point them at this collector instead.",
       "stepConfirm": "Click \"{button}\". The Applied tab then shows whether the merge works and what it saves.",
+      "gateway": "This draft changes one collector, usually your gateway, and merges only what goes through it. After you roll it out, point the agents that send this metric straight to OpenObserve at the gateway.",
+      "example": "Example configuration",
+      "draftSaved": "Saved as a Fleet draft and tracked under Applied. Publish and roll it out in Fleet, then point your agents at the gateway.",
       "checking": "Preparing the configuration…"
     },
     "subtitle": "Find unused, oversized and sensitive telemetry, and act on it",
