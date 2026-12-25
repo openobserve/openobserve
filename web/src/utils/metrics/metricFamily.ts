@@ -126,6 +126,13 @@ export const INTERNAL_FIELDS = new Set([
 
 const lower = (v?: string) => (typeof v === "string" ? v.trim().toLowerCase() : "");
 
+// The backend's fallback help is the stream name or its underscore-to-space form;
+// stored metadata can't be migrated, so both are recognised here.
+function isFallbackHelp(help: string | undefined, streamName: string): boolean {
+  const h = lower(help);
+  return !h || h === lower(streamName) || h === lower(streamName.replace(/_/g, " "));
+}
+
 /**
  * The backend's fallback metadata sets `help` to the stream's own name and
  * leaves `unit` empty. Anything richer than that came from a real exporter.
@@ -230,7 +237,10 @@ export function buildMetricFamilies(streams: MetricStream[]): {
       familyName,
       familyType: lower(source?.metrics_meta?.metric_type),
       metadataSource: authoritative ? "authoritative" : "fallback",
-      help: authoritative?.metrics_meta?.help ?? "",
+      help:
+        authoritative && !isFallbackHelp(authoritative.metrics_meta?.help, authoritative.name)
+          ? (authoritative.metrics_meta?.help ?? "")
+          : "",
       unit: authoritative?.metrics_meta?.unit ?? "",
       members: slots,
       perMemberHasData,
@@ -387,9 +397,7 @@ function cardFor(
     labels,
   });
 
-  // The backend's fallback help is the stream's own name; showing it would
-  // just repeat the card title.
-  const help = family?.help && family.help !== stream.name ? family.help : "";
+  const help = family && !isFallbackHelp(family.help, stream.name) ? family.help : "";
 
   return {
     name: stream.name,
