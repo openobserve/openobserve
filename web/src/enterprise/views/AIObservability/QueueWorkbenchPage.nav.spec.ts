@@ -145,6 +145,22 @@ describe("QueueWorkbenchPage item navigator", () => {
     expect(desktop.find('[data-test="ai-queue-workbench-nav-item-0"]').exists()).toBe(true);
   });
 
+  it("closes on a phone once an item is picked, and stays open on a desktop", async () => {
+    mockListItems.mockResolvedValue([item({ id: "a" }), item({ id: "b" })]);
+    const pickSecond = async (phone: boolean) => {
+      mobile.value = phone;
+      const wrapper = await mountPage();
+      (wrapper.vm as any).$.setupState.navCollapsed = false;
+      await flushPromises();
+      await wrapper.find('[data-test="ai-queue-workbench-nav-item-1"]').trigger("click");
+      await flushPromises();
+      mobile.value = false;
+      return wrapper.find('[data-test="ai-queue-workbench-nav-item-1"]').exists();
+    };
+    expect(await pickSecond(true)).toBe(false);
+    expect(await pickSecond(false)).toBe(true);
+  });
+
   it("leads with the input preview and demotes the target id", async () => {
     mockListItems.mockResolvedValue([
       item({ id: "a", refId: "trace-a", inputPreview: "How do I rotate keys?" }),

@@ -90,6 +90,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               {{ percent }}%
             </span>
+            <OButton
+              variant="outline"
+              size="icon-chip"
+              icon-left="keyboard-double-arrow-left"
+              class="shrink-0 md:hidden"
+              :aria-label="t('aiObservability.queues.workbench.collapseNav')"
+              data-test="ai-queue-workbench-nav-close"
+              @click="navCollapsed = true"
+            />
           </div>
           <OProgressBar :value="fraction" :variant="cleared ? 'success' : 'default'" size="sm" />
         </div>
@@ -106,7 +115,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :name="String(i)"
             class="min-h-6"
             :data-test="`ai-queue-workbench-nav-item-${i}`"
-            @click="selectItem(i)"
+            @click="pickItem(i)"
           >
             <!-- Preview first, id second: the reviewer needs to tell items apart
                  before opening them, and a bare target id cannot do that. -->
@@ -327,13 +336,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :data-test="`ai-queue-workbench-system-score-${ms.label}`"
                   >
                     <template #label>
-                      <OTruncatedText class="font-mono">{{ ms.label }}</OTruncatedText>
+                      <OTruncatedText class="block font-mono">{{ ms.label }}</OTruncatedText>
                     </template>
-                    <span class="flex min-w-0 items-baseline gap-2 text-xs">
-                      <span class="text-text-heading shrink-0 font-mono font-semibold">{{
+                    <span class="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs">
+                      <span class="text-text-heading min-w-0 font-mono font-semibold">{{
                         ms.value
                       }}</span>
-                      <ClampedReason v-if="ms.reasoning" :text="ms.reasoning" class="flex-1" />
+                      <ClampedReason
+                        v-if="ms.reasoning"
+                        :text="ms.reasoning"
+                        class="flex-1 basis-40"
+                      />
                       <span v-else class="text-text-secondary italic">{{
                         t("onlineEvals.traceScoreChip.noReasoning")
                       }}</span>
@@ -541,9 +554,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           v-for="s in a.scores"
                           :key="s.name"
                           variant="default-soft"
-                          class="text-2xs font-mono"
+                          class="text-2xs max-w-full font-mono"
                         >
-                          {{ s.name }} {{ s.value }}
+                          <OTruncatedText>{{ s.name }}</OTruncatedText> {{ s.value }}
                         </OTag>
                       </div>
                       <span class="text-text-secondary text-xs italic">
@@ -826,7 +839,8 @@ const detailLoading = ref(false);
 const submitting = ref(false);
 const currentIndex = ref(-1);
 // On a phone the navigator covers the item under review, so it starts closed.
-const navCollapsed = ref(useBreakpoint().isMobile.value);
+const { isMobile } = useBreakpoint();
+const navCollapsed = ref(isMobile.value);
 const priorExpanded = ref(false);
 const contextExpanded = ref(false);
 const currentSubmissionId = ref<string | null>(null);
@@ -1079,6 +1093,11 @@ function selectItem(index: number) {
   currentIndex.value = index;
   resetDraft();
   void loadCurrentItem();
+}
+
+function pickItem(index: number) {
+  selectItem(index);
+  if (isMobile.value) navCollapsed.value = true;
 }
 
 function firstPendingIndex(): number {

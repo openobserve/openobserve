@@ -14,7 +14,7 @@
     <div
       v-for="(message, index) in variant.messages"
       :key="message.id"
-      class="border-border-default rounded-default focus-within:border-input-border-focus group relative flex items-start gap-1.5 border px-1.5 py-1"
+      class="border-border-default rounded-default focus-within:border-input-border-focus group relative flex items-start gap-1.5 border px-1.5 py-1 max-md:flex-wrap"
       :class="[dragIndex === index ? 'opacity-50' : '', dropIndex === index ? 'border-accent' : '']"
       :draggable="canMove(index) && isDragArmed(message.id)"
       :data-test="`ai-playground-message-${message.role}`"
@@ -78,14 +78,14 @@
 
       <div
         v-if="message.readonly"
-        class="text-text-secondary min-w-0 flex-1 py-0.5 font-mono text-xs leading-relaxed wrap-break-word whitespace-pre-wrap"
+        class="text-text-secondary min-w-0 flex-1 py-0.5 font-mono text-xs leading-relaxed wrap-break-word whitespace-pre-wrap max-md:order-1 max-md:basis-full"
       >
         {{ message.content }}
         <OTooltip :content="t('aiObservability.playground.readonlyMessage')" />
       </div>
       <div
         v-if="!message.readonly"
-        class="min-w-0 flex-1"
+        class="min-w-0 flex-1 max-md:order-1 max-md:basis-full"
         :class="
           message.role === 'tool'
             ? 'grid grid-cols-1 gap-1.5 @min-[28rem]/variant:grid-cols-[minmax(7.5rem,12.5rem)_minmax(0,1fr)]'
@@ -161,7 +161,7 @@
         variant="ghost-muted"
         size="icon-xs"
         icon-left="close"
-        class="mt-0.5"
+        class="mt-0.5 max-md:ms-auto"
         :disabled="message.role === 'system'"
         focusable-unavailable
         :aria-label="t('aiObservability.playground.removeMessage')"
