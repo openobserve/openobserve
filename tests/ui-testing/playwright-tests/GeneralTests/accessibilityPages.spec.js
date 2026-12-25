@@ -19,8 +19,8 @@ const PAGES = [
     path: '/logs?stream_type=logs&stream=e2e_automate&period=6h&refresh=0&sql_mode=false',
     indicator: 'o2-table-row-0',
   },
-  { name: 'metrics', ...NAV_ROUTES.metrics },
-  { name: 'traces', ...NAV_ROUTES.traces, path: '/traces?stream=default&period=6h' },
+  { name: 'metrics', ...NAV_ROUTES.metrics, content: '[data-test^="metrics-explorer-card-details-"]' },
+  { name: 'traces', path: '/traces?stream=default&period=6h', indicator: 'o2-table-row-0' },
   { name: 'service graph', path: '/service-graph', indicator: 'service-graph-toolbar', ent: true },
   { name: 'dashboards', ...NAV_ROUTES.dashboards },
   { name: 'alerts', ...NAV_ROUTES.alertList },
@@ -52,10 +52,10 @@ test.describe('Page accessibility', () => {
   });
 
   for (const theme of THEMES) {
-    for (const { name, path, indicator, ent } of PAGES) {
+    for (const { name, path, indicator, content, ent } of PAGES) {
       test(`${name} has no violations in the ${theme} theme`, { tag: TAGS }, async () => {
         test.skip(Boolean(ent) && !(await a11y.isEnterprise()), `this build has no ${name} page`);
-        await a11y.open(theme, path, indicator);
+        await a11y.open(theme, path, indicator, content);
         await a11y.expectNoViolations(`${name} (${theme})`);
       });
     }

@@ -14,10 +14,11 @@ export class AccessibilityPage {
     return this.rail.isEnterprise();
   }
 
-  async open(theme, path, indicator) {
+  async open(theme, path, indicator, content) {
     await this.page.addInitScript((t) => localStorage.setItem('theme', t), theme);
     await this.rail.gotoWithRetry(path);
     await expect(this.rail.indicator({ indicator })).toBeVisible({ timeout: 60000 });
+    if (content) await expect(this.page.locator(content).first()).toBeVisible({ timeout: 60000 });
     await expect(this.page.locator('html')).toHaveClass(theme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
     await this.waitContentStable();
   }

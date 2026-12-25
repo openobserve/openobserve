@@ -1,9 +1,6 @@
 const WCAG_A_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 
-/**
- * Runs axe on the given selectors (the whole page by default).
- * A caller must check `passes` too: an empty page also reports no violations.
- */
+// A caller must check `passes` too: an empty page also reports no violations.
 async function axeScan(page, { include = ['body'], exclude = [], tags = WCAG_A_AA } = {}) {
   if (!(await page.evaluate(() => Boolean(window.axe)))) {
     await page.addScriptTag({ path: require.resolve('axe-core/axe.min.js') });

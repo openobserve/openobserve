@@ -575,7 +575,7 @@
 
   /* Trace tool-call "show calls" link. Its own step, not --color-text-link:
      that one is 600/400 per theme, this one is 500 in both. */
-  --color-thread-tool-link: var(--color-primary-600);
+  --color-thread-tool-link: var(--color-primary-700);
 
   /* Pagination (OPagination) */
   --color-pagination-item-text: var(--color-text-secondary);
@@ -2231,6 +2231,8 @@
   --color-section-accent-secondary: var(--color-section-accent-secondary);
   --color-bg-gray: var(--color-bg-gray);
   --color-cancel-query-bg: var(--color-cancel-query-bg);
+  --color-cancel-query-hover-bg: var(--color-cancel-query-hover-bg);
+  --color-cancel-query-active-bg: var(--color-cancel-query-active-bg);
   --color-cancel-query-foreground: var(--color-cancel-query-foreground);
   --color-card-glass-bg: var(--color-card-glass-bg);
   --color-card-glass-border: var(--color-card-glass-border);

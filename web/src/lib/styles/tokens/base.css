@@ -423,6 +423,8 @@
   --color-bg-gray: color-mix(in srgb, var(--color-theme-accent) 10%, rgb(237, 237, 237));
   --color-card-glass-border: rgba(0, 0, 0, 0.12);
   --color-cancel-query-bg: #cc3f3f;
+  --color-cancel-query-hover-bg: color-mix(in srgb, var(--color-cancel-query-bg) 90%, black);
+  --color-cancel-query-active-bg: color-mix(in srgb, var(--color-cancel-query-bg) 80%, black);
   /* White on both themes: the primary foreground turns dark in dark mode. */
   --color-cancel-query-foreground: var(--color-white);
   --color-highlight-bg: #e7e6e6; /* syntax-guide highlight chip (dark: #747474) */
