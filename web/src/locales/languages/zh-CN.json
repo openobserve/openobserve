@@ -19521,6 +19521,9 @@
       "notScoredYet": "尚未评分"
     },
     "traceDetails": {
+      "loadingBrowserData": "正在加载浏览器数据",
+      "showBrowserData": "显示浏览器数据",
+      "showBrowserDataHint": "将此链路的页面浏览、用户操作和浏览器请求添加到 span 中",
       "sessionId": "会话ID",
       "viewSession": "查看会话",
       "evaluate": "评估",
@@ -21083,6 +21086,8 @@
         "skip": "跳过",
         "submit": "完成并继续下一个",
         "submitted": "审核已提交",
+        "submitting": "正在保存审核…",
+        "rescore": "审核未保存。队列的评分设置已更改，部分评分已清除。请重新评分。",
         "submitError": "提交审核失败",
         "distill": {
           "title": "提炼到数据集",

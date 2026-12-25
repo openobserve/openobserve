@@ -19519,6 +19519,9 @@
       "notScoredYet": "Not scored yet"
     },
     "traceDetails": {
+      "loadingBrowserData": "กำลังโหลดข้อมูลเบราว์เซอร์",
+      "showBrowserData": "แสดงข้อมูลเบราว์เซอร์",
+      "showBrowserDataHint": "เพิ่มการดูหน้าเว็บ การกระทำของผู้ใช้ และคำขอของเบราว์เซอร์ในเทรซนี้ลงในสแปน",
       "sessionId": "Session ID",
       "viewSession": "ดูเซสชัน",
       "evaluate": "ประเมิน",
@@ -21081,6 +21084,8 @@
         "skip": "Skip",
         "submit": "เสร็จสิ้นและถัดไป",
         "submitted": "Review submitted",
+        "submitting": "กำลังบันทึกรีวิว…",
+        "rescore": "ยังไม่ได้บันทึกรีวิว การตั้งค่าคะแนนของคิวเปลี่ยนไป คะแนนบางส่วนจึงถูกล้าง โปรดให้คะแนนอีกครั้ง",
         "submitError": "Failed to submit review",
         "distill": {
           "title": "สกัดเป็นชุดข้อมูล",

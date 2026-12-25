@@ -19521,6 +19521,9 @@
       "notScoredYet": "Henüz puanlanmadı"
     },
     "traceDetails": {
+      "loadingBrowserData": "Tarayıcı verileri yükleniyor",
+      "showBrowserData": "Tarayıcı verilerini göster",
+      "showBrowserDataHint": "Bu izin sayfa görüntülemesini, kullanıcı eylemlerini ve tarayıcı isteklerini span'lere ekler",
       "sessionId": "Oturum ID",
       "viewSession": "Oturumu görüntüle",
       "evaluate": "Değerlendir",
@@ -21083,6 +21086,8 @@
         "skip": "Atla",
         "submit": "Tamamla ve sonraki",
         "submitted": "Değerlendirme gönderildi",
+        "submitting": "Değerlendirme kaydediliyor…",
+        "rescore": "Değerlendirme kaydedilmedi. Kuyruğun puan ayarları değiştiği için bazı puanlar silindi. Bunları yeniden puanlayın.",
         "submitError": "Değerlendirme gönderilemedi",
         "distill": {
           "title": "Veri kümesine damıt",

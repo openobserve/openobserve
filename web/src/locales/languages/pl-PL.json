@@ -19521,6 +19521,9 @@
       "notScoredYet": "Nie oceniono jeszcze"
     },
     "traceDetails": {
+      "loadingBrowserData": "Ładowanie danych przeglądarki",
+      "showBrowserData": "Pokaż dane przeglądarki",
+      "showBrowserDataHint": "Dodaje do spanów wyświetlenie strony, działania użytkownika i żądania przeglądarki z tego śladu",
       "sessionId": "ID sesji",
       "viewSession": "Wyświetl sesję",
       "evaluate": "Oceń",
@@ -21083,6 +21086,8 @@
         "skip": "Pomiń",
         "submit": "Zakończ i przejdź dalej",
         "submitted": "Recenzja wysłana",
+        "submitting": "Zapisywanie recenzji…",
+        "rescore": "Recenzja nie została zapisana. Ustawienia ocen w kolejce uległy zmianie, więc niektóre oceny wyczyszczono. Wystaw je ponownie.",
         "submitError": "Nie udało się wysłać recenzji",
         "distill": {
           "title": "Wyodrębnij do zbioru danych",

@@ -131,7 +131,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   ><span class="text-text-heading">{{ line.value }}</span>
                 </div>
               </template>
-              <template v-else>{{ formatToolPayload(toolArgs(tool)) }}</template>
+              <template v-else>{{ payloads.get(tool.span_id)?.argsText ?? "" }}</template>
             </div>
           </div>
           <div class="thread-tool-body__section" data-test="thread-tool-result">
@@ -207,15 +207,23 @@ const shown = ref(!props.collapsed);
 const expandedTools = ref<Set<string>>(new Set());
 const fullResults = ref<Set<string>>(new Set());
 
-// The first call, every failed call and every slow one open by default.
+let seenCallIds = new Set<string>();
 watch(
   () => props.toolCalls,
   (calls) => {
-    expandedTools.value = new Set(
-      calls
-        .filter((c, i) => i === 0 || c.span_status === "ERROR" || explain(c.span_id))
-        .map((c) => c.span_id),
-    );
+    const nextExpanded = new Set<string>();
+    const nextSeen = new Set<string>();
+    for (let i = 0; i < calls.length; i++) {
+      const c = calls[i];
+      nextSeen.add(c.span_id);
+      if (seenCallIds.has(c.span_id)) {
+        if (expandedTools.value.has(c.span_id)) nextExpanded.add(c.span_id);
+      } else if (i === 0 || c.span_status === "ERROR" || explain(c.span_id)) {
+        nextExpanded.add(c.span_id);
+      }
+    }
+    seenCallIds = nextSeen;
+    expandedTools.value = nextExpanded;
   },
   { immediate: true },
 );
@@ -236,41 +244,131 @@ function toolArgs(tool: any): unknown {
   return getInputRaw(tool) || tool.gen_ai_tool_call_arguments || tool.tool_args;
 }
 
+function renderPreviewValue(item: unknown, limit: number): string {
+  if (item === null || item === undefined) return String(item);
+  if (typeof item === "string") return JSON.stringify(item.slice(0, limit));
+  if (typeof item === "object") return Array.isArray(item) ? "[…]" : "{…}";
+  return String(item);
+}
+
+function boundedObjectPreview(value: unknown, limit = 512): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value !== "object") return String(value).slice(0, limit);
+  const parts: string[] = [];
+  let length = 0;
+  let truncated = false;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (length >= limit) {
+        truncated = true;
+        break;
+      }
+      const piece = renderPreviewValue(value[i], limit);
+      parts.push(piece);
+      length += piece.length + 2;
+    }
+    return `[${parts.join(", ")}${truncated ? ", …" : ""}]`;
+  }
+  const record = value as Record<string, unknown>;
+  for (const key in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    if (length >= limit) {
+      truncated = true;
+      break;
+    }
+    const piece = `${JSON.stringify(key)}: ${renderPreviewValue(record[key], limit)}`;
+    parts.push(piece);
+    length += piece.length + 2;
+  }
+  return `{${parts.join(", ")}${truncated ? ", …" : ""}}`;
+}
+
 function summaryLine(tool: any): string {
-  return formatToolPayload(toolArgs(tool)).replace(/\s+/g, " ").slice(0, 160);
+  const args = toolArgs(tool);
+  // Slice before trimming so huge leading/trailing strings are never copied in full.
+  const preview =
+    typeof args === "string" ? args.slice(0, 2048).trim() : boundedObjectPreview(args);
+  return preview.replace(/\s+/g, " ").slice(0, 160);
 }
 
 function resultPayload(tool: Record<string, unknown>): unknown {
   return getOutputRaw(tool) || tool.gen_ai_tool_call_result;
 }
 
-// Parsed once per call list, not on every render of every row.
-const payloads = computed(
-  () =>
-    new Map<string, { args?: PayloadLine[]; result?: PayloadLine[] }>(
-      shownCalls.value.map((tool) => [
-        tool.span_id,
-        { args: payloadLines(toolArgs(tool)), result: payloadLines(resultPayload(tool)) },
-      ]),
-    ),
-);
-
-function resultText(tool: any): string {
-  return (
-    formatToolPayload(resultPayload(tool)) ||
-    tool.status_message ||
-    // A call with no tool span never had a result recorded; it did not return nothing.
-    (tool.synthetic ? t("traces.threadToolCalls.noResult") : t("traces.threadToolCalls.empty"))
-  );
+interface ToolPayload {
+  args?: PayloadLine[];
+  argsText: string;
+  result?: PayloadLine[];
+  resultText: string;
+  resultPreview: string;
+  count: number;
 }
 
-function resultLines(tool: any): string[] {
-  return resultText(tool).split("\n");
+interface CachedToolPayload {
+  argsRaw: unknown;
+  resultRaw: unknown;
+  statusMessage: unknown;
+  synthetic: unknown;
+  payload: ToolPayload;
 }
+
+const payloadCache = new Map<string, CachedToolPayload>();
+
+const payloads = computed(() => {
+  const expanded = new Map<string, ToolPayload>();
+  const activeIds = new Set<string>();
+  for (const tool of shownCalls.value) {
+    activeIds.add(tool.span_id);
+    if (!expandedTools.value.has(tool.span_id)) continue;
+    const argsRaw = toolArgs(tool);
+    const resultRaw = resultPayload(tool);
+    const cached = payloadCache.get(tool.span_id);
+    if (
+      cached &&
+      cached.argsRaw === argsRaw &&
+      cached.resultRaw === resultRaw &&
+      cached.statusMessage === tool.status_message &&
+      cached.synthetic === tool.synthetic
+    ) {
+      expanded.set(tool.span_id, cached.payload);
+      continue;
+    }
+    const args = payloadLines(argsRaw);
+    const result = payloadLines(resultRaw);
+    const text = result
+      ? ""
+      : plainPayload(resultRaw) ||
+        tool.status_message ||
+        (tool.synthetic ? t("traces.threadToolCalls.noResult") : t("traces.threadToolCalls.empty"));
+    const textLines = result ? [] : text.split("\n");
+    const payload: ToolPayload = {
+      args,
+      argsText: args ? "" : plainPayload(argsRaw),
+      result,
+      resultText: text,
+      resultPreview:
+        textLines.length <= RESULT_LINES
+          ? text
+          : `${textLines.slice(0, RESULT_LINES).join("\n")}\n…`,
+      count: result ? payloadLineCount(result) : textLines.length,
+    };
+    payloadCache.set(tool.span_id, {
+      argsRaw,
+      resultRaw,
+      statusMessage: tool.status_message,
+      synthetic: tool.synthetic,
+      payload,
+    });
+    expanded.set(tool.span_id, payload);
+  }
+  for (const id of payloadCache.keys()) {
+    if (!activeIds.has(id)) payloadCache.delete(id);
+  }
+  return expanded;
+});
 
 function resultLineCount(tool: { span_id: string }): number {
-  const lines = payloads.value.get(tool.span_id)?.result;
-  return lines ? payloadLineCount(lines) : resultLines(tool).length;
+  return payloads.value.get(tool.span_id)?.count ?? 0;
 }
 
 function resultCut(tool: { span_id: string }): boolean {
@@ -283,9 +381,9 @@ function shownResultLines(spanId: string): PayloadLine[] {
 }
 
 function shownResult(tool: any): string {
-  const lines = resultLines(tool);
-  if (lines.length <= RESULT_LINES || fullResults.value.has(tool.span_id)) return lines.join("\n");
-  return `${lines.slice(0, RESULT_LINES).join("\n")}\n…`;
+  const payload = payloads.value.get(tool.span_id);
+  if (!payload) return "";
+  return fullResults.value.has(tool.span_id) ? payload.resultText : payload.resultPreview;
 }
 
 function showFullResult(spanId: string) {
@@ -306,27 +404,9 @@ function totalToolDuration(tools: any[]): number {
   return sum;
 }
 
-function formatToolPayload(value: unknown): string {
-  if (value == null) return "";
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (
-      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-      (trimmed.startsWith("[") && trimmed.endsWith("]"))
-    ) {
-      try {
-        return JSON.stringify(JSON.parse(trimmed), null, 2);
-      } catch {
-        // not JSON — fall through to raw string
-      }
-    }
-    return trimmed;
-  }
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
+// `payloadLines` is undefined only for text it could not read, so parsing it again cannot help.
+function plainPayload(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
 }
 </script>
 

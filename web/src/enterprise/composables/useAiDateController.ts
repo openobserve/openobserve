@@ -153,6 +153,7 @@ export function useAiDateController(opts: { defaultRelative?: string } = {}) {
     onDateChange,
     readFromUrl,
     writeToUrl,
+    selectionKey,
     DEFAULT_RELATIVE,
   };
 }

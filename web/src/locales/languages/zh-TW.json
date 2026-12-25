@@ -19516,6 +19516,9 @@
       "notScoredYet": "尚未評分"
     },
     "traceDetails": {
+      "loadingBrowserData": "正在載入瀏覽器資料",
+      "showBrowserData": "顯示瀏覽器資料",
+      "showBrowserDataHint": "將此追蹤的頁面瀏覽、使用者操作和瀏覽器請求加入 span 中",
       "sessionId": "工作階段 ID",
       "viewSession": "檢視工作階段",
       "evaluate": "評估",
@@ -21078,6 +21081,8 @@
         "skip": "跳過",
         "submit": "完成並前往下一筆",
         "submitted": "審核已提交",
+        "submitting": "正在儲存審核…",
+        "rescore": "審核未儲存。佇列的評分設定已變更，部分評分已清除。請重新評分。",
         "submitError": "提交審核失敗",
         "distill": {
           "title": "精煉至資料集",

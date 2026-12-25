@@ -19521,6 +19521,9 @@
       "notScoredYet": "Noch nicht bewertet"
     },
     "traceDetails": {
+      "loadingBrowserData": "Browserdaten werden geladen",
+      "showBrowserData": "Browserdaten anzeigen",
+      "showBrowserDataHint": "Fügt den Spans den Seitenaufruf, die Benutzeraktionen und die Browseranfragen dieses Trace hinzu",
       "sessionId": "Sitzungs-ID",
       "viewSession": "Sitzung anzeigen",
       "evaluate": "Bewerten",
@@ -21083,6 +21086,8 @@
         "skip": "Überspringen",
         "submit": "Abschließen & weiter",
         "submitted": "Bewertung übermittelt",
+        "submitting": "Bewertung wird gespeichert…",
+        "rescore": "Bewertung nicht gespeichert. Die Score-Einstellungen der Warteschlange haben sich geändert, daher wurden einige Scores gelöscht. Vergeben Sie sie erneut.",
         "submitError": "Bewertung konnte nicht übermittelt werden",
         "distill": {
           "title": "In Dataset destillieren",

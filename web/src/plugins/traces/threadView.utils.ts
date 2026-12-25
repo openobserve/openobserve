@@ -21,6 +21,8 @@
  * No Vue imports. No DOM. No vuex. Just data-in / data-out.
  */
 
+import { onQueryPurge } from "@/composables/query/queryClient";
+import { memoizePayload } from "./memoizePayload";
 import { raw } from "@/types/i18n";
 import type { TurnDetail, TurnMessage } from "./composables/useSessions";
 import { extractGenAiPartText, isSuppressedGenAiPartType } from "./genAiParts";
@@ -136,8 +138,20 @@ export type SpanKind = "llm_turn" | "tool_call" | "agent" | "root" | "other";
  * is the inner span).
  */
 export function hasLLMPayload(span: any): boolean {
-  const input = decodeAnyValue(getInputRaw(span));
-  if (input == null) return false;
+  const value = getInputRaw(span);
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === "null" || /^(?:\[\s*\]|\{\s*\})$/.test(trimmed)) return false;
+    // Quoted JSON strings can decode to whitespace, including escaped whitespace.
+    if (!trimmed.startsWith('"') || !trimmed.endsWith('"')) return true;
+    if (!trimmed.includes("\\")) return !/^"\s*"$/.test(trimmed);
+  }
+  // Only a quoted string gets here as text, and it is decoded with the messages.
+  return typeof value === "string" ? spanInput(span, value).hasContent : hasContent(value);
+}
+
+function hasContent(input: unknown): boolean {
+  if (input === null || input === undefined) return false;
   if (typeof input === "string") return input.trim().length > 0;
   if (Array.isArray(input)) return input.length > 0;
   if (typeof input === "object") return Object.keys(input).length > 0;
@@ -161,12 +175,13 @@ export function hasLLMPayload(span: any): boolean {
  */
 export const LLM_CALL_OPS = new Set(["chat", "text_completion", "generate_content", "embeddings"]);
 
+const LLM_TURN_OPS = new Set(["chat", "text_completion", "generate_content"]);
+const AGENT_OPS = new Set(["invoke_agent", "create_agent"]);
+
 export function classify(span: any): SpanKind {
   const obs = getOp(span);
-  const LLM_TURN_OPS = new Set(["chat", "text_completion", "generate_content"]);
   if (LLM_TURN_OPS.has(obs) && hasLLMPayload(span)) return "llm_turn";
   if (obs === "execute_tool") return "tool_call";
-  const AGENT_OPS = new Set(["invoke_agent", "create_agent"]);
   if (AGENT_OPS.has(obs)) return "agent";
   if (String(span?.span_kind || "") === "2" && !span?.reference_parent_span_id) {
     return "root";
@@ -209,13 +224,7 @@ export function safeParseJSON<T = unknown>(value: unknown): T | null {
   }
 }
 
-/**
- * Decode JSON-encoded OTEL AnyValue payloads while preserving scalar strings.
- */
-function decodeAnyValue(value: unknown): unknown {
-  if (value == null) return null;
-  if (typeof value !== "string") return value;
-
+function decodeString(value: string): unknown {
   const trimmed = value.trim();
   if (!trimmed) return null;
   try {
@@ -223,6 +232,17 @@ function decodeAnyValue(value: unknown): unknown {
   } catch {
     return value;
   }
+}
+
+const cachedDecode = memoizePayload(decodeString, {
+  maxEntryBytes: 32 * 1024,
+  maxTotalBytes: 8 * 1024 * 1024,
+  valueBytes: (_value, keyBytes) => keyBytes * 4,
+});
+
+function decodeAnyValue(value: unknown): unknown {
+  if (typeof value !== "string") return value ?? null;
+  return cachedDecode(value);
 }
 
 /** Map SDK role aliases (human, model, ai, function, developer) to the canonical union. */
@@ -401,7 +421,10 @@ function messageFromAnyValue(value: unknown, defaultRole: Role): Message | null 
 
 /** Out-of-array system prompts (Vertex, Gemini, Anthropic/Bedrock) become a system message. */
 export function messagesFromInput(raw: unknown): Message[] {
-  const parsed = decodeAnyValue(raw);
+  return decodedInputMessages(decodeAnyValue(raw));
+}
+
+function decodedInputMessages(parsed: unknown): Message[] {
   if (parsed == null) return [];
 
   const arr = resolveMessageArray(parsed);
@@ -446,7 +469,10 @@ export function messagesFromInput(raw: unknown): Message[] {
  * an array — promote the inner `content` into a single message.
  */
 export function messagesFromOutput(raw: unknown): Message[] {
-  const parsed = decodeAnyValue(raw);
+  return decodedOutputMessages(decodeAnyValue(raw));
+}
+
+function decodedOutputMessages(parsed: unknown): Message[] {
   if (parsed == null) return [];
 
   if (isRecord(parsed) && isRecord(parsed.content) && !("role" in parsed)) {
@@ -526,7 +552,10 @@ function toolCallFrom(value: UnknownRecord): ToolCallPart {
 
 /** The tool calls an LLM turn asked for, in order, one per id. */
 export function toolCallParts(raw: unknown): ToolCallPart[] {
-  const parsed = decodeAnyValue(raw);
+  return decodedToolCalls(decodeAnyValue(raw));
+}
+
+function decodedToolCalls(parsed: unknown): ToolCallPart[] {
   if (parsed == null) return [];
   const messages = resolveMessageArray(parsed);
   const out: ToolCallPart[] = [];
@@ -562,7 +591,7 @@ function withUnmatchedToolCalls(turnSpan: any, spans: any[]): any[] {
   const ids = new Set(spans.map((t) => String(t.gen_ai_tool_call_id ?? "")).filter(Boolean));
   // Spans without call ids cannot be matched to parts: trust the spans.
   if (spans.length && !ids.size) return spans;
-  const extra = toolCallParts(getOutputRaw(turnSpan))
+  const extra = spanToolCalls(turnSpan)
     // A call without a name has nothing to show on a card.
     .filter((c) => c.name && !ids.has(c.id) && (c.id || !spans.length))
     .map((c, i) => ({
@@ -624,17 +653,52 @@ export interface TraceGroup {
   errorCount: number;
 }
 
+/** Keeps what `project` makes of a span's payload for as long as the span; only strings need decoding. */
+function perSpan<T>(project: (payload: unknown) => T) {
+  let cache = new WeakMap<object, { payload: string; value: T }>();
+  // The trace store can hold a span past an org switch, and its entry would live as long.
+  onQueryPurge(() => {
+    cache = new WeakMap();
+  });
+  return (span: object, payload: unknown): T => {
+    if (typeof payload !== "string") return project(payload);
+    const cached = cache.get(span);
+    if (cached?.payload === payload) return cached.value;
+    const value = project(payload);
+    cache.set(span, { payload, value });
+    return value;
+  };
+}
+
+const spanInput = perSpan((payload) => {
+  const decoded = decodeAnyValue(payload);
+  return { messages: decodedInputMessages(decoded), hasContent: hasContent(decoded) };
+});
+const spanOutput = perSpan((payload) => {
+  const decoded = decodeAnyValue(payload);
+  return { messages: decodedOutputMessages(decoded), toolCalls: decodedToolCalls(decoded) };
+});
+
+/** `toolCallParts` of the span's own output, decoded once with its messages. */
+export function spanToolCalls(span: any): ToolCallPart[] {
+  return spanOutput(span, getOutputRaw(span)).toolCalls;
+}
+
 /** Tools fall back to a time-window match when SDKs flatten the parent chain. */
 export function buildTraceGroup(spans: any[]): TraceGroup | null {
   if (!spans.length) return null;
   const traceId = String(spans[0].trace_id || "");
 
-  const llmTurns = spans
-    .filter((s) => classify(s) === "llm_turn")
-    .sort((a, b) => Number(a.start_time) - Number(b.start_time));
+  const llmTurns: typeof spans = [];
+  const toolSpans: typeof spans = [];
+  for (const span of spans) {
+    const kind = classify(span);
+    if (kind === "llm_turn") llmTurns.push(span);
+    else if (kind === "tool_call") toolSpans.push(span);
+  }
   if (!llmTurns.length) return null;
+  llmTurns.sort((a, b) => Number(a.start_time) - Number(b.start_time));
 
-  const toolSpans = spans.filter((s) => classify(s) === "tool_call");
   const byParent = new Map<string, any[]>();
   for (const t of toolSpans) {
     const pid = String(t.reference_parent_span_id || "");
@@ -642,7 +706,7 @@ export function buildTraceGroup(spans: any[]): TraceGroup | null {
     byParent.get(pid)!.push(t);
   }
 
-  const inp0 = messagesFromInput(getInputRaw(llmTurns[0]));
+  const inp0 = spanInput(llmTurns[0], getInputRaw(llmTurns[0])).messages;
   const sys = inp0.find((m) => m.role === "system");
 
   const rootSpan = spans.find((s) => s.span_kind === "2" && !s.reference_parent_span_id);
@@ -689,7 +753,7 @@ export function buildTraceGroup(spans: any[]): TraceGroup | null {
     }
     if (i === 0) attached = [...leadingTools, ...attached];
 
-    const inputMessages = messagesFromInput(getInputRaw(turnSpan));
+    const inputMessages = i === 0 ? inp0 : spanInput(turnSpan, getInputRaw(turnSpan)).messages;
     const followupUsers: Message[] = [];
     for (const m of inputMessages) {
       if (m.role !== "user") continue;
@@ -705,7 +769,7 @@ export function buildTraceGroup(spans: any[]): TraceGroup | null {
       toolCalls: withUnmatchedToolCalls(turnSpan, attached).sort(
         (a, b) => Number(a.start_time) - Number(b.start_time),
       ),
-      assistant: messagesFromOutput(getOutputRaw(turnSpan)),
+      assistant: spanOutput(turnSpan, getOutputRaw(turnSpan)).messages,
       followupUsers,
     };
   });
@@ -794,7 +858,7 @@ export function buildTurnDetail(traceId: string, spans: any[]): TurnDetail {
       if (m) model = m;
     }
     if (!userMessage) {
-      const inputMsgs = messagesFromInput(sp.gen_ai_input_messages);
+      const inputMsgs = spanInput(sp, sp.gen_ai_input_messages).messages;
       for (let i = inputMsgs.length - 1; i >= 0; i--) {
         if (inputMsgs[i].role === "user" && inputMsgs[i].content) {
           userMessage = { role: "user", content: raw(inputMsgs[i].content) };
@@ -810,7 +874,7 @@ export function buildTurnDetail(traceId: string, spans: any[]): TurnDetail {
   // the earlier outputs are planning steps, the last one is the answer.
   let assistantMessage: TurnMessage | null = null;
   for (let s = chatSpans.length - 1; s >= 0; s--) {
-    const outputMsgs = messagesFromOutput(chatSpans[s].gen_ai_output_messages);
+    const outputMsgs = spanOutput(chatSpans[s], chatSpans[s].gen_ai_output_messages).messages;
     for (let i = outputMsgs.length - 1; i >= 0; i--) {
       if (outputMsgs[i].role === "assistant" && outputMsgs[i].content) {
         assistantMessage = { role: "assistant", content: raw(outputMsgs[i].content) };

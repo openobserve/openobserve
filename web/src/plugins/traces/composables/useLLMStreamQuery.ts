@@ -58,11 +58,7 @@ export function cancelQueriesOnServer(orgId: string, traceIds: string[]) {
   searchService.delete_running_queries(orgId, traceIds).catch(() => {});
 }
 
-/** True for the rejection of a request this module's `cancelAll` (or a caller's signal) aborted. */
-export function isCancelledRequest(error: unknown): boolean {
-  const name = (error as { name?: unknown } | null)?.name;
-  return name === "CanceledError" || name === "AbortError";
-}
+export { isCancelledRequest } from "@/utils/isCancelledRequest";
 
 /** SQL over the streaming search for the AI pages; `cancelAll` stops every query this instance started, in the query manager too with `cancelOnServer`. */
 export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {

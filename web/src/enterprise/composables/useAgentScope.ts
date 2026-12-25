@@ -25,7 +25,7 @@
 
 import { raw } from "@/types/i18n";
 
-import { computed, getCurrentInstance, provide, ref, watch } from "vue";
+import { computed, getCurrentInstance, onScopeDispose, provide, ref, watch } from "vue";
 import type { InjectionKey } from "vue";
 import { isAxiosError } from "axios";
 import type { LocationQuery, LocationQueryRaw } from "vue-router";
@@ -51,6 +51,9 @@ import { UNSET } from "./aiScopeOptions";
 export { UNSET };
 
 export type ScopeMode = "stream" | "agent";
+
+const activeOwnerByAgents = new WeakMap<Ref<GenAiAgentListItem[]>, number>();
+let nextAgentOwnerId = 0;
 
 /**
  * The Stream/Agent choice a user made with the toggle, shared by the four
@@ -322,6 +325,8 @@ export interface UseAgentScopeOptions {
   agents?: Ref<GenAiAgentListItem[]>;
   /** Module-scoped agentsLoaded ref, created locally when omitted. */
   agentsLoaded?: Ref<boolean>;
+  /** Org and window `agents` was loaded for (see `agentsLoadedFor`); module-scoped wherever `agents` is. */
+  agentsWindow?: Ref<string>;
   /** Module-scoped agents load error ref, created locally when omitted. */
   agentsError?: Ref<AgentsLoadError | null>;
   /**
@@ -349,6 +354,9 @@ export interface UseAgentScopeReturn {
   agentsLoadFailed: ComputedRef<boolean>;
   /** Loads the agents for the window; `force` (a user refresh) bypasses the query cache. */
   loadAgents: (start?: number, end?: number, force?: boolean) => Promise<void>;
+  /** Whether `agents` holds the list for this window (microseconds), not one left from another. */
+  agentsLoadedFor: (start: number, end: number) => boolean;
+  cancelAgents: () => void;
   /** The single selection ref. All-Agents shape defaults to ALL_AGENTS_VALUE. */
   activeAgent: Ref<string>;
   agentSelectOptions: ComputedRef<SelectOption[]>;
@@ -403,6 +411,7 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
   // whichever pair is in play.
   const agents = opts.agents ?? ref<GenAiAgentListItem[]>([]);
   const agentsLoaded = opts.agentsLoaded ?? ref(false);
+  const agentsWindow = opts.agentsWindow ?? ref("");
   const agentsError = opts.agentsError ?? ref<AgentsLoadError | null>(null);
   const availableStreams = opts.availableStreams ?? ref<string[]>([]);
 
@@ -711,6 +720,33 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
   // meanwhile lands before the caller decides anything from the list.
   let inFlight: { key: string; promise: Promise<void> } | null = null;
   let requestSequence = 0;
+  let currentOwnerId = 0;
+  function cancelAgents() {
+    requestSequence++;
+    if (currentOwnerId && activeOwnerByAgents.get(agents) === currentOwnerId) {
+      activeOwnerByAgents.delete(agents);
+    }
+    currentOwnerId = 0;
+    inFlight = null;
+  }
+  let disposed = false;
+  if (getCurrentInstance()) {
+    onScopeDispose(() => {
+      disposed = true;
+      cancelAgents();
+    });
+  }
+  function windowKey(org: string | undefined, start: number, end: number): string {
+    const bucket = quantizeRange(start, end);
+    return `${org}::${bucket.start}-${bucket.end}`;
+  }
+  function agentsLoadedFor(start: number, end: number): boolean {
+    return agentsLoaded.value && agentsWindow.value === windowKey(opts.orgId(), start, end);
+  }
+  async function runningRead(queryKey: readonly unknown[]): Promise<void> {
+    const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+    if (query && query.state.fetchStatus !== "idle") await query.promise?.catch(() => {});
+  }
   async function joinLatest(key: string): Promise<void> {
     for (let current = inFlight; current?.key === key; current = inFlight) {
       await current.promise;
@@ -721,30 +757,39 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
     const win = opts.getWindow();
     const startTime = start ?? win.start;
     const endTime = end ?? win.end;
-    if (!org || !startTime || !endTime) return;
+    if (disposed || !org || !startTime || !endTime) return;
+    const key = windowKey(org, startTime, endTime);
     // OSS has no agents API: an empty list keeps every page on its stream without a 404.
     if (!agentsApiAvailable()) {
       agents.value = [];
       agentsLoaded.value = true;
+      agentsWindow.value = key;
       return;
     }
-    const bucket = quantizeRange(startTime, endTime);
-    const key = `${org}::${bucket.start}-${bucket.end}`;
     const previous = inFlight?.key === key ? inFlight.promise : null;
     if (!force && previous) return joinLatest(key);
     const sequence = ++requestSequence;
-    // Only the latest window/org request owns the visible list and load state.
-    const superseded = () => sequence !== requestSequence || opts.orgId() !== org;
+    const ownerId = ++nextAgentOwnerId;
+    currentOwnerId = ownerId;
+    activeOwnerByAgents.set(agents, ownerId);
+    // Only the latest window/org owner may update shared module-scoped agent refs.
+    const superseded = () =>
+      sequence !== requestSequence ||
+      activeOwnerByAgents.get(agents) !== ownerId ||
+      opts.orgId() !== org;
     const promise = (async () => {
       try {
-        if (force && previous) await previous;
         const options = genAiAgentsQuery(org, startTime, endTime);
         if (force) {
+          // The running request may be one Cancel gave up, or another page's: joining it would show older agents.
+          await runningRead(options.queryKey);
+          if (superseded()) return;
           await queryClient.invalidateQueries({
             queryKey: options.queryKey,
             exact: true,
             refetchType: "none",
           });
+          if (superseded()) return;
         }
         const res = await queryClient.fetchQuery(options);
         if (superseded()) return;
@@ -776,7 +821,10 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
         agentsError.value = isAxiosError(e) && e.response?.status === 403 ? "forbidden" : "failed";
         if (allAgents) activeAgent.value = ALL_AGENTS_VALUE;
       } finally {
-        if (!superseded()) agentsLoaded.value = true;
+        if (!superseded()) {
+          agentsLoaded.value = true;
+          agentsWindow.value = key;
+        }
       }
     })().finally(() => {
       if (inFlight?.promise === promise) inFlight = null;
@@ -801,6 +849,8 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
     agentsError,
     agentsLoadFailed,
     loadAgents,
+    agentsLoadedFor,
+    cancelAgents,
     activeAgent,
     agentSelectOptions,
     streamSelectOptions,

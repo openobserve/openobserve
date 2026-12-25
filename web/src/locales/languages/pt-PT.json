@@ -19521,6 +19521,9 @@
       "notScoredYet": "Ainda sem pontuação"
     },
     "traceDetails": {
+      "loadingBrowserData": "A carregar dados do navegador",
+      "showBrowserData": "Mostrar dados do navegador",
+      "showBrowserDataHint": "Adiciona aos spans a visualização de página, as ações do utilizador e os pedidos do navegador deste rastreio",
       "sessionId": "ID da Sessão",
       "viewSession": "Ver sessão",
       "evaluate": "Avaliar",
@@ -21083,6 +21086,8 @@
         "skip": "Saltar",
         "submit": "Concluir e seguinte",
         "submitted": "Revisão enviada",
+        "submitting": "A guardar revisão…",
+        "rescore": "Revisão não guardada. As definições de pontuação da fila mudaram, pelo que algumas pontuações foram limpas. Pontue-as novamente.",
         "submitError": "Falha ao enviar revisão",
         "distill": {
           "title": "Destilar para conjunto de dados",

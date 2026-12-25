@@ -53,7 +53,7 @@ vi.mock("@/utils/zincutils", () => ({
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { IncompleteSearchError } from "@/utils/searchComplete";
-import { useLLMStreamQuery } from "./useLLMStreamQuery";
+import { isCancelledRequest, useLLMStreamQuery } from "./useLLMStreamQuery";
 import { budgetSpend, type BudgetDef } from "@/utils/alerts/aiBudgets";
 
 beforeEach(() => {
@@ -63,6 +63,21 @@ beforeEach(() => {
   mockConfig.isEnterprise = "false";
   // Reset config to default for every test
   mockStoreState.zoConfig.sql_base64_enabled = false;
+});
+
+describe("isCancelledRequest", () => {
+  it.each([
+    { name: "AbortError" },
+    { name: "CanceledError" },
+    { code: "ERR_CANCELED" },
+    { __CANCEL__: true },
+  ])("recognizes %o", (error) => {
+    expect(isCancelledRequest(error)).toBe(true);
+  });
+
+  it("keeps timeout failures visible", () => {
+    expect(isCancelledRequest({ code: "ECONNABORTED" })).toBe(false);
+  });
 });
 
 describe("useLLMStreamQuery — return shape", () => {

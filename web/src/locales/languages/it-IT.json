@@ -19521,6 +19521,9 @@
       "notScoredYet": "Non ancora valutato"
     },
     "traceDetails": {
+      "loadingBrowserData": "Caricamento dei dati del browser",
+      "showBrowserData": "Mostra i dati del browser",
+      "showBrowserDataHint": "Aggiunge agli span la visualizzazione della pagina, le azioni dell'utente e le richieste del browser di questa traccia",
       "sessionId": "ID sessione",
       "viewSession": "Visualizza sessione",
       "evaluate": "Valuta",
@@ -21083,6 +21086,8 @@
         "skip": "Salta",
         "submit": "Completa e vai al successivo",
         "submitted": "Revisione inviata",
+        "submitting": "Salvataggio della revisione…",
+        "rescore": "Revisione non salvata. Le impostazioni di punteggio della coda sono cambiate, quindi alcuni punteggi sono stati cancellati. Assegnali di nuovo.",
         "submitError": "Invio della revisione non riuscito",
         "distill": {
           "title": "Distilla nel dataset",

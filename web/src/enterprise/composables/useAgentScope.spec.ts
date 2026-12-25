@@ -14,6 +14,7 @@
 // invisible in practice for Behavior (first agent → non-empty source_stream).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { mount } from "@vue/test-utils";
 import { ref } from "vue";
 import type { Ref } from "vue";
 import type { LocationQuery } from "vue-router";
@@ -317,6 +318,47 @@ describe("useAgentScope — Shape 1 (allAgents:true, Sessions/LLM)", () => {
     },
   );
 
+  it("keeps the newer page's agents when an unmounted page's request lands late", async () => {
+    const shared = { agents: ref<GenAiAgentListItem[]>([]), agentsLoaded: ref(false) };
+    const mountScope = (start: number) => {
+      let scope!: ReturnType<typeof useAgentScope>;
+      const wrapper = mount({
+        setup() {
+          scope = useAgentScope({
+            filterMode: ref("agent"),
+            activeStream: ref(""),
+            orgId: () => "shared-refs-remount",
+            getWindow: () => ({ start, end: start + 60_000_000 }),
+            allAgents: true,
+            ...shared,
+            t,
+          });
+          return () => null;
+        },
+      });
+      return { wrapper, scope };
+    };
+    const old = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    const latest = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    listAgents.mockReturnValueOnce(old.promise).mockReturnValueOnce(latest.promise);
+    const first = mountScope(60_000_000);
+    const oldLoad = first.scope.loadAgents();
+    first.wrapper.unmount();
+    const second = mountScope(180_000_000);
+    const latestLoad = second.scope.loadAgents();
+    await vi.waitFor(() => expect(listAgents).toHaveBeenCalledTimes(2));
+
+    old.resolve({ agents: [agentA] });
+    await oldLoad;
+    expect(shared.agents.value).toEqual([]);
+    expect(shared.agentsLoaded.value).toBe(false);
+    latest.resolve({ agents: [agentB] });
+    await latestLoad;
+    expect(shared.agents.value).toEqual([agentB]);
+    expect(shared.agentsLoaded.value).toBe(true);
+    second.wrapper.unmount();
+  });
+
   it("refreshes after an in-flight cached load rather than reusing its response", async () => {
     const scope = useAgentScope({
       filterMode: ref("agent"),
@@ -335,6 +377,110 @@ describe("useAgentScope — Shape 1 (allAgents:true, Sessions/LLM)", () => {
     await Promise.all([initialLoad, refresh]);
     expect(listAgents).toHaveBeenCalledTimes(2);
     expect(scope.agents.value).toEqual([agentB]);
+  });
+
+  it("leaves another page's agent request alone when this page cancels", async () => {
+    const shared = {
+      agents: ref<GenAiAgentListItem[]>([]),
+      agentsLoaded: ref(false),
+      agentsWindow: ref(""),
+    };
+    const scopeFor = (start: number) =>
+      useAgentScope({
+        filterMode: ref("agent"),
+        activeStream: ref(""),
+        orgId: () => "cancel-on-another-page",
+        getWindow: () => ({ start, end: start + 60_000_000 }),
+        allAgents: true,
+        ...shared,
+        t,
+      });
+    const answer = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    listAgents.mockReturnValueOnce(new Promise(() => {})).mockReturnValueOnce(answer.promise);
+    const left = scopeFor(60_000_000);
+    void left.loadAgents();
+    const shown = scopeFor(180_000_000);
+    const load = shown.loadAgents();
+    await vi.waitFor(() => expect(listAgents).toHaveBeenCalledTimes(2));
+
+    left.cancelAgents();
+    answer.resolve({ agents: [agentB] });
+    await load;
+    expect(shared.agents.value).toEqual([agentB]);
+    expect(shown.agentsLoadedFor(180_000_000, 240_000_000)).toBe(true);
+  });
+
+  it.each(["cancelled by this page", "sent by another page"])(
+    "a forced refresh reads again after a request %s",
+    async (kind) => {
+      const scopeFor = () =>
+        useAgentScope({
+          filterMode: ref("agent"),
+          activeStream: ref(""),
+          orgId: () => `refresh-after-${kind}`,
+          getWindow: () => ({ start: 60_000_000, end: 120_000_000 }),
+          allAgents: true,
+          t,
+        });
+      const running = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+      listAgents.mockReturnValueOnce(running.promise).mockResolvedValueOnce({ agents: [agentB] });
+      const sender = scopeFor();
+      void sender.loadAgents();
+      sender.cancelAgents();
+      const shown = kind === "cancelled by this page" ? sender : scopeFor();
+      const refresh = shown.loadAgents(undefined, undefined, true);
+      running.resolve({ agents: [agentA] });
+      await refresh;
+      expect(listAgents).toHaveBeenCalledTimes(2);
+      expect(shown.agents.value).toEqual([agentB]);
+    },
+  );
+
+  it("shows the running request's agents when an ordinary load follows Cancel", async () => {
+    const scope = useAgentScope({
+      filterMode: ref("agent"),
+      activeStream: ref(""),
+      orgId: () => "load-after-cancel",
+      getWindow: () => ({ start: 60_000_000, end: 120_000_000 }),
+      allAgents: true,
+      t,
+    });
+    const running = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    listAgents.mockReturnValueOnce(running.promise);
+    void scope.loadAgents();
+    scope.cancelAgents();
+    const load = scope.loadAgents();
+    running.resolve({ agents: [agentA] });
+    await load;
+    expect(listAgents).toHaveBeenCalledTimes(1);
+    expect(scope.agents.value).toEqual([agentA]);
+  });
+
+  it("starts no request once its page is gone", async () => {
+    let scope!: ReturnType<typeof useAgentScope>;
+    const wrapper = mount({
+      setup() {
+        scope = useAgentScope({
+          filterMode: ref("agent"),
+          activeStream: ref(""),
+          orgId: () => "gone-before-forced",
+          getWindow: () => ({ start: 60_000_000, end: 120_000_000 }),
+          allAgents: true,
+          t,
+        });
+        return () => null;
+      },
+    });
+    const entry = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    listAgents.mockReturnValueOnce(entry.promise).mockResolvedValue({ agents: [agentB] });
+    const load = scope.loadAgents();
+    const forced = scope.loadAgents(undefined, undefined, true);
+    await vi.waitFor(() => expect(listAgents).toHaveBeenCalledTimes(1));
+    wrapper.unmount();
+    entry.resolve({ agents: [agentA] });
+    await Promise.all([load, forced]);
+    await scope.loadAgents(180_000_000, 240_000_000);
+    expect(listAgents).toHaveBeenCalledTimes(1);
   });
 
   it("the starter and joiners of a load wait for a forced refresh started after them", async () => {
