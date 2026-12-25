@@ -115,6 +115,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
             <AoConfidenceMeter v-if="band && !stepSlot" :band="band" :reason="bandReason" />
             <IssueSignal
+              v-if="!service"
               :stream="streams[0] ?? null"
               :anchor-us="item.finding.first_seen_at"
               :end-us="issueEndUs(item)"
@@ -124,7 +125,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="autoobserve-issue-chart"
             />
             <p
-              v-if="streams.length > 1"
+              v-if="!service && streams.length > 1"
               class="text-text-secondary text-xs"
               data-test="autoobserve-issue-chart-note"
             >
@@ -218,7 +219,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OButton>
           </OCardSection>
         </OCard>
-        <OCard variant="glass" data-test="autoobserve-issue-blast">
+        <OCard v-if="!service" variant="glass" data-test="autoobserve-issue-blast">
           <OCardSection role="header" dense>
             <OIcon name="hub" size="sm" class="text-text-secondary" />
             <OText variant="panel-title">{{ t("autoobserve.drawer.blastRadius") }}</OText>
@@ -266,7 +267,7 @@ import OTimeline from "@/lib/data/Timeline/OTimeline.vue";
 import OTimelineItem from "@/lib/data/Timeline/OTimelineItem.vue";
 import type { AutoObserveIncidentItem } from "@/services/autoobserve";
 import type { RcaBand } from "@/services/incidents";
-import { pagedFindingCopy } from "../insight/kindCopy";
+import { SERVICE_ERRORS_KIND, pagedFindingCopy } from "../insight/kindCopy";
 import AoConfidenceMeter from "./AoConfidenceMeter.vue";
 import CauseList from "./CauseList.vue";
 import NextStepLine from "./NextStepLine.vue";
@@ -330,6 +331,9 @@ const blast = computed(() => ({
   shown: props.streams.slice(0, BLAST_CHIPS),
   more: props.streams.length > BLAST_CHIPS ? more(props.streams.length - BLAST_CHIPS) : null,
 }));
+
+// The row chart and the blast radius read streams; a service finding is about its error rate.
+const service = computed(() => props.item.finding.kind === SERVICE_ERRORS_KIND);
 
 const flags = useContextFlags();
 

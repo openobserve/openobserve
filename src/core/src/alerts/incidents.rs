@@ -39,6 +39,8 @@ use config::{
 };
 use infra::table::alert_incidents::CaseLink;
 use o2_enterprise::enterprise::alerts::incidents::{crosses_service, place_dimensions};
+#[cfg(feature = "enterprise")]
+use o2_enterprise::enterprise::autoobserve::ports::ResolveOutcome;
 
 use crate::authz::unavailable::AuthzUnavailable;
 
@@ -98,6 +100,8 @@ const COHORT_IDS_SCANNED: u64 = 64;
 pub const FINDING_KIND_DIMENSION: &str = "autoobserve_finding";
 pub const FINDING_STREAM_TYPE_DIMENSION: &str = "stream_type";
 pub const FINDING_STREAM_NAME_DIMENSION: &str = "stream_name";
+/// Hidden: a service finding's engine entity id, which its stream and service cannot rebuild.
+pub const FINDING_ENTITY_DIMENSION: &str = "autoobserve_entity";
 /// Stored in `rca_off_reason` when `O2_INCIDENTS_RCA_ENABLED` (or incidents) is off.
 pub const RCA_OFF_DISABLED: &str = "rca_disabled";
 /// Stored when AI is off, no agent is set or the licence lacks AI (`rca_agent_available`).
@@ -581,6 +585,14 @@ pub struct FindingIncident {
     pub dims: HashMap<String, String>,
 }
 
+impl FindingIncident {
+    /// A service finding's service; a stream finding has none.
+    pub fn service(&self) -> Option<&str> {
+        let service = self.dimensions.get(config::meta::oncall::SERVICE_DIMENSION);
+        service.map(String::as_str)
+    }
+}
+
 /// What on-call routing did for a new incident: the record that paged, and what failed.
 #[cfg(feature = "enterprise")]
 pub(crate) struct RoutedIncident {
@@ -613,6 +625,7 @@ pub(crate) trait FindingPager: Send + Sync {
         incident_id: &str,
         title: &str,
         streams: &[(String, String)],
+        service: Option<&str>,
     ) -> RoutedIncident;
     async fn attach(&self, org_id: &str, record_id: &str, incident_id: &str) -> anyhow::Result<()>;
     /// The org's page budget; a failed read is an error, so the incident retries unheld.
@@ -655,6 +668,7 @@ impl FindingPager for OncallPager {
         incident_id: &str,
         title: &str,
         streams: &[(String, String)],
+        service: Option<&str>,
     ) -> RoutedIncident {
         let team = match autoobserve_page_team(org_id).await {
             Ok(team) => team,
@@ -667,10 +681,8 @@ impl FindingPager for OncallPager {
                 };
             }
         };
-        let dimensions = o2_enterprise::enterprise::autoobserve::page_routing::cohort_dimensions(
-            org_id, streams,
-        )
-        .await;
+        let dimensions =
+            crate::autoobserve::incidents::page_dimensions(org_id, streams, service).await;
         // Firing 1 only: a holder that lost its lease mid-route meets the subject's unique index.
         let started = o2_enterprise::enterprise::oncall::escalation::start_once_for_incident(
             org_id,
@@ -2982,12 +2994,14 @@ pub(crate) async fn budgeted_page(
 }
 
 /// Never empty: an open incident with no group values is joined by any later dimensional alert.
+/// `service` is a service finding's (service, engine entity id); a stream finding has neither.
 pub fn finding_dimensions(
     decision_kind: &str,
     stream_type: &str,
     stream_name: &str,
+    service: Option<(&str, &str)>,
 ) -> HashMap<String, String> {
-    HashMap::from([
+    let mut dims = HashMap::from([
         (
             FINDING_KIND_DIMENSION.to_string(),
             decision_kind.to_string(),
@@ -3000,7 +3014,15 @@ pub fn finding_dimensions(
             FINDING_STREAM_NAME_DIMENSION.to_string(),
             stream_name.to_string(),
         ),
-    ])
+    ]);
+    if let Some((service, entity_id)) = service {
+        dims.insert(
+            config::meta::oncall::SERVICE_DIMENSION.to_string(),
+            service.to_string(),
+        );
+        dims.insert(FINDING_ENTITY_DIMENSION.to_string(), entity_id.to_string());
+    }
+    dims
 }
 
 /// One member recovering doesn't end it; acknowledged, assigned and security cases close by hand.
@@ -3011,18 +3033,25 @@ pub async fn resolve_alert_firing(
     recover_alert_firing(event, muted, &ClusterIncidentTurns).await
 }
 
-/// The finding's firing at `triggered_at` recovered; true only if this call resolved it.
+/// What the recovery of the finding's firing at `triggered_at` did to the incident holding it.
 #[cfg(feature = "enterprise")]
 pub async fn resolve_finding_firing(
     org_id: &str,
     subject_id: &str,
     triggered_at: i64,
     recovered_at: i64,
-) -> Result<bool, anyhow::Error> {
+) -> Result<ResolveOutcome, anyhow::Error> {
     let turns = &ClusterIncidentTurns;
-    let (resolved, repairs) =
+    let recovery =
         recover_finding_firing(org_id, subject_id, triggered_at, recovered_at, turns).await?;
-    finished(resolved, repairs.as_ref())
+    let Some((resolved, repairs)) = recovery else {
+        return Ok(ResolveOutcome::NotFound);
+    };
+    Ok(if finished(resolved, repairs.as_ref())? {
+        ResolveOutcome::Resolved
+    } else {
+        ResolveOutcome::Kept
+    })
 }
 
 /// The on-call recovery a muted [resolve_alert_firing] skipped, over the recent resolved incidents.
@@ -4944,16 +4973,19 @@ impl Correlation {
     }
 }
 
+/// A finding's incident pages through AutoObserve, so a joining alert would never page its team.
 fn candidate_can_join(stored: &serde_json::Value, incoming: &HashMap<String, String>) -> bool {
     use config::meta::alerts::incidents::DimensionRelationship;
 
-    let dimensions = serde_json::from_value(stored.clone()).unwrap_or_default();
-    matches!(
-        DimensionRelationship::check(&dimensions, incoming),
-        DimensionRelationship::Equal
-            | DimensionRelationship::NewIsSubset
-            | DimensionRelationship::NewIsSuperset
-    )
+    let dimensions: HashMap<String, String> =
+        serde_json::from_value(stored.clone()).unwrap_or_default();
+    !dimensions.contains_key(FINDING_KIND_DIMENSION)
+        && matches!(
+            DimensionRelationship::check(&dimensions, incoming),
+            DimensionRelationship::Equal
+                | DimensionRelationship::NewIsSubset
+                | DimensionRelationship::NewIsSuperset
+        )
 }
 
 /// Beyond dimensions: a member always rejoins; anyone else needs stored dimensions and the window.
@@ -5364,7 +5396,8 @@ async fn settle_resolution(
     )
 }
 
-/// [resolve_finding_firing] with what the resolve's follow-up steps did, when it reached them.
+/// [resolve_finding_firing] with what the resolve's follow-up steps did; None when no incident
+/// holds the firing.
 #[cfg(feature = "enterprise")]
 async fn recover_finding_firing(
     org_id: &str,
@@ -5372,28 +5405,36 @@ async fn recover_finding_firing(
     triggered_at: i64,
     recovered_at: i64,
     turns: &dyn IncidentTurns,
-) -> Result<(bool, Option<Repairs>), anyhow::Error> {
+) -> Result<Option<(bool, Option<Repairs>)>, anyhow::Error> {
     let held =
         infra::table::alert_incidents::find_incident_with_firing(org_id, subject_id, triggered_at)
             .await?;
     let Some(incident) = held else {
-        return Ok((false, None));
+        return Ok(None);
     };
     let (id, at) = (&incident.id, recovered_at);
     let onset = Some(triggered_at);
     let done = resolve_firing(org_id, id, subject_id, at, false, onset, turns).await?;
     if matches!(done.incident, IncidentAfter::Owned) && quiet_enabled() {
-        note_kept_open(org_id, id, recovered_at, turns).await;
+        let kind = incident.group_values.get(FINDING_KIND_DIMENSION);
+        let kind = kind.and_then(|k| k.as_str());
+        note_kept_open(org_id, id, recovered_at, kind, turns).await;
     }
-    Ok(done.outcome())
+    Ok(Some(done.outcome()))
 }
 
 /// Z3's note, under the incident's turn so recoveries landing together write it once; only logged.
 #[cfg(feature = "enterprise")]
-async fn note_kept_open(org_id: &str, id: &str, back: i64, turns: &dyn IncidentTurns) {
+async fn note_kept_open(
+    org_id: &str,
+    id: &str,
+    back: i64,
+    kind: Option<&str>,
+    turns: &dyn IncidentTurns,
+) {
     let noted = async {
         let turn = turns.take(org_id, id).await?;
-        let noted = crate::autoobserve::incidents::note_kept_open(org_id, id, back).await;
+        let noted = crate::autoobserve::incidents::note_kept_open(org_id, id, back, kind).await;
         turn.end().await;
         noted
     };
@@ -5487,7 +5528,8 @@ async fn correlate_finding(
         evaluated_severity: None,
         title_inputs: None,
         labels: None,
-        case_title: None,
+        // The finding title already names its service; the alert title would add " on <service>".
+        case_title: Some(f.title.clone()),
         siem_case_window: None,
         case_options: None,
         security_case: false,
@@ -5570,7 +5612,13 @@ async fn finish_finding_incident(
         None => {
             turn.held("paging")?;
             let routed = pager
-                .route(&f.org_id, incident_id, &f.page_title, &f.streams)
+                .route(
+                    &f.org_id,
+                    incident_id,
+                    &f.page_title,
+                    &f.streams,
+                    f.service(),
+                )
                 .await;
             if let Some(e) = routed.error {
                 return Err(e);
@@ -5719,7 +5767,9 @@ async fn cohort_of(f: &FindingIncident, now: i64) -> Result<CohortLookup, anyhow
         ) else {
             return false;
         };
+        // Services sharing a trace stream share its dims, so each needs its own incident and page.
         dim(FINDING_KIND_DIMENSION) == f.dimensions.get(FINDING_KIND_DIMENSION).map(String::as_str)
+            && dim(config::meta::oncall::SERVICE_DIMENSION) == f.service()
             && compatible(&stream_dimensions(&records, t, n), &f.dims)
     };
     let newest =
@@ -5846,7 +5896,7 @@ fn cohort_title_of(
         o2_enterprise::enterprise::autoobserve::plugins::stream::cohort_title(
             dim(FINDING_KIND_DIMENSION)?,
             dim(FINDING_STREAM_TYPE_DIMENSION)?,
-            dim(FINDING_STREAM_NAME_DIMENSION)?,
+            dim(config::meta::oncall::SERVICE_DIMENSION).or(dim(FINDING_STREAM_NAME_DIMENSION))?,
             members.len(),
         ),
     )
@@ -9899,6 +9949,7 @@ mod tests {
                 incident_id: &str,
                 title: &str,
                 streams: &[(String, String)],
+                _service: Option<&str>,
             ) -> RoutedIncident {
                 self.state
                     .lock()
@@ -10040,7 +10091,7 @@ mod tests {
                 org_id: org_id.to_string(),
                 subject_id: "autoobserve:finding-a".to_string(),
                 title: TITLE.to_string(),
-                dimensions: finding_dimensions("stream_silence", "logs", "checkout"),
+                dimensions: finding_dimensions("stream_silence", "logs", "checkout", None),
                 triggered_at: at,
                 streams: vec![("logs".to_string(), "checkout".to_string())],
                 page_title: TITLE.to_string(),
@@ -10058,7 +10109,7 @@ mod tests {
                 org_id: org_id.to_string(),
                 subject_id: format!("autoobserve:{kind}-{name}"),
                 title: title.clone(),
-                dimensions: finding_dimensions(kind, "logs", &name),
+                dimensions: finding_dimensions(kind, "logs", &name, None),
                 triggered_at: at,
                 streams: vec![("logs".to_string(), name)],
                 page_title: title,
@@ -10219,7 +10270,11 @@ mod tests {
                 let resolved = resolve_finding_firing(&org, &a.subject_id, a.triggered_at, back)
                     .await
                     .unwrap();
-                assert!(!resolved, "the other member is still stopped");
+                assert_eq!(
+                    resolved,
+                    ResolveOutcome::Kept,
+                    "the other member is still stopped"
+                );
                 infra::table::alert_incidents::acknowledge(&org, &first, PERSON)
                     .await
                     .unwrap();
@@ -10518,7 +10573,7 @@ mod tests {
                 let f = stop(&org, 0);
                 let id = open(&f, &Pager::default()).await.unwrap();
                 let routed = OncallPager
-                    .route(&org, &id, &f.page_title, &f.streams)
+                    .route(&org, &id, &f.page_title, &f.streams, f.service())
                     .await;
                 assert!(routed.error.is_none(), "case {n}: {:?}", routed.error);
                 let want = if to_paging_team { &ao.id } else { &sre.id };
@@ -10564,7 +10619,7 @@ mod tests {
             let f = stop(&org, 0);
             let id = open(&f, &pager).await.unwrap();
             let routed = OncallPager
-                .route(&org, &id, &f.page_title, &f.streams)
+                .route(&org, &id, &f.page_title, &f.streams, f.service())
                 .await;
             assert!(routed.error.is_none(), "{:?}", routed.error);
             let record = routed.record.expect("on-call keeps a teamless record");
@@ -10578,6 +10633,66 @@ mod tests {
             assert_eq!(pages[&id].outcome, PageOutcome::Unrouted);
             assert_eq!(pages[&id].team_id, None);
             assert_eq!(pages[&id].team_name, None);
+        }
+
+        #[tokio::test]
+        async fn a_service_page_on_a_shared_trace_stream_routes_by_its_service() {
+            use config::meta::oncall::SERVICE_DIMENSION;
+
+            use crate::autoobserve::incidents::{PAGE_PENDING_US, PageOutcome};
+
+            let _db = store().await;
+            let (org, pager) = (new_org(), Pager::default());
+            for service in ["checkout", "billing"] {
+                let record = infra::table::service_streams::ServiceRecord {
+                    id: config::ider::generate(),
+                    org_id: org.clone(),
+                    service_name: service.to_string(),
+                    set_id: "default".to_string(),
+                    disambiguation: serde_json::json!({}),
+                    all_dimensions: serde_json::json!({}),
+                    logs_streams: serde_json::json!([]),
+                    traces_streams: serde_json::json!(["default"]),
+                    metrics_streams: serde_json::json!([]),
+                    profiles_streams: serde_json::json!([]),
+                    field_name_mapping: None,
+                    last_seen: 1,
+                };
+                let _stored = infra::table::service_streams::put(&org, record, 100)
+                    .await
+                    .unwrap();
+            }
+            let team = infra::table::oncall_teams::create(&org, "checkout", "UTC", None)
+                .await
+                .unwrap();
+            let owned = HashMap::from([(SERVICE_DIMENSION.to_string(), "checkout".to_string())]);
+            infra::table::oncall_ownership::create(&org, &team.id, owned)
+                .await
+                .unwrap();
+            age_teams(&org, 2 * PAGE_PENDING_US).await;
+            let entity = Some(("checkout", "default/checkout"));
+            let f = FindingIncident {
+                dimensions: finding_dimensions("service_errors", "traces", "default", entity),
+                streams: vec![("traces".to_string(), "default".to_string())],
+                ..member(&org, "service_errors", 0, ONSET)
+            };
+            let id = open(&f, &pager).await.unwrap();
+            age(&id, 0, PAGE_PENDING_US + 60_000_000).await;
+            assert_eq!(
+                pages_of(&org, true).await[&id].outcome,
+                PageOutcome::Failed,
+                "its service's team would take it, so it is not unrouted"
+            );
+            let routed = OncallPager
+                .route(&org, &id, &f.page_title, &f.streams, f.service())
+                .await;
+            assert!(routed.error.is_none(), "{:?}", routed.error);
+            let paged = routed.record.and_then(|r| r.team_id);
+            assert_eq!(
+                paged,
+                Some(team.id),
+                "its service names the team the shared stream cannot"
+            );
         }
 
         #[tokio::test]
@@ -10880,8 +10995,23 @@ mod tests {
                 .await
                 .unwrap();
             assert_ne!(drop, unscoped, "another kind");
-            assert_eq!(incidents_of(&org).await.len(), 4);
-            assert_eq!(pager.pages(), 4);
+            let entity = Some(("s7", "default/s7"));
+            let errors = FindingIncident {
+                dimensions: finding_dimensions("service_errors", "traces", "default", entity),
+                ..member(&org, "service_errors", 7, ONSET)
+            };
+            let errors = open(&errors, &pager).await.unwrap();
+            assert_ne!(errors, drop, "another kind");
+            assert_eq!(title_of(&org, &errors).await, "s7 error rate rose sharply");
+            let entity = Some(("s8", "default/s8"));
+            let other = FindingIncident {
+                dimensions: finding_dimensions("service_errors", "traces", "default", entity),
+                ..member(&org, "service_errors", 8, ONSET)
+            };
+            let other = open(&other, &pager).await.unwrap();
+            assert_ne!(other, errors, "another service on the same trace stream");
+            assert_eq!(incidents_of(&org).await.len(), 6);
+            assert_eq!(pager.pages(), 6);
         }
 
         #[tokio::test]
@@ -10899,7 +11029,12 @@ mod tests {
                         .await
                         .unwrap();
                 let last = i == members.len() - 1;
-                assert_eq!(resolved, last, "member {i}");
+                let want = if last {
+                    ResolveOutcome::Resolved
+                } else {
+                    ResolveOutcome::Kept
+                };
+                assert_eq!(resolved, want, "member {i}");
                 let want = if last { "resolved" } else { "open" };
                 assert_eq!(status(&org, &id).await, want, "after member {i}");
             }
@@ -10920,7 +11055,7 @@ mod tests {
                 let resolved = resolve_finding_firing(&org, &m.subject_id, m.triggered_at, BACK)
                     .await
                     .unwrap();
-                assert!(!resolved, "a human's to close");
+                assert_eq!(resolved, ResolveOutcome::Kept, "a human's to close");
             }
             assert_eq!(status(&org, &id).await, "acknowledged");
         }
@@ -11722,7 +11857,7 @@ mod tests {
         async fn kept_open_notes(org_id: &str, id: &str) -> usize {
             use config::meta::alerts::incidents::IncidentEventType;
 
-            let line = crate::autoobserve::incidents::kept_open_line(BACK);
+            let line = crate::autoobserve::incidents::kept_open_line(BACK, Some("stream_silence"));
             infra::table::incident_events::get(org_id, id)
                 .await
                 .unwrap()
@@ -11746,14 +11881,18 @@ mod tests {
                     .await;
             assert_eq!(
                 resolved.unwrap(),
-                (true, Some(unmuted())),
+                Some((true, Some(unmuted()))),
                 "resolved here, unmuted"
             );
             assert_eq!(status(&org, &id).await, "resolved");
             assert_eq!(links_resolved_at(&id).await, [Some(BACK)]);
             assert!(resolved_by_system(&org, &id).await);
             let again = resolve_finding_firing(&org, &f.subject_id, ONSET, BACK + QUARTER_HOUR);
-            assert!(!again.await.unwrap(), "already resolved");
+            assert_eq!(
+                again.await.unwrap(),
+                ResolveOutcome::Kept,
+                "already resolved"
+            );
             assert_eq!(
                 links_resolved_at(&id).await,
                 [Some(BACK)],
@@ -11774,10 +11913,14 @@ mod tests {
             let again =
                 recover_finding_firing(&org, &f.subject_id, ONSET, BACK, &ClusterIncidentTurns)
                     .await;
-            assert_eq!(again.unwrap(), (false, Some(unmuted())));
+            assert_eq!(again.unwrap(), Some((false, Some(unmuted()))));
             assert_eq!(links_resolved_at(&id).await, [Some(BACK)]);
             let told = resolve_finding_firing(&org, &f.subject_id, ONSET, BACK).await;
-            assert!(!told.unwrap(), "resolved before this call");
+            assert_eq!(
+                told.unwrap(),
+                ResolveOutcome::Kept,
+                "resolved before this call"
+            );
             let events = infra::table::incident_events::get(&org, &id).await.unwrap();
             assert_eq!(
                 events
@@ -11860,7 +12003,8 @@ mod tests {
                     reopen.await
                 };
                 let (recovered, reopened) = tokio::join!(recovery, person);
-                assert_eq!(recovered.unwrap(), (!repair, Some(unmuted())), "{case}");
+                let want = Some((!repair, Some(unmuted())));
+                assert_eq!(recovered.unwrap(), want, "{case}");
                 assert_eq!(reopened.unwrap().status.to_string(), "open", "{case}");
                 assert_eq!(status(&org, &id).await, "open", "{case}");
                 assert_eq!(
@@ -11926,7 +12070,8 @@ mod tests {
             let closed = closed.expect("on-call's close takes no turn, so it cannot deadlock");
             assert_eq!(closed.unwrap().status, "resolved");
             turn.end().await;
-            assert!(!recovery.await.unwrap(), "on-call resolved it first");
+            let kept = recovery.await.unwrap();
+            assert_eq!(kept, ResolveOutcome::Kept, "on-call resolved it first");
             assert_eq!(
                 status_events(&org, &id).await,
                 ["resolved"],
@@ -11967,7 +12112,7 @@ mod tests {
                 let again = recover_finding_firing(&org, &f.subject_id, ONSET, BACK, turns).await;
                 assert_eq!(
                     again.unwrap(),
-                    (false, None),
+                    Some((false, None)),
                     "{case}: no follow-up step ran"
                 );
                 let row = infra::table::alert_incidents::get_rw(&org, &id)
@@ -12106,7 +12251,7 @@ mod tests {
                 if primary_resolved {
                     assert_eq!(
                         told.unwrap(),
-                        (false, Some(off())),
+                        Some((false, Some(off()))),
                         "{case}: repaired unmuted"
                     );
                     assert!(primary_resolved_by_system(&org, &id).await, "{case}");
@@ -12115,7 +12260,8 @@ mod tests {
                         oncall: OncallRecovery::Muted,
                         failed: Vec::new(),
                     };
-                    assert_eq!(told.unwrap(), (true, Some(muted)), "{case}: resolved muted");
+                    let want = Some((true, Some(muted)));
+                    assert_eq!(told.unwrap(), want, "{case}: resolved muted");
                     assert!(!primary_resolved_by_system(&org, &id).await, "{case}");
                 }
                 assert_eq!(status(&org, &id).await, "resolved", "{case}");
@@ -12164,12 +12310,12 @@ mod tests {
                     .await
                     .unwrap();
                 let resolved = resolve_finding_firing(&org, &f.subject_id, ONSET, BACK).await;
-                assert!(!resolved.unwrap(), "{column:?}");
+                assert_eq!(resolved.unwrap(), ResolveOutcome::Kept, "{column:?}");
                 assert_ne!(status(&org, &id).await, "resolved", "{column:?}");
                 assert_eq!(links_resolved_at(&id).await, [Some(BACK)], "{column:?}");
                 assert!(!resolved_by_system(&org, &id).await, "{column:?}");
                 let again = resolve_finding_firing(&org, &f.subject_id, ONSET, BACK).await;
-                assert!(!again.unwrap(), "{column:?}");
+                assert_eq!(again.unwrap(), ResolveOutcome::Kept, "{column:?}");
                 let notes = kept_open_notes(&org, &id).await;
                 assert_eq!(notes, usize::from(quiet), "{column:?} quiet {quiet}: once");
             }
@@ -12186,7 +12332,12 @@ mod tests {
                 .await
                 .unwrap();
             let resolved = resolve_finding_firing(&org, &f.subject_id, ONSET, BACK).await;
-            assert!(!resolved.unwrap(), "a case is an analyst's to close");
+            let kept = resolved.unwrap();
+            assert_eq!(
+                kept,
+                ResolveOutcome::Kept,
+                "a case is an analyst's to close"
+            );
             assert_eq!(links_resolved_at(&id).await, [Some(BACK)]);
             assert_ne!(status(&org, &id).await, "resolved");
             assert!(!resolved_by_system(&org, &id).await);
@@ -12205,7 +12356,8 @@ mod tests {
                 (other.as_str(), f.subject_id.as_str(), ONSET),
             ] {
                 let resolved = resolve_finding_firing(org_id, subject, at, BACK).await;
-                assert!(!resolved.unwrap(), "{org_id} {subject} {at}");
+                let found = resolved.unwrap();
+                assert_eq!(found, ResolveOutcome::NotFound, "{org_id} {subject} {at}");
             }
             assert_eq!(links_resolved_at(&id).await, [None]);
             assert_ne!(status(&org, &id).await, "resolved");
@@ -12221,7 +12373,7 @@ mod tests {
             assert_eq!(open(&later, &pager).await.unwrap(), id);
             let resolved =
                 resolve_finding_firing(&org, &later.subject_id, later.triggered_at, BACK).await;
-            assert!(resolved.unwrap());
+            assert_eq!(resolved.unwrap(), ResolveOutcome::Resolved);
             assert_eq!(links_resolved_at(&id).await, [Some(BACK), Some(BACK)]);
             assert_eq!(status(&org, &id).await, "resolved");
         }
@@ -12248,6 +12400,7 @@ mod tests {
                 action: ActionKind::Investigate,
                 signal_at: ONSET,
                 peers: Vec::new(),
+                details: std::collections::BTreeMap::new(),
             };
             let f = finding_incident(&page_subject(&request).unwrap(), &org, &[]);
             let id = open(&f, &pager).await.unwrap();
@@ -12260,7 +12413,7 @@ mod tests {
             };
             let subject = recovery_subject(&recovery);
             let resolved = resolve_finding_firing(&org, &subject, ONSET, BACK).await;
-            assert!(resolved.unwrap());
+            assert_eq!(resolved.unwrap(), ResolveOutcome::Resolved);
             assert_eq!(status(&org, &id).await, "resolved");
         }
     }
@@ -14152,7 +14305,7 @@ mod tests {
     fn finding_dims_never_absorb_or_are_absorbed_by_an_alert() {
         use config::meta::alerts::incidents::DimensionRelationship;
 
-        let ours = finding_dimensions("stream_silence", "logs", "checkout");
+        let ours = finding_dimensions("stream_silence", "logs", "checkout", None);
         assert_eq!(ours.len(), 3);
         assert_eq!(ours[FINDING_KIND_DIMENSION], "stream_silence");
         assert_eq!(ours[FINDING_STREAM_TYPE_DIMENSION], "logs");
@@ -14161,6 +14314,27 @@ mod tests {
         assert_eq!(
             DimensionRelationship::check(&ours, &alert),
             DimensionRelationship::PartialOverlap
+        );
+        let entity = "default/gateway@k8s:prod-eu/shop";
+        let service = finding_dimensions(
+            "service_errors",
+            "traces",
+            "default",
+            Some(("gateway", entity)),
+        );
+        assert_eq!(service.len(), 5);
+        assert_eq!(service["service"], "gateway");
+        assert_eq!(service[FINDING_ENTITY_DIMENSION], entity);
+        assert_eq!(
+            DimensionRelationship::check(&service, &alert),
+            DimensionRelationship::Incompatible,
+            "another service's alert never joins a service finding"
+        );
+        let same = HashMap::from([("service".to_string(), "gateway".to_string())]);
+        assert!(candidate_can_join(&serde_json::json!(same), &same));
+        assert!(
+            !candidate_can_join(&serde_json::json!(service), &same),
+            "a same-service alert, a subset of the finding's dims, stays out of its incident"
         );
         assert_eq!(
             DimensionRelationship::check(&ours, &HashMap::new()),

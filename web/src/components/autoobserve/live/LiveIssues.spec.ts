@@ -204,8 +204,10 @@ describe("LiveIssues", () => {
     expect(w.get(sel("cause")).text()).toContain("search (logs) has received much less data");
   });
 
-  it("each row hands its lead stream to the shared signal chart, live only while open", async () => {
-    api.mockResolvedValue(page([at(4, 1, "inc-open"), at(2, 2, "inc-done")]));
+  it("each stream row hands its lead stream to the shared signal chart, live only while open", async () => {
+    const svc = at(4, 3, "inc-svc");
+    svc.finding = { ...svc.finding, kind: "service_errors", stream_type: "traces" };
+    api.mockResolvedValue(page([at(4, 1, "inc-open"), at(2, 2, "inc-done"), svc]));
     const w = mountTable();
     await loaded();
     const charts = w.findAllComponents({ name: "IssueSignal" });

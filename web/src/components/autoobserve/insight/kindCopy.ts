@@ -21,6 +21,7 @@ import type {
   AutoObserveCoverageRow,
   AutoObserveIncidentItem,
   AutoObserveIncidentMember,
+  AutoObserveServiceFindingKind,
   AutoObserveSuggestion,
 } from "@/services/autoobserve";
 import { NAMES_SHOWN, formatWhen, placeLabels, placeOf } from "../live/liveCopy";
@@ -976,6 +977,8 @@ const groupAddedCopy = (
 
 const PAGED_KINDS = ["stream_silence", "stream_drop", "stream_rise"] as const;
 
+export const SERVICE_ERRORS_KIND: AutoObserveServiceFindingKind = "service_errors";
+
 type PagedKind = (typeof PAGED_KINDS)[number];
 
 const pagedKindOf = (kind: string | null): PagedKind | null =>
@@ -1002,6 +1005,49 @@ const pageLine = (t: TranslateFn, item: AutoObserveIncidentItem): PageLine | nul
   }
 };
 
+/** A service finding's members carry no stream name, so its copy names only the lead service. */
+const servicePagedCopy = (
+  t: TranslateFn,
+  zone: InsightZone,
+  item: AutoObserveIncidentItem,
+  nowMs: number,
+  page: PageLine | null,
+): PagedFindingCopy => {
+  const { service, first_seen_at } = item.finding;
+  const time = formatWhen(first_seen_at / 1000, zone.locale, zone.timeZone, nowMs);
+  const members = item.members ?? [];
+  const headline =
+    members.length > 1
+      ? t("insight.kind.paged.service_errors.headline", {
+          count: count(members.length, zone.locale),
+        })
+      : null;
+  if (item.incident.status === "resolved") {
+    const backAt = Math.max(0, ...members.map((m) => m.recovered_at ?? 0));
+    const at = backAt
+      ? ` ${t("insight.kind.paged.recoveredAt", {
+          time: formatWhen(backAt / 1000, zone.locale, zone.timeZone, nowMs),
+        })}`
+      : "";
+    const why = service
+      ? raw(
+          `${t("insight.kind.paged.service_errors.recovered", { service: raw(service), time })}${at}`,
+        )
+      : null;
+    return { headline, page, why, next: null };
+  }
+  const why = service
+    ? t("insight.kind.paged.service_errors.why", { service: raw(service), time })
+    : null;
+  const next = String(t("insight.kind.paged.service_errors.next"));
+  return {
+    headline,
+    page,
+    why,
+    next: raw(page?.routing ? `${next} ${t("insight.kind.paged.nextRouting")}` : next),
+  };
+};
+
 /** The one copy for a paged finding's card row, for one stream or a group of many. */
 export const pagedFindingCopy = (
   t: TranslateFn,
@@ -1014,6 +1060,8 @@ export const pagedFindingCopy = (
   const line = pageLine(t, item);
   // Once the org has a default team the next stop is routed, so the card stops asking for setup.
   const page = line && routingSet ? { ...line, routing: false } : line;
+  if (item.finding.kind === SERVICE_ERRORS_KIND)
+    return servicePagedCopy(t, zone, item, nowMs, page);
   const { stream_name, stream_type, first_seen_at } = item.finding;
   if (!kind || !stream_name || !stream_type) return { headline: null, page, why: null, next: null };
   const time = formatWhen(first_seen_at / 1000, zone.locale, zone.timeZone, nowMs);
