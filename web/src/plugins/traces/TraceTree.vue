@@ -127,7 +127,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   v-if="(spans as any[])[virtualRow.index].hasChildSpans"
                   role="button"
                   tabindex="0"
-                  :aria-expanded="!collapseMapping[(spans as any[])[virtualRow.index].spanId]"
+                  :aria-expanded="!!collapseMapping[(spans as any[])[virtualRow.index].spanId]"
                   :aria-label="collapseLabel((spans as any[])[virtualRow.index])"
                   class="span-count-box focus-visible:ring-accent text-2xs border-card-glass-border! hover:bg-interactive-hover-bg relative me-1 flex h-5 min-w-5 shrink-0 cursor-pointer items-center justify-center rounded-full border px-1 py-0 font-semibold transition-colors duration-200 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                   :style="{
@@ -145,8 +145,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <OTooltip
                     :content="
                       collapseMapping[(spans as any[])[virtualRow.index].spanId]
-                        ? t('traces.traceTree.clickToExpand')
-                        : t('traces.traceTree.clickToCollapse')
+                        ? t('traces.traceTree.clickToCollapse')
+                        : t('traces.traceTree.clickToExpand')
                     "
                   />
                   {{ getChildCount((spans as any[])[virtualRow.index]) }}

@@ -1537,33 +1537,20 @@ describe("TraceTree", () => {
     });
   });
 
-  describe("collapse badge title tooltip", () => {
-    // collapseMapping[id]=true means the span is currently collapsed (children hidden)
-    // The title describes what clicking WILL DO (action), not the current state
-    it("should show 'expand' title when span is currently collapsed (collapseMapping=true)", async () => {
-      await wrapper.setProps({
-        collapseMapping: { d9603ec7f76eb499: true },
-      });
+  describe("collapse badge", () => {
+    // collapseMapping[id] = true means the span is open (TraceDetails walks its children).
+    it.each([
+      [true, "collapse"],
+      [false, "expand"],
+    ])("reports open=%s and offers to %s", async (open, action) => {
+      await wrapper.setProps({ collapseMapping: { d9603ec7f76eb499: open } });
       await flushPromises();
 
-      const badge = wrapper.find(
+      const badge = wrapper.get(
         '[data-test="trace-tree-span-badge-collapse-btn-d9603ec7f76eb499"]',
       );
-      expect(badge.exists()).toBe(true);
-      expect(badge.findComponent({ name: "OTooltip" }).props("content")).toContain("expand");
-    });
-
-    it("should show 'collapse' title when span is currently expanded (collapseMapping=false)", async () => {
-      await wrapper.setProps({
-        collapseMapping: { d9603ec7f76eb499: false },
-      });
-      await flushPromises();
-
-      const badge = wrapper.find(
-        '[data-test="trace-tree-span-badge-collapse-btn-d9603ec7f76eb499"]',
-      );
-      expect(badge.exists()).toBe(true);
-      expect(badge.findComponent({ name: "OTooltip" }).props("content")).toContain("collapse");
+      expect(badge.attributes("aria-expanded")).toBe(String(open));
+      expect(badge.findComponent({ name: "OTooltip" }).props("content")).toContain(action);
     });
   });
 
