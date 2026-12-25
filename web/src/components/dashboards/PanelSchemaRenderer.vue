@@ -207,7 +207,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @focusin="hoveredMetricIdx = m.idx"
           @focusout="hoveredMetricIdx = null"
           @click="onMetricZoneClick(m, $event)"
-          @keydown.enter.self.prevent="onMetricZoneClick(m, $event)"
+          @keydown.enter.self.prevent="onMetricZoneEnter(m, $event)"
           @contextmenu="onMetricZoneContextMenu(m, $event)"
         >
           <OTooltip v-if="m.fullLabel" :content="m.fullLabel" />
@@ -292,6 +292,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         role="menu"
         tabindex="-1"
         @focusout="onDrilldownMenuFocusOut"
+        @keydown.escape.stop="closeDrilldownMenuByKey"
         @mouseleave="hidePopupsAndOverlays"
       >
         <template v-for="(drilldown, index) in drilldownArray" :key="JSON.stringify(drilldown)">
@@ -328,8 +329,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <div
             role="menuitem"
             tabindex="0"
-            @keydown.enter.prevent="openDrilldown(index)"
-            @keydown.space.prevent="openDrilldown(index)"
+            @keydown.enter.prevent="openDrilldownByKey(index)"
+            @keydown.space.prevent="openDrilldownByKey(index)"
             v-else
             class="focus-visible:ring-focus-ring-accent text-dropdown-item-text hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg flex cursor-pointer items-center px-4 py-2 text-sm transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-inset"
             :data-test="`drilldown-menu-item-${drilldown.name}`"
@@ -2887,13 +2888,15 @@ export default defineComponent({
       emit("chart-click", args[0]);
       return allowDrilldown.value && !store.state.kioskMode ? onChartClick(...args) : undefined;
     };
+    let drilldownMenuOpener: HTMLElement | null = null;
     // The copy hover zone covers its value, so a click there stands in for a click on that cell's series.
     const onMetricZoneClick = (
       m: { idx: number; layout?: { left?: number; top?: number } },
       event: MouseEvent | KeyboardEvent,
     ) => {
       if ((event.target as HTMLElement | null)?.closest("button")) return;
-      onPanelClick({
+      drilldownMenuOpener = null;
+      return onPanelClick({
         componentType: "series",
         seriesType: "custom",
         seriesIndex: m.idx,
@@ -2902,6 +2905,23 @@ export default defineComponent({
           offsetY: (m.layout?.top ?? 0) + (event instanceof MouseEvent ? event.offsetY : 0),
         },
       });
+    };
+    const onMetricZoneEnter = async (m: { idx: number }, event: KeyboardEvent) => {
+      const zone = event.currentTarget as HTMLElement;
+      await onMetricZoneClick(m, event);
+      const menu: HTMLElement | null = drilldownPopUpRef.value;
+      if (!menu || menu.style.display !== "block") return;
+      drilldownMenuOpener = zone;
+      menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    };
+    const closeDrilldownMenuByKey = () => {
+      hidePopupsAndOverlays();
+      drilldownMenuOpener?.focus();
+    };
+    const openDrilldownByKey = (index: number | string) => {
+      const opened = openDrilldown(index);
+      drilldownMenuOpener?.focus();
+      return opened;
     };
     const metricDrilldownEnabled = computed(
       () =>
@@ -3379,6 +3399,9 @@ export default defineComponent({
       metricCopiedIdx,
       copyMetricItem,
       onMetricZoneClick,
+      onMetricZoneEnter,
+      closeDrilldownMenuByKey,
+      openDrilldownByKey,
       onMetricZoneContextMenu,
       downloadDataAsCSV,
       downloadDataAsJSON,

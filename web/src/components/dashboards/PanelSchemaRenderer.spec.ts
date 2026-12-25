@@ -1490,6 +1490,26 @@ describe("PanelSchemaRenderer", () => {
         ).toMatchObject({ role: "menuitem", tabindex: "0" });
       });
 
+      it("moves focus into the menu opened with Enter and back to the value on Escape", async () => {
+        const drilldown = [{ name: "Details", type: "byUrl", data: { url: "" } }];
+        await rightClickZone(
+          { allowPointExplore: false },
+          { config: { ...defaultProps.panelSchema.config, drilldown } },
+        );
+        document.body.appendChild(wrapper.element);
+        const zone = wrapper.findAll('[data-test="dashboard-metric-zone"]')[1];
+        const menu = wrapper.find<HTMLElement>('[data-test="drilldown-menu"]');
+        (zone.element as HTMLElement).focus();
+        await zone.trigger("keydown", { key: "Enter" });
+        await flushPromises();
+        const entry = wrapper.find('[data-test="drilldown-menu-item-Details"]');
+        expect(document.activeElement).toBe(entry.element);
+
+        await entry.trigger("keydown", { key: "Escape" });
+        expect(menu.element.style.display).toBe("none");
+        expect(document.activeElement).toBe(zone.element);
+      });
+
       it("covers the value, so its right-click opens the point menu for that cell", async () => {
         asBuild("oss");
         const event = await rightClickZone();
