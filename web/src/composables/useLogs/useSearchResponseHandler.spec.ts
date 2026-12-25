@@ -748,9 +748,12 @@ describe("useSearchResponseHandler", () => {
         expect(mockState.searchObj.data.queryResults.hits).toEqual(chunks.flat());
       }
 
-      // The VRL drops every row of the final result.
-      send("search_response_metadata", metadata);
-      expect(mockState.searchObj.data.queryResults).toMatchObject({ fetched_rows: 1, hits: [] });
+      // The VRL drops every row of the final result, or a HAVING leaves none in it.
+      for (const fetched_rows of [1, 0]) {
+        mockState.searchObj.data.queryResults.hits = ["a"];
+        send("search_response_metadata", { ...metadata, fetched_rows });
+        expect(mockState.searchObj.data.queryResults).toMatchObject({ fetched_rows, hits: [] });
+      }
     });
 
     it("joins the partitions of a page after a count query that streamed aggs", () => {

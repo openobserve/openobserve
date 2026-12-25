@@ -301,7 +301,7 @@ export const useSearchResponseHandler = () => {
       searchObj.data.queryResults.null_rows = (earlier.null_rows ?? 0) + (nullRows ?? 0);
 
       // No hits follow to replace the rows of the earlier partitions.
-      if (response.content?.streaming_aggs && fetchedRows && total === 0) {
+      if (response.content?.streaming_aggs && total === 0) {
         searchObj.data.queryResults.hits = [];
       }
 
