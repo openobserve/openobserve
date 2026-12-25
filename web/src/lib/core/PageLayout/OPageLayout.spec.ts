@@ -23,6 +23,14 @@ import { PAGE_ENTRANCE_KEY } from "./pageEntrance";
 
 vi.mock("vue-router", () => ({ useRouter: () => ({ push: vi.fn(), back: vi.fn() }) }));
 
+const breakpoint = vi.hoisted(() => ({ isMobile: null as unknown as { value: boolean } }));
+vi.mock("@/composables/useBreakpoint", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/useBreakpoint")>();
+  const { ref } = await import("vue");
+  breakpoint.isMobile = ref(false);
+  return { ...actual, default: () => ({ ...actual.default(), isMobile: breakpoint.isMobile }) };
+});
+
 const i18n = createI18n({ legacy: false, locale: "en", missingWarn: false, fallbackWarn: false });
 
 const SLIDE = "motion-safe:slide-in-from-bottom-1";
@@ -134,5 +142,33 @@ describe("OPageLayout fixed-width sidebar body", () => {
         "overflow-hidden",
       ]),
     );
+  });
+
+  it("keeps the page's own state when the window crosses the phone width", async () => {
+    let mounts = 0;
+    const Body = defineComponent({
+      setup() {
+        mounts += 1;
+        return () => h("input", { "data-test": "page-body-input" });
+      },
+    });
+    const wrapper = mount(OPageLayout, {
+      props: { title: "Page" },
+      slots: { sidebar: '<nav data-test="page-sidebar" />', default: () => h(Body) },
+      global: { plugins: [i18n], stubs: { ODrawer: true } },
+    });
+    const input = wrapper.get<HTMLInputElement>('[data-test="page-body-input"]');
+    input.element.value = "half typed";
+    expect(wrapper.find("aside").exists()).toBe(true);
+
+    breakpoint.isMobile.value = true;
+    await nextTick();
+
+    expect(wrapper.find("aside").exists()).toBe(false);
+    expect(mounts).toBe(1);
+    expect(wrapper.get<HTMLInputElement>('[data-test="page-body-input"]').element.value).toBe(
+      "half typed",
+    );
+    breakpoint.isMobile.value = false;
   });
 });

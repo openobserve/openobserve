@@ -99,10 +99,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <slot name="subnav" />
     </div>
 
-    <!-- ── Body (mobile): sidebar collapses into an off-canvas drawer ── -->
-    <template v-if="!!slots.sidebar && isMobile">
+    <!-- ── Body: fixed-width sidebar + main; on a phone the sidebar is an off-canvas drawer ── -->
+    <!-- One branch for both, so turning a phone or resizing the window keeps the page's open dialogs and typed text. -->
+    <div
+      v-if="!!slots.sidebar && (isMobile || !resizable)"
+      :class="[bodyEnter, 'flex min-h-0 flex-1', isMobile ? 'flex-col' : '']"
+    >
       <FeatureLockExempt
-        v-if="!sidebarTriggerOwner"
+        v-if="isMobile && !sidebarTriggerOwner"
         class="border-border-default px-page-edge flex shrink-0 items-center border-b py-1"
         data-drawer-anchor="page-layout-sidebar"
       >
@@ -116,14 +120,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ t("common.sidePanel") }}
         </OButton>
       </FeatureLockExempt>
+      <aside
+        v-if="!isMobile"
+        class="border-border-default flex h-full shrink-0 flex-col overflow-hidden border-e"
+        :style="{ width: sidebarWidth + 'px' }"
+      >
+        <slot name="sidebar" />
+      </aside>
       <OContent
+        as="section"
         :bleed="bleed"
         :y="padY"
-        :class="[bodyEnter, 'flex min-h-0 w-full flex-1 flex-col overflow-hidden']"
+        :class="[
+          'flex min-w-0 flex-1 flex-col overflow-hidden',
+          isMobile ? 'min-h-0 w-full' : 'h-full',
+        ]"
       >
         <OPageLockedBody :replace="showsOwnBody"><slot /></OPageLockedBody>
       </OContent>
       <ODrawer
+        v-if="isMobile"
         v-model:open="mobileSidebarOpen"
         side="left"
         size="sm"
@@ -137,11 +153,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <slot name="sidebar" />
         </div>
       </ODrawer>
-    </template>
+    </div>
 
     <!-- ── Body: resizable sidebar + main (OSplitter) ───────────── -->
     <OSplitter
-      v-else-if="!!slots.sidebar && resizable"
+      v-else-if="!!slots.sidebar"
       v-model="internalWidth"
       unit="px"
       :limits="splitterLimits"
@@ -169,24 +185,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OContent>
       </template>
     </OSplitter>
-
-    <!-- ── Body: fixed-width sidebar + main ─────────────────────── -->
-    <div v-else-if="!!slots.sidebar" :class="[bodyEnter, 'flex min-h-0 flex-1']">
-      <aside
-        class="border-border-default flex h-full shrink-0 flex-col overflow-hidden border-e"
-        :style="{ width: sidebarWidth + 'px' }"
-      >
-        <slot name="sidebar" />
-      </aside>
-      <OContent
-        as="section"
-        :bleed="bleed"
-        :y="padY"
-        class="flex h-full min-w-0 flex-1 flex-col overflow-hidden"
-      >
-        <OPageLockedBody :replace="showsOwnBody"><slot /></OPageLockedBody>
-      </OContent>
-    </div>
 
     <!-- ── Body: constrained reading column (no sidebar) ────────── -->
     <ConstrainedPage
