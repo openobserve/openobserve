@@ -701,12 +701,22 @@ fn parse_csv_chunk(
         }
     };
 
+    let (data, last_comment) = without_comment_lines(complete_data);
+    if existing_headers.is_none() && last_comment.is_some() && data.trim_ascii().is_empty() {
+        // The header may sit in a comment whose first data line has not arrived yet.
+        return Ok((Vec::new(), None, buffer.to_vec()));
+    }
+    let comment_header = existing_headers
+        .is_none()
+        .then(|| header_from_comment(last_comment.as_deref()?, &data))
+        .flatten();
+
     // Configure CSV reader based on whether we've seen headers yet.
     // If existing_headers is None, this is the first chunk and we expect
     // the CSV to start with a header row. Otherwise, it's all data rows.
     let mut reader = csv::ReaderBuilder::new()
-        .has_headers(existing_headers.is_none())
-        .from_reader(complete_data);
+        .has_headers(existing_headers.is_none() && comment_header.is_none())
+        .from_reader(&data[..]);
 
     let mut records = Vec::new();
     let mut headers = None;
@@ -714,13 +724,14 @@ fn parse_csv_chunk(
     // Extract headers from the first chunk only.
     // Subsequent chunks reuse these headers to construct JSON objects.
     if existing_headers.is_none() {
-        headers = Some(
-            reader
+        headers = Some(match comment_header {
+            Some(header) => header,
+            None => reader
                 .headers()?
                 .iter()
                 .map(|s| s.to_string())
                 .collect::<Vec<_>>(),
-        );
+        });
     }
 
     // Determine which headers to use for mapping CSV fields to JSON keys.
@@ -750,6 +761,42 @@ fn parse_csv_chunk(
     }
 
     Ok((records, headers, leftover))
+}
+
+/// The lines of `data` that are not `#` comments, and the comment just above the first data line.
+fn without_comment_lines(data: &[u8]) -> (Vec<u8>, Option<String>) {
+    let mut kept = Vec::with_capacity(data.len());
+    let mut last_comment = None;
+    let mut seen_data = false;
+    for line in data.split_inclusive(|&b| b == b'\n') {
+        let text = line.trim_ascii();
+        if let Some(comment) = text.strip_prefix(b"#") {
+            if !seen_data {
+                last_comment = Some(String::from_utf8_lossy(comment).trim().to_string());
+            }
+            continue;
+        }
+        seen_data |= !text.is_empty();
+        kept.extend_from_slice(line);
+    }
+    (kept, last_comment)
+}
+
+/// abuse.ch puts the header in a comment: it is one when it has the first data line's field count.
+fn header_from_comment(comment: &str, data: &[u8]) -> Option<Vec<String>> {
+    let read = |text: &[u8]| -> Option<Vec<String>> {
+        let mut reader = csv::ReaderBuilder::new()
+            .has_headers(false)
+            .trim(csv::Trim::All)
+            .from_reader(text);
+        let record = reader.records().next()?.ok()?;
+        Some(record.iter().map(str::to_string).collect())
+    };
+    let header = read(comment.as_bytes())?;
+    let first = data
+        .split(|&b| b == b'\n')
+        .find(|line| !line.trim_ascii().is_empty())?;
+    (header.len() >= 2 && read(first)?.len() == header.len()).then_some(header)
 }
 
 // ============================================================================
@@ -2686,6 +2733,38 @@ mod tests {
             "hello world"
         );
         assert_eq!(leftover.len(), 0);
+    }
+
+    #[test]
+    fn test_parse_csv_chunk_reads_an_abuse_ch_header_from_its_comment() {
+        let csv_data = b"################\n# URLhaus recent\n#\n# id,dateadded,url\n\"1\",\"2024-05-02\",\"http://a.example/x\"\n# Number of entries: 1\n";
+        let (records, headers, leftover) = parse_csv_chunk(csv_data, None).unwrap();
+        assert_eq!(headers.unwrap(), ["id", "dateadded", "url"]);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0]["url"], json::json!("http://a.example/x"));
+        assert!(leftover.is_empty());
+    }
+
+    #[test]
+    fn test_parse_csv_chunk_keeps_a_real_header_below_a_free_text_comment() {
+        let csv_data = b"# exported by hand\nindicator,threat\n1.2.3.4,c2\n";
+        let (records, headers, _) = parse_csv_chunk(csv_data, None).unwrap();
+        assert_eq!(headers.unwrap(), ["indicator", "threat"]);
+        assert_eq!(records[0]["indicator"], json::json!("1.2.3.4"));
+        let (later, ..) = parse_csv_chunk(
+            b"# mid-file note\n5.6.7.8,c2\n",
+            Some(&vec!["indicator".into(), "threat".into()]),
+        )
+        .unwrap();
+        assert_eq!(later.len(), 1);
+    }
+
+    #[test]
+    fn test_parse_csv_chunk_waits_for_data_below_a_comment_block() {
+        let csv_data = b"# banner\n# id,url\n";
+        let (records, headers, leftover) = parse_csv_chunk(csv_data, None).unwrap();
+        assert!(records.is_empty() && headers.is_none());
+        assert_eq!(leftover, csv_data);
     }
 
     #[test]

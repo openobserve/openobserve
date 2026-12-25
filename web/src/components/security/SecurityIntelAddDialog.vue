@@ -55,7 +55,7 @@ const stale = (org: string, run: number) =>
   disposed || run !== submission || store.state.selectedOrganization?.identifier !== org;
 
 const schema = makeIntelAddSchema(t);
-// Feeds are refreshed by the server and cannot take pasted rows, so default to a hand-kept list.
+// A URL-fed list refuses pasted rows (scheduled sources live on the Feeds tab), so default to a hand-kept list.
 const defaults = computed(() =>
   intelAddDefaults(props.tables.find((tb) => !tb.feed)?.name ?? "ioc_manual"),
 );

@@ -27,6 +27,8 @@ use std::{
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 
 const DEFAULT_REDIRECT_MODE: RedirectMode = RedirectMode::Validated { max_hops: 5 };
+/// The original request counts, so a feed follows at most 4 same-origin redirects.
+const FEED_MAX_HOPS: u8 = 5;
 
 /// Cloud metadata and credential endpoints (IMDS, ECS task role, EKS Pod Identity, Alibaba).
 const METADATA_IPS: [IpAddr; 6] = [
@@ -49,6 +51,9 @@ static NO_ALLOWLIST: SsrfAllowlist = SsrfAllowlist {
     cidrs: Vec::new(),
     hosts: Vec::new(),
 };
+static FEED_ORIGINS: LazyLock<FeedOrigins> = LazyLock::new(|| {
+    FeedOrigins::parse(&crate::get_config().common.threat_intel_feed_allowed_origins)
+});
 static PROXY_HOSTS: LazyLock<Vec<String>> =
     LazyLock::new(|| proxy_hosts_from(|name| std::env::var(name).ok()));
 
@@ -204,6 +209,53 @@ impl SsrfGuard {
         let skip_ssrf = crate::get_config().common.skip_ssrf_checks;
         Self::validate_url_async_inner(url, allow_loopback, skip_ssrf, scope.allowlist(configured))
             .await
+    }
+
+    /// The strict checks for a threat-intel feed fetch; an origin `origins` lists may be private.
+    pub async fn validate_feed_url_async(url: &str, origins: &FeedOrigins) -> Result<(), String> {
+        let cfg = &crate::get_config().common;
+        let parsed = url::Url::parse(url).map_err(|e| format!("Invalid URL: {e}"))?;
+        if !origins.admits(&parsed) {
+            return Self::validate_url_async_inner(
+                url,
+                cfg.ssrf_allow_loopback,
+                cfg.skip_ssrf_checks,
+                &NO_ALLOWLIST,
+            )
+            .await
+            .map_err(|e| {
+                format!("{e}; an operator can list a feed origin in ZO_THREAT_INTEL_FEED_ALLOWED_ORIGINS")
+            });
+        }
+        if parsed.scheme() != "http" && parsed.scheme() != "https" {
+            return Err(format!("Unsupported URL scheme: {}", parsed.scheme()));
+        }
+        if cfg.skip_ssrf_checks {
+            return Ok(());
+        }
+        let host = parsed.host_str().ok_or("URL must have a valid host")?;
+        let unbracketed = host.trim_start_matches('[').trim_end_matches(']');
+        if is_metadata_name(&host.to_ascii_lowercase()) {
+            return Err(format!(
+                "Access to cloud metadata endpoint {host} is not allowed"
+            ));
+        }
+        if let Ok(ip) = unbracketed.parse::<IpAddr>() {
+            return feed_ip_check(&ip, cfg.ssrf_allow_loopback);
+        }
+        let port = parsed.port_or_known_default().unwrap_or(443);
+        let addrs = tokio::net::lookup_host((host, port))
+            .await
+            .map_err(|e| format!("Failed to resolve host {host}: {e}"))?;
+        let mut saw_any = false;
+        for sa in addrs {
+            saw_any = true;
+            feed_ip_check(&sa.ip(), cfg.ssrf_allow_loopback)?;
+        }
+        if !saw_any {
+            return Err(format!("Host {host} resolved to no addresses"));
+        }
+        Ok(())
     }
 
     /// [`Self::validate_destination_url_with_config_async`] that no allowlist can admit loopback,
@@ -583,6 +635,108 @@ impl Resolve for FlooredDestinationResolver {
     }
 }
 
+/// Operator-listed `host[:port]` origins a threat-intel feed may reach on a private address.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct FeedOrigins {
+    /// Lowercased host without brackets, and the port; `None` admits only the scheme's default.
+    entries: Vec<(String, Option<u16>)>,
+}
+
+impl FeedOrigins {
+    pub fn parse(list: &str) -> Self {
+        let entries = split_list(list)
+            .filter_map(|entry| {
+                let origin = FeedOrigins::entry(entry);
+                if origin.is_none() {
+                    log::warn!(
+                        "ZO_THREAT_INTEL_FEED_ALLOWED_ORIGINS: ignoring invalid origin '{entry}'"
+                    );
+                }
+                origin
+            })
+            .collect();
+        Self { entries }
+    }
+
+    /// The deployment's list, parsed once.
+    pub fn configured() -> &'static Self {
+        &FEED_ORIGINS
+    }
+
+    /// True when `url`'s host and port are one listed origin.
+    pub fn admits(&self, url: &url::Url) -> bool {
+        let Some(host) = url.host_str() else {
+            return false;
+        };
+        let host = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_ascii_lowercase();
+        let port = url.port_or_known_default();
+        let default = match url.scheme() {
+            "https" => Some(443),
+            "http" => Some(80),
+            _ => None,
+        };
+        self.entries
+            .iter()
+            .any(|(h, p)| *h == host && port.is_some() && port == p.or(default))
+    }
+
+    /// Whether any listed origin names `host`; the resolver sees no port, the URL check does.
+    fn admits_host(&self, host: &str) -> bool {
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        self.entries
+            .iter()
+            .any(|(h, _)| h.eq_ignore_ascii_case(host))
+    }
+
+    fn entry(entry: &str) -> Option<(String, Option<u16>)> {
+        if entry.contains(['/', '*', '@']) || entry.contains(char::is_whitespace) {
+            return None;
+        }
+        let url = url::Url::parse(&format!("http://{entry}")).ok()?;
+        let host = url
+            .host_str()?
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_ascii_lowercase();
+        // `Url` drops the scheme's default port, so `:80` is read from the text.
+        let port = url.port().or_else(|| entry.ends_with(":80").then_some(80));
+        Some((host, port))
+    }
+}
+
+/// Resolves a feed host: a listed origin may be private, any other host gets the strict check.
+#[derive(Debug, Clone, Copy)]
+struct FeedResolver {
+    origins: &'static FeedOrigins,
+}
+
+impl Resolve for FeedResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let origins = self.origins;
+        Box::pin(async move {
+            let host = name.as_str();
+            if !origins.admits_host(host) {
+                let addrs =
+                    SsrfDnsResolver::resolve_checked(host, &NO_ALLOWLIST, &PROXY_HOSTS).await?;
+                let iter: Addrs = Box::new(addrs.into_iter());
+                return Ok(iter);
+            }
+            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host, 0)).await?.collect();
+            let cfg = &crate::get_config().common;
+            if !cfg.skip_ssrf_checks {
+                for sa in &addrs {
+                    feed_ip_check(&sa.ip(), cfg.ssrf_allow_loopback).map_err(SsrfRefusal)?;
+                }
+            }
+            let iter: Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
 /// Build a reqwest client that is hardened against SSRF on redirect chains
 /// and on DNS resolution. Use this anywhere the URL is derived from user input
 /// and the response is read back; it ignores the operator allowlist.
@@ -630,6 +784,28 @@ pub fn build_floored_destination_client(
 /// URL's path or query values to another host.
 pub fn build_url_slot_client(builder: reqwest::ClientBuilder) -> reqwest::Result<reqwest::Client> {
     build_secret_bearing_client(builder.referer(false), RedirectMode::Deny)
+}
+
+/// The threat-intel feed client: `origins` may be private, and a redirect stays on its origin.
+pub fn build_feed_client(
+    builder: reqwest::ClientBuilder,
+    origins: &'static FeedOrigins,
+) -> reqwest::Result<reqwest::Client> {
+    let redirect = reqwest::redirect::Policy::custom(|attempt| {
+        let first = attempt.previous().first().map(url::Url::origin);
+        if attempt.previous().len() >= usize::from(FEED_MAX_HOPS) {
+            attempt.error(SsrfRefusal("too many redirects".to_string()))
+        } else if first.is_some_and(|origin| origin != attempt.url().origin()) {
+            let refusal = format!(
+                "redirect to another origin ({}) refused",
+                attempt.url().origin().ascii_serialization()
+            );
+            attempt.error(SsrfRefusal(refusal))
+        } else {
+            attempt.follow()
+        }
+    });
+    build_guarded_client(builder.referer(false), FeedResolver { origins }, redirect)
 }
 
 /// [`build_safe_client`] that never follows redirects, for requests whose body carries
@@ -716,6 +892,20 @@ pub fn is_global_unicast(ip: &IpAddr) -> bool {
                     .any(|&(net, prefix)| prefix_eq(bits, net, prefix, 128))
         }
     }
+}
+
+/// A listed feed origin may be private; link-local, metadata and unroutable addresses never are.
+fn feed_ip_check(ip: &IpAddr, allow_loopback: bool) -> Result<(), String> {
+    let loopback = match unwrap_embedded_ipv4(ip) {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => v6.is_loopback(),
+    };
+    if is_always_blocked_ip(ip) && !(loopback && allow_loopback) {
+        return Err(format!(
+            "Access to address {ip} is not allowed for a threat-intel feed"
+        ));
+    }
+    Ok(())
 }
 
 fn is_always_blocked_ip(ip: &IpAddr) -> bool {
@@ -1833,5 +2023,106 @@ mod tests {
             &"100.127.255.255".parse().unwrap()
         ));
         assert!(!SsrfGuard::is_private_ip(&"100.128.0.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn feed_origins_admit_only_the_listed_host_and_port() {
+        let origins =
+            FeedOrigins::parse("MISP.corp:8443, taxii.corp, 10.2.0.9, [fd00::5]:9443, a/b");
+        let admits = |url: &str| origins.admits(&url::Url::parse(url).unwrap());
+        assert!(admits("https://misp.corp:8443/attributes/restSearch"));
+        assert!(!admits("https://misp.corp/attributes/restSearch"));
+        assert!(admits("https://taxii.corp/taxii2/"));
+        assert!(admits("http://taxii.corp/taxii2/"));
+        assert!(!admits("https://taxii.corp:8443/taxii2/"));
+        assert!(admits("https://10.2.0.9/"));
+        assert!(admits("https://[fd00::5]:9443/"));
+        assert!(!admits("https://other.corp/"));
+        assert!(!FeedOrigins::parse("").admits_host("x"));
+    }
+
+    #[tokio::test]
+    async fn a_listed_feed_origin_may_be_private_and_an_unlisted_one_may_not() {
+        let origins = FeedOrigins::parse("10.2.0.9,169.254.169.254,metadata.google.internal");
+        assert!(
+            SsrfGuard::validate_feed_url_async("https://10.2.0.9/feed", &origins)
+                .await
+                .is_ok()
+        );
+        let refused = SsrfGuard::validate_feed_url_async("https://10.3.0.1/feed", &origins)
+            .await
+            .unwrap_err();
+        assert!(
+            refused.contains("ZO_THREAT_INTEL_FEED_ALLOWED_ORIGINS"),
+            "{refused}"
+        );
+        for never in [
+            "https://169.254.169.254/latest",
+            "https://metadata.google.internal/x",
+        ] {
+            assert!(
+                SsrfGuard::validate_feed_url_async(never, &origins)
+                    .await
+                    .is_err(),
+                "{never}"
+            );
+        }
+        assert!(feed_ip_check(&"10.0.0.1".parse().unwrap(), false).is_ok());
+        assert!(feed_ip_check(&"127.0.0.1".parse().unwrap(), false).is_err());
+        assert!(feed_ip_check(&"127.0.0.1".parse().unwrap(), true).is_ok());
+        assert!(feed_ip_check(&"fe80::1".parse().unwrap(), true).is_err());
+    }
+
+    /// A server answering `/away` with a redirect to `to`, `/near` with one to its own `/ok`.
+    async fn redirecting_server(to: String) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (kept, own) = (seen.clone(), base.clone());
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let line = String::from_utf8_lossy(&buf[..n])
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_string();
+                kept.lock().unwrap().push(line.clone());
+                let (status, location) = if line.contains("/away ") {
+                    ("302 Found", format!("Location: {to}\r\n"))
+                } else if line.contains("/near ") {
+                    ("302 Found", format!("Location: {own}/ok\r\n"))
+                } else {
+                    ("200 OK", String::new())
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\n{location}Content-Length: 2\r\nConnection: close\r\n\r\nok"
+                );
+                let _ = sock.write_all(reply.as_bytes()).await;
+            }
+        });
+        (base, seen)
+    }
+
+    #[tokio::test]
+    async fn a_feed_follows_a_redirect_on_its_origin_and_refuses_one_to_another() {
+        let (other, other_seen) = redirecting_server(String::new()).await;
+        let (base, seen) = redirecting_server(format!("{other}/landed")).await;
+        let origins: &'static FeedOrigins = Box::leak(Box::default());
+        let client = build_feed_client(reqwest::Client::builder(), origins).unwrap();
+        let near = client.get(format!("{base}/near")).send().await.unwrap();
+        assert_eq!(near.status(), 200);
+        assert!(seen.lock().unwrap().iter().any(|l| l.contains("/ok ")));
+        let away = client.get(format!("{base}/away")).send().await.unwrap_err();
+        let refusal = find_ssrf_refusal(&away)
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        assert!(refusal.contains("another origin"), "{away:?}");
+        assert!(
+            other_seen.lock().unwrap().is_empty(),
+            "the other origin was never asked"
+        );
     }
 }
