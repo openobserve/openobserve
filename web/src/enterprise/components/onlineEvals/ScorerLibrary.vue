@@ -18,6 +18,7 @@ the Free Software Foundation, either version 3 of the License, or
           >
           <OSelect
             :id="providerSelectId"
+            :aria-label="t('onlineEvals.scorer.providerLabel')"
             v-model="selectedProviderId"
             :options="providerOptions"
             :placeholder="t('onlineEvals.scorer.providerPlaceholder')"

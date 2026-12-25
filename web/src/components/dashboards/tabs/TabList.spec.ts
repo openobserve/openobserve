@@ -755,6 +755,14 @@ describe("TabList", () => {
       expect(wrapper.find('[data-test="dashboard-tab-add-btn"]').exists()).toBe(true);
     });
 
+    it("moves a focused tab with Shift and an arrow key in edit mode", async () => {
+      wrapper = createWrapper({ layoutMode: "edit" });
+      const tab = wrapper.find("[data-otab-name]");
+      expect(tab.attributes("aria-keyshortcuts")).toBe("Shift+ArrowLeft Shift+ArrowRight");
+      await tab.trigger("keydown", { key: "ArrowRight", shiftKey: true });
+      expect(wrapper.findComponent({ name: "OTabs" }).emitted("reorder")).toHaveLength(1);
+    });
+
     it("allows reordering in edit mode and hides rename and add", () => {
       wrapper = createWrapper({ layoutMode: "edit" });
 

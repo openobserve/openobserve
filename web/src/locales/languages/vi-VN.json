@@ -19601,6 +19601,7 @@
       "loadMoreFailed": "Không thể tải thêm span của trace này"
     },
     "traceTree": {
+      "childCount": "{count} con | {count} con",
       "clickToExpand": "Nhấp để mở rộng",
       "clickToCollapse": "Nhấp để thu gọn",
       "errorSpan": "Span lỗi",

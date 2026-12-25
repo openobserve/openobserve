@@ -989,7 +989,7 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
         </div>
 
         <!-- Column resize handle -->
-        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drag handle; Shift+Left and Shift+Right on the sort button resize the column -->
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drag handle; on a sortable column Shift+Left and Shift+Right on the sort button do the same -->
         <div
           v-if="header.column.getCanResize()"
           class="resizer group/resizer absolute top-0 right-0 z-10 flex h-full w-1.25 cursor-col-resize touch-none items-center justify-end select-none"
@@ -1413,7 +1413,7 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
             <OIcon name="tune" size="xs" class="opacity-50" />
           </button>
         </div>
-        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drag handle; Shift+Left and Shift+Right on the sort button resize the column -->
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drag handle; on a sortable column Shift+Left and Shift+Right on the sort button do the same -->
         <div
           v-if="header.column.getCanResize()"
           class="resizer group/resizer absolute top-0 right-0 z-10 flex h-full w-1.25 cursor-col-resize touch-none items-center justify-end select-none"

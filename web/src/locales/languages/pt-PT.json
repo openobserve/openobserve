@@ -19601,6 +19601,7 @@
       "loadMoreFailed": "Não foi possível carregar mais spans deste trace"
     },
     "traceTree": {
+      "childCount": "{count} filho | {count} filhos",
       "clickToExpand": "Clique para expandir",
       "clickToCollapse": "Clique para recolher",
       "errorSpan": "Span de erro",

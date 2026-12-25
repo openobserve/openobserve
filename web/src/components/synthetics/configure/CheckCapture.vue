@@ -68,6 +68,7 @@ const screenshotDescription = computed(() => {
         }}</label>
         <OSelect
           :id="screenshotId"
+          :aria-label="t('synthetics.capture.screenshot')"
           v-model="screenshot"
           :options="captureOptions"
           class="w-40!"

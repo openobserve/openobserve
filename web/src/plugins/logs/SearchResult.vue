@@ -483,7 +483,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <span class="oo-pin-tooltip__row-actions">
                 <button
                   type="button"
-                  :aria-label="raw(`${t('logs.searchResult.include')} ${row.displayLabel}`)"
+                  :aria-label="raw(`${t('logs.searchResult.include')}: ${row.displayLabel}`)"
                   class="oo-pin-tooltip__action focus-visible:ring-accent oo-pin-tooltip__action--include text-status-info-text focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                   :title="t('logs.searchResult.include')"
                   @click.stop="applyPinnedFilter(row.rawValue, 'include')"
@@ -492,7 +492,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </button>
                 <button
                   type="button"
-                  :aria-label="raw(`${t('logs.searchResult.exclude')} ${row.displayLabel}`)"
+                  :aria-label="raw(`${t('logs.searchResult.exclude')}: ${row.displayLabel}`)"
                   class="oo-pin-tooltip__action focus-visible:ring-accent oo-pin-tooltip__action--exclude text-status-error-text focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                   :title="t('logs.searchResult.exclude')"
                   @click.stop="applyPinnedFilter(row.rawValue, 'exclude')"

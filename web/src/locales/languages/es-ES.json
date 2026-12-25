@@ -19601,6 +19601,7 @@
       "loadMoreFailed": "No se pudieron cargar más spans de esta traza"
     },
     "traceTree": {
+      "childCount": "{count} hijo | {count} hijos",
       "clickToExpand": "Haz clic para expandir",
       "clickToCollapse": "Haz clic para colapsar",
       "errorSpan": "Span de error",

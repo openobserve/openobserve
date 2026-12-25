@@ -115,12 +115,12 @@ function onTabDrop(e: DragEvent): void {
   clearDrag();
 }
 
-// Shift with an arrow key moves the focused tab one place; a tab that cannot be dragged carries no shortcut.
+// Shift with an arrow key moves the focused tab one place; a tab that cannot be dragged carries no marker.
 function onTabKeydown(e: KeyboardEvent): void {
   if (!props.reorderable || !e.shiftKey) return;
   const el = e.target as HTMLElement;
   const from = el.dataset.otabName;
-  if (from === undefined || !el.hasAttribute("aria-keyshortcuts")) return;
+  if (from === undefined || !el.hasAttribute("data-otab-reorderable")) return;
   const rtl = !isVertical.value && getComputedStyle(el).direction === "rtl";
   const [back, forward] = isVertical.value
     ? ["ArrowUp", "ArrowDown"]

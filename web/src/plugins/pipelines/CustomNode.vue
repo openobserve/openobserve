@@ -345,7 +345,7 @@ const streamNameLabel = computed(() => {
 });
 
 const nodeEditLabel = computed(() =>
-  raw(`${t("common.edit")} ${streamNameLabel.value || props.data?.name || props.data?.node_type}`),
+  raw(`${t("common.edit")}: ${streamNameLabel.value || props.data?.name || props.data?.node_type}`),
 );
 
 // Error count for this node, read from the runtime-only `last_error` payload.

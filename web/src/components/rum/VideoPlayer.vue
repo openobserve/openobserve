@@ -138,7 +138,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <button
               type="button"
               class="focus-visible:ring-accent text-icon-color hover:text-button-primary me-2 inline-flex shrink-0 cursor-pointer rounded-full align-middle focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
-              :aria-label="raw(`${t('rum.seek')} -${SKIP_SECONDS} s`)"
+              :aria-label="raw(`${t('rum.seek')}: -${SKIP_SECONDS} s`)"
               data-test="video-player-back-btn"
               @click="skipTo('backward')"
             >
@@ -159,7 +159,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <button
               type="button"
               class="focus-visible:ring-accent text-icon-color hover:text-button-primary ms-2 inline-flex shrink-0 cursor-pointer rounded-full align-middle focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
-              :aria-label="raw(`${t('rum.seek')} +${SKIP_SECONDS} s`)"
+              :aria-label="raw(`${t('rum.seek')}: +${SKIP_SECONDS} s`)"
               data-test="video-player-forward-btn"
               @click="skipTo('forward')"
             >

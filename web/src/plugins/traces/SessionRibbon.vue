@@ -86,7 +86,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               role="button"
               tabindex="0"
               :aria-label="
-                raw(`${t('traces.sessionDetail.turnLabel')} ${bar.index + turnOffset + 1}`)
+                raw(`${t('traces.sessionDetail.turnLabel')}: ${bar.index + turnOffset + 1}`)
               "
               :data-test="`session-ribbon-bar-${bar.index + turnOffset + 1}`"
               class="rounded-t-default focus-visible:ring-accent relative min-w-0 flex-1 cursor-pointer transition-[height] duration-300 ease-out hover:brightness-110 focus-visible:ring-2 focus-visible:outline-none"

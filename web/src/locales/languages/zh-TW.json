@@ -19596,6 +19596,7 @@
       "loadMoreFailed": "無法載入此追蹤的更多 Span"
     },
     "traceTree": {
+      "childCount": "{count} 個子節點 | {count} 個子節點",
       "clickToExpand": "點擊展開",
       "clickToCollapse": "點擊折疊",
       "errorSpan": "錯誤區間",

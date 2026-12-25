@@ -19601,6 +19601,7 @@
       "loadMoreFailed": "无法加载此追踪的更多 Span"
     },
     "traceTree": {
+      "childCount": "{count} 个子节点 | {count} 个子节点",
       "clickToExpand": "点击展开",
       "clickToCollapse": "点击折叠",
       "errorSpan": "错误 Span",

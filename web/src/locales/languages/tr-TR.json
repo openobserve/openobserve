@@ -19601,6 +19601,7 @@
       "loadMoreFailed": "Bu izin daha fazla span'ı yüklenemedi"
     },
     "traceTree": {
+      "childCount": "{count} alt öğe | {count} alt öğe",
       "clickToExpand": "Genişletmek için tıklayın",
       "clickToCollapse": "Daraltmak için tıklayın",
       "errorSpan": "Hata Span",

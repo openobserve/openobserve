@@ -19601,6 +19601,7 @@
       "loadMoreFailed": "تعذّر تحميل المزيد من الـ Spans لهذا التتبع"
     },
     "traceTree": {
+      "childCount": "{count} عنصر فرعي | {count} عناصر فرعية",
       "clickToExpand": "انقر للتوسع",
       "clickToCollapse": "انقر للطي",
       "errorSpan": "امتداد خطأ",

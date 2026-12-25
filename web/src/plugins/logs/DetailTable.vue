@@ -661,6 +661,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }}</label>
           <OSelect
             :id="recordSizeId"
+            :aria-label="t('common.noOfRecords')"
             v-model="selectedRelativeValue"
             :options="recordSizeOptions"
             size="md"

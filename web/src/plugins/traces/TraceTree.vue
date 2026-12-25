@@ -803,14 +803,11 @@ export default defineComponent({
       return span.spans.length;
     };
 
-    const collapseLabel = (span: any) =>
-      raw(
-        `${getChildCount(span)} ${t(
-          props.collapseMapping[span.spanId]
-            ? "traces.traceTree.clickToExpand"
-            : "traces.traceTree.clickToCollapse",
-        )}`,
-      );
+    // aria-expanded carries the state, so the name only says what it opens.
+    const collapseLabel = (span: any) => {
+      const count = getChildCount(span);
+      return t("traces.traceTree.childCount", { count }, count);
+    };
 
     const spanRowLabel = (span: any) =>
       raw(

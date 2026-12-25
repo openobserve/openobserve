@@ -623,7 +623,7 @@ defineExpose({ seekTo, play, pause, playbackState });
             <button
               type="button"
               class="focus-visible:ring-accent text-text-body hover:text-accent inline-flex shrink-0 cursor-pointer rounded-full align-middle focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
-              :aria-label="raw(`${t('rum.seek')} -${SKIP_SECONDS} s`)"
+              :aria-label="raw(`${t('rum.seek')}: -${SKIP_SECONDS} s`)"
               data-test="rum-mobile-replay-back-btn"
               @click="skip('backward')"
             >
@@ -641,7 +641,7 @@ defineExpose({ seekTo, play, pause, playbackState });
             <button
               type="button"
               class="focus-visible:ring-accent text-text-body hover:text-accent inline-flex shrink-0 cursor-pointer rounded-full align-middle focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
-              :aria-label="raw(`${t('rum.seek')} +${SKIP_SECONDS} s`)"
+              :aria-label="raw(`${t('rum.seek')}: +${SKIP_SECONDS} s`)"
               data-test="rum-mobile-replay-forward-btn"
               @click="skip('forward')"
             >

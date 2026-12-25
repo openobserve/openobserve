@@ -171,8 +171,11 @@ const heightClasses = computed<string>(() => {
       :class="[baseClasses, stateClasses, heightClasses, isDragging ? 'opacity-40' : '']"
       :draggable="(isDraggable && isDragArmed()) || undefined"
       :data-otab-name="name"
-      :aria-keyshortcuts="reorderKeys"
       v-bind="$attrs"
+      :data-otab-reorderable="reorderKeys ? '' : undefined"
+      :aria-keyshortcuts="
+        [$attrs['aria-keyshortcuts'], reorderKeys].filter(Boolean).join(' ') || undefined
+      "
     >
       <!-- Insertion line — shows where the dragged tab will land (before/after
            this drop-target tab) so the drop position is visible during drag.

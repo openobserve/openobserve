@@ -19601,6 +19601,7 @@
       "loadMoreFailed": "이 트레이스의 스팬을 더 로드할 수 없습니다"
     },
     "traceTree": {
+      "childCount": "하위 {count}개 | 하위 {count}개",
       "clickToExpand": "클릭하여 펼치기",
       "clickToCollapse": "클릭하여 접기",
       "errorSpan": "오류 스팬",

@@ -19601,6 +19601,7 @@
       "loadMoreFailed": "Не удалось загрузить дополнительные спаны этого трейса"
     },
     "traceTree": {
+      "childCount": "{count} дочерний | {count} дочерних",
       "clickToExpand": "Нажмите, чтобы развернуть",
       "clickToCollapse": "Нажмите, чтобы свернуть",
       "errorSpan": "Спан с ошибкой",

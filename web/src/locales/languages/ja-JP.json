@@ -19601,6 +19601,7 @@
       "loadMoreFailed": "このトレースのスパンをこれ以上読み込めませんでした"
     },
     "traceTree": {
+      "childCount": "子 {count} 個 | 子 {count} 個",
       "clickToExpand": "クリックして展開",
       "clickToCollapse": "クリックして折りたたみ",
       "errorSpan": "エラースパン",
