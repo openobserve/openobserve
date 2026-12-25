@@ -18,17 +18,22 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { ref } from "vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import type { TraceScoreChip } from "./composables/useTraceScoreChips";
 
 const mockLoad = vi.fn();
 const chipsRef = ref<TraceScoreChip[]>([]);
 const loadingRef = ref(false);
 const failedRef = ref(false);
+const rangeLimitedRef = ref(false);
+const configsFailedRef = ref(false);
 vi.mock("./composables/useTraceScoreChips", () => ({
   useTraceScoreChips: () => ({
     chips: chipsRef,
     loading: loadingRef,
     failed: failedRef,
+    rangeLimited: rangeLimitedRef,
+    configsFailed: configsFailedRef,
     load: mockLoad,
   }),
 }));
@@ -100,7 +105,7 @@ describe("TraceScoreChips overflow", () => {
 
   beforeEach(() => {
     loadingRef.value = false;
-    failedRef.value = false;
+    failedRef.value = rangeLimitedRef.value = configsFailedRef.value = false;
     chipsRef.value = [];
   });
 
@@ -159,7 +164,46 @@ describe("TraceScoreChips overflow", () => {
     expect(wrapper.find('[data-test="annotate-cta"]').exists()).toBe(false);
     mockLoad.mockClear();
     await wrapper.get('[data-test="trace-score-chips-retry"]').trigger("click");
-    expect(mockLoad).toHaveBeenCalledWith("span", "span-1", 1_000);
+    expect(mockLoad).toHaveBeenCalledWith("span", "span-1", 1_000, true);
+  });
+
+  it("says the score configs could not be read, next to scores that are neither green nor amber", async () => {
+    configsFailedRef.value = true;
+    chipsRef.value = [makeChip({ key: "raw", failing: null })];
+    const wrapper = await mountChips();
+
+    expect(wrapper.get('[data-test="trace-score-chips-failed"]').text()).toContain(
+      "aiObservability.annotate.loadError",
+    );
+    const classes = wrapper.get('[data-test="trace-score-chip-raw"]').attributes("class");
+    expect(classes).toContain("border-s-badge-default-ol-border");
+    expect(wrapper.html()).not.toMatch(/success|amber/);
+    mockLoad.mockClear();
+    await wrapper.get('[data-test="trace-score-chips-retry"]').trigger("click");
+    expect(mockLoad).toHaveBeenCalledWith("span", "span-1", 1_000, true);
+  });
+
+  it("keeps a target without scores on its empty state when only the score configs failed", async () => {
+    configsFailedRef.value = true;
+    const wrapper = await mountChips({ empty: `<button data-test="annotate-cta" />` });
+    expect(wrapper.find('[data-test="annotate-cta"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="trace-score-chips-failed"]').exists()).toBe(false);
+  });
+
+  it("explains the maximum query range instead of offering a Retry that cannot help", async () => {
+    failedRef.value = rangeLimitedRef.value = true;
+    const wrapper = await mountChips({
+      empty: `<button data-test="annotate-cta">Annotate</button>`,
+    });
+
+    expect(wrapper.get('[data-test="trace-score-chips-range-limited"]').text()).toBe(
+      "onlineEvals.traceScoreChip.rangeLimited",
+    );
+    // An ellipsis would keep the reason behind a hover, out of reach of a keyboard.
+    expect(wrapper.findComponent(OTruncatedText).exists()).toBe(false);
+    for (const absent of ["trace-score-chips-retry", "trace-score-chips-failed", "annotate-cta"]) {
+      expect(wrapper.find(`[data-test="${absent}"]`).exists()).toBe(false);
+    }
   });
 
   it("exposes refresh() so a caller can re-run the query after recording a new score", async () => {
@@ -167,7 +211,7 @@ describe("TraceScoreChips overflow", () => {
 
     (wrapper.vm as unknown as { refresh: () => void }).refresh();
 
-    expect(mockLoad).toHaveBeenCalledWith("span", "span-1", 1_000);
+    expect(mockLoad).toHaveBeenCalledWith("span", "span-1", 1_000, true);
   });
 
   it("renders every chip directly when there are only a couple", async () => {
@@ -212,7 +256,7 @@ describe("TraceScoreChips overflow", () => {
 describe("TraceScoreChips in the trace header", () => {
   beforeEach(() => {
     loadingRef.value = false;
-    failedRef.value = false;
+    failedRef.value = rangeLimitedRef.value = configsFailedRef.value = false;
   });
 
   it("shows only the run's own scores, failing ones first and marked", async () => {

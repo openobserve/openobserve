@@ -22220,6 +22220,7 @@
       "moreCount": "+{count} 件",
       "allScores": "すべてのスコア ({count})",
       "loadFailed": "スコアを読み込めませんでした",
+      "rangeLimited": "スコアを読み込めませんでした: このトレースは最大クエリ範囲より古いものです",
       "forThisAnswer": "この回答のジャッジスコア"
     },
     "importNameRequired": "名前 *",

@@ -22220,6 +22220,7 @@
       "moreCount": "+{count} meer",
       "allScores": "Alle scores ({count})",
       "loadFailed": "Scores konden niet worden geladen",
+      "rangeLimited": "Scores konden niet worden geladen: deze trace is ouder dan het maximale querybereik",
       "forThisAnswer": "Beoordelingsscores voor dit antwoord"
     },
     "importNameRequired": "Naam *",

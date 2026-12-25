@@ -2299,9 +2299,10 @@ export default defineComponent({
       if (Number.isFinite(startNs)) return Math.max(1, Math.floor(startNs / 1_000) - 1);
       return Number(props.baseTracePosition?.startTimeUs) || 1;
     });
-    // The trace's start, so selecting another step reuses the run's score lookup.
+    // The trace header's start, so header and step share one score lookup.
     const traceScoresStartUs = computed(
       () =>
+        props.baseTracePosition?.scoresStartUs ??
         props.baseTracePosition?.traceStartUs ??
         props.baseTracePosition?.startTimeUs ??
         spanStartTimeUs.value,

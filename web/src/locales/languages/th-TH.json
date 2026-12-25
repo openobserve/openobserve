@@ -1015,7 +1015,7 @@
     "chunkLoadErrorMsg": "A new version of the application is available. Please refresh the page to continue.",
     "getStarted": "Get Started",
     "reset": "รีเซ็ต",
-    "retry": "Retry",
+    "retry": "ลองอีกครั้ง",
     "resources": "Resources",
     "enable": "Enable",
     "disable": "Disable",
@@ -20878,7 +20878,7 @@
       "reasonPlaceholder": "Why this score? (optional)",
       "save": "บันทึกคำกำกับ",
       "success": "Annotation saved with {count} score | Annotation saved with {count} scores",
-      "loadError": "Failed to load score configs",
+      "loadError": "โหลดการกำหนดค่าคะแนนไม่ได้",
       "error": "Failed to save the annotation"
     },
     "traceActions": {
@@ -22218,6 +22218,7 @@
       "moreCount": "+{count} more",
       "allScores": "All scores ({count})",
       "loadFailed": "โหลดคะแนนไม่ได้",
+      "rangeLimited": "โหลดคะแนนไม่ได้: เทรซนี้เก่ากว่าช่วงการสืบค้นสูงสุด",
       "forThisAnswer": "คะแนนจากผู้ตัดสินสำหรับคำตอบนี้"
     },
     "importNameRequired": "Name *",

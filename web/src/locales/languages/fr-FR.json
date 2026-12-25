@@ -22220,6 +22220,7 @@
       "moreCount": "+{count} autres",
       "allScores": "Tous les scores ({count})",
       "loadFailed": "Impossible de charger les scores",
+      "rangeLimited": "Impossible de charger les scores : cette trace est antérieure à la plage de requête maximale",
       "forThisAnswer": "Scores du juge pour cette réponse"
     },
     "importNameRequired": "Nom *",

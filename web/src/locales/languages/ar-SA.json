@@ -22220,6 +22220,7 @@
       "moreCount": "+{count} أخرى",
       "allScores": "جميع النتائج ({count})",
       "loadFailed": "تعذّر تحميل الدرجات",
+      "rangeLimited": "تعذّر تحميل الدرجات: هذا التتبع أقدم من الحد الأقصى لنطاق الاستعلام",
       "forThisAnswer": "درجات المُقيِّم لهذه الإجابة"
     },
     "importNameRequired": "الاسم *",

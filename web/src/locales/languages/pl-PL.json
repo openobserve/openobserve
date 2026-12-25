@@ -22220,6 +22220,7 @@
       "moreCount": "+{count} więcej",
       "allScores": "Wszystkie oceny ({count})",
       "loadFailed": "Nie udało się wczytać ocen",
+      "rangeLimited": "Nie udało się wczytać ocen: ten trace jest starszy niż maksymalny zakres zapytania",
       "forThisAnswer": "Oceny sędziego dla tej odpowiedzi"
     },
     "importNameRequired": "Nazwa *",

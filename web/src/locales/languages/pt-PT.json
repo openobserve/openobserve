@@ -22220,6 +22220,7 @@
       "moreCount": "+{count} mais",
       "allScores": "Todas as pontuações ({count})",
       "loadFailed": "Não foi possível carregar as pontuações",
+      "rangeLimited": "Não foi possível carregar as pontuações: este trace é anterior ao intervalo máximo de consulta",
       "forThisAnswer": "Pontuações do juiz para esta resposta"
     },
     "importNameRequired": "Nome *",

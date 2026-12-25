@@ -22220,6 +22220,7 @@
       "moreCount": "+{count} daha",
       "allScores": "Tüm puanlar ({count})",
       "loadFailed": "Puanlar yüklenemedi",
+      "rangeLimited": "Puanlar yüklenemedi: bu iz maksimum sorgu aralığından daha eski",
       "forThisAnswer": "Bu yanıt için hakem puanları"
     },
     "importNameRequired": "Ad *",

@@ -353,6 +353,20 @@ describe("TraceDetailsSidebar", async () => {
     expect(serviceName.text()).toContain(mockSpan.service_name);
   });
 
+  it("reads the step's scores from the start the trace header uses", async () => {
+    const stepScores = { name: "StepJudgeScores", template: "<div />", props: ["startTimeUs"] };
+    const step = mountSidebar(
+      {
+        span: { ...mockSpan, gen_ai_operation_name: "chat" },
+        baseTracePosition: { ...mockBaseTracePosition, scoresStartUs: 41, traceStartUs: 42 },
+      },
+      { StepJudgeScores: stepScores },
+    );
+    await flushPromises();
+    expect(step.findComponent(stepScores).props("startTimeUs")).toBe(41);
+    step.unmount();
+  });
+
   describe("span start offset", () => {
     const startText = () => wrapper.vm.getStartTime;
 

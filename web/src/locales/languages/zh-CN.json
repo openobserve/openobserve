@@ -22220,6 +22220,7 @@
       "moreCount": "+{count} 更多",
       "allScores": "所有评分 ({count})",
       "loadFailed": "无法加载评分",
+      "rangeLimited": "无法加载评分：此追踪早于最大查询范围",
       "forThisAnswer": "此回答的评审评分"
     },
     "importNameRequired": "名称 *",
