@@ -411,7 +411,7 @@ import {
   type HomePriority,
   type HomeRange,
 } from "./LivePagedModel";
-import { issueStreams } from "./issueModel";
+import { issueChartStream } from "./issueModel";
 
 const NOTICE_TEST: Record<LiveFailure, string> = {
   denied: "autoobserve2-paged-denied",
@@ -536,7 +536,7 @@ const slotKind = computed(() => {
 const rowView = (item: AutoObserveIncidentItem): LivePagedRowView => {
   const pageCopy = pagedFindingCopy(t, paged.zone.value, item, now.value, routingSet.value);
   return {
-    id: item.finding.id,
+    id: item.incident.id,
     title: pageCopy.headline ?? findingSentence(t, item),
     opened: openedText(t, locale.value, item, now.value),
     openedAt: formatWhen(
@@ -552,7 +552,7 @@ const rowView = (item: AutoObserveIncidentItem): LivePagedRowView => {
     outcome: outcomeOf(item.incident.status),
     analysis: analysisLine(t, item, paged.rcaEnabled.value),
     copy: pageCopy,
-    signal: issueStreams(item).find((s) => s.lead) ?? null,
+    signal: issueChartStream(item),
   };
 };
 
@@ -621,7 +621,7 @@ const expand = async (count: number) => {
 };
 
 const viewKey = computed(
-  () => `${slotKind.value}|${notice.value?.failure ?? ""}|${rows.value.map((r) => r.finding.id)}`,
+  () => `${slotKind.value}|${notice.value?.failure ?? ""}|${rows.value.map((r) => r.incident.id)}`,
 );
 
 // A swap that removes the focused Show or Retry moves focus to the card body, never to the page.
