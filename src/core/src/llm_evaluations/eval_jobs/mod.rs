@@ -33,6 +33,7 @@ use utoipa::ToSchema;
 use crate::auth::is_ofga_object_visible;
 
 pub mod reconciler;
+pub mod trigger;
 pub use o2_enterprise::enterprise::llm_evaluations::eval_jobs::executor_runtime;
 
 /// Errors that can occur when interacting with online eval jobs.
@@ -304,6 +305,9 @@ pub async fn prepare_job_update(
     if status == "active" {
         job.validate_for_activation()
             .map_err(|e| EvalJobError::InvalidJob(e.to_string()))?;
+        trigger::validate_conditions(&job)
+            .await
+            .map_err(EvalJobError::InvalidJob)?;
     }
 
     // Preserve identity & lifecycle fields from the existing row.
@@ -489,6 +493,9 @@ pub async fn check_transition(
             .map_err(|e| EvalJobError::InvalidJob(e.to_string()))?;
         validate_source_stream(org_id, &target).await?;
         validate_online_scorers(org_id, &target.scorers).await?;
+        trigger::validate_conditions(&target)
+            .await
+            .map_err(EvalJobError::InvalidJob)?;
     }
     Ok(target)
 }

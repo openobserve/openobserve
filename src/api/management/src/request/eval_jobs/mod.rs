@@ -174,7 +174,8 @@ pub async fn create_eval_job(
 pub async fn get_eval_job(Path((org_id, job_id)): Path<(String, String)>) -> Response {
     match eval_jobs::get_job(&org_id, &job_id).await {
         Ok(j) => {
-            let resp: EvalJobResponseBody = j.into();
+            let mut resp: EvalJobResponseBody = j.into();
+            enrich_with_health(std::slice::from_mut(&mut resp)).await;
             MetaHttpResponse::json(resp)
         }
         Err(err) => err.into(),
@@ -474,7 +475,7 @@ pub async fn manual_eval_job(
     }
 }
 
-/// Best-effort: a health lookup failure must not take down the jobs list.
+/// Best-effort: a health lookup failure must not fail the job response.
 async fn enrich_with_health(list: &mut [EvalJobResponseBody]) {
     // Archived jobs are no longer measured, so their last row would read as current.
     let ids: Vec<String> = list
@@ -488,7 +489,7 @@ async fn enrich_with_health(list: &mut [EvalJobResponseBody]) {
     let states = match infra::table::eval_job_states::get_many(&ids).await {
         Ok(states) => states,
         Err(e) => {
-            log::warn!("[EvalJobHealth] failed to load eval job health for list: {e}");
+            log::warn!("[EvalJobHealth] failed to load eval job health: {e}");
             return;
         }
     };

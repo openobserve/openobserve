@@ -310,6 +310,20 @@ pub async fn rearm_claim_in_transaction<C: ConnectionTrait>(
     claim_statement(conn, sql, values).await
 }
 
+/// Writes `data` on a claimed job only while `claim` still owns it; false once another claim does.
+/// [strong: one fenced update]
+pub async fn write_claim_data(claim: &Trigger, data: &str) -> Result<bool> {
+    let conn = crate::db::get_orm_client_rw().await;
+    let sql = "UPDATE scheduled_jobs SET data = ? WHERE id = ? AND claim_epoch = ? AND status = ?";
+    let values = [
+        data.into(),
+        claim.id.into(),
+        claim.claim_epoch.into(),
+        (TriggerStatus::Processing as i32).into(),
+    ];
+    Ok(claim_statement(conn, sql, values).await?)
+}
+
 /// Deletes a claimed job inside the caller's transaction, only while `claim_epoch` still owns it.
 pub async fn delete_claim_in_transaction<C: ConnectionTrait>(
     conn: &C,

@@ -739,34 +739,6 @@ pub async fn get_by_status(
     Ok(records)
 }
 
-/// Skips jobs of an org that is being deleted or has no organizations row, and jobs with a
-/// condition this version cannot read, which would otherwise run unfiltered.
-pub async fn get_active_trace_session() -> Result<Vec<OnlineEvalJob>, errors::Error> {
-    use sea_orm::sea_query::{Expr, Query};
-
-    use crate::{coordinator::org_status::STATUS_ACTIVE, table::entity::organizations};
-
-    let client = get_orm_client_ro().await;
-
-    let records = Entity::find()
-        .filter(Column::Status.eq("active"))
-        .filter(Column::TargetScope.is_in(["trace", "session"]))
-        .filter(
-            Column::OrgId.in_subquery(
-                Query::select()
-                    .column(organizations::Column::Identifier)
-                    .from(organizations::Entity)
-                    .and_where(Expr::col(organizations::Column::Status).eq(STATUS_ACTIVE))
-                    .to_owned(),
-            ),
-        )
-        .order_by(Column::CreatedAt, Order::Desc)
-        .all(client)
-        .await?;
-
-    Ok(runnable_jobs(records))
-}
-
 /// Jobs the health pass measures, across all orgs; paused ones settle to "no recent runs".
 pub async fn get_running_or_paused() -> Result<Vec<OnlineEvalJob>, errors::Error> {
     let client = get_orm_client_ro().await;
@@ -819,21 +791,6 @@ fn is_readable_condition(condition: &serde_json::Value) -> bool {
         || serde_json::from_value::<ConditionParams>(condition.clone()).is_ok()
         || serde_json::from_value::<ConditionGroup>(condition.clone()).is_ok()
         || serde_json::from_value::<ConditionList>(condition.clone()).is_ok()
-}
-
-fn runnable_jobs(models: Vec<Model>) -> Vec<OnlineEvalJob> {
-    crate::table::convert_skipping_unreadable(
-        "online_eval_jobs",
-        models,
-        |m| format!("org={} id={}", m.org_id, m.id),
-        |m| {
-            let job = OnlineEvalJob::from(m);
-            match job.unreadable_condition() {
-                Some(what) => Err(format!("its {what} cannot be read by this version")),
-                None => Ok(job),
-            }
-        },
-    )
 }
 
 pub async fn has_non_archived_by_scorer_ref(
@@ -1029,28 +986,6 @@ mod tests {
         assert_eq!(job.unreadable_condition(), None);
         job.span_selectors[0].filter_condition = future_operator(end_signal());
         assert_eq!(job.unreadable_condition(), Some("span selector filter"));
-    }
-
-    #[test]
-    fn test_runnable_jobs_skip_and_log_jobs_with_unreadable_conditions() {
-        crate::table::testing::capture_error_logs();
-        let mut good = make_model();
-        good.id = "job-good".to_string();
-        let mut bad = make_model();
-        bad.id = "job-in-filter".to_string();
-        bad.filter_condition = future_operator(end_signal());
-
-        let ids: Vec<String> = runnable_jobs(vec![good, bad])
-            .into_iter()
-            .map(|job| job.id)
-            .collect();
-
-        assert_eq!(ids, ["job-good"]);
-        let logged = crate::table::testing::logged_errors_containing("id=job-in-filter");
-        assert!(
-            logged.iter().any(|l| l.contains("filter condition")),
-            "{logged:?}"
-        );
     }
 
     #[test]
