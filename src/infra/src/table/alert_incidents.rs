@@ -48,6 +48,8 @@ const LINKED_CASE_IDS_KEY: &str = "linked_case_ids";
 /// Incident ids read per query by [firing_labels].
 const FIRING_LABELS_IDS_CHUNK: usize = 500;
 const FIRING_ROW_LABELS_READ_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// Ids per `IN` list of the batched reads, far below every backend's bind limit.
+const IDS_PER_QUERY: usize = 500;
 
 #[derive(Debug, sea_orm::FromQueryResult)]
 pub struct CorrelationCandidate {
@@ -2585,7 +2587,8 @@ pub async fn list_with_cases<C: ConnectionTrait>(
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
-/// The org's incidents with an `alert_kind` trigger, newest first, each with its first one.
+/// The org's incidents with an `alert_kind` trigger, newest first, each with every link of that
+/// kind, oldest firing first.
 pub async fn list_by_alert_kind(
     org_id: &str,
     alert_kind: &str,
@@ -2594,7 +2597,7 @@ pub async fn list_by_alert_kind(
     offset: u64,
 ) -> Result<
     (
-        Vec<(alert_incidents::Model, alert_incident_alerts::Model)>,
+        Vec<(alert_incidents::Model, Vec<alert_incident_alerts::Model>)>,
         bool,
     ),
     errors::Error,
@@ -2613,7 +2616,7 @@ pub async fn list_by_alert_kind_with<C: ConnectionTrait>(
     offset: u64,
 ) -> Result<
     (
-        Vec<(alert_incidents::Model, alert_incident_alerts::Model)>,
+        Vec<(alert_incidents::Model, Vec<alert_incident_alerts::Model>)>,
         bool,
     ),
     errors::Error,
@@ -2643,21 +2646,22 @@ pub async fn list_by_alert_kind_with<C: ConnectionTrait>(
     }
     let links = alert_incident_alerts::Entity::find()
         .filter(
-            alert_incident_alerts::Column::IncidentId
-                .is_in(incidents.iter().map(|i| i.id.as_str())),
+            Expr::col(alert_incident_alerts::Column::IncidentId)
+                .is_in(incidents.iter().map(|i| as_char(&i.id))),
         )
         .filter(alert_incident_alerts::Column::AlertKind.eq(alert_kind))
         .order_by_asc(alert_incident_alerts::Column::AlertFiredAt)
+        .order_by_asc(alert_incident_alerts::Column::AlertId)
         .all(conn)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
-    let mut first: HashMap<String, alert_incident_alerts::Model> = HashMap::new();
+    let mut held: HashMap<String, Vec<alert_incident_alerts::Model>> = HashMap::new();
     for link in links {
-        first.entry(link.incident_id.clone()).or_insert(link);
+        held.entry(link.incident_id.clone()).or_default().push(link);
     }
     let rows = incidents
         .into_iter()
-        .filter_map(|i| first.remove(&i.id).map(|l| (i, l)))
+        .filter_map(|i| held.remove(&i.id).map(|l| (i, l)))
         .collect();
     Ok((rows, has_more))
 }
@@ -2783,7 +2787,7 @@ pub async fn get_incident_alerts(
     let client = get_orm_client_ro().await;
 
     alert_incident_alerts::Entity::find()
-        .filter(alert_incident_alerts::Column::IncidentId.eq(incident_id))
+        .filter(Expr::col(alert_incident_alerts::Column::IncidentId).eq(as_char(incident_id)))
         .order_by_desc(alert_incident_alerts::Column::AlertFiredAt)
         .all(client)
         .await
@@ -2879,11 +2883,31 @@ pub async fn get_incident_alerts_rw(
     let client = get_orm_client_rw().await;
 
     alert_incident_alerts::Entity::find()
-        .filter(alert_incident_alerts::Column::IncidentId.eq(incident_id))
+        .filter(Expr::col(alert_incident_alerts::Column::IncidentId).eq(as_char(incident_id)))
         .order_by_desc(alert_incident_alerts::Column::AlertFiredAt)
         .all(client)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+}
+
+/// [get_incident_alerts_rw] for many incidents, in bounded batches, unordered.
+pub async fn incident_alerts_rw(
+    incident_ids: &[String],
+) -> Result<Vec<alert_incident_alerts::Model>, errors::Error> {
+    let client = get_orm_client_rw().await;
+    let mut links = Vec::new();
+    for chunk in incident_ids.chunks(IDS_PER_QUERY) {
+        let rows = alert_incident_alerts::Entity::find()
+            .filter(
+                Expr::col(alert_incident_alerts::Column::IncidentId)
+                    .is_in(chunk.iter().map(|id| as_char(id))),
+            )
+            .all(client)
+            .await
+            .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+        links.extend(rows);
+    }
+    Ok(links)
 }
 
 /// Find an open AlertId incident that already contains a given alert_id.
@@ -3041,6 +3065,27 @@ pub async fn get_many(
         .into_iter()
         .map(|incident| (incident.id.clone(), incident))
         .collect())
+}
+
+/// [get_many] on the primary, in bounded batches.
+pub async fn get_many_rw(
+    org_id: &str,
+    ids: &[String],
+) -> Result<HashMap<String, alert_incidents::Model>, errors::Error> {
+    let client = get_orm_client_rw().await;
+    let mut found = HashMap::new();
+    for chunk in ids.chunks(IDS_PER_QUERY) {
+        let rows = alert_incidents::Entity::find()
+            .filter(alert_incidents::Column::OrgId.eq(org_id))
+            .filter(
+                Expr::col(alert_incidents::Column::Id).is_in(chunk.iter().map(|id| as_char(id))),
+            )
+            .all(client)
+            .await
+            .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+        found.extend(rows.into_iter().map(|i| (i.id.clone(), i)));
+    }
+    Ok(found)
 }
 
 /// [`find_open_incident_containing_alert`] for many alerts in two queries, each by its own filter.
@@ -4103,6 +4148,15 @@ fn case_condition(cases: CaseFilter) -> Option<sea_orm::Condition> {
         CaseFilter::OnlyCases => Some(marked(true)),
         CaseFilter::NoCases => Some(marked(false)),
     }
+}
+
+/// An id bound as `bpchar`: Postgres compares a `char(27)` id to a text bind by casting the column,
+/// which skips its index; SQLite reads `bpchar` as text.
+fn as_char(id: &str) -> SimpleExpr {
+    SimpleExpr::FunctionCall(sea_orm::sea_query::Func::cast_as(
+        id.to_string(),
+        sea_orm::sea_query::Alias::new("bpchar"),
+    ))
 }
 
 fn with_alert_kind(alert_kind: &str) -> sea_orm::sea_query::SelectStatement {
@@ -7217,7 +7271,7 @@ mod tests {
             let elsewhere = incident_at(&db, "other-org", 400).await;
             link_at(&db, &elsewhere, "autoobserve:c", "autoobserve", 400).await;
 
-            let ids = |rows: &[(alert_incidents::Model, alert_incident_alerts::Model)]| {
+            let ids = |rows: &[(alert_incidents::Model, Vec<alert_incident_alerts::Model>)]| {
                 rows.iter().map(|(i, _)| i.id.clone()).collect::<Vec<_>>()
             };
             let (all, more) = list_by_alert_kind_with(&db, "demo-org", "autoobserve", None, 10, 0)
@@ -7226,7 +7280,9 @@ mod tests {
             assert_eq!(ids(&all), [newer.clone(), older.clone()], "{name}");
             assert!(!more, "{name}");
             assert!(
-                all.iter().all(|(_, l)| l.alert_kind == "autoobserve"),
+                all.iter()
+                    .flat_map(|(_, l)| l)
+                    .all(|l| l.alert_kind == "autoobserve"),
                 "{name}"
             );
             let (first, more) = list_by_alert_kind_with(&db, "demo-org", "autoobserve", None, 1, 0)
@@ -7267,16 +7323,19 @@ mod tests {
                 .unwrap();
             assert_eq!(rows.len(), 1, "{name}: {rows:?}");
             assert!(!more, "{name}");
-            let (incident, link) = &rows[0];
+            let (incident, links) = &rows[0];
             assert_eq!(incident.id, id, "{name}");
+            let held: Vec<_> = links
+                .iter()
+                .map(|l| (l.alert_id.as_str(), l.alert_kind.as_str(), l.alert_fired_at))
+                .collect();
             assert_eq!(
-                (
-                    link.alert_id.as_str(),
-                    link.alert_kind.as_str(),
-                    link.alert_fired_at
-                ),
-                ("autoobserve:a", "autoobserve", 100),
-                "{name}: the first autoobserve firing"
+                held,
+                [
+                    ("autoobserve:a", "autoobserve", 100),
+                    ("autoobserve:a", "autoobserve", 200)
+                ],
+                "{name}: every autoobserve firing, oldest first"
             );
             drop_kind_schema(schema).await;
         }
