@@ -222,6 +222,10 @@ const statusOf = (error: unknown): number | undefined =>
 /** The routes answer 404 while `O2_AUTOOBSERVE_DECISIONS_ENABLED` is off, and an OSS build has none. */
 export const isRouteDisabled = (error: unknown): boolean => statusOf(error) === 404;
 
+/** The access layer's 403 for a caller who may not act on AutoObserve, not a decision refusal. */
+export const isForbidden = (error: unknown): boolean =>
+  statusOf(error) === 403 && refusalOf(error) === null;
+
 /** A 404 naming `not_found` comes from a running route whose item is gone, not from a switched-off one. */
 export const isItemGone = (error: unknown): boolean =>
   statusOf(error) === 404 &&

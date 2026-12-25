@@ -4957,6 +4957,7 @@
         "ai_chat_share": "Partagez des conversations au sein de l'organisation et ouvrez celles partagées par d'autres. Réservé aux administrateurs jusqu'à autorisation.",
         "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
         "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
+        "autoobserve": "List et Get permettent à un rôle de voir AutoObserve. Create lui permet d'approuver, de rejeter, d'annuler et de mettre en pause.",
         "llmObservability": "Traçage, évaluation et prompts pour vos propres applications LLM. Pas {product}.",
         "mcp": "Connectez des clients IA externes ({clients}) à cette organisation via MCP."
       },
@@ -14246,6 +14247,7 @@
       "servicenowPickSecret": "Choisir un secret",
       "servicenowSecretRequired": "Choisissez un secret.",
       "servicenowUsernameColon": "Le nom d'utilisateur ne peut pas contenir de deux-points (:).",
+      "servicenowSecretAlone": "Utilisez un secret seul, sans aucun autre texte.",
       "usernameRequired": "Le nom d'utilisateur est requis",
       "passwordRequired": "Le mot de passe est requis",
       "emailRecipients": "Adresses e-mail des destinataires",
@@ -17880,6 +17882,63 @@
       "usageStreamHelp": "Écrit l'utilisation de {org} dans son propre flux, que vous pouvez interroger.",
       "settingsUpdated": "Paramètres de l'organisation mis à jour avec succès",
       "settingsSaveError": "Erreur lors de l'enregistrement des paramètres de l'organisation"
+    },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "Ce qu'AutoObserve peut faire seul dans cette organisation. Chaque modification est prévisualisée et peut être annulée.",
+      "modeLabel": "Mode AutoObserve",
+      "defaultTag": "Par défaut",
+      "modes": {
+        "advise": {
+          "label": "Conseiller",
+          "sentence": "AutoObserve vous indique ce qu'il voit et ce qu'il ferait. Il ne modifie rien, pas même une alerte temporaire."
+        },
+        "ask": {
+          "label": "Demander",
+          "sentence": "AutoObserve prépare chaque étape et demande avant chaque modification, en un seul clic."
+        },
+        "auto": {
+          "label": "Auto",
+          "sentence": "AutoObserve maintient votre système d'alertes en bonne santé de lui-même et vous prévient, avec Annuler : alertes temporaires, basculements d'incidents, mise en attente des notifications bruyantes, correction de la distribution des alertes. Les modifications de votre chemin de données (pipelines, collecteurs) nécessitent sa confiance et l'accord d'une personne. Tout ce qui pourrait entraîner une perte de données demande toujours confirmation."
+        },
+        "full": {
+          "label": "Pilote automatique complet",
+          "sentence": "AutoObserve modifie également votre chemin de données lorsqu'il est confiant et que la simulation est propre. Tout ce qui pourrait entraîner une perte de données demande quand même confirmation."
+        }
+      },
+      "setBy": "Défini sur {mode} par {name} le {date}.",
+      "changedElsewhere": "Quelqu'un a changé le mode en {mode} pendant que vous modifiiez. Enregistrez à nouveau pour le remplacer, ou Abandonner pour conserver le leur.",
+      "appliesOnResume": "S'applique lorsque les modifications reprennent.",
+      "noPermissionMode": "Vous avez besoin de l'autorisation de modifier les paramètres de l'organisation.",
+      "noPermissionPause": "Vous avez besoin de l'autorisation d'agir sur AutoObserve pour le mettre en pause.",
+      "pauseHelp": "Arrête immédiatement toute modification d'AutoObserve. Les demandes ouvertes sont retirées ; les modifications déjà effectuées conservent leur Annuler.",
+      "pauseFromSlack": "Vous pouvez également mettre en pause depuis {product} avec {command}.",
+      "pauseButton": "Mettre en pause les modifications",
+      "resumeButton": "Reprendre les modifications",
+      "pausedTitle": "Les modifications d'AutoObserve sont en pause",
+      "pausedFrom": "Mis en pause par {name} le {date}, {time}, depuis {source}. AutoObserve continue d'observer et de vous indiquer ce qu'il voit ; il ne modifie rien tant que personne ne reprend.",
+      "pausedThroughApi": "Mis en pause par {name} le {date}, {time}, via l'API. AutoObserve continue d'observer et de vous indiquer ce qu'il voit ; il ne modifie rien tant que personne ne reprend.",
+      "pausedReason": "Raison : {reason}",
+      "engineOff": "AutoObserve est désactivé pour ce déploiement.",
+      "spansRegions": "AutoObserve n'effectue pas de modifications lorsque ce déploiement couvre plusieurs régions. Le mode est enregistré pour chaque région et s'applique une fois qu'il s'exécute dans une seule région.",
+      "loadFailed": "Impossible de charger le paramètre AutoObserve.",
+      "saveFailed": "Impossible d'enregistrer le paramètre AutoObserve. Réessayez.",
+      "pausedToast": "Modifications d'AutoObserve mises en pause.",
+      "resumedToast": "Modifications d'AutoObserve reprises.",
+      "pauseDialog": {
+        "title": "Mettre en pause les modifications d'AutoObserve ?",
+        "body": "AutoObserve continue d'observer et d'informer, mais ne modifie rien tant que personne ne reprend.",
+        "openAsks": "Aucune demande n'est ouverte. | 1 demande ouverte sera retirée. | {count} demandes ouvertes seront retirées.",
+        "applying": "{count} modification en cours s'arrête après sa cible actuelle. | {count} modifications en cours s'arrêtent après leur cible actuelle.",
+        "countsUnknown": "Les demandes ouvertes sont retirées ; une modification en cours s'arrête après sa cible actuelle.",
+        "reason": "Raison (facultative)",
+        "confirm": "Mettre en pause"
+      },
+      "resumeDialog": {
+        "title": "Reprendre les modifications d'AutoObserve ?",
+        "body": "AutoObserve revient à {mode} : {sentence}",
+        "confirm": "Reprendre"
+      }
     },
     "cipherKeysPage": {
       "subtitle": "Clés qui chiffrent et déchiffrent les valeurs de champs sensibles",
@@ -32166,7 +32225,42 @@
       "deniedDesc": "La notification se configure une seule fois pour toute l'organisation. Demandez l'accès à un administrateur de l'organisation.",
       "failedTitle": "Impossible de charger le paramètre de notification",
       "failedDesc": "Une erreur s'est produite lors du chargement. Réessayez dans un instant.",
-      "later": "Les autres destinataires qu'AutoObserve notifie, et son degré d'autonomie, seront définis ici dès que ces contrôles existeront."
+      "later": "Les autres destinataires qu'AutoObserve notifie, et son degré d'autonomie, seront définis ici dès que ces contrôles existeront.",
+      "sources": {
+        "title": "Sources qui ne notifient jamais",
+        "helper": "AutoObserve enregistre toujours quand ces sources s'arrêtent, chutent ou augmentent, mais ne notifie jamais personne à leur sujet, et elles n'apparaissent pas comme des constats. Utilisez-le pour la télémétrie de test, de préproduction et d'ordinateurs portables.",
+        "empty": "Aucune source répertoriée. AutoObserve peut notifier pour n'importe quelle source.",
+        "add": "Ajouter une source",
+        "matchBy": "Correspondre par",
+        "value": "Valeur",
+        "confirm": "Ajouter",
+        "cancel": "Annuler",
+        "remove": "Supprimer {type} {value}",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "Cluster",
+          "namespace": "Namespace",
+          "workload": "Charge de travail ou service",
+          "stream_prefix": "Le nom du flux commence par"
+        },
+        "placeholders": {
+          "cluster": "ex. : un nom de cluster",
+          "namespace": "ex. : un namespace",
+          "workload": "ex. : un nom de déploiement ou de service",
+          "stream_prefix": "ex. : le début d'un nom de flux"
+        },
+        "suggestion": "Aurait déclenché une notification une fois au cours des 28 derniers jours | Aurait déclenché une notification {count} fois au cours des 28 derniers jours",
+        "loading": "Chargement des sources récentes…",
+        "suggestionsFailed": "Impossible de charger les sources récentes. Vous pouvez toujours saisir une valeur.",
+        "noSuggestions": "Aucun constat récent à suggérer. Saisissez une valeur.",
+        "errors": {
+          "empty": "Saisissez une valeur.",
+          "long": "Utilisez 256 caractères ou moins.",
+          "prefix": "Utilisez au moins 3 caractères, afin que le préfixe ne corresponde pas à la plupart de vos flux.",
+          "duplicate": "Cette source figure déjà dans la liste."
+        },
+        "cap": "Vous pouvez lister jusqu'à 100 sources. Supprimez-en une pour en ajouter une autre."
+      }
     },
     "learning": {
       "line": "Apprentissage de {count} flux. Il sera prêt le {date} ; AutoObserve a besoin de {days} jours d'historique pour évaluer un flux. | Apprentissage de {count} flux. Le premier sera prêt le {date} ; AutoObserve a besoin de {days} jours d'historique pour évaluer un flux.",

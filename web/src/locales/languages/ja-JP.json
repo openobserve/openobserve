@@ -4957,6 +4957,7 @@
         "ai_chat_share": "組織内でチャットを共有し、他のユーザーが共有したチャットを開きます。許可されるまでは管理者専用です。",
         "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
         "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
+        "autoobserve": "List と Get でロールは AutoObserve を閲覧できます。Create で承認、却下、元に戻す、一時停止ができます。",
         "llmObservability": "独自の LLM アプリケーション向けのトレース、評価、プロンプト。{product} ではありません。",
         "mcp": "MCP を介して外部 AI クライアント（{clients}）をこの組織に接続します。"
       },
@@ -14246,6 +14247,7 @@
       "servicenowPickSecret": "シークレットを選択",
       "servicenowSecretRequired": "シークレットを選択してください。",
       "servicenowUsernameColon": "ユーザー名にコロン（:）は使用できません。",
+      "servicenowSecretAlone": "シークレットを 1 つだけ、他のテキストなしで使用してください。",
       "usernameRequired": "ユーザー名は必須です",
       "passwordRequired": "パスワードは必須です",
       "emailRecipients": "受信者メールアドレス",
@@ -17880,6 +17882,63 @@
       "usageStreamHelp": "{org} の使用状況を専用のストリームに書き込み、クエリできるようにします。",
       "settingsUpdated": "組織設定が正常に更新されました",
       "settingsSaveError": "組織設定の保存中にエラーが発生しました"
+    },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "この組織で AutoObserve が自律的に実行できる範囲です。すべての変更はプレビューされ、元に戻せます。",
+      "modeLabel": "AutoObserve モード",
+      "defaultTag": "デフォルト",
+      "modes": {
+        "advise": {
+          "label": "助言",
+          "sentence": "AutoObserve は見た内容と実行しようとしている内容を伝えます。一時的なアラートも含め、何も変更しません。"
+        },
+        "ask": {
+          "label": "確認",
+          "sentence": "AutoObserve はすべての手順を準備し、各変更の前に 1 タップで確認を求めます。"
+        },
+        "auto": {
+          "label": "自動",
+          "sentence": "AutoObserve はアラートの健全性を自律的に維持し、元に戻す (Undo) 付きで伝えます: 一時的なアラート、インシデントの切り替え、ノイズの多い呼び出しの保留、アラート配信の修正。データパス (パイプライン、コレクター) への変更には、確信度と人の承認が必要です。データを失う可能性があるものは常に確認を求めます。"
+        },
+        "full": {
+          "label": "フルオートパイロット",
+          "sentence": "AutoObserve は、確信がありシミュレーションがクリーンな場合、データパスも変更します。データを失う可能性があるものは引き続き確認を求めます。"
+        }
+      },
+      "setBy": "{date} に {name} が {mode} に設定しました。",
+      "changedElsewhere": "編集中に誰かがモードを {mode} に変更しました。上書きするにはもう一度保存するか、相手の設定を残すには破棄してください。",
+      "appliesOnResume": "変更の再開時に適用されます。",
+      "noPermissionMode": "組織設定を変更する権限が必要です。",
+      "noPermissionPause": "AutoObserve を一時停止する操作を行う権限が必要です。",
+      "pauseHelp": "すべての AutoObserve の変更を即座に停止します。未処理の確認は取り下げられ、既に行われた変更は元に戻せます。",
+      "pauseFromSlack": "{product} から {command} で一時停止することもできます。",
+      "pauseButton": "変更を一時停止",
+      "resumeButton": "変更を再開",
+      "pausedTitle": "AutoObserve の変更は一時停止中です",
+      "pausedFrom": "{date} {time} に {source} から {name} が一時停止しました。AutoObserve は引き続き監視し、見た内容を伝えますが、誰かが再開するまで何も変更しません。",
+      "pausedThroughApi": "{date} {time} に {name} が API 経由で一時停止しました。AutoObserve は引き続き監視し、見た内容を伝えますが、誰かが再開するまで何も変更しません。",
+      "pausedReason": "理由: {reason}",
+      "engineOff": "このデプロイメントでは AutoObserve が無効になっています。",
+      "spansRegions": "このデプロイメントが複数リージョンにまたがっている間、AutoObserve は変更を行いません。モードはすべてのリージョンに保存され、単一リージョンで動作すると適用されます。",
+      "loadFailed": "AutoObserve の設定を読み込めませんでした。",
+      "saveFailed": "AutoObserve の設定を保存できませんでした。もう一度お試しください。",
+      "pausedToast": "AutoObserve の変更を一時停止しました。",
+      "resumedToast": "AutoObserve の変更を再開しました。",
+      "pauseDialog": {
+        "title": "AutoObserve の変更を一時停止しますか？",
+        "body": "AutoObserve は監視と通知を続けますが、誰かが再開するまで何も変更しません。",
+        "openAsks": "未処理の確認はありません。 | 1 件の未処理の確認が取り下げられます。 | {count} 件の未処理の確認が取り下げられます。",
+        "applying": "進行中の {count} 件の変更は現在のターゲットの後で停止します。 | 進行中の {count} 件の変更は現在のターゲットの後で停止します。",
+        "countsUnknown": "未処理の確認は取り下げられ、進行中の変更は現在のターゲットの後で停止します。",
+        "reason": "理由 (任意)",
+        "confirm": "一時停止"
+      },
+      "resumeDialog": {
+        "title": "AutoObserve の変更を再開しますか？",
+        "body": "AutoObserve は {mode} に戻ります: {sentence}",
+        "confirm": "再開"
+      }
     },
     "cipherKeysPage": {
       "subtitle": "機密フィールドの暗号化キー",
@@ -32166,7 +32225,42 @@
       "deniedDesc": "呼び出し設定は組織全体で一度だけ設定されます。アクセス権については組織の管理者に問い合わせてください。",
       "failedTitle": "呼び出し設定を読み込めませんでした",
       "failedDesc": "読み込み中に問題が発生しました。しばらくしてからもう一度お試しください。",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "sources": {
+        "title": "呼び出しを行わないソース",
+        "helper": "AutoObserve はこれらのソースが停止、低下、上昇したことを引き続き記録しますが、それらについて誰かを呼び出すことはなく、検出結果としても表示されません。テスト、ステージング、ノート PC のテレメトリに使用してください。",
+        "empty": "ソースが登録されていません。AutoObserve はどのソースについても呼び出しを行えます。",
+        "add": "ソースを追加",
+        "matchBy": "照合方法",
+        "value": "値",
+        "confirm": "追加",
+        "cancel": "キャンセル",
+        "remove": "{type} {value} を削除",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "クラスター",
+          "namespace": "名前空間",
+          "workload": "ワークロードまたはサービス",
+          "stream_prefix": "ストリーム名の前方一致"
+        },
+        "placeholders": {
+          "cluster": "例: クラスター名",
+          "namespace": "例: 名前空間",
+          "workload": "例: デプロイメント名またはサービス名",
+          "stream_prefix": "例: ストリーム名の先頭部分"
+        },
+        "suggestion": "過去28日間に1回呼び出しが発生していた | 過去28日間に{count}回呼び出しが発生していた",
+        "loading": "最近のソースを読み込み中…",
+        "suggestionsFailed": "最近のソースを読み込めませんでした。値は手動で入力できます。",
+        "noSuggestions": "提案できる最近の検出結果はありません。値を入力してください。",
+        "errors": {
+          "empty": "値を入力してください。",
+          "long": "256文字以内で入力してください。",
+          "prefix": "3文字以上入力してください。そうしないと、ほとんどのストリームに一致してしまいます。",
+          "duplicate": "このソースはすでにリストにあります。"
+        },
+        "cap": "登録できるソースは最大100件です。追加するには1件削除してください。"
+      }
     },
     "learning": {
       "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",

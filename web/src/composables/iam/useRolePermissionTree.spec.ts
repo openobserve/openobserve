@@ -248,12 +248,14 @@ describe("useRolePermissionTree - tree builders [characterization]", () => {
     const settings = makeResource("settings");
     const pattern = makeResource("logs_pattern");
     const cache = makeResource("logs_cache");
+    const autoobserve = makeResource("autoobserve");
     const other = makeResource("pipeline");
-    [settings, pattern, cache, other].forEach(modifyResourcePermissions);
+    [settings, pattern, cache, autoobserve, other].forEach(modifyResourcePermissions);
 
     expect(hidden(settings)).toEqual(["AllowDelete", "AllowList", "AllowPost"]);
     expect(hidden(pattern)).toEqual(["AllowDelete", "AllowList", "AllowPost", "AllowPut"]);
     expect(hidden(cache)).toEqual(["AllowGet", "AllowList", "AllowPost", "AllowPut"]);
+    expect(hidden(autoobserve)).toEqual(["AllowDelete", "AllowPut"]);
     expect(hidden(other)).toEqual([]);
   });
 

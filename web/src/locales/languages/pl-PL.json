@@ -4957,6 +4957,7 @@
         "ai_chat_share": "Udostępniaj czaty w obrębie organizacji i otwieraj czaty udostępnione przez innych. Dostępne tylko dla administratorów, dopóki nie zostanie przyznane.",
         "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
         "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
+        "autoobserve": "List i Get pozwalają roli widzieć AutoObserve. Create pozwala jej zatwierdzać, odrzucać, cofać i wstrzymywać.",
         "llmObservability": "Śledzenie, ewaluacja i prompty dla Twoich własnych aplikacji LLM. Nie dotyczy {product}.",
         "mcp": "Podłącz zewnętrznych klientów AI ({clients}) do tej organizacji przez MCP."
       },
@@ -14246,6 +14247,7 @@
       "servicenowPickSecret": "Wybierz sekret",
       "servicenowSecretRequired": "Wybierz sekret.",
       "servicenowUsernameColon": "Nazwa użytkownika nie może zawierać dwukropka (:).",
+      "servicenowSecretAlone": "Użyj samego sekretu, bez żadnego innego tekstu.",
       "usernameRequired": "Nazwa użytkownika jest wymagana",
       "passwordRequired": "Hasło jest wymagane",
       "emailRecipients": "Adresy e-mail odbiorców",
@@ -17880,6 +17882,63 @@
       "usageStreamHelp": "Zapisuje zużycie organizacji {org} w jej własnym strumieniu, który możesz odpytywać.",
       "settingsUpdated": "Ustawienia organizacji zaktualizowane pomyślnie",
       "settingsSaveError": "Błąd podczas zapisywania ustawień organizacji"
+    },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "Jak dużo AutoObserve może zrobić samodzielnie w tej organizacji. Każda zmiana jest wyświetlana w podglądzie i można ją cofnąć.",
+      "modeLabel": "Tryb AutoObserve",
+      "defaultTag": "Domyślny",
+      "modes": {
+        "advise": {
+          "label": "Doradzaj",
+          "sentence": "AutoObserve informuje Cię, co widzi i co by zrobiło. Niczego nie zmienia, nawet tymczasowego alertu."
+        },
+        "ask": {
+          "label": "Pytaj",
+          "sentence": "AutoObserve przygotowuje każdy krok i przed każdą zmianą pyta — wystarczy jedno dotknięcie."
+        },
+        "auto": {
+          "label": "Auto",
+          "sentence": "AutoObserve samodzielnie utrzymuje alerty w dobrej kondycji i informuje Cię, z opcją Cofnij: alerty tymczasowe, przełączanie incydentów, wstrzymywanie hałaśliwych wezwań, naprawianie dostarczania alertów. Zmiany w Twojej ścieżce danych (potoki, kolektory) wymagają pewności AutoObserve i zgody człowieka. Wszystko, co mogłoby spowodować utratę danych, zawsze pyta."
+        },
+        "full": {
+          "label": "Pełny autopilot",
+          "sentence": "AutoObserve zmienia też Twoją ścieżkę danych, gdy ma pewność, a symulacja jest czysta. Wszystko, co mogłoby spowodować utratę danych, nadal pyta."
+        }
+      },
+      "setBy": "Ustawiono na {mode} przez {name} w dniu {date}.",
+      "changedElsewhere": "Ktoś zmienił tryb na {mode} podczas Twojej edycji. Zapisz ponownie, aby go zastąpić, lub wybierz Odrzuć, aby zachować tamtą zmianę.",
+      "appliesOnResume": "Obowiązuje po wznowieniu zmian.",
+      "noPermissionMode": "Potrzebujesz uprawnienia do zmiany ustawień organizacji.",
+      "noPermissionPause": "Potrzebujesz uprawnienia do wykonywania operacji na AutoObserve, aby je wstrzymać.",
+      "pauseHelp": "Natychmiast zatrzymuje wszystkie zmiany AutoObserve. Otwarte prośby o zgodę są wycofywane; zmiany już wprowadzone zachowują opcję Cofnij.",
+      "pauseFromSlack": "Możesz też wstrzymać z poziomu {product} za pomocą {command}.",
+      "pauseButton": "Wstrzymaj zmiany",
+      "resumeButton": "Wznów zmiany",
+      "pausedTitle": "Zmiany AutoObserve są wstrzymane",
+      "pausedFrom": "Wstrzymane przez {name} dnia {date}, {time}, ze źródła {source}. AutoObserve nadal obserwuje i informuje, co widzi; niczego nie zmienia, dopóki ktoś nie wznowi.",
+      "pausedThroughApi": "Wstrzymane przez {name} dnia {date}, {time}, przez API. AutoObserve nadal obserwuje i informuje, co widzi; niczego nie zmienia, dopóki ktoś nie wznowi.",
+      "pausedReason": "Powód: {reason}",
+      "engineOff": "AutoObserve jest wyłączone w tym wdrożeniu.",
+      "spansRegions": "AutoObserve nie wprowadza zmian, gdy to wdrożenie obejmuje wiele regionów. Tryb jest zapisywany dla każdego regionu i zaczyna obowiązywać, gdy wdrożenie działa w jednym regionie.",
+      "loadFailed": "Nie udało się wczytać ustawienia AutoObserve.",
+      "saveFailed": "Nie udało się zapisać ustawienia AutoObserve. Spróbuj ponownie.",
+      "pausedToast": "Zmiany AutoObserve wstrzymane.",
+      "resumedToast": "Zmiany AutoObserve wznowione.",
+      "pauseDialog": {
+        "title": "Wstrzymać zmiany AutoObserve?",
+        "body": "AutoObserve nadal obserwuje i informuje, ale niczego nie zmienia, dopóki ktoś nie wznowi.",
+        "openAsks": "Brak otwartych próśb o zgodę. | 1 otwarta prośba o zgodę zostanie wycofana. | {count} otwartych próśb o zgodę zostanie wycofanych.",
+        "applying": "Zmiana w toku ({count}) zatrzyma się po osiągnięciu bieżącego celu. | Zmiany w toku ({count}) zatrzymają się po osiągnięciu bieżącego celu.",
+        "countsUnknown": "Otwarte prośby o zgodę są wycofywane; zmiana w toku zatrzymuje się po osiągnięciu bieżącego celu.",
+        "reason": "Powód (opcjonalnie)",
+        "confirm": "Wstrzymaj"
+      },
+      "resumeDialog": {
+        "title": "Wznowić zmiany AutoObserve?",
+        "body": "AutoObserve wraca do trybu „{mode}”: {sentence}",
+        "confirm": "Wznów"
+      }
     },
     "cipherKeysPage": {
       "subtitle": "Klucze szyfrowania dla pól wrażliwych",
@@ -32166,7 +32225,42 @@
       "deniedDesc": "Wzywanie jest ustawiane raz dla całej organizacji. Poproś administratora organizacji o dostęp.",
       "failedTitle": "Nie udało się wczytać ustawienia wzywania",
       "failedDesc": "Coś poszło nie tak podczas wczytywania. Spróbuj ponownie za chwilę.",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "sources": {
+        "title": "Źródła, które nigdy nie generują wezwań",
+        "helper": "AutoObserve nadal rejestruje, gdy te źródła zatrzymują się, spadają lub rosną, ale nigdy nie wzywa nikogo z ich powodu i nie są one wyświetlane jako ustalenia. Stosuj to dla telemetrii testowej, stagingowej i z laptopów.",
+        "empty": "Brak wymienionych źródeł. AutoObserve może generować wezwania dla dowolnego źródła.",
+        "add": "Dodaj źródło",
+        "matchBy": "Dopasuj według",
+        "value": "Wartość",
+        "confirm": "Dodaj",
+        "cancel": "Anuluj",
+        "remove": "Usuń {type} {value}",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "Klaster",
+          "namespace": "Przestrzeń nazw",
+          "workload": "Obciążenie lub usługa",
+          "stream_prefix": "Nazwa strumienia zaczyna się od"
+        },
+        "placeholders": {
+          "cluster": "np. nazwa klastra",
+          "namespace": "np. przestrzeń nazw",
+          "workload": "np. nazwa wdrożenia lub usługi",
+          "stream_prefix": "np. początek nazwy strumienia"
+        },
+        "suggestion": "W ciągu ostatnich 28 dni wywołałoby wezwanie raz | W ciągu ostatnich 28 dni wywołałoby wezwanie {count} razy",
+        "loading": "Ładowanie ostatnich źródeł…",
+        "suggestionsFailed": "Nie udało się załadować ostatnich źródeł. Nadal możesz wpisać wartość.",
+        "noSuggestions": "Brak ostatnich wyników do zasugerowania. Wpisz wartość.",
+        "errors": {
+          "empty": "Wpisz wartość.",
+          "long": "Użyj maksymalnie 256 znaków.",
+          "prefix": "Użyj co najmniej 3 znaków, aby prefiks nie pasował do większości Twoich strumieni.",
+          "duplicate": "To źródło jest już na liście."
+        },
+        "cap": "Możesz wymienić maksymalnie 100 źródeł. Usuń jedno, aby dodać kolejne."
+      }
     },
     "learning": {
       "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",
