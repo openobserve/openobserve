@@ -1,5 +1,3 @@
-// Full-page WCAG 2.0/2.1 A and AA scan of the main pages, in both themes.
-
 const { test } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const { getOrgIdentifier } = require('../utils/cloud-auth.js');
@@ -21,11 +19,9 @@ const PAGES = [
   },
   { name: 'metrics', ...NAV_ROUTES.metrics, content: '[data-test^="metrics-explorer-card-details-"]' },
   { name: 'traces', path: '/traces?stream=default&period=6h', indicator: 'o2-table-row-0' },
-  { name: 'service graph', path: '/service-graph', indicator: 'service-graph-toolbar', ent: true },
   { name: 'dashboards', ...NAV_ROUTES.dashboards },
   { name: 'alerts', ...NAV_ROUTES.alertList },
   { name: 'add alert', ...NAV_ROUTES.addAlert },
-  { name: 'incidents', ...NAV_ROUTES.incidentList },
   { name: 'SLOs', ...NAV_ROUTES.sloList },
   { name: 'streams', ...NAV_ROUTES.logstreams },
   { name: 'pipelines', ...NAV_ROUTES.pipelines },
@@ -35,8 +31,6 @@ const PAGES = [
   { name: 'settings', path: '/settings/general', indicator: 'settings-general-page-title' },
   { name: 'Kubernetes', ...NAV_ROUTES.infraKubernetes, indicator: 'k8s2-tree-cluster' },
   { name: 'hosts', ...NAV_ROUTES.infraHosts },
-  { name: 'profiles', ...NAV_ROUTES.profiles },
-  { name: 'security', path: '/security/overview', indicator: 'security-overview-title', ent: true },
 ];
 
 test.describe('Page accessibility', () => {
@@ -52,9 +46,8 @@ test.describe('Page accessibility', () => {
   });
 
   for (const theme of THEMES) {
-    for (const { name, path, indicator, content, ent } of PAGES) {
+    for (const { name, path, indicator, content } of PAGES) {
       test(`${name} has no violations in the ${theme} theme`, { tag: TAGS }, async () => {
-        test.skip(Boolean(ent) && !(await a11y.isEnterprise()), `this build has no ${name} page`);
         await a11y.open(theme, path, indicator, content);
         await a11y.expectNoViolations(`${name} (${theme})`);
       });

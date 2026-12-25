@@ -25,6 +25,8 @@
   --color-button-primary-active: var(--color-primary-800);
   --color-button-primary-disabled: var(--color-primary-300);
   --color-button-primary-foreground: var(--color-white);
+  /* Small text on a brand fill: the theme sync re-picks it at 4.5:1, the button label only at 3:1. */
+  --color-text-on-primary: var(--color-white);
   --color-button-primary-focus-ring: var(--color-focus-ring-accent);
 
   /* Button — secondary */
@@ -60,7 +62,7 @@
   /* Button — on-dark-primary (primary-colored text on a WHITE button that sits on
      a dark gradient panel). Fixed at primary-600 in BOTH themes — must NOT flip to
      the lighter accent (primary-400) or it washes out against the white button. */
-  --color-button-on-dark-primary-text: var(--color-primary-600);
+  --color-button-on-dark-primary-text: var(--color-primary-700);
 
   /* Button — ghost-destructive (flat + destructive color text) */
   --color-button-ghost-destructive-text: var(--color-error-600);
@@ -87,7 +89,7 @@
   --color-button-ghost-subtle-active-bg: var(--color-surface-accent-active);
   --color-button-ghost-subtle-focus-ring: var(--color-focus-ring-accent);
 
-  /* Button — ghost-warning (yellow-700 text for contrast on white, faint yellow tint on hover) */
+  /* Button — ghost-warning */
   --color-button-ghost-warning-text: var(--color-warning-700);
   --color-button-ghost-warning-hover-bg: color-mix(
     in srgb,
@@ -101,7 +103,7 @@
   );
   --color-button-ghost-warning-focus-ring: var(--color-focus-ring-warning);
 
-  /* Button — outline-warning (transparent bg, yellow-700 border + text) */
+  /* Button — outline-warning */
   --color-button-outline-warning-text: var(--color-warning-700);
   --color-button-outline-warning-border: var(--color-warning-700);
   --color-button-outline-warning-hover-bg: color-mix(
@@ -250,7 +252,7 @@
   --color-stepper-indicator-active: var(--color-primary-600);
   --color-stepper-indicator-done: var(--color-primary-600);
   --color-stepper-indicator-error: var(--color-error-600);
-  --color-stepper-indicator-fg: var(--color-button-primary-foreground);
+  --color-stepper-indicator-fg: var(--color-text-on-primary);
   --color-stepper-connector: var(--color-border-default);
   --color-stepper-connector-done: var(--color-primary-300);
   --color-stepper-title-default: var(--color-text-secondary);
@@ -555,7 +557,7 @@
   --color-progress-bar-danger: var(--color-error-600);
   --color-progress-bar-neutral: var(--color-grey-400);
   --color-progress-bar-track: var(--color-grey-200);
-  --color-progress-bar-label: var(--color-white);
+  --color-progress-bar-label: var(--color-text-on-primary);
 
   /* Drill down comparison series: baseline vs the selected rows, shared by chips and charts */
   --color-drilldown-baseline: var(--color-blue-600);
@@ -570,8 +572,6 @@
   --color-timeline-dot-info: var(--color-primary-600);
   --color-timeline-dot-muted: var(--color-grey-450);
   --color-timeline-dot-fg: var(--color-white);
-  /* A brand colour repaints the primary and info dots, so their text is re-picked with it. */
-  --color-timeline-dot-primary-fg: var(--color-timeline-dot-fg);
 
   /* Trace tool-call "show calls" link. Its own step, not --color-text-link:
      that one is 600/400 per theme, this one is 500 in both. */
@@ -765,7 +765,7 @@
   --color-datepicker-error-text: var(--color-error-600);
   --color-datepicker-error-border: var(--color-error-500);
   --color-datepicker-segment-focus-bg: var(--color-primary-600);
-  --color-datepicker-segment-focus-text: var(--color-white);
+  --color-datepicker-segment-focus-text: var(--color-text-on-primary);
   /* DatePicker calendar popup */
   --color-datepicker-popup-bg: var(--color-surface-overlay);
   --color-datepicker-popup-border: var(--color-border-default);

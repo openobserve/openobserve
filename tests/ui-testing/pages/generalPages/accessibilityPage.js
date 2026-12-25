@@ -1,5 +1,3 @@
-// Page object for the page-level accessibility scan: opens a page in one theme and scans it once it has settled.
-
 import { expect } from '@playwright/test';
 const { axeScan } = require('../../playwright-tests/utils/axe-scan.js');
 const { NavRailPage } = require('./navRailPage.js');
@@ -8,10 +6,6 @@ export class AccessibilityPage {
   constructor(page) {
     this.page = page;
     this.rail = new NavRailPage(page);
-  }
-
-  async isEnterprise() {
-    return this.rail.isEnterprise();
   }
 
   async open(theme, path, indicator, content) {
@@ -25,6 +19,7 @@ export class AccessibilityPage {
 
   // Loading states have their own colours, so wait until the element count stops changing.
   async waitContentStable() {
+    await expect(this.page.locator('[data-test-loading="true"], [aria-busy="true"]')).toHaveCount(0, { timeout: 60000 });
     let prev = -1;
     let same = 0;
     await expect

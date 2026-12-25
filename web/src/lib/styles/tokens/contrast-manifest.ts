@@ -377,7 +377,8 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
     fg: "--color-progress-bar-label",
     bg: "--color-progress-bar-default",
     category: "text",
-    why: "the percentage is drawn inside the bar's fill (OProgressBar.vue); only the default variant is given a label",
+    why: "the percentage is drawn inside the bar's fill (OProgressBar.vue); only the default variant is given a label; in light it is --color-text-on-primary",
+    themes: ["dark"],
   },
   {
     fg: "--color-promo-webinar-link",
@@ -703,11 +704,10 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
     themes: ["light"],
   },
   {
-    fg: "--color-datepicker-segment-focus-text",
-    bg: "--color-datepicker-segment-focus-bg",
+    fg: "--color-text-on-primary",
+    bg: "--color-primary-600",
     category: "text",
-    why: "a focused date segment is highlighted behind the digits; in dark it is the primary button's foreground, judged on the button",
-    themes: ["light"],
+    why: "step numbers, focused date digits and the light progress percentage sit on the brand fill; brandThemes.spec.ts judges every preset",
   },
   {
     fg: "--color-error-tag-text",

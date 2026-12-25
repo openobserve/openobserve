@@ -535,7 +535,8 @@
   --color-datepicker-error-text: var(--color-error-400);
   --color-datepicker-error-border: var(--color-error-400);
   --color-datepicker-segment-focus-bg: var(--color-button-primary);
-  --color-datepicker-segment-focus-text: var(--color-button-primary-foreground);
+  --color-datepicker-segment-focus-text: var(--color-text-on-primary);
+  --color-button-on-dark-primary-text: var(--color-primary-800);
   /* DatePicker calendar popup */
   --color-datepicker-popup-bg: var(--color-surface-overlay);
   --color-datepicker-popup-border: var(--color-border-default);
