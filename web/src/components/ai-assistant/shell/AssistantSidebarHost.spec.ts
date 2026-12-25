@@ -21,6 +21,8 @@ import { fakeAssistant, fakeRouter, fakeVuex } from "../__tests__/fakeAssistant"
 import AssistantSidebarHost from "./AssistantSidebarHost.vue";
 import { closeLockedPanel, openLockedPanel, tearOffRequest, useLockedPanel } from "./shellHelpers";
 import { movedToTab } from "@/composables/assistant/pure";
+import { ensureRuntime } from "@/composables/assistant/runtimeHandle";
+import { resetPanelWidthForTests } from "@/composables/assistant/useAssistantPanelWidth";
 import { onOverviewFocusRequest } from "@/composables/goto/goToRequests";
 import {
   followedRcaRun,
@@ -142,6 +144,7 @@ beforeEach(() => {
   localStorage.clear();
   lg.value = true;
   closers.length = 0;
+  resetPanelWidthForTests();
 });
 
 afterEach(() => {
@@ -194,6 +197,20 @@ describe("AssistantSidebarHost", () => {
     await flushPromises();
     expect(column()!.style.display).toBe("");
     expect(column()!.querySelector('[data-test="assistant-shell-sidebar"]')).not.toBeNull();
+  });
+
+  it("tells the page's charts to redraw when the panel opens and when it closes", async () => {
+    await setup();
+    const { store } = await ensureRuntime();
+    store.setIdentity({ userOrgKey: "k1", org: "default" });
+    store.syncCapability(fake.current.handle.value);
+    const resized = vi.fn();
+    window.addEventListener("resize", resized);
+    store.open({ kind: "sidebar" }, { focus: "none" });
+    await vi.waitFor(() => expect(resized).toHaveBeenCalledTimes(1));
+    store.close("close");
+    await vi.waitFor(() => expect(resized).toHaveBeenCalledTimes(2));
+    window.removeEventListener("resize", resized);
   });
 
   it("renders the pinned column at the stored width without an inline width", async () => {

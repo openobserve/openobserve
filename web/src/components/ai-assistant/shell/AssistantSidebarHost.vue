@@ -181,6 +181,7 @@ import {
   type AssistantSession,
   type WindowGeometry,
 } from "@/composables/assistant";
+import { useAssistantPanelWidth } from "@/composables/assistant/useAssistantPanelWidth";
 import { requestOverviewFocus } from "@/composables/goto/goToRequests";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { useTheme } from "@/composables/useTheme";
@@ -250,6 +251,8 @@ let lastShownSid: string | null = null;
 let yieldedToHomeAsk = false;
 
 useAssistantShortcuts();
+// Charts redraw only on a window resize, so every page needs the signal that the panel changed its width.
+useAssistantPanelWidth();
 
 // G0 and G1 mount no container at all, so the page holds nothing of the assistant (SH-01 AC 8).
 const mountable = computed(() => !UNMOUNTED_GATES.has(capability.gate.value));
