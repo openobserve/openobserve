@@ -539,6 +539,8 @@ export const usePanelSQLExecutor = (ctx: {
             let currentQueryIndexInStream: number | null = null;
             // Track chunking direction per query index
             const chunkingLeftToRight: Map<number, boolean> = new Map();
+            // streaming_aggs: the server splits one result into the hits events after its metadata event.
+            const aggsResultOpen: Set<number> = new Set();
 
             const payload: any = {
               queryReq: {
@@ -587,6 +589,7 @@ export const usePanelSQLExecutor = (ctx: {
 
                     // Store the current query index for the next hits event
                     currentQueryIndexInStream = queryIndex;
+                    aggsResultOpen.delete(queryIndex);
 
                     // Initialize metadata array if not exists
                     if (!state.resultMetaData[queryIndex]) {
@@ -650,8 +653,10 @@ export const usePanelSQLExecutor = (ctx: {
                             state.resultMetaData[queryIndex]?.[0]?.streaming_aggs ?? false,
                           isLTR: chunkingLeftToRight.get(queryIndex) ?? false,
                           orderAsc: isLastPartitionAsc(state.resultMetaData[queryIndex]),
+                          continuesResult: aggsResultOpen.has(queryIndex),
                         }),
                       );
+                      aggsResultOpen.add(queryIndex);
 
                       if (state.resultMetaData[queryIndex]) {
                         state.resultMetaData[queryIndex].hits = state.data[queryIndex];
@@ -1162,6 +1167,8 @@ export const usePanelSQLExecutor = (ctx: {
       const toStateIndex = (localIndex: number) => group.indexes[localIndex] ?? localIndex;
       let currentQueryIndexInStream: number | null = null;
       const chunkingLeftToRight: Map<number, boolean> = new Map();
+      // streaming_aggs: the server splits one result into the hits events after its metadata event.
+      const aggsResultOpen: Set<number> = new Set();
       let groupFinished = false;
       const markGroupFinished = () => {
         if (groupFinished) return;
@@ -1222,6 +1229,7 @@ export const usePanelSQLExecutor = (ctx: {
               const queryIndex = toStateIndex(results?.query_index ?? 0);
 
               currentQueryIndexInStream = queryIndex;
+              aggsResultOpen.delete(queryIndex);
 
               if (!state.resultMetaData[queryIndex]) {
                 state.resultMetaData[queryIndex] = [];
@@ -1280,8 +1288,10 @@ export const usePanelSQLExecutor = (ctx: {
                     streamingAggs: state.resultMetaData[queryIndex]?.[0]?.streaming_aggs ?? false,
                     isLTR: chunkingLeftToRight.get(queryIndex) ?? false,
                     orderAsc: isLastPartitionAsc(state.resultMetaData[queryIndex]),
+                    continuesResult: aggsResultOpen.has(queryIndex),
                   }),
                 );
+                aggsResultOpen.add(queryIndex);
 
                 if (state.resultMetaData[queryIndex]) {
                   state.resultMetaData[queryIndex].hits = state.data[queryIndex];
@@ -1397,6 +1407,7 @@ export const usePanelSQLExecutor = (ctx: {
       let isLTR: boolean | null = null;
       let orderAsc = false;
       let streamingAggs = false;
+      let aggsResultOpen = false;
       const settle = (finish: () => void) => {
         timer.clear();
         if (pendingExports.delete(traceId)) finish();
@@ -1468,12 +1479,16 @@ export const usePanelSQLExecutor = (ctx: {
             streamingAggs = results?.streaming_aggs ?? response.content?.streaming_aggs ?? false;
             orderAsc = (results?.order_by ?? response.content?.order_by)?.toLowerCase() === "asc";
             partitions.push({ ...(response.content ?? {}), ...(results ?? {}) });
+            aggsResultOpen = false;
           } else if (response?.type === "search_response_hits") {
             hits = mergeHitsChunk(hits, results?.hits ?? [], {
               streamingAggs,
               isLTR: isLTR ?? false,
               orderAsc,
+              continuesResult: aggsResultOpen,
             });
+            // An empty first chunk keeps the old result, which the next chunk must replace.
+            aggsResultOpen ||= (results?.hits?.length ?? 0) > 0;
           } else if (response?.type === "error") {
             settle(() => reject(response.content));
           }

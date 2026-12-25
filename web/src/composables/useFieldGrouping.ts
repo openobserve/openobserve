@@ -120,9 +120,7 @@ export default function useFieldGrouping(options: FieldGroupingOptions = {}) {
   }
 
   return {
-    semanticIndex,
     keyFieldSet,
-    keyGroupSet,
     contextLoaded,
     loadGroupingContext,
     reset,

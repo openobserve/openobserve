@@ -174,12 +174,6 @@ describe("Stream Component", () => {
 
   // -------------------------------------------------------------------------
   describe("Component Initialization", () => {
-    it("mounts successfully", async () => {
-      const wrapper = createWrapper();
-      await flushPromises();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders outer section with data-test attribute", async () => {
       const wrapper = createWrapper();
       await flushPromises();

@@ -73,14 +73,6 @@ export interface LogEntry {
   [key: string]: any;
 }
 
-export interface SearchResponse {
-  hits: LogEntry[];
-  total: {
-    value: number;
-  };
-  took: number;
-}
-
 /**
  * Composable for managing correlated logs data and state
  *
@@ -448,7 +440,6 @@ export function useCorrelatedLogs(props: CorrelatedLogsProps, t: TranslateFn) {
     currentFilters: computed(() => currentFilters.value),
     currentTimeRange: computed(() => currentTimeRange.value),
     currentPage: computed(() => currentPage.value),
-    pageSize: computed(() => pageSize.value),
     displayPageSize,
     totalPages,
     logStreamsCount: computed(() => logStreamsCount.value),

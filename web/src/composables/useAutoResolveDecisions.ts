@@ -186,7 +186,6 @@ export function useAutoResolveDecisions(
   };
 
   return {
-    approve,
     decline,
     replan,
     submitting,

@@ -304,8 +304,6 @@ export default defineComponent({
 
     const testLoading = ref(false);
 
-    const isPatternValid = ref(false);
-
     const queryEditorRef = ref<any>(null);
 
     // Ref to the <OForm>; used to read its live values (the form owns name/pattern).
@@ -611,12 +609,9 @@ export default defineComponent({
       expandState,
       testStringValue,
       saveRegexPattern,
-      isPatternValid,
-      queryEditorRef,
       toggleFullScreen,
       outputStringValue,
       testStringOutput,
-      outlinedLightbulb: "lightbulb",
       testLoading,
       closeAddRegexPatternDialog,
       handleClose,

@@ -94,5 +94,5 @@ export function useExtendDowntime() {
   const extendBy = (row: Pick<Downtime, "id" | "folder_id" | "version">, seconds: number) =>
     extend(row, { by_secs: seconds });
 
-  return { extend, extendBy, isPending: mutation.isPending, timezone };
+  return { extend, extendBy, timezone };
 }

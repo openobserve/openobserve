@@ -220,14 +220,6 @@ describe("ErrorViewer.vue", () => {
   };
 
   describe("Component Structure and Mounting", () => {
-    it("should mount successfully", () => {
-      mockSearchService.search.mockResolvedValue({
-        data: { hits: [mockErrorData] },
-      });
-      wrapper = mountComponent();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have the correct container class", () => {
       mockSearchService.search.mockResolvedValue({
         data: { hits: [mockErrorData] },
@@ -726,40 +718,6 @@ describe("ErrorViewer.vue", () => {
         errorDetails: { error_id?: string };
       };
       expect(viewer.errorDetails.error_id).toBe("e2");
-    });
-  });
-
-  describe("Search Service Integration", () => {
-    it("should have access to search service methods", () => {
-      // Test that the search service is properly mocked and accessible
-      expect(mockSearchService.search).toBeDefined();
-      expect(typeof mockSearchService.search).toBe("function");
-    });
-
-    it("should be able to call search service", async () => {
-      mockSearchService.search.mockResolvedValueOnce({
-        data: { hits: [mockErrorData] },
-      });
-
-      // Manually call the search service to test integration
-      const result = await mockSearchService.search(
-        {
-          org_identifier: "test-org",
-          query: { sql: "SELECT * FROM test" },
-          page_type: "logs",
-        },
-        "RUM",
-      );
-
-      expect(result.data.hits).toEqual([mockErrorData]);
-      expect(mockSearchService.search).toHaveBeenCalledWith(
-        {
-          org_identifier: "test-org",
-          query: { sql: "SELECT * FROM test" },
-          page_type: "logs",
-        },
-        "RUM",
-      );
     });
   });
 });

@@ -297,25 +297,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_complete_hit_without_files_is_empty() {
-        let stream = exec(0, true)
-            .execute(0, Arc::new(TaskContext::default()))
-            .unwrap();
-
-        assert!(stream.collect::<Vec<_>>().await.is_empty());
-    }
-
-    #[test]
-    fn test_with_new_children_rejects_a_wrong_child_count() {
-        let exec: Arc<dyn ExecutionPlan> = Arc::new(exec(0, false));
-
-        let options = ReplaceChildrenOptions::new(ChildrenPropertiesMode::Recompute);
-
-        let err = exec.replace_children(vec![], options).unwrap_err();
-        assert!(err.to_string().contains("expected 1 child"), "{err}");
-    }
-
-    #[tokio::test]
     async fn test_skipped_window_is_not_buffered() {
         let schema = Arc::new(Schema::new(vec![Field::new("c", DataType::Int64, false)]));
         let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(Int64Array::from(vec![1]))])

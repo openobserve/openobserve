@@ -129,6 +129,7 @@ const props = withDefaults(defineProps<SelectProps>(), {
   collapsibleGroups: false,
   pinSelectedInGroups: false,
   creatable: false,
+  selectAllChecked: undefined,
   labelKey: DEFAULT_OPTION_LABEL,
   valueKey: DEFAULT_OPTION_VALUE,
   iconKey: undefined,
@@ -710,21 +711,24 @@ const allSelected = computed(() => {
   return all.every((o: NormalizedOption) => selectedValues.value.includes(o.value));
 });
 
+const selectAllOn = computed(() => props.selectAllChecked ?? allSelected.value);
+
 const partiallySelected = computed(() => {
-  if (allSelected.value) return false;
+  if (selectAllOn.value) return false;
   return selectableOptions.value.some((o: NormalizedOption) =>
     selectedValues.value.includes(o.value),
   );
 });
 
 function toggleAllSelections() {
-  if (allSelected.value) {
+  if (selectAllOn.value) {
     emit("update:modelValue", []);
   } else {
     emit(
       "update:modelValue",
       selectableOptions.value.map((o: NormalizedOption) => o.value),
     );
+    emit("select-all");
   }
 }
 
@@ -1680,7 +1684,7 @@ const fieldWidthClass = computed(() => {
                   role="checkbox"
                   tabindex="0"
                   :aria-label="t('components.select.toggleAllOptions')"
-                  :aria-checked="allSelected ? 'true' : partiallySelected ? 'mixed' : 'false'"
+                  :aria-checked="selectAllOn ? 'true' : partiallySelected ? 'mixed' : 'false'"
                   :class="[
                     'relative flex w-full shrink-0 items-center gap-2',
                     'py-1.5 ps-3 pe-3 text-sm',
@@ -1700,14 +1704,14 @@ const fieldWidthClass = computed(() => {
                     :class="[
                       'flex shrink-0 items-center justify-center',
                       'rounded-checkbox size-3.5 border transition-colors',
-                      allSelected
+                      selectAllOn
                         ? 'bg-checkbox-checked-bg border-checkbox-checked-border'
                         : 'bg-checkbox-bg border-checkbox-border',
                     ]"
                     aria-hidden="true"
                   >
                     <svg
-                      v-if="allSelected"
+                      v-if="selectAllOn"
                       xmlns="http://www.w3.org/2000/svg"
                       viewBox="0 0 12 12"
                       fill="none"

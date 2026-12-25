@@ -114,6 +114,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ row.copy.next }}
       </p>
       <IssueSignal
+        v-if="row.signal"
         class="mt-1 sm:hidden"
         :stream="row.signal"
         :active="row.status !== 'resolved'"
@@ -128,6 +129,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </div>
     <IssueSignal
+      v-if="row.signal"
       class="hidden w-40 shrink-0 self-center sm:flex"
       :stream="row.signal"
       :active="row.status !== 'resolved'"

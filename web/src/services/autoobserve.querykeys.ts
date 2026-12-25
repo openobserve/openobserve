@@ -17,7 +17,6 @@ import { orgKey } from "@/composables/query/keys";
 import type { AutoObserveCoverageView } from "./autoobserve";
 
 export const autoobserveKeys = {
-  all: (org: string) => orgKey(org, "autoobserve"),
   coverageAll: (org: string) => orgKey(org, "autoobserve", "coverage"),
   coverage: (org: string, view: AutoObserveCoverageView) =>
     orgKey(org, "autoobserve", "coverage", view),
@@ -42,6 +41,8 @@ export const autoobserveKeys = {
   volumeSeries: (org: string, ids: string, startMs: number, endMs: number) =>
     orgKey(org, "autoobserve", "volumeSeries", ids, startMs, endMs),
   pagingSettings: (org: string) => orgKey(org, "autoobserve", "settings", "paging"),
+  modeSettings: (org: string) => orgKey(org, "autoobserve", "settings", "mode"),
+  review: (org: string) => orgKey(org, "autoobserve", "review"),
   decisionsEnabled: (org: string) => orgKey(org, "autoobserve", "decisions", "enabled"),
   decisionsPages: (org: string) => orgKey(org, "autoobserve", "decisions", "page"),
   appliedDecisions: (org: string) => orgKey(org, "autoobserve", "decisions", "page", "applied"),

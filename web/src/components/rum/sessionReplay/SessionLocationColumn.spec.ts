@@ -62,15 +62,6 @@ describe("SessionLocationColumn", () => {
   });
 
   describe("basic rendering", () => {
-    it("mounts without errors", async () => {
-      // Arrange
-      wrapper = mountComponent();
-      await flushPromises();
-
-      // Assert
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("displays all location fields for a complete column", async () => {
       // Arrange
       wrapper = mountComponent();

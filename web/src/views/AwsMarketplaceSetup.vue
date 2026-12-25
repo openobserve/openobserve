@@ -400,7 +400,6 @@ export default defineComponent({
     return {
       t,
       raw,
-      store,
       isDark,
       state,
       errorMessage,

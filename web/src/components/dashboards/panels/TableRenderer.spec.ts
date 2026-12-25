@@ -186,11 +186,6 @@ describe("TableRenderer", () => {
 
   // ── Component Rendering ──────────────────────────────────────────────────────
   describe("Component Rendering", () => {
-    it("should render the component", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render the table-wrapper div", () => {
       wrapper = createWrapper();
       expect(wrapper.find('[data-test="dashboard-table-renderer-wrapper"]').exists()).toBe(true);

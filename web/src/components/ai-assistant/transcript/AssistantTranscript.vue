@@ -293,8 +293,6 @@ import { raw, type I18nText } from "@/types/i18n";
 
 import { answerOf, groupTurns, outcomeRecordsOf } from "./transcriptTurns";
 
-export { answerOf, groupTurns, outcomeRecordsOf };
-
 export interface AssistantTranscriptProps {
   /** Live: the session the shell shows; exactly one of `sid` and `messages`. */
   sid?: Sid;
@@ -1050,5 +1048,5 @@ onBeforeUnmount(() => {
   if (walkthrough) walkthrough.entry.value = null;
 });
 
-defineExpose({ jumpToLatest: scroll.jumpToLatest, focusLatestAnswer, root });
+defineExpose({ focusLatestAnswer, root });
 </script>

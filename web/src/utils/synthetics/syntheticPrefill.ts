@@ -64,8 +64,6 @@ export interface SyntheticService {
   namespace: string | null;
 }
 
-export type SyntheticPrefillService = SyntheticService;
-
 export interface SyntheticPrefillInputs {
   locations: SyntheticsLocation[];
   address: { url: string; from?: "traces" | "logs" } | null;

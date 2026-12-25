@@ -1461,7 +1461,7 @@ export default defineComponent({
       { immediate: true },
     );
     // While the page announces a range change for every chart, this grid adds no words of its own.
-    const gridRegion = useRegionLoading({
+    useRegionLoading({
       busy: () => gridBusy.value && props.announces,
       noun: "charts",
       // A failed grid is said once, by its own alert or the page's, never as "Charts loaded".
@@ -1473,8 +1473,6 @@ export default defineComponent({
       PENDING_TILES,
       onTileBusy,
       onTileFailed,
-      gridFailure,
-      gridRegion,
       gridBusy,
       focusedBusy,
       statsFailed,

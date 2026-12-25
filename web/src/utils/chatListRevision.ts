@@ -13,12 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { readonly, ref } from "vue";
+import { ref } from "vue";
 
 const revision = ref(0);
-
-/** Bumped whenever the list of AI chats may have changed, so every list on screen re-reads it. */
-export const chatListRevision = readonly(revision);
 
 export const notifyChatListChanged = (): void => {
   revision.value += 1;

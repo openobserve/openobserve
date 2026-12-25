@@ -279,6 +279,23 @@ describe("LiveIssueBody", () => {
       expect(w.get(sel("autoobserve-issue-tab-analysis")).attributes("autofocus")).toBeUndefined();
     });
 
+    it("a service finding draws no stream chart, blast radius or comparison and names its service", async () => {
+      const finding = { ...item().finding, kind: "service_errors", stream_type: "traces" };
+      const issue = item({ finding: { ...finding, stream_name: "default", service: "checkout" } });
+      const w = await mountBody(issue);
+      expect(w.findComponent({ name: "IssueSignal" }).exists()).toBe(false);
+      expect(w.find(sel("autoobserve-issue-blast")).exists()).toBe(false);
+      expect(w.find(sel("autoobserve-issue-timeline")).exists()).toBe(true);
+      const analysis = await mountBody(issue, "analysis");
+      expect(analysis.find(sel("autoobserve-analysis-comparison")).exists()).toBe(false);
+      const tags = analysis.findAllComponents({ name: "OTag" }).map((c) => c.props("label"));
+      expect(tags).toContain("checkout");
+      expect(tags).not.toContain("default");
+      const graph = await mountBody(issue, "graph");
+      await graph.get(sel("autoobserve-unfold-card-page")).trigger("click");
+      expect(graph.findComponent({ name: "IssueSignal" }).exists()).toBe(false);
+    });
+
     it.each([
       ["context off: the older content only", false, true, null, [null, false, "below", "below"]],
       [

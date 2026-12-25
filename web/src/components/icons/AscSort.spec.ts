@@ -20,11 +20,6 @@ describe("AscSort.vue", () => {
   };
 
   describe("Component Rendering", () => {
-    it("renders the component correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("has correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("AscSort");
@@ -89,11 +84,6 @@ describe("AscSort.vue", () => {
   });
 
   describe("Vue 3 Integration", () => {
-    it("uses defineComponent correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.vm).toBeTruthy();
-    });
-
     it("has no reactive state", () => {
       wrapper = createWrapper();
 
@@ -130,23 +120,9 @@ describe("AscSort.vue", () => {
 
       expect(svg.attributes("viewBox")).toBe("0 0 24 24");
     });
-
-    it("supports color inheritance for theming", () => {
-      wrapper = createWrapper();
-      const path = wrapper.find("path");
-
-      expect(path.attributes("fill")).toBe("currentColor");
-    });
   });
 
   describe("Icon Specifics", () => {
-    it("represents ascending sort functionality", () => {
-      wrapper = createWrapper();
-
-      // Component name indicates purpose
-      expect(wrapper.vm.$options.name).toBe("AscSort");
-    });
-
     it("contains vector path data", () => {
       wrapper = createWrapper();
       const path = wrapper.find("path");
@@ -189,13 +165,6 @@ describe("AscSort.vue", () => {
       // Should only contain SVG and path elements
       expect(wrapper.element.children.length).toBe(1);
       expect(wrapper.element.children[0].tagName).toBe("path");
-    });
-
-    it("requires no external dependencies beyond Vue", () => {
-      wrapper = createWrapper();
-
-      // Simple icon component should work without external libs
-      expect(wrapper.exists()).toBe(true);
     });
   });
 });

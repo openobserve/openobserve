@@ -316,6 +316,7 @@ export const useLiveAutoObserve = (options: { active?: () => boolean } = {}) => 
 
 // Rows shown at the last latch: a refetch updates them in place and new ids wait behind Show.
 interface PagedLatch {
+  // Incident ids: one finding that pages twice is two rows, each with its own state.
   ids: string[];
   hasMore: boolean;
 }
@@ -327,7 +328,7 @@ export const keepLatched = (
   kept: readonly AutoObserveIncidentItem[],
 ): AutoObserveIncidentItem[] =>
   ids.flatMap((id) => {
-    const item = items.find((i) => i.finding.id === id) ?? kept.find((i) => i.finding.id === id);
+    const item = items.find((i) => i.incident.id === id) ?? kept.find((i) => i.incident.id === id);
     return item ? [item] : [];
   });
 
@@ -372,7 +373,7 @@ export const useLivePaged = (cap = PAGED_CAP) => {
   const items = computed(() => (query.data.value?.items ?? []).slice(0, cap));
   const relatch = () => {
     latch.value = {
-      ids: items.value.map((item) => item.finding.id),
+      ids: items.value.map((item) => item.incident.id),
       hasMore: query.data.value?.has_more ?? false,
     };
     rows.value = keepLatched(latch.value.ids, items.value, rows.value);
@@ -391,7 +392,7 @@ export const useLivePaged = (cap = PAGED_CAP) => {
   );
   const newCount = computed(() => {
     const shown = new Set(latch.value?.ids ?? []);
-    return latch.value ? items.value.filter((i) => !shown.has(i.finding.id)).length : 0;
+    return latch.value ? items.value.filter((i) => !shown.has(i.incident.id)).length : 0;
   });
   return {
     org,

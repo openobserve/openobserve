@@ -132,11 +132,6 @@ describe("InvoiceTable Component", () => {
   }
 
   describe("Component Rendering", () => {
-    it("renders the component successfully", () => {
-      wrapper = mountInvoiceTable();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders a table element", () => {
       wrapper = mountInvoiceTable();
       expect(wrapper.find("table").exists()).toBe(true);
@@ -236,35 +231,9 @@ describe("InvoiceTable Component", () => {
 
       expect(wrapper.html()).toContain("¥5,000");
     });
-
-    it("formats paid status correctly", () => {
-      const formatPaidStatus = (paid: boolean) => (paid ? "Yes" : "No");
-
-      expect(formatPaidStatus(true)).toBe("Yes");
-      expect(formatPaidStatus(false)).toBe("No");
-    });
-
-    it("increments IDs starting from 1", () => {
-      const invoices = [{ name: "a" }, { name: "b" }];
-      const processed = invoices.map((inv, index) => ({
-        ...inv,
-        id: ++index,
-      }));
-
-      expect(processed[0].id).toBe(1);
-      expect(processed[1].id).toBe(2);
-    });
   });
 
   describe("Error Handling", () => {
-    it("handles network timeout errors", () => {
-      const timeoutError = new Error("Network timeout");
-      timeoutError.name = "TimeoutError";
-
-      expect(timeoutError.message).toBe("Network timeout");
-      expect(timeoutError.name).toBe("TimeoutError");
-    });
-
     it("handles malformed response data without crashing", async () => {
       vi.mocked(BillingService.list_invoice_history).mockResolvedValue({
         data: null,

@@ -19,11 +19,8 @@ import { orgKey } from "@/composables/query/keys";
  * Keys only, dependency-free apart from `orgKey`, so a write in another domain
  * can drop this scope without importing this domain's transport — and so two
  * domains invalidating each other cannot form an import cycle.
- *
- * `all` is the invalidation scope; the rest are entries beneath it.
  */
 export const traceDagKeys = {
-  all: (org: string) => orgKey(org, "traces", "dag"),
   detail: (org: string, streamName: string, traceId: string, startTime: number, endTime: number) =>
     orgKey(org, "traces", "dag", traceId, streamName, startTime, endTime),
 };

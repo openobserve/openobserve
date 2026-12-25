@@ -762,6 +762,11 @@ export function useAlertForm(
   /** Write a single (possibly nested, dot/bracket-path) field into the ONE form. */
   const setF = (path: string, value: any): void => form.setFieldValue(path as any, value);
 
+  // The page sets this for a name the user typed, so a prefill can tell it from the auto-namer's.
+  const nameTyped = ref(false);
+  // A prefill name that landed under a typed one; the header takes it if the user backs out of typing.
+  const heldPrefillName = ref("");
+
   /** Reset the whole form (edit-prefill / post-save reset) to a complete alert
    *  object, re-seeding the form-only extras (logGroupBy / _meta). */
   const resetForm = (obj: any): void => form.reset(withFormExtras(obj));
@@ -1030,6 +1035,8 @@ export function useAlertForm(
   const anomalyLoadStatus = ref<"idle" | "loaded" | "missing" | "failed">("idle");
   // Late async seeding (timezone from the stored offset) that must land before the form counts as loaded.
   let pendingSeeding: Promise<unknown> = Promise.resolve();
+  // A load that outlives the page must not toast or register the alerts AI context on the next one.
+  let unmounted = false;
   let resolveFormReady: () => void = () => {};
   /** Resolves once the mounted form holds the item it opened with (edit, prefill or anomaly load). */
   const formReady = new Promise<void>((resolve) => {
@@ -2261,22 +2268,14 @@ export function useAlertForm(
 
     isLoadingPrefill.value = true;
     try {
-      // Mutate a LOCAL working copy, then seed the ONE form with a single
-      // resetForm (Rule ③ — `formData` is a readonly read-view).
-      const data: any = cloneDeep(formData.value);
-
-      if (prefill.name) data.name = prefill.name;
-
-      data.stream_type = prefill.streamType || data.stream_type;
-      data.stream_name = prefill.streamName;
-
       if (prefill.streamName) {
         // Seed the form's stream fields first so updateStreams fetches the right
         // schema (it reads them off the form); resetForm below re-seeds anyway.
-        setF("stream_type", data.stream_type);
-        setF("stream_name", data.stream_name);
+        if (prefill.streamType) setF("stream_type", prefill.streamType);
+        setF("stream_name", prefill.streamName);
         // A stream this org has not ingested yet has no schema; the rest of the prefill still applies.
         await Promise.resolve(updateStreams(false)).catch(() => undefined);
+        if (unmounted) return;
       }
 
       let sql = prefill.sql ?? "";
@@ -2286,6 +2285,7 @@ export function useAlertForm(
         prefill.queryType !== "promql" && !(prefill.queryType === "custom" && prefill.conditions);
       if (seedsSql && sql && sqlHaving) {
         if (!parser) await importSqlParser();
+        if (unmounted) return;
         sql = addHavingClauseToQuery(
           sql,
           sqlHaving.column,
@@ -2294,10 +2294,17 @@ export function useAlertForm(
           parser,
         );
       }
+      // The form stays editable during the waits above, so it is copied only now to keep those edits.
+      const data: any = cloneDeep(form.state.values);
+      const typedName = nameTyped.value ? data.name : "";
       const seeded = seedFormFromPrefill(data, prefill, {
         sql,
         floorMinutes: Math.max(1, Math.ceil(minAutoRefreshInterval() / 60)),
       });
+      // Realtime runs the builder only, and the user can pick it during the waits above.
+      if (data.is_real_time === "true") data.query_condition.type = "custom";
+      if (typedName?.trim()) data.name = typedName;
+      heldPrefillName.value = nameTyped.value ? (prefill.name ?? "") : "";
       if (seeded.aggregation) isAggregationEnabled.value = true;
       if (seeded.vrl) showVrlFunction.value = true;
 
@@ -2326,6 +2333,7 @@ export function useAlertForm(
         previewAlertRef.value.refreshData();
       }
     } catch (error) {
+      if (unmounted) return;
       console.error("Error applying alert prefill:", error);
       toast({
         variant: "error",
@@ -3424,6 +3432,7 @@ export function useAlertForm(
           store.state.selectedOrganization.identifier,
           routeAnomalyId,
         );
+        if (unmounted) return;
         const data = res.data;
         const histInterval = parseAnomalyInterval(data.histogram_interval, 5, "m");
         const sched = parseAnomalyInterval(data.schedule_interval, 1, "h");
@@ -3498,6 +3507,7 @@ export function useAlertForm(
         anomalyLoadStatus.value = "loaded";
         if (data.stream_type) await updateStreams(false);
       } catch (error: unknown) {
+        if (unmounted) return;
         if (anomalyLoadStatus.value === "idle") {
           anomalyLoadStatus.value = isNotFoundError(error) ? "missing" : "failed";
         }
@@ -3513,6 +3523,7 @@ export function useAlertForm(
     try {
       // Initialize form data (replaces created() hook)
       await initializeFormData();
+      if (unmounted) return;
 
       // Pre-set anomaly mode
       if (router.currentRoute.value.name === "addAnomalyDetection") {
@@ -3524,6 +3535,7 @@ export function useAlertForm(
     } finally {
       resolveFormReady();
     }
+    if (unmounted) return;
 
     // Set up alerts context provider
     const alertsProvider = createAlertsContextProvider(
@@ -3538,6 +3550,7 @@ export function useAlertForm(
   });
 
   onUnmounted(() => {
+    unmounted = true;
     debouncedGenerateSql.cancel();
     debouncedSyncStreamFromPromql.cancel();
     contextRegistry.unregister("alerts");
@@ -3660,6 +3673,8 @@ export function useAlertForm(
     form,
     visibleFieldMeta,
     setF,
+    nameTyped,
+    heldPrefillName,
     resetForm,
 
     // Methods

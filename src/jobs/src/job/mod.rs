@@ -744,6 +744,10 @@ pub async fn init() -> Result<(), anyhow::Error> {
             roles::patch_sre_readonly_role_autobot(&org).await
         })
         .await;
+        patch_sre_readonly("sre_readonly_ai_put_v1", |org| async move {
+            roles::patch_sre_readonly_role_ai(&org).await
+        })
+        .await;
     }
 
     tokio::task::spawn(promql_self_consume::run());

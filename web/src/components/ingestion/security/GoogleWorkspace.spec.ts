@@ -211,11 +211,6 @@ describe("GoogleWorkspace.vue Comprehensive Coverage", () => {
   });
 
   describe("Component Lifecycle Tests", () => {
-    it("should mount without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should unmount without errors", () => {
       wrapper = createWrapper();
       expect(() => wrapper.unmount()).not.toThrow();

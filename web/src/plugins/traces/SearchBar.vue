@@ -637,15 +637,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :model-value="searchObj.meta.serviceGraphVisualizationType"
               @update:model-value="onServiceGraphVisualizationChange($event)"
             >
+              <OToggleGroupItem data-test="service-graph-graph-view-btn" value="graph" size="sm">
+                <template #icon-left><OIcon name="share" size="sm" class="shrink-0" /></template>
+                <span class="max-lg:hidden">{{ t("traces.graphView") }}</span>
+              </OToggleGroupItem>
               <OToggleGroupItem data-test="service-graph-tree-view-btn" value="tree" size="sm">
                 <template #icon-left>
                   <OIcon name="git-branch" size="sm" />
                 </template>
                 <span class="max-lg:hidden">{{ t("traces.treeView") }}</span>
-              </OToggleGroupItem>
-              <OToggleGroupItem data-test="service-graph-graph-view-btn" value="graph" size="sm">
-                <template #icon-left><OIcon name="share" size="sm" class="shrink-0" /></template>
-                <span class="max-lg:hidden">{{ t("traces.graphView") }}</span>
               </OToggleGroupItem>
             </OToggleGroup>
             <OSelect
@@ -1852,24 +1852,6 @@ export default defineComponent({
       emit("error-only-toggled", value);
     };
 
-    /**
-     * Update the date time in the date time component
-     * @param value - object containing start time and end time
-     * @param value.startTime - start time in microseconds
-     * @param value.endTime - end time in microseconds
-     */
-    const updateNewDateTime = (value: object) => {
-      if (!value.startTime || !value.endTime) return;
-      dateTimeRef.value?.setAbsoluteTime(value.startTime, value.endTime);
-      dateTimeRef.value?.setDateType("absolute");
-    };
-
-    // Service Graph toolbar controls
-    const serviceGraphVisualizationTabs = [
-      { label: t("traces.treeView"), value: "tree" },
-      { label: t("traces.graphView"), value: "graph" },
-    ];
-
     const serviceGraphLayoutOptions = computed(() => {
       if (searchObj.meta.serviceGraphVisualizationType === "graph") {
         return [{ label: t("traces.layoutForce"), value: "force" }];
@@ -2276,12 +2258,10 @@ export default defineComponent({
       dateTimeRef,
       resetFilters,
       onErrorOnlyToggle,
-      updateNewDateTime,
       tracesShareURL,
       shareReason,
       config,
       applyFilters,
-      serviceGraphVisualizationTabs,
       serviceGraphLayoutOptions,
       onServiceGraphVisualizationChange,
       onServiceGraphLayoutChange,
@@ -2305,7 +2285,6 @@ export default defineComponent({
       sqlSwitchKey,
       showPinnedSavedViews,
       setSqlMode,
-      writeEditor,
       insertSqlCondition,
       setSqlFieldValues,
       tracesSavedViews,
@@ -2314,7 +2293,6 @@ export default defineComponent({
       newViewName,
       openSaveViewDialog,
       saveAsNewView,
-      updateSavedViewFromCurrent,
       deleteTracesSavedView,
       applySavedView,
       savedViewsLoading,

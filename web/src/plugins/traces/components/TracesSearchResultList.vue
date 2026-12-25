@@ -874,10 +874,3 @@ onMounted(() => {
 
 defineExpose({ stepTraceRow });
 </script>
-
-<style scoped>
-/* keep(complex-state): :deep override to square off the child table's corners */
-.traces-table-container :deep(.table-container) {
-  border-radius: 0 !important;
-}
-</style>

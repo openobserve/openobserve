@@ -770,13 +770,6 @@ describe("ScheduledPipeline Component", () => {
       expect(child.expandState.output).toBe(false);
     });
 
-    it("should only show promql preview when output is expanded", () => {
-      child.tab = "promql";
-      child.expandState.output = false;
-
-      expect(child.expandState.output).toBe(false);
-    });
-
     it("should show promql preview when output is manually expanded", async () => {
       child.tab = "promql";
       child.expandState.output = false;

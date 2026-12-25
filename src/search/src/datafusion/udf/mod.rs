@@ -21,6 +21,7 @@ pub mod cipher_udf;
 pub mod fold_native_frames_udf;
 pub mod fulltext;
 pub mod ip;
+pub mod json_array_udf;
 pub mod regex;
 pub mod spath_udf;
 pub mod time;

@@ -19,7 +19,6 @@ import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
 import securityIntel, { type SightingsRequest, type SightingsResponse } from "./securityIntel";
 
 export const securityIntelKeys = {
-  all: (org: string) => orgKey(org, "security", "intel"),
   sightings: (org: string, req: SightingsRequest) =>
     orgKey(
       org,

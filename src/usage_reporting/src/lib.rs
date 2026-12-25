@@ -665,6 +665,27 @@ pub async fn report_request_usage_stats(
     num_functions: u16,
     timestamp: i64,
 ) {
+    record_request_usage_stats(
+        stats,
+        org_id,
+        stream_name,
+        stream_type,
+        usage_type,
+        num_functions,
+        timestamp,
+    );
+}
+
+/// `report_request_usage_stats` for a caller that cannot await, such as a `Drop`.
+pub fn record_request_usage_stats(
+    stats: RequestStats,
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    usage_type: UsageType,
+    num_functions: u16,
+    timestamp: i64,
+) {
     let event: UsageEvent = usage_type.into();
     if matches!(event, UsageEvent::Ingestion) {
         metrics::INGEST_RECORDS

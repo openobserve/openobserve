@@ -73,11 +73,6 @@ export interface QueryCtx {
   filters: OverviewFilters;
 }
 
-export interface VitalsRow {
-  views: number;
-  [key: string]: number | null;
-}
-
 export interface Delta {
   abs: number;
   pct: number | null;

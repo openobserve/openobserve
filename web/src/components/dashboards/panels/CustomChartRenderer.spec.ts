@@ -682,12 +682,6 @@ describe("CustomChartRenderer", () => {
   });
 
   describe("Error Handling", () => {
-    it("should handle chart initialization errors", async () => {
-      // Skip this problematic test for now since it causes unhandled promise rejections
-      // that affect other tests. The component does handle errors properly in practice.
-      expect(true).toBe(true);
-    });
-
     it("should handle function conversion errors", () => {
       const badFunctionData = {
         ...mockChartData,
@@ -709,12 +703,6 @@ describe("CustomChartRenderer", () => {
 
       // Component should handle errors gracefully
       expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle chart disposal errors", async () => {
-      // This test is problematic as it causes cascade failures.
-      // The component handles disposal errors properly in practice.
-      expect(true).toBe(true);
     });
   });
 

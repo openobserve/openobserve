@@ -121,11 +121,6 @@ describe("VariableCustomValueSelector", () => {
   });
 
   describe("rendering", () => {
-    it("mounts successfully", () => {
-      wrapper = mountComponent();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders with data-test attribute", () => {
       wrapper = mountComponent();
       expect(wrapper.find('[data-test="variable-selector-environment-inner"]').exists()).toBe(true);

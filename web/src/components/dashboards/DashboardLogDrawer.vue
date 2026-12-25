@@ -1488,39 +1488,6 @@ function openInLogs() {
   }
 }
 
-/* ── SQL editor ──────────────────────────────────────────────────────────── */
-.dld-editor {
-  background: color-mix(in srgb, var(--color-surface-base) 100%, transparent);
-}
-.dld-editor__dot {
-  display: inline-block;
-  width: 0.5rem;
-  height: 0.5rem;
-  background: color-mix(in srgb, var(--color-border-default) 80%, transparent);
-}
-.dld-editor__body :deep([class*="wrapper"]),
-.dld-editor__body :deep([class*="o-textarea"]) {
-  border: none !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  background: transparent !important;
-}
-.dld-editor__body :deep(textarea) {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  line-height: 1.7;
-  padding: 0.75rem 1rem;
-  background: color-mix(in srgb, var(--color-surface-subtle) 50%, transparent);
-  color: color-mix(in srgb, var(--color-text-body) 100%, transparent);
-  border-left: 0.1875rem solid color-mix(in srgb, var(--color-accent) 50%, transparent);
-  resize: none;
-  width: 100%;
-}
-.dld-editor__body :deep(textarea:focus) {
-  border-left-color: color-mix(in srgb, var(--color-accent) 90%, transparent);
-  outline: none;
-}
-
 /* ── Insight sections ────────────────────────────────────────────────────── */
 .dld-section {
   /* eslint-disable-next-line local/no-hardcoded-px -- hairline: section divider (1 device pixel) */
@@ -1618,32 +1585,6 @@ function openInLogs() {
   background: color-mix(in srgb, var(--color-border-default) 60%, transparent);
 }
 
-/* ── Event detail KV table (OTable) — selected-field row highlight ────────── */
-.dld-kv-row--highlight {
-  background: color-mix(in srgb, var(--color-accent) 7%, transparent);
-}
-.dld-kv-row--highlight:hover {
-  background: color-mix(in srgb, var(--color-accent) 13%, transparent);
-}
-.dld-copy-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0.25rem;
-  border-radius: 0.25rem;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  color: color-mix(in srgb, var(--color-text-secondary) 100%, transparent);
-  transition:
-    color 100ms,
-    background 100ms;
-}
-.dld-copy-btn:hover {
-  color: color-mix(in srgb, var(--color-text-body) 100%, transparent);
-  background: color-mix(in srgb, var(--color-surface-subtle) 100%, transparent);
-}
-
 /* ── Surrounding events expand button ───────────────────────────────────── */
 .dld-expand-btn {
   display: flex;
@@ -1662,17 +1603,5 @@ function openInLogs() {
 .dld-expand-btn:hover {
   color: color-mix(in srgb, var(--color-text-body) 100%, transparent);
   background: color-mix(in srgb, var(--color-surface-subtle) 100%, transparent);
-}
-
-/* ── JSON view ───────────────────────────────────────────────────────────── */
-.dld-json {
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  line-height: 1.6;
-  padding: 3rem 1rem 0.75rem;
-  white-space: pre-wrap;
-  word-break: break-all;
-  color: color-mix(in srgb, var(--color-text-body) 100%, transparent);
-  margin: 0;
 }
 </style>

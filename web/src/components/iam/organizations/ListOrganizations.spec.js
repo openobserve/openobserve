@@ -158,10 +158,6 @@ describe("ListOrganizations", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should mount successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should initialize with correct default values", async () => {
       const freshWrapper = mount(ListOrganizations, {
         global: {

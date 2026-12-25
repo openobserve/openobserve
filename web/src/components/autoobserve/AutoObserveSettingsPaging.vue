@@ -34,7 +34,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OSkeleton animation="none" class="h-5 w-3/4" />
     <OSkeleton animation="none" class="h-4 w-1/2" />
   </div>
-  <PagingSetting v-else data-test="autoobserve-live-settings-paging" />
+  <div v-else class="flex flex-col gap-2">
+    <PagingSetting data-test="autoobserve-live-settings-paging" />
+    <NonProductionSources />
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -43,6 +46,7 @@ import { useI18nTyped } from "@/types/i18n";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import LiveNoticeState from "./live/LiveNoticeState.vue";
 import LiveSurfaceEmpty from "./live/LiveSurfaceEmpty.vue";
+import NonProductionSources from "./live/NonProductionSources.vue";
 import PagingSetting from "./live/PagingSetting.vue";
 import { pagingLoadNotice } from "./live/liveCopy";
 import { usePagingSetting } from "./live/usePagingSetting";

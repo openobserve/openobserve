@@ -241,6 +241,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
     <template #cell-signal="{ row }">
       <IssueSignal
+        v-if="row.lead"
         :stream="row.lead"
         :anchor-us="row.item.finding.first_seen_at"
         :end-us="issueEndUs(row.item)"
@@ -401,6 +402,7 @@ import {
 import { formatWhen, liveNotice, type LiveFailure, type LiveNoticeView } from "./liveCopy";
 import {
   issueCause,
+  issueChartStream,
   issueEndUs,
   issueMeta,
   issueStreams,
@@ -544,7 +546,7 @@ const all = computed<IssueRow[]>(() =>
       item,
       sentence,
       meta: issueMeta(t, zone.value, item, issues.now.value),
-      lead: streams[0] ?? null,
+      lead: issueChartStream(item),
       streams: names,
       streamsMore: raw(`+${names.length - STREAM_CHIPS}`),
       cause,

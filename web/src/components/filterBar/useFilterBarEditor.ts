@@ -1072,10 +1072,6 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
     options.commit(removeNode(tree.value, id, openGroupId.value));
   }
 
-  function setPendingConnector(connector: FilterConnector) {
-    pendingConnector.value = connector;
-  }
-
   const perGroup = computed(() => config.value.connectors === "per-group");
 
   /** Only offered where dropping the brackets leaves the filter meaning the same. */
@@ -1111,7 +1107,6 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
     draft,
     editingId,
     editPart,
-    pendingConnector,
     openGroupId,
     caretBeforeId,
     caretIndex,
@@ -1136,7 +1131,6 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
     editCondition,
     removeCondition,
     startGroup,
-    closeGroup,
     leaveGroups,
     addIn,
     addAfter,
@@ -1148,13 +1142,11 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
     toggleConnector,
     toggleNegate,
     togglePendingConnector,
-    setPendingConnector,
     nextConnector,
     atConditionLimit,
     valuesAtLimit,
     fieldEmptyText,
     valueHint,
-    arityOf,
     reset,
   };
 }

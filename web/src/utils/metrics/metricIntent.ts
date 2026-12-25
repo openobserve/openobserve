@@ -13,8 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import type { I18nKey } from "@/types/i18n";
-
 import type { StreamInfo } from "@/services/service_streams";
 import { NETWORK_PATTERNS } from "@/utils/metrics/metricGrouping";
 import { resolveSetId } from "@/composables/useMetricSubjectButtons";
@@ -32,21 +30,6 @@ import { resolveSetId } from "@/composables/useMetricSubjectButtons";
  */
 
 export type IntentId = "essentials" | "compute" | "memory" | "storage" | "network" | "all";
-
-export interface IntentDefinition {
-  id: IntentId;
-  labelKey: I18nKey;
-  icon?: string;
-}
-
-export const INTENT_DEFINITIONS: IntentDefinition[] = [
-  { id: "essentials", labelKey: "metrics.groups.essentials", icon: "star" },
-  { id: "compute", labelKey: "metrics.groups.compute", icon: "memory" },
-  { id: "memory", labelKey: "metrics.groups.memory", icon: "dns" },
-  { id: "storage", labelKey: "metrics.groups.storage", icon: "storage" },
-  { id: "network", labelKey: "metrics.groups.network", icon: "wifi" },
-  { id: "all", labelKey: "metrics.groups.all", icon: "apps" },
-];
 
 /**
  * Pattern-based intent classifiers. Stream names are tested case-insensitively;

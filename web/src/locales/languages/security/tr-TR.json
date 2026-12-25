@@ -182,7 +182,6 @@
       "addSource": "Kaynak olarak bir akış ekle",
       "removeSource": "Kaynaklardan kaldır",
       "autoSource": "Otomatik seçildi: {label}, {n}% eşleşme",
-      "nameSource": "Adı bir güvenlik kaynağına benzediği için seçildi",
       "autoTag": "otomatik",
       "suggested": "Önerilen",
       "suggestedSource": "{label} gibi görünüyor ({n}% eşleşme)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "Zaman çizelgesi ve önem derecesi kırılımı oluşturucu filtrelerini izler. Bu arama için bunları görmek üzere Oluşturucu'ya geri dönün.",
       "noStreamTitle": "Aranacak akış yok",
       "noStreamHint": "Tehdit avcılığına başlamak için güvenlik günlüklerini alın. Veri ulaştığında akışlar burada görünür.",
-      "showingOf": "{total} olaydan en son {shown} tanesi gösteriliyor",
       "count": "{n} olay | {n} olay",
       "hideTimeline": "Zaman çizelgesini gizle",
       "showTimeline": "Zaman çizelgesini göster",
@@ -233,7 +231,6 @@
       "searchFailed": "Arama başarısız",
       "cancel": "İptal",
       "cancelled": "Arama iptal edildi",
-      "latestCount": "En son eşleşen {n} olay | En son eşleşen {n} olay",
       "sql": "SQL",
       "invertFilter": "Dahil etme ve hariç tutma arasında geçiş yap",
       "timeColumnAlwaysShown": "Her zaman Zaman sütunu olarak gösterilir",
@@ -385,7 +382,6 @@
         "evaluation": "Değerlendirme süresi",
         "windowRange": "Değerlendirilen pencere",
         "group": "Grup",
-        "error": "Hata",
         "evaluatedAt": "Değerlendirilme zamanı"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "Vakalar",
       "subtitle": "İlişkilendirilmiş tetiklenmeler, bir sonuca bağlanmak üzere triyaj edilir",
       "eyebrow": "Vaka",
-      "search": "Bu sayfayı başlık, id, atanan kişi veya varlığa göre filtrele",
       "refresh": "Yenile",
       "loadError": "Vakalar yüklenemedi",
       "openError": "Vaka açılamadı",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "Öncelik",
         "title": "Vaka",
-        "entity": "Varlık",
         "status": "Durum",
         "alerts": "Uyarılar",
         "assignee": "Sahip",
@@ -639,7 +633,6 @@
         "loadFailed": "Vaka ayarları yüklenemedi",
         "saveFailed": "Vaka ayarları kaydedilemedi",
         "wholeNumber": "Bir tam sayı girin",
-        "range": "0 ile {max} arasında bir değer girin",
         "quietAfterHours": "Şundan sonra “Yeni uyarı yok” göster",
         "quietAfterHoursHint": "Bir vakada bu süre boyunca hiç uyarı olmadığında Son görülme “Yeni uyarı yok · N g” olarak görünür. Durumu değişmez; sonraki uyarı bunu temizler.",
         "autoCloseLowPriorityDays": "Sessiz P3/P4 vakalarını şundan sonra kapat",
@@ -736,7 +729,6 @@
         "error": "Benzer uyarılar bastırılamadı",
         "noEntity": "Benzerlerini bastır kullanılamıyor: bu vaka bir ana bilgisayar, kullanıcı veya adres belirtmiyor"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Zararsız olarak kapat ve bastır",
       "moreActions": "Diğer işlemler",
       "noEvidence": "Bu tetikleme için eşleşen olay bulunamadı.",
@@ -1111,7 +1103,6 @@
         "hours": "{n} sa önce",
         "days": "{n} gün önce"
       },
-      "firingsError": "Tetiklenme geçmişi yüklenemedi",
       "firingsErrorBanner": "Tetiklenme sayıları kullanılamıyor: {reason}",
       "validation": {
         "positive": "En az 1 dakika olmalı",
@@ -1616,8 +1607,7 @@
       "stat": {
         "critical": "Kritik risk",
         "high": "Yüksek risk",
-        "medium": "Orta risk",
-        "all": "Analiz edilen kullanıcılar"
+        "medium": "Orta risk"
       },
       "signal": {
         "volume": "Hacim sıçraması",
@@ -1673,7 +1663,6 @@
       "currentPartial": "Geçerli pencere kısmi veri döndürdü; sayımlar düşük olabilir.",
       "limited": "{stream}: {window} içinde ~{rows} satır ve kendi {baseline} temel çizgisi var. Yalnızca son {slice} ile pencereden önceki {slice} okunuyor; bu nedenle ilk kez görülen, yeni IP ve olağan dışı saat sinyalleri değerlendirilmiyor, kullanıcıları için hacim ve hata oranı sinyalleri de değerlendirilmiyor.",
       "limitedMany": "{n} büyük kaynak, {window} süresinin yalnızca son {slice} diliminde ve bundan önceki {slice} diliminde okunuyor; tam {baseline} temel çizgisi okunmuyor. Bu nedenle onlar için ilk kez görülen, yeni IP ve olağan dışı saat sinyalleri değerlendirilmiyor; kullanıcıları için hacim ve hata oranı sinyalleri de değerlendirilmiyor: {streams}",
-      "provisional": "Kaynaklar hâlâ okunuyor: ilk kez görülen, yeni IP ve olağan dışı saat sinyalleri tüm kaynaklar yanıt verdiğinde görünür.",
       "limitedTag": "Son {slice}",
       "limitedTagHint": "Bu kullanıcının bazı olayları, tam pencere için çok büyük olan bir kaynaktan geliyor; bunlar yalnızca son {slice} üzerinden sayılır.",
       "excluded": "Dışarıda bırakıldı (verileri her iki pencerede de okunamadı): {streams}.",
@@ -1860,7 +1849,6 @@
     },
     "sources": {
       "title": "Veri kaynakları",
-      "comingSoon": "OCSF normalleştirme şablonlarıyla rehberli kurulum yakında geliyor. O zamana kadar güvenlik günlüklerini herhangi bir akış olarak alın; Olaylar sayfası bunları otomatik olarak tanımlar ve normalleştirir.",
       "subtitle": "Veri alımı sırasında bir akışı normalleştirmek için bir OCSF paketi iliştirin veya olduğu gibi güvenlik kaynağı olarak dahil edin.",
       "colStream": "Akış",
       "colSourceType": "Kaynak türü",

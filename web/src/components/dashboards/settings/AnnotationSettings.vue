@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { useRoute } from "vue-router";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -37,6 +37,7 @@ import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import DashboardHeader from "./common/DashboardHeader.vue";
 import AnnotationSourceForm from "./AnnotationSourceForm.vue";
 import type { AnnotationPanelOption } from "./AnnotationSourceForm.schema";
+import { useDashboardSettingsDraft } from "./dashboardSettingsDraft";
 import type { AnnotationSource } from "@/ts/interfaces/dashboard";
 import {
   ANNOTATION_PANEL_TYPES,
@@ -84,6 +85,7 @@ const sourceCapHint = computed(() =>
 );
 
 const editing = ref<{ source: AnnotationSource | null } | null>(null);
+let dashboardLoaded = false;
 const deleteTarget = ref<AnnotationSource | null>(null);
 const confirmDeleteOpen = ref(false);
 
@@ -98,9 +100,8 @@ const folderId = () => String(route.query.folder ?? "default");
 const loadDashboard = async () => {
   const data = await getDashboard(store, dashboardId(), folderId());
   dashboard.value = JSON.parse(JSON.stringify(data ?? {}));
+  dashboardLoaded = true;
 };
-
-onMounted(loadDashboard);
 
 const timeSeriesPanels = computed(() =>
   (dashboard.value.tabs ?? []).map((tab) => ({
@@ -145,7 +146,7 @@ const summaryOf = (source: AnnotationSource) =>
     : raw(`${source.streamType} · ${source.stream}`);
 
 // Ids of panels deleted before pruning existed are skipped, never shown raw.
-const livePanels = (source: AnnotationSource) =>
+const livePanels = (source: Pick<AnnotationSource, "panels">) =>
   source.panels?.filter((id) => panelTitles.value.has(id)) ?? null;
 
 const panelsLabel = (source: AnnotationSource): I18nText => {
@@ -254,6 +255,7 @@ const saveSource = async (source: AnnotationSource) => {
     t("dashboard.annotationSources.saved"),
   );
   if (ok) editing.value = null;
+  return ok;
 };
 
 const togglingIds = ref<Set<string>>(new Set());
@@ -291,6 +293,32 @@ const openEdit = (source: AnnotationSource) => {
   const panels = livePanels(source);
   editing.value = { source: panels === null ? source : { ...source, panels } };
 };
+
+const draftContext = useDashboardSettingsDraft();
+
+// Reopens the form a draft or another settings tab left unsaved; a source deleted since then drops it.
+const openPendingSource = () => {
+  const pending = draftContext?.pending.annotation;
+  if (!draftContext || !pending || !dashboardLoaded) return;
+  pending.values.panels = livePanels(pending.values) ?? [];
+  if (pending.sourceId === null) {
+    openAdd();
+  } else {
+    const source = sources.value.find((item) => item.id === pending.sourceId);
+    if (!source) {
+      draftContext.pending.annotation = null;
+      return;
+    }
+    openEdit(source);
+  }
+};
+
+watch(() => draftContext?.restoreRevision, openPendingSource);
+
+onMounted(async () => {
+  await loadDashboard();
+  openPendingSource();
+});
 </script>
 
 <template>

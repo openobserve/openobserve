@@ -119,7 +119,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import { defineComponent, computed, ref, onMounted, onBeforeUnmount, watch } from "vue";
 import useTraces from "@/composables/useTraces";
-import { getImageURL, formatTimeWithSuffix } from "@/utils/zincutils";
+import { formatTimeWithSuffix } from "@/utils/zincutils";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -248,7 +248,6 @@ export default defineComponent({
     const spanBlockWidth = ref(0);
     let _resizeObserver: ResizeObserver | null = null;
     let _debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    const onePixelPercent = ref(0);
     const defocusSpan = computed(() => {
       if (!searchObj.data.traceDetails.selectedSpanId) return false;
       return searchObj.data.traceDetails.selectedSpanId !== props.span.spanId;
@@ -533,16 +532,13 @@ export default defineComponent({
       formatTimeWithSuffix,
       selectSpan,
       selectSpanEvent,
-      getImageURL,
       leftPosition,
       spanWidth,
       startsInWindow,
       getDurationStyle,
       spanBlock,
       onResize,
-      onePixelPercent,
       spanMarkerRef,
-      defocusSpan,
       dimmed,
       criticalSegments,
       store,

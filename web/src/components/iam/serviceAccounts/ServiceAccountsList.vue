@@ -515,7 +515,6 @@ import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { copyToClipboard } from "@/utils/clipboard";
 import { formatDate } from "@/utils/date";
 import { b64EncodeStandard } from "@/utils/formatters";
-import { getImageURL, verifyOrganizationStatus } from "@/utils/zincutils";
 import { COL } from "@/lib/core/Table/OTable.types";
 
 // @ts-ignore
@@ -561,12 +560,10 @@ export default defineComponent({
     const { track } = useReo();
     const confirmDelete = ref<boolean>(false);
     const selectedUser: any = ref({});
-    const orgData: any = ref(store.state.selectedOrganization);
     const isUpdated = ref(false);
     const showAddUserDialog = ref(false);
     const { serviceAccountsState } = usePermissions();
     const isEnterprise = ref(false);
-    const isCurrentUserInternal = ref(false);
     const isShowToken = ref(false);
     const confirmRefresh = ref(false);
     const filterQuery = ref("");
@@ -832,9 +829,6 @@ export default defineComponent({
         dataTest: () => "service-accounts-delete",
       },
     ];
-    const userEmail: any = ref("");
-    const options = ref([{ label: t("iam.roleAdmin"), value: "admin" }]);
-    const selectedRole = ref(options.value[0].value);
     const currentUserRole = ref("");
     let deleteUserEmail = "";
     const deleteUserEmailIdentifier = ref("");
@@ -998,16 +992,6 @@ export default defineComponent({
       },
       { immediate: true },
     );
-
-    const hideForm = () => {
-      showAddUserDialog.value = false;
-      router.replace({
-        name: "serviceAccounts",
-        query: {
-          org_identifier: store.state.selectedOrganization.identifier,
-        },
-      });
-    };
 
     const redactToken = (token: string): string => {
       if (!token || token.length === 0) return "*".repeat(12);
@@ -1269,15 +1253,12 @@ export default defineComponent({
       fetching,
       lastUpdatedAt,
       forbidden,
-      orgData,
       confirmDelete,
       serviceAccounts,
       addRoutePush,
       addMember,
       isUpdated,
       showAddUserDialog,
-      hideForm,
-      addUser,
       confirmDeleteAction,
       visibility: "visibility",
       deleteUser,
@@ -1308,14 +1289,7 @@ export default defineComponent({
       roleLinkTarget,
       confirmRefreshAction,
       filterQuery,
-      userEmail,
-      selectedRole,
-      options,
-      currentUserRole,
-      getImageURL,
-      verifyOrganizationStatus,
       isEnterprise,
-      isCurrentUserInternal,
       toBeRefreshed,
       confirmRefresh,
       selectedAccounts,
@@ -1329,7 +1303,6 @@ export default defineComponent({
       formatCreatedAt,
       isRecentlyCreated,
       downloadTokenAsFile,
-      isSystemAccount,
       isRowSelectable,
       deleteUserEmailIdentifier,
       serviceAccountRoles,

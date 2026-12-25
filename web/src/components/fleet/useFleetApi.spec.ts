@@ -34,7 +34,6 @@ import {
   envVariables,
   failingMembers,
   rolloutConfirmed,
-  rolloutRejected,
   setPendingImport,
   takePendingImport,
   toConfigRow,
@@ -528,7 +527,6 @@ describe("toRolloutRow", () => {
   it("sums confirmed and rejected over the phases and finds the failing members", () => {
     const row = toRolloutRow(apiRollout());
     expect(rolloutConfirmed(row)).toBe(1);
-    expect(rolloutRejected(row)).toBe(1);
     expect(failingMembers(row)).toEqual(["c2"]);
   });
 

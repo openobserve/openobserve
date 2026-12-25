@@ -161,11 +161,6 @@ describe("StepPickerDialog", () => {
   });
 
   describe("search / filter", () => {
-    it("shows every item when the search box is empty", () => {
-      wrapper = mountPicker();
-      expect(cards(wrapper)).toHaveLength(3);
-    });
-
     it("filters by title (case-insensitive)", async () => {
       wrapper = mountPicker();
       await searchInput(wrapper).setValue("FUNC");

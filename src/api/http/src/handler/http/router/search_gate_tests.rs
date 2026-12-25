@@ -22,8 +22,7 @@ use super::*;
 
 /// Every route `search_routes_with` registers, as (method, template, handler).
 #[rustfmt::skip]
-const GATED: [(&str, &str, &str); 60] = [
-    ("POST", "/{org_id}/_search_multi", "search::multi_streams::search_multi"),
+const GATED: [(&str, &str, &str); 59] = [
     ("POST", "/{org_id}/_search_multi_stream", "search::multi_streams::search_multi_stream"),
     ("GET", "/{org_id}/{stream_name}/traces/{trace_id}/details", "traces::details::get_trace_details"),
     ("GET", "/{org_id}/prometheus/api/v1/label/{label_name}/values", "promql::label_values"),
@@ -283,7 +282,7 @@ const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchServic
 
 /// Every production fn that calls a search entry point, as (file, fn), and how it is licence-gated.
 #[rustfmt::skip]
-const SEARCH_CALLERS: [(&str, &str, Caller); 83] = [
+const SEARCH_CALLERS: [(&str, &str, Caller); 80] = [
     ("api/management/src/request/alert_calibration/digests.rs", "search_at", Caller::Operational),
     ("api/management/src/request/alerts/history.rs", "get_alert_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/alerts/history.rs", "get_all_anomaly_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
@@ -310,7 +309,6 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 83] = [
     ("api/search/src/search/mod.rs", "search", Caller::InHandler),
     ("api/search/src/search/mod.rs", "search_history", Caller::InHandler),
     ("api/search/src/search/mod.rs", "values", Caller::InHandler),
-    ("api/search/src/search/multi_streams.rs", "search_multi", Caller::Routed("search::multi_streams::")),
     ("api/search/src/search/multi_streams.rs", "search_multi_stream", Caller::Routed("search::multi_streams::")),
     ("api/search/src/search/patterns.rs", "extract_patterns", Caller::Routed("patterns::")),
     ("api/search/src/search/search_inspector.rs", "get_search_profile", Caller::Exempt("search/profile stays open (D13)")),
@@ -320,9 +318,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 83] = [
     ("api/search/src/traces/details.rs", "get_trace_details", Caller::Routed("traces::details::")),
     ("api/search/src/traces/list/query.rs", "search", Caller::Helper("latest traces; traces/mod.rs checks the licence")),
     ("api/search/src/traces/list/stream.rs", "run", Caller::Helper("latest traces; traces/mod.rs checks the licence")),
-    ("api/search/src/traces/session.rs", "fetch_session_trace_hits", Caller::InHandler),
-    ("api/search/src/traces/session.rs", "get_latest_sessions", Caller::InHandler),
-    ("api/search/src/traces/session.rs", "get_session_details", Caller::InHandler),
+    ("api/search/src/traces/session.rs", "run", Caller::InHandler),
     ("api/search/src/traces/time_index/mod.rs", "search_index_window", Caller::InHandler),
     ("api/search/src/traces/user.rs", "get_latest_users", Caller::InHandler),
     ("core/src/ai_chat.rs", "search_rows", Caller::Operational),
@@ -849,9 +845,10 @@ async fn meta_org_passes_the_closed_gate() {
     use o2_enterprise::enterprise::license::close_search_gate_for_tests;
 
     let _gate = close_search_gate_for_tests().await;
-    let request = axum::http::Request::post(format!("/{}/_search_multi", config::META_ORG_ID))
-        .body(Body::empty())
-        .unwrap();
+    let request =
+        axum::http::Request::post(format!("/{}/_search_multi_stream", config::META_ORG_ID))
+            .body(Body::empty())
+            .unwrap();
     let response = search_routes_with(true).oneshot(request).await.unwrap();
     assert_ne!(response.status(), StatusCode::TOO_MANY_REQUESTS);
 }

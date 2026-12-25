@@ -1276,14 +1276,7 @@ import { useStore } from "vuex";
 import useTheme from "@/composables/useTheme";
 import { createTracesContextProvider } from "@/composables/contextProviders/tracesContextProvider";
 import { contextRegistry } from "@/composables/contextProviders";
-import {
-  formatTimeWithSuffix,
-  getImageURL,
-  b64EncodeUnicode,
-  formatLargeNumber,
-} from "@/utils/zincutils";
-import TraceTimelineIcon from "@/components/icons/TraceTimelineIcon.vue";
-import ServiceMapIcon from "@/components/icons/ServiceMapIcon.vue";
+import { formatTimeWithSuffix, b64EncodeUnicode, formatLargeNumber } from "@/utils/zincutils";
 import {
   MAX_NETWORK_NODE_SYMBOL_SIZE,
   convertServiceGraphToNetwork,
@@ -1706,7 +1699,6 @@ export default defineComponent({
 
     const baseTracePosition: any = ref({});
     const collapseMapping: any = ref({});
-    const traceRootSpan: any = ref(null);
     const spanPositionList: any = ref([]);
     const splitterModel = ref(25);
     const timeRange: any = ref({ start: 0, end: 0 });
@@ -1896,8 +1888,6 @@ export default defineComponent({
 
     const filteredStreamOptions = ref<string[]>([]);
 
-    const streamSearchValue = ref<string>("");
-
     const router = useRouter();
     const openLinksInNewTab = toRef(props, "openLinksInNewTab");
     provideTraceLinksInNewTab(openLinksInNewTab);
@@ -1909,7 +1899,6 @@ export default defineComponent({
     const areFiltersAdded = ref(false);
     const isStandaloneMode = computed(() => props.mode === "standalone");
     const showFilterPopover = ref(false);
-    const filterDialogReady = ref(false);
     const localEditorValue = ref("");
 
     const addFilterFromSidebar = ({
@@ -1971,13 +1960,6 @@ export default defineComponent({
     };
     // ─────────────────────────────────────────────────────────────────────────
 
-    const traceVisuals = [
-      { label: t("traces.traceDetails.timeline"), value: "timeline", icon: TraceTimelineIcon },
-      { label: t("traces.traceDetails.serviceMap"), value: "service_map", icon: ServiceMapIcon },
-    ];
-
-    const activeVisual = ref("timeline");
-
     const traceChart = ref({
       data: [],
     });
@@ -2000,16 +1982,6 @@ export default defineComponent({
       unit: "%",
       containerRef: parentContainer,
       throttleMs: 16,
-    });
-
-    // Calculate sidebar width based on leftWidth
-    // Sidebar should take ~84% of the remaining space after left panel
-    const sidebarWidth = computed(() => {
-      if (!parentContainer.value) return "84%";
-      const containerWidth = parentContainer.value.clientWidth || 1200;
-      const remainingWidth = containerWidth - leftWidth.value;
-      const sidebarWidthPx = Math.max(remainingWidth * 0.84, 300); // Minimum 300px
-      return `${sidebarWidthPx}px`;
     });
 
     const spanList: any = computed(() => {
@@ -2182,13 +2154,6 @@ export default defineComponent({
 
     // Computed properties for new header
     const errorSpans = computed(() => errorSpansDeepestFirst(effectiveSpanList.value ?? []));
-
-    const rootServiceName = computed(() => {
-      if (traceTree.value.length > 0) {
-        return traceTree.value[0]?.serviceName || "unknown";
-      }
-      return "unknown";
-    });
 
     const traceStartTime = computed(() => {
       const spans = effectiveSpanList.value;
@@ -2845,16 +2810,6 @@ export default defineComponent({
       }
     });
 
-    // watch(
-    //   () => spanList.value.length,
-    //   () => {
-    //     if (spanList.value.length) {
-    //       buildTracesTree();
-    //     } else traceTree.value = [];
-    //   },
-    //   { immediate: true },
-    // );
-
     const isSidebarOpen = computed(() => {
       return searchObj.data.traceDetails.showSpanDetails;
     });
@@ -3263,6 +3218,8 @@ export default defineComponent({
         }
       }
 
+      promoteLoopRoots(formattedSpanMap);
+
       if (!traceTree.value.length) {
         console.warn(
           "buildTracesTree: no root spans found — trace may have missing or malformed span IDs",
@@ -3324,6 +3281,45 @@ export default defineComponent({
         }
       }
     }
+
+    // Spans whose parents form a loop hang off no root, so each loop's earliest span becomes one.
+    // It keeps its parentId, like a root whose parent is missing from the trace.
+    const promoteLoopRoots = (spansById: Record<string, any>) => {
+      const reached = new Set<string>();
+      const reach = (root: any) => {
+        const stack = [root];
+        while (stack.length) {
+          const span = stack.pop();
+          if (reached.has(span.spanId)) continue;
+          reached.add(span.spanId);
+          for (const child of span.spans) stack.push(child);
+        }
+      };
+      traceTree.value.forEach(reach);
+
+      const spans = Object.values(spansById);
+      if (reached.size === spans.length) return;
+      for (const span of spans) {
+        if (reached.has(span.spanId)) continue;
+        // Every parent of an unreached span is in the trace, so the climb ends inside the loop.
+        const climbed = new Set<string>();
+        let member = span;
+        while (!climbed.has(member.spanId)) {
+          climbed.add(member.spanId);
+          member = spansById[member.parentId];
+        }
+        let root = member;
+        let next = spansById[member.parentId];
+        while (next !== member) {
+          if (next.startTimeUs < root.startTimeUs) root = next;
+          next = spansById[next.parentId];
+        }
+        const parent = spansById[root.parentId];
+        parent.spans = parent.spans.filter((child: any) => child !== root);
+        traceTree.value.push(root);
+        reach(root);
+      }
+    };
 
     let index = 0;
     // Pre-order rows, post-order totals; an explicit stack, so trace depth never bounds the call stack.
@@ -3611,10 +3607,6 @@ export default defineComponent({
 
     // Resizers are handled by useResizer composable
 
-    const toggleTimeline = () => {
-      isTimelineExpanded.value = !isTimelineExpanded.value;
-    };
-
     const copyTraceId = () => {
       copyToClipboard(spanList.value[0]["trace_id"], t, {
         successMessage: t("traces.traceDetails.traceIdCopied"),
@@ -3763,11 +3755,6 @@ export default defineComponent({
       filteredStreamOptions.value = logStreams.value.filter((stream: any) => {
         return stream.toLowerCase().indexOf(val.toLowerCase()) > -1;
       });
-    };
-
-    const openTraceDetails = () => {
-      searchObj.data.traceDetails.showSpanDetails = true;
-      showTraceDetails.value = true;
     };
 
     const scrollSpanIntoView = (spanId: string) => {
@@ -3994,7 +3981,6 @@ export default defineComponent({
     return {
       sessionRoute,
       parentOperationOf,
-      router,
       t,
       raw,
       showCriticalPath,
@@ -4018,11 +4004,8 @@ export default defineComponent({
       traceTabs,
       onTabReorder,
       sidebarActiveTab,
-      pendingSidebarTab,
-      markerEventsSpanId,
       traceTree,
       collapseMapping,
-      traceRootSpan,
       baseTracePosition,
       searchObj,
       spanList,
@@ -4037,11 +4020,9 @@ export default defineComponent({
       toggleSpanCollapse,
       spanPositionList,
       spanNavAnnouncement,
-      stepSpan,
       spanDimensions,
       splitterModel,
       ChartData,
-      traceChart,
       updateChart,
       traceServiceMap,
       traceServiceMapChartOptions,
@@ -4052,16 +4033,10 @@ export default defineComponent({
       zoomTraceGraphOut,
       fitTraceGraph,
       treeSidebarRef,
-      activeVisual,
-      traceVisuals,
-      getImageURL,
       store,
       leftWidth,
-      sidebarWidth,
       startResize,
       isTimelineExpanded,
-      toggleTimeline,
-      copyToClipboard,
       copyTraceId,
       sessionId,
       warmCacheModels,
@@ -4069,7 +4044,6 @@ export default defineComponent({
       copySessionId,
       traceDetailsShareURL,
       info: "info",
-      outlinedPlayCircle: "play-circle",
       redirectToLogs,
       handleTreeViewCorrelatedLogs,
       redirectToSessionReplay,
@@ -4081,10 +4055,8 @@ export default defineComponent({
       licenseLockedView,
       filteredStreamOptions,
       filterStreamFn,
-      streamSearchValue,
       selectedStreamsString,
       isViewLogsDisabled,
-      openTraceDetails,
       showTraceDetails,
       traceDetails,
       updateSelectedSpan,
@@ -4094,7 +4066,6 @@ export default defineComponent({
       routeToTracesList,
       handleExpandToFullView,
       fullViewHref,
-      convertTimeFromNsToMs,
       searchQuery,
       handleSearchQueryChange,
       traceTreeRef,
@@ -4108,10 +4079,7 @@ export default defineComponent({
       parentContainer,
       traceScrollContainer,
       scrollContainerForTree,
-      parentHeight,
-      updateHeight,
       getSpanKind,
-      adjustOpacity,
       buildTracesTree,
       getFormattedSpan,
       buildTraceChart,
@@ -4137,7 +4105,6 @@ export default defineComponent({
       areFiltersAdded,
       isStandaloneMode,
       showFilterPopover,
-      filterDialogReady,
       localEditorValue,
       addFilterFromSidebar,
       applyFilterImmediately,
@@ -4148,14 +4115,12 @@ export default defineComponent({
       startDagResize,
       // LLM traces check
       hasLLMSpans,
-      hasPreviewableSpans,
       // New header computed properties
       errorSpans,
       selectErrorSpan,
       traceIssueList,
       issueSpanLabels,
       openIssue,
-      rootServiceName,
       traceStartTime,
       canManualEvaluate,
       showRunScores,

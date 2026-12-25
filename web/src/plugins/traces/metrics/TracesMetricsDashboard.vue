@@ -1213,7 +1213,6 @@ defineExpose({
   },
   loadDashboard,
   getBaseFilters,
-  rangeFiltersVersion,
   openDrillDown,
   closeDrillDown,
   cancelDrillDown,

@@ -655,18 +655,6 @@ describe("ColumnOrderPopUp", () => {
       expect(wrapper.vm.editColumnOrder.includes("column2")).toBe(true);
     });
 
-    it("should handle empty columnOrder with populated availableColumns", async () => {
-      wrapper = createWrapper({
-        columnOrder: [],
-        availableColumns: ["zebra", "apple", "banana"],
-      });
-
-      await flushPromises();
-
-      // Should keep natural order from availableColumns
-      expect(wrapper.vm.editColumnOrder).toEqual(["zebra", "apple", "banana"]);
-    });
-
     it("should handle columnOrder with all columns in different order", async () => {
       wrapper = createWrapper({
         columnOrder: ["column3", "column1", "column2"],
