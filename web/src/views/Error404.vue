@@ -16,7 +16,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
-    class="rounded-default bg-surface-base flex h-full min-h-[inherit] items-center justify-center"
+    class="rounded-default bg-surface-base flex items-center justify-center"
+    :class="fullPage ? 'min-h-dvh' : 'h-full min-h-[inherit]'"
   >
     <div class="flex max-w-md flex-col items-center p-8 text-center">
       <div class="mb-8">
@@ -73,6 +74,9 @@ import { ref, onMounted, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
 import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+
+// The unknown-address route has no layout around it, so there it must fill the window itself.
+defineProps<{ fullPage?: boolean }>();
 
 const { t } = useI18nTyped();
 const router = useRouter();
