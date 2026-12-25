@@ -140,6 +140,7 @@ export class DashboardPage {
     // Custom chart locators
     this.customChartItem = page.locator('[data-test="selected-chart-custom_chart-item"]');
     this.markdownEditor = page.locator('[data-test="dashboard-markdown-editor-query-editor"]');
+    this.customChartScrollColumn = page.locator('[data-test="panel-editor-custom-chart-scroll"]');
 
     // Custom chart validation: the error surfaces inside an OTooltip on the
     // warning button and is not in the DOM until the button is hovered.
@@ -627,6 +628,30 @@ export class DashboardPage {
     const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
     await this.page.keyboard.press(`${modifier}+A`);
     await this.page.keyboard.press('Delete');
+  }
+
+  // Scroll the custom chart column to its end and report how its content fits; the query editor is the column's last child.
+  async measureCustomChartScrollColumn() {
+    await this.customChartScrollColumn.waitFor({ state: 'visible', timeout: 15000 });
+    return this.customChartScrollColumn.evaluate((column) => {
+      const queryEditor = column.lastElementChild;
+      const probe = document.createElement('div');
+      probe.style.cssText = `position:fixed;visibility:hidden;height:${queryEditor.style.height}`;
+      document.body.appendChild(probe);
+      const declaredEditorHeight = probe.getBoundingClientRect().height;
+      probe.remove();
+      column.scrollTop = column.scrollHeight;
+      const editorRect = queryEditor.getBoundingClientRect();
+      return {
+        overflowY: getComputedStyle(column).overflowY,
+        scrollHeight: column.scrollHeight,
+        clientHeight: column.clientHeight,
+        scrollTop: column.scrollTop,
+        editorHeight: editorRect.height,
+        declaredEditorHeight,
+        editorBottomGap: Math.round(column.getBoundingClientRect().bottom - editorRect.bottom),
+      };
+    });
   }
 
   // Custom chart Monaco editor (data-test="dashboard-markdown-editor-query-editor").
