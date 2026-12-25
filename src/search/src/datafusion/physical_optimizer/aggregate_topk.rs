@@ -19,10 +19,10 @@ use arrow::compute::SortOptions;
 use datafusion::{
     common::{
         Result,
-        tree_node::{Transformed, TreeNode, TreeNodeRecursion, TreeNodeRewriter, TreeNodeVisitor},
+        tree_node::{Transformed, TreeNode, TreeNodeRecursion},
     },
     config::ConfigOptions,
-    physical_expr::PhysicalSortExpr,
+    physical_expr::expressions::Column,
     physical_optimizer::PhysicalOptimizerRule,
     physical_plan::{
         ChildrenPropertiesMode, ExecutionPlan, ReplaceChildrenOptions,
@@ -32,12 +32,9 @@ use datafusion::{
     },
 };
 
-use crate::datafusion::{
-    physical_optimizer::utils::get_final_aggregate_plan,
-    physical_plan::aggregate_topk_exec::AggregateTopkExec,
-};
+use crate::datafusion::physical_plan::aggregate_topk_exec::AggregateTopkExec;
 
-// add remote scan to physical plan
+/// Cuts each node's groups to the top of the outer sort before they reach the leader.
 #[derive(Debug)]
 pub struct AggregateTopkRule {
     limit: i64,
@@ -58,43 +55,7 @@ impl PhysicalOptimizerRule for AggregateTopkRule {
         if self.limit <= 0 || !config::get_config().search.aggregation_topk_enabled {
             return Ok(plan);
         }
-
-        // check if there is no aggregate plan, return the original plan
-        let Some(final_agg_plan) = get_final_aggregate_plan(Arc::clone(&plan)) else {
-            return Ok(plan);
-        };
-
-        // check if the group by only one column
-        if final_agg_plan.group_expr().expr().len() != 1 {
-            return Ok(plan);
-        }
-
-        // check if the agg function is count
-        if final_agg_plan.aggr_expr().len() != 1 {
-            return Ok(plan);
-        }
-
-        if let Some(expr) = final_agg_plan.aggr_expr().first() {
-            let eligible = match expr.fun().name() {
-                "min" | "max" => true,
-                // A DISTINCT count/sum partial state is a value list, not the final value.
-                "count" | "sum" => !expr.is_distinct(),
-                _ => false,
-            };
-            if !eligible {
-                return Ok(plan);
-            }
-            let expr_name = expr.name();
-            let mut visitor = SortLimitVisitor::new(expr_name);
-            let _ = plan.visit(&mut visitor);
-            if visitor.is_match {
-                let mut rewriter =
-                    AggregateTopkRewriter::new(expr_name, visitor.options, visitor.limit as u64);
-                let plan = plan.rewrite(&mut rewriter)?.data;
-                return Ok(plan);
-            }
-        }
-        Ok(plan)
+        Ok(plan.transform_up(add_topk_below_sort)?.data)
     }
 
     fn name(&self) -> &str {
@@ -106,151 +67,127 @@ impl PhysicalOptimizerRule for AggregateTopkRule {
     }
 }
 
-/// Puts AggregateTopkExec right above the follower's PartialReduce, where every group key on
-/// the node is already merged, so dropping a row never drops part of a group.
-pub(crate) struct AggregateTopkRewriter {
+/// The cut a limited sort allows on the partial rows of the aggregate it orders by.
+struct TopkCut {
     field: String,
     options: SortOptions,
     limit: u64,
 }
 
-impl AggregateTopkRewriter {
-    pub(crate) fn new(field: &str, options: SortOptions, limit: u64) -> Self {
-        Self {
-            field: field.to_string(),
-            options,
-            limit,
-        }
-    }
+/// Only the aggregate that feeds the sort may be cut: a subquery's aggregate has no limit.
+fn add_topk_below_sort(
+    node: Arc<dyn ExecutionPlan>,
+) -> Result<Transformed<Arc<dyn ExecutionPlan>>> {
+    let Some(cut) = topk_cut(&node) else {
+        return Ok(Transformed::no(node));
+    };
+    Ok(match insert_topk(&node, &cut)? {
+        Some(plan) => Transformed::new(plan, true, TreeNodeRecursion::Stop),
+        None => Transformed::no(node),
+    })
 }
 
-impl TreeNodeRewriter for AggregateTopkRewriter {
-    type Node = Arc<dyn ExecutionPlan>;
-
-    fn f_up(&mut self, node: Arc<dyn ExecutionPlan>) -> Result<Transformed<Self::Node>> {
-        // A Partial aggregate's output can split one key across rows, e.g. index rows per file.
-        if node.children().len() == 1 && node.children().first().unwrap().name() == "AggregateExec"
-        {
-            let agg_node = node.children().first().cloned().unwrap();
-            let Some(agg_exec) = agg_node.downcast_ref::<AggregateExec>() else {
-                return Ok(Transformed::no(node));
-            };
-            if agg_exec.mode() != &AggregateMode::PartialReduce {
-                return Ok(Transformed::no(node));
-            }
-
-            let input_plan = Arc::clone(agg_node);
-            let Ok(agg_plan) =
-                AggregateTopkExec::try_new(input_plan, &self.field, self.options, self.limit)
-            else {
-                return Ok(Transformed::no(node));
-            };
-
-            let node = node.replace_children(
-                vec![Arc::new(agg_plan) as Arc<dyn ExecutionPlan>],
-                ReplaceChildrenOptions::new(ChildrenPropertiesMode::Recompute),
-            )?;
-            return Ok(Transformed::new(node, true, TreeNodeRecursion::Stop));
-        }
-        Ok(Transformed::no(node))
-    }
+fn topk_cut(node: &Arc<dyn ExecutionPlan>) -> Option<TopkCut> {
+    let first = if let Some(sort) = node.downcast_ref::<SortExec>() {
+        sort.expr().first()
+    } else {
+        node.downcast_ref::<SortPreservingMergeExec>()?
+            .expr()
+            .first()
+    };
+    // A sort without a fetch needs every group.
+    let limit = node.fetch()? as u64;
+    let column = first.expr.downcast_ref::<Column>()?;
+    Some(TopkCut {
+        field: sorted_aggregate(node, column.index())?,
+        options: first.options,
+        limit,
+    })
 }
 
-#[derive(Default)]
-pub(crate) struct SortLimitVisitor {
-    field: String,
-    pub(crate) limit: usize,
-    pub(crate) options: SortOptions,
-    pub(crate) is_match: bool,
-}
-
-impl SortLimitVisitor {
-    pub(crate) fn new(field: &str) -> Self {
-        Self {
-            field: field.to_string(),
-            ..Default::default()
-        }
-    }
-
-    /// Matches when the aggregate is the leading sort key and nothing between drops rows.
-    fn check_sort(
-        &mut self,
-        node: &Arc<dyn ExecutionPlan>,
-        first: &PhysicalSortExpr,
-        fetch: Option<usize>,
-    ) -> TreeNodeRecursion {
-        let leads = first
-            .expr
-            .to_string()
-            .split('@')
-            .next()
-            .is_some_and(|v| v == self.field);
-        if !leads {
-            return TreeNodeRecursion::Continue;
-        }
-
-        self.is_match = passes_rows_to_final_aggregate(node);
-        self.limit = fetch.unwrap_or(0);
-        self.options = first.options;
-        TreeNodeRecursion::Stop
-    }
-}
-
-impl<'n> TreeNodeVisitor<'n> for SortLimitVisitor {
-    type Node = Arc<dyn ExecutionPlan>;
-
-    fn f_up(&mut self, node: &'n Self::Node) -> Result<TreeNodeRecursion> {
-        if node.name() == "ProjectionExec" {
-            // we need to check if the field is map to any alias
-            let Some(expr) = node.downcast_ref::<ProjectionExec>() else {
-                return Ok(TreeNodeRecursion::Continue);
-            };
-            for projection_expr in expr.expr().iter() {
-                let expr = &projection_expr.expr;
-                let alias = &projection_expr.alias;
-                if expr
-                    .to_string()
-                    .split('@')
-                    .next()
-                    .is_some_and(|v| v == self.field)
-                {
-                    self.field = alias.clone();
-                    break;
-                }
-            }
-        } else if let Some(sort) = node.downcast_ref::<SortExec>() {
-            return Ok(self.check_sort(node, sort.expr().first(), sort.fetch()));
-        } else if let Some(merge) = node.downcast_ref::<SortPreservingMergeExec>() {
-            return Ok(self.check_sort(node, merge.expr().first(), merge.fetch()));
-        }
-        Ok(TreeNodeRecursion::Continue)
-    }
-}
-
-/// A filter or join between the sort and the final aggregate makes a pre-cut drop real winners.
-fn passes_rows_to_final_aggregate(sort: &Arc<dyn ExecutionPlan>) -> bool {
+/// Name of the aggregate behind output `column` of `sort`, if a cut by it keeps every winner.
+fn sorted_aggregate(sort: &Arc<dyn ExecutionPlan>, mut column: usize) -> Option<String> {
     let mut node = sort;
     while let [child] = node.children().as_slice() {
         if let Some(agg) = child.downcast_ref::<AggregateExec>() {
-            return matches!(
-                agg.mode(),
-                AggregateMode::Final | AggregateMode::FinalPartitioned
-            );
+            return eligible_aggregate(agg, column);
         }
-        if !matches!(
+        // An inner LIMIT may keep a group that this cut drops on some of the nodes.
+        if child.fetch().is_some() {
+            return None;
+        }
+        if let Some(projection) = child.downcast_ref::<ProjectionExec>() {
+            let expr = &projection.expr().get(column)?.expr;
+            column = expr.downcast_ref::<Column>()?.index();
+        } else if !matches!(
             child.name(),
-            "ProjectionExec"
-                | "CoalesceBatchesExec"
+            // A filter or join here makes a pre-cut drop real winners.
+            "CoalesceBatchesExec"
                 | "CoalescePartitionsExec"
                 | "RepartitionExec"
                 | "SortExec"
                 | "CooperativeExec"
         ) {
-            return false;
+            return None;
         }
         node = child;
     }
-    false
+    None
+}
+
+fn eligible_aggregate(agg: &AggregateExec, column: usize) -> Option<String> {
+    let is_final = matches!(
+        agg.mode(),
+        AggregateMode::Final | AggregateMode::FinalPartitioned
+    );
+    let ([_], [expr]) = (agg.group_expr().expr(), agg.aggr_expr()) else {
+        return None;
+    };
+    // Column 0 is the group key, column 1 the aggregate.
+    if !is_final || column != 1 {
+        return None;
+    }
+    let eligible = match expr.fun().name() {
+        "min" | "max" => true,
+        // A DISTINCT count/sum partial state is a value list, not the final value.
+        "count" | "sum" => !expr.is_distinct(),
+        _ => false,
+    };
+    eligible.then(|| expr.name().to_string())
+}
+
+/// Puts AggregateTopkExec right above the follower's PartialReduce, where every group key on
+/// the node is already merged, so dropping a row never drops part of a group.
+fn insert_topk(
+    node: &Arc<dyn ExecutionPlan>,
+    cut: &TopkCut,
+) -> Result<Option<Arc<dyn ExecutionPlan>>> {
+    let children = node.children();
+    let [child] = children.as_slice() else {
+        return Ok(None);
+    };
+    let new_child = match child.downcast_ref::<AggregateExec>().map(|agg| agg.mode()) {
+        Some(AggregateMode::PartialReduce) => Some(Arc::new(AggregateTopkExec::try_new(
+            Arc::clone(child),
+            &cut.field,
+            cut.options,
+            cut.limit,
+        )?) as Arc<dyn ExecutionPlan>),
+        // A Partial's output can split one key across rows, and below it is another query level.
+        Some(AggregateMode::Partial | AggregateMode::Single | AggregateMode::SinglePartitioned) => {
+            None
+        }
+        Some(AggregateMode::Final | AggregateMode::FinalPartitioned) | None => {
+            insert_topk(child, cut)?
+        }
+    };
+    let Some(new_child) = new_child else {
+        return Ok(None);
+    };
+    Ok(Some(Arc::clone(node).replace_children(
+        vec![new_child],
+        ReplaceChildrenOptions::new(ChildrenPropertiesMode::Recompute),
+    )?))
 }
 
 #[cfg(test)]
@@ -615,5 +552,102 @@ mod tests {
         assert!(plan.contains("nulls_first=false"), "{plan}");
         assert_eq!(with_topk, without_topk);
         assert_eq!(with_topk[0], "k00000");
+    }
+
+    /// Every key has 2 rows and `v = 1`, so each query must count all 5000 keys.
+    #[tokio::test]
+    async fn test_topk_does_not_cut_an_aggregate_below_the_sorted_one() {
+        let rows: Vec<_> = (0..5000)
+            .flat_map(|i| [(format!("k{i:05}"), Some(1)), (format!("k{i:05}"), Some(1))])
+            .collect();
+        let keys = "SELECT name FROM t GROUP BY name HAVING count(*) >= 2";
+        let count_by_v = |from: &str| {
+            format!("SELECT count(*) AS x, v FROM {from} GROUP BY v ORDER BY x DESC LIMIT 10")
+        };
+        let per_key = "SELECT name, max(v) AS v FROM t";
+        let cases = [
+            (
+                "in",
+                count_by_v(&format!("({per_key} WHERE name IN ({keys}) GROUP BY name)")),
+            ),
+            ("in_rows", count_by_v(&format!("t WHERE name IN ({keys})"))),
+            (
+                "join",
+                count_by_v(&format!("t JOIN ({keys}) k ON t.name = k.name")),
+            ),
+            (
+                "cte",
+                format!(
+                    "WITH k AS ({keys}) {}",
+                    count_by_v("t JOIN k ON t.name = k.name")
+                ),
+            ),
+            (
+                "exists",
+                count_by_v(
+                    "t WHERE EXISTS (SELECT 1 FROM t s WHERE s.name = t.name \
+                     GROUP BY s.name HAVING count(*) >= 2)",
+                ),
+            ),
+            (
+                "not_in",
+                count_by_v(&format!("t WHERE name NOT IN ({keys})")),
+            ),
+            (
+                "count_of_counts",
+                "SELECT count(*) AS n, x FROM (SELECT name, count(*) AS x FROM t GROUP BY name) \
+                 GROUP BY x ORDER BY x DESC LIMIT 10"
+                    .to_string(),
+            ),
+            (
+                "unlimited_window_sort",
+                "SELECT count(*) AS n, max(r) FROM (SELECT x, row_number() OVER (ORDER BY x) AS r \
+                 FROM (SELECT name, count(*) AS x FROM t GROUP BY name))"
+                    .to_string(),
+            ),
+        ];
+
+        let mut wrong = Vec::new();
+        for (case, sql) in cases {
+            let [(with_topk, plan), (without_topk, _)] =
+                run_with_and_without_topk(rows.clone(), &sql).await;
+            if with_topk != without_topk {
+                wrong.push(format!("{case}: {with_topk:?} != {without_topk:?}\n{plan}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    async fn test_topk_cuts_only_when_the_sort_reads_every_group() {
+        let rows: Vec<_> = (0..10).map(|i| (format!("k{i}"), Some(i))).collect();
+        let grouped = "SELECT name, count(v) AS x FROM t GROUP BY name";
+        let cases = [
+            (
+                format!("SELECT name, x FROM ({grouped} LIMIT 5) ORDER BY x DESC LIMIT 2"),
+                false,
+            ),
+            (
+                format!("SELECT name, -x AS y FROM ({grouped}) ORDER BY y DESC LIMIT 2"),
+                false,
+            ),
+            (
+                format!("SELECT name, x FROM ({grouped}) ORDER BY x DESC LIMIT 2 OFFSET 3"),
+                true,
+            ),
+            (
+                "SELECT count(v) AS x, name FROM t GROUP BY name ORDER BY x DESC LIMIT 2"
+                    .to_string(),
+                true,
+            ),
+        ];
+        for (sql, expected) in cases {
+            let [(_, plan), _] = run_with_and_without_topk(rows.clone(), &sql).await;
+            assert_eq!(
+                plan.contains("AggregateTopkExec"),
+                expected,
+                "{sql}\n{plan}"
+            );
+        }
     }
 }
