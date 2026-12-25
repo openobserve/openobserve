@@ -140,7 +140,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :hint="unfoldHint"
       live-issue
     >
-      <template #chart="{ card }">
+      <template v-if="!service" #chart="{ card }">
         <IssueSignal
           :stream="unfoldCardStream(card, streams)"
           :anchor-us="item.finding.first_seen_at"
@@ -275,6 +275,7 @@ import { renderRcaReport } from "@/utils/incidents/rcaReportMarkdown";
 import AutoObserveAnalysis from "../AutoObserveAnalysis.vue";
 import AutoObserveUnfoldGraph from "../AutoObserveUnfoldGraph.vue";
 import type { Evidence, Severity } from "../aoTypes";
+import { SERVICE_ERRORS_KIND } from "../insight/kindCopy";
 import { analysisLine, findingLogs, findingSentence } from "./incidentsCopy";
 import { actorName, formatWhen } from "./liveCopy";
 import IssueLogsLink from "./IssueLogsLink.vue";
@@ -374,6 +375,8 @@ const rca = useIncidentRca(
 );
 
 const streams = computed(() => issueStreams(props.item));
+// A service finding's stream is its shared trace stream, not its signal, so none is compared or charted.
+const service = computed(() => props.item.finding.kind === SERVICE_ERRORS_KIND);
 const triggers = computed(() => detail.value?.triggers ?? []);
 const events = computed(() => eventsQuery.data.value ?? []);
 const facts = computed(() => findingFacts(t, detail.value?.group_values, triggers.value));
@@ -427,7 +430,9 @@ const openUnfold = (cardId: string) => {
   tab.value = "graph";
 };
 
-const compared = computed(() => (analysisSeen.value ? streams.value.slice(0, COMPARISON_CAP) : []));
+const compared = computed(() =>
+  analysisSeen.value && !service.value ? streams.value.slice(0, COMPARISON_CAP) : [],
+);
 const window = computed(() => issueItemWindow(props.item, now.value));
 const seriesList = useIssueSeriesList(compared, window);
 const volume = useAoVolumeSeries(compared, window);
@@ -464,7 +469,7 @@ const comparisonCanRetry = computed(
 );
 
 const comparisonMore = computed(() => {
-  const rest = streams.value.length - compared.value.length;
+  const rest = service.value ? 0 : streams.value.length - compared.value.length;
   return rest > 0 ? t("autoobserve.issueLive.compare.more", { count: rest }, rest) : null;
 });
 
@@ -506,7 +511,9 @@ const minutes = computed(() => {
 
 const subject = computed<AnalysisSubject>(() => {
   const summary = rca.runSummary.value;
-  const names = streams.value.map((s) => s.name);
+  const names = service.value
+    ? [props.item.finding.service ?? ""].filter(Boolean)
+    : streams.value.map((s) => s.name);
   const resolved = props.item.incident.status === "resolved";
   const impact: I18nText[] = card.value?.impact?.summary
     ? [raw(card.value.impact.summary)]

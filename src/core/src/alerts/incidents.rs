@@ -5767,7 +5767,9 @@ async fn cohort_of(f: &FindingIncident, now: i64) -> Result<CohortLookup, anyhow
         ) else {
             return false;
         };
+        // Services sharing a trace stream share its dims, so each needs its own incident and page.
         dim(FINDING_KIND_DIMENSION) == f.dimensions.get(FINDING_KIND_DIMENSION).map(String::as_str)
+            && dim(config::meta::oncall::SERVICE_DIMENSION) == f.service()
             && compatible(&stream_dimensions(&records, t, n), &f.dims)
     };
     let newest =
@@ -11001,8 +11003,15 @@ mod tests {
             let errors = open(&errors, &pager).await.unwrap();
             assert_ne!(errors, drop, "another kind");
             assert_eq!(title_of(&org, &errors).await, "s7 error rate rose sharply");
-            assert_eq!(incidents_of(&org).await.len(), 5);
-            assert_eq!(pager.pages(), 5);
+            let entity = Some(("s8", "default/s8"));
+            let other = FindingIncident {
+                dimensions: finding_dimensions("service_errors", "traces", "default", entity),
+                ..member(&org, "service_errors", 8, ONSET)
+            };
+            let other = open(&other, &pager).await.unwrap();
+            assert_ne!(other, errors, "another service on the same trace stream");
+            assert_eq!(incidents_of(&org).await.len(), 6);
+            assert_eq!(pager.pages(), 6);
         }
 
         #[tokio::test]
