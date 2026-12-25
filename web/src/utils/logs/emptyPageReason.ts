@@ -14,13 +14,16 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /** Why a page the pager can reach shows no rows; null while they load or when the search found none. */
-export function emptyPageReason(searchObj: any): "dropped" | "empty" | null {
+export function emptyPageReason(searchObj: any): "cancelled" | "dropped" | "empty" | null {
   const { queryResults, customDownloadQueryObj, resultGrid } = searchObj.data;
   if (searchObj.loading || queryResults?.hits?.length !== 0) return null;
 
+  const fetched = queryResults.fetched_rows > 0;
+  if (!fetched && !(resultGrid.currentPage > 1)) return null;
+  if (searchObj.meta.runCancelled?.logs) return "cancelled";
+
   // Rows can also go because every column is NULL, so only a VRL search blames the VRL.
-  if (queryResults.page_rows > 0 && customDownloadQueryObj?.query?.query_fn) return "dropped";
-  return queryResults.page_rows > 0 || resultGrid.currentPage > 1 ? "empty" : null;
+  return fetched && customDownloadQueryObj?.query?.query_fn ? "dropped" : "empty";
 }
 
 /** Whether the search found rows, even when the shown page has none left. */

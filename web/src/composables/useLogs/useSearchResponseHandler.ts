@@ -97,21 +97,21 @@ export const useSearchResponseHandler = () => {
     if (payload.type === "search" && response?.type === "search_response_hits") {
       const isStreamingAggs =
         response.content?.streaming_aggs || searchObj.data.queryResults.streaming_aggs;
-      const shouldAppendStreamingResults = isStreamingAggs
-        ? !response.content?.results?.hits?.length
-        : true;
       searchPartitionMap[payload.traceId].chunks[searchPartitionMap[payload.traceId].partition]++;
 
       const isChunkedHits =
         searchPartitionMap[payload.traceId].chunks[searchPartitionMap[payload.traceId].partition] >
         1;
+      // Streaming aggs send the whole result for each partition, a large one in several chunks.
+      const addsToEarlierPartitions =
+        searchPartitionMap[payload.traceId].partition > 1 &&
+        !(isStreamingAggs && response.content?.results?.hits?.length);
 
       handleStreamingHits(
         payload,
         response,
         payload.isPagination,
-        shouldAppendStreamingResults &&
-          (searchPartitionMap[payload.traceId].partition > 1 || isChunkedHits),
+        isChunkedHits || addsToEarlierPartitions,
       );
       return;
     }
@@ -278,19 +278,28 @@ export const useSearchResponseHandler = () => {
     }
 
     if (searchObj.data.queryResults) {
-      // `queryResults.total` becomes the total of every page, so the page keeps its own count.
-      const { from, size, total } = response.content.results;
-      const earlierRows =
-        appendResult && !response.content?.streaming_aggs
-          ? searchObj.data.queryResults.page_rows || 0
-          : 0;
-      searchObj.data.queryResults.page_rows = earlierRows + total;
+      const { from, size, total, fetched_rows: fetchedRows } = response.content.results;
+      const asked = payload.queryReq.query;
 
       // A LIMIT the SQL parser cannot read replaces the requested page, so there is no next one.
-      const asked = payload.queryReq.query;
       if ((from ?? asked.from) !== asked.from || (size ?? asked.size) !== asked.size) {
         searchObj.meta.resultGrid.showPagination = false;
         searchObj.data.resultGrid.currentPage = 1;
+      }
+
+      // Without a pager and a VRL only all-NULL rows are left out, such as an avg over no rows.
+      const onlyNullRowsLeftOut =
+        searchObj.meta.resultGrid.showPagination === false && !asked.query_fn;
+      const earlierRows =
+        appendResult && !response.content?.streaming_aggs
+          ? searchObj.data.queryResults.fetched_rows || 0
+          : 0;
+      searchObj.data.queryResults.fetched_rows =
+        earlierRows + (onlyNullRowsLeftOut ? total : (fetchedRows ?? 0));
+
+      // No hits follow to replace the rows of the earlier partitions.
+      if (response.content?.streaming_aggs && fetchedRows && total === 0) {
+        searchObj.data.queryResults.hits = [];
       }
 
       searchObj.data.queryResults.time_offset = response.content?.time_offset;

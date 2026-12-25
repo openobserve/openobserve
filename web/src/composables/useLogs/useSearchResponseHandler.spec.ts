@@ -695,7 +695,8 @@ describe("useSearchResponseHandler", () => {
         type: "search_response_metadata",
         content: {
           results: {
-            total: 30,
+            total: 1,
+            fetched_rows: 30,
             from: 0,
             size: 100,
             took: 50,
@@ -710,9 +711,9 @@ describe("useSearchResponseHandler", () => {
       expect(mockSearchPartitionMap["trace-2"].partition).toBe(1);
 
       // Each partition counts its own rows.
-      response.content.results = { ...response.content.results, total: 70 };
+      response.content.results = { ...response.content.results, fetched_rows: 70 };
       responseHandler.handleSearchResponse(payload as any, response as any);
-      expect(mockState.searchObj.data.queryResults.page_rows).toBe(100);
+      expect(mockState.searchObj.data.queryResults.fetched_rows).toBe(100);
       expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(true);
 
       // A LIMIT the parser missed: the server ignores the page asked for.
@@ -721,6 +722,32 @@ describe("useSearchResponseHandler", () => {
       responseHandler.handleSearchResponse(payload as any, response as any);
       expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(false);
       expect(mockState.searchObj.data.resultGrid.currentPage).toBe(1);
+    });
+
+    it("replaces the rows for each streaming aggs partition and joins its chunks", () => {
+      const payload = {
+        type: "search",
+        traceId: "trace-aggs",
+        isPagination: false,
+        queryReq: { query: { from: 0, size: -1 } },
+      };
+      const send = (type: string, results: any) =>
+        responseHandler.handleSearchResponse(
+          payload as any,
+          { type, content: { streaming_aggs: true, results } } as any,
+        );
+      const metadata = { total: 0, fetched_rows: 1, from: 0, size: -1, took: 1, scan_size: 1 };
+
+      for (const chunks of [[["a"]], [["a", "b"], ["c"]]]) {
+        send("search_response_metadata", metadata);
+        chunks.forEach((hits) => send("search_response_hits", { hits: [...hits] }));
+        expect(mockState.searchObj.data.queryResults.hits).toEqual(chunks.flat());
+      }
+
+      // An avg over no rows fetches one all-NULL row, which is no result.
+      mockState.searchObj.meta.resultGrid.showPagination = false;
+      send("search_response_metadata", metadata);
+      expect(mockState.searchObj.data.queryResults).toMatchObject({ fetched_rows: 0, hits: [] });
     });
 
     it("should handle histogram_response_hits", () => {

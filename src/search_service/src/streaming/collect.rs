@@ -104,6 +104,7 @@ pub(super) fn merge_chunk(merged: &mut Option<Response>, chunk: Response, stream
     if !streaming_aggs {
         acc.hits.append(&mut other.hits);
         acc.total += other.total;
+        acc.fetched_rows += other.fetched_rows;
         acc.cached_ratio = acc.cached_ratio.max(other.cached_ratio);
         acc.result_cache_ratio = acc.result_cache_ratio.max(other.result_cache_ratio);
     }
@@ -217,6 +218,7 @@ fn merge_query_result(multi: &mut Response, res: Response, per_query: bool) {
     multi.total = multi.total.max(res.total);
     multi.from = res.from;
     multi.size += res.size;
+    multi.fetched_rows += res.fetched_rows;
     multi.scan_files += res.scan_files;
     multi.columns.extend(res.columns);
     multi.cached_ratio += res.cached_ratio;
@@ -370,18 +372,18 @@ mod tests {
         let mut second = chunk(vec![json!({"a": 2}), json!({"a": 3})], 50);
         second.function_error = vec!["range clamped".to_string()];
         second.is_partial = true;
-        // The VRL dropped one of its rows, which still counts.
-        second.total = 3;
+        second.fetched_rows = 3;
         second.work_group = Some("short".to_string());
         merge_chunk(&mut merged, second.clone(), false);
         merge_chunk(&mut merged, second, false);
         let res = merged.unwrap();
         assert_eq!(
             (res.hits.len(), res.total, res.scan_size, res.took),
-            (5, 7, 200, 30)
+            (5, 5, 200, 30)
         );
         assert_eq!(res.work_group.as_deref(), Some("short"));
         assert!(res.is_partial);
+        assert_eq!(res.fetched_rows, 6);
         assert_eq!(res.function_error, vec!["range clamped"]);
 
         let mut merged = None;

@@ -69,8 +69,8 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
     }
 
     // The VRL can drop every row of the first page, and a later page can be past the last row.
-    const { hits, page_rows: pageRows } = searchObj.data.queryResults ?? {};
-    if (!hits?.length && !pageRows && searchObj.data.resultGrid.currentPage <= 1) {
+    const { hits, fetched_rows: fetchedRows } = searchObj.data.queryResults ?? {};
+    if (!hits?.length && !fetchedRows && searchObj.data.resultGrid.currentPage <= 1) {
       return;
     }
 

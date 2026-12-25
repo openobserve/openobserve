@@ -365,11 +365,15 @@ pub struct Response {
     pub columns: Vec<String>,
     #[schema(value_type = Vec<Object>)]
     pub hits: Vec<json::Value>,
-    /// The rows found for the page, before all-NULL rows and rows the VRL drops are taken out of
-    /// `hits`; with `track_total_hits` this is 1 and the count is `hits[0].zo_sql_num`.
+    /// The number of hits returned; with `track_total_hits` this is 1 and the count is
+    /// `hits[0].zo_sql_num`.
     pub total: usize,
     pub from: i64,
     pub size: i64,
+    /// Rows the query returned for the page, before all-NULL rows and rows the VRL drops are taken
+    /// out of `hits`. The page is full when this reaches `size`.
+    #[serde(default)]
+    pub fetched_rows: usize,
     pub cached_ratio: usize,
     #[serde(skip_serializing, default)]
     pub scan_files: usize,
@@ -591,6 +595,7 @@ impl Response {
             total: 0,
             from,
             size,
+            fetched_rows: 0,
             scan_files: 0,
             cached_ratio: 0,
             scan_size: 0,
@@ -630,12 +635,10 @@ impl Response {
     pub fn pagination(&mut self, from: i64, size: i64) {
         self.from = from;
         self.size = size;
-        // Pages are cut from the stored rows, which a VRL can leave fewer or more than it was
-        // given.
-        self.total = self.hits.len();
         if from >= self.total as i64 {
             self.hits = Vec::new();
             self.total = 0;
+            self.fetched_rows = 0;
             return;
         }
 
@@ -646,6 +649,7 @@ impl Response {
             .take(size as usize)
             .cloned()
             .collect();
+        self.fetched_rows = self.hits.len();
     }
 
     pub fn add_hit(&mut self, hit: json::Value) {
@@ -2200,8 +2204,7 @@ mod tests {
             json::json!({"id": 4}),
             json::json!({"id": 5}),
         ];
-        // A VRL dropped 3 of the 8 rows the search found.
-        response.total = 8;
+        response.total = 5;
 
         // Test normal pagination
         response.pagination(1, 2);
@@ -2210,7 +2213,7 @@ mod tests {
         assert_eq!(response.hits.len(), 2);
         assert_eq!(response.hits[0]["id"], 2);
         assert_eq!(response.hits[1]["id"], 3);
-        assert_eq!(response.total, 5);
+        assert_eq!(response.fetched_rows, 2);
 
         // Test pagination beyond total
         response.pagination(10, 5);

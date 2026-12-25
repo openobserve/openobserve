@@ -18,10 +18,11 @@ import { emptyPageReason, searchFoundRows } from "@/utils/logs/emptyPageReason";
 
 describe("emptyPageReason", () => {
   it("tells a page the VRL emptied from one past the last row and from a search without rows", () => {
-    const search = (currentPage: number, page_rows: number, query_fn?: string) => ({
+    const search = (currentPage: number, fetched_rows: number, query_fn?: string) => ({
       loading: false,
+      meta: { runCancelled: { logs: false } },
       data: {
-        queryResults: { hits: [], page_rows },
+        queryResults: { hits: [], fetched_rows },
         customDownloadQueryObj: { query: { query_fn } },
         resultGrid: { currentPage },
       },
@@ -34,6 +35,10 @@ describe("emptyPageReason", () => {
     expect(reason(1, 0)).toBeNull();
     expect(reason(3, 0, "LmEgPSAx")).toBe("empty");
     expect(reason(3, 0)).toBe("empty");
+
+    const cancelled = search(2, 20, "LmEgPSAx");
+    cancelled.meta.runCancelled.logs = true;
+    expect(emptyPageReason(cancelled)).toBe("cancelled");
 
     expect(searchFoundRows(search(1, 20, "LmEgPSAx"))).toBe(true);
     expect(searchFoundRows(search(1, 0))).toBe(false);

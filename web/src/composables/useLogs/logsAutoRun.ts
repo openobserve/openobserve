@@ -813,12 +813,12 @@ function createLogsAutoRun() {
 
 // A run that settled without writing any rows, as opposed to one whose result is still unknown.
 const hasNoHits = (
-  results: { hits?: unknown; total?: unknown; page_rows?: unknown } | undefined,
+  results: { hits?: unknown; total?: unknown; fetched_rows?: unknown } | undefined,
 ): boolean =>
   Array.isArray(results?.hits) &&
   results.hits.length === 0 &&
   !(Number(results?.total) > 0) &&
-  !(Number(results?.page_rows) > 0);
+  !(Number(results?.fetched_rows) > 0);
 
 export type LogsAutoRun = ReturnType<typeof createLogsAutoRun>;
 

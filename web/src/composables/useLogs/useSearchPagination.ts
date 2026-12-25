@@ -51,8 +51,8 @@ export const useSearchPagination = (t: TranslateFn) => {
 
       // The count can miss rows, so a full page always offers the next one. Live ticks never page.
       if (searchObj.meta.refreshInterval == 0 && searchObj.meta.resultGrid.showPagination) {
-        const { page_rows: pageRows, hits } = searchObj.data.queryResults;
-        const rows = pageRows ?? hits?.length ?? 0;
+        const { fetched_rows: fetchedRows, hits } = searchObj.data.queryResults;
+        const rows = fetchedRows ?? hits?.length ?? 0;
         total = Math.max(total, (currentPage - 1) * rowsPerPage + rows);
         totalPages = Math.max(totalPages, rows >= rowsPerPage ? currentPage + 1 : currentPage);
       }

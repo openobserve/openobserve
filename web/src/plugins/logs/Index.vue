@@ -4987,7 +4987,7 @@ export default defineComponent({
         !searchObj.data.queryResults?.hits?.length,
     );
     const showSearchCancelledState = computed(
-      () => gridRunCancelled.value && !searchObj.data.queryResults?.hits?.length,
+      () => gridRunCancelled.value && !searchFoundRows(searchObj),
     );
     const showSearchCancelledNotice = computed(
       () => gridRunCancelled.value && !!searchObj.data.queryResults?.hits?.length,

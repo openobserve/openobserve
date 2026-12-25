@@ -1324,7 +1324,9 @@ describe("recent searches: settled runs", () => {
     it("is false when rows came back, the total is positive or the VRL dropped the rows found", () => {
       expect(settle({ hits: [{ a: 1 }], total: 1 }).mock.calls[0][0].noResults).toBe(false);
       expect(settle({ hits: [], total: 5 }).mock.calls[0][0].noResults).toBe(false);
-      expect(settle({ hits: [], total: 0, page_rows: 9 }).mock.calls[0][0].noResults).toBe(false);
+      expect(settle({ hits: [], total: 0, fetched_rows: 9 }).mock.calls[0][0].noResults).toBe(
+        false,
+      );
     });
 
     it("is false when the result is not an array yet", () => {

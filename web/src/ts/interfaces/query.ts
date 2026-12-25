@@ -66,6 +66,7 @@ export interface WebSocketSearchResponse {
       scan_size?: number;
       from?: number;
       size?: number;
+      fetched_rows?: number;
       aggs?: any;
       result_cache_ratio?: number;
       order_by?: string;

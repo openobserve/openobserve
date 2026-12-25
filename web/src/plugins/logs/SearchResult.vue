@@ -593,10 +593,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                   <template v-if="emptyPage" #empty>
                     <OEmptyState
+                      :preset="emptyPage === 'cancelled' ? 'search-cancelled' : undefined"
                       illustration="logs"
                       size="hero"
                       :hide-action="true"
-                      :title="t('logs.vrlEmptyPage.title')"
+                      :title="emptyPage === 'cancelled' ? undefined : t('logs.vrlEmptyPage.title')"
                       :description="
                         emptyPage === 'dropped'
                           ? searchObj.data.queryResults.pagination?.length > 1

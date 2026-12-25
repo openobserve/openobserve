@@ -210,7 +210,7 @@ describe("useSearchHistogramManager", () => {
 
       // The VRL may have dropped the page while later pages still have rows.
       buildWebSocketPayload.mockReturnValue({ queryReq: { query: {} }, traceId: "t" });
-      mockState.searchObj.data.queryResults = { hits: [], page_rows: 50 };
+      mockState.searchObj.data.queryResults = { hits: [], fetched_rows: 50 };
       await histogramManager.processHistogramRequest(
         queryReq,
         buildWebSocketPayload,
@@ -219,7 +219,7 @@ describe("useSearchHistogramManager", () => {
       expect(initializeSearchConnection).toHaveBeenCalledTimes(1);
 
       // The empty page after a last page that was exactly full.
-      mockState.searchObj.data.queryResults = { hits: [], page_rows: 0 };
+      mockState.searchObj.data.queryResults = { hits: [], fetched_rows: 0 };
       mockState.searchObj.data.resultGrid.currentPage = 3;
       await histogramManager.processHistogramRequest(
         queryReq,

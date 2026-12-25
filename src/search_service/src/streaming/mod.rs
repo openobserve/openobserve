@@ -288,8 +288,8 @@ impl<'a> PartitionedSearch<'a> {
         mut res: Response,
         window: (i64, i64),
     ) -> Result<bool, infra::errors::Error> {
-        // Counted before any row is taken out, so a page is full when its total reaches its size.
-        res.total = res.hits.len();
+        // Counted before any row is taken out, which is what tells whether the page is full.
+        res.fetched_rows = res.hits.len();
 
         // An all-NULL row takes its slot of the page, so it goes only once the page is cut.
         res.hits
@@ -298,6 +298,7 @@ impl<'a> PartitionedSearch<'a> {
         if let Some(vrl) = &self.vrl {
             vrl.apply(&mut res, &self.input.trace_id)?;
         }
+        res.total = res.hits.len();
 
         self.finish.apply(&mut res);
         // Each partition has its own `from` and size, so report those of the page.
@@ -549,9 +550,10 @@ mod tests {
 
             let mut chunks = Vec::new();
             while let Some(Ok(StreamResponses::SearchResponse { results, .. })) = rx.recv().await {
+                assert_eq!(results.total, results.hits.len());
                 assert_eq!((results.from, results.size), (1, 2));
                 let rows = results.hits.iter().map(|h| h["a"].as_i64().unwrap());
-                chunks.push((rows.collect::<Vec<_>>(), results.total));
+                chunks.push((rows.collect::<Vec<_>>(), results.fetched_rows));
             }
             chunks
         };

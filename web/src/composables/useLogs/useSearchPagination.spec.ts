@@ -29,7 +29,7 @@ const createMockState = () => ({
         scan_size: 0,
         took: 0,
         pagination: [],
-        page_rows: 0,
+        fetched_rows: 0,
       },
       resultGrid: { currentPage: 1 },
     },
@@ -108,10 +108,10 @@ describe("useSearchPagination", () => {
 
     it("offers the next page of a full page whatever was counted, and none after a short one", () => {
       const { queryResults, resultGrid } = mockState.searchObj.data;
-      const page = (currentPage: number, pageRows: number, hits: number, counted: number) => {
+      const page = (currentPage: number, fetchedRows: number, hits: number, counted: number) => {
         mockState.searchObj.meta.resultGrid.rowsPerPage = 50;
         resultGrid.currentPage = currentPage;
-        queryResults.page_rows = pageRows;
+        queryResults.fetched_rows = fetchedRows;
         queryResults.hits = Array.from({ length: hits }, (_, i) => ({ id: i })) as any;
         queryResults.aggs = [{ zo_sql_key: "key1", zo_sql_num: counted }];
         pagination.refreshPagination();
