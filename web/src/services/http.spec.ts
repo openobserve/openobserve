@@ -319,12 +319,15 @@ describe("http 403 interceptor", () => {
     expect(recordForbidden).not.toHaveBeenCalled();
   });
 
-  it("leaves a missing unredacted-read grant to the screen's own message", async () => {
-    const data = { code: 403, error_code: "logs_unredacted_required" };
-    const error = { ...forbidden(), response: { status: 403, data } };
-    await expect(errorHandler()(error)).rejects.toBe(error);
-    expect(recordForbidden).not.toHaveBeenCalled();
-  });
+  it.each(["logs_unredacted_required", "sdr_foreign_association"])(
+    "leaves %s to the screen",
+    async (error_code) => {
+      const data = { code: 403, error_code };
+      const error = { ...forbidden(), response: { status: 403, data } };
+      await expect(errorHandler()(error)).rejects.toBe(error);
+      expect(recordForbidden).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("403 handling", () => {

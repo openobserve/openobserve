@@ -30,7 +30,7 @@ import {
 } from "@/composables/useAccessStore";
 import { usePasswordReset } from "@/composables/usePasswordReset";
 import { isPasswordResetError } from "@/utils/passwordResetErrors";
-import { isUnredactRequiredError } from "@/utils/unredactErrors";
+import { isRedactionRefusal } from "@/utils/unredactErrors";
 import { receiveLicenseDenial } from "@/services/licenseDenialReceiver";
 import { cipherKeysNotEnabled } from "@/utils/featureGate";
 import { isAuthzOutageError } from "@/utils/authzOutage";
@@ -346,7 +346,7 @@ const http = ({ headers } = {} as any) => {
               !isSecretRefusal(error.response?.data) &&
               !cipherKeysNotEnabled(error) &&
               // The screen that made the write shows this refusal's own message instead.
-              !isUnredactRequiredError(error)
+              !isRedactionRefusal(error)
             ) {
               recordRefusal(error);
             }

@@ -13,14 +13,15 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-const UNREDACT_REQUIRED_CODE = "logs_unredacted_required";
-
 interface RejectedResponse {
   response?: { status?: number; data?: { error_code?: unknown } };
 }
 
-/** Whether a rejected write would weaken redaction the caller may not read past; its message says what is missing. */
-export const isUnredactRequiredError = (error: unknown): boolean => {
+export const isRedactionRefusal = (error: unknown): boolean => {
   const response = (error as RejectedResponse | undefined)?.response;
-  return response?.status === 403 && response.data?.error_code === UNREDACT_REQUIRED_CODE;
+  const code = response?.data?.error_code;
+  return (
+    response?.status === 403 &&
+    (code === "logs_unredacted_required" || code === "sdr_foreign_association")
+  );
 };

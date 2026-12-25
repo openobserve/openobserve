@@ -489,31 +489,35 @@ describe("AddRegexPattern", () => {
       expect(wrapper.emitted("update:list")).toBeFalsy();
     });
 
-    it("shows the server's message once when a regex edit needs the unredacted-read grant", async () => {
-      const message = "Changing the pattern `card` would change redaction on logs/app";
-      vi.spyOn(regexPatternService, "update").mockRejectedValueOnce({
-        response: {
-          status: 403,
-          data: { code: 403, error_code: "logs_unredacted_required", message },
-        },
-      });
+    it.each(["logs_unredacted_required", "sdr_foreign_association"])(
+      "shows the server message once for %s",
+      async (error_code) => {
+        const message = "Changing the pattern `card` would change redaction on logs/app";
+        vi.spyOn(regexPatternService, "update").mockRejectedValueOnce({
+          response: {
+            status: 403,
+            data: { code: 403, error_code, message },
+          },
+        });
 
-      const wrapper = createWrapper({
-        isEdit: true,
-        data: { id: "p1", name: "card", pattern: "[0-9]{16}", description: "" },
-      });
-      await wrapper.vm.saveRegexPattern({ name: "card", pattern: "[0-9]{17}" });
-      await flushPromises();
+        const wrapper = createWrapper({
+          isEdit: true,
+          data: { id: "p1", name: "card", pattern: "[0-9]{16}", description: "" },
+        });
+        await wrapper.vm.saveRegexPattern({ name: "card", pattern: "[0-9]{17}" });
+        await flushPromises();
 
-      expect(toast).toHaveBeenCalledTimes(1);
-      expect(toast).toHaveBeenCalledWith({ message, variant: "error" });
-      expect(wrapper.emitted("close")).toBeFalsy();
-    });
+        expect(toast).toHaveBeenCalledTimes(1);
+        expect(toast).toHaveBeenCalledWith({ message, variant: "error" });
+        expect(wrapper.emitted("close")).toBeFalsy();
+      },
+    );
 
-    it("leaves any other 403 to the shared missing-permission notice", async () => {
-      vi.spyOn(regexPatternService, "update").mockRejectedValueOnce({
-        response: { status: 403, data: { code: 403, message: "Unauthorized Access" } },
-      });
+    it.each([
+      { status: 403, data: { code: 403, message: "Unauthorized Access" } },
+      { status: 503, data: { error_code: "authz_unavailable" } },
+    ])("leaves generic denials and outages to the shared notice ($status)", async (response) => {
+      vi.spyOn(regexPatternService, "update").mockRejectedValueOnce({ response });
 
       const wrapper = createWrapper({
         isEdit: true,

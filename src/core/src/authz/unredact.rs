@@ -15,8 +15,6 @@
 
 //! Only an org admin can substitute for a grant that the deployment cannot issue.
 
-use std::collections::HashSet;
-
 use axum::{
     Json,
     http::StatusCode,
@@ -35,14 +33,37 @@ use super::TypedStream;
 use super::{
     StreamAccessChecker,
     list::{self, Bypass, Identity, ObjectRef, ObjectsQuery, Readable},
+    unavailable::{AuthzUnavailable, unavailable_response},
 };
 
+const SITE: &str = "sdr_unredact";
 pub const UNREDACT_ERROR_CODE: &str = "logs_unredacted_required";
 
 #[cfg(feature = "enterprise")]
 struct UnredactChecker {
     role: Option<UserRole>,
     rbac: bool,
+}
+
+#[cfg(feature = "enterprise")]
+impl UnredactChecker {
+    async fn grant(
+        &self,
+        user_id: &str,
+        org_id: &str,
+        ty: StreamType,
+        name: &str,
+    ) -> Result<bool, AuthzUnavailable> {
+        if !requires_grant(self.rbac, ty) {
+            return Ok(fallback_allows(self.role.as_ref()));
+        }
+        let Some(role) = &self.role else {
+            return Ok(false);
+        };
+        search_service::raw_streams::raw_logs_grant(org_id, user_id, &role.to_string(), name)
+            .await
+            .map_err(Into::into)
+    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -61,20 +82,20 @@ impl StreamAccessChecker for UnredactChecker {
     }
 
     async fn can_read_stream(&self, user_id: &str, stream: &TypedStream) -> bool {
-        if !requires_grant(self.rbac, stream.stream_type) {
-            return fallback_allows(self.role.as_ref());
-        }
-        let Some(role) = &self.role else {
-            return false;
-        };
-        search_service::raw_streams::raw_logs_grant(
-            &stream.org_id,
-            user_id,
-            &role.to_string(),
-            &stream.name,
-        )
-        .await
-        .unwrap_or(false)
+        self.grant(user_id, &stream.org_id, stream.stream_type, &stream.name)
+            .await
+            .unwrap_or(false)
+    }
+
+    async fn check_object(
+        &self,
+        user_id: &str,
+        org_id: &str,
+        _query: &ObjectsQuery<'_>,
+        object: &ObjectRef<'_>,
+    ) -> Result<bool, AuthzUnavailable> {
+        self.grant(user_id, org_id, object.stream_type, object.id)
+            .await
     }
 
     async fn can_use_cipher_key(&self, _org_id: &str, _user_id: &str, _key: &str) -> bool {
@@ -96,29 +117,48 @@ impl StreamAccessChecker for UnredactChecker {
 #[derive(Debug, PartialEq, Eq)]
 pub enum UnredactRefusal {
     ForeignAssociation,
-    Streams(Vec<(StreamType, String)>),
+    Unavailable(AuthzUnavailable),
+    Streams {
+        streams: Vec<(StreamType, String)>,
+        rbac: bool,
+    },
 }
 
 impl IntoResponse for UnredactRefusal {
     fn into_response(self) -> Response {
-        let message = match self {
-            Self::ForeignAssociation => {
-                "Only root can edit a pattern associated with another organization.".to_string()
-            }
-            Self::Streams(streams) => {
-                let names = streams
+        let (code, message) = match self {
+            Self::Unavailable(err) => return unavailable_response(SITE, err),
+            Self::ForeignAssociation => (
+                "sdr_foreign_association",
+                "Only root can edit a pattern associated with another organization.".to_string(),
+            ),
+            Self::Streams { streams, rbac } => {
+                let mut names = streams
                     .iter()
+                    .take(5)
                     .map(|(ty, name)| format!("{ty}/{name}"))
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!(
-                    "Changing redaction on {names} requires Logs Unredacted Data for logs with OpenFGA enabled, or organization admin where that grant is unavailable."
+                if streams.len() > 5 {
+                    names.push_str(&format!(" and {} more", streams.len() - 5));
+                }
+                let grant = |(ty, _): &(StreamType, String)| requires_grant(rbac, *ty);
+                let permission = if streams.iter().all(grant) {
+                    "Logs Unredacted Data"
+                } else if streams.iter().any(grant) {
+                    "Logs Unredacted Data for logs and organization admin for other streams"
+                } else {
+                    "organization admin"
+                };
+                (
+                    UNREDACT_ERROR_CODE,
+                    format!("Changing redaction on {names} requires {permission}."),
                 )
             }
         };
         let body = serde_json::json!({
             "code": StatusCode::FORBIDDEN.as_u16(),
-            "error_code": UNREDACT_ERROR_CODE,
+            "error_code": code,
             "message": message,
         });
         (StatusCode::FORBIDDEN, Json(body)).into_response()
@@ -145,7 +185,7 @@ pub async fn refuse_unredacting(
         role,
         rbac: o2_openfga::config::get_config().enabled,
     };
-    check_streams(&checker, org_id, user_id, streams).await
+    check_streams(&checker, checker.rbac, org_id, user_id, streams).await
 }
 
 /// Whether `update` removes, weakens or blinds an association `stored` holds; the stored row
@@ -176,14 +216,14 @@ pub fn streams_hidden_by_pattern(
 ) -> Result<Vec<(StreamType, String)>, UnredactRefusal> {
     let mut streams = Vec::new();
     for row in rows {
+        if !row.stream_type.support_sdr() || row.policy == PatternPolicy::Detect {
+            continue;
+        }
         if row.org != org_id {
             return Err(UnredactRefusal::ForeignAssociation);
         }
         let stream = (row.stream_type, row.stream.clone());
-        if row.stream_type.support_sdr()
-            && row.policy != PatternPolicy::Detect
-            && !streams.contains(&stream)
-        {
+        if !streams.contains(&stream) {
             streams.push(stream);
         }
     }
@@ -200,6 +240,7 @@ fn fallback_allows(role: Option<&UserRole>) -> bool {
 
 async fn check_streams(
     checker: &dyn StreamAccessChecker,
+    rbac: bool,
     org_id: &str,
     user_id: &str,
     streams: &[(StreamType, String)],
@@ -209,7 +250,7 @@ async fn check_streams(
     }
     // An admin still needs the explicit grant for logs when OpenFGA is enabled.
     let query = ObjectsQuery {
-        site: "sdr_unredact",
+        site: SITE,
         org_id,
         user_id,
         stream_types: &[],
@@ -229,10 +270,7 @@ async fn check_streams(
     let granted = match list::authorize_objects(checker, &query, &objects).await {
         Ok(Readable::All) => return Ok(()),
         Ok(Readable::Only(granted)) => granted,
-        Err(err) => {
-            log::warn!("[SDR] refusing a redaction change in {org_id} for {user_id}: {err}");
-            HashSet::new()
-        }
+        Err(err) => return Err(UnredactRefusal::Unavailable(err)),
     };
     let refused: Vec<_> = streams
         .iter()
@@ -242,7 +280,10 @@ async fn check_streams(
     if refused.is_empty() {
         Ok(())
     } else {
-        Err(UnredactRefusal::Streams(refused))
+        Err(UnredactRefusal::Streams {
+            streams: refused,
+            rbac,
+        })
     }
 }
 
@@ -276,6 +317,12 @@ fn blinds_search(stored: &[PatternAssociationEntry], add: &PatternAssociation) -
         ApplyPolicy::parse_strict(&add.apply_at),
         Ok(ApplyPolicy::AtSearch)
     ) && PatternPolicy::from(&add.policy) != PatternPolicy::Detect
+        && !stored.iter().any(|row| {
+            row.field == add.field
+                && row.pattern_id == add.pattern_id
+                && row.policy != PatternPolicy::Detect
+                && matches!(row.apply_at, ApplyPolicy::AtIngestion | ApplyPolicy::Both)
+        })
         && stored.iter().any(|row| {
             row.field == add.field
                 && row.pattern_id != add.pattern_id
@@ -312,6 +359,19 @@ mod tests {
 
         async fn can_read_stream(&self, _user_id: &str, stream: &TypedStream) -> bool {
             stream.stream_type == StreamType::Logs && self.granted.contains(&stream.name.as_str())
+        }
+
+        async fn check_object(
+            &self,
+            _user_id: &str,
+            _org_id: &str,
+            _query: &ObjectsQuery<'_>,
+            object: &ObjectRef<'_>,
+        ) -> Result<bool, AuthzUnavailable> {
+            if object.id == "offline" {
+                return Err(list::UnavailableReason::Timeout.into());
+            }
+            Ok(object.stream_type == StreamType::Logs && self.granted.contains(&object.id))
         }
 
         async fn can_use_cipher_key(&self, _org_id: &str, _user_id: &str, _key: &str) -> bool {
@@ -490,13 +550,24 @@ mod tests {
             root: false,
             granted: &["app"],
         };
-        let refusal = check_streams(&user, ORG, USER, &streams).await.unwrap_err();
-        assert_eq!(refusal, UnredactRefusal::Streams(streams[1..].to_vec()));
+        let refusal = check_streams(&user, true, ORG, USER, &streams)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refusal,
+            UnredactRefusal::Streams {
+                streams: streams[1..].to_vec(),
+                rbac: true
+            }
+        );
         let root = Fake {
             root: true,
             granted: &[],
         };
-        assert_eq!(check_streams(&root, ORG, USER, &streams).await, Ok(()));
+        assert_eq!(
+            check_streams(&root, true, ORG, USER, &streams).await,
+            Ok(())
+        );
 
         let response = refusal.into_response();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
@@ -506,6 +577,102 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body["error_code"], UNREDACT_ERROR_CODE);
         assert!(body["message"].as_str().unwrap().contains("logs/billing"));
+    }
+
+    #[tokio::test]
+    async fn outage_is_retryable_and_denials_name_only_the_required_permission() {
+        let user = Fake {
+            root: false,
+            granted: &[],
+        };
+        let offline = [(StreamType::Logs, "offline".to_string())];
+        let response = check_streams(&user, true, ORG, USER, &offline)
+            .await
+            .unwrap_err()
+            .into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()["x-o2-authz"], "unavailable");
+        let streams = (0..8)
+            .map(|i| (StreamType::Logs, format!("app{i}")))
+            .collect::<Vec<_>>();
+        for rbac in [true, false] {
+            let response = check_streams(&user, rbac, ORG, USER, &streams)
+                .await
+                .unwrap_err()
+                .into_response();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let message = body["message"].as_str().unwrap();
+            assert!(message.contains("logs/app4 and 3 more"));
+            assert!(!message.contains("app5"));
+            assert_eq!(message.contains("Logs Unredacted Data"), rbac);
+            assert_eq!(message.contains("organization admin"), !rbac);
+        }
+    }
+
+    #[test]
+    fn existing_ingest_rewrite_can_be_strengthened_but_not_weakened() {
+        use infra::table::re_pattern_stream_map::{
+            ApplyPolicy::{AtSearch, Both},
+            PatternPolicy::{Detect, Hash, Redact},
+        };
+        let other = PatternAssociationEntry {
+            pattern_id: "p2".into(),
+            ..row(Redact, AtSearch)
+        };
+        for (stored, policy, weakened) in [
+            (Hash, "Redact", false),
+            (Redact, "Hash", true),
+            (Detect, "Redact", true),
+        ] {
+            let update = UpdateSettingsWrapper {
+                add: vec![assoc(policy, "Both")],
+                remove: vec![],
+            };
+            assert_eq!(
+                weakened_by_settings(&[other.clone(), row(stored, Both)], &update),
+                weakened
+            );
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn disabling_openfga_allows_admin_but_denies_a_preexisting_editor() {
+        // An editor created before OpenFGA was disabled can remain in the org.
+        let streams = [(StreamType::Logs, "app".to_string())];
+        let editor = UnredactChecker {
+            role: Some(UserRole::Editor),
+            rbac: false,
+        };
+        let refusal = check_streams(&editor, editor.rbac, ORG, USER, &streams)
+            .await
+            .unwrap_err();
+        let response = refusal.into_response();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["error_code"], UNREDACT_ERROR_CODE);
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains("organization admin")
+        );
+
+        let admin = UnredactChecker {
+            role: Some(UserRole::Admin),
+            rbac: false,
+        };
+        assert_eq!(
+            check_streams(&admin, admin.rbac, ORG, "admin@x", &streams).await,
+            Ok(())
+        );
     }
 
     #[test]
@@ -528,10 +695,10 @@ mod tests {
         let rows = [
             at(ORG, "app", PatternPolicy::Redact),
             at(ORG, "app", PatternPolicy::Hash),
-            at(ORG, "audit", PatternPolicy::Detect),
+            at("other", "audit", PatternPolicy::Detect),
             PatternAssociationEntry {
                 stream_type: StreamType::Metrics,
-                ..at(ORG, "legacy", PatternPolicy::Redact)
+                ..at("other", "legacy", PatternPolicy::Redact)
             },
             at("other", "billing", PatternPolicy::Redact),
         ];

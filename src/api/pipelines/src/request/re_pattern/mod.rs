@@ -720,6 +720,60 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn legacy_foreign_association_blocks_regex_edits_without_disclosing_stream() {
+        use config::meta::stream::StreamType;
+        use infra::table::{
+            re_pattern,
+            re_pattern_stream_map::{self, ApplyPolicy, PatternAssociationEntry, PatternPolicy},
+        };
+
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs ZO_META_STORE");
+            return;
+        }
+        infra::db_init().await.unwrap();
+        infra::table::migrate().await.unwrap();
+        let org = config::ider::ksuid();
+        let foreign = config::ider::ksuid();
+        let entry = PatternEntry::new(&org, "legacy", "", "abc", "owner");
+        let id = entry.id.clone();
+        re_pattern::add(entry).await.unwrap();
+        re_pattern_stream_map::add(PatternAssociationEntry {
+            id: 0,
+            org: foreign.clone(),
+            stream: "private_stream".into(),
+            stream_type: StreamType::Logs,
+            field: "body".into(),
+            pattern_id: id.clone(),
+            policy: PatternPolicy::Redact,
+            policy_repr: None,
+            apply_at: ApplyPolicy::Both,
+        })
+        .await
+        .unwrap();
+        let unchanged = guard_pattern_edit(&org, "editor", &id, "abc").await;
+        let changed = guard_pattern_edit(&org, "editor", &id, "xyz").await;
+        re_pattern_stream_map::remove_associations_by_stream(
+            &foreign,
+            "private_stream",
+            StreamType::Logs,
+        )
+        .await
+        .unwrap();
+        re_pattern::remove(&org, &id).await.unwrap();
+        assert!(unchanged.is_ok());
+        let response = changed.unwrap_err();
+        assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["error_code"], "sdr_foreign_association");
+        assert!(!body.to_string().contains("private_stream"));
+        assert!(!body.to_string().contains(&foreign));
+    }
+
     #[test]
     fn test_pattern_get_response_from_entry() {
         let entry = make_entry();
