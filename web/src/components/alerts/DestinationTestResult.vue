@@ -197,6 +197,8 @@ function formatTimestamp(timestamp?: number | string): string {
 }
 
 function getFailureMessage(result: TestResult): string {
+  if (result.explained && result.error) return result.error;
+
   // The status-based message is translated, while the backend's error is English.
   if (result.statusCode && result.statusCode >= 500) {
     return t("alerts.testErrorServerError");
@@ -228,7 +230,7 @@ function getFailureMessage(result: TestResult): string {
 }
 
 function getSuggestedFix(result: TestResult): string | null {
-  if (!result.error && !result.statusCode) return null;
+  if (result.explained || (!result.error && !result.statusCode)) return null;
 
   // DNS/Connection errors
   if (result.error?.includes("ENOTFOUND")) {

@@ -52,7 +52,6 @@ vi.mock("@/services/reodotdev_analytics", () => ({
 
 vi.mock("@/utils/templates/validation", () => ({
   validateTemplateBody: vi.fn().mockReturnValue({ valid: true }),
-  getTemplateValidationErrorMessage: vi.fn().mockReturnValue(""),
 }));
 
 const draftOptions = vi.hoisted(() => ({ last: null as any }));
@@ -203,11 +202,6 @@ describe("AddTemplate - body editor language", () => {
 
 describe("AddTemplate - rendering (create mode)", () => {
   beforeEach(() => vi.clearAllMocks());
-
-  it("renders without errors", async () => {
-    const w = await mountComp();
-    expect(w.exists()).toBe(true);
-  });
 
   it("renders the add title when template is null", async () => {
     const w = await mountComp();

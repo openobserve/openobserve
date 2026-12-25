@@ -134,5 +134,3 @@ export function useRotationPreview(options: {
     loaded: shown.isSuccess,
   };
 }
-
-export type RotationPreview = ReturnType<typeof useRotationPreview>;

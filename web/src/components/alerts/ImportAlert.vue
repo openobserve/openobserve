@@ -349,7 +349,6 @@ export default defineComponent({
     const alertCreators = ref<alertCreator>([]);
     const destinationCreators = ref<any>([]);
     const streamList = ref<any>([]);
-    const streams = ref<any>({});
     const userSelectedStreamName = ref<string[]>([]);
     const userSelectedStreamType = ref<string[]>([]);
     const filteredDestinations = ref<string[]>([]);
@@ -1177,12 +1176,10 @@ export default defineComponent({
       templateErrorsToDisplay,
       destinationErrorsToDisplay,
       alertCreators,
-      destinationCreators,
       userSelectedDestinations,
       getFormattedDestinations,
       jsonArrayOfObj,
       streamList,
-      streams,
       userSelectedStreamName,
       updateStreamFields,
       updateAlertName,

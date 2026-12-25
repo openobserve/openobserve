@@ -78,11 +78,6 @@ describe("DataSourceSidebarLayout.vue", () => {
       expect(wrapper.exists()).toBe(true);
     });
 
-    it("mounts with tabs", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders the right-border separator panel", () => {
       wrapper = createWrapper();
       const bordered = wrapper

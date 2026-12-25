@@ -67,11 +67,6 @@ describe("OtelCollector.vue", () => {
   };
 
   describe("Component Rendering", () => {
-    it("should mount without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should unmount without errors", () => {
       wrapper = createWrapper();
       expect(() => wrapper.unmount()).not.toThrow();
@@ -95,11 +90,6 @@ describe("OtelCollector.vue", () => {
   });
 
   describe("Props Validation", () => {
-    it("should accept currOrgIdentifier prop", () => {
-      wrapper = createWrapper({ currOrgIdentifier: "my-org" });
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should accept currUserEmail prop", () => {
       wrapper = createWrapper({ currUserEmail: "user@test.com" });
       expect(wrapper.exists()).toBe(true);

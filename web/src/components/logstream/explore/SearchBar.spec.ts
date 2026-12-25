@@ -94,12 +94,6 @@ describe("SearchBar (logstream/explore)", () => {
     });
 
   describe("Component Rendering", () => {
-    it("should render the component", async () => {
-      const wrapper = mountComp();
-      expect(wrapper.exists()).toBe(true);
-      await flushPromises();
-    });
-
     it("should render search bar container", async () => {
       const wrapper = mountComp();
       await flushPromises();

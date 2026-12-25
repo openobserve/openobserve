@@ -43,8 +43,6 @@ import {
 } from "@/utils/downtimes/schedule";
 import { serverNowMs } from "@/composables/useAnnouncementBanners";
 
-export type { DowntimeFormValues } from "@/utils/downtimes/downtimeForm";
-
 const MODULES = ["alerts", "anomaly_detections", "synthetics", "slos"] as const;
 
 const SECS_PER_DAY = 86_400;

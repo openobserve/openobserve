@@ -251,11 +251,6 @@ describe("ServiceIdentitySetup", () => {
   });
 
   describe("initial render", () => {
-    it("should mount without errors", () => {
-      wrapper = mountComponent();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should call getDimensionAnalytics and getIdentityConfig on mount", async () => {
       wrapper = mountComponent();
       await flushPromises();

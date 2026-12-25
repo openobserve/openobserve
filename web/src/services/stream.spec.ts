@@ -447,54 +447,6 @@ describe("stream service", () => {
     });
   });
 
-  describe("createSettings", () => {
-    it("should make POST request to create stream settings with type", async () => {
-      const params = {
-        org_identifier: "org123",
-        stream_name: "test_stream",
-        type: "logs",
-        data: { partition_keys: ["timestamp"] },
-      };
-
-      mockHttpInstance.put.mockResolvedValue({ data: { success: true } });
-
-      await stream.updateSettings(
-        params.org_identifier,
-        params.stream_name,
-        params.type,
-        params.data,
-      );
-
-      expect(mockHttpInstance.put).toHaveBeenCalledWith(
-        `/api/${params.org_identifier}/streams/${params.stream_name}/settings?type=${params.type}`,
-        params.data,
-      );
-    });
-
-    it("should make POST request to create stream settings without type", async () => {
-      const params = {
-        org_identifier: "org123",
-        stream_name: "test_stream",
-        type: "",
-        data: { partition_keys: ["timestamp"] },
-      };
-
-      mockHttpInstance.put.mockResolvedValue({ data: { success: true } });
-
-      await stream.updateSettings(
-        params.org_identifier,
-        params.stream_name,
-        params.type,
-        params.data,
-      );
-
-      expect(mockHttpInstance.put).toHaveBeenCalledWith(
-        `/api/${params.org_identifier}/streams/${params.stream_name}/settings`,
-        params.data,
-      );
-    });
-  });
-
   describe("fieldValues", () => {
     it("should make GET request with basic parameters", async () => {
       const params = {

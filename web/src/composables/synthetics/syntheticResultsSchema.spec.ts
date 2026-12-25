@@ -34,7 +34,6 @@ import {
   foldStepDefs,
   splitDelimited,
   STATUS_REASON,
-  ERROR_SOURCE,
   deviceIconName,
   deviceLabelKey,
   mapHistogram,
@@ -171,13 +170,6 @@ describe("syntheticResultsSchema query builders", () => {
   it("run detail projects start_load, so the drawer's row 0 is not read only via the retry_history copy", () => {
     const sql = buildRunDetailSql("mon-1", "run-1", "exec-1", null);
     expect(sql).toContain("start_load as start_load");
-  });
-
-  it("ERROR_SOURCE covers the control-plane sources the stream can carry", () => {
-    expect(ERROR_SOURCE.dispatch).toBe("dispatch");
-    expect(ERROR_SOURCE.quota).toBe("quota");
-    expect(ERROR_SOURCE.queue).toBe("queue");
-    expect(ERROR_SOURCE.probe).toBe("probe");
   });
 
   it("should scope every overview query to an environment only when one is given", () => {

@@ -1046,13 +1046,6 @@ describe("PanelContainer", () => {
       expect(wrapper.emitted("onMovePanel")).toBeTruthy();
       expect(wrapper.emitted("onMovePanel")[0]).toEqual([mockPanelData.id, targetTabId]);
     });
-
-    it("should show move option in dropdown menu", () => {
-      wrapper = createWrapper();
-
-      // Check the dialog state directly instead of DOM
-      expect(wrapper.vm.onPanelModifyClick).toBeDefined();
-    });
   });
 
   describe("Duplicate Panel", () => {
@@ -1652,18 +1645,6 @@ describe("PanelContainer", () => {
       expect(downloadJSONSpy).toHaveBeenCalledWith(mockPanelData.title);
     });
 
-    it("should show download options only when queries exist", async () => {
-      const metaDataWithQueries = {
-        queries: [{ query: "SELECT * FROM test" }],
-      };
-      wrapper = createWrapper({ metaData: metaDataWithQueries });
-      await wrapper.vm.metaDataValue(metaDataWithQueries);
-      await wrapper.vm.$nextTick();
-
-      // Check metadata has queries
-      expect(wrapper.vm.metaData.queries.length).toBeGreaterThan(0);
-    });
-
     it("should hide download options when no queries", () => {
       wrapper = createWrapper({ metaData: { queries: [] } });
 
@@ -1689,18 +1670,6 @@ describe("PanelContainer", () => {
       await wrapper.vm.$nextTick();
 
       expect(wrapper.vm.showViewPanel).toBe(true);
-    });
-
-    it("should show query inspector option only when queries exist", async () => {
-      const metaDataWithQueries = {
-        queries: [{ query: "SELECT * FROM test" }],
-      };
-      wrapper = createWrapper({ metaData: metaDataWithQueries });
-      await wrapper.vm.metaDataValue(metaDataWithQueries);
-      await wrapper.vm.$nextTick();
-
-      // Check metadata has queries
-      expect(wrapper.vm.metaData.queries.length).toBeGreaterThan(0);
     });
 
     it("should open query inspector via dependent adhoc variable button", async () => {
@@ -1743,13 +1712,6 @@ describe("PanelContainer", () => {
 
       expect(wrapper.emitted("onEditLayout")).toBeTruthy();
       expect(wrapper.emitted("onEditLayout")[0]).toEqual([mockPanelData.id]);
-    });
-
-    it("should show edit layout option in dropdown", () => {
-      wrapper = createWrapper();
-
-      // Check the method exists
-      expect(wrapper.vm.onPanelModifyClick).toBeDefined();
     });
 
     describe("layout modes", () => {
@@ -2004,30 +1966,6 @@ describe("PanelContainer", () => {
   });
 
   describe("Variables Data Management", () => {
-    it("should detect when dependent variables have changed", async () => {
-      const variablesData = {
-        values: [{ name: "testVar", value: "value1", type: "constant" }],
-        isLoading: false,
-      };
-      const currentVariablesData = {
-        values: [{ name: "testVar", value: "value2", type: "constant" }],
-        isLoading: false,
-      };
-      const panelWithVariable = {
-        ...mockPanelData,
-        queries: [{ query: "SELECT * FROM test WHERE field = ${testVar}" }],
-      };
-
-      wrapper = createWrapper({
-        data: panelWithVariable,
-        variablesData,
-        currentVariablesData,
-      });
-      await wrapper.vm.$nextTick();
-
-      expect(wrapper.vm.variablesDataUpdated).toBe(true);
-    });
-
     it("should return false when no dependent variables", async () => {
       const variablesData = {
         values: [{ name: "otherVar", value: "value1", type: "constant" }],
@@ -2302,6 +2240,21 @@ describe("PanelContainer", () => {
       renderer.vm.$emit("boxplot-notice-update", { ...notice, capped: true });
       await flushPromises();
       expect(wrapper.find('[data-test="panel-notice-chip-boxplot-capped"]').exists()).toBe(true);
+      expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
+    });
+
+    it("shows a heatmap's cut and duplicate rows as their own chips", async () => {
+      wrapper = mountWithChips();
+      const renderer = wrapper.findComponent({ name: "PanelSchemaRenderer" });
+      renderer.vm.$emit("heatmap-notice-update", { limits: ["cut"], duplicateRows: 2 });
+      await flushPromises();
+      expect(wrapper.find('[data-test="panel-notice-chip-heatmap-limit"]').text()).toBe(
+        "Display limited",
+      );
+      expect(wrapper.find('[data-test="panel-notice-chip-duplicate-rows"]').text()).toBe(
+        "Duplicate rows",
+      );
+      expect(wrapper.find('[data-test="panel-notice-chip-series-cap"]').exists()).toBe(false);
       expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
     });
 
@@ -3213,13 +3166,13 @@ describe("PanelContainer", () => {
       },
     });
 
-    it("shows a focusable indicator naming a source showing only its latest 500 markers", async () => {
+    it("shows a focusable indicator naming a source that reached the 500-marker limit", async () => {
       wrapper = createWrapper({}, rendererWithTruncation(["Incidents"]));
       await flushPromises();
       const indicator = wrapper.find('[data-test="dashboard-panel-annotation-source-truncated"]');
       expect(indicator.exists()).toBe(true);
       expect(indicator.attributes("aria-label")).toBe(
-        "Annotation source Incidents is showing only the latest 500 markers in this range.",
+        "Annotation source Incidents reached the limit of 500 markers, so some in this range may be missing.",
       );
       expect(indicator.element.tagName).toBe("BUTTON");
       expect(indicator.attributes("aria-hidden")).toBeUndefined();

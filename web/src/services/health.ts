@@ -29,5 +29,3 @@ export const pingBackend = async (): Promise<boolean> => {
     return false;
   }
 };
-
-export default { pingBackend };

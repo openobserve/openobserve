@@ -16,6 +16,7 @@
 //! The engine's fold sink: a streaming search run inside the caller's future and folded into
 //! one `Response`, so dropping that future stops the search.
 
+use common::utils::http::get_work_group;
 use config::{
     meta::search::{PARTIAL_ERROR_RESPONSE_MESSAGE, Response, StreamResponses},
     utils::json,
@@ -107,6 +108,7 @@ pub(super) fn merge_chunk(merged: &mut Option<Response>, chunk: Response, stream
     }
     acc.total = acc.hits.len();
     add_cost(&mut acc, &other);
+    acc.work_group = get_work_group(vec![acc.work_group.take(), other.work_group.take()]);
     acc.is_partial |= other.is_partial;
     merge_function_errors(&mut acc.function_error, other.function_error);
 
@@ -132,6 +134,7 @@ pub fn merge_function_errors(acc: &mut Vec<String>, child: Vec<String>) {
 /// Runs the search and collects the chunks it sends into one response.
 pub(crate) async fn collect_chunks(input: SearchInput) -> Result<Response, infra::errors::Error> {
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
+    let trace_id = input.trace_id.clone();
 
     let collect = async move {
         let mut merged: Option<Response> = None;
@@ -154,7 +157,11 @@ pub(crate) async fn collect_chunks(input: SearchInput) -> Result<Response, infra
                 Err(e) => return Err(e),
             }
         }
-        Ok(merged.unwrap_or_default())
+
+        // A chunk carries its partition's id, but the folded response is the whole search's.
+        let mut res = merged.unwrap_or_default();
+        res.set_trace_id(trace_id);
+        Ok(res)
     };
 
     let (_, folded) = futures::join!(stream_search(input, tx), collect);
@@ -362,6 +369,7 @@ mod tests {
         let mut second = chunk(vec![json!({"a": 2}), json!({"a": 3})], 50);
         second.function_error = vec!["range clamped".to_string()];
         second.is_partial = true;
+        second.work_group = Some("short".to_string());
         merge_chunk(&mut merged, second.clone(), false);
         merge_chunk(&mut merged, second, false);
         let res = merged.unwrap();
@@ -369,6 +377,7 @@ mod tests {
             (res.hits.len(), res.total, res.scan_size, res.took),
             (5, 5, 200, 30)
         );
+        assert_eq!(res.work_group.as_deref(), Some("short"));
         assert!(res.is_partial);
         assert_eq!(res.function_error, vec!["range clamped"]);
 

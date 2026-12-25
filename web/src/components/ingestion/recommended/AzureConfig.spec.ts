@@ -39,7 +39,6 @@ vi.mock("../../../utils/azureIntegrations", () => ({
   generateARMTemplateURL: vi.fn(
     () => "https://portal.azure.com/#create/Microsoft.Template/uri/mock",
   ),
-  generateAzureDashboardURL: vi.fn(() => "https://mock-dashboard-url"),
 }));
 
 vi.mock("@/services/product_analytics", () => ({
@@ -94,11 +93,6 @@ describe("AzureConfig.vue", () => {
     });
 
   describe("Component Rendering", () => {
-    it("should mount without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should unmount without errors", () => {
       wrapper = createWrapper();
       expect(() => wrapper.unmount()).not.toThrow();
@@ -112,11 +106,6 @@ describe("AzureConfig.vue", () => {
     it("should render Azure Activity Logs title", () => {
       wrapper = createWrapper();
       expect(wrapper.text()).toContain("Azure Activity Logs");
-    });
-
-    it("should render deploy button", () => {
-      wrapper = createWrapper();
-      expect(wrapper.find('[data-test="azure-activity-logs-deploy-btn"]').exists()).toBe(true);
     });
   });
 

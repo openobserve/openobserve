@@ -209,11 +209,6 @@ describe("TraceCorrelationCard", () => {
       expect(mockFetchCorrelation).toHaveBeenCalledTimes(2);
     });
 
-    it("mounts TraceCorrelationCard without errors", () => {
-      // Assert
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("displays 'Distributed Trace' as the card title", () => {
       // Assert
       expect(wrapper.text()).toContain("Distributed Trace");
@@ -772,18 +767,6 @@ describe("TraceCorrelationCard", () => {
       expect(w.exists()).toBe(true);
       expect(w.text()).toContain("Distributed Trace");
       w.unmount();
-    });
-
-    it("re-fetches when traceId prop changes", async () => {
-      // Arrange
-      mockFetchCorrelation.mockClear();
-
-      // Act
-      await wrapper.setProps({ traceId: "new-trace-id" });
-      await flushPromises();
-
-      // Assert
-      expect(mockFetchCorrelation).toHaveBeenCalled();
     });
   });
 

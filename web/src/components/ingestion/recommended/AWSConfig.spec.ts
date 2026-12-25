@@ -165,12 +165,6 @@ describe("AWSConfig", () => {
     }
   });
 
-  // Test 1: Component mounting
-  it("should mount AWSConfig component successfully", () => {
-    expect(wrapper.exists()).toBe(true);
-    expect(wrapper.vm).toBeTruthy();
-  });
-
   // Test 2: Component name verification
   it("should have correct component name", () => {
     expect(wrapper.vm.$options.name).toBe("AWSConfig");

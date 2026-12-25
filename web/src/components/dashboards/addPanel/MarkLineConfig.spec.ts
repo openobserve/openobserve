@@ -74,14 +74,6 @@ describe("MarkLineConfig", () => {
   };
 
   describe("Component Rendering", () => {
-    it("should render mark lines section", () => {
-      wrapper = createWrapper();
-
-      // Title block was removed in config redesign (PR #10917);
-      // the section header is now rendered by the parent ConfigPanel expansion item.
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render info tooltip button", () => {
       wrapper = createWrapper();
 
@@ -337,24 +329,6 @@ describe("MarkLineConfig", () => {
   });
 
   describe("Mark Line Initialization", () => {
-    it("should initialize mark_line array if not present", () => {
-      const mockDataWithoutMarkLine = {
-        data: {
-          config: {},
-          queries: [{ fields: [] }],
-          type: "line",
-        },
-        layout: { currentQueryIndex: 0 },
-      };
-
-      // Simulate initialization as component would do
-      if (!mockDataWithoutMarkLine.data.config.mark_line) {
-        mockDataWithoutMarkLine.data.config.mark_line = [];
-      }
-
-      expect(mockDataWithoutMarkLine.data.config.mark_line).toEqual([]);
-    });
-
     it("should not override existing mark_line array", () => {
       const existingMarkLines = [{ name: "Existing", type: "yAxis", value: "50" }];
       mockDashboardPanelData.data.config.mark_line = existingMarkLines;
@@ -371,12 +345,6 @@ describe("MarkLineConfig", () => {
 
       expect(wrapper.vm.dashboardPanelData).toBeDefined();
       expect(wrapper.vm.dashboardPanelData.data.config.mark_line).toBeDefined();
-    });
-
-    it("should work with injected dashboard panel data key", () => {
-      wrapper = createWrapper();
-
-      expect(wrapper.exists()).toBe(true);
     });
   });
 
@@ -398,24 +366,6 @@ describe("MarkLineConfig", () => {
       expect(
         wrapper.find('[data-test="dashboard-addpanel-config-markline-add-btn"]').exists(),
       ).toBe(true);
-    });
-
-    it("should handle null mark line configuration", () => {
-      const mockDataWithNullMarkLine = {
-        data: {
-          config: { mark_line: null },
-          queries: [{ fields: [] }],
-          type: "line",
-        },
-        layout: { currentQueryIndex: 0 },
-      };
-
-      // Simulate initialization as component would do
-      if (!mockDataWithNullMarkLine.data.config.mark_line) {
-        mockDataWithNullMarkLine.data.config.mark_line = [];
-      }
-
-      expect(mockDataWithNullMarkLine.data.config.mark_line).toEqual([]);
     });
 
     it("should handle component unmounting gracefully", () => {
@@ -488,22 +438,6 @@ describe("MarkLineConfig", () => {
       // Add another one
       await addBtn.trigger("click");
       expect(mockDashboardPanelData.data.config.mark_line.length).toBe(3);
-    });
-
-    it("should handle mark line data modifications", () => {
-      mockDashboardPanelData.data.config.mark_line = [
-        { name: "Initial", type: "yAxis", value: "100" },
-      ];
-      wrapper = createWrapper();
-
-      // Modify mark line data
-      mockDashboardPanelData.data.config.mark_line[0].name = "Modified";
-      mockDashboardPanelData.data.config.mark_line[0].type = "average";
-      mockDashboardPanelData.data.config.mark_line[0].value = "200";
-
-      expect(mockDashboardPanelData.data.config.mark_line[0].name).toBe("Modified");
-      expect(mockDashboardPanelData.data.config.mark_line[0].type).toBe("average");
-      expect(mockDashboardPanelData.data.config.mark_line[0].value).toBe("200");
     });
   });
 });

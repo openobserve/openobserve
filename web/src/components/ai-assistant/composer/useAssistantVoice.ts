@@ -202,8 +202,6 @@ export interface VoiceStatusReader {
 export interface VoiceAvailability extends VoiceStatusReader {
   /** The sentence that says where the audio goes, or null with no engine. */
   sentence: ComputedRef<I18nText | null>;
-  /** Asks whether the sentence can say "on this device"; call only when the user looks at it. */
-  probe(): void;
 }
 
 export interface VoiceComposerOptions {
@@ -239,7 +237,6 @@ export interface VoiceComposer {
   action: ComputedRef<"retry" | "how" | null>;
   elapsedMs: ComputedRef<number>;
   level: ComputedRef<number>;
-  rowLabel: ComputedRef<I18nText>;
   tail: ComputedRef<string>;
   anchor: ComputedRef<number>;
   /** The textbox's value: the draft with the tail shown in place. */
@@ -633,10 +630,6 @@ export function useVoiceAvailability(): VoiceAvailability {
   return {
     ...reader,
     sentence,
-    // Never on mount: Chromium builds without the on-device speech service kill the tab on this call.
-    probe() {
-      if (reader.status.value === "ready") void controller.probeOnDevice(reader.lang.value);
-    },
   };
 }
 
@@ -734,12 +727,6 @@ export function useAssistantVoice(options: VoiceComposerOptions): VoiceComposer 
     if (state.denied) return "how";
     return lastError.value?.startsWith("service_unreachable") ? "retry" : null;
   });
-
-  const rowLabel = computed(() =>
-    state.via === "chord"
-      ? t("assistant.voice.chordLine", { keys: raw(holdKeys()) })
-      : t("assistant.voice.listening"),
-  );
 
   function clearHint(): void {
     enterHint.value = false;
@@ -842,7 +829,6 @@ export function useAssistantVoice(options: VoiceComposerOptions): VoiceComposer 
     action,
     elapsedMs: computed(() => state.elapsedMs),
     level: computed(() => state.level),
-    rowLabel,
     tail: computed(() => (mine.value ? state.tail : "")),
     anchor: computed(() => state.anchor),
     shown(text) {

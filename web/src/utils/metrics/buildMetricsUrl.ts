@@ -15,7 +15,6 @@
 
 // Build a deep-link INTO the Metrics page: owns the param names so callers never hardcode URL keys.
 
-import shortURL from "@/services/short_url";
 import { buildUrlFromRegistry } from "@/utils/url/deepLinkParams";
 import { METRICS_PARAMS } from "@/utils/metrics/metricsParamRegistry";
 
@@ -62,23 +61,4 @@ export const buildMetricsUrl = (intent: MetricsLinkIntent): URL => {
   buildUrlFromRegistry(url, METRICS_PARAMS, intent);
 
   return url;
-};
-
-// build the deep-link, shorten via short_url, and open it (new tab by default); long-URL fallback
-export const openMetricsDeepLink = async (
-  intent: MetricsLinkIntent,
-  opts: { newTab?: boolean } = {},
-): Promise<string> => {
-  const newTab = opts.newTab ?? true;
-  const longUrl = buildMetricsUrl(intent).toString();
-  let target = longUrl;
-  try {
-    const res = await shortURL.create(intent.orgId, longUrl);
-    target = res?.data?.short_url || longUrl;
-  } catch (e) {
-    target = longUrl;
-  }
-  if (newTab) window.open(target, "_blank");
-  else window.location.href = target;
-  return target;
 };

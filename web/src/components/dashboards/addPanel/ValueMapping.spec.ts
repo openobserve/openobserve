@@ -82,14 +82,6 @@ describe("ValueMapping", () => {
   };
 
   describe("Component Rendering", () => {
-    it("should render value mappings section", () => {
-      wrapper = createWrapper();
-
-      // Title block was removed in config redesign (PR #10917);
-      // the section header is now rendered by the parent ConfigPanel expansion item.
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render info tooltip button", () => {
       wrapper = createWrapper();
 
@@ -283,25 +275,6 @@ describe("ValueMapping", () => {
   });
 
   describe("Mappings Initialization", () => {
-    it("should initialize mappings array if not present", () => {
-      // Test initialization by checking the component ensures mappings exist
-      const mockDataWithoutMappings = {
-        data: {
-          config: {},
-          queries: [{ fields: [] }],
-          type: "line",
-        },
-        layout: { currentQueryIndex: 0 },
-      };
-
-      // Manually initialize mappings as the component would
-      if (!mockDataWithoutMappings.data.config.mappings) {
-        mockDataWithoutMappings.data.config.mappings = [];
-      }
-
-      expect(mockDataWithoutMappings.data.config.mappings).toEqual([]);
-    });
-
     it("should not override existing mappings array", () => {
       const existingMappings = [{ value: "1", text: "Existing" }];
       mockDashboardPanelData.data.config.mappings = existingMappings;
@@ -318,12 +291,6 @@ describe("ValueMapping", () => {
 
       expect(wrapper.vm.dashboardPanelData).toBeDefined();
       expect(wrapper.vm.dashboardPanelData.data.config.mappings).toBeDefined();
-    });
-
-    it("should work with injected dashboard panel data key", () => {
-      wrapper = createWrapper();
-
-      expect(wrapper.exists()).toBe(true);
     });
   });
 
@@ -382,38 +349,11 @@ describe("ValueMapping", () => {
   });
 
   describe("Edge Cases", () => {
-    it("should handle null/undefined mappings gracefully", () => {
-      const mockDataWithNullMappings = {
-        data: {
-          config: { mappings: null },
-          queries: [{ fields: [] }],
-          type: "line",
-        },
-        layout: { currentQueryIndex: 0 },
-      };
-
-      // Simulate initialization as component would do
-      if (!mockDataWithNullMappings.data.config.mappings) {
-        mockDataWithNullMappings.data.config.mappings = [];
-      }
-
-      expect(mockDataWithNullMappings.data.config.mappings).toEqual([]);
-    });
-
     it("should handle component unmounting gracefully", () => {
       wrapper = createWrapper();
 
       expect(wrapper.exists()).toBe(true);
       expect(() => wrapper.unmount()).not.toThrow();
-    });
-
-    it("should expose dashboardPanelData on the component instance", () => {
-      // After ODialog migration `store` is no longer exposed on the setup
-      // return; verify the remaining injected data is still accessible.
-      wrapper = createWrapper();
-
-      expect(wrapper.vm.dashboardPanelData).toBeDefined();
-      expect(wrapper.vm.dashboardPanelData.data.config.mappings).toBeDefined();
     });
   });
 

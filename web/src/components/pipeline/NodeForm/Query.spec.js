@@ -105,10 +105,6 @@ describe("Query Component", () => {
   });
 
   describe("Component Initialization", () => {
-    it("mounts successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("initializes with default stream route values", () => {
       const streamRoute = wrapper.vm.streamRoute;
       expect(streamRoute.stream_type).toBe("logs");

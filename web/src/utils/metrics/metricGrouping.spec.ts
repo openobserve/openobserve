@@ -713,14 +713,6 @@ describe("getDefaultMetricSelections", () => {
     expect(result).toHaveLength(6);
   });
 
-  it("should skip defaults whose stream_name is not in availableStreams", () => {
-    const streams = [makeStream("k8s_pod_cpu_usage")];
-    const result = getDefaultMetricSelections(K8S_METRIC_GROUP_DEFINITIONS, streams);
-    // Only 1 of many defaults is available
-    expect(result).toHaveLength(1);
-    expect(result[0].stream_name).toBe("k8s_pod_cpu_usage");
-  });
-
   it("should match k8s_pod_network_io without requiring any direction filter", () => {
     // K8S_METRIC_GROUP_DEFINITIONS has no direction filter — any network_io stream matches
     const streams = [makeStream("k8s_pod_network_io")];

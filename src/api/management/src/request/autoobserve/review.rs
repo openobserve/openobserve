@@ -15,18 +15,25 @@
 
 //! Verdicts affect paging eligibility, so review reads must reflect committed saves.
 
+use std::collections::BTreeSet;
+
 use axum::{
     body::Bytes,
     extract::{Path, Query, RawQuery, rejection::QueryRejection},
     response::Response,
 };
 use config::utils::time::now_micros;
-use o2_enterprise::enterprise::autoobserve::review::{self, ReviewWindow, Verdict, VerdictPut};
+use o2_enterprise::enterprise::autoobserve::review::{
+    self, KindSummary, Review, ReviewWindow, Verdict, VerdictPut,
+};
 use openobserve_api_common::extractors::Headers;
+use openobserve_core::authz::{StreamAccessChecker, list::AuthzLatch};
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
-use super::{deployment_disabled, failed, parse_query, serve};
+use super::{
+    deployment_disabled, failed, parse_query, readable_streams, serve, with_authz_failure,
+};
 use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::auth::UserEmail};
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -57,7 +64,7 @@ impl VerdictBody {
     tag = "AutoObserve",
     operation_id = "AutoObserveReview",
     summary = "Review the findings AutoObserve would have paged for",
-    description = "For each finding kind, every group of streams AutoObserve would have paged for in the window, newest first: the streams with their onset and usual volume, how many other streams in the same group were held back and why, and the verdict a person gave. Each kind has a summary with precision (confirmed over confirmed plus false alarms) and whether it meets the 0.5 bar. At most 500 groups are listed; `truncated` says more were cut.",
+    description = "For each finding kind, every group of streams AutoObserve would have paged for in the window, newest first: the streams with their onset and usual volume, how many other streams in the same group were held back and why, and the verdict a person gave. Each kind has a summary with precision (confirmed over confirmed plus false alarms) and whether it meets the 0.5 bar. At most 500 groups are listed; `truncated` says more were cut. The summaries count only the listed groups, and a group naming a stream the caller cannot read is left out of both.",
     security(("Authorization" = [])),
     params(("org_id" = String, Path, description = "Organization name"), ReviewQuery),
     responses(
@@ -75,6 +82,7 @@ impl VerdictBody {
 )]
 pub async fn get_review(
     Path(org_id): Path<String>,
+    Headers(user): Headers<UserEmail>,
     query: Result<Query<ReviewQuery>, QueryRejection>,
 ) -> Response {
     if let Some(disabled) = deployment_disabled() {
@@ -88,7 +96,16 @@ pub async fn get_review(
         Ok(window) => window,
         Err(e) => return failed(&e),
     };
-    serve(|deps| async move { review::review(&deps, &org_id, window).await }).await
+    let latch = AuthzLatch::default();
+    let reader_latch = &latch;
+    let response = serve(|deps| async move {
+        let review = review::review(&deps, &org_id, window).await?;
+        let checker = openobserve_core::authz::active_checker();
+        let (org_id, user_id) = (org_id.as_str(), user.user_id.as_str());
+        Ok(readable_cohorts(checker.as_ref(), org_id, user_id, review, reader_latch).await)
+    })
+    .await;
+    with_authz_failure(&latch, response)
 }
 
 #[utoipa::path(
@@ -151,6 +168,47 @@ pub async fn put_verdict(
     .await
 }
 
+/// A group is listed and counted only when the caller may read every stream in it, shown or not.
+async fn readable_cohorts(
+    checker: &dyn StreamAccessChecker,
+    org_id: &str,
+    user_id: &str,
+    mut review: Review,
+    latch: &AuthzLatch,
+) -> Review {
+    // Shown members join the full set, so a set lost through serde cannot shrink the check.
+    let streams: Vec<BTreeSet<(String, String)>> = review
+        .cohorts
+        .iter()
+        .map(|c| {
+            c.members
+                .iter()
+                .map(|m| (m.stream_type.clone(), m.stream_name.clone()))
+                .chain(c.member_streams.iter().cloned())
+                .collect()
+        })
+        .collect();
+    let ids = streams.iter().flatten().cloned().collect();
+    let readable = readable_streams(checker, org_id, user_id, ids, latch).await;
+    let mut start = 0;
+    let mut shown = streams.iter().map(|own| {
+        let end = start + own.len();
+        let all = readable
+            .get(start..end)
+            .is_some_and(|r| r.iter().all(|r| *r));
+        start = end;
+        all
+    });
+    review.cohorts.retain(|_| shown.next().unwrap_or(false));
+    // ENT's summaries include groups past the list cap whose streams were never checked.
+    for summary in &mut review.kinds {
+        let kind = summary.decision_kind.clone();
+        let listed = review.cohorts.iter().filter(|c| c.decision_kind == kind);
+        *summary = KindSummary::of(&kind, listed);
+    }
+    review
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -167,11 +225,12 @@ mod tests {
             decision_kinds, fields, kinds, reasons, source_silence as source_label, stream_silence,
             stream_volume,
         },
-        review::{CohortVerdict, Review, Verdicts, assemble},
+        review::{CohortVerdict, ReviewCohort, ReviewMember, ReviewStatus, Verdicts, assemble},
         source_silence::source_group_key,
         stream_silence::cohort_key,
         stream_volume::{Direction, volume_cohort_key},
     };
+    use openobserve_core::authz::{FakeStreamChecker, TypedStream};
     use tower::ServiceExt;
 
     use super::*;
@@ -442,7 +501,14 @@ mod tests {
             text, FIXTURE,
             "regenerate the fixture from this test's output"
         );
-        let parsed: Review = serde_json::from_str(FIXTURE).unwrap();
+        let mut parsed: Review = serde_json::from_str(FIXTURE).unwrap();
+        for (p, b) in parsed.cohorts.iter_mut().zip(&built.cohorts) {
+            assert!(
+                p.member_streams.is_empty(),
+                "the full member set stays on the server"
+            );
+            p.member_streams.clone_from(&b.member_streams);
+        }
         assert_eq!(parsed, built);
         let silence = &built.kinds[0];
         assert_eq!(
@@ -454,5 +520,81 @@ mod tests {
         assert_eq!(host.cohort_id, "1731700800-c3f5e04bc4c1d36e");
         assert_eq!(host.members[0].source_value.as_deref(), Some("node-4"));
         assert_eq!(host.quieted.get("low_volume"), Some(&1));
+    }
+
+    #[tokio::test]
+    async fn a_group_naming_a_stream_the_caller_cannot_read_is_left_out() {
+        let mut full = fixture_review();
+        let id = |m: &ReviewMember| (m.stream_type.clone(), m.stream_name.clone());
+        // Hides the confirmed silence and the false-alarm drop, so both verdicts leave the totals.
+        let hidden = ("logs".to_string(), "payments".to_string());
+        let checker = FakeStreamChecker::default();
+        let org = format!("ao_{}", config::ider::uuid());
+        let user = format!("reader_{}", config::ider::uuid());
+        for m in full.cohorts.iter().flat_map(|c| &c.members) {
+            if id(m) != hidden {
+                let stream = TypedStream {
+                    org_id: org.clone(),
+                    stream_type: m.stream_type.as_str().into(),
+                    name: m.stream_name.clone(),
+                };
+                checker.grant_read(&user, &stream);
+            }
+        }
+        // The source silence shows only checkout; payments stands for a member past the 20 shown.
+        let past_shown = full
+            .cohorts
+            .iter_mut()
+            .find(|c| c.decision_kind == decision_kinds::SOURCE_SILENCE)
+            .unwrap();
+        assert!(past_shown.members.iter().all(|m| id(m) != hidden));
+        past_shown.member_streams.push(hidden.clone());
+        let names_hidden = |c: &&ReviewCohort| c.member_streams.contains(&hidden);
+        let want: Vec<ReviewCohort> = full
+            .cohorts
+            .iter()
+            .filter(|c| !names_hidden(c))
+            .cloned()
+            .collect();
+        assert!(!want.is_empty() && want.len() < full.cohorts.len());
+        let latch = AuthzLatch::default();
+        let got = readable_cohorts(&checker, &org, &user, full.clone(), &latch).await;
+        assert_eq!(got.cohorts, want);
+        let totals: Vec<_> = got
+            .kinds
+            .iter()
+            .map(|k| {
+                (
+                    k.decision_kind.as_str(),
+                    k.cohorts,
+                    k.reviewed,
+                    k.precision,
+                    k.status,
+                )
+            })
+            .collect();
+        #[rustfmt::skip]
+        let expected = vec![
+            ("stream_silence", 1, 0, None, ReviewStatus::NeedsReview),
+            ("stream_drop", 0, 0, None, ReviewStatus::NoFindings),
+            ("stream_rise", 0, 0, None, ReviewStatus::NoFindings),
+            ("source_silence", 0, 0, None, ReviewStatus::NoFindings),
+        ];
+        assert_eq!(totals, expected);
+
+        // The oldest group falls past the 500 cap on a hidden stream; it must not stay counted.
+        let silence = decision_kinds::STREAM_SILENCE;
+        let rows: Vec<DecisionRow> = (0..=500)
+            .map(|i| {
+                let stream = if i == 0 { "payments" } else { "checkout" };
+                let bucket = 1_730_000_000 + i * 900;
+                row(silence, stream, bucket + 300, bucket, "eligible")
+            })
+            .collect();
+        let window = ReviewWindow::new(None, None, 1_732_419_200_000_000).unwrap();
+        let capped = assemble(window, decision_kinds::ALL, &rows, &Verdicts::new());
+        assert!(capped.truncated && capped.kinds[0].cohorts == 501);
+        let got = readable_cohorts(&checker, &org, &user, capped, &latch).await;
+        assert_eq!((got.cohorts.len(), got.kinds[0].cohorts), (500, 500));
     }
 }

@@ -77,9 +77,6 @@ function withContainers(
   return chosen ? [chosen, ...all.filter((v) => v !== chosen)] : all;
 }
 
-/** Container variants share the unix write command: the file is written where kubectl/docker runs, then mounted. */
-export const containerVariantIds: readonly CollectorPlace[] = ["docker", "kubernetes"];
-
 /** Icons shared by the per-DB "prepare" step's client tabs (terminal + docker). */
 export const sharedToolIcons = () => ({
   terminal: getImageURL("images/rum/events/terminal.png"),

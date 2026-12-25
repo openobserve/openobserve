@@ -41,6 +41,15 @@ const datadog = (revision: number, over: Partial<Preset> = {}): Preset => ({
 });
 
 describe("presets", () => {
+  it("leaves the URL empty until every template parameter has a value", () => {
+    const template = "https://{instance}.service-now.com/mcp";
+    expect(renderUrl(template, { instance: "" })).toBe("");
+    expect(renderUrl(template, {})).toBe("");
+    expect(renderUrl(template, { instance: "acme" })).toBe("https://acme.service-now.com/mcp");
+    expect(renderUrl("https://{a}.{b}/x", { a: "one", b: "" })).toBe("");
+    expect(renderUrl("https://fixed.example/mcp", {})).toBe("https://fixed.example/mcp");
+  });
+
   it("renders the URL template and keeps no copy of the URL in the preset", () => {
     expect(renderUrl("https://mcp.{site}/x/{site}", { site: "datadoghq.eu" })).toBe(
       "https://mcp.datadoghq.eu/x/datadoghq.eu",

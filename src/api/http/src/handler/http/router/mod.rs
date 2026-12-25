@@ -1089,6 +1089,7 @@ fn audits_itself(path: &str) -> bool {
     path.ends_with("ai/chat_stream")
         || path.ends_with("ai/toolsets/_discover")
         || path.ends_with("ai/memory/agent_edits")
+        || path.ends_with("ai/toolsets/evaluate")
         || sso_binding_write(path)
         || toolset_sign_in_or_shared_app_write(path)
 }
@@ -1582,8 +1583,8 @@ pub async fn root_session_audit_middleware(request: Request, next: Next) -> Resp
     audit_middleware(request, next).await
 }
 
-/// The chat, confirm, cancel, steer and feedback routes drive the assistant itself; `/{org}/mcp`
-/// checks each tool, and `agent_edits` checks the internal secret and the running turn.
+/// The assistant's own routes, `/{org}/mcp`, and the secret-checked `agent_edits` and
+/// `toolsets/evaluate` run their own checks.
 fn assistant_approval_exempt(path: &str) -> bool {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     matches!(
@@ -1593,6 +1594,7 @@ fn assistant_approval_exempt(path: &str) -> bool {
             | [_org, "ai", "confirm", _]
             | [_org, "ai", "chats", _, "cancel" | "steer"]
             | ["v2", _org, "ai", "memory", "agent_edits"]
+            | ["v2", _org, "ai", "toolsets", "evaluate"]
     )
 }
 
@@ -2172,6 +2174,10 @@ fn autoobserve_routes(router: Router) -> Router {
         .route("/v2/{org_id}/autoobserve/review", get(autoobserve::review::get_review))
         .route("/v2/{org_id}/autoobserve/review/{decision_kind}/{cohort_id}", put(autoobserve::review::put_verdict))
         .route("/v2/{org_id}/autoobserve/settings/paging", get(autoobserve::paging::get_paging_settings).put(autoobserve::paging::put_paging_settings))
+        // The mode is an org setting, so its routes sit under the org settings path.
+        .route("/{org_id}/settings/autoobserve", get(organization::autoobserve_mode::get_mode).put(organization::autoobserve_mode::put_mode))
+        .route("/{org_id}/settings/autoobserve/pause", post(organization::autoobserve_mode::pause))
+        .route("/{org_id}/settings/autoobserve/resume", post(organization::autoobserve_mode::resume))
 }
 
 #[cfg(feature = "enterprise")]
@@ -3440,6 +3446,7 @@ fn ai_routes() -> Router {
         .route("/{org_id}/ai/memory/me/revisions/{id}", get(ai::memory::get_my_memory_revision))
         .route("/{org_id}/ai/memory/me/revert", post(ai::memory::revert_my_memory))
         .route("/v2/{org_id}/ai/memory/agent_edits", post(ai::memory::agent_edits))
+        .route("/v2/{org_id}/ai/toolsets/evaluate", post(ai::toolset_calls::evaluate))
 }
 
 /// Registered in both builds so OSS answers the handlers' 403 enterprise-only stub, not a 404.
@@ -5758,6 +5765,7 @@ mod tests {
         assert!(audits_itself("api/acme/ai/toolsets/_discover"));
         assert!(audits_itself("api/acme/ai/chat_stream"));
         assert!(audits_itself("api/v2/acme/ai/memory/agent_edits"));
+        assert!(audits_itself("api/v2/acme/ai/toolsets/evaluate"));
         assert!(!audits_itself("api/acme/ai/toolsets"));
         assert!(!audits_itself("api/acme/ai/toolsets/t1"));
         for write in ["seed", "allow", "remap", "republish", "binding-id"] {
@@ -7983,6 +7991,7 @@ mod tests {
             "/ai/mcp",
             "/v2/ai/chat",
             "/v2/default/ai/memory/agent_edits",
+            "/v2/default/ai/toolsets/evaluate",
             "/default/ai/feedback",
         ] {
             assert!(assistant_approval_exempt(path), "{path} should be exempt");
@@ -8011,6 +8020,9 @@ mod tests {
             "/default/ai/memory/agent_edits",
             "/v2/default/ai/memory/org",
             "/v2/default/ai/memory/agent_edits/x",
+            "/default/ai/toolsets/evaluate",
+            "/v2/default/ai/toolsets/evaluate/x",
+            "/v2/default/ai/toolsets/t1",
             "/",
         ] {
             assert!(
@@ -8891,8 +8903,17 @@ mod tests {
         expected.extend([
             "GET /v2/{org_id}/autoobserve/incidents",
             "GET /v2/{org_id}/autoobserve/suggestions",
+            "POST /v2/{org_id}/ai/toolsets/evaluate",
         ]);
         assert_eq!(scope_allows(in_assistant_scope), sorted(&expected));
+        for (method, path) in [
+            (Method::GET, "v2/zz/ai/toolsets/evaluate"),
+            (Method::POST, "v2/zz/ai/toolsets/t1"),
+            (Method::POST, "v2/zz/ai/toolsets/evaluate/x"),
+            (Method::POST, "zz/ai/toolsets/evaluate"),
+        ] {
+            assert!(!in_assistant_scope(&method, path), "{method} {path}");
+        }
     }
 
     #[test]
@@ -8918,12 +8939,16 @@ mod tests {
         #[cfg(feature = "enterprise")]
         expected.extend([
             "GET /v2/{org_id}/autoobserve/decisions/preview",
+            "GET /{org_id}/settings/autoobserve",
             "POST /v2/{org_id}/autoobserve/decisions",
             "POST /v2/{org_id}/autoobserve/decisions/{decision_id}/undo",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/approve",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/decline",
             "POST /v2/{org_id}/autoresolve/saved/{autoresolve_id}/run",
             "POST /v2/{org_id}/autoresolve/saved/{autoresolve_id}/standing/stop",
+            "POST /{org_id}/settings/autoobserve/pause",
+            "POST /{org_id}/settings/autoobserve/resume",
+            "PUT /{org_id}/settings/autoobserve",
         ]);
         assert_eq!(scope_allows(in_slack_action_scope), sorted(&expected));
     }

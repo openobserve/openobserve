@@ -892,7 +892,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import { computed, defineComponent, onBeforeMount, ref, watch } from "vue";
-import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import useTheme from "@/composables/useTheme";
 import {
@@ -1055,7 +1055,6 @@ export default defineComponent({
     const statsLoaded = computed(() => indexData.value.stats?.original_doc_time_max !== undefined);
     const hasStats = computed(() => Number(indexData.value.stats?.original_doc_time_max ?? 0) > 0);
     const noValue = raw("—");
-    const updateSettingsForm: any = ref(null);
     const isCloud = config.isCloud;
     // Empty means the stream inherits; a default must never be saved as the stream's own value.
     const dataRetentionDays = ref<number | "">("");
@@ -1080,7 +1079,6 @@ export default defineComponent({
     const deleteStreamFields = useMutation(() => deleteStreamFieldsMutation(streamOrgId.value));
     const rowsPerPage = ref(20);
     const filterField = ref("");
-    const qTable = ref(null);
     const minDate = ref<string | null>(null);
     const selectedDateFields = ref<Array<RedBtnRow | ExtendedRetentionRange>>([]);
     const IsdeleteBtnVisible = ref(false);
@@ -1141,19 +1139,8 @@ export default defineComponent({
     );
     const redDaysList = ref<ExtendedRetentionRange[]>([]);
     const resultTotal = ref<number>(0);
-    const perPageOptions: any = [
-      { label: raw("20"), value: 20 },
-      { label: raw("50"), value: 50 },
-      { label: raw("100"), value: 100 },
-      { label: raw("250"), value: 250 },
-      { label: raw("500"), value: 500 },
-    ];
 
     const perPageOptionsList = [20, 50, 100, 250, 500];
-
-    const changePagination = (val: { label: I18nText; value: any }) => {
-      selectedPerPage.value = val.value;
-    };
 
     const selectedPerPage = ref<number>(20);
     const pagination: any = ref({
@@ -1273,20 +1260,6 @@ export default defineComponent({
         hide: false,
       },
     ]);
-    const mainTabs = computed(() => [
-      {
-        value: "schemaSettings",
-        label: t("logStream.schemaSettingsTab"),
-        disabled: false,
-      },
-      {
-        value: "redButton",
-        label: t("logStream.extendedRetentionTab"),
-        disabled: false,
-      },
-    ]);
-    // here we are setting the schema field name always be "All Fields"
-    const computedSchemaFieldsName = t("logStream.allFields");
 
     const streamIndexType = [
       { label: t("logStream.indexTypeOptions.fullTextSearch"), value: "fullTextSearchKey" },
@@ -2086,13 +2059,6 @@ export default defineComponent({
     // parent seeds the first row in openDialog and closes the dialog when the
     // rows drain to empty via the watch above.
 
-    const scrollToAddFields = () => {
-      const el = document.getElementById("schema-add-fields-section");
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth" });
-      }
-    };
-
     const updateActiveTab = (tab: boolean | AcceptableValue | AcceptableValue[]) => {
       if (typeof tab !== "string") return;
       activeTab.value = tab;
@@ -2657,9 +2623,6 @@ export default defineComponent({
       isCrossLinkingEnabledForStream,
       getSchema,
       onSubmit,
-      updateSettingsForm,
-      showPartitionColumn,
-      showFullTextSearchColumn,
       getImageURL,
       dataRetentionDays,
       inheritedRetention,
@@ -2701,7 +2664,6 @@ export default defineComponent({
       newSchemaFields,
       newSchemaFieldsForm,
       onAddFieldsKeyup,
-      scrollToAddFields,
       tabs,
       activeTab,
       updateActiveTab,
@@ -2715,7 +2677,6 @@ export default defineComponent({
       isDialogOpen,
       closeDialog,
       resultTotal,
-      perPageOptions,
       perPageOptionsList,
       filteredSchemaData,
       selectedSchemaIds,
@@ -2724,14 +2685,11 @@ export default defineComponent({
       handleSchemaSelectionChange,
       selectedDateIds,
       handleDateSelectionChange,
-      changePagination,
       selectedPerPage,
       pagination,
-      qTable,
       openDialog,
       calculateDateRange,
       minDate,
-      mainTabs,
       activeMainTab,
       updateActiveMainTab,
       redBtnColumns,
@@ -2758,7 +2716,6 @@ export default defineComponent({
       setSchema,
       formatDate,
       convertUnixToDateFormat,
-      computedSchemaFieldsName,
       groupPatternAssociationsByField,
       ungroupPatternAssociations,
       computedIndexType,

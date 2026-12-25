@@ -115,12 +115,6 @@ describe("PerformanceFieldsDialog", () => {
   };
 
   describe("Component Rendering", () => {
-    it("should render the component", async () => {
-      mountDialog([mockFtsFiled]);
-      expect(wrapper.exists()).toBe(true);
-      await flushPromises();
-    });
-
     it("should render the ODialog with title 'Index Fields Detected'", async () => {
       mountDialog([mockFtsFiled]);
       await flushPromises();

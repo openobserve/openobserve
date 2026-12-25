@@ -130,18 +130,12 @@ export default mergeConfig(
           "**/*.d.ts",
           "src/contextProviders/types.ts",
           // Index files that only re-export
-          "src/components/alerts/index.ts",
-          "src/components/functions/index.ts",
           "src/contextProviders/index.ts",
           // Layout mixins (tested via integration)
           "src/enterprise/mixins/layout.mixin.ts",
           "src/mixins/layout.mixin.ts",
-          // Plugin index (just exports)
-          "src/plugins/index.ts",
           // AWS exports (configuration)
           "src/aws-exports.ts",
-          // Constants/config files with only static data
-          "src/constants/cards.ts",
           // Sample-data snapshot of the AutoObserve screens: untested by decision, and
           // 46 never-covered files in every shard report tip the merge over its heap.
           "src/components/autoobserve/mock/**",

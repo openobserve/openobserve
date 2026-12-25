@@ -184,6 +184,20 @@ export function heatmapYRangeSql(expr: string, range: HeatmapYRange | null): str
   return conditions.join(" AND ");
 }
 
+/** The SQL condition for the values `heatmapYBucketSql` puts in the bucket starting at `lower`. */
+export function heatmapYBucketCondition(
+  expr: string,
+  lower: number,
+  bucket: HeatmapYBucket,
+): string {
+  if (bucket.mode === "log" && lower === 0) return `${expr} <= 0`;
+  // Float division puts some values in the bucket next to their range, so only the same expression matches.
+  if (bucket.mode === "size" && !Number.isInteger(bucket.size)) {
+    return `${heatmapYBucketSql(expr, bucket)} = ${lower}`;
+  }
+  return `${expr} >= ${lower} AND ${expr} < ${bucketUpper(lower, bucket)}`;
+}
+
 /** The y label for the bucket starting at `lower`, as "lower–upper"; the log-mode bucket at 0 holds every value <= 0. */
 export function heatmapYBucketLabel(lower: number, bucket: HeatmapYBucket): string {
   if (bucket.mode === "log" && lower === 0) return HEATMAP_Y_NON_POSITIVE_LABEL;

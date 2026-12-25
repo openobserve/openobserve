@@ -338,10 +338,6 @@ describe("PlayerTracesTab", () => {
   // =========================================================================
 
   describe("component rendering", () => {
-    it("should mount without errors", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render trace table when data is loaded", () => {
       expect(wrapper.find('[data-test="rum-player-traces-tab-table"]').exists()).toBe(true);
     });
@@ -1957,19 +1953,6 @@ describe("PlayerTracesTab", () => {
 
       expect((wrapper.vm as any).selectedTraceStartTime).toBe(0);
       expect((wrapper.vm as any).selectedTraceEndTime).toBe(0);
-    });
-  });
-
-  // =========================================================================
-  // Accessibility
-  // =========================================================================
-
-  describe("accessibility", () => {
-    it("should render all interactive elements as proper <button> elements", () => {
-      const buttons = wrapper.findAll("button");
-      buttons.forEach((btn: any) => {
-        expect(btn.element.tagName.toLowerCase()).toBe("button");
-      });
     });
   });
 

@@ -359,18 +359,6 @@ describe("TelemetryCorrelationDashboard.vue", () => {
     }
   });
 
-  describe("Component Mounting", () => {
-    it("should mount successfully in embedded-tabs mode", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should mount successfully in dialog mode", () => {
-      wrapper = createWrapper({ mode: "dialog" });
-      expect(wrapper.exists()).toBe(true);
-    });
-  });
-
   describe("isEmbeddedTabs computed", () => {
     it("should be true when mode is embedded-tabs", () => {
       wrapper = createWrapper({ mode: "embedded-tabs" });

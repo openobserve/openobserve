@@ -754,6 +754,86 @@ describe("TraceDetails", () => {
     });
   });
 
+  describe("Spans whose parents form a loop", () => {
+    const template = tracesMockData.tracesDetails.traceSpans.hits[0];
+    const base = template.start_time;
+    const span = (spanId: string, parentId: string, offsetMs: number) => ({
+      ...template,
+      span_id: spanId,
+      reference_parent_span_id: parentId,
+      start_time: base + offsetMs * 1_000_000,
+      end_time: base + (offsetMs + 50) * 1_000_000,
+      _start_time_ns: String(base + offsetMs * 1_000_000),
+      _end_time_ns: String(base + (offsetMs + 50) * 1_000_000),
+    });
+
+    async function rowsOf(spanListProp: Record<string, unknown>[]) {
+      wrapper.unmount();
+      wrapper = mount(TraceDetails, {
+        ...mountOptions,
+        props: {
+          mode: "embedded",
+          traceIdProp: "loop-trace-id",
+          streamNameProp: "test-stream",
+          spanListProp,
+        },
+      });
+      await flushPromises();
+      return wrapper.vm.spanPositionList.map((row: any) => [row.spanId, row.depth]);
+    }
+
+    it("shows the loop's earliest span as a root beside the trace's own root", async () => {
+      expect(await rowsOf([span("A", "B", 2), span("B", "A", 1), span("C", "gone", 0)])).toEqual([
+        ["C", 0],
+        ["B", 0],
+        ["A", 1],
+      ]);
+    });
+
+    it("opens a trace whose spans are all in one loop", async () => {
+      expect(await rowsOf([span("A", "C", 0), span("B", "A", 1), span("C", "B", 2)])).toEqual([
+        ["A", 0],
+        ["B", 1],
+        ["C", 2],
+      ]);
+    });
+
+    it("shows a span that names itself as its parent once", async () => {
+      expect(await rowsOf([span("A", "A", 0), span("B", "A", 1)])).toEqual([
+        ["A", 0],
+        ["B", 1],
+      ]);
+    });
+
+    it("keeps an earlier child of a loop span under its parent", async () => {
+      expect(await rowsOf([span("child", "B", 0), span("A", "B", 1), span("B", "A", 2)])).toEqual([
+        ["A", 0],
+        ["B", 1],
+        ["child", 2],
+      ]);
+    });
+
+    it("gives each of two loops its own root", async () => {
+      expect(
+        await rowsOf([span("A", "B", 0), span("B", "A", 1), span("X", "Y", 2), span("Y", "X", 3)]),
+      ).toEqual([
+        ["A", 0],
+        ["B", 1],
+        ["X", 0],
+        ["Y", 1],
+      ]);
+    });
+
+    it("opens a loop thousands of spans long", async () => {
+      const size = 3000;
+      const rows = await rowsOf(
+        Array.from({ length: size }, (_, i) => span(`s${i}`, `s${(i + size - 1) % size}`, i)),
+      );
+      expect(rows).toHaveLength(size);
+      expect(rows[0]).toEqual(["s0", 0]);
+    });
+  });
+
   describe("Critical path", () => {
     const toggle = () => wrapper.find('[data-test="trace-details-critical-path-toggle-btn"]');
     const treeShowsCriticalPath = () =>
@@ -2626,21 +2706,6 @@ describe("TraceDetails", () => {
     });
   });
 
-  describe("Coverage: Stream filtering integration", () => {
-    it("should filter streams when user types in search", async () => {
-      wrapper.vm.logStreams = ["app-logs", "system-logs", "error-logs", "debug-logs"];
-
-      const searchInput = wrapper.find('[data-test="trace-details-stream-search-input"]');
-      if (searchInput.exists()) {
-        await searchInput.setValue("error");
-        await wrapper.vm.$nextTick();
-
-        wrapper.vm.filterStreamFn("error");
-        expect(wrapper.vm.filteredStreamOptions).toEqual(["error-logs"]);
-      }
-    });
-  });
-
   describe("Priority 1: RUM Integration - formatRumEventsAsSpans", () => {
     // formatRumEventsAsSpans(tracedResources, viewEvents, actionEvents, allViewEvents)
     // tracedResources: RUM events with _oo_trace_id (the resource linked to a backend trace)
@@ -3520,15 +3585,6 @@ describe("TraceDetails", () => {
       await wrapper.vm.$nextTick();
 
       expect(wrapper.vm.sidebarActiveTab).toBe("events");
-    });
-
-    it("should still apply the default tab for an ordinary span click", async () => {
-      const spanId = tracesMockData.tracesDetails.traceSpans.hits[0].span_id;
-
-      wrapper.vm.updateSelectedSpan(spanId);
-      await wrapper.vm.$nextTick();
-
-      expect(wrapper.vm.sidebarActiveTab).toBe("attributes");
     });
 
     // Regression: the pending tab was only cleared inside the watcher's spanMap

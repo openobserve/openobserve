@@ -20,7 +20,6 @@ import {
   indexedKey,
   readIndexed,
   parseQueryIndices,
-  hasAnyDeepLinkParam,
   buildUrlFromRegistry,
   applyOverridesFromRegistry,
 } from "./deepLinkParams";
@@ -91,26 +90,6 @@ describe("deepLinkParams · parseQueryIndices", () => {
   });
   it("returns [] when no per-query params are present", () => {
     expect(parseQueryIndices({ chart_type: "bar" }, PERQ)).toEqual([]);
-  });
-});
-
-describe("deepLinkParams · hasAnyDeepLinkParam", () => {
-  it("is true when a panel param is present", () => {
-    expect(hasAnyDeepLinkParam({ chart_type: "bar" }, METRICS_PARAMS)).toBe(true);
-  });
-  it("is true when a bare per-query param is present", () => {
-    expect(hasAnyDeepLinkParam({ stream_name: "cpu" }, METRICS_PARAMS)).toBe(true);
-  });
-  it("is true when an indexed per-query param is present", () => {
-    expect(hasAnyDeepLinkParam({ "query.1": "x" }, METRICS_PARAMS)).toBe(true);
-  });
-  it("is false for an empty query", () => {
-    expect(hasAnyDeepLinkParam({}, METRICS_PARAMS)).toBe(false);
-  });
-  it("is false when only unrelated params are present", () => {
-    expect(
-      hasAnyDeepLinkParam({ org_identifier: "x", refresh: "30s", period: "15m" }, METRICS_PARAMS),
-    ).toBe(false);
   });
 });
 

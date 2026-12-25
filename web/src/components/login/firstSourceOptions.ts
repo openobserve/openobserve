@@ -16,7 +16,6 @@
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { I18nKey } from "@/types/i18n";
 import type { UserDataStreamType } from "@/utils/internalStreams";
-import { featureState, type FeatureStates } from "@/utils/featureGate";
 
 export type FirstSourceId =
   | "kubernetes"
@@ -172,13 +171,6 @@ const DOCS_SEGMENT_SOURCES: Record<string, FirstSourceId> = {
 /** The option with this id, or undefined for an unknown id. */
 export function firstSourceOption(id: string | null | undefined): FirstSourceOption | undefined {
   return FIRST_SOURCE_OPTIONS.find((option) => option.id === id);
-}
-
-export function isFirstSourceLocked(
-  option: FirstSourceOption,
-  features: FeatureStates | undefined,
-): boolean {
-  return !!option.feature && featureState(features, option.feature) === "locked";
 }
 
 /** Maps an openobserve.ai docs URL to the option its guide belongs to. */

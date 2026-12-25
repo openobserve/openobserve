@@ -377,11 +377,6 @@ describe("ChartRenderer", () => {
       expect(store.state.theme).toBe("dark");
     });
 
-    it("should handle light theme", () => {
-      store.state.theme = "light";
-      expect(store.state.theme).toBe("light");
-    });
-
     it("should cleanup chart on theme change", async () => {
       const echarts = await import("echarts/core");
       const initialCallCount = vi.mocked(echarts.init).mock.calls.length;
@@ -549,12 +544,6 @@ describe("ChartRenderer", () => {
       expect(wrapper.vm.hoveredSeriesState).toBeDefined();
       expect(wrapper.vm.hoveredSeriesState.setIndex).toBeDefined();
       expect(wrapper.vm.hoveredSeriesState.setHoveredSeriesName).toBeDefined();
-    });
-
-    it("should handle hover state updates", () => {
-      expect(mockHoveredSeriesState.value.panelId).toBe(null);
-      expect(mockHoveredSeriesState.value.seriesIndex).toBe(-1);
-      expect(mockHoveredSeriesState.value.dataIndex).toBe(-1);
     });
 
     it("should respond to hover state changes", async () => {
@@ -1779,11 +1768,6 @@ describe("ChartRenderer", () => {
   });
 
   describe("Error Handling", () => {
-    it("should handle component errors gracefully", () => {
-      // Component should exist and handle errors without crashing
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should handle missing data options", async () => {
       const dataWithoutOptions = {
         chartType: "line",

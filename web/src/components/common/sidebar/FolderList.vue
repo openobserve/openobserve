@@ -491,21 +491,4 @@ export default defineComponent({
   height: auto !important;
   max-height: none !important;
 }
-
-.folders-tabs :deep(.o-tabs--vertical) {
-  margin: 0;
-}
-
-/* Horizontal padding is deliberately NOT set here — OTab's vertical variant
-   derives it from --spacing-page-edge so the rail lines up with the page
-   header. Overriding it here is what used to push these rows out of line. */
-.folders-tabs :deep(.o-tabs--vertical .o-tab) {
-  justify-content: flex-start;
-  border-radius: 0.5rem;
-  /* No forced capitalize — folder names render as authored. Weight 500
-     (record-name weight), not 600, so the list reads calm. Active state is
-     inherited from OTab vertical (tint bg + primary text) so the folder rail
-     matches the IAM/Settings rails exactly. */
-  font-weight: 500;
-}
 </style>
