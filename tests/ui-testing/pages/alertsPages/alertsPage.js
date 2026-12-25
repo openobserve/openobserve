@@ -1804,13 +1804,15 @@ export class AlertsPage {
 
         // First try to find the alert directly (in case we're already on the right page)
         const alertCell = this.page.getByRole('cell', { name: nameToVerify }).first();
-        const isDirectlyVisible = await alertCell.isVisible({ timeout: 5000 }).catch(() => false);
+        const isDirectlyVisible = await alertCell.isVisible().catch(() => false);
 
         if (!isDirectlyVisible) {
             // If not found, navigate to alerts page and search
             testLogger.info('Alert not immediately visible, navigating to alerts and searching', { alertName: nameToVerify });
             await this.page.locator(this.locators.alertMenuItem).click();
             await this.page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+            // A fresh list visit opens on the Firing tile, which hides a new never-evaluated alert.
+            await showAllAlertStates(this.page);
 
             // Re-search across attempts: under concurrent load the alerts-list refetch after a
             // fresh create can lag, so a single search + one long wait intermittently missed the
@@ -1825,6 +1827,7 @@ export class AlertsPage {
                     // Force a fresh list fetch before the final attempts.
                     await this.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
                     await this.page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+                    await showAllAlertStates(this.page);
                 }
                 await inputField.waitFor({ state: 'attached', timeout: 10000 }).catch(() => {});
                 await inputField.fill('', { force: true }).catch(() => {});
@@ -1833,8 +1836,8 @@ export class AlertsPage {
                 // aren't in the DOM yet, so checking now races an all-placeholder table. Wait for
                 // the skeleton to clear first.
                 await listSkeleton.first().waitFor({ state: 'hidden', timeout: 20000 }).catch(() => {});
-                found = await this.page.getByRole('cell', { name: nameToVerify }).first()
-                    .isVisible({ timeout: 10000 }).catch(() => false);
+                found = await expect(this.page.getByRole('cell', { name: nameToVerify }).first())
+                    .toBeVisible({ timeout: 10000 }).then(() => true, () => false);
                 if (!found) testLogger.warn('Alert row not visible after search, re-searching', { alertName: nameToVerify, attempt });
             }
         }
