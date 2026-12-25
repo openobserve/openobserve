@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <OForm :form="form">
       <div
-        class="grid w-full grid-cols-[12.5rem_1fr_2rem] items-start gap-4 overflow-hidden max-md:grid-cols-[1fr_2rem] max-md:gap-2"
+        class="grid w-full grid-cols-[12.5rem_1fr_2rem] items-start gap-4 overflow-hidden @max-2xl/fields:grid-cols-[1fr_2rem] @max-2xl/fields:gap-2"
       >
         <!-- Left Column: Display Name only (ID is internal/read-only) -->
         <div class="flex min-w-0 flex-col justify-center gap-1">
@@ -51,7 +51,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <!-- Right Column: Field Names spanning both rows -->
         <div
-          class="flex h-full min-w-0 flex-col overflow-hidden max-md:order-last max-md:col-span-full"
+          class="flex h-full min-w-0 flex-col overflow-hidden @max-2xl/fields:order-last @max-2xl/fields:col-span-full"
         >
           <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
             <OFormTagInput
