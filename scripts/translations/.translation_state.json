@@ -6427,6 +6427,26 @@
       "markAsResolvedTooltip": "303cc95a2c5cf3e3",
       "moreAlertGroups": "ecccea94c62457a7",
       "moreDimensions": "ecccea94c62457a7",
+      "new": {
+        "aboutPlaceHint": "26c5ac03ee2901b5",
+        "button": "0dd30f1f2d6ad649",
+        "createFailed": "209c49b815626685",
+        "created": "62153006cb128917",
+        "joined": "8643789b8dbbbc5f",
+        "linkInvalid": "e4350d4f06adcdab",
+        "linkLabel": "a6a32dbc5618ea39",
+        "placeLabel": "e9463dccf0541a97",
+        "placePlaceholder": "9c8fafe2229316bf",
+        "placeRequired": "9c8fafe2229316bf",
+        "serviceLabel": "d677190e0a9990e7",
+        "servicePlaceholder": "6ea873d9c3075099",
+        "serviceRequired": "6ea873d9c3075099",
+        "severityLabel": "5e9f98120dbe5682",
+        "summaryLabel": "8e76a94ac8320d51",
+        "title": "0dd30f1f2d6ad649",
+        "titleLabel": "7e8cd2056da73a7f",
+        "titleRequired": "8831f73da773617d"
+      },
       "noActiveDescription": "e60bf06c627dd721",
       "noActiveLoadedDescription": "8df6d6ae3e8f4d6f",
       "noActivityYet": "0a12b92ce7899469",
@@ -19699,7 +19719,7 @@
       "title": "07514d065adb931e"
     },
     "noIncidents": {
-      "description": "d68f7c0209448084",
+      "description": "0018d4ab6719b91b",
       "title": "d3ed77d1b203829a"
     },
     "noIngestionTokens": {

@@ -17,6 +17,7 @@ import { mutationOptions, queryOptions } from "@tanstack/vue-query";
 import incidents, { type Incident } from "./incidents";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import { incidentKeys } from "./incidents.querykeys";
+import serviceVersions, { type IncidentRequest } from "./service_versions";
 import { oneAckScopes } from "./alerts.querykeys";
 import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
 
@@ -85,5 +86,12 @@ export const updateIncidentMutation = (org: string) =>
   mutationOptions({
     mutationFn: (vars: { id: string; updates: { title?: string; severity?: string } }) =>
       incidents.updateIncident(org, vars.id, vars.updates),
+    meta: { invalidates: [incidentKeys.all(org)], silentError: true },
+  });
+
+export const createIncidentMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (body: IncidentRequest) =>
+      (await serviceVersions.openIncident(org, body)).data,
     meta: { invalidates: [incidentKeys.all(org)], silentError: true },
   });

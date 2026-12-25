@@ -336,7 +336,7 @@
     },
     "noIncidents": {
       "title": "アクティブなインシデントなし",
-      "description": "インシデントはアラートがトリガーされたときに作成されますが、まだアラートは発生していません。アラートを設定すると、トリガーされたすべてのインシデントがここに表示されます。"
+      "description": "インシデントはアラートが発火したとき、または誰かが作成したときにオープンになります。まだオープンなインシデントはありません。"
     },
     "noLLMInsights": {
       "title": "LLM アクティビティはまだありません",
@@ -12936,6 +12936,26 @@
       "severityHigh": "P2 · 高",
       "severityMedium": "P3 · 中",
       "severityLow": "P4 · 低",
+      "new": {
+        "button": "新しいインシデント",
+        "title": "新しいインシデント",
+        "titleLabel": "タイトル",
+        "titleRequired": "タイトルを入力してください",
+        "severityLabel": "重要度",
+        "serviceLabel": "サービス",
+        "servicePlaceholder": "サービスを選択または入力してください",
+        "serviceRequired": "サービスを選択または入力してください",
+        "placeLabel": "場所",
+        "placePlaceholder": "場所を選択または入力してください",
+        "placeRequired": "場所を選択または入力してください",
+        "aboutPlaceHint": "場所はサービスが実行される場所です。このサービスと場所でオープン中のインシデントがある場合、それが再利用されます。",
+        "summaryLabel": "概要",
+        "linkLabel": "リンク",
+        "linkInvalid": "有効な http または https URL を入力してください",
+        "created": "インシデントを作成しました",
+        "joined": "このサービスと場所のオープン中のインシデントに追加しました",
+        "createFailed": "インシデントの作成に失敗しました"
+      },
       "moreDimensions": "+{count} 件",
       "moreAlertGroups": "+{count} 件",
       "alertGroupTooltip": "{name}: {count} 回発火 | {name}: {count} 回発火",

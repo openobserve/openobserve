@@ -22,6 +22,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       icon="notifications-active"
       :subtitle="t('alerts.incidents.subtitle')"
     >
+      <template #actions>
+        <OButton
+          variant="primary"
+          size="sm"
+          data-test="incident-list-new-incident-btn"
+          @click="newIncidentOpen = true"
+        >
+          {{ t("alerts.incidents.new.button") }}
+        </OButton>
+      </template>
       <OTable
         ref="qTableRef"
         :data="visibleIncidents"
@@ -384,6 +394,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
       </OTable>
     </OPageLayout>
+    <NewIncidentDialog v-model:open="newIncidentOpen" @created="viewIncident({ id: $event })" />
   </div>
 </template>
 
@@ -412,6 +423,7 @@ import { type Incident } from "@/services/incidents";
 import IncidentAiAnalysisCell from "@/components/alerts/IncidentAiAnalysisCell.vue";
 import { isLiveRca } from "@/utils/incidents/rcaCell";
 import { useListViewState } from "@/composables/useListViewState";
+import NewIncidentDialog from "@/components/alerts/NewIncidentDialog.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import { formatCount } from "@/utils/formatters";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -457,6 +469,7 @@ export default defineComponent({
     IncidentMutedTag,
     LinkedRecordTag,
     OPageLayout,
+    NewIncidentDialog,
     OEmptyState,
     OButton,
     ORefreshButton,
@@ -484,6 +497,7 @@ export default defineComponent({
     const { confirm } = useConfirmDialog();
 
     const qTableRef: any = ref(null);
+    const newIncidentOpen = ref(false);
     const orgIdForList = useOrgId();
     // Set from `liveRowOnPage` below; the query getter reads it, so a change
     // re-applies the options and TanStack restarts or stops its interval timer.
@@ -893,7 +907,7 @@ export default defineComponent({
 
     // `tab` selects the incident page's tab (e.g. "incidentAnalysis" from the AI analysis cell);
     // `autoresolve` asks that page for the AutoResolve new-run box.
-    const viewIncident = (incident: Incident, tab?: string, autoresolve?: "new") => {
+    const viewIncident = (incident: Pick<Incident, "id">, tab?: string, autoresolve?: "new") => {
       store.dispatch("incidents/setIncidents", {
         searchQuery: searchQuery.value,
         statusFilter: statusFilter.value,
@@ -1215,6 +1229,7 @@ export default defineComponent({
     ]);
 
     return {
+      newIncidentOpen,
       mutedLabel,
       mutedRoute,
       mutedTooltip,

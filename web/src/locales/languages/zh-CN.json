@@ -336,7 +336,7 @@
     },
     "noIncidents": {
       "title": "没有活跃事件",
-      "description": "事件在告警触发时创建 — 目前尚无触发。一旦您配置好告警，任何触发的事件都会显示在此处。"
+      "description": "当告警触发或有人手动创建时，事件会开启。目前还没有未解决的事件。"
     },
     "noLLMInsights": {
       "title": "还没有 LLM 活动",
@@ -12936,6 +12936,26 @@
       "severityHigh": "P2 · 高",
       "severityMedium": "P3 · 中",
       "severityLow": "P4 · 低",
+      "new": {
+        "button": "新建事件",
+        "title": "新建事件",
+        "titleLabel": "标题",
+        "titleRequired": "请输入标题",
+        "severityLabel": "严重程度",
+        "serviceLabel": "服务",
+        "servicePlaceholder": "选择或输入服务",
+        "serviceRequired": "选择或输入服务",
+        "placeLabel": "位置",
+        "placePlaceholder": "选择或输入位置",
+        "placeRequired": "选择或输入位置",
+        "aboutPlaceHint": "位置是服务运行所在的位置。如果针对该服务和位置在此处开启的事件仍未解决，则会复用该事件。",
+        "summaryLabel": "摘要",
+        "linkLabel": "链接",
+        "linkInvalid": "请输入有效的 http 或 https URL",
+        "created": "事件已创建",
+        "joined": "已添加到该服务与位置对应的未解决事件中",
+        "createFailed": "创建事件失败"
+      },
       "moreDimensions": "+{count} 更多",
       "moreAlertGroups": "+{count} 更多",
       "alertGroupTooltip": "{name}：已触发 {count} 次 | {name}：已触发 {count} 次",

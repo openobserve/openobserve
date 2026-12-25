@@ -336,7 +336,7 @@
     },
     "noIncidents": {
       "title": "Không có sự cố đang hoạt động",
-      "description": "Sự cố được tạo khi một cảnh báo kích hoạt — chưa có sự cố nào. Khi bạn đã có các cảnh báo, bất kỳ sự cố nào được kích hoạt sẽ xuất hiện ở đây."
+      "description": "Sự cố mở ra khi một cảnh báo kích hoạt hoặc khi có người tạo sự cố. Hiện chưa có sự cố nào đang mở."
     },
     "noLLMInsights": {
       "title": "Chưa có hoạt động LLM nào",
@@ -12936,6 +12936,26 @@
       "severityHigh": "P2 · Cao",
       "severityMedium": "P3 · Trung bình",
       "severityLow": "P4 · Thấp",
+      "new": {
+        "button": "Sự cố mới",
+        "title": "Sự cố mới",
+        "titleLabel": "Tiêu đề",
+        "titleRequired": "Nhập tiêu đề",
+        "severityLabel": "Mức độ nghiêm trọng",
+        "serviceLabel": "Dịch vụ",
+        "servicePlaceholder": "Chọn hoặc nhập dịch vụ",
+        "serviceRequired": "Chọn hoặc nhập dịch vụ",
+        "placeLabel": "Vị trí",
+        "placePlaceholder": "Chọn hoặc nhập vị trí",
+        "placeRequired": "Chọn hoặc nhập vị trí",
+        "aboutPlaceHint": "Vị trí là nơi dịch vụ chạy. Nếu một sự cố đã mở tại đây cho dịch vụ và vị trí này mà vẫn còn mở, sự cố đó sẽ được tái sử dụng.",
+        "summaryLabel": "Tóm tắt",
+        "linkLabel": "Liên kết",
+        "linkInvalid": "Nhập URL http hoặc https hợp lệ",
+        "created": "Đã tạo sự cố",
+        "joined": "Đã thêm vào sự cố đang mở cho dịch vụ và vị trí này",
+        "createFailed": "Không thể tạo sự cố"
+      },
       "moreDimensions": "+{count} nữa",
       "moreAlertGroups": "+{count} nữa",
       "alertGroupTooltip": "{name}: đã kích hoạt {count} lần | {name}: đã kích hoạt {count} lần",

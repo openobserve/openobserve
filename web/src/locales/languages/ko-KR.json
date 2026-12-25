@@ -336,7 +336,7 @@
     },
     "noIncidents": {
       "title": "활성 인시던트 없음",
-      "description": "알림이 트리거될 때 인시던트가 생성되며 아직 발생한 인시던트는 없습니다.알림이 설정되면 트리거된 모든 인시던트가 여기에 표시됩니다."
+      "description": "인시던트는 알림이 발생하거나 누군가 생성하면 열립니다. 아직 열린 인시던트가 없습니다."
     },
     "noLLMInsights": {
       "title": "LLM 활동이 아직 없습니다",
@@ -12936,6 +12936,26 @@
       "severityHigh": "P2 · 높음",
       "severityMedium": "P3 · 중간",
       "severityLow": "P4 · 낮음",
+      "new": {
+        "button": "새 인시던트",
+        "title": "새 인시던트",
+        "titleLabel": "제목",
+        "titleRequired": "제목을 입력하세요",
+        "severityLabel": "심각도",
+        "serviceLabel": "서비스",
+        "servicePlaceholder": "서비스를 선택하거나 입력하세요",
+        "serviceRequired": "서비스를 선택하거나 입력하세요",
+        "placeLabel": "위치",
+        "placePlaceholder": "위치를 선택하거나 입력하세요",
+        "placeRequired": "위치를 선택하거나 입력하세요",
+        "aboutPlaceHint": "위치는 서비스가 실행되는 곳입니다. 이 서비스와 위치에 대해 이곳에서 열린 인시던트가 아직 열려 있으면 해당 인시던트가 재사용됩니다.",
+        "summaryLabel": "요약",
+        "linkLabel": "링크",
+        "linkInvalid": "유효한 http 또는 https URL을 입력하세요",
+        "created": "인시던트가 생성되었습니다",
+        "joined": "이 서비스와 위치의 열린 인시던트에 추가되었습니다",
+        "createFailed": "인시던트를 생성하지 못했습니다"
+      },
       "moreDimensions": "+{count}개 더",
       "moreAlertGroups": "+{count}개 더",
       "alertGroupTooltip": "{name}: {count}회 발생 | {name}: {count}회 발생",

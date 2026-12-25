@@ -336,7 +336,7 @@
     },
     "noIncidents": {
       "title": "Aktif vaka yok",
-      "description": "Vakalar, bir uyarı tetiklendiğinde oluşturulur — henüz hiçbiri tetiklenmedi. Uyarılarınız hazır olduğunda, tetiklenen vakalar burada görünecektir."
+      "description": "Bir uyarı tetiklendiğinde veya biri bir vaka oluşturduğunda bir vaka açılır. Henüz açık vaka yok."
     },
     "noLLMInsights": {
       "title": "Henüz LLM etkinliği yok",
@@ -12936,6 +12936,26 @@
       "severityHigh": "P2 · Yüksek",
       "severityMedium": "P3 · Orta",
       "severityLow": "P4 · Düşük",
+      "new": {
+        "button": "Yeni vaka",
+        "title": "Yeni vaka",
+        "titleLabel": "Başlık",
+        "titleRequired": "Bir başlık girin",
+        "severityLabel": "Önem derecesi",
+        "serviceLabel": "Hizmet",
+        "servicePlaceholder": "Bir hizmet seçin veya yazın",
+        "serviceRequired": "Bir hizmet seçin veya yazın",
+        "placeLabel": "Konum",
+        "placePlaceholder": "Bir konum seçin veya yazın",
+        "placeRequired": "Bir konum seçin veya yazın",
+        "aboutPlaceHint": "Konum, hizmetin çalıştığı yerdir. Bu hizmet ve konum için burada açılan bir vaka hâlâ açıksa yeniden kullanılır.",
+        "summaryLabel": "Özet",
+        "linkLabel": "Bağlantı",
+        "linkInvalid": "Geçerli bir http veya https URL'si girin",
+        "created": "Vaka oluşturuldu",
+        "joined": "Bu hizmet ve konum için açık vakaya eklendi",
+        "createFailed": "Vaka oluşturulamadı"
+      },
       "moreDimensions": "+{count} daha",
       "moreAlertGroups": "+{count} daha",
       "alertGroupTooltip": "{name}: {count} kez tetiklendi | {name}: {count} kez tetiklendi",

@@ -336,7 +336,7 @@
     },
     "noIncidents": {
       "title": "無進行中的事件",
-      "description": "您已全部處理完畢 — 目前沒有需要您注意的事項。已觸發的事件將顯示於此處。"
+      "description": "當警示觸發或有人建立事件時，事件便會開啟。目前尚無未解決的事件。"
     },
     "noLLMInsights": {
       "title": "尚無 LLM 活動",
@@ -12931,6 +12931,26 @@
       "severityHigh": "P2 · 高",
       "severityMedium": "P3 · 中",
       "severityLow": "P4 · 低",
+      "new": {
+        "button": "新增事件",
+        "title": "新增事件",
+        "titleLabel": "標題",
+        "titleRequired": "請輸入標題",
+        "severityLabel": "嚴重程度",
+        "serviceLabel": "服務",
+        "servicePlaceholder": "選擇或輸入服務",
+        "serviceRequired": "選擇或輸入服務",
+        "placeLabel": "地點",
+        "placePlaceholder": "選擇或輸入地點",
+        "placeRequired": "選擇或輸入地點",
+        "aboutPlaceHint": "地點是服務執行的地方。若此服務與地點已有未解決的事件，將會沿用該事件。",
+        "summaryLabel": "摘要",
+        "linkLabel": "連結",
+        "linkInvalid": "請輸入有效的 http 或 https URL",
+        "created": "事件已建立",
+        "joined": "已加入此服務與地點的未解決事件",
+        "createFailed": "建立事件失敗"
+      },
       "moreDimensions": "+{count} 更多",
       "moreAlertGroups": "+{count} 更多",
       "alertGroupTooltip": "{name}：已觸發 {count} 次 | {name}：已觸發 {count} 次",

@@ -336,7 +336,7 @@
     },
     "noIncidents": {
       "title": "Sem incidentes ativos",
-      "description": "Os incidentes são criados quando um alerta é acionado — ainda nenhum foi disparado. Depois de ativar os alertas, todos os incidentes acionados aparecerão aqui."
+      "description": "Um incidente é aberto quando um alerta é disparado ou quando alguém cria um. Ainda não há nenhum aberto."
     },
     "noLLMInsights": {
       "title": "Ainda não há atividade de LLM",
@@ -12936,6 +12936,26 @@
       "severityHigh": "P2 · Alto",
       "severityMedium": "P3 · Médio",
       "severityLow": "P4 · Baixo",
+      "new": {
+        "button": "Novo incidente",
+        "title": "Novo incidente",
+        "titleLabel": "Título",
+        "titleRequired": "Introduza um título",
+        "severityLabel": "Gravidade",
+        "serviceLabel": "Serviço",
+        "servicePlaceholder": "Selecione ou introduza um serviço",
+        "serviceRequired": "Selecione ou introduza um serviço",
+        "placeLabel": "Local",
+        "placePlaceholder": "Selecione ou introduza um local",
+        "placeRequired": "Selecione ou introduza um local",
+        "aboutPlaceHint": "O local é onde o serviço é executado. Se existir um incidente ainda aberto aqui para este serviço e local, este é reutilizado.",
+        "summaryLabel": "Resumo",
+        "linkLabel": "Ligação",
+        "linkInvalid": "Introduza um URL http ou https válido",
+        "created": "Incidente criado",
+        "joined": "Adicionado ao incidente aberto para este serviço e local",
+        "createFailed": "Falha ao criar o incidente"
+      },
       "moreDimensions": "+{count} mais",
       "moreAlertGroups": "+{count} mais",
       "alertGroupTooltip": "{name}: disparado {count} vez | {name}: disparado {count} vezes",

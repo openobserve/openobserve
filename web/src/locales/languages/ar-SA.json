@@ -336,7 +336,7 @@
     },
     "noIncidents": {
       "title": "لا توجد حوادث نشطة",
-      "description": "تُنشأ الحوادث عندما يتم تشغيل تنبيه — لم يتم تشغيل أي منها بعد. بمجرد إعداد التنبيهات، ستظهر أي حوادث منشأة هنا."
+      "description": "يُفتح الحادث عند إطلاق تنبيه أو عندما ينشئه شخص ما. لا توجد حوادث مفتوحة بعد."
     },
     "noLLMInsights": {
       "title": "لا توجد أنشطة LLM بعد",
@@ -12936,6 +12936,26 @@
       "severityHigh": "P2 · عالي",
       "severityMedium": "P3 · متوسط",
       "severityLow": "P4 · منخفض",
+      "new": {
+        "button": "حادث جديد",
+        "title": "حادث جديد",
+        "titleLabel": "العنوان",
+        "titleRequired": "أدخل عنوانًا",
+        "severityLabel": "الخطورة",
+        "serviceLabel": "الخدمة",
+        "servicePlaceholder": "اختر خدمة أو اكتبها",
+        "serviceRequired": "اختر خدمة أو اكتبها",
+        "placeLabel": "المكان",
+        "placePlaceholder": "اختر مكانًا أو اكتبه",
+        "placeRequired": "اختر مكانًا أو اكتبه",
+        "aboutPlaceHint": "المكان هو موضع تشغيل الخدمة. إذا وُجد حادث مفتوح هنا لهذه الخدمة وهذا المكان، فسيُعاد استخدامه.",
+        "summaryLabel": "الملخص",
+        "linkLabel": "الرابط",
+        "linkInvalid": "أدخل عنوان URL صالحًا من نوع http أو https",
+        "created": "تم إنشاء الحادث",
+        "joined": "تمت الإضافة إلى الحادث المفتوح لهذه الخدمة وهذا المكان",
+        "createFailed": "فشل إنشاء الحادث"
+      },
       "moreDimensions": "+{count} أكثر",
       "moreAlertGroups": "+{count} المزيد",
       "alertGroupTooltip": "{name}: تم الإطلاق {count} مرة | {name}: تم الإطلاق {count} مرة",

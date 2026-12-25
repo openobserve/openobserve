@@ -69,6 +69,7 @@ import { resetListViewState, useListViewState } from "@/composables/useListViewS
 import { mount, flushPromises, VueWrapper } from "@vue/test-utils";
 import { nextTick, type Component } from "vue";
 import IncidentList from "./IncidentList.vue";
+import NewIncidentDialog from "./NewIncidentDialog.vue";
 import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
 import incidentsService from "@/services/incidents";
 import downtimesService from "@/services/downtimes";
@@ -811,6 +812,33 @@ describe("IncidentList.vue", () => {
         }),
       );
       router.currentRoute.value.query = {};
+    });
+  });
+
+  describe("New incident", () => {
+    it("renders the header button and opens the dialog on click", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+
+      const dialog = wrapper.findComponent(NewIncidentDialog);
+      expect(dialog.props("open")).toBe(false);
+
+      await wrapper.find('[data-test="incident-list-new-incident-btn"]').trigger("click");
+
+      expect(dialog.props("open")).toBe(true);
+    });
+
+    it("opens the created incident's detail page", async () => {
+      const pushSpy = vi.spyOn(router, "push");
+      wrapper = createWrapper();
+      await flushPromises();
+
+      wrapper.findComponent(NewIncidentDialog).vm.$emit("created", "new-1");
+      await flushPromises();
+
+      expect(pushSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "incidentDetail", params: { id: "new-1" } }),
+      );
     });
   });
 
