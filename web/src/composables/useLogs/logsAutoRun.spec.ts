@@ -1319,6 +1319,9 @@ describe("recent searches: settled runs", () => {
 
     it("is true for a finished run with no hits and a zero total", () => {
       expect(settle({ hits: [], total: 0 }).mock.calls[0][0].noResults).toBe(true);
+      // An avg over no rows.
+      const allNull = { hits: [], total: 0, fetched_rows: 1, null_rows: 1 };
+      expect(settle(allNull).mock.calls[0][0].noResults).toBe(true);
     });
 
     it("is false when rows came back, the total is positive or the VRL dropped the rows found", () => {

@@ -18,29 +18,34 @@ import { emptyPageReason, searchFoundRows } from "@/utils/logs/emptyPageReason";
 
 describe("emptyPageReason", () => {
   it("tells a page the VRL emptied from one past the last row and from a search without rows", () => {
-    const search = (currentPage: number, fetched_rows: number, query_fn?: string) => ({
+    const search = (
+      currentPage: number,
+      fetched_rows: number,
+      null_rows = 0,
+      showPagination = true,
+    ) => ({
       loading: false,
-      meta: { runCancelled: { logs: false } },
+      meta: { runCancelled: { logs: false }, resultGrid: { showPagination } },
       data: {
-        queryResults: { hits: [], fetched_rows },
-        customDownloadQueryObj: { query: { query_fn } },
+        queryResults: { hits: [], fetched_rows, null_rows },
         resultGrid: { currentPage },
       },
     });
     const reason = (...page: Parameters<typeof search>) => emptyPageReason(search(...page));
 
-    expect(reason(1, 20, "LmEgPSAx")).toBe("dropped");
-    expect(reason(1, 0, "LmEgPSAx")).toBeNull();
-    expect(reason(1, 20)).toBe("empty");
+    expect(reason(1, 20)).toBe("dropped");
+    expect(reason(1, 20, 5, false)).toBe("dropped");
+    expect(reason(1, 20, 20)).toBe("empty");
     expect(reason(1, 0)).toBeNull();
-    expect(reason(3, 0, "LmEgPSAx")).toBe("empty");
     expect(reason(3, 0)).toBe("empty");
+    // An avg over no rows.
+    expect(reason(1, 1, 1, false)).toBeNull();
 
-    const cancelled = search(2, 20, "LmEgPSAx");
+    const cancelled = search(2, 20);
     cancelled.meta.runCancelled.logs = true;
     expect(emptyPageReason(cancelled)).toBe("cancelled");
 
-    expect(searchFoundRows(search(1, 20, "LmEgPSAx"))).toBe(true);
+    expect(searchFoundRows(search(1, 20))).toBe(true);
     expect(searchFoundRows(search(1, 0))).toBe(false);
   });
 });

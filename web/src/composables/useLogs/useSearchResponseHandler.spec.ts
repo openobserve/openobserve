@@ -80,7 +80,7 @@ let mockState: ReturnType<typeof createMockState>;
 // Create a separate shared searchPartitionMap that persists across the composable and tests
 const mockSearchPartitionMap: Record<
   string,
-  { partition: number; chunks: Record<number, number> }
+  { partition: number; chunks: Record<number, number>; streamingAggs?: boolean }
 > = {};
 
 // Create shared mock functions
@@ -697,6 +697,7 @@ describe("useSearchResponseHandler", () => {
           results: {
             total: 1,
             fetched_rows: 30,
+            null_rows: 2,
             from: 0,
             size: 100,
             took: 50,
@@ -713,7 +714,10 @@ describe("useSearchResponseHandler", () => {
       // Each partition counts its own rows.
       response.content.results = { ...response.content.results, fetched_rows: 70 };
       responseHandler.handleSearchResponse(payload as any, response as any);
-      expect(mockState.searchObj.data.queryResults.fetched_rows).toBe(100);
+      expect(mockState.searchObj.data.queryResults).toMatchObject({
+        fetched_rows: 100,
+        null_rows: 4,
+      });
       expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(true);
 
       // A LIMIT the parser missed: the server ignores the page asked for.
@@ -744,10 +748,31 @@ describe("useSearchResponseHandler", () => {
         expect(mockState.searchObj.data.queryResults.hits).toEqual(chunks.flat());
       }
 
-      // An avg over no rows fetches one all-NULL row, which is no result.
-      mockState.searchObj.meta.resultGrid.showPagination = false;
+      // The VRL drops every row of the final result.
       send("search_response_metadata", metadata);
-      expect(mockState.searchObj.data.queryResults).toMatchObject({ fetched_rows: 0, hits: [] });
+      expect(mockState.searchObj.data.queryResults).toMatchObject({ fetched_rows: 1, hits: [] });
+    });
+
+    it("joins the partitions of a page after a count query that streamed aggs", () => {
+      const send = (type: string, traceId: string, streamingAggs: boolean, partitions: any[][]) => {
+        const isPagination = type === "search";
+        const payload = { type, traceId, isPagination, queryReq: { query: { from: 2, size: 2 } } };
+        for (const hits of partitions) {
+          for (const event of ["search_response_metadata", "search_response_hits"]) {
+            const isHits = event === "search_response_hits";
+            const results = isHits ? { hits: [...hits] } : { from: 2, size: 2, total: 1 };
+            const content = isHits ? { results } : { results, streaming_aggs: streamingAggs };
+            responseHandler.handleSearchResponse(payload as any, { type: event, content } as any);
+          }
+        }
+      };
+      const counted = [{ zo_sql_num: 4 }];
+
+      send("pageCount", "count", true, [[{ zo_sql_num: 3 }], counted]);
+      expect(mockState.searchObj.data.queryResults.aggs).toEqual(counted);
+
+      send("search", "page", false, [["c"], ["d"]]);
+      expect(mockState.searchObj.data.queryResults.hits).toEqual(["c", "d"]);
     });
 
     it("should handle histogram_response_hits", () => {

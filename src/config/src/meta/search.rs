@@ -374,6 +374,9 @@ pub struct Response {
     /// out of `hits`. The page is full when this reaches `size`.
     #[serde(default)]
     pub fetched_rows: usize,
+    /// All-NULL rows among `fetched_rows`, which are left out of `hits`.
+    #[serde(default)]
+    pub null_rows: usize,
     pub cached_ratio: usize,
     #[serde(skip_serializing, default)]
     pub scan_files: usize,
@@ -596,6 +599,7 @@ impl Response {
             from,
             size,
             fetched_rows: 0,
+            null_rows: 0,
             scan_files: 0,
             cached_ratio: 0,
             scan_size: 0,
@@ -635,6 +639,8 @@ impl Response {
     pub fn pagination(&mut self, from: i64, size: i64) {
         self.from = from;
         self.size = size;
+        // The stored rows already left these out.
+        self.null_rows = 0;
         if from >= self.total as i64 {
             self.hits = Vec::new();
             self.total = 0;
@@ -2205,6 +2211,7 @@ mod tests {
             json::json!({"id": 5}),
         ];
         response.total = 5;
+        response.null_rows = 3;
 
         // Test normal pagination
         response.pagination(1, 2);
@@ -2213,7 +2220,7 @@ mod tests {
         assert_eq!(response.hits.len(), 2);
         assert_eq!(response.hits[0]["id"], 2);
         assert_eq!(response.hits[1]["id"], 3);
-        assert_eq!(response.fetched_rows, 2);
+        assert_eq!((response.fetched_rows, response.null_rows), (2, 0));
 
         // Test pagination beyond total
         response.pagination(10, 5);

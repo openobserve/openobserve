@@ -95,8 +95,6 @@ export const useSearchResponseHandler = () => {
     }
 
     if (payload.type === "search" && response?.type === "search_response_hits") {
-      const isStreamingAggs =
-        response.content?.streaming_aggs || searchObj.data.queryResults.streaming_aggs;
       searchPartitionMap[payload.traceId].chunks[searchPartitionMap[payload.traceId].partition]++;
 
       const isChunkedHits =
@@ -105,7 +103,10 @@ export const useSearchResponseHandler = () => {
       // Streaming aggs send the whole result for each partition, a large one in several chunks.
       const addsToEarlierPartitions =
         searchPartitionMap[payload.traceId].partition > 1 &&
-        !(isStreamingAggs && response.content?.results?.hits?.length);
+        !(
+          searchPartitionMap[payload.traceId].streamingAggs &&
+          response.content?.results?.hits?.length
+        );
 
       handleStreamingHits(
         payload,
@@ -129,6 +130,8 @@ export const useSearchResponseHandler = () => {
         ? !response.content?.results?.hits?.length
         : true;
 
+      // Kept per search, because the count query of a page can stream aggs while its rows do not.
+      searchPartitionMap[payload.traceId].streamingAggs = isStreamingAggs;
       searchPartitionMap[payload.traceId].partition++;
       searchPartitionMap[payload.traceId].chunks[searchPartitionMap[payload.traceId].partition] = 0;
 
@@ -259,7 +262,6 @@ export const useSearchResponseHandler = () => {
           scan_size:
             (searchObj.data?.queryResults?.scan_size || 0) + response.content.results.scan_size,
           hits: searchObj.data?.queryResults?.hits || [],
-          streaming_aggs: response.content?.streaming_aggs,
           ...preserveHistogramFields(),
         };
       } else if (isPagination) {
@@ -278,7 +280,13 @@ export const useSearchResponseHandler = () => {
     }
 
     if (searchObj.data.queryResults) {
-      const { from, size, total, fetched_rows: fetchedRows } = response.content.results;
+      const {
+        from,
+        size,
+        total,
+        fetched_rows: fetchedRows,
+        null_rows: nullRows,
+      } = response.content.results;
       const asked = payload.queryReq.query;
 
       // A LIMIT the SQL parser cannot read replaces the requested page, so there is no next one.
@@ -287,15 +295,10 @@ export const useSearchResponseHandler = () => {
         searchObj.data.resultGrid.currentPage = 1;
       }
 
-      // Without a pager and a VRL only all-NULL rows are left out, such as an avg over no rows.
-      const onlyNullRowsLeftOut =
-        searchObj.meta.resultGrid.showPagination === false && !asked.query_fn;
-      const earlierRows =
-        appendResult && !response.content?.streaming_aggs
-          ? searchObj.data.queryResults.fetched_rows || 0
-          : 0;
-      searchObj.data.queryResults.fetched_rows =
-        earlierRows + (onlyNullRowsLeftOut ? total : (fetchedRows ?? 0));
+      const earlier =
+        appendResult && !response.content?.streaming_aggs ? searchObj.data.queryResults : {};
+      searchObj.data.queryResults.fetched_rows = (earlier.fetched_rows ?? 0) + (fetchedRows ?? 0);
+      searchObj.data.queryResults.null_rows = (earlier.null_rows ?? 0) + (nullRows ?? 0);
 
       // No hits follow to replace the rows of the earlier partitions.
       if (response.content?.streaming_aggs && fetchedRows && total === 0) {
@@ -414,11 +417,7 @@ export const useSearchResponseHandler = () => {
       regeratePaginationFlag = true;
     }
 
-    if (response.content?.streaming_aggs || searchObj.data.queryResults.streaming_aggs) {
-      searchObj.data.queryResults.aggs = response.content.results.hits;
-    } else {
-      searchObj.data.queryResults.aggs.push(...response.content.results.hits);
-    }
+    searchObj.data.queryResults.aggs.push(...response.content.results.hits);
 
     refreshPagination(regeratePaginationFlag);
     searchObj.data.histogram.chartParams.title = getHistogramTitle();
@@ -431,11 +430,10 @@ export const useSearchResponseHandler = () => {
   ) => {
     removeTraceId(response.content.trace_id ?? "");
 
-    if (searchObj.data.queryResults.aggs == null) {
+    // Under streaming_aggs each partition carries the whole count so far.
+    if (searchObj.data.queryResults.aggs == null || response.content?.streaming_aggs) {
       searchObj.data.queryResults.aggs = [];
     }
-
-    searchObj.data.queryResults.streaming_aggs = response?.content?.streaming_aggs;
 
     searchObj.data.queryResults.scan_size += response.content.results.scan_size;
     searchObj.data.queryResults.took += response.content.results.took;

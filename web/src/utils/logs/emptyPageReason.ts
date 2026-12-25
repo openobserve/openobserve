@@ -13,17 +13,22 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+/** Whether the search found rows for the shown page, before the VRL ran. */
+export function fetchedRowsForPage(searchObj: any): boolean {
+  const { fetched_rows: fetched = 0, null_rows: nulls = 0 } = searchObj.data.queryResults ?? {};
+  // An aggregate over no rows returns one all-NULL row, so without a pager those are no result.
+  return fetched > (searchObj.meta.resultGrid?.showPagination ? 0 : nulls);
+}
+
 /** Why a page the pager can reach shows no rows; null while they load or when the search found none. */
 export function emptyPageReason(searchObj: any): "cancelled" | "dropped" | "empty" | null {
-  const { queryResults, customDownloadQueryObj, resultGrid } = searchObj.data;
+  const { queryResults, resultGrid } = searchObj.data;
   if (searchObj.loading || queryResults?.hits?.length !== 0) return null;
 
-  const fetched = queryResults.fetched_rows > 0;
-  if (!fetched && !(resultGrid.currentPage > 1)) return null;
+  if (!fetchedRowsForPage(searchObj) && !(resultGrid.currentPage > 1)) return null;
   if (searchObj.meta.runCancelled?.logs) return "cancelled";
 
-  // Rows can also go because every column is NULL, so only a VRL search blames the VRL.
-  return fetched && customDownloadQueryObj?.query?.query_fn ? "dropped" : "empty";
+  return queryResults.fetched_rows > (queryResults.null_rows ?? 0) ? "dropped" : "empty";
 }
 
 /** Whether the search found rows, even when the shown page has none left. */

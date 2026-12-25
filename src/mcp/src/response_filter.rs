@@ -33,6 +33,7 @@ const SEARCH_SQL_KEEP_FIELDS: &[&str] = &[
     "from",
     "size",
     "fetched_rows",
+    "null_rows",
     "columns",
     "scan_size",
     "function_error",

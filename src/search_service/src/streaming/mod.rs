@@ -294,6 +294,7 @@ impl<'a> PartitionedSearch<'a> {
         // An all-NULL row takes its slot of the page, so it goes only once the page is cut.
         res.hits
             .retain(|hit| hit.as_object().is_none_or(|row| !row.is_empty()));
+        res.null_rows = res.fetched_rows - res.hits.len();
 
         if let Some(vrl) = &self.vrl {
             vrl.apply(&mut res, &self.input.trace_id)?;
@@ -553,28 +554,32 @@ mod tests {
                 assert_eq!(results.total, results.hits.len());
                 assert_eq!((results.from, results.size), (1, 2));
                 let rows = results.hits.iter().map(|h| h["a"].as_i64().unwrap());
-                chunks.push((rows.collect::<Vec<_>>(), results.fetched_rows));
+                chunks.push((
+                    rows.collect::<Vec<_>>(),
+                    results.fetched_rows,
+                    results.null_rows,
+                ));
             }
             chunks
         };
 
         let row = "if .a == 4 { abort }";
         // A row the VRL drops and an all-NULL row both keep their slot of the page.
-        assert_eq!(send(row, &[&[6, 4, 3, 2, 1]]).await, [(vec![3], 2)]);
-        assert_eq!(send(row, &[&[6, 0, 3, 2, 1]]).await, [(vec![3], 2)]);
+        assert_eq!(send(row, &[&[6, 4, 3, 2, 1]]).await, [(vec![3], 2, 0)]);
+        assert_eq!(send(row, &[&[6, 0, 3, 2, 1]]).await, [(vec![3], 2, 1)]);
         let split = send(row, &[&[6, 5], &[3, 2]]).await;
-        assert_eq!(split, [(vec![5], 1), (vec![3], 1)]);
+        assert_eq!(split, [(vec![5], 1, 0), (vec![3], 1, 0)]);
         // `from` skips the whole first partition.
         assert_eq!(
             send(row, &[&[6], &[5, 3]]).await,
-            [(vec![], 0), (vec![5, 3], 2)]
+            [(vec![], 0, 0), (vec![5, 3], 2, 0)]
         );
-        assert_eq!(send(row, &[&[0, 5]]).await, [(vec![5], 1)]);
+        assert_eq!(send(row, &[&[0, 5]]).await, [(vec![5], 1, 0)]);
 
         // An array VRL runs once, on the page of every partition.
         let array = "#ResultArray#\n. = append(array!(.), [{\"a\": 9}])";
         let page = send(array, &[&[6, 3], &[2, 1]]).await;
-        assert_eq!(page, [(vec![3, 2, 9], 2)]);
+        assert_eq!(page, [(vec![3, 2, 9], 2, 0)]);
     }
 
     #[test]

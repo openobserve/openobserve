@@ -247,6 +247,7 @@ const searchAggData = reactive(Object.assign({}, DEFAULT_SEARCH_AGG_DATA));
 type SearchPartition = {
   partition: number;
   chunks: Record<number, number>;
+  streamingAggs?: boolean;
 };
 
 const searchPartitionMap = reactive<Record<string, SearchPartition>>({});
