@@ -1,0 +1,61 @@
+const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
+const testLogger = require('../../utils/test-logger.js');
+const PageManager = require('../../../pages/page-manager.js');
+
+// Matches the members list only, not /users/roles or /users/<email>.
+const USERS_LIST_URL = /\/api\/[^/]+\/users(\?.*)?$/;
+
+test.describe("IAM Users list load failure Regression", () => {
+  let pm;
+
+  test.beforeEach(async ({ page }, testInfo) => {
+    testLogger.testStart(testInfo.title, testInfo.file);
+    await navigateToBase(page);
+    pm = new PageManager(page);
+  });
+
+  test("members list 500 shows a load error and no rows @bug-18394 @P2 @regression @iamUsers", async ({ page }) => {
+    await page.route(USERS_LIST_URL, (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"message":"boom"}' })
+        : route.continue());
+
+    await pm.iamFormValidation.openUsersTab();
+
+    await pm.iamFormValidation.expectUsersLoadError();
+    await pm.iamFormValidation.expectNoUserRows();
+  });
+
+  test("retry after a failed members load recovers the rows and still loads roles @bug-18394 @P2 @regression @iamUsers", async ({ page }) => {
+    const iam = pm.iamFormValidation;
+    let failing = true;
+    await page.route(USERS_LIST_URL, (route) =>
+      route.request().method() === 'GET' && failing
+        ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"message":"boom"}' })
+        : route.continue());
+    const roleRequests = iam.watchRequests('/users/roles');
+
+    await iam.openUsersTab();
+    await iam.expectUsersLoadError();
+    // A failed member load must not skip the role load, or retry leaves empty role pickers.
+    await expect.poll(() => roleRequests.length).toBeGreaterThan(0);
+
+    failing = false;
+    await iam.retryUsersLoad();
+
+    await iam.expectNoUsersLoadError();
+    await iam.expectUserRows();
+  });
+
+  test("members list 403 shows the forbidden state, not the load error @bug-18394 @P3 @regression @iamUsers", async ({ page }) => {
+    await page.route(USERS_LIST_URL, (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({ status: 403, contentType: 'application/json', body: '{"message":"no"}' })
+        : route.continue());
+
+    await pm.iamFormValidation.openUsersTab();
+
+    await pm.iamFormValidation.expectUsersForbidden();
+    await pm.iamFormValidation.expectNoUsersLoadError();
+  });
+});

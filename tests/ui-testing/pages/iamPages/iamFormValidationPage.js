@@ -1,5 +1,6 @@
 // Copyright 2026 OpenObserve Inc.
 
+import { expect } from '@playwright/test';
 import { openNavFlyoutChild } from '../commonActions.js';
 
 export class IamFormValidationPage {
@@ -107,6 +108,9 @@ export class IamFormValidationPage {
         // ── Toast / success messages ──────────────────────────────────────────
         this.toastSuccess          = '[data-test-variant="success"]';
         this.toastMessage          = '[data-test="o-toast-message"]';
+        this.usersLoadError        = '[data-test="iam-users-load-error"]';
+        this.usersLoadRetryBtn     = '[data-test="o2-empty-state-action-retry"]';
+        this.usersForbidden        = '[data-test="o2-table-forbidden"]';
     }
 
     // ── Navigation helpers ────────────────────────────────────────────────────
@@ -392,5 +396,36 @@ export class IamFormValidationPage {
         await this.page.locator(this.addBasicUserBtn).waitFor({ state: 'visible', timeout: 10000 });
         // Wait for the user rows to render so edit-button presence checks are stable
         await this.page.locator(this.editBasicUserFirstBtn).first().waitFor({ state: 'visible', timeout: 10000 });
+    }
+
+    async openUsersTab() {
+        await this.navigateToIam();
+        await this.page.locator(this.iamUsersTab).click();
+        await expect(this.page.locator(this.addBasicUserBtn)).toBeVisible();
+    }
+
+    async retryUsersLoad() {
+        await this.page.locator(this.usersLoadRetryBtn).click();
+    }
+
+    async expectUsersLoadError() {
+        await expect(this.page.locator(this.usersLoadError)).toBeVisible();
+        await expect(this.page.locator(this.usersLoadRetryBtn)).toBeVisible();
+    }
+
+    async expectNoUsersLoadError() {
+        await expect(this.page.locator(this.usersLoadError)).toHaveCount(0);
+    }
+
+    async expectUsersForbidden() {
+        await expect(this.page.locator(this.usersForbidden)).toBeVisible();
+    }
+
+    async expectNoUserRows() {
+        await expect(this.page.locator(this.editBasicUserFirstBtn)).toHaveCount(0);
+    }
+
+    async expectUserRows() {
+        await expect(this.page.locator(this.editBasicUserFirstBtn).first()).toBeVisible();
     }
 }
