@@ -590,6 +590,11 @@ describe("Logs Index", async () => {
       expect(wrapper.find('[data-test="logs-no-fts-panel"]').text()).toContain(
         "Full-text search fields are not configured for nofts_b",
       );
+
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "drilldown";
+      await flushPromises();
+      expect(wrapper.find('[data-test="logs-no-fts-panel"]').exists()).toBe(true);
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
       wrapper.vm.searchObj.data.freeTextBlocked = null;
     });
 
@@ -1789,7 +1794,10 @@ describe("Logs Index", async () => {
       searchObj.data.streamResults = { list: [] };
       searchObj.loading = true;
       await flushPromises();
-      searchObj.data.queryResults = { hits: withHits ? hits : [] };
+      searchObj.data.queryResults = {
+        hits: withHits ? hits : [],
+        fetched_rows: withHits ? hits.length : 0,
+      };
       searchObj.data.errorMsg = errorMsg;
       searchObj.data.filterErrMsg = filterErrMsg;
       searchObj.meta.searchApplied = searchApplied;
@@ -2540,6 +2548,15 @@ describe("Logs Index", async () => {
       searchObj.data.queryResults = {};
       await flushPromises();
       expect(dashboard().exists()).toBe(true);
+
+      // A stream switch empties the results but keeps the page number.
+      searchObj.data.resultGrid.currentPage = 2;
+      searchObj.data.queryResults = { hits: [] };
+      searchObj.loading = false;
+      await flushPromises();
+      expect(dashboard().exists()).toBe(false);
+      expect(wrapper.find('[data-test="logs-drill-down-apply-search-text"]').exists()).toBe(true);
+      searchObj.data.resultGrid.currentPage = 1;
     });
 
     it("shows Search cancelled, not no-events, when the run was cancelled before any rows", async () => {

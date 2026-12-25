@@ -105,6 +105,7 @@ function makeSearchObj(overrides: Record<string, any> = {}) {
     loadingProgressPercentage: 0,
     loadingHistogramProgressPercentage: 0,
     meta: {
+      resultGrid: { showPagination: true, rowsPerPage: 50 },
       sqlMode: false,
       quickMode: false,
       liveMode: true,
@@ -1318,7 +1319,8 @@ describe("recent searches: settled runs", () => {
     };
 
     it("is true for a finished run with no hits and a zero total", () => {
-      expect(settle({ hits: [], total: 0 }).mock.calls[0][0].noResults).toBe(true);
+      const noMatch = { hits: [], total: 0, fetched_rows: 0 };
+      expect(settle(noMatch).mock.calls[0][0].noResults).toBe(true);
       // An avg over no rows.
       const allNull = { hits: [], total: 0, fetched_rows: 1, null_rows: 1 };
       expect(settle(allNull).mock.calls[0][0].noResults).toBe(true);

@@ -751,6 +751,14 @@ describe("SearchBar — auto-run wiring (item 2)", () => {
         const logs = await returnToLogs(from, null);
         expect(logs).not.toHaveBeenCalled();
         expect(wrapper!.vm.searchObj.meta.resultGrid.showPagination).toBe(false);
+
+        // The VRL emptied the page, so it is as complete as one with rows.
+        wrapper!.vm.searchObj.data.queryResults = { hits: [], fetched_rows: 50 };
+        await switchTab(from);
+        wrapper!.vm.searchObj.meta.logsVisualizeDirtyFlag = false;
+        logs.mockClear();
+        await switchTab("logs");
+        expect(logs).not.toHaveBeenCalled();
       },
     );
 

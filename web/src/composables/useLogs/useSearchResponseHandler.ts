@@ -33,6 +33,7 @@ import { useLogsHighlighter } from "@/composables/useLogsHighlighter";
 import { rangesFromServerError } from "@/utils/query/sqlDiagnostics";
 import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import { notePageLoad } from "@/composables/useLogs/logsRowNav";
+import { searchFoundRows } from "@/utils/logs/searchOutcome";
 
 export const useSearchResponseHandler = () => {
   const { t } = useI18nTyped();
@@ -300,7 +301,7 @@ export const useSearchResponseHandler = () => {
       searchObj.data.queryResults.fetched_rows = (earlier.fetched_rows ?? 0) + (fetchedRows ?? 0);
       searchObj.data.queryResults.null_rows = (earlier.null_rows ?? 0) + (nullRows ?? 0);
 
-      // No hits follow to replace the rows of the earlier partitions.
+      // The empty hits that follow are appended, so they do not replace the earlier rows.
       if (response.content?.streaming_aggs && total === 0) {
         searchObj.data.queryResults.hits = [];
       }
@@ -506,6 +507,9 @@ export const useSearchResponseHandler = () => {
     if (code === 20009) {
       showCancelSearchNotification(t);
       setCancelSearchError();
+    } else if (request.type === "search" && !searchObj.data.queryResults?.hits?.length) {
+      // The count of an earlier page says nothing about the page that failed.
+      delete searchObj.data.queryResults?.fetched_rows;
     }
 
     if (trace_id) removeTraceId(trace_id);
@@ -595,11 +599,7 @@ export const useSearchResponseHandler = () => {
       searchObj.data.errorCode = 0;
     }
 
-    if (
-      Object.prototype.hasOwnProperty.call(searchObj.data?.queryResults ?? {}, "hits") &&
-      searchObj.data.queryResults?.hits?.length &&
-      !searchObj.data.queryResults?.aggs?.length
-    ) {
+    if (searchFoundRows(searchObj) && !searchObj.data.queryResults?.aggs?.length) {
       searchObj.data.histogram.errorMsg = t("search.histogramSearchQueryCancelled");
     }
   };

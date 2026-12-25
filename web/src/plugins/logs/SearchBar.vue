@@ -1931,7 +1931,7 @@ import { allSelectionFieldsHaveAlias } from "@/utils/query/visualizationUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { isExplainQuery } from "@/utils/query/sqlUtils";
 import { applyDownloadRange, partialDownloadReason } from "@/utils/logs/downloadRange";
-import { searchFoundRows } from "@/utils/logs/emptyPageReason";
+import { searchFoundRows } from "@/utils/logs/searchOutcome";
 import { isSchemaBackedField } from "@/utils/logs/interestingFields";
 import {
   appendConjunct,
@@ -4899,11 +4899,7 @@ export default defineComponent({
         // cancel all the visualize queries
         cancelVisualizeQueries();
 
-        if (
-          searchObj.meta.logsVisualizeDirtyFlag === true ||
-          !Object.hasOwn(searchObj.data?.queryResults, "hits") ||
-          searchObj.data?.queryResults?.hits?.length == 0
-        ) {
+        if (searchObj.meta.logsVisualizeDirtyFlag === true || !searchFoundRows(searchObj)) {
           if (searchObj.meta.sqlMode) {
             searchObj.data.queryResults.aggs = undefined;
           }
@@ -4915,12 +4911,7 @@ export default defineComponent({
         searchObj.meta.logsVisualizeToggle == "patterns"
       ) {
         // Switching from patterns to logs - check if we need to fetch logs
-        const hasLogs =
-          searchObj.data?.queryResults?.hits && searchObj.data.queryResults.hits.length > 0;
-
-        // console.log("[SearchBar] Switching patterns ? logs, hasLogs:", hasLogs);
-
-        if (!hasLogs) {
+        if (!searchFoundRows(searchObj)) {
           tabRunPending = "tab";
         }
       } else if (
@@ -5011,10 +5002,7 @@ export default defineComponent({
       if (tabRunPending) autoRun.request(tabRunPending);
 
       if (searchObj.meta.logsVisualizeToggle === "logs") {
-        const hasLogs =
-          searchObj.data?.queryResults?.hits && searchObj.data.queryResults.hits.length > 0;
-
-        if (hasLogs) {
+        if (searchFoundRows(searchObj)) {
           searchObj.data.histogram.chartParams.title = getHistogramTitle();
           searchObj.data.histogram.chartParams.titleParts = getHistogramTitleParts();
         }

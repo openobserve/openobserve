@@ -395,6 +395,12 @@ describe("useSearchResponseHandler", () => {
       expect(mockState.searchObj.data.histogram.errorMsg).toBe(
         "search.histogramSearchQueryCancelled",
       );
+
+      // A page the VRL emptied has a histogram too.
+      mockState.searchObj.data.histogram.errorMsg = "";
+      Object.assign(mockState.searchObj.data.queryResults, { hits: [], fetched_rows: 50 });
+      responseHandler.setCancelSearchError();
+      expect(mockState.searchObj.data.histogram.errorMsg).not.toBe("");
     });
   });
 
@@ -425,6 +431,8 @@ describe("useSearchResponseHandler", () => {
       mockState.searchObj.loadingProgressPercentage = 80;
       mockState.searchObj.loadingHistogramProgressPercentage = 60;
 
+      mockState.searchObj.data.queryResults = { hits: [], fetched_rows: 50 };
+
       const request = { type: "search" };
       const error = {
         content: { message: "boom", trace_id: "t", code: 500 },
@@ -434,6 +442,7 @@ describe("useSearchResponseHandler", () => {
 
       expect(mockState.searchObj.loadingProgressPercentage).toBe(0);
       expect(mockState.searchObj.loadingHistogramProgressPercentage).toBe(0);
+      expect(mockState.searchObj.data.queryResults.fetched_rows).toBeUndefined();
     });
 
     it("should handle cancelled search error", () => {

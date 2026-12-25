@@ -366,11 +366,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <div
                       v-else-if="
                         searchObj.meta.logsVisualizeToggle === 'logs' &&
-                        searchObj.data.queryResults.hasOwnProperty('hits') &&
-                        searchObj.data.queryResults.hits.length == 0 &&
                         searchObj.loading === false &&
                         searchObj.meta.searchApplied == true &&
-                        !emptyPageReason(searchObj)
+                        searchOutcome(searchObj) === 'noMatch'
                       "
                       class="flex h-full flex-col"
                       data-test="logs-search-no-events-found-text"
@@ -424,7 +422,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         searchObj.data.queryResults.hasOwnProperty('hits') &&
                         searchObj.data.queryResults.hits.length == 0 &&
                         searchObj.loading === false &&
-                        searchObj.meta.searchApplied == false
+                        (searchObj.meta.searchApplied == false ||
+                          searchOutcome(searchObj) === 'none')
                       "
                     >
                       <LogsPermalinkBanner
@@ -644,6 +643,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     @pick-stream="onPickStream"
                     @search-field="onSearchField"
                   />
+                  <LogsNoFtsPanel
+                    v-else-if="searchObj.data.freeTextBlocked && searchObj.loading === false"
+                    :streams="noFtsPanelStreams"
+                    :term="noFtsRecoveryTerm"
+                    :recovery-streams="noFtsRecoverySchemas"
+                    :selected-streams="searchObj.data.stream.selectedStream"
+                    @clear-run="onNoFtsClearRun"
+                    @field-search="onNoFtsFieldSearch"
+                    @configure="onConfigureFreeTextStream"
+                  />
                   <LogsErrorState
                     v-else-if="searchObj.data.filterErrMsg !== '' && searchObj.loading === false"
                     data-test="logs-drill-down-filter-error-message"
@@ -748,7 +757,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     @action="() => searchBarRef?.handleRunQueryFn?.()"
                   />
                   <LogsNoEventsState
-                    v-else-if="searchObj.meta.searchApplied === true && !drillDownCleared"
+                    v-else-if="
+                      searchObj.meta.searchApplied === true &&
+                      !drillDownCleared &&
+                      searchOutcome(searchObj) !== 'none'
+                    "
                     data-test="logs-drill-down-no-events-found-text"
                     :sql-mode="shownResultsQuery.sqlMode"
                     :query="shownResultsQuery.query"
@@ -875,7 +888,7 @@ import {
   onUnmounted,
   onErrorCaptured,
 } from "vue";
-import { emptyPageReason, searchFoundRows } from "@/utils/logs/emptyPageReason";
+import { searchFoundRows, searchOutcome } from "@/utils/logs/searchOutcome";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -5002,9 +5015,7 @@ export default defineComponent({
       if (searchObj.meta.logsVisualizeToggle === "patterns") {
         return !patternsState.value?.patterns?.patterns?.length;
       }
-      return (
-        searchObj.meta.logsVisualizeToggle === "logs" && !searchObj.data.queryResults?.hits?.length
-      );
+      return searchObj.meta.logsVisualizeToggle === "logs" && !searchFoundRows(searchObj);
     });
     const showGuardBanner = computed(() => guardBlocksGrid.value && !showGuardEmptyState.value);
     // A re-run rewrites the error before it fails again, so the kept panel holds the error it last showed.
@@ -5324,7 +5335,7 @@ export default defineComponent({
       onPermalinkAddSearchTerm,
       runSearchAround,
       onSharedPageGo,
-      emptyPageReason,
+      searchOutcome,
       refreshHistogramChart,
       onChangeInterval,
       onAutoIntervalTrigger,
@@ -5474,7 +5485,7 @@ export default defineComponent({
         newVal == true &&
         oldVal == false &&
         this.searchObj.meta?.histogramDirtyFlag == true &&
-        this.searchObj.data.queryResults?.hits?.length > 0
+        searchFoundRows(this.searchObj)
       ) {
         this.searchObj.meta.resetPlotChart = true;
         this.searchObj.data.queryResults.aggs = [];
