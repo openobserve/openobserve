@@ -9,6 +9,14 @@ import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 
 // getImageURL may be referenced by tab icons / nested components.
+const breakpoint = vi.hoisted(() => ({ lgUp: null as unknown as { value: boolean } }));
+vi.mock("@/composables/useBreakpoint", async (original) => {
+  const actual = await original<typeof import("@/composables/useBreakpoint")>();
+  const { ref } = await import("vue");
+  breakpoint.lgUp = ref(true);
+  return { ...actual, default: () => ({ ...actual.default(), lgUp: breakpoint.lgUp }) };
+});
+
 vi.mock("@/utils/zincutils", () => ({
   getImageURL: vi.fn((path) => `mock-${path}`),
 }));
@@ -260,6 +268,25 @@ describe("DataSourceSidebarLayout.vue", () => {
       wrapper = createWrapper();
       const splitter = wrapper.findComponent({ name: "OSplitter" });
       expect(splitter.props("modelValue")).toBe(250);
+    });
+  });
+
+  describe("Phone menu button", () => {
+    afterEach(() => {
+      breakpoint.lgUp.value = true;
+    });
+
+    it("names the open page after a navigation that did not go through the menu", async () => {
+      breakpoint.lgUp.value = false;
+      await router.push("/postgres");
+      wrapper = createWrapper();
+      const button = () => wrapper.get('[data-test="data-source-sidebar-mobile-btn"]').text();
+      expect(button()).toContain("PostgreSQL");
+
+      await router.push("/redis");
+      await nextTick();
+
+      expect(button()).toContain("Redis");
     });
   });
 });

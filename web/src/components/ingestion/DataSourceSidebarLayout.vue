@@ -183,6 +183,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import ORouteTab from "@/lib/navigation/Tabs/ORouteTab.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
@@ -260,8 +261,12 @@ const { lgUp } = useBreakpoint();
 const compact = computed(() => !lgUp.value);
 const mobileSidebarOpen = ref(false);
 // Nested layouts (signal rail + tool rail) each show a trigger; the active tab's label tells them apart.
+// The closed drawer has no tabs to follow the route, so Back or a search result would leave the model behind.
+const route = useRoute();
 const triggerLabel = computed(() => {
-  const active = props.tabs.find((tab) => tab.name === props.modelValue);
+  const active =
+    props.tabs.find((tab) => tab.name === route?.name) ??
+    props.tabs.find((tab) => tab.name === props.modelValue);
   return active ? active.label : t("common.sidePanel");
 });
 const filteredTabs = computed(() => {
