@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
-    class="px-page-edge border-border-default flex items-center gap-2 border-b py-2"
+    class="px-page-edge border-border-default flex items-center gap-2 border-b py-2 max-md:flex-wrap"
     data-test="rum-analytics-funnel-saved-bar"
   >
     <OButton
@@ -29,7 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       ><OTooltip :content="t('rum.analytics.saved.back')"
     /></OButton>
     <span
-      class="text-text-heading min-w-0 truncate text-sm font-semibold"
+      class="text-text-heading min-w-0 truncate text-sm font-semibold max-md:flex-1"
       data-test="rum-analytics-funnel-saved-name"
       >{{ opened ? opened.name : t("rum.analytics.saved.unsaved") }}</span
     >
@@ -46,7 +46,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="rum-analytics-funnel-saved-read-only"
       >{{ t("rum.analytics.saved.readOnly") }}</span
     >
-    <span class="ms-auto flex shrink-0 flex-wrap items-center justify-end gap-1 max-md:shrink">
+    <span
+      class="ms-auto flex shrink-0 flex-wrap items-center justify-end gap-1 max-md:shrink max-md:basis-full"
+    >
       <slot name="actions" />
       <span v-if="canWrite">
         <OButton
