@@ -30,7 +30,7 @@
   /* Button — secondary */
   --color-button-secondary: var(--color-surface-panel);
   --color-button-secondary-foreground: var(--color-text-heading);
-  --color-button-secondary-border: var(--color-border-subtle, #e5e7eb);
+  --color-button-secondary-border: var(--color-border-control);
   --color-button-secondary-hover: var(--color-surface-accent-hover);
   --color-button-secondary-active: var(--color-surface-accent-active);
   --color-button-secondary-disabled: var(--color-surface-panel);
@@ -40,14 +40,14 @@
   --color-button-outline-text: var(--color-text-heading);
   --color-button-outline-border: var(--color-border-control);
   --color-button-outline-hover-bg: var(--color-interactive-hover-bg);
-  --color-button-outline-hover-border: var(--color-primary-300);
+  --color-button-outline-hover-border: var(--color-primary-500);
   --color-button-outline-active-bg: var(--color-surface-accent-active);
 
   /* Button — ghost */
   --color-button-ghost-text: var(--color-text-heading);
   --color-button-ghost-hover-bg: var(--color-surface-accent-hover);
   --color-button-ghost-active-bg: var(--color-surface-accent-active);
-  --color-button-ghost-hover-ring: var(--color-primary-300);
+  --color-button-ghost-hover-ring: var(--color-primary-500);
   --color-button-ghost-focus-ring: var(--color-focus-ring-accent);
 
   /* Button — ghost-primary (flat + primary color text) */
@@ -69,7 +69,7 @@
   --color-button-ghost-destructive-focus-ring: var(--color-focus-ring-danger);
 
   /* Button — ghost-success (flat + positive green text) — play/resume actions */
-  --color-button-ghost-success-text: var(--color-success-600);
+  --color-button-ghost-success-text: var(--color-success-700);
   --color-button-ghost-success-hover-bg: var(--color-success-50);
   --color-button-ghost-success-active-bg: var(--color-success-100);
   --color-button-ghost-success-focus-ring: var(--color-focus-ring-success);
@@ -87,8 +87,8 @@
   --color-button-ghost-subtle-active-bg: var(--color-surface-accent-active);
   --color-button-ghost-subtle-focus-ring: var(--color-focus-ring-accent);
 
-  /* Button — ghost-warning (yellow-600 text for contrast on white, faint yellow tint on hover) */
-  --color-button-ghost-warning-text: var(--color-warning-600);
+  /* Button — ghost-warning (yellow-700 text for contrast on white, faint yellow tint on hover) */
+  --color-button-ghost-warning-text: var(--color-warning-700);
   --color-button-ghost-warning-hover-bg: color-mix(
     in srgb,
     var(--color-warning-400) 12%,
@@ -101,9 +101,9 @@
   );
   --color-button-ghost-warning-focus-ring: var(--color-focus-ring-warning);
 
-  /* Button — outline-warning (transparent bg, yellow-600 border + text) */
-  --color-button-outline-warning-text: var(--color-warning-600);
-  --color-button-outline-warning-border: var(--color-warning-600);
+  /* Button — outline-warning (transparent bg, yellow-700 border + text) */
+  --color-button-outline-warning-text: var(--color-warning-700);
+  --color-button-outline-warning-border: var(--color-warning-700);
   --color-button-outline-warning-hover-bg: color-mix(
     in srgb,
     var(--color-warning-400) 12%,
@@ -120,7 +120,7 @@
   --color-button-warning-hover: var(--color-warning-500);
   --color-button-warning-active: var(--color-warning-600);
   --color-button-warning-foreground: var(--color-grey-900);
-  --color-button-warning-border: var(--color-warning-400);
+  --color-button-warning-border: var(--color-warning-700);
   --color-button-warning-focus-ring: var(--color-focus-ring-warning);
 
   /* Button — pending (stale result: solid amber, never the theme accent) */
@@ -148,7 +148,7 @@
   --color-toggle-item-active-text: var(--color-primary-700);
   --color-toggle-item-active-border: var(--color-primary-600);
   --color-toggle-item-disabled: var(--color-text-disabled);
-  --color-toggle-border: var(--color-border-subtle);
+  --color-toggle-border: var(--color-border-control);
   --color-toggle-focus-ring: var(--color-focus-ring-accent);
   /* Insertion line shown while dragging to reorder (reorderable groups) */
   --color-toggle-drop-indicator: var(--color-primary-600);
@@ -191,8 +191,8 @@
 
   /* RefreshButton — staleness dot */
   --color-refresh-dot-idle: var(--color-text-disabled);
-  --color-refresh-dot-fresh: var(--color-success-500);
-  --color-refresh-dot-stale: var(--color-warning-500);
+  --color-refresh-dot-fresh: var(--color-success-600);
+  --color-refresh-dot-stale: var(--color-warning-700);
   --color-refresh-dot-critical: var(--color-error-500);
 
   /* Tabs */
@@ -245,8 +245,8 @@
   --color-field-list-expansion-border: var(--color-border-default);
 
   /* Stepper */
-  --color-stepper-indicator-default: var(--color-surface-subtle);
-  --color-stepper-indicator-default-text: var(--color-text-secondary);
+  --color-stepper-indicator-default: var(--color-grey-500);
+  --color-stepper-indicator-default-text: var(--color-white);
   --color-stepper-indicator-active: var(--color-primary-600);
   --color-stepper-indicator-done: var(--color-primary-600);
   --color-stepper-indicator-error: var(--color-error-600);
@@ -327,7 +327,7 @@
   /* Badge — default (neutral grey) */
   --color-badge-default-solid-bg: var(--color-grey-200);
   --color-badge-default-solid-text: var(--color-grey-700);
-  --color-badge-default-ol-border: var(--color-grey-400);
+  --color-badge-default-ol-border: var(--color-grey-450);
   --color-badge-default-ol-text: var(--color-grey-600);
   --color-badge-default-soft-bg: var(--color-grey-50);
   --color-badge-default-soft-text: var(--color-grey-700);
@@ -335,7 +335,7 @@
   /* Badge — primary */
   --color-badge-primary-solid-bg: var(--color-primary-600);
   --color-badge-primary-solid-text: var(--color-white);
-  --color-badge-primary-ol-border: var(--color-primary-400);
+  --color-badge-primary-ol-border: var(--color-primary-500);
   --color-badge-primary-ol-text: var(--color-primary-700);
   --color-badge-primary-soft-bg: var(--color-primary-100);
   --color-badge-primary-soft-text: var(--color-primary-700);
@@ -361,9 +361,9 @@
   --color-kbd-text: var(--color-text-secondary);
 
   /* Badge — success */
-  --color-badge-success-solid-bg: var(--color-success-500);
+  --color-badge-success-solid-bg: var(--color-success-700);
   --color-badge-success-solid-text: var(--color-white);
-  --color-badge-success-ol-border: var(--color-success-500);
+  --color-badge-success-ol-border: var(--color-success-600);
   --color-badge-success-ol-text: var(--color-success-700);
   --color-badge-success-soft-bg: var(--color-success-50);
   --color-badge-success-soft-text: var(--color-success-700);
@@ -371,14 +371,14 @@
   /* Badge — warning (dark text on yellow — never white) */
   --color-badge-warning-solid-bg: var(--color-warning-400);
   --color-badge-warning-solid-text: var(--color-grey-900);
-  --color-badge-warning-ol-border: var(--color-warning-600);
+  --color-badge-warning-ol-border: var(--color-warning-700);
   --color-badge-warning-ol-text: var(--color-warning-700);
   --color-badge-warning-soft-bg: var(--color-warning-50);
   --color-badge-warning-soft-text: var(--color-warning-700);
   /* warning-quiet in LIGHT is the soft treatment: pale wash, deep text. */
   --color-badge-warning-quiet-bg: var(--color-warning-50);
   --color-badge-warning-quiet-text: var(--color-warning-700);
-  --color-badge-warning-quiet-border: var(--color-warning-600);
+  --color-badge-warning-quiet-border: var(--color-warning-700);
 
   /* Badge — error */
   --color-badge-error-solid-bg: var(--color-error-600);
@@ -407,41 +407,41 @@
   --color-promql-number: #098658;
 
   /* Badge — teal */
-  --color-badge-teal-solid-bg: var(--color-teal-600);
+  --color-badge-teal-solid-bg: var(--color-teal-700);
   --color-badge-teal-solid-text: var(--color-white);
-  --color-badge-teal-ol-border: var(--color-teal-500);
+  --color-badge-teal-ol-border: var(--color-teal-600);
   --color-badge-teal-ol-text: var(--color-teal-700);
   --color-badge-teal-soft-bg: var(--color-teal-50);
   --color-badge-teal-soft-text: var(--color-teal-700);
 
   /* Badge — orange */
-  --color-badge-orange-solid-bg: var(--color-orange-600);
+  --color-badge-orange-solid-bg: var(--color-orange-700);
   --color-badge-orange-solid-text: var(--color-white);
-  --color-badge-orange-ol-border: var(--color-orange-500);
+  --color-badge-orange-ol-border: var(--color-orange-600);
   --color-badge-orange-ol-text: var(--color-orange-700);
   --color-badge-orange-soft-bg: var(--color-orange-50);
   --color-badge-orange-soft-text: var(--color-orange-700);
 
   /* Badge — lime */
-  --color-badge-lime-solid-bg: var(--color-lime-600);
+  --color-badge-lime-solid-bg: var(--color-lime-700);
   --color-badge-lime-solid-text: var(--color-white);
-  --color-badge-lime-ol-border: var(--color-lime-500);
+  --color-badge-lime-ol-border: var(--color-lime-600);
   --color-badge-lime-ol-text: var(--color-lime-700);
   --color-badge-lime-soft-bg: var(--color-lime-50);
   --color-badge-lime-soft-text: var(--color-lime-700);
 
   /* Badge — amber */
-  --color-badge-amber-solid-bg: var(--color-amber-600);
+  --color-badge-amber-solid-bg: var(--color-amber-700);
   --color-badge-amber-solid-text: var(--color-white);
-  --color-badge-amber-ol-border: var(--color-amber-500);
+  --color-badge-amber-ol-border: var(--color-amber-600);
   --color-badge-amber-ol-text: var(--color-amber-700);
   --color-badge-amber-soft-bg: var(--color-amber-50);
   --color-badge-amber-soft-text: var(--color-amber-700);
 
   /* Badge — cyan */
-  --color-badge-cyan-solid-bg: var(--color-cyan-600);
+  --color-badge-cyan-solid-bg: var(--color-cyan-700);
   --color-badge-cyan-solid-text: var(--color-white);
-  --color-badge-cyan-ol-border: var(--color-cyan-500);
+  --color-badge-cyan-ol-border: var(--color-cyan-600);
   --color-badge-cyan-ol-text: var(--color-cyan-700);
   --color-badge-cyan-soft-bg: var(--color-cyan-50);
   --color-badge-cyan-soft-text: var(--color-cyan-700);
@@ -514,7 +514,7 @@
   /* warning */
   --color-toast-warning-bg: var(--color-warning-50);
   --color-toast-warning-border: var(--color-warning-400);
-  --color-toast-warning-icon: var(--color-warning-600);
+  --color-toast-warning-icon: var(--color-warning-700);
 
   /* info */
   --color-toast-info-bg: var(--color-primary-50);
@@ -568,14 +568,14 @@
   --color-timeline-dot-destructive: var(--color-error-600);
   --color-timeline-dot-warning: var(--color-warning-700);
   --color-timeline-dot-info: var(--color-primary-600);
-  --color-timeline-dot-muted: var(--color-grey-400);
+  --color-timeline-dot-muted: var(--color-grey-450);
   --color-timeline-dot-fg: var(--color-white);
   /* A brand colour repaints the primary and info dots, so their text is re-picked with it. */
   --color-timeline-dot-primary-fg: var(--color-timeline-dot-fg);
 
   /* Trace tool-call "show calls" link. Its own step, not --color-text-link:
      that one is 600/400 per theme, this one is 500 in both. */
-  --color-thread-tool-link: var(--color-primary-500);
+  --color-thread-tool-link: var(--color-primary-600);
 
   /* Pagination (OPagination) */
   --color-pagination-item-text: var(--color-text-secondary);
@@ -686,7 +686,7 @@
   /* Checkbox (OCheckbox) */
   --color-checkbox-bg: var(--color-surface-base);
   --color-checkbox-border: var(--color-border-strong);
-  --color-checkbox-hover-border: var(--color-primary-400);
+  --color-checkbox-hover-border: var(--color-primary-500);
   --color-checkbox-checked-bg: var(--color-primary-600);
   --color-checkbox-checked-border: var(--color-primary-600);
   --color-checkbox-checked-fg: var(--color-white);
@@ -727,7 +727,7 @@
   /* File (OFile) */
   --color-file-bg: var(--color-surface-base);
   --color-file-border: var(--color-border-strong);
-  --color-file-hover-border: var(--color-primary-400);
+  --color-file-hover-border: var(--color-primary-500);
   --color-file-focus-border: var(--color-primary-500);
   --color-file-focus-ring: var(--color-focus-ring-accent);
   --color-file-disabled-bg: var(--color-surface-subtle);
@@ -753,8 +753,8 @@
   /* Date / Time / Color (ODate, OTime, OColor) — share input surface */
   --color-datepicker-bg: var(--color-surface-base);
   --color-datepicker-border: var(--color-border-default);
-  --color-datepicker-hover-border: var(--color-primary-300);
-  --color-datepicker-focus-border: var(--color-primary-300);
+  --color-datepicker-hover-border: var(--color-primary-500);
+  --color-datepicker-focus-border: var(--color-primary-500);
   --color-datepicker-focus-ring: var(--color-focus-ring-accent);
   --color-datepicker-disabled-bg: var(--color-surface-subtle);
   --color-datepicker-disabled-border: var(--color-border-default);
@@ -775,7 +775,7 @@
   --color-datepicker-day-selected-text: var(--color-white);
   /* Picker labels on the popup itself; primary-600 falls to 3.6:1 there under the lighter presets. */
   --color-datepicker-accent-text: var(--color-primary-700);
-  --color-datepicker-day-today-border: var(--color-primary-400);
+  --color-datepicker-day-today-border: var(--color-primary-500);
   --color-datepicker-day-outside-text: var(--color-text-disabled);
   --color-datepicker-day-disabled-text: var(--color-text-disabled);
   --color-datepicker-nav-hover-bg: var(--color-surface-accent-hover);
@@ -986,14 +986,14 @@
 
 /* Ingestion empty-state card icon accents (EmptyStateIngestionCard `iconVariant`).
    Same five palette values the card used to read from its own style block, named
-   so a utility can reach them. Fixed in both themes on purpose — they distinguish
-   ingestion paths, and hover repaints them with --color-primary-600 anyway. */
+   so a utility can reach them. Each is read on its own tint below; purple also
+   labels the header chips, so it is the one held to the text ratio. */
 :root {
   --color-ingest-accent-blue: var(--color-blue-500);
   --color-ingest-accent-teal: var(--color-teal-600);
-  --color-ingest-accent-purple: var(--color-purple-500);
-  --color-ingest-accent-amber: var(--color-amber-600);
-  --color-ingest-accent-orange: var(--color-orange-500);
+  --color-ingest-accent-purple: var(--color-purple-700);
+  --color-ingest-accent-amber: var(--color-amber-700);
+  --color-ingest-accent-orange: var(--color-orange-700);
 
   /* Tokens, not scoped CSS: scoped is unlayered and would beat `group-hover:`. */
   --color-ingest-tint-blue: color-mix(in srgb, var(--color-ingest-accent-blue) 12%, transparent);
@@ -1204,12 +1204,12 @@
   );
   --color-dag-node-generation-text: color-mix(
     in srgb,
-    var(--color-dag-node-generation) 70%,
+    var(--color-dag-node-generation) 60%,
     var(--color-text-heading)
   );
   --color-dag-node-embedding-text: color-mix(
     in srgb,
-    var(--color-dag-node-embedding) 70%,
+    var(--color-dag-node-embedding) 60%,
     var(--color-text-heading)
   );
   --color-dag-node-agent-text: color-mix(
@@ -1219,7 +1219,7 @@
   );
   --color-dag-node-tool-text: color-mix(
     in srgb,
-    var(--color-dag-node-tool) 70%,
+    var(--color-dag-node-tool) 50%,
     var(--color-text-heading)
   );
   --color-dag-node-chain-text: color-mix(
@@ -1229,7 +1229,7 @@
   );
   --color-dag-node-retriever-text: color-mix(
     in srgb,
-    var(--color-dag-node-retriever) 70%,
+    var(--color-dag-node-retriever) 50%,
     var(--color-text-heading)
   );
   --color-dag-node-task-text: color-mix(
@@ -1249,7 +1249,7 @@
   );
   --color-dag-node-rerank-text: color-mix(
     in srgb,
-    var(--color-dag-node-rerank) 70%,
+    var(--color-dag-node-rerank) 55%,
     var(--color-text-heading)
   );
   --color-dag-node-guardrail-text: color-mix(
@@ -1259,12 +1259,12 @@
   );
   --color-dag-node-default-text: color-mix(
     in srgb,
-    var(--color-dag-node-default) 70%,
+    var(--color-dag-node-default) 55%,
     var(--color-text-heading)
   );
   --color-dag-node-event-text: color-mix(
     in srgb,
-    var(--color-dag-node-event) 70%,
+    var(--color-dag-node-event) 45%,
     var(--color-text-heading)
   );
   --color-card-glass-tint-positive: color-mix(

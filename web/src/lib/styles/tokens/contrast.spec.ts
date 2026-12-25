@@ -27,16 +27,15 @@
  * NOT to add an exemption — an exemption is a claim that WCAG does not apply
  * to that pair, and `justifies every exemption` makes you name the clause.
  *
- * The two ratchets on the manifest only go down. `pending` records the colours
- * this repo already ships and has not fixed yet; adding one is taking on debt,
- * and the count is pinned so it can only be paid off.
+ * The ratchets on the manifest only go down. There is no way to record a colour
+ * that fails: every pair either clears its threshold or is exempt from it.
  *
  * WHAT THIS DOES NOT COVER, so the green tick is not read as more than it is:
  * only tokens whose name carries a foreground segment (FOREGROUND_SEGMENTS) are
- * candidates. That is ~456 of the ~999 tokens; the other ~543 are neither asserted
+ * candidates. That is ~531 of the ~1156 tokens; the other ~625 are neither asserted
  * nor recorded as debt — they are unexamined. Of the candidates, those whose root
- * is `pending` or `exempt` are skipped, so the suite asserts a threshold on roughly
- * a third of the token set. MIN_MATCHED pins that coverage so it cannot silently
+ * is `exempt` are skipped, so the suite asserts a threshold on well under half of
+ * the token set. MIN_MATCHED pins that coverage so it cannot silently
  * shrink; widening it is how coverage grows.
  *
  * See lib/styles/tokens/colorMath.ts for the resolver these cases run on.
@@ -77,14 +76,13 @@ const ASSISTANT_SYNTAX_ROLES = [
   "punct",
 ];
 
-/** Ratchets. Both only ever go down; see the module docstring. */
-const MAX_PENDING = 81;
+/** Ratchet. Only ever goes down; see the module docstring. */
 const MAX_EXEMPT = 38;
 /** Manifest entries on a bare alias, which are never judged. Only goes down. */
-const MAX_UNJUDGED = 7;
+const MAX_UNJUDGED = 6;
 
 /** Inverted ratchet on the completeness gate: a rename must fail, not shrink it. */
-const MIN_MATCHED = 456;
+const MIN_MATCHED = 531;
 
 /** An exemption must name the clause that makes WCAG not apply to the pair. */
 const EXEMPTION_CLAUSE = /1\.4\.3|1\.4\.11|disabled|decorative|inactive/;
@@ -128,6 +126,7 @@ const FOREGROUND_SEGMENTS = [
   // other segment reaches. Matching on `-color` itself is impossible: every token in the
   // system is prefixed `--color-`.
   "severity",
+  "ingest-accent",
 ];
 
 /** Of the matched tokens, the ones that are paint rather than a foreground. */
@@ -163,18 +162,7 @@ const NON_TEXT_SEGMENTS = [
   "chevron",
 ];
 
-/** Where the advisory report re-measures a failing foreground. */
-const REAL_SURFACES = [
-  "--color-surface-base",
-  "--color-surface-panel",
-  "--color-surface-subtle",
-  "--color-surface-chrome",
-  "--color-surface-chrome-deeper",
-  "--color-surface-overlay",
-  "--color-surface-chip",
-];
-
-const MINIMUMS: Record<Exclude<Category, "exempt" | "pending">, number> = {
+const MINIMUMS: Record<Exclude<Category, "exempt">, number> = {
   text: TEXT_MIN,
   "large-text": LARGE_TEXT_MIN,
   "non-text": NON_TEXT_MIN,
@@ -233,7 +221,7 @@ const rootOf = (name: string, scope: Map<string, string>): string => {
 const rootsIn = (scope: Map<string, string>): string[] =>
   CANDIDATES.filter((name) => rootOf(name, scope) === name);
 
-/** Theme-scoped entries win, so one theme can be pending while the other holds. */
+/** Theme-scoped entries win, so one theme can have a backdrop of its own. */
 const entriesFor = (fg: string, theme: "light" | "dark"): ContrastPair[] => {
   const scoped = CONTRAST_PAIRS.filter(
     (pair) => pair.fg === fg && (pair.themes ?? []).includes(theme),
@@ -277,26 +265,6 @@ const pairsFor = (fg: string, theme: "light" | "dark"): ContrastPair[] => {
 const describePair = (pair: ContrastPair, ratio: number, need: number): string =>
   `${pair.fg} on ${pair.bg ?? SURFACE_BASE}: ${ratio.toFixed(2)}:1 (need ${need})`;
 
-const advisory = (): string[] => {
-  const lines: string[] = [];
-  for (const theme of ["light", "dark"] as const) {
-    const scope = THEMES[theme];
-    for (const pair of CONTRAST_PAIRS) {
-      if (pair.category !== "pending") continue;
-      if (!(pair.themes ?? ["light", "dark"]).includes(theme)) continue;
-      const fg = resolveColor(pair.fg, scope);
-      if (!fg) continue;
-      const measured = REAL_SURFACES.map((surface) => {
-        const bg = resolveColor(surface, scope);
-        if (!bg) return `${surface}=?`;
-        return `${surface.replace("--color-surface-", "")}=${contrastRatio(composite(fg, bg), bg).toFixed(2)}`;
-      });
-      lines.push(`${theme} ${pair.fg}: ${measured.join(" ")}`);
-    }
-  }
-  return lines;
-};
-
 describe("design token contrast", () => {
   // Guards every case below: on an empty or collapsed token set they would all
   // pass over nothing, and the suite would report a green accessibility audit.
@@ -333,11 +301,6 @@ describe("design token contrast", () => {
       .filter((pair) => (resolveColor(pair.bg as string, THEMES.dark)?.a ?? 1) < 1)
       .map((pair) => pair.fg);
     expect(untranslucent).toEqual([]);
-
-    const unjustified = CONTRAST_PAIRS.filter((pair) => pair.category === "pending")
-      .filter((pair) => pair.issue === undefined)
-      .map((pair) => pair.fg);
-    expect(unjustified).toEqual([]);
 
     // rootOf folds a bare alias of another candidate into its target, so an
     // entry on such a token is never judged. Ratcheted: it can only go down.
@@ -409,17 +372,6 @@ describe("design token contrast", () => {
       .filter((pair) => !EXEMPTION_CLAUSE.test(pair.why))
       .map((pair) => `${pair.fg}: ${pair.why}`);
     expect(offenders).toEqual([]);
-  });
-
-  it("holds no more than the recorded number of pending pairs", () => {
-    const report = ["contrast advisory — pending pairs on the real surfaces:", ...advisory()];
-    console.info(report.join("\n"));
-    // vitest.config.ts returns false from onConsoleLog, so the line above is
-    // swallowed on every run; CONTRAST_ADVISORY=1 is the way to actually read it.
-    if (process.env.CONTRAST_ADVISORY) process.stdout.write(`${report.join("\n")}\n`);
-    expect(CONTRAST_PAIRS.filter((pair) => pair.category === "pending").length).toBeLessThanOrEqual(
-      MAX_PENDING,
-    );
   });
 
   it("holds no more than the recorded number of exempt pairs", () => {

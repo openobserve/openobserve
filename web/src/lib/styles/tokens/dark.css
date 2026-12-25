@@ -116,7 +116,7 @@
   --color-syntax-number: #79c0ff;
   --color-syntax-string: #a5d6ff;
   --color-syntax-builtin: #ffa657;
-  --color-syntax-comment: #8b949e;
+  --color-syntax-comment: #8d96a0;
   --color-syntax-tag: #7ee787;
   --color-syntax-bullet: #f2cc60;
   --color-syntax-addition-fg: #aff5b4;
@@ -188,7 +188,7 @@
   /* secondary (darkened surface) */
   --color-button-secondary: var(--color-surface-overlay);
   --color-button-secondary-foreground: var(--color-text-heading);
-  --color-button-secondary-border: var(--color-border-subtle, rgba(255, 255, 255, 0.12));
+  --color-button-secondary-border: var(--color-border-control);
   --color-button-secondary-hover: var(--color-surface-accent-hover);
   --color-button-secondary-active: var(--color-surface-accent-active);
   --color-button-secondary-disabled: var(--color-surface-overlay);
@@ -276,10 +276,11 @@
   --color-field-list-actions-bg: var(--color-surface-subtle);
   --color-field-list-expansion-bg: var(--color-surface-subtle);
 
-  /* Badge — tokens that change on dark backgrounds */
+  /* Badge — tokens that change on dark backgrounds. The brightened solid fills are too
+     light for a white label, so they carry the dark one. */
   /* default: brighten bg for contrast against dark panel backgrounds (grey-700 blends into grey-900) */
   --color-badge-default-solid-bg: var(--color-grey-500);
-  --color-badge-default-solid-text: var(--color-grey-100);
+  --color-badge-default-solid-text: var(--color-white);
   --color-badge-default-ol-border: var(--color-grey-500);
   --color-badge-default-ol-text: var(--color-grey-300);
   --color-badge-default-soft-bg: var(--color-grey-800);
@@ -287,6 +288,8 @@
 
   /* primary: brighten solid bg in dark mode — primary-600 on primary-800 (active tab) has near-zero contrast */
   --color-badge-primary-solid-bg: var(--color-primary-400);
+  --color-badge-primary-solid-text: var(--color-grey-900);
+  --color-badge-primary-ol-border: var(--color-primary-400);
   --color-badge-primary-ol-text: var(--color-primary-300);
   --color-badge-primary-soft-bg: var(--color-primary-900);
   --color-badge-primary-soft-text: var(--color-primary-300);
@@ -294,7 +297,10 @@
   /* Keyboard-shortcut cheatsheet — reversed dark tint */
   --color-shortcut-highlight-bg: var(--color-primary-900);
 
-  /* success: solid unchanged; outline text brightened (700 too dark on dark bg) */
+  /* success: brighten solid bg and outline for dark mode */
+  --color-badge-success-solid-bg: var(--color-success-500);
+  --color-badge-success-solid-text: var(--color-grey-900);
+  --color-badge-success-ol-border: var(--color-success-500);
   --color-badge-success-ol-text: var(--color-success-500);
   --color-badge-success-soft-bg: color-mix(in srgb, var(--color-success-500) 15%, transparent);
   --color-badge-success-soft-text: var(--color-success-500);
@@ -307,7 +313,7 @@
      screen. Whatever needs to stay amber here does it on the icon. */
   --color-badge-warning-quiet-bg: var(--color-grey-800);
   --color-badge-warning-quiet-text: var(--color-grey-300);
-  --color-badge-warning-quiet-border: var(--color-grey-700);
+  --color-badge-warning-quiet-border: var(--color-grey-500);
   --color-badge-warning-soft-bg: color-mix(in srgb, var(--color-warning-400) 15%, transparent);
   --color-badge-warning-soft-text: var(--color-warning-400);
 
@@ -336,36 +342,47 @@
 
   /* teal: brighten solid bg and outline for dark mode */
   --color-badge-teal-solid-bg: var(--color-teal-400);
+  --color-badge-teal-solid-text: var(--color-grey-900);
+  --color-badge-teal-ol-border: var(--color-teal-500);
   --color-badge-teal-ol-text: var(--color-teal-300);
   --color-badge-teal-soft-bg: color-mix(in srgb, var(--color-teal-400) 15%, transparent);
   --color-badge-teal-soft-text: var(--color-teal-400);
 
   /* orange: brighten solid bg and outline for dark mode */
   --color-badge-orange-solid-bg: var(--color-orange-400);
+  --color-badge-orange-solid-text: var(--color-grey-900);
+  --color-badge-orange-ol-border: var(--color-orange-500);
   --color-badge-orange-ol-text: var(--color-orange-300);
   --color-badge-orange-soft-bg: color-mix(in srgb, var(--color-orange-400) 15%, transparent);
   --color-badge-orange-soft-text: var(--color-orange-400);
 
   /* lime: brighten solid bg and outline for dark mode */
   --color-badge-lime-solid-bg: var(--color-lime-400);
+  --color-badge-lime-solid-text: var(--color-grey-900);
+  --color-badge-lime-ol-border: var(--color-lime-500);
   --color-badge-lime-ol-text: var(--color-lime-300);
   --color-badge-lime-soft-bg: color-mix(in srgb, var(--color-lime-400) 15%, transparent);
   --color-badge-lime-soft-text: var(--color-lime-400);
 
   /* amber: brighten solid bg and outline for dark mode */
   --color-badge-amber-solid-bg: var(--color-amber-400);
+  --color-badge-amber-solid-text: var(--color-grey-900);
+  --color-badge-amber-ol-border: var(--color-amber-500);
   --color-badge-amber-ol-text: var(--color-amber-300);
   --color-badge-amber-soft-bg: color-mix(in srgb, var(--color-amber-400) 15%, transparent);
   --color-badge-amber-soft-text: var(--color-amber-400);
 
   /* cyan: brighten solid bg and outline for dark mode */
   --color-badge-cyan-solid-bg: var(--color-cyan-400);
+  --color-badge-cyan-solid-text: var(--color-grey-900);
+  --color-badge-cyan-ol-border: var(--color-cyan-500);
   --color-badge-cyan-ol-text: var(--color-cyan-300);
   --color-badge-cyan-soft-bg: color-mix(in srgb, var(--color-cyan-400) 15%, transparent);
   --color-badge-cyan-soft-text: var(--color-cyan-400);
 
   /* blue: brighten solid bg and outline for dark mode */
   --color-badge-blue-solid-bg: var(--color-blue-400);
+  --color-badge-blue-solid-text: var(--color-grey-900);
   --color-badge-blue-ol-text: var(--color-blue-300);
   --color-badge-blue-soft-bg: color-mix(in srgb, var(--color-blue-400) 15%, transparent);
   --color-badge-blue-soft-text: var(--color-blue-400);
@@ -377,11 +394,13 @@
 
   /* purple (solid/soft variants): brighten for dark mode */
   --color-badge-purple-solid-bg: var(--color-purple-400);
+  --color-badge-purple-solid-text: var(--color-grey-900);
   --color-badge-purple-soft-bg: color-mix(in srgb, var(--color-purple-400) 15%, transparent);
   --color-badge-purple-soft-text: var(--color-purple-400);
 
   /* indigo: brighten solid bg and outline for dark mode */
   --color-badge-indigo-solid-bg: var(--color-indigo-400);
+  --color-badge-indigo-solid-text: var(--color-grey-900);
   --color-badge-indigo-ol-text: var(--color-indigo-300);
   --color-badge-indigo-soft-bg: color-mix(in srgb, var(--color-indigo-400) 15%, transparent);
   --color-badge-indigo-soft-text: var(--color-indigo-400);
@@ -390,6 +409,7 @@
   --color-button-ghost-warning-text: var(--color-warning-400);
   --color-button-outline-warning-text: var(--color-warning-400);
   --color-button-outline-warning-border: var(--color-warning-500);
+  --color-button-warning-border: var(--color-warning-400);
 
   /* Button — pending (dark keeps the deeper amber-500 fill) */
   --color-button-pending-bg: var(--color-amber-500);
@@ -403,6 +423,7 @@
 
   /* RefreshButton — staleness dot (slightly muted in dark mode) */
   --color-refresh-dot-stale: var(--color-warning-500);
+  --color-refresh-dot-fresh: var(--color-success-500);
   --color-refresh-dot-critical: var(--color-error-400);
 
   /* Input (OInput, OTextarea) — bg matches the surface the field sits on
@@ -457,6 +478,7 @@
   /* Checkbox (OCheckbox) */
   --color-checkbox-bg: var(--color-surface-panel);
   --color-checkbox-border: var(--color-border-strong);
+  --color-checkbox-hover-border: var(--color-primary-400);
   /* The primary button's fill, so the white tick clears 4.5:1. */
   --color-checkbox-checked-bg: var(--color-button-primary);
   --color-checkbox-checked-border: var(--color-button-primary);
@@ -471,6 +493,7 @@
 
   /* Radio (ORadio) */
   --color-radio-bg: var(--color-surface-panel);
+  --color-radio-hover-border: var(--color-primary-600);
   --color-radio-checked-border: var(--color-primary-500);
   --color-radio-checked-dot: var(--color-primary-500);
   --color-radio-disabled-bg: var(--color-surface-subtle);
@@ -484,10 +507,13 @@
   --color-slider-disabled-track: var(--color-grey-800);
   --color-slider-disabled-track-fill: var(--color-grey-700);
   --color-slider-disabled-thumb: var(--color-grey-600);
+  --color-slider-error-text: var(--color-error-400);
+  --color-option-group-error-text: var(--color-error-400);
 
   /* File (OFile) */
   --color-file-bg: var(--color-surface-panel);
   --color-file-border: var(--color-border-strong);
+  --color-file-hover-border: var(--color-primary-400);
   --color-file-disabled-bg: var(--color-surface-subtle);
   --color-file-disabled-border: var(--color-border-default);
   --color-file-error-text: var(--color-error-400);
@@ -502,12 +528,14 @@
   /* Date / Time / Color (ODate, OTime, OColor) */
   --color-datepicker-bg: var(--color-surface-panel);
   --color-datepicker-border: var(--color-border-strong);
+  --color-datepicker-hover-border: var(--color-primary-300);
+  --color-datepicker-focus-border: var(--color-primary-300);
   --color-datepicker-disabled-bg: var(--color-surface-subtle);
   --color-datepicker-disabled-border: var(--color-border-default);
   --color-datepicker-error-text: var(--color-error-400);
   --color-datepicker-error-border: var(--color-error-400);
-  --color-datepicker-segment-focus-bg: var(--color-primary-500);
-  --color-datepicker-segment-focus-text: var(--color-white);
+  --color-datepicker-segment-focus-bg: var(--color-button-primary);
+  --color-datepicker-segment-focus-text: var(--color-button-primary-foreground);
   /* DatePicker calendar popup */
   --color-datepicker-popup-bg: var(--color-surface-overlay);
   --color-datepicker-popup-border: var(--color-border-default);
@@ -561,10 +589,9 @@
   --color-timeline-dot-destructive: var(--color-error-500);
   --color-timeline-dot-info: var(--color-primary-600);
   --color-timeline-dot-muted: var(--color-grey-500);
+  --color-thread-tool-link: var(--color-primary-500);
 
   /* Stepper */
-  --color-stepper-indicator-active: var(--color-primary-500);
-  --color-stepper-indicator-done: var(--color-primary-500);
   --color-stepper-connector-done: var(--color-primary-700);
   --color-stepper-trigger-hover: var(--color-surface-subtle-hover);
 
@@ -590,6 +617,7 @@
   --color-progress-bar-danger: var(--color-error-500);
   --color-progress-bar-neutral: var(--color-grey-500);
   --color-progress-bar-track: var(--color-grey-700);
+  --color-progress-bar-label: var(--color-grey-900);
 
   /* Drill down comparison series — one step lighter to hold contrast on dark surfaces */
   --color-drilldown-baseline: var(--color-blue-500);
@@ -797,7 +825,7 @@
   --color-label-chip-hex-bg: #3d3223;
   --color-label-chip-hex-text: #f7de8b;
   --color-label-chip-ts-bg: #2f2936;
-  --color-label-chip-ts-text: #a571e6;
+  --color-label-chip-ts-text: #b388eb;
   --color-label-chip-id-bg: #1d3838;
   --color-label-chip-id-text: #9bddd6;
   --color-label-chip-email-bg: #402929;
@@ -905,7 +933,7 @@
   --color-card-glass-solid: var(--color-surface-base);
   --color-error-tag-bg: #681a1a;
   --color-error-tag-text: #f9cbcb;
-  --color-focus-ring: #3a4180;
+  --color-focus-ring: #626bbd;
   --color-gray: #868a91;
   --color-hover-gray: color-mix(in srgb, var(--color-theme-accent) 8%, rgb(38, 38, 38));
   --color-hover-shadow: rgba(0, 0, 0, 0.6);
@@ -964,7 +992,7 @@
   --color-field-type-boolean-bg: #5e3838; /* red family (cf. method chip) */
   --color-field-type-boolean-text: #f2b1aa;
   --color-field-type-float-bg: #2f2936; /* purple family (cf. ts chip) */
-  --color-field-type-float-text: #a571e6;
+  --color-field-type-float-text: #b388eb;
   --color-field-type-number-bg: #3d3223; /* amber family (cf. hex chip) */
   --color-field-type-number-text: #f7de8b;
   --color-field-type-string-bg: #253627; /* green family (cf. ip chip) */
@@ -1023,7 +1051,7 @@
 
   /* Solid stays saturated in dark too — it is the one thing on the chart that
      must not recede. A step lighter than light mode so it lifts off the dark
-     surface instead of sinking into it. */
+     surface instead of sinking into it, which is why its label is the dark one. */
   --color-schedule-band-1-solid-bg: var(--color-blue-500);
   --color-schedule-band-1-border: var(--color-blue-400);
   --color-schedule-band-2-solid-bg: var(--color-purple-500);
@@ -1032,11 +1060,11 @@
   --color-schedule-band-3-border: var(--color-teal-400);
   --color-schedule-band-4-solid-bg: var(--color-amber-500);
   --color-schedule-band-4-border: var(--color-amber-400);
-  --color-schedule-band-5-solid-bg: var(--color-indigo-500);
+  --color-schedule-band-5-solid-bg: var(--color-indigo-400);
   --color-schedule-band-5-border: var(--color-indigo-400);
   --color-schedule-band-6-solid-bg: var(--color-cyan-500);
   --color-schedule-band-6-border: var(--color-cyan-400);
-  --color-schedule-band-solid-text: var(--color-white);
+  --color-schedule-band-solid-text: var(--color-grey-900);
 
   --color-schedule-gap-bg: color-mix(in srgb, var(--color-error-500) 15%, transparent);
   --color-schedule-gap-border: var(--color-error-400);
@@ -1045,7 +1073,14 @@
   /* Misc dark overrides. */
   --color-cancel-query-bg: #7a3838;
   --color-highlight-bg: #747474;
-  --color-icon-color: #5e5e5e;
+  --color-icon-color: #6e6e6e;
+  --color-ingest-accent-purple: var(--color-purple-400);
+  --color-ingest-accent-amber: var(--color-amber-600);
+  --color-ingest-accent-orange: var(--color-orange-500);
+  --color-lang-sql-text: #8d77ff;
+  --color-lang-vrl-text: #f59e0b;
+  --color-lang-promql-text: #10b981;
+  --color-promo-webinar-accent-text: var(--color-amber-400);
 
   /* eslint-disable local/no-hardcoded-px -- optical: the 1px contact shadow must stay one device pixel */
   --shadow-ai-focus:

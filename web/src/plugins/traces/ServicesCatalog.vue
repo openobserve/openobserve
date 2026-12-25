@@ -30,6 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OSelect
           :model-value="streamFilter"
           :options="availableStreams.map((s) => ({ label: raw(s), value: s }))"
+          :aria-label="t('search.selectStream')"
           labelKey="label"
           valueKey="value"
           class="rounded-default w-full"
