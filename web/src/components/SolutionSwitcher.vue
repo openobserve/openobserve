@@ -78,7 +78,7 @@ function switchTo(solution: (typeof SOLUTIONS)[0]) {
         size="sm"
         :icon-left="current.icon"
         icon-right="expand-more"
-        class="font-semibold tracking-tight max-xl:max-w-full max-xl:min-w-0"
+        class="font-semibold tracking-tight max-xl:max-w-full max-xl:min-w-0 max-[25rem]:px-2!"
         data-test="solution-switcher"
         @blur="tooltipMuted = false"
         @mouseleave="tooltipMuted = false"

@@ -241,7 +241,9 @@ const openSelected = () => {
         })
       }}
     </span>
-    <span v-else class="font-bold" data-test="header-starter-packs-count">{{ notSetUp }}</span>
+    <span v-else class="font-bold max-[25rem]:hidden" data-test="header-starter-packs-count">{{
+      notSetUp
+    }}</span>
   </OButton>
 
   <ODialog
