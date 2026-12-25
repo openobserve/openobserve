@@ -51,12 +51,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Category strip + global search -->
         <div
           v-if="categoryOptions.length > 0"
-          class="border-border-default flex items-center gap-3 border-b px-4 py-2"
+          class="border-border-default flex items-center gap-3 border-b px-4 py-2 max-md:flex-wrap max-md:gap-2"
         >
           <OTabs
             :model-value="searchActive ? '' : (selectedCategory ?? '')"
             dense
-            class="min-w-0 flex-1"
+            class="min-w-0 flex-1 max-md:basis-full"
             @update:model-value="onCategoryTabChange"
           >
             <OTab
@@ -78,7 +78,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             width="md"
             clearable
             :placeholder="t('correlation.searchGroupsPlaceholder')"
-            class="shrink-0"
+            class="shrink-0 max-md:w-full"
           >
             <template #icon-left><OIcon name="search" size="sm" /></template>
           </OInput>
@@ -88,7 +88,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div v-if="visibleGroups.length > 0" class="w-full overflow-x-hidden">
           <!-- One heading row names the columns, so a group row carries no label of its own. -->
           <div
-            class="text-text-secondary border-border-default grid grid-cols-[12.5rem_1fr_2rem] gap-4 border-b px-4 py-2 text-xs font-medium"
+            class="text-text-secondary border-border-default grid grid-cols-[12.5rem_1fr_2rem] gap-4 border-b px-4 py-2 text-xs font-medium max-md:hidden"
           >
             <span>{{ t("common.name") }}</span>
             <span>{{ t("correlation.fieldNamesColumn") }}</span>

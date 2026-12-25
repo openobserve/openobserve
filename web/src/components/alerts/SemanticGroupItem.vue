@@ -19,7 +19,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     class="semantic-group-item border-border-default w-full max-w-full border-b px-4 py-3 last:border-b-0"
   >
     <OForm :form="form">
-      <div class="grid w-full grid-cols-[12.5rem_1fr_2rem] items-start gap-4 overflow-hidden">
+      <div
+        class="grid w-full grid-cols-[12.5rem_1fr_2rem] items-start gap-4 overflow-hidden max-md:grid-cols-[1fr_2rem] max-md:gap-2"
+      >
         <!-- Left Column: Display Name only (ID is internal/read-only) -->
         <div class="flex min-w-0 flex-col justify-center gap-1">
           <div class="input-wrapper">
@@ -48,7 +50,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <!-- Right Column: Field Names spanning both rows -->
-        <div class="flex h-full min-w-0 flex-col overflow-hidden">
+        <div
+          class="flex h-full min-w-0 flex-col overflow-hidden max-md:order-last max-md:col-span-full"
+        >
           <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
             <OFormTagInput
               name="fields"
