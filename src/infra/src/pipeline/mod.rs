@@ -261,7 +261,7 @@ pub async fn get_ref_primary(pipeline_id: &str) -> Result<Option<PipelineRef>> {
     CLIENT.get_ref(pipeline_id).await
 }
 
-/// User pipelines across orgs as (scheduled, real-time); evaluation pipelines are system-made.
+/// Enabled user pipelines across orgs as (scheduled, real-time); evaluation ones are system-made.
 pub async fn count_user_pipelines(
     db: &sea_orm::DatabaseConnection,
 ) -> std::result::Result<(u64, u64), sea_orm::DbErr> {
@@ -269,7 +269,8 @@ pub async fn count_user_pipelines(
     let rows = db
         .query_all(sea_orm::Statement::from_string(
             db.get_database_backend(),
-            "SELECT source_type, COUNT(*) AS n FROM pipeline WHERE kind = 'user' GROUP BY source_type",
+            "SELECT source_type, COUNT(*) AS n FROM pipeline \
+             WHERE kind = 'user' AND enabled = true GROUP BY source_type",
         ))
         .await?;
     let (mut scheduled, mut realtime) = (0, 0);
@@ -407,15 +408,18 @@ mod tests {
     use sea_orm::{ConnectionTrait, Database};
 
     #[tokio::test]
-    async fn user_pipelines_count_per_source_without_evaluation_ones() {
+    async fn enabled_user_pipelines_count_per_source() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared("CREATE TABLE pipeline (id TEXT, source_type TEXT, kind TEXT)")
-            .await
-            .unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE pipeline (id TEXT, source_type TEXT, kind TEXT, enabled BOOLEAN)",
+        )
+        .await
+        .unwrap();
         assert_eq!(super::count_user_pipelines(&db).await, Ok((0, 0)));
         db.execute_unprepared(
-            "INSERT INTO pipeline VALUES ('a', 'scheduled', 'user'), ('b', 'realtime', 'user'), \
-             ('c', 'realtime', 'user'), ('d', 'realtime', 'evaluation')",
+            "INSERT INTO pipeline VALUES ('a', 'scheduled', 'user', true), \
+             ('b', 'realtime', 'user', true), ('c', 'realtime', 'user', true), \
+             ('d', 'realtime', 'evaluation', true), ('e', 'scheduled', 'user', false)",
         )
         .await
         .unwrap();

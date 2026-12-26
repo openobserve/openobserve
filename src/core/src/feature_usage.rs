@@ -18,22 +18,12 @@
 use std::{collections::HashMap, time::Duration};
 
 use config::{
-    META_ORG_ID, SIZE_IN_MB, get_config, ider,
-    meta::{
-        search::{Request, SearchEventType},
-        self_reporting::{
-            feature_usage::FeatureUsage,
-            usage::{
-                RunOutcome, TRIGGERS_STREAM, TriggerDataType, USER_SOURCED_STREAM_NAMES,
-                is_feature_writer_stream, normalize_outcome,
-            },
-        },
-        stream::StreamType,
+    META_ORG_ID, SIZE_IN_MB, get_config,
+    meta::self_reporting::{
+        feature_usage::FeatureUsage,
+        usage::{USER_SOURCED_STREAM_NAMES, is_feature_writer_stream},
     },
-    utils::{
-        json,
-        time::{hour_micros, now_micros},
-    },
+    utils::{json, time::now_micros},
 };
 use infra::{
     cache::stats,
@@ -49,10 +39,8 @@ use infra::{
     },
 };
 use openobserve_synthetics::{RESULTS_STREAM, STEP_RESULTS_STREAM};
-use sea_orm::{Condition, DatabaseConnection};
+use sea_orm::{ColumnTrait, Condition, DatabaseConnection, DbErr};
 use serde::{Deserialize, Serialize};
-
-use crate::search::{self as SearchService, gate, input::SearchInput};
 
 const STORE_KEY: &str = "feature_usage";
 /// How long a result is reused, and the window the `_24h` counts cover.
@@ -61,10 +49,6 @@ const DAY_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
 const COUNT_BUDGET: Duration = Duration::from_secs(60);
 /// How long other queriers wait for the one that recounts; past it, the next one tries.
 const CLAIM_MICROS: i64 = 10 * 60 * 1_000_000;
-/// Far above the number of (module, is_realtime, status) groups; the default size is 10.
-const MAX_RUN_GROUPS: i64 = 1000;
-/// Streams asked per ingested-size query, which keeps each one an index lookup.
-const INGESTED_BATCH: usize = 500;
 
 /// The installation's result, one row in the meta store that every querier sends.
 #[derive(Debug, Serialize, Deserialize)]
@@ -136,99 +120,6 @@ impl Ingested {
         usage.set("logs_ingested_mb_24h", mb(self.logs));
         usage.set("metrics_ingested_mb_24h", mb(self.metrics));
         usage.set("traces_ingested_mb_24h", mb(self.traces));
-    }
-}
-
-#[derive(Debug, Default, PartialEq)]
-struct Runs {
-    total: u64,
-    errors: u64,
-}
-
-impl Runs {
-    fn add(&mut self, outcome: &RunOutcome, runs: u64) {
-        self.total += runs;
-        if *outcome == RunOutcome::Error {
-            self.errors += runs;
-        }
-    }
-}
-
-#[derive(Debug, Default, PartialEq)]
-struct RunCounts {
-    alerts: Runs,
-    alert_firings: u64,
-    pipelines: Runs,
-    reports: Runs,
-    slos: Runs,
-    synthetics: u64,
-}
-
-impl RunCounts {
-    fn from_rows(rows: &[json::Value]) -> Self {
-        let mut counts = Self::default();
-        for row in rows {
-            let Ok(module) = json::from_value::<TriggerDataType>(row["module"].clone()) else {
-                continue;
-            };
-            let status = row["status"].as_str().unwrap_or_default();
-            let Some(outcome) = normalize_outcome(status, &module, None) else {
-                continue;
-            };
-            let runs = row["runs"].as_u64().unwrap_or_default();
-            counts.add(&module, row["is_realtime"] == true, &outcome, runs);
-        }
-        counts
-    }
-
-    fn add(&mut self, module: &TriggerDataType, realtime: bool, outcome: &RunOutcome, runs: u64) {
-        if matches!(outcome, RunOutcome::Skipped | RunOutcome::AckEvent) {
-            return;
-        }
-        match module {
-            TriggerDataType::Alert
-            | TriggerDataType::CompositeAlert
-            | TriggerDataType::AnomalyDetection => {
-                if outcome.is_firing() {
-                    self.alert_firings += runs;
-                }
-                // A real-time alert writes no row when it evaluates without firing.
-                if !realtime {
-                    self.alerts.add(outcome, runs);
-                }
-            }
-            TriggerDataType::DerivedStream => self.pipelines.add(outcome, runs),
-            TriggerDataType::Report | TriggerDataType::CachedReport => {
-                self.reports.add(outcome, runs)
-            }
-            // A failed SLO run is recorded as `notify_failed`.
-            TriggerDataType::Slo if *outcome == RunOutcome::NotifyFailed => {
-                self.slos.add(&RunOutcome::Error, runs)
-            }
-            TriggerDataType::Slo => self.slos.add(outcome, runs),
-            // Its error rows report a check that could not run, some without any job.
-            TriggerDataType::Synthetics if *outcome == RunOutcome::Error => (),
-            TriggerDataType::Synthetics => self.synthetics += runs,
-            TriggerDataType::Backfill
-            | TriggerDataType::AnomalyDetectionTraining
-            | TriggerDataType::SloBackfill
-            | TriggerDataType::AlertCalibration
-            | TriggerDataType::TelemetryAdvisor => (),
-        }
-    }
-
-    fn set_on(&self, usage: &mut FeatureUsage) {
-        for (feature, runs) in [
-            ("alert", &self.alerts),
-            ("pipeline", &self.pipelines),
-            ("report", &self.reports),
-            ("slo", &self.slos),
-        ] {
-            usage.set(format!("num_{feature}_runs_24h"), runs.total);
-            usage.set(format!("num_{feature}_run_errors_24h"), runs.errors);
-        }
-        usage.set("num_alert_firings_24h", self.alert_firings);
-        usage.set("num_synthetics_runs_24h", self.synthetics);
     }
 }
 
@@ -304,12 +195,8 @@ async fn count_all(now: i64) -> HashMap<String, json::Value> {
     count_tables(&mut usage, db, now).await;
     #[cfg(feature = "enterprise")]
     count_enterprise(&mut usage, db, since).await;
-    if let Some(ingested) = usage.in_time("ingested size", sum_ingested(now)).await {
+    if let Some(ingested) = usage.in_time("ingested size", sum_ingested(db, now)).await {
         ingested.set_on(&mut usage);
-    }
-    // Last, so a slow search cannot use up the time of the other counts.
-    if let Some(runs) = usage.in_time("run counts", count_runs(since, now)).await {
-        runs.set_on(&mut usage);
     }
     usage.into_fields()
 }
@@ -336,16 +223,20 @@ async fn count_tables(usage: &mut FeatureUsage, db: &DatabaseConnection, now: i6
     usage.count("num_rum_funnels", count_rows::<rum_pa_funnels::Entity>(db, every())).await;
     usage.count("num_rum_named_events", count_rows::<rum_pa_named_events::Entity>(db, every())).await;
     usage.count("num_public_dashboards", public_dashboards::count_published(db, now)).await;
-    usage.count("num_composite_alerts", count_rows::<alert_composites::Entity>(db, every())).await;
-    usage.count("num_reports", count_rows::<reports::Entity>(db, every())).await;
-    usage.count("num_slos", count_rows::<slos::Entity>(db, every())).await;
-    usage.count("num_synthetics_checks", count_rows::<synthetics_checks::Entity>(db, every())).await;
+    usage.count("num_composite_alerts", count_rows::<alert_composites::Entity>(db, only_enabled(alert_composites::Column::Enabled))).await;
+    usage.count("num_reports", count_rows::<reports::Entity>(db, only_enabled(reports::Column::Enabled))).await;
+    usage.count("num_slos", count_rows::<slos::Entity>(db, only_enabled(slos::Column::Enabled))).await;
+    usage.count("num_synthetics_checks", count_rows::<synthetics_checks::Entity>(db, only_enabled(synthetics_checks::Column::Enabled))).await;
     usage.count("num_status_pages", count_rows::<status_pages::Entity>(db, every())).await;
     let pipelines = infra::pipeline::count_user_pipelines(db);
     if let Some((scheduled, realtime)) = usage.in_time("pipelines", pipelines).await {
         usage.set("num_scheduled_pipelines", scheduled);
         usage.set("num_realtime_pipelines", realtime);
     }
+}
+
+fn only_enabled(enabled: impl ColumnTrait) -> Condition {
+    Condition::all().add(enabled.eq(true))
 }
 
 /// Sets what only this crate can check; o2-enterprise counts the rest.
@@ -370,10 +261,12 @@ async fn count_enterprise(usage: &mut FeatureUsage, db: &DatabaseConnection, sin
     o2_enterprise::enterprise::feature_usage::count(usage, db, since).await;
 }
 
-/// The last 24 complete hours that ended an hour ago, by when files of that time are registered.
-fn ingested_window(now: i64) -> (i64, i64) {
-    let end = now - now % hour_micros(1) - hour_micros(1);
-    (end - DAY_MICROS, end)
+/// A stream's recent `bytes` as a daily average; `oldest` is the oldest data time among them.
+fn daily_bytes(bytes: i64, oldest: i64, now: i64) -> i64 {
+    let yesterday = now - now % DAY_MICROS - DAY_MICROS;
+    // Until the first stats scan after midnight UTC, the recent files start a day earlier.
+    let days = (now - oldest.min(yesterday)) as f64 / DAY_MICROS as f64;
+    (bytes as f64 / days).ceil() as i64
 }
 
 /// Whether users sent this `org/type/name` stream, and OpenObserve did not write it.
@@ -389,56 +282,22 @@ fn is_sent_by_users(key: &str) -> bool {
         && !(stream_type == "metrics" && name.starts_with(SERVICE_GRAPH_METRICS_PREFIX))
 }
 
-/// Any failed batch is an error, never a low sum.
-async fn sum_ingested(now: i64) -> Result<Ingested, anyhow::Error> {
-    if !stats::is_loaded() {
-        anyhow::bail!("stream stats are not loaded");
-    }
-    let window = ingested_window(now);
-    let streams: Vec<String> = stats::newest_times()
-        .filter(|(key, newest)| *newest >= window.0 && is_sent_by_users(key))
-        .map(|(key, _)| key)
-        .collect();
+/// Data dated since yesterday 00:00 UTC, as an average per day.
+async fn sum_ingested(db: &DatabaseConnection, now: i64) -> Result<Ingested, DbErr> {
     let mut ingested = Ingested::default();
-    for batch in streams.chunks(INGESTED_BATCH) {
-        for (stream, bytes) in file_list::ingested_bytes(batch, window).await? {
-            ingested.add(&stream, bytes);
+    for (stream, oldest, bytes) in file_list::recent_sizes(db).await? {
+        if is_sent_by_users(&stream) {
+            ingested.add(&stream, daily_bytes(bytes, oldest, now));
         }
     }
     Ok(ingested)
 }
 
-/// This region's runs in `since..now`; a partial or refused search is an error, never a low count.
-async fn count_runs(since: i64, now: i64) -> Result<RunCounts, anyhow::Error> {
-    let schema = infra::schema::get_cache(META_ORG_ID, TRIGGERS_STREAM, StreamType::Logs).await?;
-    if schema.is_empty() {
-        return Ok(RunCounts::default());
-    }
-    gate::check_search_allowed(META_ORG_ID, Some((TRIGGERS_STREAM, StreamType::Logs)))?;
-    let sql = format!(
-        "SELECT module, is_realtime, status, count(*) AS runs FROM \"{TRIGGERS_STREAM}\" \
-         GROUP BY module, is_realtime, status"
-    );
-    let req = Request::new(sql, since, now)
-        .with_size(MAX_RUN_GROUPS)
-        .with_timeout(COUNT_BUDGET.as_secs() as i64)
-        .with_search_type(SearchEventType::Other)
-        .with_regions(vec!["local".to_string()], vec!["local".to_string()]);
-    let input = SearchInput::internal(ider::ksuid(), META_ORG_ID, StreamType::Logs, req);
-    let resp = SearchService::search_by_partitions(input).await?;
-    if resp.is_partial {
-        anyhow::bail!("partial search: {}", resp.function_error.join(", "));
-    }
-    Ok(RunCounts::from_rows(&resp.hits))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use sea_orm::{ConnectionTrait, Database};
 
-    fn row(module: &str, is_realtime: bool, status: &str, runs: u64) -> json::Value {
-        json::json!({"module": module, "is_realtime": is_realtime, "status": status, "runs": runs})
-    }
+    use super::*;
 
     #[test]
     fn a_result_is_current_for_a_day() {
@@ -496,10 +355,19 @@ mod tests {
     }
 
     #[test]
-    fn the_ingested_window_is_24_complete_hours_that_ended_an_hour_ago() {
-        let hour = hour_micros(1);
-        for now in [100 * hour, 100 * hour + 1, 101 * hour - 1] {
-            assert_eq!(ingested_window(now), (75 * hour, 99 * hour));
+    fn recent_bytes_become_a_daily_average() {
+        let hour = DAY_MICROS / 24;
+        let yesterday = 9 * DAY_MICROS;
+        for (bytes, oldest, now, expected) in [
+            (2400, yesterday, 10 * DAY_MICROS, 2400),
+            (3600, yesterday, 10 * DAY_MICROS + 12 * hour, 2400),
+            // A stream that started today is still spread over the whole window.
+            (3600, 10 * DAY_MICROS, 10 * DAY_MICROS + 12 * hour, 2400),
+            // Just after midnight the last scan still covers the day before yesterday.
+            (4800, 8 * DAY_MICROS, 10 * DAY_MICROS, 2400),
+            (1, yesterday, 11 * DAY_MICROS - 1, 1),
+        ] {
+            assert_eq!(daily_bytes(bytes, oldest, now), expected, "{bytes} {now}");
         }
     }
 
@@ -543,75 +411,35 @@ mod tests {
         assert_eq!(fields["traces_ingested_mb_24h"], 0);
     }
 
-    #[test]
-    fn every_status_lands_in_the_right_alert_count() {
-        for (status, realtime, total, errors, firings) in [
-            ("firing", false, 1, 0, 1),
-            ("notify_failed", false, 1, 0, 1),
-            ("normal", false, 1, 0, 0),
-            ("succeeded", false, 1, 0, 0),
-            ("pending", false, 1, 0, 0),
-            ("suppressed", false, 1, 0, 0),
-            ("error", false, 1, 1, 0),
-            ("skipped", false, 0, 0, 0),
-            ("ack_event", false, 0, 0, 0),
-            // Written before the statuses were renamed.
-            ("failed", false, 1, 1, 0),
-            ("completed", false, 1, 0, 1),
-            ("condition_not_satisfied", false, 1, 0, 0),
-            ("from_the_future", false, 0, 0, 0),
-            ("firing", true, 0, 0, 1),
-            ("notify_failed", true, 0, 0, 1),
-            ("suppressed", true, 0, 0, 0),
-            ("error", true, 0, 0, 0),
-        ] {
-            assert_eq!(
-                RunCounts::from_rows(&[row("alert", realtime, status, 1)]),
-                RunCounts {
-                    alerts: Runs { total, errors },
-                    alert_firings: firings,
-                    ..Default::default()
-                },
-                "{status} {realtime}"
-            );
-        }
-    }
-
-    #[test]
-    fn every_module_lands_in_its_feature() {
-        let rows = [
-            row("alert", false, "normal", 1),
-            row("composite", false, "firing", 2),
-            row("anomaly_detection", false, "error", 4),
-            // An old anomaly row does not say here whether it fired.
-            row("anomaly_detection", false, "completed", 8),
-            row("derived_stream", false, "completed", 3),
-            row("derived_stream", false, "failed", 1),
-            row("report", false, "succeeded", 5),
-            row("cached_report", false, "error", 6),
-            row("slo", false, "succeeded", 7),
-            row("slo", false, "notify_failed", 2),
-            row("slo", false, "skipped", 100),
-            row("synthetics", false, "succeeded", 9),
-            row("synthetics", false, "error", 100),
-            row("synthetics", false, "skipped", 100),
-            row("backfill", false, "succeeded", 100),
-            row("anomaly_detection_training", false, "succeeded", 100),
-            row("slo_backfill", false, "succeeded", 100),
-            row("alert_calibration", false, "succeeded", 100),
-            row("telemetry_advisor", false, "succeeded", 100),
-            row("from_the_future", false, "succeeded", 100),
-        ];
-        let runs = |total, errors| Runs { total, errors };
+    #[tokio::test]
+    async fn ingested_size_sums_the_recent_stats_of_user_streams() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        assert!(sum_ingested(&db, DAY_MICROS).await.is_err());
+        db.execute_unprepared(
+            "CREATE TABLE stream_stats \
+             (stream TEXT, min_ts BIGINT, original_size BIGINT, is_recent BOOLEAN)",
+        )
+        .await
+        .unwrap();
         assert_eq!(
-            RunCounts::from_rows(&rows),
-            RunCounts {
-                alerts: runs(15, 4),
-                alert_firings: 2,
-                pipelines: runs(4, 1),
-                reports: runs(11, 6),
-                slos: runs(9, 2),
-                synthetics: 9,
+            sum_ingested(&db, 10 * DAY_MICROS).await.unwrap(),
+            Ingested::default()
+        );
+        let yesterday = 9 * DAY_MICROS;
+        db.execute_unprepared(&format!(
+            "INSERT INTO stream_stats VALUES \
+             ('acme/logs/app', {yesterday}, 10, true), ('other/logs/app', {yesterday}, 20, true), \
+             ('acme/logs/app', 1, 1000, false), ('acme/logs/idle', 0, 0, true), \
+             ('acme/metrics/up', {yesterday}, 5, true), ('_meta/logs/usage', {yesterday}, 99, true)"
+        ))
+        .await
+        .unwrap();
+        assert_eq!(
+            sum_ingested(&db, 10 * DAY_MICROS).await.unwrap(),
+            Ingested {
+                logs: 30,
+                metrics: 5,
+                traces: 0,
             }
         );
     }
@@ -637,11 +465,5 @@ mod tests {
         assert_eq!(claimed.fields, previous);
         assert!(claimed.is_current(day + CLAIM_MICROS - 1));
         assert!(!claimed.is_current(day + CLAIM_MICROS));
-    }
-
-    #[tokio::test]
-    async fn no_triggers_stream_means_no_runs() {
-        crate::ingestion::feature_writer::tests::meta_store().await;
-        assert_eq!(count_runs(0, 1).await.unwrap(), RunCounts::default());
     }
 }
