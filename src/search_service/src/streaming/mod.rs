@@ -250,9 +250,11 @@ impl<'a> PartitionedSearch<'a> {
         merge_chunk(&mut self.pending, res, self.plan.streaming_aggs().is_some());
 
         let (due, window) = if self.vrl.as_ref().is_some_and(SearchVrl::is_result_array) {
-            let query = &self.input.req.query;
-            let whole = (query.start_time, query.end_time);
-            (last || self.pagination.is_full(), whole)
+            // The page holds rows of every partition searched so far, so its window spans them all.
+            let searched = self.plan.ranges().into_iter().take(idx + 1);
+            let window = searched.fold(window, |(start, end), [s, e]| (start.min(s), end.max(e)));
+
+            (last || self.pagination.is_full(), window)
         } else {
             (returns_rows, window)
         };
@@ -444,7 +446,10 @@ mod tests {
     };
     use crate::{
         datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsState,
-        partition::aggregate::StreamingAggsRun,
+        partition::{
+            aggregate::StreamingAggsRun,
+            by_time::{RowsPartition, RowsSource},
+        },
     };
 
     fn resolved(vrl: Option<SearchVrl>, row_cap: Option<usize>) -> ResolvedSearch {
@@ -526,10 +531,22 @@ mod tests {
         req.query.size = 2;
         let input = SearchInput::new("t", "org", StreamType::Logs, req);
         let send = async |vrl: &str, partitions: &[&[i64]]| {
+            let is_array = vrl.starts_with("#ResultArray#");
             let vrl = SearchVrl::new(Some(vrl), "default", vec!["logs".to_string()]);
             let (tx, mut rx) = mpsc::channel(4);
             let emit = Emitter::new("t".to_string(), tx);
             let mut run = PartitionedSearch::new(&input, emit, resolved(vrl, None), Instant::now());
+            // Newest first, so partition `idx` ends where the one before it starts.
+            let range = |idx: usize| [100 - 10 * (idx as i64 + 1), 100 - 10 * idx as i64];
+            run.plan = PartitionPlan::ByTime {
+                parts: (0..partitions.len())
+                    .map(|idx| RowsPartition {
+                        range: range(idx),
+                        source: RowsSource::Uncached,
+                    })
+                    .collect(),
+                rows_cache: None,
+            };
             for (idx, hits) in partitions.iter().enumerate() {
                 let res = Response {
                     // 0 stands for an all-NULL row.
@@ -543,8 +560,14 @@ mod tests {
                     ..Default::default()
                 };
                 let last = idx + 1 == partitions.len();
-                if let Some((chunk, window)) = run.build_chunk(res, idx, (0, 0), last) {
+                let [start, end] = range(idx);
+                if let Some((chunk, window)) = run.build_chunk(res, idx, (start, end), last) {
+                    let end = if is_array { 100 } else { end };
+                    assert_eq!(window, (start, end));
                     assert!(run.send_chunk(chunk, window).await.unwrap());
+                }
+                if run.pagination.is_full() {
+                    break;
                 }
             }
             drop(run);
@@ -579,6 +602,9 @@ mod tests {
         // An array VRL runs once, on the page of every partition.
         let array = "#ResultArray#\n. = append(array!(.), [{\"a\": 9}])";
         let page = send(array, &[&[6, 3], &[2, 1]]).await;
+        assert_eq!(page, [(vec![3, 2, 9], 2, 0)]);
+        // The page is full before the last partition, whose range its window leaves out.
+        let page = send(array, &[&[6, 3], &[2, 1], &[0]]).await;
         assert_eq!(page, [(vec![3, 2, 9], 2, 0)]);
     }
 
