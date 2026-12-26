@@ -113,6 +113,8 @@ async fn ingest_with_blocked_streams(
     let mut action_position = 0;
     let mut action_count = 0;
     let mut next_line = BulkLine::Action;
+    // The last action line, when it was accepted and named no `_id`; the same bytes mean the same.
+    let mut repeatable_action = Vec::new();
     // Read lines as bytes to handle potential invalid UTF-8 characters
     let mut line_buffer = Vec::new();
     let mut reader = BufReader::new(body.as_ref());
@@ -148,6 +150,12 @@ async fn ingest_with_blocked_streams(
                 tokio::task::coop::consume_budget().await;
                 continue;
             }
+        } else if line_buffer == repeatable_action {
+            next_line = BulkLine::Data;
+            action_position = action_count;
+            action_count += 1;
+            tokio::task::coop::consume_budget().await;
+            continue;
         }
         // Use from_utf8_lossy to handle potential invalid UTF-8 characters
         // Invalid UTF-8 sequences will be replaced with the replacement character (�)
@@ -162,6 +170,7 @@ async fn ingest_with_blocked_streams(
             next_line = BulkLine::RejectedData;
             action_position = action_count;
             action_count += 1;
+            repeatable_action.clear();
             let (line_action, line_stream_name, line_doc_id) = match parsed {
                 Ok(parsed) => parsed,
                 Err((line_action, line_doc_id, reason)) => {
@@ -268,6 +277,9 @@ async fn ingest_with_blocked_streams(
                 continue; // skip
             }
             next_line = BulkLine::Data;
+            if doc_id.is_none() {
+                repeatable_action.extend_from_slice(&line_buffer);
+            }
         } else {
             let mut local_val = match value {
                 json::Value::Object(v) => v,
@@ -876,6 +888,71 @@ mod tests {
                 .unwrap();
             assert!(forged.is_empty());
         }
+    }
+
+    // cloud builds reject the unknown test org at the trial check
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_ingest_repeated_action_lines_answer_like_distinct_ones() {
+        infra::db::create_table().await.unwrap();
+        infra::schema::init().await.unwrap();
+        // spaces after an accepted action change its bytes but not its meaning
+        let answers = async |org: &str, distinct: bool| {
+            let action = |index: &str, row: usize| {
+                let pad = " ".repeat(if distinct { row } else { 0 });
+                format!("{{\"index\":{{\"_index\":\"{index}\"}}}}{pad}\n")
+            };
+            let body = [
+                action("repeat_a", 1),
+                "{\"message\":\"1\"}\n".to_string(),
+                action("repeat_a", 2),
+                "[\"not an object\"]\n".to_string(),
+                action("repeat_a", 3),
+                "{\"message\":\"2\"}\n".to_string(),
+                "{\"create\":{\"_index\":\"_\"}}\n{\"message\":\"rejected\"}\n".to_string(),
+                action("repeat_a", 4),
+                "{\"_timestamp\":\"garbage\"}\n".to_string(),
+                action("repeat_b", 5),
+                "{\"message\":\"3\"}\n".to_string(),
+                action("repeat_a", 6),
+                "{\"message\":\"4\"}\n".to_string(),
+                "{\"index\":{\"_index\":\"repeat_b\",\"_id\":\"own\"}}\n".to_string(),
+                "{\"message\":\"5\"}\n".to_string(),
+                action("repeat_b", 7),
+                "[\"no id\"]\n".to_string(),
+            ]
+            .concat();
+            let user = IngestUser::from_user_email("a@a.com");
+            let resp = ingest(1, org, Bytes::from(body), user).await.unwrap();
+            let items: Vec<_> = resp
+                .items
+                .iter()
+                .flatten()
+                .map(|(action, item)| {
+                    let position = item.request_position.unwrap();
+                    let error = item.error.as_ref().map(|e| e.err_type.clone());
+                    (action.clone(), item._index.clone(), position, error)
+                })
+                .collect();
+            let mut rows = Vec::new();
+            for stream in ["repeat_a", "repeat_b"] {
+                let (_, batches) = ingester::read_from_memtable(org, "logs", stream, None, &[])
+                    .await
+                    .unwrap();
+                let entries = batches.iter().flat_map(|(_, entries)| entries);
+                rows.push(entries.map(|e| e.data.num_rows()).sum::<usize>());
+            }
+            (items, rows)
+        };
+        let repeated = answers("bulk_repeated_action", false).await;
+        assert_eq!(repeated, answers("bulk_distinct_action", true).await);
+        assert_eq!(repeated.1, [3, 2]);
+        let failed: Vec<_> = repeated.0.iter().filter(|item| item.3.is_some()).collect();
+        let failed: Vec<_> = failed.iter().map(|i| (i.1.as_str(), i.2)).collect();
+        assert_eq!(
+            failed,
+            [("repeat_a", 1), ("_", 3), ("repeat_a", 4), ("repeat_b", 8)]
+        );
     }
 
     // cloud builds reject the unknown test org at the trial check
