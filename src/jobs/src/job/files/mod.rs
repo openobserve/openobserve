@@ -33,8 +33,9 @@ pub(crate) const EMPTY_DIR_GRACE_SECS: u64 = 3600;
 /// Pause between two upload rounds in drain mode.
 const DRAIN_PUSH_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Caps how long a shutdown waits for object storage that does not answer.
-const FINISH_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
+/// Caps how long a shutdown waits for object storage or a remote destination that does not answer.
+/// Sent remote rows are recorded only every 10 s by default, so it must be longer than that.
+const FINISH_DRAIN_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// First pause between two checks of what [finish_drain] still has to upload; it doubles up to
 /// [DRAIN_PUSH_INTERVAL], so that failing uploads are not retried in a tight loop.
@@ -96,6 +97,10 @@ async fn wait_next_round() -> bool {
         if let Err(e) = ingester::rotate_non_empty().await {
             log::error!("[INGESTER:JOB] Error rotating memtables while draining: {e}");
         }
+        #[cfg(feature = "enterprise")]
+        if let Err(e) = openobserve_core::pipeline::batch_execution::flush_all_buffers(true).await {
+            log::error!("[INGESTER:JOB] Error flushing remote rows while draining: {e}");
+        }
         DRAIN_PUSH_INTERVAL
     } else if is_offline() {
         return false;
@@ -109,13 +114,22 @@ async fn wait_next_round() -> bool {
     true
 }
 
+/// Whether object storage and the remote pipeline destinations have every row of this node.
+async fn nothing_pending() -> Result<bool, anyhow::Error> {
+    #[cfg(feature = "enterprise")]
+    if openobserve_core::drain::remote_rows_to_wait_for().await? > 0 {
+        return Ok(false);
+    }
+    Ok(ingester::pending_data().await?.is_empty())
+}
+
 /// Uploads until nothing is left; the caller bounds the time.
 async fn upload_pending_data() {
     let mut pause = FINISH_DRAIN_POLL;
     loop {
-        match ingester::pending_data().await {
-            Ok(pending) if pending.is_empty() => return,
-            Ok(_) => {}
+        match nothing_pending().await {
+            Ok(true) => return,
+            Ok(false) => {}
             Err(e) => log::error!("[INGESTER:JOB] Error reading what is left to upload: {e}"),
         }
         if let Err(e) = ingester::persist_all().await {

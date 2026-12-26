@@ -33,6 +33,9 @@ use snafu::ResultExt;
 
 use crate::{entry::RecordBatchEntry, errors::*, immutable, memtable, writer::WriterKey};
 
+/// Maps each file of the remote stream WAL to the position up to which it is sent.
+const REMOTE_OFFSET_FILE: &str = "offset.json";
+
 // check uncompleted parquet files
 // the wal file process have 4 steps:
 // 1. write the memory file into disk with .par file extension
@@ -360,9 +363,39 @@ pub(crate) async fn count_wal_files_with_rows(wal_dir: PathBuf) -> Result<usize>
         .context(TokioJoinSnafu)
 }
 
+/// Counts the files of a remote stream WAL with an entry after the position they are sent up to.
+pub(crate) async fn count_unsent_files(dir: PathBuf) -> Result<usize> {
+    // read before the files, so that a position is never newer than the file it is compared with
+    let sent = read_sent_positions(dir.join(REMOTE_OFFSET_FILE))?;
+    let files = list_files(dir, "wal").await?;
+    let count = move || {
+        let position = |f: &PathBuf| sent.get(f).copied().unwrap_or_default();
+        files
+            .iter()
+            .filter(|f| wal_file_has_rows_after(f, position(f)))
+            .count()
+    };
+    tokio::task::spawn_blocking(count)
+        .await
+        .context(TokioJoinSnafu)
+}
+
+fn read_sent_positions(path: PathBuf) -> Result<HashMap<PathBuf, wal::FilePosition>> {
+    let read = std::fs::read(&path).and_then(|json| Ok(serde_json::from_slice(&json)?));
+    match read {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(HashMap::new()),
+        read => read.context(ReadFileSnafu { path }),
+    }
+}
+
 /// Whether a WAL file holds an entry; one that cannot be read may hold rows and counts too.
 fn wal_file_has_rows(path: &Path) -> bool {
-    match wal::Reader::from_path(path).and_then(|mut r| r.read_entry()) {
+    wal_file_has_rows_after(path, 0)
+}
+
+fn wal_file_has_rows_after(path: &Path, position: wal::FilePosition) -> bool {
+    let reader = wal::Reader::from_path_position(path, wal::ReadFrom::Checkpoint(position));
+    match reader.and_then(|mut r| r.read_entry()) {
         Ok(entry) => entry.is_some(),
         Err(wal::Error::FileOpen { source, .. }) => source.kind() != ErrorKind::NotFound,
         Err(_) => true,
@@ -508,6 +541,35 @@ mod tests {
         // a file that is no WAL cannot be proven empty
         std::fs::write(dir.path().join("3.wal"), b"not a wal file, but data").unwrap();
         assert_eq!(count().await.unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn test_count_unsent_files_compares_files_with_the_sent_positions() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("remote_stream_wal");
+        let count = || count_unsent_files(root.clone());
+        assert_eq!(count().await.unwrap(), 0, "no pipeline has written yet");
+
+        let path = wal::build_file_path(root.join("logs"), "default", "pipeline", "1_1".into());
+        let header = wal::FileHeader::from([("pipeline_id".into(), "p".into())]);
+        let (mut writer, _) = wal::Writer::new(path.clone(), 0, 1024, Some(header)).unwrap();
+        assert_eq!(count().await.unwrap(), 0, "a header is no row");
+        writer.write(b"row").unwrap();
+        writer.sync().unwrap();
+        assert_eq!(count().await.unwrap(), 1, "no position is saved yet");
+
+        let sent = serde_json::json!({ path.to_str().unwrap(): path.metadata().unwrap().len() });
+        std::fs::write(root.join(REMOTE_OFFSET_FILE), sent.to_string()).unwrap();
+        assert_eq!(count().await.unwrap(), 0, "a sent file stays on disk");
+        writer.write(b"row").unwrap();
+        writer.sync().unwrap();
+        assert_eq!(count().await.unwrap(), 1, "a row after the position");
+
+        std::fs::write(root.join(REMOTE_OFFSET_FILE), "{").unwrap();
+        assert!(
+            count().await.is_err(),
+            "unknown positions are not zero files"
+        );
     }
 
     #[tokio::test]

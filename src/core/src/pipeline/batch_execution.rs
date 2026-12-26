@@ -2105,6 +2105,19 @@ pub async fn flush_all_buffers(force: bool) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+/// Counts the buffers and WAL files with rows that a remote destination does not have yet.
+#[cfg(feature = "enterprise")]
+pub async fn pending_remote_rows() -> Result<usize, anyhow::Error> {
+    // buffers first: [flush_all_buffers] holds the lock until their rows are in a file
+    let buffered = BATCH_BUFFERS
+        .lock()
+        .await
+        .values()
+        .filter(|buffer| !buffer.records.is_empty())
+        .count();
+    Ok(buffered + ingester::pending_remote_files().await?)
+}
+
 /// Empties every due buffer (all when forced) and returns the non-empty takes. [no-fail]
 #[cfg(feature = "enterprise")]
 fn take_due_records(
