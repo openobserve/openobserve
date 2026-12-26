@@ -61,6 +61,7 @@ type TraceRecord = {
   complete: CompleteHandler[];
   activity: ActivityHandler[];
   isInitiated: boolean;
+  // One per request, unlike the trace id, which a retry can reuse. The worker keys its state by it.
   streamId: string | null;
   abortController: AbortController | null;
   requestData: any;
@@ -71,6 +72,7 @@ const activeStreamId = ref<string | null>(null);
 const streamConnections = ref<Record<string, ReadableStreamDefaultReader<Uint8Array>>>({});
 const abortControllers = ref<Record<string, AbortController>>({});
 const errorOccurred = ref(false);
+let lastStreamNumber = 0;
 
 type StreamResponseType =
   | "search_response_metadata"
@@ -102,27 +104,32 @@ const useHttpStreaming = () => {
   };
 
   const onEnd = (traceId: string, partial: boolean) => {
-    if (!traceMap.value[traceId]) return;
+    const trace = traceMap.value[traceId];
+    if (!trace) return;
 
     const end: StreamEnd = { type: "end", traceId, partial };
-    for (const handler of traceMap.value[traceId].complete) {
-      handler(end);
+    try {
+      for (const handler of trace.complete) handler(end);
+    } finally {
+      // A handler may have cancelled this request and started a new one with its id.
+      if (traceMap.value[traceId] === trace) cleanUpListeners(traceId);
     }
-    cleanUpListeners(traceId);
   };
 
   const onError = async (traceId: string, error: any) => {
-    if (!traceMap.value[traceId]) return;
+    const trace = traceMap.value[traceId];
+    if (!trace) return;
 
     errorOccurred.value = true;
 
     const response = convertToWsError(traceId, error);
 
-    for (const handler of traceMap.value[traceId].error) {
-      handler(response, traceId);
+    try {
+      for (const handler of trace.error) handler(response, traceId);
+    } finally {
+      if (trace.streamId) dropFromWorker(trace.streamId);
+      if (traceMap.value[traceId] === trace) cleanUpListeners(traceId);
     }
-
-    cleanUpListeners(traceId);
   };
 
   const fetchQueryDataWithHttpStream = async (
@@ -197,6 +204,9 @@ const useHttpStreaming = () => {
     // Store the abort controller for this trace
     abortControllers.value[traceId] = abortController;
     traceMap.value[traceId].abortController = abortController;
+    const streamId = `${++lastStreamNumber}:${traceId}`;
+    traceMap.value[traceId].streamId = streamId;
+    const ownsTrace = () => traceMap.value[traceId]?.streamId === streamId;
 
     // Construct URL based on search type
     let url = "";
@@ -296,25 +306,30 @@ const useHttpStreaming = () => {
       }
 
       let response = await fetch(url, fetchOptions);
+      if (!ownsTrace()) return;
 
       // Handle 401: attempt SSO token refresh then retry the request once.
       // This mirrors the axios interceptor in http.ts for non-streaming requests.
       if (!response.ok && response.status === 401) {
-        if (endedByUnauthorized(store.state.zoConfig)) return;
+        if (endedByUnauthorized(store.state.zoConfig)) return cleanUpListeners(traceId);
+        let outcome;
         try {
-          const outcome = await attemptTokenRefresh(url);
-          response = await fetch(url, fetchOptions);
-          if (outcome === "refused" && response.status === 401) await endSession();
+          outcome = await attemptTokenRefresh(url);
         } catch {
           // Refresh failed — logout/reload already handled inside attemptTokenRefresh
+          if (ownsTrace()) cleanUpListeners(traceId);
           return;
         }
+        if (!ownsTrace()) return;
+        response = await fetch(url, fetchOptions);
+        if (!ownsTrace()) return;
+        if (outcome === "refused" && response.status === 401) await endSession();
       }
 
       if (!response.ok) {
         const body = await response.json().catch(() => NOT_JSON);
         // A cancel aborts the body read; a dropped trace owes no toast and no error.
-        if (!traceMap.value[traceId]) return;
+        if (!ownsTrace()) return;
         // Native fetch skips the axios interceptor, so the shared outage toast is raised here.
         const outage = isAuthzOutage(response.status, response.headers?.get("x-o2-authz"), body);
         if (outage) notifyAuthzUnavailable();
@@ -334,7 +349,10 @@ const useHttpStreaming = () => {
 
       if (worker) {
         // Set up worker message handling
-        const dispatchWorkerEvent = (type: string, eventTraceId: string, data: any) => {
+        const dispatchWorkerEvent = (type: string, eventStreamId: string, data: any) => {
+          const eventTraceId = eventStreamId.slice(eventStreamId.indexOf(":") + 1);
+          const trace = traceMap.value[eventTraceId];
+          if (trace?.streamId !== eventStreamId) return;
           switch (type) {
             case "search_response_metadata":
               onData(eventTraceId, "search_response_metadata", data);
@@ -353,6 +371,10 @@ const useHttpStreaming = () => {
               break;
             case "error":
               onError(eventTraceId, data);
+              // Such an error ends a search or, for PromQL, results the page no longer reads. After any
+              // other one searches still run; aborting cancels them by trace id, and a retry's too.
+              if (data?.code !== undefined && data.query_index === undefined)
+                trace.abortController?.abort();
               break;
             case "end":
               onEnd(eventTraceId, data?.partial === true);
@@ -361,7 +383,7 @@ const useHttpStreaming = () => {
         };
 
         worker.onmessage = (event) => {
-          const { type, traceId: eventTraceId, data, events } = event.data;
+          const { type, traceId: eventStreamId, data, events } = event.data;
           if (type === "batch" && events) {
             // Worker sent multiple events from one chunk as a batch.
             // Dispatch all in the same macrotask so microtask batching works.
@@ -369,7 +391,7 @@ const useHttpStreaming = () => {
               dispatchWorkerEvent(evt.type, evt.traceId, evt.data);
             }
           } else {
-            dispatchWorkerEvent(type, eventTraceId, data);
+            dispatchWorkerEvent(type, eventStreamId, data);
           }
         };
       } else {
@@ -394,64 +416,67 @@ const useHttpStreaming = () => {
         // Initialize the stream in the worker
         worker.postMessage({
           action: "startStream",
-          traceId,
+          traceId: streamId,
           patchNsFields,
         });
 
         // For Safari compatibility: manually read the stream and send chunks to worker
         const reader = readableStream.getReader();
         const decoder = new TextDecoder();
+        let ended = false;
 
         (async () => {
           try {
             while (true) {
               // Check if this trace is still active before reading
-              if (!traceMap.value[traceId]) {
+              if (abortController.signal.aborted) {
                 // console.log('Trace no longer active, stopping stream reading for traceId:', traceId);
                 break;
               }
 
               const { done, value } = await reader.read();
 
-              for (const handler of traceMap.value[traceId]?.activity ?? []) handler();
+              if (ownsTrace()) for (const handler of traceMap.value[traceId].activity) handler();
 
               if (done) {
                 worker.postMessage({
                   action: "endStream",
-                  traceId,
+                  traceId: streamId,
                 });
+                ended = true;
                 break;
               }
 
-              // Check again before processing the chunk
-              if (!traceMap.value[traceId]) {
+              // After an error the rest is read but not used, so the server's other queries can finish.
+              if (!ownsTrace()) {
                 // console.log('Trace cancelled during processing, skipping chunk for traceId:', traceId);
-                break;
+                continue;
               }
 
               // Decode and send chunks to the worker
               const chunk = decoder.decode(value, { stream: true });
               worker.postMessage({
                 action: "processChunk",
-                traceId,
+                traceId: streamId,
                 chunk,
               });
             }
           } catch (error) {
-            // Handle AbortError gracefully - this is expected when stream is cancelled
-            if ((error as any).name === "AbortError") {
-              // console.log('Stream reading was cancelled for traceId:', traceId);
-              // Don't call onError for expected cancellations
+            if (!ownsTrace()) {
+              // The page cancelled or replaced this request. Any other abort is reported below.
             } else if ((error as any).status === 401) {
               try {
                 await attemptTokenRefresh(url);
                 // Refresh succeeded but stream is broken — signal error so UI can retry
-                onError(traceId, {
-                  status: 401,
-                  message: gt("search.sessionRefreshedRetrySearch"),
-                });
+                if (ownsTrace()) {
+                  onError(traceId, {
+                    status: 401,
+                    message: gt("search.sessionRefreshedRetrySearch"),
+                  });
+                }
               } catch {
                 // Refresh failed — logout/reload already handled inside attemptTokenRefresh
+                if (ownsTrace()) cleanUpListeners(traceId);
               }
             } else {
               // A dropped connection (offline, sleep, tab freeze) is not an app fault.
@@ -460,6 +485,8 @@ const useHttpStreaming = () => {
               onError(traceId, withErrorFields(error));
             }
           } finally {
+            // Without an end the worker would keep the unfinished event for the session.
+            if (!ended) dropFromWorker(streamId);
             // Always release the reader lock to prevent resource leaks
             try {
               reader.releaseLock();
@@ -476,14 +503,13 @@ const useHttpStreaming = () => {
       // Store reference to abort controller for cancellation
       activeStreamId.value = traceId;
     } catch (error) {
-      if ((error as any).name === "AbortError") {
-        // An aborted stream reaches no completion handler, so release it here.
-        cleanUpListeners(traceId);
-      } else if ((error as any).status === 401) {
+      if (!ownsTrace()) return;
+      if ((error as any).status === 401) {
         // A refresh was already attempted in Path 1 (initial fetch 401 handler).
         // Reaching here means the refresh didn't help or json() parsing failed
         // on a 401 response — fall back to logout.
         expireSession(store);
+        cleanUpListeners(traceId);
       } else {
         onError(traceId, withErrorFields(error));
       }
@@ -505,15 +531,13 @@ const useHttpStreaming = () => {
     }
 
     // Also cancel in worker
-    if (streamWorker) {
-      streamWorker.postMessage({
-        action: "cancelStream",
-        traceId: trace_id,
-      });
-    }
+    dropFromWorker(traceMap.value[trace_id].streamId ?? trace_id);
 
     cleanUpListeners(trace_id);
   };
+
+  const dropFromWorker = (streamId: string) =>
+    streamWorker?.postMessage({ action: "cancelStream", traceId: streamId });
 
   const cleanUpListeners = (traceId: string) => {
     if (traceMap.value[traceId]) {

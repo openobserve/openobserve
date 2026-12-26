@@ -360,21 +360,6 @@ describe("useHttpStreaming", () => {
       //this will tell us that onData have been called once
       expect(mockHandlers.data).toHaveBeenCalledTimes(0);
     });
-    it("should handle AbortError correctly", async () => {
-      const mockAbortError = new Error("Request aborted");
-      mockAbortError.name = "AbortError";
-
-      mockFetch.mockImplementationOnce(() => {
-        throw mockAbortError;
-      });
-
-      const onErrorSpy = vi.spyOn(httpStreaming, "onError");
-
-      await httpStreaming.fetchQueryDataWithHttpStream(mockData, mockHandlers);
-
-      expect(onErrorSpy).not.toHaveBeenCalled(); // Should not call onError for AbortError
-    });
-
     it("should call onError for non-abort errors", async () => {
       const mockNetworkError = new Error("Network failure");
 
@@ -447,6 +432,352 @@ describe("useHttpStreaming", () => {
           content: expect.objectContaining({ message: "Failed to fetch" }),
         }),
       );
+    });
+
+    describe("a stream that stops early or whose trace id is reused (real worker)", () => {
+      const event = (type: string, data: unknown) =>
+        `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+      const ERROR = event("error", { code: 500, message: "failed" });
+      const id = mockData.traceId;
+      let bodies: ReadableStreamDefaultController<Uint8Array>[];
+      let signals: AbortSignal[];
+      let toWorker: any[];
+      let replies: any[];
+      let holdReplies: boolean;
+      let releaseReplies: () => void;
+
+      // Worker messages take a task each way, so the reader is already waiting when a reply lands.
+      const later = (deliver: () => void) => void setTimeout(deliver, 0);
+      const settle = async () => {
+        for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+      };
+      const send = async (index: number, text: string) => {
+        bodies[index].enqueue(new TextEncoder().encode(text));
+        await settle();
+      };
+      const start = async (overrides = {}) => {
+        const handlers = { data: vi.fn(), error: vi.fn(), complete: vi.fn(), ...overrides };
+        await httpStreaming.fetchQueryDataWithHttpStream(mockData, handlers);
+        await settle();
+        return handlers;
+      };
+      const percents = (handlers: any) =>
+        handlers.data.mock.calls.map((call: any) => call[1].content.percent);
+      const cancel = () =>
+        httpStreaming.cancelStreamQueryBasedOnRequestId({ trace_id: id, org_id: "test-org" });
+      // Streams the worker still holds: started, but neither ended nor cancelled.
+      const heldByWorker = () => {
+        const held = new Set();
+        for (const { action, traceId } of toWorker) {
+          if (action === "startStream") held.add(traceId);
+          if (action === "endStream" || action === "cancelStream") held.delete(traceId);
+        }
+        return held.size;
+      };
+
+      beforeEach(async () => {
+        bodies = [];
+        signals = [];
+        toWorker = [];
+        replies = [];
+        holdReplies = false;
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const page: any = { onmessage: null };
+        const workerSelf: any = { onmessage: null, location: window.location };
+        workerSelf.postMessage = (data: unknown) =>
+          later(() => (holdReplies ? replies.push(data) : page.onmessage({ data })));
+        page.postMessage = (data: unknown) => {
+          toWorker.push(data);
+          later(() => workerSelf.onmessage({ data }));
+        };
+        page.reply = (data: unknown) => page.onmessage({ data });
+        vi.stubGlobal("self", workerSelf);
+        await import("@/workers/streamWorker.js");
+        vi.stubGlobal("Worker", function () {
+          return page;
+        });
+        mockFetch.mockImplementation(async (_url: string, { signal }: RequestInit) => {
+          signals.push(signal!);
+          const body = new ReadableStream({ start: (controller) => void bodies.push(controller) });
+          return { ok: true, body };
+        });
+        releaseReplies = () => {
+          holdReplies = false;
+          replies.splice(0).forEach(page.reply);
+        };
+      });
+
+      it("keeps a newer stream alive when the older one fails late", async () => {
+        const first = await start();
+        await send(0, ERROR);
+        const second = await start();
+        bodies[0].error(new TypeError("network error"));
+        await settle();
+        await send(1, event("progress", { percent: 20 }));
+
+        expect(first.error).toHaveBeenCalledTimes(1);
+        expect(second.error).not.toHaveBeenCalled();
+        expect(percents(second)).toEqual([20]);
+      });
+
+      it("does not complete a newer stream when the older one ends late", async () => {
+        await start();
+        await send(0, ERROR);
+        const second = await start();
+        bodies[0].close();
+        await settle();
+
+        expect(second.complete).not.toHaveBeenCalled();
+        await send(1, `${event("progress", { percent: 20 })}data: [[DONE]]\n\n`);
+        bodies[1].close();
+        await settle();
+        expect(percents(second)).toEqual([20]);
+        expect(second.complete).toHaveBeenCalledTimes(1);
+      });
+
+      it("never mixes late chunks of the older stream into the newer one", async () => {
+        const [head, tail] = ['event: progress\ndata: {"percent":', "0}\n\n"];
+        await start();
+        await send(0, ERROR + head);
+        const second = await start();
+        await send(1, `${head}2`);
+        await send(0, `1${tail}${event("progress", { percent: 11 })}`);
+        await send(1, tail);
+
+        expect(percents(second)).toEqual([20]);
+        expect(second.error).not.toHaveBeenCalled();
+      });
+
+      it("drops worker replies of the older stream that arrive after the newer one started", async () => {
+        const first = await start();
+        holdReplies = true;
+        await send(0, event("progress", { percent: 10 }) + ERROR);
+        cancel();
+        const second = await start();
+        releaseReplies();
+
+        expect(first.data).not.toHaveBeenCalled();
+        expect(second.data).not.toHaveBeenCalled();
+        expect(second.error).not.toHaveBeenCalled();
+      });
+
+      it("ignores a response that arrives after its request was replaced", async () => {
+        let respond!: (response: unknown) => void;
+        mockFetch.mockImplementationOnce(() => new Promise((resolve) => (respond = resolve)));
+        const first = await start();
+        cancel();
+        const second = await start();
+        respond({ ok: false, status: 500, json: async () => ({ message: "late" }) });
+        await settle();
+        await send(0, event("progress", { percent: 20 }));
+
+        expect(first.error).not.toHaveBeenCalled();
+        expect(second.error).not.toHaveBeenCalled();
+        expect(percents(second)).toEqual([20]);
+      });
+
+      it("keeps a stream that an error handler starts after cancelling the old one", async () => {
+        let second: any;
+        await start({
+          error: vi.fn(() => {
+            cancel();
+            second = start();
+          }),
+        });
+        await send(0, ERROR);
+        second = await second;
+        await send(1, event("progress", { percent: 20 }));
+
+        expect(percents(second)).toEqual([20]);
+      });
+
+      it("frees the worker and aborts the read after an error that ends the search", async () => {
+        const handlers = await start();
+        await send(0, `${ERROR}event: progress\ndata: {"per`);
+
+        expect(handlers.error).toHaveBeenCalledTimes(1);
+        expect(heldByWorker()).toBe(0);
+        expect(signals[0].aborted).toBe(true);
+      });
+
+      it.each([
+        ["one query of a multi search fails", event("error", { code: 500, query_index: 0 })],
+        ["one event does not parse", "event: progress\ndata: {bad\n\n"],
+      ])("reads the rest without using it when %s", async (_, failure) => {
+        const handlers = await start();
+        await send(0, `${failure}event: progress\ndata: {"per`);
+        expect(heldByWorker()).toBe(0);
+        await send(0, 'cent":20}\n\n');
+        await send(0, event("error", { code: 500, query_index: 1 }));
+
+        expect(signals[0].aborted).toBe(false);
+        // An empty queue: the page keeps reading, so the server's other queries are not blocked.
+        expect(bodies[0].desiredSize).toBe(1);
+        bodies[0].close();
+        await settle();
+        expect(handlers.error).toHaveBeenCalledTimes(1);
+        expect(handlers.data).not.toHaveBeenCalled();
+        expect(handlers.complete).not.toHaveBeenCalled();
+      });
+
+      it("frees the stream when an error handler throws", async () => {
+        await start({
+          error: () => {
+            throw new Error("handler broke");
+          },
+        });
+        await send(0, 'event: progress\ndata: {"per');
+        await expect(httpStreaming.onError(id, {})).rejects.toThrow("handler broke");
+        await settle();
+
+        expect(heldByWorker()).toBe(0);
+        expect(httpStreaming.traceMap.value).toEqual({});
+        expect(httpStreaming.abortControllers.value).toEqual({});
+      });
+
+      describe("the trace id can be used again after", () => {
+        const unauthorized = { ok: false, status: 401, json: async () => ({}) };
+        // A DOMException is an Error in browsers, but not in jsdom.
+        const aborted = () => Object.assign(new Error("aborted"), { name: "AbortError" });
+        const expectOneError = (handlers: any, message: string) => {
+          expect(handlers.error).toHaveBeenCalledTimes(1);
+          expect(handlers.error.mock.calls[0][1].content.message).toBe(message);
+          expect(handlers.complete).not.toHaveBeenCalled();
+        };
+        const expectReusable = async () => {
+          expect(httpStreaming.traceMap.value).toEqual({});
+          expect(httpStreaming.abortControllers.value).toEqual({});
+          const calls = mockFetch.mock.calls.length;
+          const next = await start();
+          expect(mockFetch).toHaveBeenCalledTimes(calls + 1);
+          await send(bodies.length - 1, event("progress", { percent: 20 }));
+          expect(percents(next)).toEqual([20]);
+        };
+
+        beforeEach(() => {
+          vi.mocked(attemptTokenRefresh).mockReset();
+        });
+
+        it("a read is aborted that the page did not cancel", async () => {
+          const handlers = await start();
+          bodies[0].error(aborted());
+          await settle();
+
+          expectOneError(handlers, "aborted");
+          await expectReusable();
+        });
+
+        it("a fetch is aborted that the page did not cancel", async () => {
+          mockFetch.mockRejectedValueOnce(aborted());
+          const handlers = await start();
+
+          expectOneError(handlers, "aborted");
+          await expectReusable();
+        });
+
+        it("a read is aborted while a server error waits in the worker", async () => {
+          const handlers = await start();
+          holdReplies = true;
+          await send(0, ERROR);
+          bodies[0].error(aborted());
+          await settle();
+          releaseReplies();
+
+          expectOneError(handlers, "aborted");
+          expect(heldByWorker()).toBe(0);
+          await expectReusable();
+        });
+
+        it.each(["cancelStreamQueryBasedOnRequestId", "closeStream", "closeStreamWithError"])(
+          "%s aborts it, without a callback",
+          async (close) => {
+            const reading = await start();
+            httpStreaming[close]({ trace_id: id, org_id: "test-org" });
+            bodies[0].error(aborted());
+            await settle();
+
+            let abortFetch!: (error: unknown) => void;
+            mockFetch.mockImplementationOnce(
+              () => new Promise((_, reject) => (abortFetch = reject)),
+            );
+            const fetching = await start();
+            httpStreaming[close]({ trace_id: id, org_id: "test-org" });
+            abortFetch(aborted());
+            await settle();
+
+            for (const handlers of [reading, fetching]) {
+              expect(handlers.error).not.toHaveBeenCalled();
+              expect(handlers.complete).not.toHaveBeenCalled();
+            }
+            await expectReusable();
+          },
+        );
+
+        it("the retry fetch fails after a successful token refresh", async () => {
+          vi.mocked(attemptTokenRefresh).mockResolvedValue("renewed");
+          mockFetch.mockResolvedValueOnce(unauthorized);
+          mockFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+          const handlers = await start();
+
+          expectOneError(handlers, "Failed to fetch");
+          await expectReusable();
+        });
+
+        it("the token refresh fails before the stream starts", async () => {
+          vi.mocked(attemptTokenRefresh).mockRejectedValue(new Error("Refresh failed"));
+          mockFetch.mockResolvedValueOnce(unauthorized);
+          const handlers = await start();
+
+          expect(handlers.error).not.toHaveBeenCalled();
+          await expectReusable();
+        });
+
+        it("the token refresh fails in the middle of the stream", async () => {
+          vi.mocked(attemptTokenRefresh).mockRejectedValue(new Error("Refresh failed"));
+          const handlers = await start();
+          bodies[0].error({ status: 401 });
+          await settle();
+
+          expect(handlers.error).not.toHaveBeenCalled();
+          await expectReusable();
+        });
+      });
+
+      it("frees the worker when the reader fails halfway through an event", async () => {
+        const handlers = await start();
+        await send(0, 'event: progress\ndata: {"per');
+        expect(heldByWorker()).toBe(1);
+        bodies[0].error(new TypeError("network error"));
+        await settle();
+
+        expect(handlers.error).toHaveBeenCalledTimes(1);
+        expect(heldByWorker()).toBe(0);
+      });
+
+      it("does not abort a stream that ends normally", async () => {
+        const handlers = await start();
+        await send(0, `${event("progress", { percent: 100 })}data: [[DONE]]\n\n`);
+        bodies[0].close();
+        await settle();
+
+        expect(handlers.complete).toHaveBeenCalledTimes(1);
+        expect(signals[0].aborted).toBe(false);
+        expect(heldByWorker()).toBe(0);
+      });
+
+      it("cancels only its own stream when several run at once", async () => {
+        const first = await start();
+        const other = { data: vi.fn(), error: vi.fn(), complete: vi.fn() };
+        await httpStreaming.fetchQueryDataWithHttpStream({ ...mockData, traceId: "other" }, other);
+        await settle();
+        cancel();
+        await send(1, event("progress", { percent: 30 }));
+
+        expect(signals.map(({ aborted }) => aborted)).toEqual([true, false]);
+        expect(first.data).not.toHaveBeenCalled();
+        expect(percents(other)).toEqual([30]);
+      });
     });
 
     // TODO: Fix Worker mocking
