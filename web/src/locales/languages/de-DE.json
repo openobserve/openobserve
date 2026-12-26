@@ -35506,6 +35506,7 @@
           "why": "Seit {time} sind auf {stream} ({type}) keine Daten eingegangen.",
           "whyMany": "{streams} haben seit {time} keine Daten gesendet.",
           "next": "Prüfen Sie den Sender oder Collector, der in den Stream schreibt. Der Vorfall wird gelöst, sobald wieder Daten eingehen.",
+          "nextStillOut": "Prüfen Sie den Absender oder Collector, der es schreibt.",
           "nextMany": "Wahrscheinlich gibt es eine gemeinsame Ursache, etwa einen gemeinsam genutzten Collector.",
           "whyOne": "{stream} hat seit {time} keine Daten gesendet.",
           "recovered": "{stream} ({type}) sendet wieder Daten. Der Versand stoppte um {time}.",
@@ -35538,6 +35539,7 @@
           "headline": "{count} Services haben eine deutlich höhere Fehlerrate als üblich",
           "why": "{service} hat seit {time} eine deutlich höhere Fehlerrate als üblich.",
           "next": "Prüfen Sie aktuelle Deployments des Service und der von ihm aufgerufenen Services. Der Vorfall wird aufgelöst, sobald die Fehlerrate wieder normal ist.",
+          "nextStillOut": "Prüfen Sie die letzten Deployments des Dienstes und der Dienste, die er aufruft.",
           "recovered": "{service} hat wieder seine übliche Fehlerrate. Sie ist um {time} angestiegen.",
           "nextResolved": "Jetzt ist nichts zu tun: Die Fehlerrate ist wieder normal."
         }

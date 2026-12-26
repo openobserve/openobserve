@@ -356,7 +356,11 @@ pub(crate) async fn list_files(root_dir: PathBuf, ext: &str) -> Result<Vec<PathB
 
 pub(crate) async fn count_wal_files_with_rows(wal_dir: PathBuf) -> Result<usize> {
     let files = list_files(wal_dir, "wal").await?;
-    Ok(files.iter().filter(|f| wal_file_has_rows(f)).count())
+    // one read per file, which must not block the async workers that still upload
+    let count = move || files.iter().filter(|f| wal_file_has_rows(f)).count();
+    tokio::task::spawn_blocking(count)
+        .await
+        .context(TokioJoinSnafu)
 }
 
 /// Counts the files of a remote stream WAL with an entry after the position they are sent up to.

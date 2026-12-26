@@ -35506,6 +35506,7 @@
           "why": "Od {time} do strumienia {stream} ({type}) nie dotarły żadne dane.",
           "whyMany": "{streams}: brak danych od {time}.",
           "next": "Sprawdź nadawcę lub kolektor, który do niego zapisuje. Incydent zostanie rozwiązany, gdy dane znów zaczną napływać.",
+          "nextStillOut": "Sprawdź nadawcę lub kolektor, który go zapisuje.",
           "nextMany": "Prawdopodobna jest jedna przyczyna, np. wspólny kolektor.",
           "whyOne": "{stream} nie wysłał danych od {time}.",
           "recovered": "{stream} ({type}) znów wysyła dane. Zatrzymał się o {time}.",
@@ -35538,6 +35539,7 @@
           "headline": "{count} usług ma znacznie wyższy wskaźnik błędów niż zwykle",
           "why": "{service} ma znacznie wyższy wskaźnik błędów niż zwykle od {time}.",
           "next": "Sprawdź ostatnie wdrożenia usługi i usług, które wywołuje. Incydent zostanie rozwiązany, gdy jego wskaźnik błędów wróci do zwykłego poziomu.",
+          "nextStillOut": "Sprawdź ostatnie wdrożenia usługi i usług, które wywołuje.",
           "recovered": "{service} wróciła do swojego zwykłego wskaźnika błędów. Wzrósł o {time}.",
           "nextResolved": "Nic nie trzeba teraz robić: wskaźnik błędów wrócił do zwykłego poziomu."
         }
