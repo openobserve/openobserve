@@ -40,8 +40,14 @@ vi.mock("@/composables/useStreamingSearch", () => ({
   }),
 }));
 
-const { closeBulkReview, isTickable, loadReviewContext, openBulkReview, useBulkReview } =
-  await import("./useBulkReview");
+const {
+  closeBulkReview,
+  isTickable,
+  loadReviewContext,
+  openBulkReview,
+  readStreamFields,
+  useBulkReview,
+} = await import("./useBulkReview");
 const { blockLine } = await import("./bulkCopy");
 const { forgetMatches } = await import("../targets/scopeMatch");
 const { b64DecodeUnicode } = await import("@/utils/zincutils");
@@ -91,6 +97,14 @@ beforeEach(() => {
 afterEach(() => {
   closeBulkReview();
   config.isEnterprise = original;
+});
+
+it("reads a stream's fields once however many callers ask at the same time", async () => {
+  const stream = { type: "logs", name: "batch_x1" };
+  const [a, b] = await Promise.all([readStreamFields(ORG, stream), readStreamFields(ORG, stream)]);
+  expect(a?.names).toEqual(["service_name"]);
+  expect(b).toEqual(a);
+  expect(api.schema).toHaveBeenCalledTimes(1);
 });
 
 describe("the review never offers an alert that can't match its own stream", () => {

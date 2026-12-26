@@ -117,16 +117,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >{{ lockedReason }}</span
           >
         </div>
-        <OBadge
+        <div
           v-else-if="runLine && runLine.label !== completedLabel"
-          :variant="RCA_BADGE_VARIANT[runLine.tone]"
-          size="sm"
-          class="self-start"
-          data-test="autoobserve-issue-run-state"
+          class="flex flex-col items-start gap-1"
         >
-          <template v-if="runLine.spinner" #icon><OSpinner size="xs" /></template>
-          {{ runLine.label }}
-        </OBadge>
+          <OBadge
+            :variant="RCA_BADGE_VARIANT[runLine.tone]"
+            size="sm"
+            data-test="autoobserve-issue-run-state"
+          >
+            <template v-if="runLine.spinner" #icon><OSpinner size="xs" /></template>
+            {{ runLine.label }}
+          </OBadge>
+          <p
+            v-if="runLine.detail"
+            class="text-text-secondary m-0 text-xs"
+            data-test="autoobserve-issue-run-detail"
+          >
+            {{ runLine.detail }}
+          </p>
+        </div>
       </template>
       <template #report>
         <RcaReportContent :html="reportHtml" :is-dark-mode="isDark" />
@@ -245,7 +255,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { useQuery } from "@tanstack/vue-query";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
@@ -277,7 +287,7 @@ import AutoObserveUnfoldGraph from "../AutoObserveUnfoldGraph.vue";
 import type { Evidence, Severity } from "../aoTypes";
 import { SERVICE_ERRORS_KIND } from "../insight/kindCopy";
 import { analysisLine, findingLogs, findingSentence } from "./incidentsCopy";
-import { actorName, formatWhen } from "./liveCopy";
+import { actorName, formatWhen, spanText } from "./liveCopy";
 import IssueLogsLink from "./IssueLogsLink.vue";
 import IssueSignal from "./IssueSignal.vue";
 import LiveIssueOverview from "./LiveIssueOverview.vue";
@@ -332,6 +342,7 @@ const REASON_KEY: Partial<Record<IncidentAlert["correlation_reason"], I18nKey>> 
 
 // The trail lists the agent's strongest reads; the full set stays on the incident page.
 const EVIDENCE_CAP = 8;
+const USUAL_WAIT_MS = 10_000;
 
 const tab = ref<LiveIssueTab>(props.initialTab);
 const unfoldFocus = ref<string>();
@@ -437,13 +448,30 @@ const window = computed(() => issueItemWindow(props.item, now.value));
 const seriesList = useIssueSeriesList(compared, window);
 const volume = useAoVolumeSeries(compared, window);
 
+const usualLoading = computed(() =>
+  seriesList.value.some((s) => volume.stateOf(s.stream).kind === "loading"),
+);
+// A slow usual-level read stops holding the bars back after a while, and the note says it is still coming.
+const usualSlow = ref(false);
+let usualTimer: ReturnType<typeof setTimeout> | undefined;
+watch(
+  usualLoading,
+  (loading) => {
+    clearTimeout(usualTimer);
+    usualSlow.value = false;
+    if (loading) usualTimer = setTimeout(() => (usualSlow.value = true), USUAL_WAIT_MS);
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => clearTimeout(usualTimer));
+
 const comparisonStatus = computed(() => {
   const list = seriesList.value;
   if (!list.length) return null;
   if (list.some((s) => s.status === "loading" || s.status === "idle")) return "loading";
   if (list.every((s) => s.status === "failed" || s.status === "denied")) return "failed";
   // The usual level replaces the before bar, so the bars wait for it instead of swapping later.
-  if (list.some((s) => volume.stateOf(s.stream).kind === "loading")) return "loading";
+  if (usualLoading.value && !usualSlow.value) return "loading";
   return "ready";
 });
 
@@ -456,13 +484,14 @@ const comparisonMissing = computed(() => {
   if (comparisonStatus.value !== "ready" && comparisonStatus.value !== "failed") return null;
   const names = (status: string) =>
     list.filter((s) => s.status === status).map((s) => s.stream.name);
-  return issueComparisonMissing(
+  const missing = issueComparisonMissing(
     t,
     zone.value.locale,
     names("failed"),
     names("denied"),
     usualFailed.value,
   );
+  return missing ?? (usualLoading.value ? t("autoobserve.issueLive.compare.usualSlow") : null);
 });
 const comparisonCanRetry = computed(
   () => usualFailed.value || seriesList.value.some((s) => s.status === "failed"),
@@ -503,10 +532,11 @@ const healthyFromUs = computed(() => {
   return back === null || resolved === null ? back : Math.max(back, resolved);
 });
 
-const minutes = computed(() => {
+const lasted = computed(() => {
   const endUs = issueEndUs(props.item);
   const end = endUs !== null ? endUs / 1000 : now.value;
-  return Math.max(1, Math.round((end - props.item.finding.first_seen_at / 1000) / 60_000));
+  const minutes = Math.max(1, Math.round((end - props.item.finding.first_seen_at / 1000) / 60_000));
+  return spanText(zone.value.locale, minutes);
 });
 
 const subject = computed<AnalysisSubject>(() => {
@@ -529,8 +559,8 @@ const subject = computed<AnalysisSubject>(() => {
       verdict: headline.value ?? why.value,
       impact,
       duration: resolved
-        ? t("autoobserve.analysis.lasted", { count: minutes.value })
-        : t("autoobserve.analysis.soFar", { count: minutes.value }),
+        ? t("autoobserve.analysis.lasted", { duration: lasted.value })
+        : t("autoobserve.analysis.soFar", { duration: lasted.value }),
       hypotheses: (summary?.hypotheses ?? [])
         .filter((h) => h.status !== "symptom")
         .map((h) => ({

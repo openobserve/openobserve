@@ -261,7 +261,7 @@ export const useServiceCharts = (row: Ref<CoverageRow | null>, range: Ref<ChartR
   const draw = (q: Query, hits: BucketHit[], partial: boolean, done: boolean) => {
     for (const { signal, missing } of q.serves) {
       const pick = valueOf(signal, q.source.kind, q.range);
-      const { series, facts, hasData } = toSeries(hits, q.range, q.now, pick, missing);
+      const { series, facts, hasData } = toSeries(hits, q.range, q.now, pick, missing, partial);
       if (hasData)
         set(signal, { status: "ready", series, facts, reason: null, partial, wide: q.source.wide });
       else if (done)

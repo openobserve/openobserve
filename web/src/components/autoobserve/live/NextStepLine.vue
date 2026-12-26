@@ -16,15 +16,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <section
-    class="rounded-default border-border-subtle bg-status-info-bg flex h-32 min-w-0 shrink-0 flex-col gap-1.5 overflow-hidden border border-s-4 p-3 @max-lg:h-auto @max-lg:min-h-32"
-    :class="line ? 'border-s-accent' : 'border-s-border-subtle'"
+    class="rounded-default border-border-subtle bg-status-info-bg flex min-w-0 shrink-0 flex-col gap-1.5 overflow-hidden border border-s-4 p-3 @max-lg:h-auto"
+    :class="[
+      line ? 'border-s-accent' : 'border-s-border-subtle',
+      line && !actions ? 'h-22 @max-lg:min-h-22' : 'h-32 @max-lg:min-h-32',
+    ]"
     :aria-busy="!line"
     data-test="autoobserve-next-step-line"
   >
     <span class="text-text-heading h-4 text-xs font-medium">{{
       t("autoobserve.nextStep.title")
     }}</span>
-    <!-- The box is a fixed height: the text stops at two lines (the tooltip keeps the rest), so no step moves anything. -->
     <template v-if="line">
       <div class="h-10 @max-lg:h-auto" data-test="autoobserve-next-step-line-text">
         <OTruncatedText
@@ -36,7 +38,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OTruncatedText>
       </div>
       <div
+        v-if="actions"
         class="flex h-8 min-w-0 items-center gap-x-3 @max-lg:h-auto @max-lg:flex-wrap @max-lg:gap-y-1"
+        data-test="autoobserve-next-step-line-actions"
       >
         <OButton
           v-if="line.link"
@@ -149,6 +153,8 @@ const note = computed<{ kind: StepNote; text: I18nText; failed: boolean } | null
   const shown = line.value;
   return shown?.noteText ? { kind: shown.note, text: shown.noteText, failed: false } : null;
 });
+
+const actions = computed(() => !!line.value?.link || !!note.value || judgeable.value);
 
 const settle = (key: string, state: Press["state"], failure: I18nText | null) => {
   if (press.value?.key === key) press.value = { key, state, failure };

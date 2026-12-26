@@ -20,9 +20,9 @@ use std::str::FromStr;
 use config::meta::alerts::{
     incidents::{IncidentEvent, SYSTEM_USER_EMAIL},
     rca_runs::{
-        RcaRun, RcaRunItem, RcaSummary, ReportFormat, RunError, RunMode, RunState, RunStats,
-        RunSubjectType, RunSummaryFields, RunTrigger, is_live_blocking, is_stale, is_v1_run_id,
-        next_previous,
+        RcaRun, RcaRunItem, RcaSummary, ReportFormat, RunError, RunFailure, RunMode, RunState,
+        RunStats, RunSubjectType, RunSummaryFields, RunTrigger, is_live_blocking, is_stale,
+        is_v1_run_id, next_previous,
     },
     rca_steering::SteerRecord,
 };
@@ -610,6 +610,10 @@ fn merge_summary(mut summary: RunSummaryFields, upd: &RunUpdate) -> RunSummaryFi
     }
     if let Some(error) = upd.error.as_ref() {
         summary.detail = Some(error.reason.clone());
+        summary.failure = Some(RunFailure::classify(&error.code, error.details.as_deref()));
+    }
+    if upd.state.is_some_and(|state| state.is_terminal()) {
+        summary.ended_at = Some(upd.now_us);
     }
     // The run's stage columns and the summary carry the same stage.
     let (stage, stage_index) = run_stage(upd);
@@ -1476,6 +1480,7 @@ pub async fn reopen_waiting_with<C: TransactionTrait>(
         let mut summary = decode_summary(stored.as_deref());
         summary.deadline_at = None;
         summary.detail = None;
+        summary.failure = None;
         alert_incidents::Entity::update_many()
             .col_expr(
                 alert_incidents::Column::RcaState,
@@ -1868,6 +1873,62 @@ mod tests {
             assert_eq!(summary.detail.as_deref(), Some(error.reason.as_str()));
         }
         run
+    }
+
+    #[test]
+    fn merge_summary_classifies_the_failure_and_stamps_the_end() {
+        let credit = "turn: provider_error: Your credit balance is too low";
+        let busy = "turn: provider_error: 529 Overloaded";
+        for (code, details, want) in [
+            ("agent_error", Some(credit), RunFailure::ProviderOutOfCredit),
+            (
+                "agent_error",
+                Some("turn: provider_error: insufficient_quota"),
+                RunFailure::ProviderOutOfCredit,
+            ),
+            ("agent_error", Some(busy), RunFailure::ProviderUnavailable),
+            ("agent_unavailable", None, RunFailure::ProviderUnavailable),
+            (
+                "agent_error",
+                Some("turn: agent_unavailable: o2 ai refused the turn"),
+                RunFailure::ProviderUnavailable,
+            ),
+            ("timeout", Some(busy), RunFailure::TimedOut),
+            ("interrupted", Some(credit), RunFailure::Interrupted),
+            ("no_report", Some(busy), RunFailure::Other),
+            (
+                "agent_error",
+                Some("turn: tool_failed: bad json"),
+                RunFailure::Other,
+            ),
+            (
+                "agent_error",
+                Some("turn: tool_failed: billing_events is unavailable"),
+                RunFailure::Other,
+            ),
+            (
+                "agent_error",
+                Some("turn: provider_error: bad request, request id req_8f503a"),
+                RunFailure::Other,
+            ),
+            ("no_report", None, RunFailure::Other),
+        ] {
+            let mut upd = update(Some(RunState::Failed), T0);
+            upd.error = Some(RunError {
+                code: code.to_string(),
+                reason: "stopped".to_string(),
+                details: details.map(str::to_string),
+                trigger_type: None,
+            });
+            let summary = merge_summary(RunSummaryFields::default(), &upd);
+            assert_eq!(summary.failure, Some(want), "{code} {details:?}");
+            assert_eq!(summary.ended_at, Some(T0));
+        }
+
+        let progress = merge_summary(RunSummaryFields::default(), &update(None, T0));
+        assert_eq!((progress.failure, progress.ended_at), (None, None));
+        let json = serde_json::to_value(&progress).unwrap();
+        assert!(json.get("failure").is_none() && json.get("ended_at").is_none());
     }
 
     #[tokio::test]

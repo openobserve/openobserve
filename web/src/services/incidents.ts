@@ -133,7 +133,14 @@ export interface RcaSummaryFields {
   /** Display name of the user who cancelled the run. */
   cancelled_by?: string | null;
   previous: RcaPreviousResult | null;
+  /** Class of a failed run's error; absent on an older server. */
+  failure?: RunFailure;
+  /** When the run ended, µs; absent on an older server or a live run. */
+  ended_at?: number;
 }
+
+export type RunFailure =
+  "provider_out_of_credit" | "provider_unavailable" | "timed_out" | "interrupted" | "other";
 
 /** Run summary of an incident's latest run. Times are microseconds since epoch. */
 export interface RcaSummary {
