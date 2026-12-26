@@ -38,6 +38,10 @@ pub mod pending_delete;
 pub mod postgres;
 pub mod sqlite;
 
+// Fallback writes can use any named node account. Only the org's own account is BYOB.
+const NODE_STORAGE_STATS: &str = "SELECT CAST(COALESCE(SUM(original_size), 0) AS BIGINT),
+    CAST(COALESCE(SUM(index_size), 0) AS BIGINT)
+    FROM file_list WHERE org = $1 AND account <> $2 AND deleted = false";
 const STREAM_SCAN_WINDOW_MICROS: i64 = 3600 * 1_000_000;
 const STREAMS_PER_QUERY: usize = 1000;
 /// Longest org id; enforced on every meta store so a deployment can move to PostgreSQL's columns.
@@ -307,6 +311,7 @@ pub trait FileList: Sync + Send + 'static {
         date_range: (String, String),
     ) -> Result<StreamStats>;
     async fn org_stats_by_account(&self, org_id: &str, account: &str) -> Result<(i64, i64)>;
+    async fn org_node_storage_stats(&self, org_id: &str) -> Result<(i64, i64)>;
     async fn list_stats_streams_by_org(&self, org_id: &str) -> Result<Vec<String>>;
     async fn list_streams_updated_between(
         &self,
@@ -872,6 +877,11 @@ pub async fn query_dump_stats_by_date_range(
 #[inline]
 pub async fn org_stats_by_account(org_id: &str, account: &str) -> Result<(i64, i64)> {
     CLIENT.org_stats_by_account(org_id, account).await
+}
+
+#[inline]
+pub async fn org_node_storage_stats(org_id: &str) -> Result<(i64, i64)> {
+    CLIENT.org_node_storage_stats(org_id).await
 }
 
 pub async fn local_cache_gc() -> Result<()> {
