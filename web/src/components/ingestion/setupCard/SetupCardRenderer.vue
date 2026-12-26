@@ -1144,10 +1144,12 @@ function fireConfetti() {
                   </template>
                 </OCodeBlock>
 
+                <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- delegated clicks from the links inside, which Enter activates natively -->
                 <p v-if="currentVariantNote(step)" class="step-note" @click="onNoteClick">
                   <OIcon name="info-outline" size="sm" />
                   <span v-html="noteMd(currentVariantNote(step) || '')"></span>
                 </p>
+                <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- delegated clicks from the links inside, which Enter activates natively -->
                 <p v-if="step.note" class="step-note" @click="onNoteClick">
                   <OIcon name="info-outline" size="sm" />
                   <span v-html="noteMd(step.note)"></span>

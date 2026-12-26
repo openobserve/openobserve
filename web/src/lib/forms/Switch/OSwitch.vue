@@ -119,6 +119,7 @@ onMounted(() =>
 </script>
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut that makes the label clickable; the switch button inside takes the keys -->
   <div
     v-bind="wrapperAttrs"
     :class="[

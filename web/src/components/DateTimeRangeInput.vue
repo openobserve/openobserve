@@ -818,6 +818,7 @@ defineExpose({
       data-test="date-time-range-readings"
       class="bg-surface-base border-border-default rounded-default absolute inset-x-3 top-full z-50 -mt-1 flex flex-col overflow-hidden border py-1 shadow-md"
     >
+      <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/interactive-supports-focus -- arrows and Enter in the input pick a reading through aria-activedescendant -->
       <div
         v-for="(row, i) in rows"
         :id="`${listId}-${i}`"

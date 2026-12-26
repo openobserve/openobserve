@@ -27,6 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     />
     <OContextMenu v-else @update:open="onContextMenuOpenChange">
       <template #trigger>
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the menu key fires contextmenu on the focused row; onTableKeydown adds it where the platform does not -->
         <div class="contents" @contextmenu.capture="onTableContextMenu" @keydown="onTableKeydown">
           <OTable
             class="h-auto!"

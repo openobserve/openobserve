@@ -499,6 +499,7 @@ useShortcuts([
                   {{ t(SECTION_LABEL_KEYS[v.row.section]) }}
                 </span>
               </div>
+              <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/interactive-supports-focus -- arrows and Enter in the search input pick a row through aria-activedescendant -->
               <div
                 v-else
                 role="row"

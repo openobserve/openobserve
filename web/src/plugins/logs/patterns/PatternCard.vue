@@ -15,12 +15,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- mouse shortcut for the stretched button inside, which is a Tab stop -->
   <div
     class="border-border-default hover:bg-hover-gray relative flex cursor-pointer gap-3 border-b py-1.5 transition-colors duration-150 ease-in-out"
     :class="wrap ? 'items-start' : 'items-center'"
     @click="$emit('click', pattern, index)"
     :data-test="`pattern-card-${index}`"
   >
+    <!-- Stretched over the row for the keyboard only; its click bubbles to the row's own handler. -->
+    <button
+      type="button"
+      class="rounded-default focus-visible:ring-accent pointer-events-none absolute inset-0 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+      :aria-label="raw(pattern.template)"
+      :data-test="`pattern-card-${index}-open-key`"
+    />
     <!-- Status level left border (colored via currentColor from the severity class) -->
     <div class="absolute inset-y-0 left-0 z-10 w-1 bg-current" :class="severityClass" />
 
@@ -140,6 +148,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <span v-else>{{ seg.text }}</span>
             </template>
           </span>
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/mouse-events-have-key-events -- the card opens the details, where each slot is a Tab stop showing the same values -->
           <span
             v-else
             class="rounded-default bg-pattern-var-bg text-pattern-var-text px-0.5"

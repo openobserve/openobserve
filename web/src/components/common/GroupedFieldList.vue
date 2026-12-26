@@ -26,6 +26,7 @@
     <!-- Group header -->
     <template #group-header="{ row, groupName }">
       <slot name="group-header" :row="row" :group-name="groupName">
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the header click is a mouse shortcut; the chevron button inside is the keyboard control -->
         <div
           class="-ms-page-edge px-page-edge bg-surface-subtle text-field-list-group-text flex h-full w-[calc(100%+2*var(--spacing-page-edge))] shrink-0 cursor-pointer items-center justify-between text-xs font-semibold"
           @click="toggleGroup(row.group)"

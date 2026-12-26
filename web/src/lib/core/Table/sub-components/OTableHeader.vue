@@ -139,6 +139,43 @@ function startResize(header: any, event: MouseEvent | TouchEvent) {
   header.getResizeHandler()?.(event);
 }
 
+const KEY_RESIZE_STEP = 16;
+
+function resizeByKey(header: any, event: KeyboardEvent) {
+  if (!event.shiftKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+  event.preventDefault();
+  emit("resize-start");
+  const { id, columnDef } = header.column;
+  const next = header.column.getSize() + (event.key === "ArrowRight" ? 1 : -1) * KEY_RESIZE_STEP;
+  const width = Math.min(Math.max(next, columnDef.minSize ?? 0), columnDef.maxSize ?? Infinity);
+  props.table.setColumnSizing((sizes: Record<string, number>) => ({ ...sizes, [id]: width }));
+}
+
+/** The keyboard route for the mouse-only resize handle, carried by the header's sort button. */
+function keyResizeAttrs(header: any) {
+  if (!header.column.getCanResize()) return {};
+  return {
+    "aria-keyshortcuts": "Shift+ArrowLeft Shift+ArrowRight",
+    onKeydown: (event: KeyboardEvent) => resizeByKey(header, event),
+  };
+}
+
+/** A column without a sort button has only its resize handle to carry the keys. */
+function resizeHandleAttrs(header: any) {
+  const { header: label, meta, minSize, maxSize } = header.column.columnDef;
+  if (meta?.sortable) return {};
+  return {
+    ...keyResizeAttrs(header),
+    role: "separator",
+    tabindex: 0,
+    "aria-orientation": "vertical",
+    "aria-label": typeof label === "string" && label ? label : header.column.id,
+    "aria-valuenow": Math.round(header.column.getSize()),
+    "aria-valuemin": minSize ?? 0,
+    "aria-valuemax": maxSize,
+  };
+}
+
 const horizontalScroll = inject<{ value: boolean } | null>("o2TableHorizontalScroll", null);
 const boundedFillTable = inject<{ value: boolean } | null>("o2TableBoundedFill", null);
 const leftGutter = inject<{ value: number } | null>("o2TableLeftGutter", null);
@@ -307,10 +344,10 @@ function labelTooltip(header: any): false | undefined {
   return headerTooltip(header) ? false : undefined;
 }
 
-// Filled on hover, before the help bubble's delay ends, so the bubble can lead with a cut name.
+// Filled on hover or focus, before the help bubble's delay ends, so the bubble can lead with a cut name.
 const cutHeaderNames = reactive<Record<string, { name: string; subLabel: string }>>({});
 
-function noteCutHeaderName(header: any, event: MouseEvent) {
+function noteCutHeaderName(header: any, event: Event) {
   if (!headerTooltip(header)) return;
   const th = event.currentTarget as HTMLElement;
   const name = th.querySelector("[data-o2-th-label]");
@@ -582,6 +619,7 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
         :rowspan="header.rowSpan"
         :data-test="`o2-table-th-${header.id}`"
         @mouseenter="noteCutHeaderName(header, $event)"
+        @focusin="noteCutHeaderName(header, $event)"
         :aria-sort="headerAriaSort(header)"
         :class="[
           `${headerPaddingClass(header)} text-table-header-text relative text-left text-xs font-medium select-none`,
@@ -680,6 +718,7 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
                 headerAlignClass(header),
               ]"
               data-test="o2-table-th-sort-trigger"
+              v-bind="keyResizeAttrs(header)"
               :aria-disabled="sortDisabled ? 'true' : undefined"
               @click="
                 (e: MouseEvent) => handleSort(header.id, header.column.getToggleSortingHandler(), e)
@@ -785,6 +824,7 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
                   sortDisabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
                 ]"
                 data-test="o2-table-th-sort-trigger"
+                v-bind="keyResizeAttrs(header)"
                 :aria-labelledby="headerLabelId(header)"
                 :aria-disabled="sortDisabled ? 'true' : undefined"
                 @click="
@@ -914,6 +954,7 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
                 </OInput>
               </div>
               <ul role="listbox" aria-multiselectable="true" class="max-h-60 overflow-y-auto">
+                <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut for the checkbox inside -->
                 <li
                   v-for="rawVal in filteredUniqueValues(header.column.id)"
                   :key="String(rawVal)"
@@ -939,12 +980,14 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
                 </li>
               </ul>
               <div class="border-table-row-divider border-t">
-                <div
-                  class="hover:bg-surface-panel cursor-pointer px-3 py-1.5 text-xs opacity-70"
+                <button
+                  type="button"
+                  class="hover:bg-surface-panel focus-visible:ring-focus-ring-accent block w-full cursor-pointer bg-transparent px-3 py-1.5 text-start text-xs opacity-70 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+                  :data-test="`o2-table-column-filter-clear-${header.column.id}`"
                   @click.stop="clearColFilter(header.column.id)"
                 >
                   {{ t("common.clearFilter") }}
-                </div>
+                </button>
               </div>
             </div>
           </ODropdown>
@@ -962,9 +1005,11 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
         </div>
 
         <!-- Column resize handle -->
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drag handle; Shift+Left and Shift+Right resize from the sort button, or from the handle where a column has none -->
         <div
           v-if="header.column.getCanResize()"
-          class="resizer group/resizer absolute top-0 right-0 z-10 flex h-full w-1.25 cursor-col-resize touch-none items-center justify-end select-none"
+          v-bind="resizeHandleAttrs(header)"
+          class="resizer group/resizer focus-visible:bg-focus-ring-accent absolute top-0 right-0 z-10 flex h-full w-1.25 cursor-col-resize touch-none items-center justify-end outline-none select-none"
           :title="t('common.dragToResizeResetHint')"
           @dblclick="header.column.resetSize()"
           @mousedown.prevent.stop="startResize(header, $event)"
@@ -1041,6 +1086,7 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
         :key="header.id"
         :data-test="`o2-table-th-${header.id}`"
         @mouseenter="noteCutHeaderName(header, $event)"
+        @focusin="noteCutHeaderName(header, $event)"
         :aria-sort="headerAriaSort(header)"
         :class="[
           `${headerPaddingClass(header)} text-table-header-text relative text-left text-xs font-medium select-none`,
@@ -1132,6 +1178,7 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
                 headerAlignClass(header),
               ]"
               data-test="o2-table-th-sort-trigger"
+              v-bind="keyResizeAttrs(header)"
               :aria-disabled="sortDisabled ? 'true' : undefined"
               @click="
                 (e: MouseEvent) => handleSort(header.id, header.column.getToggleSortingHandler(), e)
@@ -1217,6 +1264,7 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
                   sortDisabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
                 ]"
                 data-test="o2-table-th-sort-trigger"
+                v-bind="keyResizeAttrs(header)"
                 :aria-labelledby="headerLabelId(header)"
                 :aria-disabled="sortDisabled ? 'true' : undefined"
                 @click="
@@ -1333,6 +1381,7 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
                 </OInput>
               </div>
               <ul role="listbox" aria-multiselectable="true" class="max-h-60 overflow-y-auto">
+                <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut for the checkbox inside -->
                 <li
                   v-for="rawVal in filteredUniqueValues(header.column.id)"
                   :key="String(rawVal)"
@@ -1358,12 +1407,14 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
                 </li>
               </ul>
               <div class="border-table-row-divider border-t">
-                <div
-                  class="hover:bg-surface-panel cursor-pointer px-3 py-1.5 text-xs opacity-70"
+                <button
+                  type="button"
+                  class="hover:bg-surface-panel focus-visible:ring-focus-ring-accent block w-full cursor-pointer bg-transparent px-3 py-1.5 text-start text-xs opacity-70 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+                  :data-test="`o2-table-column-filter-clear-${header.column.id}`"
                   @click.stop="clearColFilter(header.column.id)"
                 >
                   {{ t("common.clearFilter") }}
-                </div>
+                </button>
               </div>
             </div>
           </ODropdown>
@@ -1379,9 +1430,11 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
             <OIcon name="tune" size="xs" class="opacity-50" />
           </button>
         </div>
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drag handle; Shift+Left and Shift+Right resize from the sort button, or from the handle where a column has none -->
         <div
           v-if="header.column.getCanResize()"
-          class="resizer group/resizer absolute top-0 right-0 z-10 flex h-full w-1.25 cursor-col-resize touch-none items-center justify-end select-none"
+          v-bind="resizeHandleAttrs(header)"
+          class="resizer group/resizer focus-visible:bg-focus-ring-accent absolute top-0 right-0 z-10 flex h-full w-1.25 cursor-col-resize touch-none items-center justify-end outline-none select-none"
           :title="t('common.dragToResizeResetHint')"
           @dblclick="header.column.resetSize()"
           @mousedown.prevent.stop="startResize(header, $event)"

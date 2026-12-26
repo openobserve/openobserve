@@ -350,6 +350,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         data-test="rum-heatmap-stage"
                       />
                     </div>
+                    <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events -- an aria-hidden hover layer; the ranked markers above it take focus and show the same details -->
                     <div
                       v-if="hitLayerVisible"
                       aria-hidden="true"

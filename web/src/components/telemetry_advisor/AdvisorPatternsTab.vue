@@ -45,6 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OText variant="meta" as="p">{{ t("telemetryAdvisor.patterns.estimateLine") }}</OText>
         </AdvisorAboutButton>
       </div>
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only moves focus between the buttons inside with the arrow keys -->
       <div
         class="px-page-edge flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-3"
         @keydown.left="moveInRow($event, -1)"

@@ -541,6 +541,7 @@ const contentClasses = computed(() => [
           aria-hidden="true"
         />
         <TooltipPortal>
+          <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events -- only keeps the bubble open under the pointer; focus on the trigger opens it -->
           <TooltipContent
             v-bind="forwardedAttrs"
             data-test="o-tooltip-content"

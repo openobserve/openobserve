@@ -435,7 +435,10 @@
           >
             <div class="flex flex-col gap-3">
               <div>
-                <label class="text-text-heading mb-1 flex items-center text-xs font-semibold">
+                <label
+                  :for="remoteEndpointId"
+                  class="text-text-heading mb-1 flex items-center text-xs font-semibold"
+                >
                   {{ t("onlineEvals.scorer.remoteUrlLabel") }}
                   <span class="text-status-error-text ms-0.5">*</span>
                 </label>
@@ -448,6 +451,7 @@
                     data-test="scorer-form-remote-method-select"
                   />
                   <OFormInput
+                    :id="remoteEndpointId"
                     name="remoteEndpoint"
                     :placeholder="t('onlineEvals.scorer.remoteEndpointPlaceholder')"
                     size="sm"
@@ -802,7 +806,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, toRef, watch } from "vue";
+import { computed, defineAsyncComponent, onMounted, ref, toRef, useId, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -874,6 +878,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const remoteEndpointId = useId();
 const { confirm } = useConfirmDialog();
 const saveScorer = useMutation(() => saveScorerMutation(props.orgId));
 const CodeEditor = defineAsyncComponent(() => import("@/components/CodeQueryEditor.vue"));

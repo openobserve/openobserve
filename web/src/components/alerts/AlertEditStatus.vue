@@ -133,6 +133,7 @@ const openHistory = () =>
       data-test="add-alert-state-chip"
     />
     <!-- OSwitch flips itself on click; taking the click first keeps it on the saved state until the write confirms. -->
+    <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- Enter and Space on the switch inside raise this same click -->
     <span class="inline-flex" @click.capture.stop="toggleEnabled">
       <OSwitch
         :model-value="header.enabled.value"

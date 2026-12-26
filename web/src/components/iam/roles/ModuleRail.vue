@@ -81,10 +81,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <template v-for="group in visibleGroups" :key="group.id">
           <!-- Header behaviour mirrors GroupedFieldList (logs/traces IndexList): click to fold, chevron shows state. -->
+          <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the toggle button inside raises this click from the keyboard; the header click is a mouse shortcut -->
           <div
             class="text-text-secondary bg-surface-subtle rounded-default hover:text-text-heading mt-3 flex items-center justify-between py-1 ps-1.5 pe-0.5 text-xs font-semibold transition-colors select-none"
             :class="term ? 'cursor-default' : 'cursor-pointer'"
-            :aria-expanded="isExpanded(group.id)"
             :data-test="`edit-role-module-rail-group-${group.id}`"
             @click="toggleGroup(group.id)"
           >
@@ -95,6 +95,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               variant="ghost"
               size="icon-xs"
               class="shrink-0"
+              :aria-expanded="isExpanded(group.id)"
               :aria-label="
                 isExpanded(group.id)
                   ? t('iam.editRole.collapseModuleGroup')

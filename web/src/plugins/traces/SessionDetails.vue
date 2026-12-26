@@ -533,11 +533,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           :data-test="`session-turn-row-${trace.traceId}`"
                         >
                           <!-- collapsed header (click to expand) -->
+                          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- mouse shortcut for the stretched toggle button inside, which is a Tab stop -->
                           <div
-                            class="hover:bg-surface-tint-neutral-faint grid cursor-pointer grid-cols-[auto_auto_minmax(0,1fr)_5rem_5rem_5rem] items-center gap-3 px-3 py-[0.6rem]"
+                            class="hover:bg-surface-tint-neutral-faint relative grid cursor-pointer grid-cols-[auto_auto_minmax(0,1fr)_5rem_5rem_5rem] items-center gap-3 px-3 py-[0.6rem]"
                             :data-test="`session-turn-header-${trace.traceId}`"
                             @click="toggleTurn(trace.traceId)"
                           >
+                            <!-- Stretched over the row for the keyboard only; its click bubbles to the row's own handler. -->
+                            <button
+                              type="button"
+                              class="rounded-default focus-visible:ring-accent pointer-events-none absolute inset-0 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+                              :aria-label="
+                                raw(`${turnNumberOf(trace.traceId)} ${turnTitle(trace)}`)
+                              "
+                              :aria-expanded="isExpanded(trace.traceId)"
+                              :data-test="`session-turn-toggle-${trace.traceId}`"
+                            />
                             <OIcon
                               :name="isExpanded(trace.traceId) ? 'expand-more' : 'chevron-right'"
                               size="sm"

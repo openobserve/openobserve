@@ -193,19 +193,18 @@
                 :key="op.id"
                 :data-test="`promql-operation-option-${op.id}`"
                 :data-test-value="op.name"
+                role="button"
+                tabindex="0"
                 :aria-disabled="isBlocked(op) ? 'true' : 'false'"
-                class="promql-operation-option px-4 py-2 text-sm"
+                class="promql-operation-option focus-visible:ring-accent px-4 py-2 text-sm focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                 :class="
                   isBlocked(op)
                     ? 'cursor-not-allowed opacity-50'
                     : 'hover:bg-primary-background cursor-pointer'
                 "
-                @click="
-                  if (!isBlocked(op)) {
-                    addOperation(op);
-                    showOperationSelector = false;
-                  }
-                "
+                @click="pickOperation(op)"
+                @keydown.enter.self.prevent="pickOperation(op)"
+                @keydown.space.self.prevent="pickOperation(op)"
               >
                 <!-- First child, so the tooltip anchors to the whole item rather than a sibling. -->
                 <OTooltip
@@ -347,6 +346,10 @@ const handleDragUpdate = (newVal: PromqlStep[]) => {
   // Create new array instead of mutating props
   const newOperations = [...newVal];
   emit("update:operations", newOperations);
+};
+
+const pickOperation = (op: PromqlStepSpec) => {
+  if (!isBlocked(op)) addOperation(op);
 };
 
 const addOperation = (opDef: PromqlStepSpec) => {

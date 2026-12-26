@@ -37,6 +37,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :key="index"
               :name="index"
               @click.stop
+              aria-keyshortcuts="F2"
+              @keydown.f2.self.prevent="startEditQueryName(index, tab)"
               :data-test="`dashboard-panel-query-tab-${index}`"
             >
               <!-- Box mirrors the display span (px-0.5, text-sm, OTab's gap-1.5,
@@ -57,8 +59,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :data-test="`dashboard-panel-query-tab-name-input-${index}`"
                   @mousedown.stop
                   @dblclick.stop
-                  @keydown.enter.stop="saveQueryName(index)"
-                  @keydown.escape.stop="cancelQueryNameEdit"
+                  @keydown.enter.stop="(refocusQueryTab($event), saveQueryName(index))"
+                  @keydown.escape.stop="(refocusQueryTab($event), cancelQueryNameEdit())"
                   @blur="saveQueryName(index)"
                 />
                 <span class="relative inline-flex items-center">
@@ -75,6 +77,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <OTooltip :content="t('common.save')" />
                 </span>
               </span>
+              <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- mouse shortcut; F2 on the tab renames from the keyboard -->
               <span
                 v-else
                 @dblclick.stop.prevent="startEditQueryName(index, tab)"
@@ -133,19 +136,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     "
                   />
                 </OButton>
-                <OIcon
+                <OButton
                   v-if="
                     Number(index) > 0 || (index === 0 && dashboardPanelData.data.queries.length > 1)
                   "
-                  name="close"
-                  size="sm"
-                  class="hover:bg-hover-gray text-text-secondary cursor-pointer opacity-60 transition-all duration-150 hover:rounded-full hover:opacity-100"
+                  variant="ghost"
+                  size="icon-xs-circle"
+                  icon-left="close"
+                  :aria-label="t('common.remove')"
                   :class="{
                     'max-md:hidden': index !== dashboardPanelData.layout.currentQueryIndex,
                   }"
-                  @click.stop.prevent="removeTab(index)"
-                  @mousedown.stop.prevent
-                  @pointerdown.stop.prevent
+                  @click.stop="removeTab(index)"
+                  @mousedown.stop
+                  @pointerdown.stop
                   :data-test="`dashboard-panel-query-tab-remove-${index}`"
                 />
               </template>
@@ -264,6 +268,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               ></div>
             </template>
             <template #before>
+              <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- handles recent-query shortcut keys bubbling from the editor inside -->
               <div
                 ref="queryEditorBoxRef"
                 class="relative h-full w-full"
@@ -1160,6 +1165,12 @@ export default defineComponent({
       });
     };
 
+    // The field that holds focus is about to unmount, so hand focus back to its tab.
+    const refocusQueryTab = (event: KeyboardEvent) => {
+      const tab = (event.target as HTMLElement).closest<HTMLElement>('[role="tab"]');
+      nextTick(() => tab?.focus());
+    };
+
     const saveQueryName = (index: number) => {
       if (editingQueryIndex.value !== index) return;
       const trimmed = editingQueryName.value.trim();
@@ -1227,6 +1238,7 @@ export default defineComponent({
       editingQueryName,
       startEditQueryName,
       saveQueryName,
+      refocusQueryTab,
       cancelQueryNameEdit,
       currentEditorKeywords,
       resolveFieldValues,

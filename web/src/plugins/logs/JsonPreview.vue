@@ -231,16 +231,18 @@
           zIndex: 9999,
         }"
       >
-        <div
-          class="hover:bg-dropdown-item-hover-bg flex cursor-pointer items-center px-3 py-1.5 [transition:background-color_0.2s]"
+        <button
+          type="button"
+          class="hover:bg-dropdown-item-hover-bg focus-visible:ring-accent flex w-full cursor-pointer items-center px-3 py-1.5 [transition:background-color_0.2s] focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
           data-test="logs-json-preview-copy-selection-btn"
           @click="copySelectedText"
         >
           <OIcon name="content-copy" size="sm" class="me-2" />
           {{ t("logs.jsonPreview.copy") }}
-        </div>
-        <div
-          class="hover:bg-dropdown-item-hover-bg flex cursor-pointer items-center px-3 py-1.5 [transition:background-color_0.2s]"
+        </button>
+        <button
+          type="button"
+          class="hover:bg-dropdown-item-hover-bg focus-visible:ring-accent flex w-full cursor-pointer items-center px-3 py-1.5 [transition:background-color_0.2s] focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
           data-test="ai-entry-regex-field-ask-menu"
           @click="handoffSelection()"
         >
@@ -251,7 +253,7 @@
             alt=""
           />
           {{ t("logs.jsonPreview.createRegexPattern") }}
-        </div>
+        </button>
       </div>
     </div>
   </div>

@@ -59,6 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             type="file"
             accept=".yaml,.yml"
             class="hidden"
+            :aria-label="t('fleet.configs.importYaml')"
             data-test="fleet-configurations-import-input"
             @change="onImport"
           />

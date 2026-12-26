@@ -83,6 +83,7 @@ const summary = computed(() => {
 </script>
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only listens to keys bubbling from the controls inside, which hold the focus -->
   <div ref="root" @keydown="onRootKeydown">
     <ODropdownSub
       :data-test="props.triggerTestId"
@@ -102,6 +103,7 @@ const summary = computed(() => {
       <template #icon-right>
         <span class="ms-auto flex items-center gap-1">
           <OIcon name="chevron-right" size="sm" />
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only keeps the actions' clicks and keys off the menu row; the buttons inside are the controls -->
           <span
             v-if="slots.actions"
             ref="actions"

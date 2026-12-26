@@ -1091,9 +1091,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <div
                   v-for="e in errorGroups"
                   :key="e.pattern"
-                  class="border-border-default hover:bg-surface-subtle grid cursor-pointer grid-cols-[1fr_6.25rem_10rem_2rem] items-center gap-2.5 border-b px-4 py-2.75"
+                  role="button"
+                  tabindex="0"
+                  class="border-border-default hover:bg-surface-subtle focus-visible:ring-accent grid cursor-pointer grid-cols-[1fr_6.25rem_10rem_2rem] items-center gap-2.5 border-b px-4 py-2.75 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                   data-test="monitor-runs-error-row"
                   @click="filterByErrorPattern(e.pattern)"
+                  @keydown.enter.self.prevent="filterByErrorPattern(e.pattern)"
+                  @keydown.space.self.prevent="filterByErrorPattern(e.pattern)"
                 >
                   <span class="text-text-body truncate font-mono text-xs tabular-nums">
                     {{ e.pattern }}

@@ -67,6 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       {{ unblockedText }}
     </p>
 
+    <!-- eslint-disable-next-line vuejs-accessibility/heading-has-content -- RcaInlineText renders the headline text -->
     <h2 v-if="!graded" data-test="rca-verdict-headline" :class="headlineClass">
       <RcaInlineText :text="headline" />
     </h2>

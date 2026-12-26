@@ -40,8 +40,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <!-- Collapsed field list bar -->
         <div
+          role="button"
+          tabindex="0"
+          aria-expanded="false"
+          @keydown.enter.prevent="collapseFieldList"
+          @keydown.space.prevent="collapseFieldList"
           v-if="!dashboardPanelData.layout.showFieldList && !isMobile"
-          class="bg-surface-panel! border-border-default flex h-full w-12.5 shrink-0 cursor-pointer flex-col items-center justify-start overflow-y-auto border-e"
+          class="focus-visible:ring-focus-ring-accent bg-surface-panel! border-border-default flex h-full w-12.5 shrink-0 cursor-pointer flex-col items-center justify-start overflow-y-auto border-e focus-visible:ring-2 focus-visible:ring-inset"
           data-test="panel-editor-field-list-sidebar-collapsed"
           @click="collapseFieldList"
         >
@@ -549,8 +554,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <!-- Collapsed field list bar for custom chart -->
         <div
+          role="button"
+          tabindex="0"
+          aria-expanded="false"
+          @keydown.enter.prevent="collapseFieldList"
+          @keydown.space.prevent="collapseFieldList"
           v-if="!dashboardPanelData.layout.showFieldList && !isMobile"
-          class="bg-surface-panel! border-border-default flex h-full w-12.5 shrink-0 cursor-pointer flex-col items-center justify-start overflow-y-auto border-e"
+          class="focus-visible:ring-focus-ring-accent bg-surface-panel! border-border-default flex h-full w-12.5 shrink-0 cursor-pointer flex-col items-center justify-start overflow-y-auto border-e focus-visible:ring-2 focus-visible:ring-inset"
           data-test="panel-editor-field-list-sidebar-collapsed"
           @click="collapseFieldList"
         >
@@ -831,6 +841,7 @@ import {
   provide,
   defineAsyncComponent,
   getCurrentInstance,
+  nextTick,
   shallowRef,
   toRef,
   watch,
@@ -1109,6 +1120,11 @@ const collapseFieldList = (): void => {
   if (isMobile.value && dashboardPanelData.layout.showFieldList) {
     dashboardPanelData.layout.splitter = MOBILE_FIELD_SPLITTER;
   }
+  // The control that had focus is gone after the toggle, so its counterpart takes over.
+  const next = dashboardPanelData.layout.showFieldList
+    ? "panel-field-list-collapse-btn"
+    : "panel-editor-field-list-sidebar-collapsed";
+  nextTick(() => document.querySelector<HTMLElement>(`[data-test="${next}"]`)?.focus());
 };
 // Page init reopens the pane after mount, so on phones only the user's toggle (MOBILE_FIELD_SPLITTER) may open it.
 watch(

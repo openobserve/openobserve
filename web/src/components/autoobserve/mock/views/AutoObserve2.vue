@@ -125,8 +125,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="autoobserve2-scenario"
             >
               <OTag variant="purple-soft" size="xs" :label="t('autoobserve2.demoTag')" />
-              <!-- OSelect drops its id on the popover trigger, so a wrapping label names it; prevent stops a second toggle. -->
-              <label class="flex items-center gap-2" @click.prevent>
+              <div class="flex items-center gap-2">
                 <span class="text-text-body text-xs">{{ t("autoobserve2.scenarioLabel") }}</span>
                 <OSelect
                   :model-value="scenario"
@@ -134,9 +133,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   size="sm"
                   width="sm"
                   data-test="autoobserve2-scenario-select"
+                  :aria-label="t('autoobserve2.scenarioLabel')"
                   @update:model-value="(v) => setScenario(v as Scenario)"
                 />
-              </label>
+              </div>
             </div>
           </div>
           <aside

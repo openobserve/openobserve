@@ -694,6 +694,7 @@ const startRowColspan = computed(
                stay shut in the one state that has something to explain. The marker
                preview rides the same span for the same reason, and focus is bound
                alongside hover so the destination is not mouse-only. -->
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- hover preview only; focusin from the button inside opens the same preview -->
           <span
             class="inline-flex max-md:hidden"
             @mouseenter="onRecordBeforeEnter(row)"

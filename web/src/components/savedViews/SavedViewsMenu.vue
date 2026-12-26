@@ -120,6 +120,7 @@ onMounted(() => nextTick(focusSearch));
     class="flex w-[min(20rem,calc(100vw-2rem))] flex-col"
     :data-test="`${props.dataTestPrefix}-content`"
   >
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only listens to keys bubbling from the controls inside, which hold the focus -->
     <div class="px-1 pt-0.5 pb-0.5" @keydown="onSearchKeydown">
       <OSearchInput
         v-model="search"

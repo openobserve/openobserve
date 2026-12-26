@@ -429,6 +429,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <OIcon size="xs" name="chevron-right" />
                 </ODropdownItem>
 
+                <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only moves focus between the menu items inside, which are the keyboard targets -->
                 <div
                   v-if="showLanguageSubmenu"
                   ref="languageListRef"

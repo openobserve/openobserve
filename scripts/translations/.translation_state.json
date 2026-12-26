@@ -24346,6 +24346,7 @@
           "headline": "7c35710d764583e4",
           "next": "5ba3ffae7cd3c393",
           "nextResolved": "12659dc5cb2f32ea",
+          "nextStillOut": "af14201af40bf362",
           "recovered": "744e350d2fb67c7f",
           "why": "ad0f5b6aed6629b8"
         },
@@ -24375,6 +24376,7 @@
           "headline": "1fc2e70dd5dae36c",
           "next": "47ef106f8fd6203a",
           "nextMany": "c134cbe4fb91ec36",
+          "nextStillOut": "82ba474ef1821ff7",
           "recovered": "1996bcbd0a707f16",
           "recoveredMany": "ca9caa69afaef4c6",
           "recoveredSome": "940b9044db7c3bbd",
@@ -43088,6 +43090,7 @@
       "spansAcrossServices": "9992f5d180b7e240"
     },
     "traceTree": {
+      "childCount": "df64baeb63867653",
       "clickToCollapse": "6b1cc72b8c2ac126",
       "clickToExpand": "2478da41171cd28f",
       "errorSpan": "d2e7b29a55aa2c49",

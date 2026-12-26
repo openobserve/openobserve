@@ -113,9 +113,9 @@
           <!-- Original Query -->
           <div v-if="query.originalQuery">
             <div class="flex items-center justify-between">
-              <label class="text-xs font-bold tracking-wider">{{
+              <span class="text-text-label text-xs font-bold tracking-wider">{{
                 t("dashboard.queryInspector.originalQuery")
-              }}</label>
+              }}</span>
               <OButton
                 variant="ghost-primary"
                 size="sm"
@@ -142,9 +142,9 @@
           <!-- Executed Query -->
           <div>
             <div class="flex items-center justify-between">
-              <label class="text-xs font-bold tracking-wider">{{
+              <span class="text-text-label text-xs font-bold tracking-wider">{{
                 t("dashboard.queryInspector.executedQuery")
-              }}</label>
+              }}</span>
               <OButton
                 variant="ghost-primary"
                 size="sm"
@@ -171,18 +171,18 @@
           <!-- Time Metadata -->
           <div class="border-card-glass-border grid grid-cols-2 gap-4 border-t pt-2">
             <div class="space-y-1" :data-test="`dashboard-query-inspector-start-time-${index}`">
-              <label class="text-xs font-bold tracking-wider">{{
+              <span class="text-text-label text-xs font-bold tracking-wider">{{
                 t("dashboard.queryInspector.startTime")
-              }}</label>
+              }}</span>
               <div class="text-text-secondary flex items-center gap-2 text-xs font-medium">
                 <OIcon name="login" size="xs" class="text-text-muted" />
                 {{ formatTimestamp(query.startTime) }}
               </div>
             </div>
             <div class="space-y-1" :data-test="`dashboard-query-inspector-end-time-${index}`">
-              <label class="text-xs font-bold tracking-wider">{{
+              <span class="text-text-label text-xs font-bold tracking-wider">{{
                 t("dashboard.queryInspector.endTime")
-              }}</label>
+              }}</span>
               <div class="text-text-secondary flex items-center gap-2 text-xs font-medium">
                 <OIcon name="logout" size="xs" class="text-text-muted" />
                 {{ formatTimestamp(query.endTime) }}
@@ -194,9 +194,9 @@
           <div class="border-card-glass-border space-y-3 border-t">
             <!-- Standard Variables -->
             <div class="pt-2">
-              <label class="text-xs font-bold tracking-wider">{{
+              <span class="text-text-label text-xs font-bold tracking-wider">{{
                 t("dashboard.queryInspector.variables")
-              }}</label>
+              }}</span>
               <div class="mt-1 flex flex-wrap gap-2">
                 <template v-if="getVariablesByType(query, 'variable').length">
                   <div
@@ -215,9 +215,9 @@
 
             <!-- Fixed Variables -->
             <div>
-              <label class="text-xs font-bold tracking-wider">{{
+              <span class="text-text-label text-xs font-bold tracking-wider">{{
                 t("dashboard.queryInspector.fixedVariables")
-              }}</label>
+              }}</span>
               <div class="mt-1 flex flex-wrap gap-2">
                 <template v-if="getVariablesByType(query, 'fixed').length">
                   <div
@@ -236,9 +236,9 @@
 
             <!-- Dynamic Variables -->
             <div>
-              <label class="text-xs font-bold tracking-wider">{{
+              <span class="text-text-label text-xs font-bold tracking-wider">{{
                 t("dashboard.queryInspector.dynamicVariables")
-              }}</label>
+              }}</span>
               <div class="mt-1 flex flex-wrap gap-2">
                 <template v-if="getVariablesByType(query, 'dynamicVariable').length">
                   <div

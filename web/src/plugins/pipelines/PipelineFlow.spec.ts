@@ -142,6 +142,7 @@ let mockOnNodesChange: any;
 let mockOnEdgesChange: any;
 let mockOnConnect: any;
 let mockValidateConnection: any;
+const mockOpenSourcePicker = vi.fn();
 
 vi.mock("./useDnD", () => ({
   default: () => {
@@ -173,6 +174,7 @@ vi.mock("./useDnD", () => ({
       onEdgesChange: mockOnEdgesChange,
       onConnect: mockOnConnect,
       validateConnection: mockValidateConnection,
+      openSourcePicker: mockOpenSourcePicker,
       pipelineObj: mockPipelineObj,
     };
   },
@@ -273,6 +275,12 @@ describe("PipelineFlow.vue", () => {
     const startNode = wrapper.find('[data-test="pipeline-flow-start-node"]');
     expect(startNode.exists()).toBe(true);
     expect(startNode.text()).toBe("Choose a Source");
+  });
+
+  it.each(["Enter", " "])("opens the source picker from the start node with %j", async (key) => {
+    wrapper = mountComponent();
+    await wrapper.find('[data-test="pipeline-flow-start-node"]').trigger("keydown", { key });
+    expect(mockOpenSourcePicker).toHaveBeenCalledTimes(1);
   });
 
   // Test 9: Empty canvas text is hidden when nodes exist

@@ -141,8 +141,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <template v-else>
                   <span
                     :data-test="`${row.name}-type-url-trigger`"
-                    class="inline-flex cursor-pointer items-center gap-1"
+                    role="button"
+                    tabindex="0"
+                    class="rounded-default focus-visible:ring-focus-ring-accent inline-flex cursor-pointer items-center gap-1 focus-visible:ring-2 focus-visible:outline-none"
                     @click="showUrlJobsDialog(row)"
+                    @keydown.enter.prevent="showUrlJobsDialog(row)"
+                    @keydown.space.prevent="showUrlJobsDialog(row)"
                   >
                     <OTag type="enrichmentType" value="url" />
                     <span v-if="row.urlJobs.length > 1" class="text-text-body">

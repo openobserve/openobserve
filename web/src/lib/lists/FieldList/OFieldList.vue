@@ -65,6 +65,7 @@
 
           <!-- A row and its values share one box, so an open row stays pinned only while its values scroll by. -->
           <div v-else class="o-field-list__item">
+            <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- with `keyboard` set, the row button inside takes focus and its keys land here -->
             <div
               class="o-field-list__row group px-page-edge rounded-default mt-1 flex min-h-6 w-full cursor-pointer items-center text-xs leading-[0.8rem]"
               :class="[

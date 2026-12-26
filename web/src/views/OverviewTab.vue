@@ -225,6 +225,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ t("overview.activeIncidents") }}
         </OText>
       </div>
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- role and tabindex are bound only while it opens the upgrade dialog, with Enter and Space -->
       <div
         class="border-border-default bg-surface-subtle rounded-surface focus-visible:ring-button-ghost-focus-ring flex items-center gap-3 border border-[0.0625em] px-4 py-5 transition-colors focus-visible:ring-3 focus-visible:outline-none"
         :class="{ 'hover:border-accent cursor-pointer': !incidentsLicenseLocked }"
@@ -360,6 +361,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="flex [scrollbar-width:none] flex-row gap-2 overflow-x-auto [&::-webkit-scrollbar]:hidden"
             @scroll="onSvcScroll"
           >
+            <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- focusable, with Enter and Space; a button role would wrap the lock button inside -->
             <div
               v-for="svc in services"
               :key="svc.id"
@@ -492,6 +494,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("overview.services") }}
           </OText>
         </div>
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- role and tabindex are bound only while it opens the upgrade dialog, with Enter and Space -->
         <div
           class="border-border-default bg-surface-subtle rounded-surface focus-visible:ring-button-ghost-focus-ring flex items-center gap-3 border border-[0.0625em] px-4 py-5 transition-colors focus-visible:ring-3 focus-visible:outline-none"
           :class="{ 'hover:border-accent cursor-pointer': !servicesLicenseLocked }"
@@ -517,6 +520,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <!-- Service node side panel (latency / RED charts) -->
       <template v-if="incidentsAccess.allowed && selectedService">
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- click-away area; the side panel has a close button -->
         <div
           v-if="servicePanelVisible"
           class="fixed inset-0 z-99 bg-transparent"

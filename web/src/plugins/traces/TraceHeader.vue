@@ -32,6 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="trace-header-operation-name"
     >
       {{ t("traces.traceHeader.operationName") }}
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- mouse grip for the divider below it, which is a focusable separator with arrow keys -->
       <div
         class="bg-accent absolute -top-0.5 -right-2.5 z-10 inline-flex h-5 w-5 cursor-col-resize items-center justify-center rounded-full"
         @mousedown="handleMouseDown"

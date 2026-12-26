@@ -117,13 +117,15 @@
                  The wrapper is also what stops OTagInput's `h-full` root from
                  stretching and swallowing what follows. -->
             <div class="flex flex-col gap-1">
-              <label
+              <span
+                id="slos-addslo-tags-label"
                 class="o-input-label text-compact text-input-label-text flex items-center gap-1 leading-tight font-medium"
               >
                 {{ t("slos.field.tags") }}
-              </label>
+              </span>
               <OTagInput
                 v-model="form.tags"
+                aria-labelledby="slos-addslo-tags-label"
                 :placeholder="t('slos.field.tagsPlaceholder')"
                 data-test="slos-addslo-tags"
               />
