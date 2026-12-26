@@ -571,7 +571,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Wraps only on a phone-narrow pane, where even the icon-only tabs and the controls cannot share a row. -->
         <div
           ref="viewTabsBar"
-          class="border-border-default bg-card-glass-bg! @container/tabs flex flex-wrap items-center justify-between border-b bg-white py-0 max-md:gap-x-2.5 max-md:gap-y-1 max-md:px-2 max-md:pb-1.5"
+          class="border-border-default bg-card-glass-bg! @container/tabs flex flex-wrap items-center justify-between border-b bg-white py-0 max-md:gap-x-2 max-md:gap-y-1 max-md:px-2 max-md:pb-1.5"
         >
           <div
             class="trace-details-view-tabs ms-[0.325rem] flex items-center space-x-4 py-[0.325rem] max-md:ms-0"

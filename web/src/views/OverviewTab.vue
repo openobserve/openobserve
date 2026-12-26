@@ -143,7 +143,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
             </svg>
           </span>
-          <div class="min-w-0 flex-1 max-md:basis-[calc(100%-1.75rem)]">
+          <div class="min-w-0 flex-1 max-md:basis-[calc(100%-2rem)]">
             <div class="text-text-body flex flex-wrap items-center gap-1 text-sm">
               <OTag type="severity" :value="(inc.severity || 'p4').toLowerCase()" />
               {{ inc.title || t("overview.untitledIncident") }}

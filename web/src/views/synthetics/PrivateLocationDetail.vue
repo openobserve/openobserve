@@ -65,7 +65,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div v-if="detail" class="flex flex-col gap-6 p-6 max-md:p-3">
         <!-- Summary strip -->
         <div
-          class="rounded-default border-border-default bg-surface-subtle flex flex-wrap items-center gap-6 border px-4 py-3 text-sm max-md:gap-x-5 max-md:gap-y-3"
+          class="rounded-default border-border-default bg-surface-subtle flex flex-wrap items-center gap-6 border px-4 py-3 text-sm max-md:gap-3.5"
         >
           <div class="flex flex-col">
             <span class="text-text-muted text-xs">{{

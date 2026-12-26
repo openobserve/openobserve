@@ -67,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="autoobserve-cause-list-block"
     >
       <div
-        class="flex h-6 min-w-0 items-center gap-x-3 @max-lg:h-auto @max-lg:min-h-6 @max-lg:flex-wrap @max-lg:gap-y-1.5"
+        class="flex h-6 min-w-0 items-center gap-x-3 @max-lg:h-auto @max-lg:min-h-6 @max-lg:flex-wrap @max-lg:gap-y-1"
       >
         <span class="text-text-heading shrink-0 text-xs font-medium">{{
           t("autoobserve.context.title")

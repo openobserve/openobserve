@@ -36,7 +36,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OTruncatedText>
       </div>
       <div
-        class="flex h-8 min-w-0 items-center gap-x-3 @max-lg:h-auto @max-lg:flex-wrap @max-lg:gap-y-1.5"
+        class="flex h-8 min-w-0 items-center gap-x-3 @max-lg:h-auto @max-lg:flex-wrap @max-lg:gap-y-1"
       >
         <OButton
           v-if="line.link"

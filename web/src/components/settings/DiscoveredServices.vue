@@ -54,7 +54,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div v-else class="flex min-h-0 flex-1 flex-col">
       <div
         v-if="versionsEnabled"
-        class="mx-page-edge mt-3 grid shrink-0 grid-cols-5 gap-2 max-lg:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] max-md:flex max-md:overflow-x-auto @max-4xl/page:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]"
+        class="mx-page-edge mt-3 grid shrink-0 grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-2 max-md:flex max-md:overflow-x-auto"
         data-test="svcver-discovered-tiles"
       >
         <div

@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
-    class="flex flex-wrap items-center gap-4 max-md:gap-x-3 max-md:gap-y-1.5"
+    class="flex flex-wrap items-center gap-4 max-md:gap-x-2 max-md:gap-y-1.5"
     data-test="rum-errors-filter-bar"
   >
     <OToggleGroup
