@@ -11873,7 +11873,9 @@
       "insufficientShortClearGaps": "Too few short clears to suggest a recovery hold",
       "candidateNotAboveCurrent": "The suggestion is not above the current setting, or removes no firing",
       "silenceExceedsCap": "The cooldown pauses every firing past the longest suggested wait, so none counts as short",
-      "responseSignalUnusable": "Too few responses recorded in the org to read a missing one"
+      "responseSignalUnusable": "Too few responses recorded in the org to read a missing one",
+      "noDeliveryPath": "No destination and no incident, so no one could answer its firings",
+      "superseded": "Another card for this alert already covers it"
     },
     "notChecked": {
       "title": "Definition not checked",
@@ -13371,7 +13373,7 @@
         "nextLevel": "Next level",
         "agentSuggests": "Analysis recommends:",
         "pageAction": {
-          "page": "page on-call",
+          "page": "Page on-call",
           "downgrade": "Downgrade",
           "suppress": "Suppress"
         },

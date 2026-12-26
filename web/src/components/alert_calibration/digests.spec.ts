@@ -367,6 +367,8 @@ describe("a skip's reason", () => {
       "Ran cleanly and never fired; quiet is not a problem by itself",
     );
     expect(skipReasonLabel(gt, "a_later_reason")).toBe("Another reason");
+    for (const reason of ["no_delivery_path", "superseded"])
+      expect(skipReasonLabel(gt, reason)).not.toBe("Another reason");
   });
 
   it("names a known signal in its detail, and any other detail generically", () => {

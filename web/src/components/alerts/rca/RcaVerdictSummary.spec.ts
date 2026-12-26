@@ -65,7 +65,7 @@ describe("RcaVerdictSummary", () => {
     });
 
     it.each([
-      ["page", "page on-call", "warn"],
+      ["page", "Page on-call", "warn"],
       ["downgrade", "Downgrade", "neutral"],
     ] as const)("the agent's %s advice is a chip with its reason", (action, label, tone) => {
       const wrapper = mountSummary({
