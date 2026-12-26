@@ -42,16 +42,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <!-- version -->
               <span
-                class="rounded-default text-status-positive border-status-positive/28 bg-card-glass-tint-positive inline-flex items-center gap-1.5 border px-3.5 py-2 text-sm font-semibold whitespace-nowrap"
+                class="rounded-default text-badge-success-soft-text border-status-positive/28 bg-card-glass-tint-positive inline-flex items-center gap-1.5 border px-3.5 py-2 text-sm font-semibold whitespace-nowrap"
               >
-                <OIcon name="check-circle" size="sm" class="text-status-positive shrink-0" />
+                <OIcon name="check-circle" size="sm" class="shrink-0" />
                 {{ store.state.zoConfig.version }}
               </span>
               <!-- build type -->
               <span
-                class="rounded-default text-accent border-accent/28 bg-card-glass-tint-soft inline-flex items-center gap-1.5 border px-3.5 py-2 text-sm font-semibold whitespace-nowrap capitalize"
+                class="rounded-default text-accent-on-tint border-accent/28 bg-card-glass-tint-soft inline-flex items-center gap-1.5 border px-3.5 py-2 text-sm font-semibold whitespace-nowrap capitalize"
               >
-                <OIcon name="workspaces" size="sm" class="text-accent shrink-0" />
+                <OIcon name="workspaces" size="sm" class="shrink-0" />
                 {{ store.state.zoConfig.build_type }}
               </span>
               <!-- commit -->
@@ -226,7 +226,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <a
                 href="https://github.com/openobserve/openobserve"
                 target="_blank"
-                class="rounded-default text-accent border-accent/18 bg-card-glass-tint-soft inline-flex items-center gap-1.5 border px-3.5 py-2 text-sm font-medium no-underline transition-all duration-200"
+                class="rounded-default text-accent-on-tint border-accent/18 bg-card-glass-tint-soft inline-flex items-center gap-1.5 border px-3.5 py-2 text-sm font-medium no-underline transition-all duration-200"
               >
                 <OIcon name="code" size="sm" />
                 {{ t("about.github") }}
@@ -234,7 +234,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <a
                 href="https://openobserve.ai"
                 target="_blank"
-                class="rounded-default text-accent border-accent/18 bg-card-glass-tint-soft inline-flex items-center gap-1.5 border px-3.5 py-2 text-sm font-medium no-underline transition-all duration-200"
+                class="rounded-default text-accent-on-tint border-accent/18 bg-card-glass-tint-soft inline-flex items-center gap-1.5 border px-3.5 py-2 text-sm font-medium no-underline transition-all duration-200"
               >
                 <OIcon name="language" size="sm" />
                 {{ t("about.website") }}
@@ -428,7 +428,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <div
                   v-if="limitGb === FREE_LIMIT_GB"
                   data-test="about-license-plan-detail"
-                  class="text-status-positive rounded-default border-status-positive/22 bg-card-glass-tint-positive flex items-start gap-1.5 border px-3 py-2 text-xs"
+                  class="text-badge-success-soft-text rounded-default border-status-positive/22 bg-card-glass-tint-positive flex items-start gap-1.5 border px-3 py-2 text-xs"
                 >
                   <OIcon name="check-circle" size="sm" class="mt-0.5 shrink-0" />
                   {{ t("about.feature_comparision_plan_detail") }}

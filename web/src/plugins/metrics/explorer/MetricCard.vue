@@ -83,7 +83,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div ref="headerCluster" class="flex shrink-0 flex-nowrap items-center">
         <span
           v-if="restInfo"
-          class="text-2xs text-text-secondary whitespace-nowrap opacity-70"
+          class="text-2xs text-text-secondary whitespace-nowrap"
           :title="restInfo"
           :data-test="`metrics-explorer-card-rest-info-${card.name}`"
           >{{ restInfo }}</span

@@ -54,7 +54,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </OButton>
         <div
-          class="bg-warning text-text-inverse rounded-default min-w-0 flex-1 ps-2 text-left"
+          class="bg-status-warning-bg text-status-warning-text rounded-default min-w-0 flex-1 ps-2 text-left"
           v-if="searchObj.data.countErrorMsg != ''"
         >
           <SanitizedHtmlRenderer
@@ -247,6 +247,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 searchObj.meta.logsVisualizeToggle === 'logs'
               "
               data-test="logs-search-result-records-per-page"
+              :aria-label="t('search.recordsPerPage')"
               v-model="searchObj.meta.resultGrid.rowsPerPage"
               :options="rowsPerPageOptions"
               class="select-pagination min-w-[4.5rem]"

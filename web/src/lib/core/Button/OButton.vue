@@ -186,12 +186,11 @@ const variantClasses: Record<NonNullable<ButtonProps["variant"]>, string> = {
     "disabled:opacity-50",
   ].join(" "),
   // Stop a running operation (query/task in flight) — distinct from
-  // destructive (delete/danger). No dedicated hover/active token yet, so
-  // states are opacity-derived from the one cancel-query-bg color.
+  // destructive (delete/danger).
   "cancel-query": [
     "bg-cancel-query-bg text-cancel-query-foreground",
-    "enabled:hover:opacity-90",
-    "enabled:active:opacity-80",
+    "enabled:hover:bg-cancel-query-hover-bg",
+    "enabled:active:bg-cancel-query-active-bg",
     "focus-visible:ring-3 focus-visible:ring-cancel-query-bg",
     "disabled:opacity-60",
   ].join(" "),

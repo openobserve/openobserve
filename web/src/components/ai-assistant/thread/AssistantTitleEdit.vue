@@ -21,7 +21,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :size="size"
     :readonly="readonly"
     :maxlength="maxlength"
-    :aria-label="label"
+    :aria-label="t('assistant.thread.renameLabel')"
     :show-icon="false"
     :submit-on-enter="false"
     :aria-busy="pending ? 'true' : undefined"
@@ -54,7 +54,7 @@ import { computed, ref } from "vue";
 
 import { editableTitle } from "@/components/ai-assistant/history/chatStatus";
 import OInlineEdit from "@/lib/forms/InlineEdit/OInlineEdit.vue";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { useI18nTyped } from "@/types/i18n";
 
 const props = withDefaults(defineProps<AssistantTitleEditProps>(), {
   readonly: false,
@@ -76,13 +76,6 @@ const editing = ref(false);
 // A title the server cut shows its ellipsis; only a rename starts without it.
 const editable = computed(() => editableTitle(props.title));
 const shown = computed(() => (editing.value ? editable.value : props.title));
-
-// A button's accessible name must contain its visible text; the field keeps the plain label.
-const label = computed(() =>
-  editing.value || !props.title.trim()
-    ? t("assistant.thread.renameLabel")
-    : raw(`${t("assistant.thread.renameLabel")}: ${props.title}`),
-);
 
 function onEditStart(): void {
   editing.value = true;

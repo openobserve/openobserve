@@ -666,7 +666,7 @@ const chartOptions = computed(() => {
   return {
     tooltip: {
       trigger: "item",
-      backgroundColor: "rgba(30, 41, 59, 0.95)",
+      backgroundColor: tokenColor("--color-flame-tooltip-bg"),
       borderColor: "transparent",
       textStyle: {
         color: "#ffffff",
