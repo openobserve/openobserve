@@ -212,6 +212,7 @@
       "hits": "{n} résultat | {n} résultats",
       "viewHits": "Voir les résultats",
       "createDetection": "Créer une détection",
+      "showAllRules": "Show all {n} rules",
       "events": "Événements",
       "sqlTimelineNote": "La chronologie et la répartition par gravité suivent les filtres du constructeur. Revenez au constructeur pour les voir pour cette recherche.",
       "noStreamTitle": "Aucun flux à rechercher",

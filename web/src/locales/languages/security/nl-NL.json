@@ -212,6 +212,7 @@
       "hits": "{n} treffer | {n} treffers",
       "viewHits": "Treffers bekijken",
       "createDetection": "Detectie maken",
+      "showAllRules": "Show all {n} rules",
       "events": "Gebeurtenissen",
       "sqlTimelineNote": "De tijdlijn en de verdeling naar ernst volgen de filters van de builder. Schakel terug naar Builder om ze voor deze zoekopdracht te zien.",
       "noStreamTitle": "Geen streams om te doorzoeken",

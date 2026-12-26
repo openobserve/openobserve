@@ -212,6 +212,7 @@
       "hits": "{n} occorrenza | {n} occorrenze",
       "viewHits": "Visualizza occorrenze",
       "createDetection": "Crea rilevazione",
+      "showAllRules": "Show all {n} rules",
       "events": "Eventi",
       "sqlTimelineNote": "La timeline e la suddivisione per gravità seguono i filtri del builder. Torna al Builder per vederle per questa ricerca.",
       "noStreamTitle": "Nessuno stream da cercare",

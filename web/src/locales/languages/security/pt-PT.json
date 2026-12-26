@@ -212,6 +212,7 @@
       "hits": "{n} ocorrência | {n} ocorrências",
       "viewHits": "Ver ocorrências",
       "createDetection": "Criar deteção",
+      "showAllRules": "Show all {n} rules",
       "events": "Eventos",
       "sqlTimelineNote": "A linha temporal e a distribuição por gravidade seguem os filtros do construtor. Volte ao Construtor para as ver nesta pesquisa.",
       "noStreamTitle": "Sem streams para pesquisar",

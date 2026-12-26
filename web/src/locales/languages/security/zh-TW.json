@@ -212,6 +212,7 @@
       "hits": "{n} 次命中 | {n} 次命中",
       "viewHits": "查看命中",
       "createDetection": "建立偵測",
+      "showAllRules": "Show all {n} rules",
       "events": "事件",
       "sqlTimelineNote": "時間軸與嚴重性分佈會套用建構器的篩選條件。切回建構器即可查看此搜尋的結果。",
       "noStreamTitle": "沒有可搜尋的串流",

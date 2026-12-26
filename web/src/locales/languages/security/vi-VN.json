@@ -212,6 +212,7 @@
       "hits": "{n} lượt khớp | {n} lượt khớp",
       "viewHits": "Xem kết quả khớp",
       "createDetection": "Tạo phát hiện",
+      "showAllRules": "Show all {n} rules",
       "events": "Sự kiện",
       "sqlTimelineNote": "Dòng thời gian và phân tích mức độ nghiêm trọng theo bộ lọc của trình dựng. Chuyển về Trình dựng để xem chúng cho tìm kiếm này.",
       "noStreamTitle": "Không có stream để tìm kiếm",

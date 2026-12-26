@@ -212,6 +212,7 @@
       "hits": "{n} coincidencia | {n} coincidencias",
       "viewHits": "Ver coincidencias",
       "createDetection": "Crear detección",
+      "showAllRules": "Show all {n} rules",
       "events": "Eventos",
       "sqlTimelineNote": "La línea de tiempo y el desglose de gravedad siguen los filtros del constructor. Vuelve al constructor para verlos en esta búsqueda.",
       "noStreamTitle": "No hay streams para buscar",

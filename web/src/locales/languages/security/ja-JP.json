@@ -212,6 +212,7 @@
       "hits": "{n} 件のヒット | {n} 件のヒット",
       "viewHits": "ヒットを表示",
       "createDetection": "検出を作成",
+      "showAllRules": "Show all {n} rules",
       "events": "イベント",
       "sqlTimelineNote": "タイムラインと重大度の内訳はビルダーのフィルターに従います。この検索の結果を表示するにはビルダーに戻ってください。",
       "noStreamTitle": "検索するストリームがありません",

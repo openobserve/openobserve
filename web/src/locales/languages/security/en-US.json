@@ -212,6 +212,7 @@
       "hits": "{n} hit | {n} hits",
       "viewHits": "View hits",
       "createDetection": "Create detection",
+      "showAllRules": "Show all {n} rules",
       "events": "Events",
       "sqlTimelineNote": "The timeline and severity breakdown follow the builder filters. Switch back to Builder to see them for this search.",
       "noStreamTitle": "No streams to search",

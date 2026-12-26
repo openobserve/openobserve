@@ -212,6 +212,7 @@
       "hits": "{n} isabet | {n} isabet",
       "viewHits": "İsabetleri görüntüle",
       "createDetection": "Tespit oluştur",
+      "showAllRules": "Show all {n} rules",
       "events": "Olaylar",
       "sqlTimelineNote": "Zaman çizelgesi ve önem derecesi kırılımı oluşturucu filtrelerini izler. Bu arama için bunları görmek üzere Oluşturucu'ya geri dönün.",
       "noStreamTitle": "Aranacak akış yok",

@@ -212,6 +212,7 @@
       "hits": "{n} Treffer | {n} Treffer",
       "viewHits": "Treffer anzeigen",
       "createDetection": "Erkennung erstellen",
+      "showAllRules": "Show all {n} rules",
       "events": "Ereignisse",
       "sqlTimelineNote": "Die Zeitachse und die Aufteilung nach Schweregrad folgen den Filtern des Builders. Wechseln Sie zurück zu Builder, um sie für diese Suche zu sehen.",
       "noStreamTitle": "Keine Streams zum Durchsuchen",

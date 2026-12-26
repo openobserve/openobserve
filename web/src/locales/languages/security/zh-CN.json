@@ -212,6 +212,7 @@
       "hits": "{n} 次命中 | {n} 次命中",
       "viewHits": "查看命中",
       "createDetection": "创建检测",
+      "showAllRules": "Show all {n} rules",
       "events": "事件",
       "sqlTimelineNote": "时间线和严重性细分遵循构建器的过滤器。切换回构建器以查看此搜索的结果。",
       "noStreamTitle": "没有可搜索的数据流",

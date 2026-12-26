@@ -212,6 +212,7 @@
       "hits": "{n}개 적중 | {n}개 적중",
       "viewHits": "적중 보기",
       "createDetection": "탐지 생성",
+      "showAllRules": "Show all {n} rules",
       "events": "이벤트",
       "sqlTimelineNote": "타임라인과 심각도 분석은 빌더 필터를 따릅니다. 이 검색에 대한 결과를 보려면 빌더로 다시 전환하세요.",
       "noStreamTitle": "검색할 스트림이 없습니다",

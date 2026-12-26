@@ -212,6 +212,7 @@
       "hits": "{n} نتيجة | {n} نتائج",
       "viewHits": "عرض النتائج",
       "createDetection": "إنشاء اكتشاف",
+      "showAllRules": "Show all {n} rules",
       "events": "الأحداث",
       "sqlTimelineNote": "يعتمد الجدول الزمني وتوزيع الخطورة على فلاتر المنشئ. عُد إلى المنشئ لعرضها لهذا البحث.",
       "noStreamTitle": "لا توجد تدفقات للبحث فيها",

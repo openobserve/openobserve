@@ -212,6 +212,7 @@
       "hits": "{n} trafienie | {n} trafień",
       "viewHits": "Zobacz trafienia",
       "createDetection": "Utwórz detekcję",
+      "showAllRules": "Show all {n} rules",
       "events": "Zdarzenia",
       "sqlTimelineNote": "Os czasu i podział według wagi podążają za filtrami kreatora. Przełącz z powrotem na Kreator, aby zobaczyć je dla tego wyszukiwania.",
       "noStreamTitle": "Brak strumieni do przeszukania",
