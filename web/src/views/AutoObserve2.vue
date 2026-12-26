@@ -30,35 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <TopBar @open="openDrawer" @search="searchIssues" />
     </template>
     <template v-else-if="page === 'issues'" #actions>
-      <ODropdown align="end">
-        <template #trigger>
-          <OButton
-            variant="outline"
-            size="sm"
-            icon-right="expand-more"
-            data-test="autoobserve2-issues-range"
-          >
-            {{ t(ISSUES_RANGE_LABEL[issuesRange]) }}
-          </OButton>
-        </template>
-        <ODropdownItem
-          v-for="option in ISSUES_RANGES"
-          :key="option"
-          role="menuitemradio"
-          :aria-checked="option === issuesRange"
-          :data-test="`autoobserve2-issues-range-${option}`"
-          @select="setIssuesRange(option)"
-        >
-          <span class="flex-1">{{ t(ISSUES_RANGE_LABEL[option]) }}</span>
-          <template #icon-right>
-            <OIcon
-              name="check"
-              size="sm"
-              :class="option === issuesRange ? 'text-text-heading' : 'invisible'"
-            />
-          </template>
-        </ODropdownItem>
-      </ODropdown>
+      <IssuesRangePicker :model-value="issuesRange" @update:model-value="setIssuesRange" />
     </template>
     <div
       class="bg-surface-subtle [container-type:size] h-full overflow-auto"
@@ -269,11 +241,9 @@ import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import type { AutoObserveIncidentItem } from "@/services/autoobserve";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
-import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
+import IssuesRangePicker from "@/components/autoobserve/v2/IssuesRangePicker.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
 import TopBar from "@/components/autoobserve/v2/TopBar.vue";
@@ -307,12 +277,6 @@ import {
 
 const HOW_IT_WORKS_SEEN = "autoobserve2.howItWorksSeen";
 
-const ISSUES_RANGE_LABEL: Record<IssuesRange, I18nKey> = {
-  "7d": "autoobserve2.issuesPage.ranges.week",
-  "30d": "autoobserve2.issuesPage.ranges.month",
-  "90d": "autoobserve2.issuesPage.ranges.quarter",
-};
-
 const ISSUES_RANGE_WITHIN: Record<IssuesRange, I18nKey> = {
   "7d": "autoobserve2.issuesPage.within.week",
   "30d": "autoobserve2.issuesPage.within.month",
@@ -326,7 +290,14 @@ const store = useStore();
 const route = useRoute();
 const router = useRouter();
 const { isMobile } = useBreakpoint();
-const liveData = useLiveAutoObserve({ active: () => route.query.page !== "activity" });
+// Only Home, Coverage and a suggestion link show the coverage and suggestion reads.
+const liveData = useLiveAutoObserve({
+  active: () =>
+    !route.query.page ||
+    route.query.page === "coverage" ||
+    typeof route.query.suggestion === "string" ||
+    typeof route.query.suggestions === "string",
+});
 const pagedSettled = ref(false);
 
 const queryString = (key: string) =>

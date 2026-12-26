@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <SectionCard
-    :count="settled && view.ranged.length ? view.ranged.length : undefined"
+    :count="settled && complete && view.ranged.length ? view.ranged.length : undefined"
     :aria-busy="state.status === 'loading'"
     data-test="autoobserve2-paged"
   >
@@ -70,7 +70,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :data-test="`autoobserve2-paged-priority-${option}`"
         >
           {{ option === "all" ? t("autoobserve2.recent.all") : option.toUpperCase() }}
-          <span class="ms-1 tabular-nums">{{ view.counts[option] }}</span>
+          <span v-if="complete" class="ms-1 tabular-nums">{{ view.counts[option] }}</span>
         </OToggleGroupItem>
       </OToggleGroup>
     </template>
@@ -386,6 +386,8 @@ import {
   incidentLink,
   moreText,
   newFindingsText,
+  ISSUES_CAP,
+  openedLaterText,
   openedText,
   PAGED_CAP,
   pagedCopy,
@@ -399,7 +401,6 @@ import { toCoverageSource } from "./liveAdapter";
 import { useLivePaged, useLoadPhase } from "./liveModel";
 import { learningSummary, learningWaiting, type LearningStream } from "./LiveCoverageLearning";
 import {
-  HOME_FETCH,
   HOME_PRIORITIES,
   HOME_RANGES,
   HOME_STEP,
@@ -434,8 +435,8 @@ const { t, locale } = useI18nTyped();
 const router = useRouter();
 const route = useRoute();
 const store = useStore();
-// The range picker filters what was read, so the home reads enough rows for a month.
-const fetchCap = Math.max(props.cap, HOME_FETCH);
+// The range picker filters what was read, so the home reads every row of the month, as Issues does.
+const fetchCap = Math.max(props.cap, ISSUES_CAP);
 const paged = useLivePaged(fetchCap);
 const askAi = inject(ASK_AI_KEY, null);
 
@@ -461,6 +462,8 @@ const coverage = useQuery(() => ({
 }));
 const paging = computed(() => paged.paging.value);
 const hasMore = computed(() => paged.hasMore.value);
+// Counts wait for every month page, so a short or failed page read never shows as a total.
+const complete = computed(() => paged.complete.value);
 const settled = computed(() => !skeleton.value && state.value.status === "ready");
 // The page footer below waits for this, so it is never painted and then pushed down by the rows.
 watch(
@@ -520,7 +523,8 @@ const allClear = computed(() =>
     t,
     locale.value,
     range.value,
-    coverageSource.value.totals.fullyWatched + coverageSource.value.totals.partial,
+    coverageSource.value.totals.fullyWatched,
+    coverageSource.value.totals.partial,
   ),
 );
 
@@ -542,14 +546,14 @@ const rowView = (item: AutoObserveIncidentItem): LivePagedRowView => {
     id: item.incident.id,
     title: pageCopy.headline ?? findingSentence(t, item),
     opened: openedText(t, locale.value, item, now.value),
+    openedLater: openedLaterText(t, locale.value, item),
     openedAt: formatWhen(
-      item.incident.created_at / 1000,
+      item.finding.first_seen_at / 1000,
       paged.zone.value.locale,
       paged.zone.value.timeZone,
       now.value,
     ),
     stream: item.finding.stream_name,
-    severity: item.incident.severity,
     status: item.incident.status,
     statusText: statusLabel(t, item.incident.status),
     outcome: outcomeOf(item.incident.status),

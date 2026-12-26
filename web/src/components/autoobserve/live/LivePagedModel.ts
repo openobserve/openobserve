@@ -24,7 +24,7 @@ export type HomePriority = "all" | "p1" | "p2" | "p3" | "p4";
 export const HOME_RANGES: HomeRange[] = ["24h", "7d", "30d"];
 export const HOME_PRIORITIES: HomePriority[] = ["all", "p1", "p2", "p3", "p4"];
 
-/** The home reads this many newest incidents, so a 30-day range has rows to filter. */
+/** The home paints from this many newest incidents before the month's pages land. */
 export const HOME_FETCH = 50;
 /** Rows shown before Show more; a grouped month shows a few more so each week has a row. */
 export const HOME_BASE = 4;
@@ -178,10 +178,17 @@ export const allClearText = (
   t: TranslateFn,
   locale: string,
   range: HomeRange,
-  watched: number,
+  fullyWatched: number,
+  partial: number,
 ): { title: I18nText; desc: I18nText } => ({
   title: t("autoobserve.homeLive.allClearTitle", { within: t(RANGE_WITHIN[range]) }),
-  desc: watched
-    ? t("autoobserve.homeLive.allClearDesc", { count: raw(fmt(locale, watched)) }, watched)
-    : t("autoobserve.homeLive.allClearNone"),
+  desc: partial
+    ? t("autoobserve.homeLive.allClearPartial", { count: raw(fmt(locale, partial)) }, partial)
+    : fullyWatched
+      ? t(
+          "autoobserve.homeLive.allClearDesc",
+          { count: raw(fmt(locale, fullyWatched)) },
+          fullyWatched,
+        )
+      : t("autoobserve.homeLive.allClearNone"),
 });

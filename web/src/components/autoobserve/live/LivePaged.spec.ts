@@ -260,7 +260,7 @@ describe("LivePaged", () => {
     );
     const w = mountCard();
     await flushPromises();
-    expect(rows(w).map((r) => r.find(sel("severity")).text())).toEqual(["P1", "P2", "P3", "P1"]);
+    expect(w.find(sel("severity")).exists()).toBe(false);
     expect(rows(w).map((r) => r.find(sel("rail")).attributes("data-outcome"))).toEqual([
       "contained",
       "active",
@@ -546,18 +546,38 @@ describe("LivePaged", () => {
     expect(w.attributes("aria-busy")).toBe("false");
   });
 
-  it("the home reads fifty in one request, so a month has rows, and says so", async () => {
+  it("the home paints from fifty rows, then counts every page of the month Issues reads", async () => {
     vi.useFakeTimers({ now: NOW_MS });
     queryClient.clear();
-    api.mockReturnValueOnce(later(900, page(pick(0, 1, 2, 3), { has_more: true })) as never);
+    api.mockReturnValueOnce(later(900, page(pick(0), { has_more: true })) as never);
+    api.mockReturnValueOnce(later(1_800, page(pick(0, 1), { has_more: true })) as never);
+    api.mockRejectedValueOnce(httpError(500));
     const main = mountCard({ cap: 10 });
+    const all = () => main.find(sel("priority-all")).text();
     await vi.advanceTimersByTimeAsync(301);
-    expect(api).toHaveBeenCalledTimes(1);
-    expect(api).toHaveBeenCalledWith("demo-org", { limit: 50, offset: 0 });
     expect(main.find(sel("skeleton")).findAll("li")).toHaveLength(3);
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(rows(main)).toHaveLength(1);
+    expect(all()).toBe("All");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(rows(main)).toHaveLength(2);
+    expect(all()).toBe("All");
+    expect(main.find(sel("more")).exists()).toBe(true);
+    api.mockResolvedValueOnce(page(pick(0, 1), { has_more: true }));
+    api.mockResolvedValueOnce(page(pick(2, 3)));
+    await main.find(sel("refresh-failed-retry")).trigger("click");
+    await flushPromises();
+    expect(api.mock.calls).toEqual([
+      ["demo-org", { limit: 50, offset: 0 }],
+      ["demo-org", { limit: 100, offset: 0 }],
+      ["demo-org", { limit: 100, offset: 2 }],
+      ["demo-org", { limit: 100, offset: 0 }],
+      ["demo-org", { limit: 100, offset: 2 }],
+    ]);
     expect(rows(main)).toHaveLength(4);
-    expect(main.find(sel("more")).text()).toContain("50");
+    expect(all()).toBe("All 4");
+    expect(main.find(sel("more")).exists()).toBe(false);
+    expect(main.find(sel("refresh-failed")).exists()).toBe(false);
   });
 
   describe("an analysis reason shared by rows", () => {
