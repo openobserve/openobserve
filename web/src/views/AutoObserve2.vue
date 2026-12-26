@@ -30,7 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <TopBar @open="openDrawer" @search="searchIssues" />
     </template>
     <template v-else-if="page === 'issues'" #actions>
-      <IssuesRangePicker :model-value="issuesRange" @update:model-value="setIssuesRange" />
+      <IssuesRangePicker v-model="issuesRange" />
     </template>
     <div
       class="bg-surface-subtle [container-type:size] h-full overflow-auto"
@@ -270,9 +270,9 @@ import LiveSuggestions from "@/components/autoobserve/live/LiveSuggestions.vue";
 import AllSuggestionsDrawer from "@/components/autoobserve/live/AllSuggestionsDrawer.vue";
 import {
   AUTOOBSERVE_DRAWERS,
-  ISSUES_RANGES,
   type AutoObserveDrawer,
   type IssuesRange,
+  useIssuesRange,
 } from "@/components/autoobserve/v2/autoobserveRoute";
 
 const HOW_IT_WORKS_SEEN = "autoobserve2.howItWorksSeen";
@@ -303,10 +303,7 @@ const pagedSettled = ref(false);
 const queryString = (key: string) =>
   typeof route.query[key] === "string" ? (route.query[key] as string) : undefined;
 
-const issuesRange = computed<IssuesRange>(() => {
-  const value = route.query.issuesRange as IssuesRange;
-  return ISSUES_RANGES.includes(value) ? value : "30d";
-});
+const issuesRange = useIssuesRange();
 
 // Each drawer lives in the URL, so browser Back closes it and a shared link opens it.
 const drawer = computed<AutoObserveDrawer | null>(
@@ -430,12 +427,6 @@ const openIncident = (item: AutoObserveIncidentItem) => openIssuesPage(item.inci
 const searchIssues = (q: string) => {
   void router.push({
     query: { ...route.query, ...DRAWER_QUERY, ...PAGE_QUERY, page: "issues", q },
-  });
-};
-
-const setIssuesRange = (value: IssuesRange) => {
-  void router.replace({
-    query: { ...route.query, issuesRange: value === "30d" ? undefined : value },
   });
 };
 
