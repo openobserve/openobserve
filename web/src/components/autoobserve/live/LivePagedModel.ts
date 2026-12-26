@@ -24,8 +24,6 @@ export type HomePriority = "all" | "p1" | "p2" | "p3" | "p4";
 export const HOME_RANGES: HomeRange[] = ["24h", "7d", "30d"];
 export const HOME_PRIORITIES: HomePriority[] = ["all", "p1", "p2", "p3", "p4"];
 
-/** The home paints from this many newest incidents before the month's pages land. */
-export const HOME_FETCH = 50;
 /** Rows shown before Show more; a grouped month shows a few more so each week has a row. */
 export const HOME_BASE = 4;
 export const HOME_BASE_GROUPED = 6;
@@ -109,6 +107,8 @@ export interface HomeView {
   filtered: AutoObserveIncidentItem[];
   visible: { item: AutoObserveIncidentItem; group?: number }[];
   counts: Record<HomePriority, number>;
+  // The read stopped at the cap with every row in range, so counts are floors.
+  floor: boolean;
   base: number;
   remaining: number;
 }
@@ -120,6 +120,7 @@ export const homeView = (
   priority: HomePriority,
   shown: number,
   nowMs: number,
+  capped = false,
 ): HomeView => {
   const ranged = items.filter((i) => inHomeRange(i, range, nowMs)).sort(homeOrder);
   const grouped = range === "30d";
@@ -139,6 +140,7 @@ export const homeView = (
     filtered,
     visible,
     counts: priorityCounts(ranged),
+    floor: capped && ranged.length === items.length,
     base,
     remaining: filtered.length - visible.length,
   };

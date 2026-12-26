@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <SectionCard
-    :count="settled && complete && view.ranged.length ? view.ranged.length : undefined"
+    :count="settled && complete && view.ranged.length ? countText(view.ranged.length) : undefined"
     :aria-busy="state.status === 'loading'"
     data-test="autoobserve2-paged"
   >
@@ -70,7 +70,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :data-test="`autoobserve2-paged-priority-${option}`"
         >
           {{ option === "all" ? t("autoobserve2.recent.all") : option.toUpperCase() }}
-          <span v-if="complete" class="ms-1 tabular-nums">{{ view.counts[option] }}</span>
+          <span v-if="complete" class="ms-1 tabular-nums">{{
+            countText(view.counts[option])
+          }}</span>
         </OToggleGroupItem>
       </OToggleGroup>
     </template>
@@ -385,6 +387,7 @@ import {
   findingSentence,
   incidentLink,
   moreText,
+  openBadge,
   newFindingsText,
   ISSUES_CAP,
   openedLaterText,
@@ -488,8 +491,9 @@ const shownParam = Number(route.query.shown);
 const shown = ref(Number.isInteger(shownParam) && shownParam > 0 ? shownParam : 0);
 
 const view = computed(() =>
-  homeView(rows.value, range.value, priority.value, shown.value, now.value),
+  homeView(rows.value, range.value, priority.value, shown.value, now.value, hasMore.value),
 );
+const countText = (n: number) => openBadge(locale.value, n, view.value.floor);
 
 const streams = computed<LearningStream[]>(
   () => coverage.data.value?.rows.flatMap((row) => row.streams as LearningStream[]) ?? [],

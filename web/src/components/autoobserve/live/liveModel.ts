@@ -24,14 +24,12 @@ import {
   type WatchSource,
 } from "vue";
 import { useStore } from "vuex";
-import { useInfiniteQuery, useQuery } from "@tanstack/vue-query";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { useQuery } from "@tanstack/vue-query";
+import { useI18nTyped } from "@/types/i18n";
 import config from "@/aws-exports";
 import { useNow } from "@/composables/useNow";
 import {
   autoobserveCoverageQuery,
-  autoobserveIncidentsPageQuery,
-  autoobserveIncidentsPagesQuery,
   autoobserveGapSuggestionsQuery,
   autoobserveSuggestionsPageQuery,
 } from "@/services/autoobserve.queries";
@@ -50,21 +48,14 @@ import {
   checkedView,
   liveErrorDetail,
   liveFailureOf,
-  statusOf,
   todayText,
   userTimeZone,
   type LivePhase,
 } from "./liveCopy";
 import { coverageLearningText, type LearningStream } from "./LiveCoverageLearning";
-import {
-  ISSUES_PAGE_SIZE,
-  PAGED_CAP,
-  failedDetail,
-  issuesCapped,
-  issuesRangeStart,
-  nextIssuesOffset,
-} from "./incidentsCopy";
-import { HOME_FETCH } from "./LivePagedModel";
+import { PAGED_CAP } from "./incidentsCopy";
+import { useLiveIssues } from "./useLiveIssues";
+import type { IssuesRange } from "../v2/autoobserveRoute";
 import { useRecentlyCreated } from "../insight/bulk/useRecentlyCreated";
 import { gapDraftScopes } from "../insight/kindCopy";
 import { readStreamFields } from "../insight/bulk/useBulkReview";
@@ -356,91 +347,23 @@ export const keepLatched = (
   });
 
 export const useLivePaged = (cap = PAGED_CAP) => {
-  const store = useStore();
-  const now = useNow();
-  const { t } = useI18nTyped();
   const zone = useLiveZone();
-  const org = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
-  const enabled = computed(() => !!org.value);
-  // Home paints from one short read; the month's pages, shared with Issues, load behind it only when it misses rows.
-  const first = useQuery(() =>
-    Object.assign(autoobserveIncidentsPageQuery(org.value, HOME_FETCH, 0), {
-      enabled: enabled.value,
-    }),
-  );
-  const needsPages = computed(
-    () =>
-      !!first.data.value &&
-      nextIssuesOffset([first.data.value], issuesRangeStart("30d", now.value), cap) !== undefined,
-  );
-  const query = useInfiniteQuery(() =>
-    Object.assign(autoobserveIncidentsPagesQuery(org.value, "30d", ISSUES_PAGE_SIZE, cap), {
-      enabled: enabled.value && needsPages.value,
-    }),
-  );
-  watch(
-    () =>
-      enabled.value && query.hasNextPage.value && !query.isFetching.value && !query.isError.value,
-    (more) => {
-      if (more) void query.fetchNextPage({ cancelRefetch: false });
-    },
-    { immediate: true },
-  );
-  const monthLoaded = computed(() => !!query.data.value && !query.hasNextPage.value);
-  const pages = computed(() =>
-    needsPages.value && query.data.value
-      ? query.data.value.pages
-      : first.data.value
-        ? [first.data.value]
-        : [],
-  );
+  // Home reads the same month of pages as Issues, so both count the same rows.
+  const issues = useLiveIssues(ref<IssuesRange>("30d"), cap);
+  const org = issues.org;
   // The home already loads this coverage, so the learning line shares its cache.
   const coverage = useQuery(() =>
-    Object.assign(autoobserveCoverageQuery(org.value, "strict"), { enabled: enabled.value }),
+    Object.assign(autoobserveCoverageQuery(org.value, "strict"), { enabled: !!org.value }),
   );
-  const pagesFailed = computed(() => needsPages.value && query.isError.value);
-  const retry = () => {
-    if (first.isError.value) void first.refetch();
-    if (pagesFailed.value) void query.refetch();
-  };
-  const state = useKeptFailure(
-    () => {
-      const s = stateOf(first, retry);
-      const detail = first.isError.value
-        ? failedDetail(
-            t,
-            zone.value.locale,
-            zone.value.timeZone,
-            statusOf(first.error.value),
-            first.errorUpdatedAt.value,
-          )
-        : raw("");
-      // A failed month page keeps the first read's rows, so it reads as a failed refresh, not an error.
-      return pagesFailed.value && s.status === "ready" && !s.stale
-        ? {
-            ...s,
-            detail,
-            busy: s.busy || query.isFetching.value,
-            stale: { failedAt: query.errorUpdatedAt.value, dataAt: first.dataUpdatedAt.value },
-          }
-        : { ...s, detail };
-    },
-    () => org.value,
-  );
-  const skeleton = useHeldSkeleton(() => enabled.value && state.value.status === "loading");
-  const rcaEnabled = computed(() => store.state.zoConfig?.incidents_rca_enabled === true);
-  const minute = computed(() => Math.floor(now.value / 60_000));
   const latch = shallowRef<PagedLatch | null>(null);
   // A row that left the response keeps its last copy until Show, so nothing moves under the reader.
   const rows = shallowRef<AutoObserveIncidentItem[]>([]);
-  const items = computed(() => pages.value.flatMap((page) => page.items).slice(0, cap));
+  const items = issues.rows;
   const relatch = () => {
     latch.value = {
       ids: items.value.map((item) => item.incident.id),
-      hasMore:
-        (needsPages.value && !monthLoaded.value) ||
-        issuesCapped(pages.value, issuesRangeStart("30d", now.value), cap),
-      complete: !needsPages.value || monthLoaded.value,
+      hasMore: issues.hasMore.value,
+      complete: issues.complete.value,
     };
     rows.value = keepLatched(latch.value.ids, items.value, rows.value);
   };
@@ -449,9 +372,9 @@ export const useLivePaged = (cap = PAGED_CAP) => {
     rows.value = [];
   });
   watch(
-    () => [items.value, monthLoaded.value] as const,
+    () => [items.value, issues.complete.value] as const,
     ([list]) => {
-      if (first.data.value && !latch.value?.complete) relatch();
+      if (issues.state.value.status === "ready" && !latch.value?.complete) relatch();
       else if (latch.value) rows.value = keepLatched(latch.value.ids, list, rows.value);
     },
     { immediate: true },
@@ -462,12 +385,12 @@ export const useLivePaged = (cap = PAGED_CAP) => {
   });
   return {
     org,
-    state,
-    skeleton,
-    rcaEnabled,
+    state: issues.state,
+    skeleton: issues.skeleton,
+    rcaEnabled: issues.rcaEnabled,
     zone,
-    now: computed(() => minute.value * 60_000),
-    paging: computed(() => pages.value[0]?.paging ?? true),
+    now: issues.now,
+    paging: issues.paging,
     learning: computed(() => coverage.data.value?.learning ?? null),
     rows: computed(() => rows.value),
     hasMore: computed(() => latch.value?.hasMore ?? false),

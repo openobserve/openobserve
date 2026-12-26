@@ -546,20 +546,16 @@ describe("LivePaged", () => {
     expect(w.attributes("aria-busy")).toBe("false");
   });
 
-  it("the home paints from fifty rows, then counts every page of the month Issues reads", async () => {
+  it("the home paints from the first page of the month Issues reads, then counts every page", async () => {
     vi.useFakeTimers({ now: NOW_MS });
     queryClient.clear();
-    api.mockReturnValueOnce(later(900, page(pick(0), { has_more: true })) as never);
-    api.mockReturnValueOnce(later(1_800, page(pick(0, 1), { has_more: true })) as never);
+    api.mockReturnValueOnce(later(900, page(pick(0, 1), { has_more: true })) as never);
     api.mockRejectedValueOnce(httpError(500));
     const main = mountCard({ cap: 10 });
     const all = () => main.find(sel("priority-all")).text();
     await vi.advanceTimersByTimeAsync(301);
     expect(main.find(sel("skeleton")).findAll("li")).toHaveLength(3);
     await vi.advanceTimersByTimeAsync(700);
-    expect(rows(main)).toHaveLength(1);
-    expect(all()).toBe("All");
-    await vi.advanceTimersByTimeAsync(2_000);
     expect(rows(main)).toHaveLength(2);
     expect(all()).toBe("All");
     expect(main.find(sel("more")).exists()).toBe(true);
@@ -568,7 +564,6 @@ describe("LivePaged", () => {
     await main.find(sel("refresh-failed-retry")).trigger("click");
     await flushPromises();
     expect(api.mock.calls).toEqual([
-      ["demo-org", { limit: 50, offset: 0 }],
       ["demo-org", { limit: 100, offset: 0 }],
       ["demo-org", { limit: 100, offset: 2 }],
       ["demo-org", { limit: 100, offset: 0 }],
