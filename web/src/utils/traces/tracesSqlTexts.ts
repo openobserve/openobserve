@@ -18,7 +18,7 @@ import type { TraceSearchMode } from "@/ts/interfaces/traces/trace.types";
 import { isTracesScope, scopePredicate, withScope } from "@/utils/traces/tracesScope";
 import { buildTracesSql } from "@/utils/traces/tracesSql";
 import { resolveTracesFilter } from "@/utils/traces/resolveTracesFilter";
-import { isAuthoredStatement } from "@/utils/query/freeTextFilter";
+import { isAuthoredStatement } from "@/utils/query/authoredStatement";
 
 /** What brought the page to a view, which decides what happens to SQL on the way in. */
 export type TracesViewEntry =

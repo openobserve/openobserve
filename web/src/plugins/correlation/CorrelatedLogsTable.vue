@@ -237,7 +237,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </template>
 
             <template #expansion="{ row }">
-              <JsonPreview
+              <component
+                :is="JsonPreview"
+                v-if="JsonPreview"
                 :value="row"
                 class="px-2 py-1.5"
                 mode="expanded"
@@ -251,6 +253,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @view-trace="handleViewTrace(row)"
                 @show-correlation="handleNestedCorrelation"
               />
+              <!-- No Retry: a browser repeats a failed import until the page reloads. -->
+              <OEmptyState
+                v-else-if="jsonPreviewFailed"
+                role="alert"
+                size="block"
+                preset="load-error"
+                :description="t('emptyState.loadError.reloadPage')"
+                hide-action
+              />
+              <OSpinner v-else size="sm" class="m-3" />
             </template>
           </OTable>
 
@@ -327,7 +339,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, watch } from "vue";
+import { ref, computed, shallowRef, onMounted, onBeforeUnmount, watch } from "vue";
 import {
   SUBJECT_BUTTONS_BY_SET,
   resolveSetId,
@@ -346,7 +358,6 @@ import { useCorrelatedLogs } from "@/composables/useCorrelatedLogs";
 import type { CorrelatedLogsProps } from "@/composables/useCorrelatedLogs";
 import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
 import OTable from "@/lib/core/Table/OTable.vue";
-import JsonPreview from "@/plugins/logs/JsonPreview.vue";
 import CellActions from "@/plugins/logs/data-table/CellActions.vue";
 import { useLoadedOrg } from "@/utils/assistant/doorBinding";
 import O2AIContextAddBtn from "@/components/common/O2AIContextAddBtn.vue";
@@ -382,6 +393,15 @@ import {
   logsRowHeightFor,
 } from "@/utils/logs/logsTableLayout";
 import { buildStreamNameColumn } from "@/utils/logs/streamNameColumn";
+
+// Trace detail also loads this table, so the preview and the SQL parser it brings come separately.
+// Kept in a ref: defineAsyncComponent would draw the first expanded row empty for a frame.
+const JsonPreview = shallowRef<typeof import("@/plugins/logs/JsonPreview.vue").default>();
+const jsonPreviewFailed = ref(false);
+import("@/plugins/logs/JsonPreview.vue").then(
+  (module) => (JsonPreview.value = module.default),
+  () => (jsonPreviewFailed.value = true),
+);
 
 // Props
 const props = defineProps<CorrelatedLogsProps>();
