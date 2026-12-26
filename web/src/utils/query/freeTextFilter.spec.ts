@@ -308,6 +308,41 @@ describe("freeTextFilter", () => {
     });
   });
 
+  describe("field names that are also SQL grammar in the sent filter", () => {
+    const WORD_FIELDS = new Set(["end", "End", "order", "level", "user", "k8s-pod"]);
+    const render = (raw: string) => renderPlan(planFilter(raw, WORD_FIELDS), FTS, WORD_FIELDS);
+    let zoConfig: unknown;
+    beforeEach(() => {
+      zoConfig = store.state.zoConfig;
+      store.state.zoConfig = { ...(zoConfig as object), sql_reserved_keywords: ["user"] };
+    });
+    afterEach(() => {
+      store.state.zoConfig = zoConfig;
+    });
+
+    it.each([
+      `case when level = 'a' then 1 end = 1`,
+      `CASE WHEN level = 'a' THEN 1 END = 1`,
+      `case when level = 'a' then 1 End = 1`,
+      `level in (select level from "t" order by level)`,
+      `level IN (SELECT level FROM "t" ORDER BY level)`,
+      `order = 'x'`,
+    ])("leaves a bare grammar word as typed: %s", (raw) => {
+      expect(render(raw)).toBe(raw);
+    });
+
+    it.each([
+      [`"order" = 'a' AND "end" = 'b'`, `"order" = 'a' AND "end" = 'b'`],
+      [`s.order = 'a'`, `s."order" = 'a'`],
+      [`"s"."order" = 'a'`, `"s"."order" = 'a'`],
+      [`user = 'a'`, `"user" = 'a'`],
+      [`"level" = 'a'`, `level = 'a'`],
+      [`"k8s-pod" = 'a'`, `"k8s-pod" = 'a'`],
+    ])("quotes a name that needs it exactly once: %s", (raw, expected) => {
+      expect(render(raw)).toBe(expected);
+    });
+  });
+
   describe("SQL-word field names in the sent filter", () => {
     const ORDER_FIELDS = new Set(["order", "level", "k8s-pod"]);
     const render = (raw: string) => renderPlan(planFilter(raw, ORDER_FIELDS), FTS, ORDER_FIELDS);

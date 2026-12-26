@@ -247,18 +247,23 @@ vi.mock("@/aws-exports", () => ({
   default: { isCloud: "false", isEnterprise: "true" },
 }));
 
-const breakpoint = vi.hoisted(() => ({ mobile: null as { value: boolean } | null }));
+const breakpoint = vi.hoisted(() => ({
+  mobile: null as { value: boolean } | null,
+  tablet: null as { value: boolean } | null,
+}));
 vi.mock("@/composables/useBreakpoint", async () => {
   const { computed, ref } = await import("vue");
   const mobile = ref(false);
+  const tablet = ref(false);
   breakpoint.mobile = mobile;
+  breakpoint.tablet = tablet;
   return {
     default: () => ({
       isMobile: computed(() => mobile.value),
-      isTablet: computed(() => false),
-      isDesktop: computed(() => !mobile.value),
+      isTablet: computed(() => tablet.value),
+      isDesktop: computed(() => !mobile.value && !tablet.value),
       mdUp: computed(() => !mobile.value),
-      lgUp: computed(() => !mobile.value),
+      lgUp: computed(() => !mobile.value && !tablet.value),
     }),
   };
 });
@@ -3386,6 +3391,127 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(wrapper.vm.splitterModel).toBe(90);
     });
 
+    describe("query pane height by screen width", () => {
+      const showAs = async (width: "phone" | "tablet" | "desktop") => {
+        breakpoint.mobile!.value = width === "phone";
+        breakpoint.tablet!.value = width === "tablet";
+        await flushPromises();
+      };
+
+      afterEach(() => showAs("desktop"));
+
+      it.each([
+        ["phone", 150],
+        ["tablet", 128],
+        ["desktop", 90],
+      ] as const)("opens on a %s with room for the toolbar's rows", async (width, height) => {
+        await showAs(width);
+        wrapper = mountWithSearchBarStub();
+        await flushPromises();
+        expect(wrapper.vm.splitterModel).toBe(height);
+      });
+
+      it("follows the width as it changes, in both directions", async () => {
+        wrapper = mountWithSearchBarStub();
+        await flushPromises();
+        const heights: number[] = [];
+        for (const width of ["tablet", "desktop", "tablet", "phone", "tablet"] as const) {
+          await showAs(width);
+          heights.push(wrapper.vm.splitterModel);
+        }
+        expect(heights).toEqual([128, 90, 128, 150, 128]);
+      });
+
+      it("grows and shrinks with the filter builder from the tablet height", async () => {
+        await showAs("tablet");
+        wrapper = mountWithSearchBarStub();
+        await flushPromises();
+        const bar = wrapper.findComponent('[data-test="logs-search-bar"]');
+        bar.vm.$emit("filterBuilderGrowth", 54);
+        await flushPromises();
+        expect(wrapper.vm.splitterModel).toBe(128 + 54);
+        await showAs("desktop");
+        expect(wrapper.vm.splitterModel).toBe(90 + 54);
+        await showAs("tablet");
+        bar.vm.$emit("filterBuilderGrowth", null);
+        await flushPromises();
+        expect(wrapper.vm.splitterModel).toBe(128);
+      });
+
+      it("keeps a larger height the user dragged at every width", async () => {
+        wrapper = mountWithSearchBarStub();
+        await flushPromises();
+        wrapper.vm.splitterModel = 250;
+        for (const width of ["tablet", "phone", "tablet", "desktop"] as const) {
+          await showAs(width);
+          expect(wrapper.vm.splitterModel).toBe(250);
+        }
+      });
+    });
+
+    describe("a dragged pane height a narrower screen outgrows", () => {
+      const showAs = async (width: "phone" | "tablet" | "desktop") => {
+        breakpoint.mobile!.value = width === "phone";
+        breakpoint.tablet!.value = width === "tablet";
+        await flushPromises();
+      };
+      const mountDragged = async (height: number) => {
+        wrapper = mountWithSearchBarStub();
+        await flushPromises();
+        wrapper.vm.splitterModel = height;
+      };
+      const grow = async (px: number | null) => {
+        wrapper.findComponent('[data-test="logs-search-bar"]').vm.$emit("filterBuilderGrowth", px);
+        await flushPromises();
+      };
+
+      afterEach(() => showAs("desktop"));
+
+      it.each([
+        ["tablet", 120, ["tablet"], [128, 120]],
+        ["phone", 120, ["phone"], [150, 120]],
+        ["phone by way of tablet", 120, ["tablet", "phone", "tablet"], [128, 150, 128, 120]],
+        ["phone past the tablet height", 140, ["tablet", "phone", "tablet"], [140, 150, 140, 140]],
+      ] as const)("comes back after a %s", async (_name, height, widths, expected) => {
+        await mountDragged(height);
+        const heights: number[] = [];
+        for (const width of [...widths, "desktop"] as const) {
+          await showAs(width);
+          heights.push(wrapper.vm.splitterModel);
+        }
+        expect(heights).toEqual(expected);
+      });
+
+      it.each([
+        [200, 200],
+        [100, 90],
+      ])("gives way to a drag to %i on the tablet", async (dragged, after) => {
+        await mountDragged(120);
+        await showAs("tablet");
+        wrapper.vm.splitterModel = dragged;
+        await showAs("desktop");
+        expect(wrapper.vm.splitterModel).toBe(after);
+      });
+
+      it("still fits a filter builder that grew meanwhile", async () => {
+        await mountDragged(120);
+        await showAs("tablet");
+        await grow(54);
+        await showAs("desktop");
+        expect(wrapper.vm.splitterModel).toBe(90 + 54);
+      });
+
+      it("is not brought back by a later round trip", async () => {
+        await mountDragged(120);
+        await showAs("tablet");
+        await showAs("desktop");
+        wrapper.vm.splitterModel = 90;
+        await showAs("tablet");
+        await showAs("desktop");
+        expect(wrapper.vm.splitterModel).toBe(90);
+      });
+    });
+
     it("should keep one pane height when the builder changes in the same tick as leaving the Spans view", async () => {
       wrapper = mountWithSearchBarStub();
       await flushPromises();
@@ -4926,6 +5052,186 @@ describe("Index.vue (Main Traces Page)", () => {
 
         parentWrapper.unmount();
         delete store.state.zoConfig.auto_query_enabled;
+      });
+
+      describe("a link to the kept page over the last search's rows", () => {
+        const ranFilter = "service_name = 'a'";
+        const linkFilter = "service_name = 'b'";
+        const route = (query: Record<string, string>, name = "traces") => ({
+          query,
+          name,
+          path: `/${name}`,
+        });
+        const shown = {
+          stream: "default",
+          tab: "spans",
+          period: "15m",
+          query: b64EncodeUnicode(ranFilter),
+        };
+        let parentWrapper: VueWrapper<any>;
+
+        async function mountWithRows(serverFlag: boolean, live: boolean) {
+          store.state.zoConfig.auto_query_enabled = serverFlag;
+          globalThis.localStorage.setItem("oo_toggle_auto_run", String(live));
+          mockSearchObj.meta.liveMode = live;
+          mockSearchObj.meta.searchMode = "spans";
+          mockSearchObj.meta.resultGrid.sortBy = "start_time";
+          mockFetchQueryDataWithHttpStream.mockReset();
+          const current = ref(route(shown));
+          routerCurrentRouteSpy.mockReturnValue(current as any);
+          const mounted = mountWithKeepAlive();
+          parentWrapper = mounted.parentWrapper;
+          await vi.waitFor(() => expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled());
+          await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+          for (const [, callbacks] of mockFetchQueryDataWithHttpStream.mock.calls as any[]) {
+            callbacks.complete({});
+          }
+          await flushPromises();
+          mockSearchObj.data.queryResults = { hits: [{ trace_id: "old" }] } as any;
+          expect(mockSearchObj.data.appliedEditorValue).toBe(ranFilter);
+          return { current, show: mounted.show };
+        }
+
+        const leave = async ({ current, show }: Awaited<ReturnType<typeof mountWithRows>>) => {
+          current.value = route({}, "home");
+          show.value = false;
+          await flushPromises();
+          mockFetchQueryDataWithHttpStream.mockClear();
+        };
+
+        const open = async (
+          { current, show }: Awaited<ReturnType<typeof mountWithRows>>,
+          query: Record<string, string>,
+        ) => {
+          current.value = route(query);
+          show.value = true;
+          await settle();
+        };
+
+        const settle = async () => {
+          await flushPromises();
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          await flushPromises();
+        };
+
+        afterEach(() => {
+          parentWrapper?.unmount();
+          delete store.state.zoConfig.auto_query_enabled;
+          mockSearchObj.meta.lastRunSignature = null;
+          mockSearchObj.meta.sqlMode = false;
+          mockSearchObj.data.appliedEditorValue = null;
+        });
+
+        describe.each([
+          ["Auto Run off", true, false],
+          ["the server setting off", false, true],
+          ["both off", false, false],
+          ["Auto Run on", true, true],
+        ])("with %s", (_label, serverFlag, live) => {
+          it.each([
+            ["with another filter", { query: b64EncodeUnicode(linkFilter) }, linkFilter],
+            ["with only a stream and time", {}, ""],
+            [
+              "that asks for a reload",
+              { query: b64EncodeUnicode(linkFilter), reload: "true" },
+              linkFilter,
+            ],
+          ])("runs a link %s once", async (_name, extra, editor) => {
+            const page = await mountWithRows(serverFlag, live);
+            await leave(page);
+            await open(page, { stream: "default", tab: "spans", from: "5", to: "9", ...extra });
+            expect(mockSearchObj.data.editorValue).toBe(editor);
+            expect(mockSearchObj.data.appliedEditorValue).toBe(editor);
+            expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(1);
+          });
+
+          it.each([
+            ["a handoff filter", { stream: "default", filter: linkFilter }, linkFilter],
+            ["a handoff filter that names no stream", { filter: linkFilter }, linkFilter],
+            ["an unfiltered handoff", { stream: "default", filter: "" }, ""],
+          ])("runs %s once", async (_name, extra, editor) => {
+            const page = await mountWithRows(serverFlag, live);
+            await leave(page);
+            await open(page, { period: "15m", ...extra } as Record<string, string>);
+            expect(mockSearchObj.data.appliedEditorValue).toBe(editor);
+            expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(1);
+          });
+
+          it("runs a handoff once in place of the SQL on screen", async () => {
+            const page = await mountWithRows(serverFlag, live);
+            mockSearchObj.meta.sqlMode = true;
+            mockSearchObj.data.editorValue = 'SELECT 1 FROM "default"';
+            await leave(page);
+            await open(page, { stream: "default", period: "15m", filter: linkFilter });
+            expect(mockSearchObj.meta.sqlMode).toBe(false);
+            expect(mockSearchObj.data.appliedEditorValue).toBe(linkFilter);
+            expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(1);
+          });
+
+          it("leaves a SQL link waiting for Run", async () => {
+            const page = await mountWithRows(serverFlag, live);
+            await leave(page);
+            const sql = 'SELECT service_name FROM "default"';
+            await open(page, { ...shown, query: b64EncodeUnicode(sql), sql_mode: "true" });
+            expect(mockSearchObj.data.editorValue).toBe(sql);
+            expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+            expect((parentWrapper.findComponent(Index).vm as any).sqlAwaitingRun).toBe(true);
+          });
+        });
+
+        it("does not run a URL of the org just left with Auto Run off", async () => {
+          const page = await mountWithRows(true, false);
+          await leave(page);
+          mockSearchObj.organizationIdentifier = "old-org";
+          await open(page, { ...shown, org_identifier: "old-org" });
+          expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+        });
+
+        describe.each([
+          ["Auto Run off", true, false],
+          ["the server setting off", false, true],
+        ])("with %s", (_label, serverFlag, live) => {
+          it("brings a staged edit back staged on Back from a trace", async () => {
+            const page = await mountWithRows(serverFlag, live);
+            mockSearchObj.data.editorValue = linkFilter;
+            await leave(page);
+            await open(page, shown);
+            expect(mockSearchObj.data.editorValue).toBe(linkFilter);
+            expect(mockSearchObj.data.queryResults.hits).toHaveLength(1);
+            expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+          });
+
+          it.each([
+            ["link", { ...shown, query: b64EncodeUnicode(linkFilter) }],
+            ["handoff", { stream: "default", period: "15m", filter: linkFilter }],
+          ])(
+            "runs a %s that was left before its stream list loaded, on return",
+            async (_kind, link) => {
+              const page = await mountWithRows(serverFlag, live);
+              await leave(page);
+              let finishStreams: (value: unknown) => void = () => {};
+              mockGetStreams.mockReturnValueOnce(
+                new Promise((resolve) => (finishStreams = resolve)),
+              );
+              await open(page, link);
+              await leave(page);
+              finishStreams(mockStreamList);
+              await settle();
+              expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+              await open(page, link);
+              expect(mockSearchObj.data.appliedEditorValue).toBe(linkFilter);
+              expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(1);
+            },
+          );
+
+          it("does not run a tab link that names no stream over a staged edit", async () => {
+            const page = await mountWithRows(serverFlag, live);
+            mockSearchObj.data.editorValue = linkFilter;
+            await leave(page);
+            await open(page, { tab: "traces" });
+            expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+          });
+        });
       });
 
       it("should read oo_toggle_auto_run from localStorage and set liveMode on activation", async () => {
@@ -9325,6 +9631,21 @@ describe("Index.vue (Main Traces Page)", () => {
         expect(await countSqlAfter(handlers)).toBe(
           `select count(*) as span_count, count(*) FILTER (WHERE span_status = 'ERROR') as error_count FROM "default"`,
         );
+      });
+
+      it.each([
+        ["a lone semicolon", ";", "all", ""],
+        ["only a comment", "-- todo", "all", ""],
+        ["a lone semicolon with Root spans", ";", "root", ` WHERE ${ROOT}`],
+      ])("treats %s as an empty filter", async (_name, text, scope, where) => {
+        await mountScoped(scope);
+        const { request, handlers } = await runChips(text);
+        expect(b64DecodeUnicode(mockSearchObj.data.queryPayload.query.sql)).not.toContain("WHERE");
+        expect(b64DecodeUnicode(request.queryReq.query.sql)).toBe(
+          `SELECT * FROM "default"${where} ORDER BY _timestamp DESC`,
+        );
+        const countSql = await countSqlAfter(handlers);
+        expect(countSql.slice(countSql.indexOf("FROM "))).toBe(`FROM "default"${where}`);
       });
 
       it("leaves the Traces view request and count alone", async () => {

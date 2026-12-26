@@ -3514,6 +3514,8 @@ describe("SearchBar", () => {
           title: "search.deleteSavedView",
           messageKeypath: "search.deleteSavedViewConfirm",
           messageName: tracesView.view_name,
+          confirmLabel: "common.delete",
+          focusCancel: true,
           confirmVariant: "destructive",
         });
         expect(mockSavedViewsDelete).toHaveBeenCalledWith(expect.any(String), "t1");

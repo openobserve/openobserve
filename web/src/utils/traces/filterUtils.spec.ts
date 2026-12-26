@@ -1167,3 +1167,40 @@ describe("replaceExistingFieldCondition — where a name stands", () => {
     expect(replaceExistingFieldCondition("took = -5", "took", "took = 7")).toBe("took = 7");
   });
 });
+
+describe("a base filter that ends in a semicolon", () => {
+  const term = "b = '2'";
+
+  it.each([
+    ["a = '1';", `a = '1' and ${term}`],
+    ["a = '1' ; ;\n", `a = '1' and ${term}`],
+    ["a = '1' or c = '3';", `(a = '1' or c = '3') and ${term}`],
+    [";", term],
+    ["a = 'x;'", `a = 'x;' and ${term}`],
+    ["\"a;\" = '1';", `"a;" = '1' and ${term}`],
+    ["a = '1' /* c; */", `a = '1' /* c; */ and ${term}`],
+    ["a = '1'; /* c; */", `a = '1' /* c; */ and ${term}`],
+    ["a = '1' /* 🚀 */;", `a = '1' /* 🚀 */ and ${term}`],
+  ])("joins the next condition to %j before the semicolon", (base, expected) => {
+    expect(applyFilterTerm(term, base)).toBe(expected);
+    expect(applyFilterTerm(term, base, "append")).toBe(expected);
+    expect(mergeFilterTerm(term, base)).toBe(expected);
+  });
+
+  it("replaces the field's own condition", () => {
+    expect(applyFilterTerm("a = '2'", "a = '1';")).toBe("a = '2'");
+    expect(mergeFilterTerm("a = '2'", "a = '1';")).toBe("a = '2'");
+  });
+
+  it("keeps a comment after the semicolon and joins below it", () => {
+    expect(mergeFilterTerm(term, "a = '1'; -- note;")).toBe(`a = '1' -- note;\nand ${term}`);
+    expect(applyFilterTerm(term, "a = '1' or c = '3'; -- note;")).toBe(
+      `(a = '1' or c = '3' -- note;\n) and ${term}`,
+    );
+  });
+
+  it("leaves a base without one as typed", () => {
+    expect(applyFilterTerm(term, " a = '1'  ")).toBe(` a = '1'   and ${term}`);
+    expect(applyFilterTerm(term, "a = '1' -- note;")).toBe(`a = '1' -- note; and ${term}`);
+  });
+});

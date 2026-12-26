@@ -57,14 +57,14 @@ export function buildTraceServiceGraph(
   unknownServiceLabel = "unknown",
 ): TraceServiceGraph {
   const { resolveSpanIdentity } = useSpanServiceDetection();
-  const identityBySpanId = new Map<string, string>();
+  const indexBySpanId = new Map<string, number>();
   const nodes = new Map<string, TraceServiceGraphNode>();
   const edges = new Map<string, TraceServiceGraphEdge>();
 
   const identities = spans.map((span) => resolveSpanIdentity(span as Span) || unknownServiceLabel);
   spans.forEach((span, i) => {
     const id = identities[i];
-    if (span.span_id) identityBySpanId.set(span.span_id, id);
+    if (span.span_id) indexBySpanId.set(span.span_id, i);
     const node = nodes.get(id) ?? {
       id,
       label: id,
@@ -78,14 +78,37 @@ export function buildTraceServiceGraph(
     nodes.set(id, node);
   });
 
+  const parentIndex = (i: number) => indexBySpanId.get(spans[i].reference_parent_span_id ?? "");
+  /** The span counted as the request that span `i` belongs to; undefined when parents form a loop. */
+  const requestIndex = (i: number): number | undefined => {
+    const seen = new Set<number>();
+    let current = i;
+    while (!seen.has(current)) {
+      seen.add(current);
+      const parent = parentIndex(current);
+      if (parent === undefined || identities[parent] !== identities[i]) return current;
+      current = parent;
+    }
+    return undefined;
+  };
+
+  // A set, so a call that failed on both the caller's and the called service's side is one error.
+  const failedRequests = new Set<number>();
   spans.forEach((span, i) => {
     const to = identities[i];
-    const from = identityBySpanId.get(span.reference_parent_span_id ?? "");
-    if (from === to) return;
+    const parent = parentIndex(i);
+    const from = parent === undefined ? undefined : identities[parent];
+    if (parent !== undefined && from === to) {
+      // A caller's span can be named after the service it calls. The service's own entry span is then
+      // the same request, already counted at the caller, but its failure is the request's failure.
+      const isServiceEntry = span.service_name === to && spans[parent].service_name !== to;
+      const request = isServiceEntry && isSpanError(span) ? requestIndex(i) : undefined;
+      if (request !== undefined) failedRequests.add(request);
+      return;
+    }
     // Only entries into a service count as its requests; its internal child spans do not.
-    const node = nodes.get(to)!;
-    node.requests += 1;
-    if (isSpanError(span)) node.errors += 1;
+    nodes.get(to)!.requests += 1;
+    if (isSpanError(span)) failedRequests.add(i);
     if (!from) return;
     const key = `${from}\u0000${to}`;
     const edge = edges.get(key) ?? {
@@ -96,6 +119,7 @@ export function buildTraceServiceGraph(
     edge.total_requests += 1;
     edges.set(key, edge);
   });
+  failedRequests.forEach((i) => (nodes.get(identities[i])!.errors += 1));
 
   return {
     nodes: [...nodes.values()].sort((a, b) => a.id.localeCompare(b.id)),

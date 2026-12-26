@@ -17,7 +17,11 @@ import { escapeSingleQuotes } from "@/utils/queryUtils";
 
 import { Parser as SqlParser } from "@openobserve/node-sql-parser/build/datafusionsql";
 import { addSpacesToOperators } from "@/utils/queryUtils";
-import { quoteSqlIdentifierIfNeeded, stripSqlIdentifierQuotes } from "@/utils/query/sqlIdentifiers";
+import {
+  quoteSqlIdentifierIfNeeded,
+  quoteTypedFieldName,
+  stripSqlIdentifierQuotes,
+} from "@/utils/query/sqlIdentifiers";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import { maskedSpanEnd, stripCommentLines } from "@/utils/query/sqlComments";
 import { skipLeadingBrackets, unwrapStatement } from "@/utils/query/sqlBrackets";
@@ -548,7 +552,7 @@ function renderSqlFilter(filter: string, knownFields: ReadonlySet<string>): stri
       out += isCall
         ? token
         : knownFields.has(normalizedToken)
-          ? quoteSqlIdentifierIfNeeded(normalizedToken)
+          ? quoteTypedFieldName(token)
           : qualified && knownFields.has(qualified[2])
             ? `${qualified[1]}${quoteSqlIdentifierIfNeeded(qualified[2])}`
             : token;

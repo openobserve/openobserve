@@ -19043,7 +19043,6 @@
     "openInTraces": "Open in Traces",
     "noLogsAvailableForService": "No Logs available for this service",
     "noCorrelatedLogsFound": "No correlated logs found for this span",
-    "noLogStreamForTrace": "No log stream has logs for this trace.",
     "openLogsTab": "Open Logs tab",
     "findingLogsForTrace": "Finding logs for this trace…",
     "noData": {

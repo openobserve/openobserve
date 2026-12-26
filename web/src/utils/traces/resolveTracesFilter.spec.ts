@@ -68,4 +68,25 @@ describe("resolveTracesFilter", () => {
       "a = 1   AND b = '--y'",
     );
   });
+
+  it.each([
+    ["service_name = 'api';", "service_name = 'api'"],
+    ["service_name = 'api' ; ;;\n ", "service_name = 'api'"],
+    ["service_name = 'api'; -- note", "service_name = 'api'"],
+    ["service_name = 'api' /* a */ ; /* b */", "service_name = 'api'"],
+    ["duration > '500ms';", "duration > 500000"],
+    [";", ""],
+  ])("drops the semicolon that ends %j", (text, expected) => {
+    expect(resolveTracesFilter(text, parser, "default")).toBe(expected);
+  });
+
+  it.each([
+    "service_name = 'api;'",
+    `"odd;" = 'x' AND name = 'a; '`,
+    `a = 1 AND "odd;"`,
+    "a = 1; b = 2",
+    "a = 'it''s;'",
+  ])("keeps a semicolon that does not end the filter: %j", (text) => {
+    expect(resolveTracesFilter(text, parser, "default")).toBe(text);
+  });
 });

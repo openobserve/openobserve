@@ -1790,6 +1790,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :title="t('search.deleteSavedView')"
       message-keypath="search.deleteSavedViewConfirm"
       :message-name="deleteViewName"
+      :ok-label="t('common.delete')"
+      focus-cancel
       ok-variant="destructive"
       @update:ok="confirmDeleteSavedViews"
       @update:cancel="confirmDelete = false"
