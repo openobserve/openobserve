@@ -13,17 +13,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{
-    path::Path,
-    sync::{Arc, LazyLock as Lazy},
-    time::UNIX_EPOCH,
-};
+use std::{path::Path, sync::Arc, time::UNIX_EPOCH};
 
 use arrow_schema::Schema;
 use bytes::Bytes;
 use chrono::{Duration, TimeZone, Utc};
 use config::{
-    FxIndexMap, cluster, get_config,
+    FxIndexMap, get_config,
     meta::{
         search::StorageType,
         stream::{FileKey, FileMeta, StreamType},
@@ -45,17 +41,14 @@ use infra::{
     },
     storage,
 };
-use ingester::WAL_PARQUET_METADATA;
+use ingester::{PROCESSING_FILES, WAL_PARQUET_METADATA};
 use schema::generate_schema_for_defined_schema_fields;
 use search::{
     datafusion::{exec::TableBuilder, sort_order::FileSortOrder},
     merge::{self, MergeMode, MergeOutput},
 };
 use tantivy_utils::index_builder::{TantivyIndexOptions, create_tantivy_index};
-use tokio::{
-    fs::remove_file,
-    sync::{Mutex, RwLock},
-};
+use tokio::{fs::remove_file, sync::Mutex};
 #[cfg(feature = "enterprise")]
 use {
     config::{FileFormat, cluster::LOCAL_NODE, utils::parquet::get_recordbatch_reader_from_bytes},
@@ -71,8 +64,6 @@ use {
 };
 
 use crate::common::infra::wal;
-
-static PROCESSING_FILES: Lazy<RwLock<HashSet<String>>> = Lazy::new(|| RwLock::new(HashSet::new()));
 
 pub async fn run() -> Result<(), anyhow::Error> {
     // add the pending delete files to processing set
@@ -106,39 +97,7 @@ pub async fn run() -> Result<(), anyhow::Error> {
     }
 
     // prepare files
-    #[cfg(feature = "enterprise")]
-    let mut drain_backoff_ms = 50u64; // Start with 50ms backoff
-    loop {
-        #[cfg(feature = "enterprise")]
-        // Check if we're in draining mode - if so, skip sleep and process immediately
-        let is_draining = o2_enterprise::enterprise::drain::is_draining();
-
-        #[cfg(feature = "enterprise")]
-        if !is_draining {
-            // Normal operation: sleep between scans
-            if cluster::is_offline() {
-                break;
-            }
-            tokio::time::sleep(tokio::time::Duration::from_secs(
-                get_config().limit.file_push_interval,
-            ))
-            .await;
-        } else {
-            log::info!("[INGESTER:JOB] Draining mode active, processing files immediately");
-        }
-
-        #[cfg(not(feature = "enterprise"))]
-        {
-            // Normal operation: sleep between scans
-            if cluster::is_offline() {
-                break;
-            }
-            tokio::time::sleep(tokio::time::Duration::from_secs(
-                get_config().limit.file_push_interval,
-            ))
-            .await;
-        }
-
+    while super::wait_next_round().await {
         // check if db is available, skip this iteration to avoid generating
         // orphaned files in object store when db is down
         if let Err(e) = infra::file_list::health_check().await {
@@ -155,29 +114,6 @@ pub async fn run() -> Result<(), anyhow::Error> {
         // scan wal files
         if let Err(e) = scan_wal_files(tx.clone()).await {
             log::error!("[INGESTER:JOB] Error prepare parquet files: {e}");
-        }
-
-        #[cfg(feature = "enterprise")]
-        {
-            // If draining and no more files to process, we can exit
-            if is_draining {
-                // Check if there are any remaining files to process
-                let processing_count = PROCESSING_FILES.read().await.len();
-                let has_pending_files =
-                    o2_enterprise::enterprise::drain::parquet::check_has_pending_files(
-                        processing_count,
-                    )
-                    .await;
-                if !has_pending_files {
-                    log::info!("[INGESTER:JOB] Draining complete, all files uploaded to S3");
-                    break;
-                } else {
-                    // Backoff to avoid tight loop while draining
-                    tokio::time::sleep(tokio::time::Duration::from_millis(drain_backoff_ms)).await;
-                    // Exponential backoff up to 1 second
-                    drain_backoff_ms = (drain_backoff_ms * 2).min(1000);
-                }
-            }
         }
     }
     log::info!("[INGESTER:JOB] job::files::parquet is stopped");
@@ -487,11 +423,13 @@ async fn move_files(
         .iter()
         .map(|f| f.meta.original_size)
         .sum::<i64>();
-    if total_original_size
-        < std::cmp::min(
-            cfg.limit.max_file_size_on_disk as i64,
-            cfg.compact.max_file_size as i64,
-        )
+    // when draining, upload everything regardless of the thresholds
+    if !super::is_draining()
+        && total_original_size
+            < std::cmp::min(
+                cfg.limit.max_file_size_on_disk as i64,
+                cfg.compact.max_file_size as i64,
+            )
         && (cfg.limit.file_move_fields_limit == 0
             || stream_fields_num < cfg.limit.file_move_fields_limit)
     {

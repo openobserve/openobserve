@@ -35,7 +35,7 @@ use std::{
 };
 
 use arrow_schema::Schema;
-use config::RwAHashMap;
+use config::{RwAHashMap, RwAHashSet};
 pub use entry::Entry;
 pub use immutable::{
     check_persist_done, get_immutables_cache_stats, get_processing_tables_cache_stats,
@@ -54,7 +54,7 @@ use tokio::sync::{Mutex, mpsc};
 pub use wal::collect_wal_parquet_metrics;
 pub use writer::{
     Writer, check_disk_circuit_breaker, check_memtable_size, flush_all, get_max_memtable_id,
-    get_writer, read_from_memtable, rotate_all,
+    get_writer, read_from_memtable, rotate_all, rotate_non_empty,
 };
 
 use crate::errors::OpenDirSnafu;
@@ -63,6 +63,12 @@ pub(crate) type ReadRecordBatchEntry = (Arc<Schema>, Vec<Arc<entry::RecordBatchE
 
 pub static WAL_PARQUET_METADATA: Lazy<RwAHashMap<String, config::meta::stream::FileMeta>> =
     Lazy::new(Default::default);
+
+/// WAL parquet files an upload worker holds.
+pub static PROCESSING_FILES: Lazy<RwAHashSet<String>> = Lazy::new(Default::default);
+
+/// Streams (`org/type/name`) whose pack segments an upload worker holds.
+pub static PROCESSING_STREAMS: Lazy<RwAHashSet<String>> = Lazy::new(Default::default);
 
 pub static WAL_DIR_DEFAULT_PREFIX: &str = "logs";
 
@@ -102,6 +108,23 @@ impl ProcessedBatch {
             entries_wal_size: 0,
             entries_arrow_size: 0,
         }
+    }
+}
+
+/// Data of this node that is not in object storage yet.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PendingData {
+    /// Memtables with rows, immutable ones and a running WAL replay included.
+    pub memtables: usize,
+    /// WAL files with rows on disk; a live writer without rows owns an empty one.
+    pub wal_files: usize,
+    pub parquet_files: usize,
+    pub pack_files: usize,
+}
+
+impl PendingData {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
     }
 }
 
@@ -260,6 +283,24 @@ pub async fn wal_min_ts(org_id: &str, stream_type: &str, stream_name: &str) -> O
     .into_iter()
     .flatten()
     .min()
+}
+
+/// Counts what is not uploaded yet. Fails if a WAL directory cannot be read.
+/// Sources are read in data-flow order, so data moving between them is still seen.
+pub async fn pending_data() -> errors::Result<PendingData> {
+    let wal_dir = PathBuf::from(&config::get_config().common.data_wal_dir);
+    Ok(PendingData {
+        memtables: usize::from(!wal_replay_done())
+            + writer::writers_with_rows().await
+            + immutable::IMMUTABLES.read().await.len(),
+        wal_files: wal::count_wal_files_with_rows(wal_dir.join(WAL_DIR_DEFAULT_PREFIX)).await?,
+        parquet_files: wal::list_files(wal_dir.join("files"), "parquet")
+            .await?
+            .len(),
+        pack_files: wal::list_files(wal_dir.join(pack::PACK_DIR_PREFIX), pack::PACK_FILE_EXT)
+            .await?
+            .len(),
+    })
 }
 
 #[cfg(test)]

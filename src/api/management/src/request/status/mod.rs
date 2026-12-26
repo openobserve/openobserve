@@ -2459,9 +2459,10 @@ pub async fn flush_node() -> Response {
 
 #[cfg(feature = "enterprise")]
 pub async fn drain_status() -> Response {
-    let is_ingester = LOCAL_NODE.is_ingester();
-    let response = o2_enterprise::enterprise::drain::get_drain_status(is_ingester);
-    MetaHttpResponse::json(response)
+    match o2_enterprise::enterprise::drain::get_drain_status(LOCAL_NODE.is_ingester()).await {
+        Ok(status) => MetaHttpResponse::json(status),
+        Err(e) => MetaHttpResponse::internal_error(e),
+    }
 }
 
 pub async fn list_node() -> Response {

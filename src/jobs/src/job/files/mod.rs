@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::time::Duration;
+
 use config::{
     FileFormat,
     cluster::{LOCAL_NODE, is_offline},
@@ -26,6 +28,9 @@ pub mod parquet;
 
 /// Age after which an empty WAL hour directory is unlikely to receive late data again.
 pub(crate) const EMPTY_DIR_GRACE_SECS: u64 = 3600;
+
+/// Pause between two upload rounds in drain mode.
+const DRAIN_PUSH_INTERVAL: Duration = Duration::from_secs(1);
 
 pub async fn run() -> Result<(), anyhow::Error> {
     if !LOCAL_NODE.is_ingester() {
@@ -41,6 +46,34 @@ pub async fn run() -> Result<(), anyhow::Error> {
     tokio::task::spawn(clean_empty_dirs());
 
     Ok(())
+}
+
+/// Whether the node is being emptied, so every file is uploaded whatever its size and age.
+fn is_draining() -> bool {
+    #[cfg(feature = "enterprise")]
+    let draining = o2_enterprise::enterprise::drain::is_draining();
+    #[cfg(not(feature = "enterprise"))]
+    let draining = false;
+    draining
+}
+
+/// Waits for the next upload round; false means the upload jobs must stop.
+/// A drain never stops them: rows can still arrive, and the node can be enabled again.
+async fn wait_next_round() -> bool {
+    if !is_draining() {
+        if is_offline() {
+            return false;
+        }
+        let interval = config::get_config().limit.file_push_interval;
+        tokio::time::sleep(Duration::from_secs(interval)).await;
+        return true;
+    }
+    // rows that arrived after the drain started would stay in memory until the file age limit
+    if let Err(e) = ingester::rotate_non_empty().await {
+        log::error!("[INGESTER:JOB] Error rotating memtables while draining: {e}");
+    }
+    tokio::time::sleep(DRAIN_PUSH_INTERVAL).await;
+    true
 }
 
 async fn clean_empty_dirs() -> Result<(), anyhow::Error> {
