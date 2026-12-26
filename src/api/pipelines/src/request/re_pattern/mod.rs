@@ -467,7 +467,8 @@ pub async fn delete_bulk(
     security(("Authorization" = [])),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(MetaHttpResponse)),
-        (status = 400, description = "Invalid request", content_type = "application/json")
+        (status = 400, description = "Invalid request", content_type = "application/json"),
+        (status = 403, description = "The caller cannot change redaction on every associated stream", content_type = "application/json")
     ),
     tag = "RePattern",
     extensions(
@@ -477,6 +478,7 @@ pub async fn delete_bulk(
 )]
 pub async fn update(
     Path((org_id, id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
     Json(req): Json<PatternCreateRequest>,
 ) -> Response {
     use infra::table::re_pattern_stream_map::PatternPolicy;
@@ -495,6 +497,9 @@ pub async fn update(
     match PatternManager::test_pattern(req.pattern.clone(), "".to_string(), PatternPolicy::Redact) {
         Ok(_) => {}
         Err(e) => return MetaHttpResponse::bad_request(e),
+    }
+    if let Err(resp) = guard_pattern_edit(&org_id, &user_email.user_id, &id, &req.pattern).await {
+        return resp;
     }
 
     // we can be fairly certain that in db we have proper json
@@ -654,6 +659,35 @@ fn bulk_delete_response(
     ))
 }
 
+/// A regex change affects every stream using the pattern, including legacy foreign associations.
+async fn guard_pattern_edit(
+    org_id: &str,
+    user_id: &str,
+    id: &str,
+    new_regex: &str,
+) -> Result<(), Response> {
+    use axum::response::IntoResponse;
+    use infra::table::{re_pattern, re_pattern_stream_map};
+    use openobserve_core::authz::unredact::{refuse_unredacting, streams_hidden_by_pattern};
+
+    if db::user::is_root_user(user_id) {
+        return Ok(());
+    }
+    let stored = re_pattern::get_primary(id)
+        .await
+        .map_err(MetaHttpResponse::internal_error)?;
+    if stored.is_none_or(|stored| stored.pattern == new_regex) {
+        return Ok(());
+    }
+    let rows = re_pattern_stream_map::get_by_pattern_id_primary(id)
+        .await
+        .map_err(MetaHttpResponse::internal_error)?;
+    let streams = streams_hidden_by_pattern(org_id, &rows).map_err(IntoResponse::into_response)?;
+    refuse_unredacting(org_id, user_id, &streams)
+        .await
+        .map_err(IntoResponse::into_response)
+}
+
 #[cfg(test)]
 mod tests {
     use config::meta::audit::AuditChange;
@@ -684,6 +718,60 @@ mod tests {
             updated_at: 2_000_000,
             pattern: r"\d+".to_string(),
         }
+    }
+
+    #[tokio::test]
+    async fn legacy_foreign_association_blocks_regex_edits_without_disclosing_stream() {
+        use config::meta::stream::StreamType;
+        use infra::table::{
+            re_pattern,
+            re_pattern_stream_map::{self, ApplyPolicy, PatternAssociationEntry, PatternPolicy},
+        };
+
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs ZO_META_STORE");
+            return;
+        }
+        infra::db_init().await.unwrap();
+        infra::table::migrate().await.unwrap();
+        let org = config::ider::ksuid();
+        let foreign = config::ider::ksuid();
+        let entry = PatternEntry::new(&org, "legacy", "", "abc", "owner");
+        let id = entry.id.clone();
+        re_pattern::add(entry).await.unwrap();
+        re_pattern_stream_map::add(PatternAssociationEntry {
+            id: 0,
+            org: foreign.clone(),
+            stream: "private_stream".into(),
+            stream_type: StreamType::Logs,
+            field: "body".into(),
+            pattern_id: id.clone(),
+            policy: PatternPolicy::Redact,
+            policy_repr: None,
+            apply_at: ApplyPolicy::Both,
+        })
+        .await
+        .unwrap();
+        let unchanged = guard_pattern_edit(&org, "editor", &id, "abc").await;
+        let changed = guard_pattern_edit(&org, "editor", &id, "xyz").await;
+        re_pattern_stream_map::remove_associations_by_stream(
+            &foreign,
+            "private_stream",
+            StreamType::Logs,
+        )
+        .await
+        .unwrap();
+        re_pattern::remove(&org, &id).await.unwrap();
+        assert!(unchanged.is_ok());
+        let response = changed.unwrap_err();
+        assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["error_code"], "sdr_foreign_association");
+        assert!(!body.to_string().contains("private_stream"));
+        assert!(!body.to_string().contains(&foreign));
     }
 
     #[test]

@@ -200,12 +200,22 @@ pub async fn process_association_changes(
     let mgr = get_pattern_manager().await?;
 
     // An unknown id is caller input, so it must not surface as a server error.
-    for item in update.add.iter().chain(&update.remove) {
+    for item in &update.remove {
         if !mgr.check_pattern_exists(&item.pattern_id) {
             return Err(errors::Error::ErrorCode(errors::ErrorCodes::InvalidParams(
                 format!("pattern with id {} not found", item.pattern_id),
             )));
         }
+    }
+    // Another org edits its own patterns, so a stream may only use patterns of its own org.
+    if let Some(item) = update
+        .add
+        .iter()
+        .find(|item| mgr.get_pattern_org(&item.pattern_id).as_deref() != Some(org))
+    {
+        return Err(errors::Error::ErrorCode(errors::ErrorCodes::InvalidParams(
+            format!("pattern with id {} not found", item.pattern_id),
+        )));
     }
 
     // update the node itself

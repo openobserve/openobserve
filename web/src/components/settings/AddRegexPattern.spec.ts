@@ -24,6 +24,7 @@ import { createRouter, createWebHistory } from "vue-router";
 // Import the actual service to test real HTTP calls
 import regexPatternService from "@/services/regex_pattern";
 import { http, HttpResponse } from "msw";
+import { toast } from "@/lib/feedback/Toast/useToast";
 
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({
@@ -34,6 +35,11 @@ vi.mock("@/composables/useStreams", () => ({
 vi.mock("@/utils/zincutils", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/utils/zincutils")>()),
   getImageURL: vi.fn((path) => path),
+}));
+
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/feedback/Toast/useToast")>()),
+  toast: vi.fn(),
 }));
 
 vi.mock("@/aws-exports", () => ({
@@ -481,6 +487,46 @@ describe("AddRegexPattern", () => {
 
       // Error path: no success emits.
       expect(wrapper.emitted("update:list")).toBeFalsy();
+    });
+
+    it.each(["logs_unredacted_required", "sdr_foreign_association"])(
+      "shows the server message once for %s",
+      async (error_code) => {
+        const message = "Changing the pattern `card` would change redaction on logs/app";
+        vi.spyOn(regexPatternService, "update").mockRejectedValueOnce({
+          response: {
+            status: 403,
+            data: { code: 403, error_code, message },
+          },
+        });
+
+        const wrapper = createWrapper({
+          isEdit: true,
+          data: { id: "p1", name: "card", pattern: "[0-9]{16}", description: "" },
+        });
+        await wrapper.vm.saveRegexPattern({ name: "card", pattern: "[0-9]{17}" });
+        await flushPromises();
+
+        expect(toast).toHaveBeenCalledTimes(1);
+        expect(toast).toHaveBeenCalledWith({ message, variant: "error" });
+        expect(wrapper.emitted("close")).toBeFalsy();
+      },
+    );
+
+    it.each([
+      { status: 403, data: { code: 403, message: "Unauthorized Access" } },
+      { status: 503, data: { error_code: "authz_unavailable" } },
+    ])("leaves generic denials and outages to the shared notice ($status)", async (response) => {
+      vi.spyOn(regexPatternService, "update").mockRejectedValueOnce({ response });
+
+      const wrapper = createWrapper({
+        isEdit: true,
+        data: { id: "p1", name: "card", pattern: "[0-9]{16}", description: "" },
+      });
+      await wrapper.vm.saveRegexPattern({ name: "card", pattern: "[0-9]{17}" });
+      await flushPromises();
+
+      expect(toast).not.toHaveBeenCalled();
     });
   });
 

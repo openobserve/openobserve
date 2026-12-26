@@ -124,14 +124,11 @@ pub async fn remove(org_id: &str, id: &str) -> Result<(), errors::Error> {
 }
 
 pub async fn get(id: &str) -> Result<Option<PatternEntry>, errors::DbError> {
-    let client = get_orm_client_ro().await;
-    Entity::find()
-        .filter(Column::Id.eq(id))
-        .into_model::<Model>()
-        .one(client)
-        .await
-        .map_err(|e| errors::DbError::SeaORMError(e.to_string()))
-        .map(|om| om.map(|m| m.into()))
+    get_with(id, get_orm_client_ro().await).await
+}
+
+pub async fn get_primary(id: &str) -> Result<Option<PatternEntry>, errors::DbError> {
+    get_with(id, get_orm_client_rw().await).await
 }
 
 pub async fn list_by_org(org: &str) -> Result<Vec<PatternEntry>, errors::Error> {
@@ -177,6 +174,19 @@ pub async fn delete_by_org(org: &str) -> Result<(), errors::Error> {
         .exec(client)
         .await?;
     Ok(())
+}
+
+async fn get_with(
+    id: &str,
+    client: &sea_orm::DatabaseConnection,
+) -> Result<Option<PatternEntry>, errors::DbError> {
+    Entity::find()
+        .filter(Column::Id.eq(id))
+        .into_model::<Model>()
+        .one(client)
+        .await
+        .map_err(|e| errors::DbError::SeaORMError(e.to_string()))
+        .map(|om| om.map(|m| m.into()))
 }
 
 #[cfg(test)]
