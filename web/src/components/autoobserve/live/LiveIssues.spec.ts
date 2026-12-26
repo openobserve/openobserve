@@ -647,6 +647,20 @@ describe("LiveIssues", () => {
       expect(w.find(sel("priority-p1")).text()).toBe("P1");
     });
 
+    it("while later pages load the counts are floors, then totals once every page is in", async () => {
+      let second: (value: unknown) => void = () => {};
+      api
+        .mockResolvedValueOnce(page([at(0, 1)], { has_more: true }))
+        .mockReturnValueOnce(new Promise((resolve) => (second = resolve)) as never);
+      const w = mountTable();
+      await loaded();
+      expect(w.find(sel("priority-all")).text()).toBe("All 1+");
+      second(page([at(1, 2)]));
+      await flushPromises();
+      await flushPromises();
+      expect(w.find(sel("priority-all")).text()).toBe("All 2");
+    });
+
     it("an AutoObserve row carries no severity chip", async () => {
       api.mockResolvedValue(page([at(4, 1)]));
       const w = mountTable();
