@@ -1022,7 +1022,8 @@ const servicePagedCopy = (
           count: count(members.length, zone.locale),
         })
       : null;
-  if (item.incident.status === "resolved") {
+  const resolved = item.incident.status === "resolved";
+  if (resolved && members.every((m) => m.recovered_at != null)) {
     const backAt = Math.max(0, ...members.map((m) => m.recovered_at ?? 0));
     const at = backAt
       ? ` ${t("insight.kind.paged.recoveredAt", {
@@ -1039,7 +1040,14 @@ const servicePagedCopy = (
   const why = service
     ? t("insight.kind.paged.service_errors.why", { service: raw(service), time })
     : null;
-  const next = String(t("insight.kind.paged.service_errors.next"));
+  // Already resolved, so the open copy's "resolves once" promise is left out.
+  const next = String(
+    t(
+      resolved
+        ? "insight.kind.paged.service_errors.nextStillOut"
+        : "insight.kind.paged.service_errors.next",
+    ),
+  );
   return {
     headline,
     page,
@@ -1084,8 +1092,9 @@ export const pagedFindingCopy = (
   const headline = many
     ? t(`insight.kind.paged.${kind}.headline`, { count: count(members.length, zone.locale) })
     : null;
-  // A resolved incident has no next step, and its streams read as back, not stopped.
-  if (item.incident.status === "resolved") {
+  // Resolved reads as back only once every stream recovered; one still out keeps the open copy.
+  const resolved = item.incident.status === "resolved";
+  if (resolved && members.every((m) => m.recovered_at != null)) {
     const backAt = Math.max(0, ...members.map((m) => m.recovered_at ?? 0));
     const why = many
       ? t(`insight.kind.paged.${kind}.recoveredMany`, { streams: names(members), time })
@@ -1119,7 +1128,11 @@ export const pagedFindingCopy = (
     many && back.length && stopped.length
       ? raw(`${whyBase} ${t(`insight.kind.paged.${kind}.recoveredSome`, { streams: names(back) })}`)
       : whyBase;
-  const next = String(t(`insight.kind.paged.${kind}.${many ? "nextMany" : "next"}`));
+  const next = String(
+    resolved && !many && kind === "stream_silence"
+      ? t("insight.kind.paged.stream_silence.nextStillOut")
+      : t(`insight.kind.paged.${kind}.${many ? "nextMany" : "next"}`),
+  );
   return {
     headline,
     page,

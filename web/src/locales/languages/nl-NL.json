@@ -35506,6 +35506,7 @@
           "why": "Sinds {time} zijn er geen gegevens binnengekomen op {stream} ({type}).",
           "whyMany": "{streams} hebben sinds {time} geen gegevens verzonden.",
           "next": "Controleer de verzender of collector die ernaar schrijft. Het incident wordt opgelost zodra er weer gegevens binnenkomen.",
+          "nextStillOut": "Controleer de afzender of collector die het schrijft.",
           "nextMany": "Waarschijnlijk is er één oorzaak, zoals een gedeelde collector.",
           "whyOne": "{stream} heeft sinds {time} geen gegevens verzonden.",
           "recovered": "{stream} ({type}) verzendt weer gegevens. De stream stopte om {time}.",
@@ -35538,6 +35539,7 @@
           "headline": "{count} services hebben een veel hoger foutpercentage dan gebruikelijk",
           "why": "{service} heeft sinds {time} een veel hoger foutpercentage dan gebruikelijk.",
           "next": "Controleer recente deploys van de service en de services die deze aanroept. Het incident wordt opgelost zodra het foutpercentage weer normaal is.",
+          "nextStillOut": "Controleer recente deploys van de service en de services die deze aanroept.",
           "recovered": "{service} is weer terug op het gebruikelijke foutpercentage. Het steeg om {time}.",
           "nextResolved": "Nu niets te doen: het foutpercentage is weer normaal."
         }

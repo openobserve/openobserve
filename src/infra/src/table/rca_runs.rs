@@ -18,7 +18,7 @@
 use std::str::FromStr;
 
 use config::meta::alerts::{
-    incidents::IncidentEvent,
+    incidents::{IncidentEvent, SYSTEM_USER_EMAIL},
     rca_runs::{
         RcaRun, RcaRunItem, RcaSummary, ReportFormat, RunError, RunMode, RunState, RunStats,
         RunSubjectType, RunSummaryFields, RunTrigger, is_live_blocking, is_stale, is_v1_run_id,
@@ -1298,6 +1298,24 @@ pub async fn list_completed_between(
         .limit(limit.max(1))
         .all(get_orm_client_ro().await)
         .await
+}
+
+/// Runs started since `since_us` across orgs, as (by the system, by a person).
+pub async fn count_started_since(
+    db: &sea_orm::DatabaseConnection,
+    since_us: i64,
+) -> Result<(u64, u64), DbErr> {
+    // Automatic runs are recorded under either name.
+    const SYSTEM: [&str; 2] = ["system", SYSTEM_USER_EMAIL];
+    let started = Condition::all().add(rca_runs::Column::StartedAt.gte(since_us));
+    let by_system = started
+        .clone()
+        .add(rca_runs::Column::StartedBy.is_in(SYSTEM));
+    let by_person = started.add(rca_runs::Column::StartedBy.is_not_in(SYSTEM));
+    Ok((
+        super::count_rows::<rca_runs::Entity>(db, by_system).await?,
+        super::count_rows::<rca_runs::Entity>(db, by_person).await?,
+    ))
 }
 
 /// `running` runs, least recently written first, `limit` at most.
@@ -3616,5 +3634,26 @@ mod tests {
             "a case's run, and a run whose incident is gone, stay hidden"
         );
         assert_eq!(list(CaseFilter::OnlyCases).await, ["r-case"]);
+    }
+
+    #[tokio::test]
+    async fn started_runs_split_by_the_system_and_a_person() {
+        let db = db().await;
+        for (id, started_by, at) in [
+            ("a", "system", T0),
+            ("b", "system@openobserve.ai", T0 + 1),
+            ("c", "a.rao@acme.io", T0),
+            ("early", "a.rao@acme.io", T0 - 1),
+            ("early-system", "system", T0 - 1),
+        ] {
+            let run = NewRun {
+                started_by: started_by.to_string(),
+                ..new_run(RunSubjectType::Alert, id)
+            };
+            start_run_with(&db, run, guards(at), None, None)
+                .await
+                .unwrap();
+        }
+        assert_eq!(count_started_since(&db, T0).await.unwrap(), (2, 1));
     }
 }

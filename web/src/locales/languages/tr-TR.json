@@ -35506,6 +35506,7 @@
           "why": "{time} tarihinden beri {stream} ({type}) akışına veri gelmedi.",
           "whyMany": "{streams}: {time} tarihinden beri veri gönderilmedi.",
           "next": "Ona yazan göndericiyi veya toplayıcıyı kontrol edin. Veri yeniden geldiğinde vaka çözülür.",
+          "nextStillOut": "Bunu yazan göndericiyi veya toplayıcıyı kontrol edin.",
           "nextMany": "Ortak bir toplayıcı gibi tek bir neden olması muhtemel.",
           "whyOne": "{stream}, {time} tarihinden beri veri göndermedi.",
           "recovered": "{stream} ({type}) yeniden veri gönderiyor. {time} tarihinde durmuştu.",
@@ -35538,6 +35539,7 @@
           "headline": "{count} hizmetin hata oranı normalden çok daha yüksek",
           "why": "{service} adlı hizmetin hata oranı {time} tarihinden beri normalden çok daha yüksek.",
           "next": "Hizmetin ve çağırdığı hizmetlerin son dağıtımlarını kontrol edin. Hata oranı normale döndüğünde vaka çözülür.",
+          "nextStillOut": "Hizmetin ve çağırdığı hizmetlerin son dağıtımlarını kontrol edin.",
           "recovered": "{service} normal hata oranına döndü. Hata oranı {time} tarihinde yükselmişti.",
           "nextResolved": "Şimdi yapılacak bir şey yok: hata oranı normale döndü."
         }
