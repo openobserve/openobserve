@@ -45,8 +45,8 @@ use o2_enterprise::enterprise::alerts::{
             AddressLists, Anchored, AroundReads, Budget, Columns, Heard, IncidentLabels, LIVE_SECS,
             Lookups, Query, READ_TIMEOUT_SECS, Reached, ReachedReads, ReadScope, Reader,
             ServiceLookup, answers_of, around_facts, around_hosts, calls_of, charge,
-            host_names_bytes, liveness_of, reached_pods, read_named, rows_room, run_stage,
-            settle_flows, stage_within_caps, within,
+            host_names_bytes, liveness_of, provable, reached_pods, read_named, rows_room,
+            run_stage, settle_flows, stage_within_caps, within,
         },
         stages::Drawn,
     },
@@ -88,7 +88,7 @@ async fn read_around_when(
 ) -> AroundFacts {
     let kubernetes = scope.allowed.kubernetes;
     if scope.reader == Reader::Linker
-        || drawn.names.is_empty()
+        || (drawn.names.is_empty() && drawn.dependencies.is_empty())
         || !(scope.allowed.host_metrics || kubernetes)
     {
         return AroundFacts::default();
@@ -106,7 +106,12 @@ async fn read_around_when(
     let drawn_read = read_drawn_first(scope, drawn, before, (hosts, kubernetes));
     let ((mut facts, peers), reached) = tokio::join!(drawn_read, reached);
     if kubernetes {
-        check_around(scope, (&before.kube, &mut facts), (peers, reached)).await;
+        check_around(
+            scope,
+            (&before.kube, &mut facts),
+            (&drawn.names, (peers, reached)),
+        )
+        .await;
     }
     facts
 }
@@ -236,6 +241,7 @@ async fn read_reached(
     proof: &Proof,
 ) -> Result<Reached, String> {
     let calls = calls_of(per_stream(scope, &Query::Reached(&drawn.dependencies)).await?)?;
+    let calls = provable(calls, proof);
     let heard = Heard::of_all(&calls);
     let lookup = ServiceLookup::of(&calls);
     let (answers, backings) = tokio::join!(
@@ -936,6 +942,20 @@ mod tests {
         )
         .await;
         assert!(facts.host_services.is_empty() && facts.notes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_graph_of_dependencies_alone_still_looks_behind_them() {
+        let shared = Shared::default();
+        let streams = vec!["default".to_string()];
+        let mut scope = around_scope(&shared, &streams, (Reader::Request, true));
+        scope.allowed.kubernetes = true;
+        shared.budget.take(64 * 1024 * 1024);
+        let mut asked = drawn(&[], false);
+        asked.dependencies = vec!["orders".to_string()];
+        let before = (&Facts::default(), &Proof::default());
+        let facts = read_around_when(&scope, &asked, before, std::future::ready(false)).await;
+        assert_eq!(facts.notes, ["infra:addresses_partial"]);
     }
 
     #[tokio::test]

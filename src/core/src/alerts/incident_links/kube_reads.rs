@@ -99,7 +99,6 @@ pub(super) async fn read_found(
     }
 }
 
-/// Stage 6 beside the pods: the owners and workload pods `ask` names.
 pub(super) async fn read_drawn_owners(
     scope: &ReadScope<'_>,
     ask: &OwnerAsk,
@@ -128,12 +127,12 @@ pub(super) async fn read_peers(
 pub(super) async fn check_around(
     scope: &ReadScope<'_>,
     (before, facts): (&KubeFacts, &mut AroundFacts),
-    found: Beside,
+    (drawn, found): (&[String], Beside),
 ) {
-    check_around_with(scope, &|query| fetch(scope, query), (before, facts), found).await
+    let run = |query| fetch(scope, query);
+    check_around_with(scope, &run, (before, facts), (drawn, found)).await
 }
 
-/// The pods behind the Services `lookup` names, with the steps they backed each.
 pub(super) async fn read_behind(
     scope: &ReadScope<'_>,
     lookup: &ServiceLookup,
@@ -356,17 +355,18 @@ async fn check_around_with<I, Fut>(
     scope: &ReadScope<'_>,
     run: &I,
     (before, facts): (&KubeFacts, &mut AroundFacts),
-    (peers, reached): Beside,
+    (drawn, (peers, reached)): (&[String], Beside),
 ) where
     I: Fn(String) -> Fut,
     Fut: Future<Output = Result<Vec<InstantValue>, String>>,
 {
     let peers = settle_peers(peers, (&mut facts.kube, &mut facts.notes));
     facts.reached = settle_reached(reached, &mut facts.notes);
-    let ask = PodAsk::around_health(before, &facts.kube, (&peers, &facts.reached));
+    let ask = PodAsk::around_health(before, &facts.kube, (drawn, &peers, &facts.reached));
     settle_health(read_health_with(scope, run, &ask).await, facts);
     let unhealthy = &facts.kube.unhealthy_pods;
-    let (info, unowned) = unread_details(unhealthy, (before, &facts.kube), &peers);
+    let (info, unowned) =
+        unread_details(unhealthy, (before, &facts.kube), (&peers, &facts.reached));
     let (pods, owned) = tokio::join!(
         read_asked(scope, run, &info),
         read_owner_rows(scope, run, &unowned)
@@ -394,10 +394,21 @@ where
         complete: true,
         ..Default::default()
     };
-    for part in futures::future::join_all(reads).await {
-        let part = part?;
-        health.complete &= part.complete;
-        health.pods.extend(part.pods);
+    let read = futures::future::join_all(reads).await;
+    if !read.is_empty() && read.iter().all(Result::is_err) {
+        return read.into_iter().next().unwrap_or(Ok(health));
+    }
+    for part in read {
+        match part {
+            Ok(part) => {
+                health.complete &= part.complete;
+                health.pods.extend(part.pods);
+            }
+            Err(e) => {
+                log::warn!("[IncidentMap] part of the unhealthy-pod read failed: {e}");
+                health.complete = false;
+            }
+        }
     }
     Ok(health)
 }
@@ -522,7 +533,6 @@ where
     .await
 }
 
-/// The `kube_pod_owner` rows of `pods`, not yet counted.
 async fn read_owner_rows<I, Fut>(
     scope: &ReadScope<'_>,
     run: &I,
@@ -895,6 +905,22 @@ mod tests {
 
     use super::*;
 
+    type Read<'a> = Pin<Box<dyn Future<Output = Result<Vec<InstantValue>, String>> + 'a>>;
+
+    /// Each read answers as the first entry whose text its query contains, else with no rows.
+    type Answers = Vec<(&'static str, Result<Vec<InstantValue>, String>)>;
+
+    const NAMED_INFO: &str = "kube_pod_info{namespace";
+    const NODE_PODS: &str = "kube_pod_info{node";
+    const PHASE: &str = "kube_pod_status_phase";
+    const POD_OWNERS: &str =
+        "kube_pod_owner{owner_is_controller=\"true\",namespace=~\"shop\",pod=~";
+    const WORKLOAD_PODS: &str =
+        "kube_pod_owner{owner_is_controller=\"true\",namespace=~\"shop\",owner_name=~";
+    const REPLICASET_OWNERS: &str = "replicaset=~";
+    /// The unhealthy-pod read's cap, which no other read uses.
+    const HEALTH: &str = "topk(5001";
+
     fn scope_with<'a>(
         kubernetes: bool,
         (budget, limiter, rows): (&'a Budget, &'a Semaphore, &'a Rows),
@@ -917,22 +943,6 @@ mod tests {
             reader: Reader::Request,
         }
     }
-
-    type Read<'a> = Pin<Box<dyn Future<Output = Result<Vec<InstantValue>, String>> + 'a>>;
-
-    /// Each read answers as the first entry whose text its query contains, else with no rows.
-    type Answers = Vec<(&'static str, Result<Vec<InstantValue>, String>)>;
-
-    const NAMED_INFO: &str = "kube_pod_info{namespace";
-    const NODE_PODS: &str = "kube_pod_info{node";
-    const PHASE: &str = "kube_pod_status_phase";
-    const POD_OWNERS: &str =
-        "kube_pod_owner{owner_is_controller=\"true\",namespace=~\"shop\",pod=~";
-    const WORKLOAD_PODS: &str =
-        "kube_pod_owner{owner_is_controller=\"true\",namespace=~\"shop\",owner_name=~";
-    const REPLICASET_OWNERS: &str = "replicaset=~";
-    /// The unhealthy-pod read's cap, which no other read uses.
-    const HEALTH: &str = "topk(5001";
 
     /// Logs each query as it starts, and named pods' info as it answers after the others had a
     /// turn.
@@ -1315,6 +1325,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_part_of_the_health_read_keeps_what_the_others_found() {
+        let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
+        let scope = scope_with(true, (&budget, &limiter, &rows));
+        let ask = PodAsk {
+            pairs: (0..PODS_MAX + 1)
+                .map(|n| ("shop".to_string(), format!("p{n:05}")))
+                .collect(),
+            cut: false,
+        };
+        let last = format!("pod=~\"p{PODS_MAX:05}\"");
+        for fails_last in [true, false] {
+            let run = |query: String| {
+                let read = match query.contains(&last) {
+                    is_last if is_last == fails_last => Err("timed out".to_string()),
+                    true => Ok(vec![rule_row(&format!("p{PODS_MAX:05}"), "failed")]),
+                    false => Ok(vec![rule_row("p00000", "failed")]),
+                };
+                async move { read }
+            };
+            let health = read_health_with(&scope, &run, &ask).await.unwrap();
+            assert!(health.pods.len() == 1 && !health.complete);
+        }
+        let run = |_: String| async { Err("timed out".to_string()) };
+        assert!(read_health_with(&scope, &run, &ask).await.is_err());
+    }
+
+    #[tokio::test]
     async fn endpoints_past_their_cap_fail_before_their_pods_are_read() {
         let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
         let scope = scope_with(true, (&budget, &limiter, &rows));
@@ -1456,7 +1493,7 @@ mod tests {
             &scope,
             &stub(&log, &answers),
             (&before, &mut facts),
-            (failed, None),
+            (&[], (failed, None)),
         )
         .await;
         assert!(facts.kube.unhealthy_pods.pods.contains_key(&pod_key("o-1")));
