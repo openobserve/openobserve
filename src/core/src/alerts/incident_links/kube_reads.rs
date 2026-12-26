@@ -287,7 +287,8 @@ where
         .filter(|p| !known(p))
         .cloned()
         .collect();
-    let ask = PodAsk::named_health(kube, &[&first.members, &first.on_nodes, &siblings]);
+    let mut ask = PodAsk::named_health(kube, &[&first.members, &first.on_nodes, &siblings]);
+    ask.cut |= kin.as_ref().is_ok_and(|k| !k.complete);
     let health = read_health_with(scope, run, &ask).await;
     let sick = (siblings.iter())
         .filter(|p| health.as_ref().is_ok_and(|h| h.pods.contains_key(*p)))
@@ -1312,6 +1313,27 @@ mod tests {
         let log = log.into_inner().unwrap();
         let at = |text: &str| log.iter().position(|l| l.contains(text)).unwrap();
         assert!(at(HEALTH) < at("kube_endpoint_address"), "{log:?}");
+    }
+
+    #[tokio::test]
+    async fn a_cut_read_of_a_named_pods_kin_leaves_the_health_read_incomplete() {
+        let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
+        let scope = scope_with(true, (&budget, &limiter, &rows));
+        let namesakes = (0..=PODS_MAX).map(|n| owner_row(&format!("x{n}"), "StatefulSet", "zz"));
+        let answers = vec![
+            (NAMED_INFO, Ok(vec![pod_row("api-0", "n1")])),
+            (
+                POD_OWNERS,
+                Ok(vec![owner_row("api-0", "StatefulSet", "api")]),
+            ),
+            (WORKLOAD_PODS, Ok(namesakes.collect())),
+        ];
+        let log = Mutex::new(Vec::new());
+        let kube = lookups(&["api-0"], &[], &[]);
+        let (found, health, _) =
+            read_found_with(&scope, &kube, (&stub(&log, &answers), &no_series)).await;
+        assert!(!health.unwrap().complete);
+        assert!(found.unwrap().owners.complete);
     }
 
     #[tokio::test]
