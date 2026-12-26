@@ -206,6 +206,15 @@ pub struct TopologyInput {
     pub node_only_services: bool,
 }
 
+/// Quantiles in ns read apart from the counts: client side per edge identity, server side per
+/// server, and the previous same-length range's client side as in [TopologyInput::baselines].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Latencies {
+    pub edges: HashMap<EdgeIdentity, [Option<u64>; 3]>,
+    pub servers: HashMap<String, [Option<u64>; 3]>,
+    pub baselines: HashMap<EdgeIdentity, (u64, u64, u64)>,
+}
+
 /// One time-series data point in an edge latency trend
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EdgeTrendDataPoint {

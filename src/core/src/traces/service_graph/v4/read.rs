@@ -25,7 +25,8 @@ use std::{
 use config::meta::{
     promql::value::{InstantValue, Labels, LabelsExt, RangeValue, Sample, Value},
     service_graph::{
-        EdgeIdentity, MetricEdge, MetricNode, TopologyInput, TopologyMeta, UnresolvedCounts,
+        EdgeIdentity, Latencies, MetricEdge, MetricNode, TopologyInput, TopologyMeta,
+        UnresolvedCounts,
         slices::{EdgeKey, EdgeSeries, EdgeSlices, Grid, SLICE_MICROS},
     },
 };
@@ -190,6 +191,20 @@ pub struct TooManySeries(pub usize);
 pub enum Source {
     V4,
     Collector,
+}
+
+/// Whether a graph read runs its quantile queries, or leaves them to a read of what is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quantiles {
+    Read,
+    Apart,
+}
+
+/// Quantiles read apart from the graph, and the queries that failed or warned.
+#[derive(Debug)]
+pub struct LatencyRead {
+    pub value: Latencies,
+    pub degraded: Vec<String>,
 }
 
 /// The most series a read may return, and each of its queries' engine timeout in seconds.
@@ -389,9 +404,10 @@ pub async fn fetch_topology(
     filter: &ReadFilter,
     start: i64,
     end: i64,
+    quantiles: Quantiles,
 ) -> Result<Fetched<(TopologyInput, TopologyMeta, Source)>, anyhow::Error> {
     let warnings = Mutex::new(Vec::new());
-    let value = fetch_topology_with(filter, start, end, |q, at| {
+    let value = fetch_topology_with(filter, start, end, quantiles, |q, at| {
         let warnings = &warnings;
         async move {
             let fetched = instant_fetched(org, &q, (at, CallerKind::Interactive), 0).await?;
@@ -405,6 +421,27 @@ pub async fn fetch_topology(
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner);
     Ok(Fetched { value, warnings })
+}
+
+/// The quantile queries a graph read with [Quantiles::Apart] left out, narrowed to the callees
+/// `servers` and the `nodes` it draws, from the series and window of that read.
+pub async fn fetch_latency(
+    org: &str,
+    filter: &ReadFilter,
+    names: (&[String], &[String]),
+    window: (i64, i64),
+    (source, max_names): (Source, usize),
+) -> LatencyRead {
+    let run = |q: String, at: i64| async move {
+        instant_fetched(org, &q, (at, CallerKind::Interactive), 0).await
+    };
+    fetch_latency_with(filter, names, window, (source, max_names), run).await
+}
+
+/// Adds a latency read's degraded queries in the order a single read lists them.
+pub fn merge_degraded(degraded: &mut Vec<String>, latency: Vec<String>) {
+    degraded.extend(latency);
+    degraded.sort_by_key(|name| PLAN_NAMES.iter().position(|n| n == name));
 }
 
 #[cfg(any(feature = "enterprise", test))]
@@ -569,16 +606,17 @@ async fn fetch_topology_with<F, Fut>(
     filter: &ReadFilter,
     start: i64,
     end: i64,
+    quantiles: Quantiles,
     run: F,
 ) -> Result<(TopologyInput, TopologyMeta, Source), anyhow::Error>
 where
     F: Fn(String, i64) -> Fut,
     Fut: Future<Output = Result<Vec<InstantValue>, anyhow::Error>>,
 {
-    // Range selectors are left-open; +1ms keeps the `start` sample, not a baseline 1ms before it.
-    let range_ms = (end.saturating_sub(start) / 1_000).max(1_000) + 1;
-    let plan =
-        |v4_only| plan_queries(filter, v4_only, range_ms, start, end).map_err(anyhow::Error::msg);
+    let range_ms = range_ms_of(start, end);
+    let plan = |v4_only| {
+        plan_queries(filter, v4_only, range_ms, (start, end), quantiles).map_err(anyhow::Error::msg)
+    };
     let mut source = Source::V4;
     let mut results = expand_quantiles(run_plan(&plan(true)?, &run).await);
     if filter.reads_every_stream() && no_v4_output(&results) {
@@ -594,16 +632,110 @@ where
     Ok((input, meta, source))
 }
 
-/// Never drops a running search: its task and search-server registration would leak.
+/// Every query of [latency_plan] runs to its end, as in [run_plan].
+async fn fetch_latency_with<F, Fut>(
+    filter: &ReadFilter,
+    names: (&[String], &[String]),
+    window: (i64, i64),
+    (source, max_names): (Source, usize),
+    run: F,
+) -> LatencyRead
+where
+    F: Fn(String, i64) -> Fut,
+    Fut: Future<Output = Result<Fetched<Vec<InstantValue>>, anyhow::Error>>,
+{
+    let plan = match latency_plan(filter, source == Source::V4, names, window, max_names) {
+        Ok(plan) => plan,
+        Err(e) => {
+            log::warn!("[ServiceGraph] v4 latency read: queries not built, read as empty: {e}");
+            let degraded = QUANTILE_GROUPS.iter().flat_map(|g| quantile_names(*g));
+            return LatencyRead {
+                value: Latencies::default(),
+                degraded: degraded.map(|n| n.to_string()).collect(),
+            };
+        }
+    };
+    let run = &run;
+    let results = futures::future::join_all(plan.iter().map(|planned| async move {
+        match planned {
+            Some((q, at)) => Some(run(q.clone(), *at).await),
+            None => None,
+        }
+    }))
+    .await;
+    let env = filter.agent_env.as_deref();
+    let mut degraded = vec![];
+    let mut slots: [[Vec<InstantValue>; 3]; 3] = Default::default();
+    for ((group, result), slot) in QUANTILE_GROUPS.into_iter().zip(results).zip(&mut slots) {
+        let Some(mut rows) = settle_latency(group, result, &mut degraded) else {
+            continue;
+        };
+        if let Some(env) = env.filter(|_| IDX_EDGE_FAMILY.contains(&group)) {
+            rows.retain(|r| in_env(r, env));
+        }
+        *slot = split_rows(rows);
+    }
+    let [client, server, baseline] = slots;
+    LatencyRead {
+        value: Latencies {
+            edges: quantile_map(&client, edge_identity),
+            servers: quantile_map(&server, |r| r.labels.get_value("server")),
+            baselines: assemble_baselines(&baseline),
+        },
+        degraded,
+    }
+}
+
+/// A failed query reads as empty and a partial one keeps its rows; both name their slots degraded.
+fn settle_latency(
+    group: usize,
+    result: Option<Result<Fetched<Vec<InstantValue>>, anyhow::Error>>,
+    degraded: &mut Vec<String>,
+) -> Option<Vec<InstantValue>> {
+    let names = quantile_names(group);
+    let (rows, problem) = match result? {
+        Ok(fetched) if fetched.warnings.is_empty() => return Some(fetched.value),
+        Ok(fetched) => (
+            Some(fetched.value),
+            format!("partial: {:?}", fetched.warnings),
+        ),
+        Err(e) => (None, format!("failed, read as empty: {e}")),
+    };
+    log::warn!(
+        "[ServiceGraph] v4 latency read: {} query {problem}",
+        names[0]
+    );
+    degraded.extend(names.iter().map(|n| n.to_string()));
+    rows
+}
+
+/// The [PLAN_NAMES] of the slots one quantiles query fills.
+fn quantile_names(group: usize) -> &'static [&'static str] {
+    &PLAN_NAMES[group..group + QUANTILES.len()]
+}
+
+/// Range selectors are left-open; +1ms keeps the `start` sample, not a baseline 1ms before it.
+fn range_ms_of(start: i64, end: i64) -> i64 {
+    (end.saturating_sub(start) / 1_000).max(1_000) + 1
+}
+
+/// Never drops a running search: its task and search-server registration would leak. A query
+/// left out of the plan reads as empty.
 async fn run_plan<F, Fut>(
-    plan: &[(String, i64)],
+    plan: &[Option<(String, i64)>],
     run: &F,
 ) -> Vec<Result<Vec<InstantValue>, anyhow::Error>>
 where
     F: Fn(String, i64) -> Fut,
     Fut: Future<Output = Result<Vec<InstantValue>, anyhow::Error>>,
 {
-    futures::future::join_all(plan.iter().map(|(q, at)| run(q.clone(), *at))).await
+    futures::future::join_all(plan.iter().map(|planned| async move {
+        match planned {
+            Some((q, at)) => run(q.clone(), *at).await,
+            None => Ok(vec![]),
+        }
+    }))
+    .await
 }
 
 /// Only the edge counts are load-bearing; any other failed query is read as empty and reported.
@@ -648,13 +780,17 @@ fn expand_quantiles(
 fn split_quantiles(
     r: Result<Vec<InstantValue>, anyhow::Error>,
 ) -> [Result<Vec<InstantValue>, anyhow::Error>; 3] {
-    let rows = match r {
-        Ok(rows) => rows,
+    match r {
+        Ok(rows) => split_rows(rows).map(Ok),
         Err(e) => {
             let msg = e.to_string();
-            return std::array::from_fn(|_| Err(anyhow::anyhow!("{msg}")));
+            std::array::from_fn(|_| Err(anyhow::anyhow!("{msg}")))
         }
-    };
+    }
+}
+
+/// One slot per φ of [QUANTILES]; a row of another φ is dropped.
+fn split_rows(rows: Vec<InstantValue>) -> [Vec<InstantValue>; 3] {
     let mut slots: [Vec<InstantValue>; 3] = Default::default();
     for mut row in rows {
         let phi = row.labels.get_value(LABEL_QUANTILE).parse::<f64>().ok();
@@ -664,7 +800,7 @@ fn split_quantiles(
         row.labels.retain(|l| l.name != LABEL_QUANTILE);
         slots[slot].push(row);
     }
-    slots.map(Ok)
+    slots
 }
 
 /// No v4 edges and no processed mark: whatever graph the org has came from a collector connector.
@@ -674,34 +810,68 @@ fn no_v4_output(results: &[Result<Vec<InstantValue>, anyhow::Error>]) -> bool {
         .all(|&i| matches!(results.get(i), Some(Ok(rows)) if rows.is_empty()))
 }
 
-/// Query text and evaluation time; [expand_quantiles] turns the results into `assemble` order.
+/// Query text and evaluation time, none for a query left out; [expand_quantiles] turns the
+/// results into `assemble` order.
 fn plan_queries(
     filter: &ReadFilter,
     v4_only: bool,
     range_ms: i64,
-    start: i64,
-    end: i64,
-) -> Result<Vec<(String, i64)>, String> {
+    (start, end): (i64, i64),
+    quantiles: Quantiles,
+) -> Result<Vec<Option<(String, i64)>>, String> {
     let e = &filter.edge_matcher(v4_only)?;
     let n = &filter.node_matcher(v4_only)?;
     let org = &filter.org_matcher(v4_only)?.unwrap_or_default();
     let by_env = filter.agent_env.is_some();
+    let quantile = |q: String, at: i64| (quantiles == Quantiles::Read).then_some((q, at));
     let mut plan = Vec::with_capacity(PLAN_LEN_FILTERED);
-    plan.push((q_requests(e, by_env, range_ms), end));
-    plan.push((q_failed(e, by_env, range_ms), end));
-    plan.push((q_client_quantiles(e, by_env, range_ms), end));
-    plan.push((q_server_quantiles(n, range_ms), end));
-    plan.push((q_server_count(n, range_ms), end));
-    plan.push((q_server_failed(n, range_ms), end));
-    plan.push((q_unresolved(n, range_ms), end));
-    plan.push((q_processed(n), end));
-    plan.push((q_instances(e, by_env, range_ms), end));
-    plan.push((q_client_quantiles(e, by_env, range_ms), start));
+    plan.push(Some((q_requests(e, by_env, range_ms), end)));
+    plan.push(Some((q_failed(e, by_env, range_ms), end)));
+    plan.push(quantile(q_client_quantiles(e, by_env, range_ms), end));
+    plan.push(quantile(q_server_quantiles(n, range_ms), end));
+    plan.push(Some((q_server_count(n, range_ms), end)));
+    plan.push(Some((q_server_failed(n, range_ms), end)));
+    plan.push(Some((q_unresolved(n, range_ms), end)));
+    plan.push(Some((q_processed(n), end)));
+    plan.push(Some((q_instances(e, by_env, range_ms), end)));
+    plan.push(quantile(q_client_quantiles(e, by_env, range_ms), start));
     if !filter.is_empty() {
-        plan.push((q_org_inbound(org, range_ms), end));
-        plan.push((q_org_server_count(org, range_ms), end));
+        plan.push(Some((q_org_inbound(org, range_ms), end)));
+        plan.push(Some((q_org_server_count(org, range_ms), end)));
     }
     Ok(plan)
+}
+
+/// The client, server and previous-range client quantile queries, in [QUANTILE_GROUPS] order,
+/// narrowed by `server`: the client ones to `servers`, the server one to `nodes`.
+fn latency_plan(
+    filter: &ReadFilter,
+    v4_only: bool,
+    (servers, nodes): (&[String], &[String]),
+    (start, end): (i64, i64),
+    max_names: usize,
+) -> Result<[Option<(String, i64)>; 3], String> {
+    let range_ms = range_ms_of(start, end);
+    let by_env = filter.agent_env.is_some();
+    let client = server_narrowed(&filter.edge_matcher(v4_only)?, servers, max_names)?
+        .map(|m| q_client_quantiles(&m, by_env, range_ms));
+    let server = server_narrowed(&filter.node_matcher(v4_only)?, nodes, max_names)?
+        .map(|m| q_server_quantiles(&m, range_ms));
+    Ok([
+        client.clone().map(|q| (q, end)),
+        server.map(|q| (q, end)),
+        client.map(|q| (q, start)),
+    ])
+}
+
+/// `base` narrowed to series whose `server` is one of `names`; none to read without a name, and
+/// not narrowed past `max` names.
+fn server_narrowed(base: &str, names: &[String], max: usize) -> Result<Option<String>, String> {
+    match names.len() {
+        0 => Ok(None),
+        n if n > max => Ok(Some(base.to_string())),
+        _ => Ok(Some(join_matchers(base, &label_in("server", names)?))),
+    }
 }
 
 /// Joins the results of `plan_queries` (same order) into the topology input.
@@ -741,7 +911,7 @@ fn assemble(
     let input = TopologyInput {
         edges,
         nodes,
-        baselines: assemble_baselines(&results),
+        baselines: assemble_baselines(&results[IDX_BASELINE_Q..IDX_BASELINE_Q + QUANTILES.len()]),
         org_inbound,
         org_requests_server,
         instances: count_map(&label_rows(&results[IDX_INSTANCES], "server")),
@@ -1304,16 +1474,25 @@ fn assemble_nodes(results: &[Vec<InstantValue>]) -> Vec<MetricNode> {
 }
 
 /// A baseline needs all three quantiles; a partially NaN histogram yields none.
-fn assemble_baselines(results: &[Vec<InstantValue>]) -> HashMap<EdgeIdentity, (u64, u64, u64)> {
-    let mut acc: HashMap<EdgeIdentity, [Option<u64>; 3]> = HashMap::new();
-    for i in 0..QUANTILES.len() {
-        for (id, v) in edge_rows(&results[IDX_BASELINE_Q + i]) {
-            acc.entry(id).or_default()[i] = secs_to_ns(v);
-        }
-    }
-    acc.into_iter()
+fn assemble_baselines(slots: &[Vec<InstantValue>]) -> HashMap<EdgeIdentity, (u64, u64, u64)> {
+    quantile_map(slots, edge_identity)
+        .into_iter()
         .filter_map(|(id, q)| Some((id, (q[0]?, q[1]?, q[2]?))))
         .collect()
+}
+
+/// Each row key's value per φ, one slot per φ of [QUANTILES]; a later row of a key wins.
+fn quantile_map<K: Eq + std::hash::Hash>(
+    slots: &[Vec<InstantValue>],
+    key: impl Fn(&InstantValue) -> K,
+) -> HashMap<K, [Option<u64>; 3]> {
+    let mut acc: HashMap<K, [Option<u64>; 3]> = HashMap::new();
+    for (i, rows) in slots.iter().take(QUANTILES.len()).enumerate() {
+        for r in rows {
+            acc.entry(key(r)).or_default()[i] = secs_to_ns(r.sample.value);
+        }
+    }
+    acc
 }
 
 fn processed_up_to(rows: &[InstantValue]) -> Option<i64> {
@@ -1595,9 +1774,9 @@ mod tests {
     }
 
     /// The plan in `assemble` slots, each quantiles query repeated over its three slots.
-    fn slots(plan: Vec<(String, i64)>) -> Vec<(String, i64)> {
+    fn slots(plan: Vec<Option<(String, i64)>>) -> Vec<(String, i64)> {
         let mut out = vec![];
-        for p in plan {
+        for p in plan.into_iter().map(Option::unwrap) {
             let n = if QUANTILE_GROUPS.contains(&out.len()) {
                 QUANTILES.len()
             } else {
@@ -1795,8 +1974,12 @@ mod tests {
     async fn issued(f: &ReadFilter) -> (Vec<(String, i64)>, TopologyInput) {
         let seen = Mutex::new(vec![]);
         let seen_ref = &seen;
-        let (input, ..) =
-            fetch_topology_with(f, 1_000_000_000, 1_060_000_000, |q, at| async move {
+        let (input, ..) = fetch_topology_with(
+            f,
+            1_000_000_000,
+            1_060_000_000,
+            Quantiles::Read,
+            |q, at| async move {
                 let processed = q.contains(PROCESSED_TIMESTAMP_STREAM);
                 seen_ref.lock().unwrap().push((q, at));
                 Ok(if processed {
@@ -1804,9 +1987,10 @@ mod tests {
                 } else {
                     vec![]
                 })
-            })
-            .await
-            .unwrap();
+            },
+        )
+        .await
+        .unwrap();
         (seen.into_inner().unwrap(), input)
     }
 
@@ -2118,8 +2302,8 @@ mod tests {
             &ReadFilter::default(),
             false,
             60_000,
-            1_000_000_000,
-            1_060_000_000,
+            (1_000_000_000, 1_060_000_000),
+            Quantiles::Read,
         )
         .unwrap();
         assert_eq!(plan.len(), ISSUED_UNFILTERED);
@@ -2145,7 +2329,8 @@ mod tests {
         assert_eq!(plan[IDX_CLIENT_Q].0, plan[IDX_BASELINE_Q].0);
 
         let both = filter(Some("default"), Some("prod"));
-        let plan = plan_queries(&both, true, 60_000, 1_000_000_000, 1_060_000_000).unwrap();
+        let window = (1_000_000_000, 1_060_000_000);
+        let plan = plan_queries(&both, true, 60_000, window, Quantiles::Read).unwrap();
         assert_eq!(plan.len(), ISSUED_FILTERED);
         let plan = slots(plan);
         assert_eq!(plan.len(), PLAN_LEN_FILTERED);
@@ -2176,7 +2361,14 @@ mod tests {
             filter(None, Some("prod")),
             filter(Some("default"), Some("prod")),
         ] {
-            let plan = slots(plan_queries(&f, true, 60_000, 1_000_000_000, 1_060_000_000).unwrap());
+            let plan = plan_queries(
+                &f,
+                true,
+                60_000,
+                (1_000_000_000, 1_060_000_000),
+                Quantiles::Read,
+            );
+            let plan = slots(plan.unwrap());
             for (idx, (query, _)) in plan.iter().enumerate() {
                 assert_eq!(
                     IDX_EDGE_FAMILY.contains(&idx),
@@ -2225,9 +2417,13 @@ mod tests {
         assert!(queries.contains(&(q_processed(M), 1_060_000_000)));
 
         assert!(
-            fetch_topology_with(&filter(Some("a\u{1}"), None), 0, 1, |_, _| async {
-                Ok(vec![])
-            })
+            fetch_topology_with(
+                &filter(Some("a\u{1}"), None),
+                0,
+                1,
+                Quantiles::Read,
+                |_, _| async { Ok(vec![]) }
+            )
             .await
             .is_err()
         );
@@ -2239,11 +2435,17 @@ mod tests {
     {
         let seen = Mutex::new(vec![]);
         let (seen_ref, answer_ref) = (&seen, &answer);
-        fetch_topology_with(f, 1_000_000_000, 1_060_000_000, |q, _| async move {
-            let rows = answer_ref(&q);
-            seen_ref.lock().unwrap().push(q);
-            Ok(rows)
-        })
+        fetch_topology_with(
+            f,
+            1_000_000_000,
+            1_060_000_000,
+            Quantiles::Read,
+            |q, _| async move {
+                let rows = answer_ref(&q);
+                seen_ref.lock().unwrap().push(q);
+                Ok(rows)
+            },
+        )
         .await
         .unwrap();
         seen.into_inner().unwrap()
@@ -2656,7 +2858,7 @@ mod tests {
     async fn test_run_plan_lets_siblings_finish_before_failing() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        let plan: Vec<(String, i64)> = (0..4).map(|i| (format!("q{i}"), 0)).collect();
+        let plan: Vec<Option<(String, i64)>> = (0..4).map(|i| Some((format!("q{i}"), 0))).collect();
         let completed = AtomicUsize::new(0);
         let completed = &completed;
         let ret = run_plan(&plan, &|q, _| async move {
@@ -2680,20 +2882,26 @@ mod tests {
     #[tokio::test]
     async fn test_node_errors_are_unknown_when_the_error_query_fails_or_has_no_series() {
         let read = |failed: Result<Option<f64>, ()>| async move {
-            fetch_topology_with(&ReadFilter::default(), 0, 60_000_000, |q, _| async move {
-                if q.contains(M_SERVER_FAILED_TOTAL) {
-                    return match failed {
-                        Err(()) => Err(anyhow::anyhow!("boom")),
-                        Ok(v) => Ok(v
-                            .map(|v| vec![row(&[("server", "b")], v)])
-                            .unwrap_or_default()),
-                    };
-                }
-                if q.starts_with("sum by (server, trace_stream)") {
-                    return Ok(vec![row(&[("server", "b"), ("trace_stream", "t")], 10.0)]);
-                }
-                Ok(vec![])
-            })
+            fetch_topology_with(
+                &ReadFilter::default(),
+                0,
+                60_000_000,
+                Quantiles::Read,
+                |q, _| async move {
+                    if q.contains(M_SERVER_FAILED_TOTAL) {
+                        return match failed {
+                            Err(()) => Err(anyhow::anyhow!("boom")),
+                            Ok(v) => Ok(v
+                                .map(|v| vec![row(&[("server", "b")], v)])
+                                .unwrap_or_default()),
+                        };
+                    }
+                    if q.starts_with("sum by (server, trace_stream)") {
+                        return Ok(vec![row(&[("server", "b"), ("trace_stream", "t")], 10.0)]);
+                    }
+                    Ok(vec![])
+                },
+            )
             .await
             .unwrap()
         };
@@ -2715,8 +2923,12 @@ mod tests {
             (q_server_count(V4_ONLY, 60_001), "server_count", false),
         ] {
             let failed = &failed;
-            let (input, meta, _) =
-                fetch_topology_with(&ReadFilter::default(), 0, 60_000_000, |q, _| async move {
+            let (input, meta, _) = fetch_topology_with(
+                &ReadFilter::default(),
+                0,
+                60_000_000,
+                Quantiles::Read,
+                |q, _| async move {
                     if &q == failed {
                         anyhow::bail!("query failed");
                     }
@@ -2724,9 +2936,10 @@ mod tests {
                         return Ok(vec![edge("api", "orders", "database", 1.0)]);
                     }
                     Ok(vec![])
-                })
-                .await
-                .unwrap();
+                },
+            )
+            .await
+            .unwrap();
             assert_eq!(input.edges.len(), 1);
             assert!(meta.degraded.iter().any(|name| name == key));
             assert_eq!(service_identity_complete(&meta, &[]), complete, "{key}");
@@ -2841,7 +3054,7 @@ mod tests {
         let (start, end) = (BASE + 60 * SECOND, BASE + 180 * SECOND);
         let range_ms = (end - start) / 1_000 + 1;
         let f = ReadFilter::default();
-        let new = fetch_topology_with(&f, start, end, |q, at| async move {
+        let new = fetch_topology_with(&f, start, end, Quantiles::Read, |q, at| async move {
             Ok(if q.contains("_bucket") {
                 engine_rows_at(latency_provider(), &q, at).await
             } else {
@@ -2853,7 +3066,8 @@ mod tests {
         .unwrap();
 
         let mut legacy = vec![];
-        let plan = slots(plan_queries(&f, true, range_ms, start, end).unwrap());
+        let plan = plan_queries(&f, true, range_ms, (start, end), Quantiles::Read);
+        let plan = slots(plan.unwrap());
         for (i, (q, at)) in plan.into_iter().enumerate() {
             let group = QUANTILE_GROUPS
                 .into_iter()
@@ -3341,5 +3555,492 @@ mod tests {
             warnings: vec![],
         };
         assert!(matrix_of(scalar, "q").is_err());
+    }
+
+    #[tokio::test]
+    async fn test_a_graph_read_without_quantiles_leaves_their_slots_empty_not_degraded() {
+        let read = |quantiles| async move {
+            let seen = Mutex::new(vec![]);
+            let seen_ref = &seen;
+            let window = (0, 60_000_000);
+            let (input, meta, _) = fetch_topology_with(
+                &ReadFilter::default(),
+                window.0,
+                window.1,
+                quantiles,
+                |q, _| async move {
+                    let bucket = q.contains("_bucket");
+                    let requests = q == q_requests(V4_ONLY, false, 60_001);
+                    seen_ref.lock().unwrap().push(q);
+                    if bucket {
+                        anyhow::bail!("quantiles timed out");
+                    }
+                    Ok(match requests {
+                        true => vec![edge("api", "orders", "", 1.0)],
+                        false => vec![],
+                    })
+                },
+            )
+            .await
+            .unwrap();
+            (seen.into_inner().unwrap(), input, meta)
+        };
+        let (issued, input, meta) = read(Quantiles::Apart).await;
+        assert_eq!(issued.len(), ISSUED_UNFILTERED - QUANTILE_GROUPS.len());
+        assert!(issued.iter().all(|q| !q.contains("_bucket")));
+        assert!(meta.degraded.is_empty());
+        assert_eq!(input.edges.len(), 1);
+        let (issued, _, meta) = read(Quantiles::Read).await;
+        assert_eq!(issued.len(), ISSUED_UNFILTERED);
+        assert_eq!(meta.degraded.len(), 3 * QUANTILE_GROUPS.len());
+    }
+
+    #[test]
+    fn test_latency_queries_narrow_to_the_drawn_names_up_to_the_cap() {
+        let names = |n: usize| (0..n).map(|i| format!("s{i}")).collect::<Vec<_>>();
+        let window = (BASE, BASE + 60 * SECOND);
+        let range = range_ms_of(window.0, window.1);
+        let both = filter(Some("default"), Some("prod"));
+        let plan = |f: &ReadFilter, v4_only, servers: &[String], nodes: &[String]| {
+            latency_plan(f, v4_only, (servers, nodes), window, 500).unwrap()
+        };
+        let one = names(1);
+        let narrowed = |base: &str| format!("{base},server=~\"s0\"");
+        let [client, server, baseline] = plan(&both, true, &one, &one);
+        let client_q = q_client_quantiles(&narrowed(BOTH), true, range);
+        assert_eq!(client, Some((client_q.clone(), window.1)));
+        assert_eq!(
+            server,
+            Some((q_server_quantiles(&narrowed(M), range), window.1))
+        );
+        assert_eq!(baseline, Some((client_q, window.0)));
+
+        let at_cap = names(500);
+        let every = format!("server=~\"{}\"", at_cap.join("|"));
+        let [client, server, baseline] = plan(&both, true, &at_cap, &at_cap);
+        for planned in [client, server, baseline] {
+            assert!(planned.unwrap().0.contains(&every));
+        }
+        let past_cap = names(501);
+        let [client, server, baseline] = plan(&both, true, &past_cap, &past_cap);
+        assert_eq!(client.unwrap().0, q_client_quantiles(BOTH, true, range));
+        assert_eq!(server.unwrap().0, q_server_quantiles(M, range));
+        assert_eq!(baseline.unwrap().0, q_client_quantiles(BOTH, true, range));
+
+        let [client, server, baseline] = plan(&both, true, &[], &one);
+        assert!(client.is_none() && baseline.is_none() && server.is_some());
+        assert_eq!(plan(&both, true, &one, &[])[1], None);
+
+        let [client, server, _] = plan(&ReadFilter::default(), false, &one, &one);
+        let bare = "server=~\"s0\"";
+        assert_eq!(client.unwrap().0, q_client_quantiles(bare, false, range));
+        assert_eq!(server.unwrap().0, q_server_quantiles(bare, range));
+        let [client, ..] = plan(&ReadFilter::default(), true, &one, &one);
+        let v4 = narrowed(V4_ONLY);
+        assert_eq!(client.unwrap().0, q_client_quantiles(&v4, false, range));
+    }
+
+    fn latency_row(env: &str, phi: &str, secs: f64) -> InstantValue {
+        let labels = [
+            ("client", "a"),
+            ("server", "b"),
+            ("agent_env", env),
+            (LABEL_QUANTILE, phi),
+        ];
+        row(&labels, secs)
+    }
+
+    #[tokio::test]
+    async fn test_a_failed_or_partial_latency_query_is_named_degraded() {
+        let names = vec!["b".to_string()];
+        let read = |q: String, _| async move {
+            if q.contains(M_SERVER_SECONDS) {
+                anyhow::bail!("server quantiles timed out");
+            }
+            Ok(Fetched {
+                value: vec![latency_row("", "0.5", 0.002)],
+                warnings: vec!["a querier did not answer".to_string()],
+            })
+        };
+        let names = (names.as_slice(), names.as_slice());
+        let window = (0, 60_000_000);
+        let f = ReadFilter::default();
+        let latency = fetch_latency_with(&f, names, window, (Source::V4, 500), read).await;
+        let all: Vec<&str> = QUANTILE_GROUPS
+            .iter()
+            .flat_map(|g| PLAN_NAMES[*g..*g + 3].iter().copied())
+            .collect();
+        let mut degraded = latency.degraded.clone();
+        degraded.sort_by_key(|d| PLAN_NAMES.iter().position(|n| n == d));
+        assert_eq!(degraded, all);
+        let ab = (
+            "a".to_string(),
+            String::new(),
+            "b".to_string(),
+            String::new(),
+        );
+        assert_eq!(latency.value.edges[&ab], [Some(2_000_000), None, None]);
+        assert!(latency.value.servers.is_empty());
+        assert!(latency.value.baselines.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_latency_rows_keep_only_the_selected_environment() {
+        let names = vec!["b".to_string()];
+        let read = |_, _| async move {
+            Ok(Fetched {
+                value: QUANTILES
+                    .iter()
+                    .flat_map(|q| {
+                        let phi = q.to_string();
+                        [
+                            latency_row("prod", &phi, 0.002),
+                            latency_row("dev", &phi, 0.009),
+                        ]
+                    })
+                    .collect(),
+                warnings: vec![],
+            })
+        };
+        let names = (names.as_slice(), names.as_slice());
+        let f = filter(None, Some("prod"));
+        let latency = fetch_latency_with(&f, names, (0, 60_000_000), (Source::V4, 500), read).await;
+        assert!(latency.degraded.is_empty());
+        let edges: Vec<_> = latency.value.edges.values().copied().collect();
+        assert_eq!(edges, [[Some(2_000_000); 3]]);
+        let baselines: Vec<_> = latency.value.baselines.values().copied().collect();
+        assert_eq!(baselines, [(2_000_000, 2_000_000, 2_000_000)]);
+    }
+
+    #[test]
+    fn test_latency_degraded_queries_join_in_the_single_read_order() {
+        let mut degraded = vec!["server_count".to_string(), "unresolved".to_string()];
+        let latency = vec!["baseline_p99".to_string(), "client_p50".to_string()];
+        merge_degraded(&mut degraded, latency);
+        assert_eq!(
+            degraded,
+            ["client_p50", "server_count", "unresolved", "baseline_p99"]
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod latency_apart {
+        use std::ops::Range;
+
+        use config::meta::service_graph::{NeighbourhoodStatus, ServiceEdge, ServiceGraphData};
+        use infra::table::alert_incident_links::IncidentSummary;
+        use o2_enterprise::enterprise::{
+            alerts::{
+                incident_links::view::Listed,
+                incident_map::{
+                    reads::Anchored,
+                    stages::{Asked, Context, GraphRead, build, graph_with_neighbourhood},
+                },
+            },
+            service_graph::{
+                build_topology_v4,
+                topology_v4::{fill_latency, latency_names},
+            },
+        };
+
+        use super::*;
+
+        const WINDOW: (i64, i64) = (BASE + 90 * SECOND, BASE + 180 * SECOND);
+        const ALL: Range<i64> = 0..10;
+        /// Steps before the window: the previous same-length range only.
+        const EARLY: Range<i64> = 0..5;
+        const CLIENT_BUCKETS: &str = "client_seconds_bucket";
+        const SERVER_BUCKETS: &str = "server_seconds_bucket";
+
+        #[derive(Clone, Copy)]
+        enum Fault {
+            Fails(&'static str),
+            Warns(&'static str),
+        }
+
+        type SeriesLabels = Vec<(&'static str, &'static str)>;
+
+        fn counter(labels: SeriesLabels, steps: Range<i64>, rate: f64) -> Series {
+            let samples = steps.map(|s| (BASE + s * 20 * SECOND, s as f64 * rate));
+            (labels, samples.collect())
+        }
+
+        fn buckets(
+            labels: &SeriesLabels,
+            steps: Range<i64>,
+            rates: &[(&'static str, f64)],
+        ) -> Vec<Series> {
+            rates
+                .iter()
+                .map(|(le, rate)| {
+                    let mut labels = labels.clone();
+                    labels.push(("le", le));
+                    counter(labels, steps.clone(), *rate)
+                })
+                .collect()
+        }
+
+        /// Entry, two-type, previous-range-only, walk and quiet edges, and a dependency with a
+        /// node series; without `stream`, a collector-only organization.
+        fn fixture(stream: Option<&'static str>) -> RequestTotalProvider {
+            let labelled = |pairs: &[(&'static str, &'static str)]| {
+                let mut labels = pairs.to_vec();
+                labels.extend(stream.map(|s| ("trace_stream", s)));
+                labels
+            };
+            let edge = |client, client_type, server, ct| {
+                labelled(&[
+                    ("client", client),
+                    ("client_type", client_type),
+                    ("server", server),
+                    ("connection_type", ct),
+                ])
+            };
+            let node = |server| labelled(&[("server", server)]);
+            let fast = [("0.005", 2.0), ("0.01", 3.0), ("0.1", 4.0), ("+Inf", 4.0)];
+            let slow = [("0.01", 1.0), ("0.1", 2.0), ("1", 4.0), ("+Inf", 4.0)];
+            let calls = [
+                (edge("user", "user", "a", ""), ALL, &fast),
+                (edge("a", "", "b", ""), ALL, &fast),
+                (edge("a", "", "cache", "database"), ALL, &fast),
+                (edge("a", "", "cache", "rpc"), ALL, &slow),
+                (edge("a", "", "cache", "queue"), EARLY, &slow),
+                (edge("b", "", "c", ""), ALL, &slow),
+                (edge("a", "", "pg", "database"), ALL, &fast),
+                (edge("z", "", "q", ""), ALL, &fast),
+            ];
+            let (mut requests, mut client) = (vec![], vec![]);
+            for (labels, steps, rates) in calls {
+                client.extend(buckets(&labels, steps.clone(), rates));
+                requests.push(counter(labels, steps, 5.0));
+            }
+            requests.push(counter(edge("a", "", "q", ""), EARLY, 5.0));
+            let failed = ["b", "c"].map(|to| {
+                let from = if to == "b" { "a" } else { "b" };
+                counter(edge(from, "", to, ""), ALL, 1.0)
+            });
+            let (mut server, mut counts) = (vec![], vec![]);
+            for s in ["a", "b", "c", "q"] {
+                server.extend(buckets(&node(s), ALL, &slow));
+                counts.push(counter(node(s), ALL, 5.0));
+            }
+            server.extend(buckets(&node("pg"), ALL, &fast));
+            counts.push(counter(node("pg"), ALL, 0.0));
+            let empty = |metric: &str| (metric.to_string(), vec![]);
+            metric_provider(&[
+                (M_REQUEST_TOTAL.to_string(), requests),
+                (M_REQUEST_FAILED_TOTAL.to_string(), failed.to_vec()),
+                (format!("{M_CLIENT_SECONDS}_bucket"), client),
+                (format!("{M_SERVER_SECONDS}_bucket"), server),
+                (format!("{M_SERVER_SECONDS}_count"), counts),
+                empty(M_SERVER_FAILED_TOTAL),
+                empty(M_UNRESOLVED_TOTAL),
+                empty(M_AGENT_INSTANCES),
+                empty(PROCESSED_TIMESTAMP_STREAM),
+            ])
+        }
+
+        /// The engine's answer as [instant_fetched] converts it.
+        async fn engine_value(
+            provider: RequestTotalProvider,
+            query: &str,
+            at_micros: i64,
+        ) -> Result<Vec<InstantValue>, anyhow::Error> {
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(at_micros as u64);
+            let query_ctx = Arc::new(QueryContext {
+                trace_id: "sg_latency_test".to_string(),
+                org_id: "org".to_string(),
+                query_exemplars: false,
+                query_data: false,
+                use_cache: false,
+                timeout: 30,
+                search_event_type: None,
+                regions: vec![],
+                clusters: vec![],
+                is_super_cluster: false,
+                search_event_context: None,
+            });
+            let stmt = promql_parser::parser::EvalStmt {
+                expr: promql_parser::parser::parse(query).map_err(anyhow::Error::msg)?,
+                start: at,
+                end: at,
+                interval: std::time::Duration::from_micros(INSTANT_STEP_MICROS as u64),
+                lookback_delta: std::time::Duration::from_secs(300),
+            };
+            let mut ctx = PromqlContext::new(query_ctx, provider, vec![]);
+            match ctx.exec("sg_latency_test", stmt).await?.0 {
+                Value::Vector(v) => Ok(v),
+                Value::Instant(i) => Ok(vec![i]),
+                Value::None => Ok(vec![]),
+                other => anyhow::bail!("{} instead of a vector: {query}", other.get_type()),
+            }
+        }
+
+        async fn engine_read(
+            stream: Option<&'static str>,
+            fault: Option<Fault>,
+            (q, at): (String, i64),
+        ) -> Result<Fetched<Vec<InstantValue>>, anyhow::Error> {
+            if let Some(Fault::Fails(m)) = fault
+                && q.contains(m)
+            {
+                anyhow::bail!("{m} timed out");
+            }
+            let warned = matches!(fault, Some(Fault::Warns(m)) if q.contains(m));
+            Ok(Fetched {
+                value: engine_value(fixture(stream), &q, at).await?,
+                warnings: match warned {
+                    true => vec!["a querier did not answer".to_string()],
+                    false => vec![],
+                },
+            })
+        }
+
+        fn tab() -> Context {
+            let row = IncidentSummary {
+                id: "i0".to_string(),
+                status: "open".to_string(),
+                severity: "P2".to_string(),
+                title: None,
+                group_values: serde_json::json!({"service": "a"}),
+                first_alert_at: WINDOW.0,
+                last_alert_at: WINDOW.1,
+                resolved_at: None,
+            };
+            let listed = Listed {
+                rows: vec![row],
+                total: 1,
+            };
+            let asked = Asked {
+                subject: Some("i0".to_string()),
+                around: vec![],
+                around_incidents: false,
+            };
+            Context::new((listed, Anchored::default()), asked, true)
+        }
+
+        /// The tab's graph as the incident response builds it, the latency read beside the drawn
+        /// services' reads when the graph read left it out.
+        async fn tab_graph(
+            stream: Option<&'static str>,
+            quantiles: Quantiles,
+            fault: Option<Fault>,
+        ) -> (ServiceGraphData, Source) {
+            let (f, (start, end)) = (ReadFilter::default(), WINDOW);
+            let warnings = Mutex::new(vec![]);
+            let warnings_ref = &warnings;
+            let read = fetch_topology_with(&f, start, end, quantiles, |q, at| async move {
+                let read = engine_read(stream, fault, (q, at)).await?;
+                warnings_ref.lock().unwrap().extend(read.warnings);
+                Ok(read.value)
+            });
+            let (input, meta, source) = read.await.unwrap();
+            let warnings = warnings.into_inner().unwrap();
+            let ctx = tab();
+            let complete = service_identity_complete(&meta, &warnings);
+            let built = build(
+                &ctx,
+                GraphRead {
+                    input,
+                    meta,
+                    complete,
+                },
+            );
+            let seeds = built.seeds.clone().unwrap();
+            assert!(!seeds.is_empty());
+            let quiet = match warnings.is_empty() {
+                true => {
+                    let run = |q| engine_read(stream, fault, (q, end));
+                    let read = fetch_neighbourhood_with(&f, &seeds, (source, 3_000), run).await;
+                    let edges = read.unwrap().value;
+                    Ok(build_topology_v4(TopologyInput {
+                        edges,
+                        ..Default::default()
+                    }))
+                }
+                false => Err(NeighbourhoodStatus::Truncated),
+            };
+            let (graph, meta, _, parts) = built.into_parts();
+            let mut data = graph_with_neighbourhood(graph, meta, Some(quiet));
+            if quantiles == Quantiles::Apart {
+                let names = latency_names(&data.nodes, &data.edges);
+                let names = (names.servers.as_slice(), names.nodes.as_slice());
+                let run = |q, at| engine_read(stream, fault, (q, at));
+                let read = fetch_latency_with(&f, names, WINDOW, (source, 500), run).await;
+                fill_latency(&mut data.nodes, &mut data.edges, &parts, &read.value);
+                let meta = data.meta.as_mut().unwrap();
+                merge_degraded(&mut meta.degraded, read.degraded);
+            }
+            (data, source)
+        }
+
+        fn edge_of<'a>(
+            data: &'a ServiceGraphData,
+            from: Option<&str>,
+            to: &str,
+        ) -> &'a ServiceEdge {
+            data.edges
+                .iter()
+                .find(|e| e.from.as_deref() == from && e.to == to)
+                .unwrap_or_else(|| panic!("edge {from:?} -> {to} missing"))
+        }
+
+        #[tokio::test]
+        async fn test_latency_read_apart_gives_the_single_read_response_field_by_field() {
+            for (stream, source) in [(Some("default"), Source::V4), (None, Source::Collector)] {
+                let (single, read_from) = tab_graph(stream, Quantiles::Read, None).await;
+                assert_eq!(read_from, source);
+                let (two_step, _) = tab_graph(stream, Quantiles::Apart, None).await;
+                assert_eq!(
+                    serde_json::to_value(&two_step).unwrap(),
+                    serde_json::to_value(&single).unwrap(),
+                    "{source:?}"
+                );
+                assert!(edge_of(&single, None, "a").p50_latency_ns > 0);
+                let cache = edge_of(&single, Some("a"), "cache");
+                assert!(cache.baseline_p99_latency_ns.is_some());
+                assert!(edge_of(&single, Some("b"), "c").p99_latency_ns > 0);
+                assert!(edge_of(&single, Some("a"), "q").no_traffic);
+                let node = |id: &str| single.nodes.iter().find(|n| n.id == id).unwrap();
+                assert!(node("q").p50_server_ns.is_some());
+                assert_eq!(node("pg").kind, "database");
+                assert_eq!(node("pg").p50_server_ns, None);
+            }
+        }
+
+        #[tokio::test]
+        async fn test_a_failed_or_partial_quantile_query_keeps_the_neighbours_and_is_named() {
+            let client_names = [
+                "client_p50",
+                "client_p95",
+                "client_p99",
+                "baseline_p50",
+                "baseline_p95",
+                "baseline_p99",
+            ];
+            for (fault, kept) in [
+                (Fault::Fails(CLIENT_BUCKETS), false),
+                (Fault::Warns(CLIENT_BUCKETS), true),
+            ] {
+                let (data, _) = tab_graph(Some("default"), Quantiles::Apart, Some(fault)).await;
+                let meta = data.meta.as_ref().unwrap();
+                assert_eq!(meta.neighbourhood, Some(NeighbourhoodStatus::Ok));
+                assert!(edge_of(&data, Some("a"), "q").no_traffic);
+                for name in client_names {
+                    assert!(meta.degraded.iter().any(|d| d == name), "{name}");
+                }
+                assert_eq!(edge_of(&data, None, "a").p50_latency_ns > 0, kept);
+            }
+            let failed = Some(Fault::Fails(SERVER_BUCKETS));
+            let (data, _) = tab_graph(Some("default"), Quantiles::Apart, failed).await;
+            let meta = data.meta.as_ref().unwrap();
+            assert!(meta.degraded.iter().any(|d| d == "server_p50"));
+            assert!(data.nodes.iter().all(|n| n.p50_server_ns.is_none()));
+
+            let partial = Some(Fault::Warns(CLIENT_BUCKETS));
+            let (single, _) = tab_graph(Some("default"), Quantiles::Read, partial).await;
+            let neighbourhood = single.meta.unwrap().neighbourhood;
+            assert_eq!(neighbourhood, Some(NeighbourhoodStatus::Truncated));
+        }
     }
 }

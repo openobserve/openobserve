@@ -27,27 +27,36 @@ use config::meta::stream::StreamType;
 #[cfg(feature = "enterprise")]
 use config::meta::{
     feature::Feature,
-    service_graph::{MetricEdge, NeighbourhoodStatus, ServiceEdge, ServiceNode, TopologyInput},
+    service_graph::{
+        MetricEdge, NeighbourhoodStatus, ServiceEdge, ServiceGraphData, ServiceNode, TopologyInput,
+        TopologyMeta,
+    },
 };
 #[cfg(feature = "enterprise")]
 use infra::table::alert_incident_links;
 #[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::alerts::{
-    incident_links::view::{Listed, decode, metric_stream_names, visible},
-    incident_map::{
-        layer::AroundFacts,
-        stages::{
-            Asked, Context, GraphRead, apply_past_services, build, build_live, empty_graph, finish,
-            graph_with_neighbourhood, place_on, settle_without_graph,
+use o2_enterprise::enterprise::{
+    alerts::{
+        incident_links::view::{Listed, decode, metric_stream_names, visible},
+        incident_map::{
+            layer::AroundFacts,
+            stages::{
+                Asked, Context, GraphRead, Settled, apply_past_services, build, build_live,
+                empty_graph, finish, graph_with_neighbourhood, place_on, settle_without_graph,
+            },
         },
     },
+    service_graph::topology_v4::{fill_latency, latency_names},
 };
 use serde::Deserialize;
 
 #[cfg(feature = "enterprise")]
 use super::{
     incidents,
-    v4::read::{Fetched, ReadBudget, ReadFilter, Source, TooManySeries, service_identity_complete},
+    v4::read::{
+        Fetched, Quantiles, ReadBudget, ReadFilter, Source, TooManySeries, fetch_latency,
+        merge_degraded, service_identity_complete,
+    },
 };
 #[cfg(feature = "enterprise")]
 use crate::alerts::incident_links::{listed_in_window, listed_with_subject};
@@ -659,7 +668,7 @@ async fn plain_response(
 ) -> HttpResponse {
     use super::v4::read::fetch_topology;
 
-    let fetched = fetch_topology(org_id, filter, start_time, end_time).await;
+    let fetched = fetch_topology(org_id, filter, start_time, end_time, Quantiles::Read).await;
     let Fetched {
         value: (input, meta, source),
         warnings,
@@ -702,50 +711,30 @@ async fn incident_response(
         around_incidents: query.around_incidents == Some(true),
     };
     let early = !no_traces && asked.needs_graph(&listed);
+    let quantiles = match asked.narrows() {
+        true => Quantiles::Apart,
+        false => Quantiles::Read,
+    };
     let anchors = incidents::read_live(
         viewer,
         (&listed, subject, may_get),
         (streams, window),
         &reads,
     );
-    let topology = || super::v4::read::fetch_topology(org_id, filter, window.0, window.1);
+    let topology =
+        || super::v4::read::fetch_topology(org_id, filter, window.0, window.1, quantiles);
     let (anchored, early_read) = anchors_with_graph(early, anchors, topology()).await;
     let mut ctx = Context::new((listed, anchored), asked, may_get);
     apply_past_services(&mut ctx, (window.1, now));
     let skip = no_traces || ctx.nothing_to_read();
     let read = graph_to_build(skip, early_read, topology()).await;
     let (data, settled, around) = if let Some(fetched) = read {
-        let Fetched {
-            value: (input, meta, source),
-            warnings,
-        } = match fetched {
+        let fetched = match fetched {
             Ok(fetched) => fetched,
             Err(e) => return read_failed(org_id, e),
         };
-        let read = GraphRead {
-            complete: service_identity_complete(&meta, &warnings),
-            input,
-            meta,
-        };
-        let built = build(&ctx, read);
-        let quiet = match &built.seeds {
-            Some(names) => {
-                let read = (source, warnings.as_slice());
-                Some(neighbourhood(org_id, filter, names, window.1, read).await)
-            }
-            None => None,
-        };
-        let (graph, meta, settled) = built.into_parts();
-        let data = graph_with_neighbourhood(graph, meta, quiet);
-        let drawn = (&ctx, &settled, &data);
-        let around = incidents::read_drawn(
-            viewer,
-            drawn,
-            (streams, window),
-            (NEIGHBOURHOOD_MAX_SERVICES, &reads),
-        )
-        .await;
-        (data, settled, around)
+        let reads = (filter, streams, &reads);
+        drawn_graph(viewer, &ctx, (fetched, quantiles), (window, reads)).await
     } else {
         (
             empty_graph(),
@@ -768,6 +757,57 @@ async fn incident_response(
             visible(links, (readable, metrics.as_deref()), may_get),
         ),
     ))
+}
+
+/// The graph built with its quiet neighbours, then the drawn services' reads beside the latency
+/// of what is drawn when the graph read left it out; both run to their end.
+#[cfg(feature = "enterprise")]
+async fn drawn_graph(
+    viewer: &incidents::Viewer<'_>,
+    ctx: &Context,
+    (fetched, quantiles): (Fetched<(TopologyInput, TopologyMeta, Source)>, Quantiles),
+    (window, (filter, streams, reads)): ((i64, i64), (&ReadFilter, &[String], &incidents::Reads)),
+) -> (ServiceGraphData, Settled, AroundFacts) {
+    let Fetched {
+        value: (input, meta, source),
+        warnings,
+    } = fetched;
+    let read = GraphRead {
+        complete: service_identity_complete(&meta, &warnings),
+        input,
+        meta,
+    };
+    let built = build(ctx, read);
+    let quiet = match &built.seeds {
+        Some(names) => {
+            let read = (source, warnings.as_slice());
+            Some(neighbourhood(viewer.org, filter, names, window.1, read).await)
+        }
+        None => None,
+    };
+    let (graph, meta, settled, parts) = built.into_parts();
+    let mut data = graph_with_neighbourhood(graph, meta, quiet);
+    let names = (quantiles == Quantiles::Apart).then(|| latency_names(&data.nodes, &data.edges));
+    let latency = async {
+        let names = names.as_ref()?;
+        let names = (names.servers.as_slice(), names.nodes.as_slice());
+        let read = (source, NEIGHBOURHOOD_MAX_SERVICES);
+        Some(fetch_latency(viewer.org, filter, names, window, read).await)
+    };
+    let drawn = incidents::read_drawn(
+        viewer,
+        (ctx, &settled, &data),
+        (streams, window),
+        (NEIGHBOURHOOD_MAX_SERVICES, reads),
+    );
+    let (around, latency) = tokio::join!(drawn, latency);
+    if let Some(read) = latency {
+        fill_latency(&mut data.nodes, &mut data.edges, &parts, &read.value);
+        if let Some(meta) = data.meta.as_mut() {
+            merge_degraded(&mut meta.degraded, read.degraded);
+        }
+    }
+    (data, settled, around)
 }
 
 /// The anchors, and the graph read beside them when `early`; a started graph read is awaited, since
