@@ -499,7 +499,10 @@ pub async fn handle_otlp_request(
                         ),
                     };
 
-                    if local_metric_name != metric_name {
+                    // every row of a stream needs the same lookups, so only its first row does them
+                    if local_metric_name != metric_name
+                        && !stream_partitioning_map.contains_key(&local_metric_name)
+                    {
                         // a histogram or exemplar stream is longer than the metric it comes from
                         if let Some(violation) =
                             stream_key_checks.violation(org_id, &local_metric_name)
@@ -521,16 +524,13 @@ pub async fn handle_otlp_request(
                         .await;
 
                         // get partition keys
-                        if !stream_partitioning_map.contains_key(&local_metric_name) {
-                            let partition_det = crate::ingestion::get_stream_partition_keys(
-                                org_id,
-                                &StreamType::Metrics,
-                                &local_metric_name,
-                            )
-                            .await;
-                            stream_partitioning_map
-                                .insert(local_metric_name.clone(), partition_det.clone());
-                        }
+                        let partition_det = crate::ingestion::get_stream_partition_keys(
+                            org_id,
+                            &StreamType::Metrics,
+                            &local_metric_name,
+                        )
+                        .await;
+                        stream_partitioning_map.insert(local_metric_name.clone(), partition_det);
 
                         // Start get stream alerts
                         let stream_param =
@@ -4535,6 +4535,47 @@ mod tests {
     }
 
     // cloud builds reject the unknown test org at the trial check
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_otlp_rejects_every_histogram_row_whose_stream_key_is_too_long() {
+        infra::db::create_table().await.unwrap();
+        let org = "test_org_id";
+        // `_sum`, `_min` and `_max` fit the key, `_count` and `_bucket` do not
+        let max = infra::file_list::STREAM_KEY_MAX_LEN - format!("{org}/metrics/").len();
+        let name = "h".repeat(max - "_sum".len());
+        let mut metric = create_test_histogram_metric(&name, vec![1, 2, 3], vec![1.0, 2.0]);
+        let Some(Data::Histogram(histogram)) = &mut metric.data else {
+            unreachable!()
+        };
+        histogram.data_points[0].time_unix_nano = Utc::now().timestamp_nanos_opt().unwrap() as u64;
+        histogram.data_points.push(histogram.data_points[0].clone());
+        let resp = otlp_proto(
+            org,
+            one_metric_request(&name, metric.data.unwrap())
+                .encode_to_vec()
+                .into(),
+            IngestUser::from_user_email("a@a.com"),
+        )
+        .await;
+        assert_eq!(resp.status(), http::StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let partial = ExportMetricsServiceResponse::decode(body)
+            .unwrap()
+            .partial_success
+            .unwrap();
+        assert_eq!(partial.rejected_data_points, 2 * (1 + 3));
+        for (suffix, stored) in [("_sum", true), ("_max", true), ("_count", false)] {
+            let stream = format!("{name}{suffix}");
+            assert_eq!(
+                infra::schema::exists(org, StreamType::Metrics, &stream).await,
+                stored,
+                "{suffix}"
+            );
+        }
+    }
+
     #[cfg(not(feature = "cloud"))]
     #[tokio::test]
     async fn test_otlp_rejects_only_the_out_of_window_points_as_partial_success() {
