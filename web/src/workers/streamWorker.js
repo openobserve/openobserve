@@ -14,12 +14,10 @@ let doneMap = {};
 // (?<!\\) skips escaped-quote sequences inside JSON string values.
 const NS_FIELDS_RE = /(?<!\\)"(start_time|end_time)"\s*:\s*(\d{19,})/g;
 
-// Matches any bare JSON integer value — any field name, any nesting depth —
-// with 16+ digits, the digit count of Number.MAX_SAFE_INTEGER (9007199254740991),
-// the minimum length where precision loss becomes possible. Kept in sync with
-// web/src/utils/nsFieldsPatch.ts, which this worker cannot import (no ES modules
-// here without bundler support).
-const UNSAFE_INT_RE = /(?<!\\)"((?:[^"\\]|\\.)*)"\s*:\s*(-?\d{16,})(?=\s*[,}\]])/g;
+// Fixed length on purpose: a repeat that spans a string overflows the regex stack at a few MiB.
+// Kept in sync with web/src/utils/nsFieldsPatch.ts, which this worker cannot import.
+const UNSAFE_INT_START_RE = /[:\s-]\d{16}/g;
+const WHITESPACE_RE = /\s/;
 const MAX_SAFE_INTEGER_DIGITS = "9007199254740991"; // Number.MAX_SAFE_INTEGER
 
 function exceedsMaxSafeInteger(digits) {
@@ -29,16 +27,63 @@ function exceedsMaxSafeInteger(digits) {
     : unsigned > MAX_SAFE_INTEGER_DIGITS;
 }
 
-// Quotes any integer field value outside JS's safe integer range so JSON.parse
-// can't silently round it — e.g. a user-defined `userid` field (#14376). Skips
-// start_time/end_time, which patchNs handles separately (kept numeric, with an
-// exact-value shadow field) since other code still expects them to be numbers.
+function isEscaped(text, index) {
+  let start = index;
+  while (text[start - 1] === "\\") start--;
+  return (index - start) % 2 === 1;
+}
+
+function skipWhitespace(text, index, step) {
+  for (; ; index += step) {
+    const code = text.charCodeAt(index);
+    if (code === 32 || (code >= 9 && code <= 13)) continue;
+    if (!(code >= 160 && WHITESPACE_RE.test(text[index]))) return index;
+  }
+}
+
+// Returns the index of the quote that closes the field name before `valueStart`, or -1.
+function fieldNameEnd(text, valueStart) {
+  const colon = skipWhitespace(text, valueStart - 1, -1);
+  if (text[colon] !== ":") return -1;
+  const quote = skipWhitespace(text, colon - 1, -1);
+  return text[quote] === '"' && !isEscaped(text, quote) ? quote : -1;
+}
+
+// Quotes integer fields beyond ±(2^53-1) so JSON.parse can't round them (#14376); start_time and
+// end_time stay numeric because patchNs handles them.
 function patchUnsafeIntegers(text) {
-  UNSAFE_INT_RE.lastIndex = 0;
-  return text.replace(UNSAFE_INT_RE, (match, key, digits) => {
-    if (key === "start_time" || key === "end_time") return match;
-    return exceedsMaxSafeInteger(digits) ? `"${key}":"${digits}"` : match;
-  });
+  let patched = "";
+  let copied = 0;
+  let nameStart = -1;
+  let inString = false;
+  let nextQuote = text.indexOf('"');
+  UNSAFE_INT_START_RE.lastIndex = 0;
+  while (UNSAFE_INT_START_RE.test(text)) {
+    let end = UNSAFE_INT_START_RE.lastIndex;
+    let start = end - 16;
+    while (text[end] >= "0" && text[end] <= "9") end++;
+    UNSAFE_INT_START_RE.lastIndex = end;
+    if (text[start - 1] === "-") start--;
+
+    const digits = text.slice(start, end);
+    if (!exceedsMaxSafeInteger(digits)) continue;
+    if (!/[,}\]]/.test(text.charAt(skipWhitespace(text, end, 1)))) continue;
+    const nameEnd = fieldNameEnd(text, start);
+    if (nameEnd < 0) continue;
+    // Pair quotes up to here: `":123...,` can also be the start of a string value.
+    for (; nextQuote !== -1 && nextQuote <= nameEnd; nextQuote = text.indexOf('"', nextQuote + 1)) {
+      if (isEscaped(text, nextQuote)) continue;
+      if (!inString) nameStart = nextQuote;
+      inString = !inString;
+    }
+    if (inString) continue;
+    const name = text.slice(nameStart + 1, nameEnd);
+    if (name === "start_time" || name === "end_time") continue;
+
+    patched += `${text.slice(copied, nameEnd + 1)}:"${digits}"`;
+    copied = end;
+  }
+  return copied ? patched + text.slice(copied) : text;
 }
 
 function safeParseJson(text, patchNs) {

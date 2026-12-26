@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { patchNsFieldsInJson } from "./nsFieldsPatch";
+import { patchNsFieldsInJson, patchUnsafeIntegersInJson } from "./nsFieldsPatch";
 
 // A 19-digit nanosecond epoch timestamp used consistently across tests
 const NS_TS = "1700000000123456789";
@@ -198,5 +198,46 @@ describe("patchNsFieldsInJson", () => {
       expect(parsed._start_time_ns).toBe(NS_TS);
       expect(typeof parsed._start_time_ns).toBe("string");
     });
+  });
+});
+
+describe("patchUnsafeIntegersInJson", () => {
+  const BIG = "12345678901234567890";
+
+  it.each([
+    ["quotes an unsafe integer", `{"id":${BIG}}`, `{"id":"${BIG}"}`],
+    ["quotes a negative one", `{"id":-${BIG},"n":1}`, `{"id":"-${BIG}","n":1}`],
+    ["quotes the first unsafe value", '{"id":9007199254740992}', '{"id":"9007199254740992"}'],
+    [
+      "quotes every nested field",
+      `{"a":[{"b":${BIG}}],"c":${BIG}}`,
+      `{"a":[{"b":"${BIG}"}],"c":"${BIG}"}`,
+    ],
+    ["drops spaces around the colon", `{"id" : ${BIG} }`, `{"id":"${BIG}" }`],
+    ["reads a name with escapes", `{"a\\"b\\\\":${BIG}}`, `{"a\\"b\\\\":"${BIG}"}`],
+    [
+      "quotes after a value that ends in a backslash",
+      `{"p":"C:\\\\","id":${BIG}}`,
+      `{"p":"C:\\\\","id":"${BIG}"}`,
+    ],
+  ])("%s", (_, input, output) => {
+    expect(patchUnsafeIntegersInJson(input)).toBe(output);
+    expect(() => JSON.parse(output)).not.toThrow();
+  });
+
+  it.each([
+    ["the largest safe integer", '{"id":9007199254740991}'],
+    ["start_time and end_time", `{"start_time":${NS_TS},"end_time":${NS_TS}}`],
+    ["decimals and exponents", `{"a":${BIG}.5,"b":${BIG}e3,"c":${BIG}E-2}`],
+    ["array items", `[${BIG},${BIG}]`],
+    ["digits in a string", `{"m":"id ${BIG}, ok"}`],
+    ["JSON inside a string", JSON.stringify({ m: `{"id":${BIG},"n":1}` })],
+    [
+      "JSON inside JSON inside a string",
+      JSON.stringify({ m: JSON.stringify({ k: `{"id":${BIG}}` }) }),
+    ],
+    ["a string value that starts like a field value", `{"m":":${BIG}, x"}`],
+  ])("leaves %s unchanged", (_, input) => {
+    expect(patchUnsafeIntegersInJson(input)).toBe(input);
   });
 });
