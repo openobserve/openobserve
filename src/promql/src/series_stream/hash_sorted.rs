@@ -28,7 +28,7 @@ use config::{
 };
 use datafusion::{
     arrow::{
-        array::{AsArray, RecordBatch},
+        array::{ArrayRef, AsArray, Float64Array, Int64Array, RecordBatch, UInt64Array},
         datatypes::{Float64Type, Int64Type, UInt64Type},
     },
     error::{DataFusionError, Result},
@@ -53,7 +53,7 @@ pub(crate) struct HashSortedSeriesStream {
     /// Hash of the series `advance` yielded, until `consume` takes it.
     current: Option<u64>,
     /// The head row of that series, kept past `consume` so its labels can still be read.
-    head: Option<(Arc<RecordBatch>, usize)>,
+    head: Option<(Arc<CursorBatch>, usize)>,
     stale_markers: bool,
 }
 
@@ -65,12 +65,7 @@ impl HashSortedSeriesStream {
     ) -> Result<Self> {
         let mut cursors = Vec::with_capacity(streams.len());
         for stream in streams {
-            let cursor = ChainCursor::start(stream).await?;
-            // Every batch shares the plan's schema, so validate the head once for labels().
-            if let Some(batch) = &cursor.batch {
-                Self::validate_label_columns(&cols.series, batch)?;
-            }
-            cursors.push(cursor);
+            cursors.push(ChainCursor::start(stream, Arc::clone(&cols)).await?);
         }
         let interners = cols
             .series
@@ -87,50 +82,25 @@ impl HashSortedSeriesStream {
             stale_markers: config::get_config().prom.staleness_markers_enabled,
         })
     }
-
-    /// The head batch and row of the first chain holding series `hash`.
-    fn chain_head(&self, hash: u64) -> (Arc<RecordBatch>, usize) {
-        let cursor = self
-            .cursors
-            .iter()
-            .find(|cursor| cursor.head_hash() == Some(hash))
-            .expect("the minimum head hash has a contributing chain");
-        let batch = cursor.batch.as_ref().expect("head_hash implies a batch");
-        (Arc::clone(batch), cursor.row)
-    }
-
-    fn validate_label_columns(names: &[String], batch: &RecordBatch) -> Result<()> {
-        names
-            .iter()
-            .try_for_each(|name| Self::label_column(name, batch).map(|_| ()))
-    }
-
-    fn label_columns<'a>(names: &[String], batch: &'a RecordBatch) -> Result<Vec<LabelColumn<'a>>> {
-        names
-            .iter()
-            .map(|name| Self::label_column(name, batch))
-            .collect()
-    }
-
-    fn label_column<'a>(name: &str, batch: &'a RecordBatch) -> Result<LabelColumn<'a>> {
-        LabelColumn::try_from_array(batch[name].as_ref()).ok_or_else(|| {
-            DataFusionError::Execution(format!("label column {name} is not Utf8 or Utf8View"))
-        })
-    }
 }
 
 impl SeriesStream for HashSortedSeriesStream {
     async fn advance(&mut self) -> Result<Option<u64>> {
-        let Some(hash) = self.cursors.iter().filter_map(ChainCursor::head_hash).min() else {
+        let next = self
+            .cursors
+            .iter()
+            .filter_map(|cursor| Some((cursor.head_hash()?, cursor)))
+            .min_by_key(|(hash, _)| *hash);
+        let Some((hash, cursor)) = next else {
             self.current = None;
             self.head = None;
             return Ok(None);
         };
         self.current = Some(hash);
-        let (batch, row) = self.chain_head(hash);
-        let cols = Self::label_columns(&self.cols.group, &batch)?;
+        let batch = cursor.batch.as_ref().expect("head_hash implies a batch");
+        let (batch, row) = (Arc::clone(batch), cursor.row);
         let mut hasher = gxhash::new_hasher();
-        for (values, name) in cols.iter().zip(self.cols.group.iter()) {
+        for (values, name) in label_columns(&batch.group).zip(self.cols.group.iter()) {
             if !values.is_null(row) {
                 hasher.write(name.as_bytes());
                 hasher.write(values.value(row).as_bytes());
@@ -143,9 +113,7 @@ impl SeriesStream for HashSortedSeriesStream {
     fn labels(&mut self) -> Labels {
         let (batch, row) = self.head.as_ref().expect("a series is current");
         let row = *row;
-        let cols = Self::label_columns(&self.cols.series, batch)
-            .expect("start validated the series columns");
-        cols.iter()
+        label_columns(&batch.series)
             .zip(self.interners.iter_mut())
             .filter(|(values, _)| !values.is_null(row))
             .map(|(values, interner)| interner.intern(values.value(row)))
@@ -171,14 +139,16 @@ impl SeriesStream for HashSortedSeriesStream {
 /// One hash-ordered chain of non-overlapping files; a series is a single run per chain.
 struct ChainCursor {
     stream: SendableRecordBatchStream,
-    batch: Option<Arc<RecordBatch>>,
+    cols: Arc<LabelColumns>,
+    batch: Option<Arc<CursorBatch>>,
     row: usize,
 }
 
 impl ChainCursor {
-    async fn start(stream: SendableRecordBatchStream) -> Result<Self> {
+    async fn start(stream: SendableRecordBatchStream, cols: Arc<LabelColumns>) -> Result<Self> {
         let mut cursor = Self {
             stream,
+            cols,
             batch: None,
             row: 0,
         };
@@ -187,8 +157,7 @@ impl ChainCursor {
     }
 
     fn head_hash(&self) -> Option<u64> {
-        let batch = self.batch.as_ref()?;
-        Some(batch[HASH_LABEL].as_primitive::<UInt64Type>().values()[self.row])
+        Some(self.batch.as_ref()?.hashes.value(self.row))
     }
 
     async fn next_batch(&mut self) -> Result<()> {
@@ -197,7 +166,9 @@ impl ChainCursor {
             match self.stream.try_next().await? {
                 Some(batch) if batch.num_rows() == 0 => continue,
                 batch => {
-                    self.batch = batch.map(Arc::new);
+                    self.batch = batch
+                        .map(|batch| CursorBatch::try_new(&batch, &self.cols).map(Arc::new))
+                        .transpose()?;
                     return Ok(());
                 }
             }
@@ -214,19 +185,15 @@ impl ChainCursor {
         samples: &mut Vec<Sample>,
     ) -> Result<()> {
         while let Some(batch) = &self.batch {
-            let hashes = batch[HASH_LABEL].as_primitive::<UInt64Type>().values();
+            let hashes = batch.hashes.values();
             if hashes[self.row] != hash {
                 return Ok(());
             }
             let run_len = batch_run_len(hashes, self.row);
-            let times = batch[TIMESTAMP_COL_NAME]
-                .as_primitive::<Int64Type>()
-                .values();
-            let values = batch[VALUE_LABEL].as_primitive::<Float64Type>();
             extend_samples(
                 samples,
-                times,
-                values,
+                batch.times.values(),
+                &batch.values,
                 self.row..self.row + run_len,
                 offset,
                 stale_markers,
@@ -239,6 +206,49 @@ impl ChainCursor {
         }
         Ok(())
     }
+}
+
+/// The columns of one batch, looked up by name once because a batch holds many short series.
+struct CursorBatch {
+    hashes: UInt64Array,
+    times: Int64Array,
+    values: Float64Array,
+    group: Vec<ArrayRef>,
+    series: Vec<ArrayRef>,
+}
+
+impl CursorBatch {
+    fn try_new(batch: &RecordBatch, cols: &LabelColumns) -> Result<Self> {
+        let labels = |names: &[String]| {
+            names
+                .iter()
+                .map(|name| {
+                    let column = &batch[name.as_str()];
+                    if LabelColumn::try_from_array(column.as_ref()).is_none() {
+                        return Err(DataFusionError::Execution(format!(
+                            "label column {name} is not Utf8 or Utf8View"
+                        )));
+                    }
+                    Ok(Arc::clone(column))
+                })
+                .collect::<Result<Vec<_>>>()
+        };
+        Ok(Self {
+            hashes: batch[HASH_LABEL].as_primitive::<UInt64Type>().clone(),
+            times: batch[TIMESTAMP_COL_NAME]
+                .as_primitive::<Int64Type>()
+                .clone(),
+            values: batch[VALUE_LABEL].as_primitive::<Float64Type>().clone(),
+            group: labels(&cols.group)?,
+            series: labels(&cols.series)?,
+        })
+    }
+}
+
+fn label_columns(columns: &[ArrayRef]) -> impl Iterator<Item = LabelColumn<'_>> {
+    columns.iter().map(|column| {
+        LabelColumn::try_from_array(column.as_ref()).expect("try_new checked the label columns")
+    })
 }
 
 #[cfg(test)]
@@ -369,6 +379,76 @@ mod tests {
                 assert_eq!(samples.len(), 1);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn test_chains_merge_series_across_batches_and_empty_batches() {
+        use config::{
+            TIMESTAMP_COL_NAME,
+            meta::promql::{HASH_LABEL, VALUE_LABEL},
+        };
+
+        use super::{super::SeriesStream, HashSortedSeriesStream};
+
+        let schema = Arc::new(Schema::new(vec![
+            Field::new(HASH_LABEL, DataType::UInt64, false),
+            Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+            Field::new(VALUE_LABEL, DataType::Float64, false),
+        ]));
+        let batch = |rows: &[(u64, i64)]| {
+            RecordBatch::try_new(
+                schema.clone(),
+                vec![
+                    Arc::new(UInt64Array::from_iter_values(rows.iter().map(|r| r.0))),
+                    Arc::new(Int64Array::from_iter_values(rows.iter().map(|r| r.1))),
+                    Arc::new(Float64Array::from_iter_values(
+                        rows.iter().map(|r| r.1 as f64),
+                    )),
+                ],
+            )
+            .unwrap()
+        };
+        let chains = [
+            // series 2 runs over a batch end and an empty batch
+            vec![
+                batch(&[(1, 10), (2, 10)]),
+                batch(&[]),
+                batch(&[(2, 30), (2, 50), (5, 10)]),
+            ],
+            vec![batch(&[]), batch(&[(2, 20), (2, 40), (3, 10)])],
+            vec![batch(&[])],
+            vec![batch(&[(5, 20)]), batch(&[(7, 10)])],
+        ];
+        let streams = chains
+            .into_iter()
+            .map(|batches| {
+                Box::pin(MemoryStream::try_new(batches, schema.clone(), None).unwrap()) as _
+            })
+            .collect();
+        let cols = Arc::new(LabelColumns::grouped(vec![]));
+        let mut series = HashSortedSeriesStream::start(streams, cols, 0)
+            .await
+            .unwrap();
+        let mut seen = vec![];
+        let mut samples = vec![];
+        while series.advance().await.unwrap().is_some() {
+            let hash = series.current.unwrap();
+            series.consume(&mut samples).await.unwrap();
+            seen.push((
+                hash,
+                samples.iter().map(|s| s.timestamp).collect::<Vec<_>>(),
+            ));
+        }
+        assert_eq!(
+            seen,
+            [
+                (1, vec![10]),
+                (2, vec![10, 20, 30, 40, 50]),
+                (3, vec![10]),
+                (5, vec![10, 20]),
+                (7, vec![10]),
+            ]
+        );
     }
 
     #[tokio::test]
