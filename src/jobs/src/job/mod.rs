@@ -834,8 +834,9 @@ pub async fn init() -> Result<(), anyhow::Error> {
             "telemetry",
             config::get_config().common.telemetry_heartbeat,
             {
+                let feature_usage = openobserve_core::feature_usage::daily_counts().await;
                 common::meta::telemetry::Telemetry::new()
-                    .heart_beat("OpenObserve - heartbeat", None)
+                    .heart_beat("OpenObserve - heartbeat", feature_usage)
                     .await;
             }
         );

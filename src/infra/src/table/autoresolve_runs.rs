@@ -494,6 +494,18 @@ pub async fn requested_since_with<C: ConnectionTrait>(
         .await?)
 }
 
+/// Runs `trigger` started since `since_us`, across orgs.
+pub async fn count_started_since(
+    db: &sea_orm::DatabaseConnection,
+    trigger: TriggerKind,
+    since_us: i64,
+) -> Result<u64, sea_orm::DbErr> {
+    let started = Condition::all()
+        .add(Column::CreatedAtUs.gte(since_us))
+        .add(Column::TriggerKind.eq(trigger.as_str()));
+    super::count_rows::<Entity>(db, started).await
+}
+
 /// Every run `requester` started since `since_us` that chose one of `connection_ids`, newest
 /// first; filtered in SQL so runs on other connections never crowd them out.
 pub async fn requested_on_connections_since_with<C: ConnectionTrait>(
@@ -1431,6 +1443,34 @@ mod tests {
             let listed: Vec<_> = listed.into_iter().map(|r| r.id).collect();
             assert_eq!(listed, ["r4", "r2"], "{backend}");
             assert_eq!(total, 2, "{backend}");
+            drop_schema(schema).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn started_runs_count_per_trigger_from_the_cutoff() {
+        for (backend, db, schema) in backends().await {
+            for (id, trigger_kind, now_us) in [
+                ("early", TriggerKind::Person, 9),
+                ("p1", TriggerKind::Person, 10),
+                ("p2", TriggerKind::Person, 11),
+                ("a1", TriggerKind::Alert, 10),
+            ] {
+                let run = NewRun {
+                    trigger_kind,
+                    now_us,
+                    ..new_run(id)
+                };
+                insert_with(&db, run).await.unwrap();
+            }
+            for (trigger, expected) in [
+                (TriggerKind::Person, 2),
+                (TriggerKind::Alert, 1),
+                (TriggerKind::Incident, 0),
+            ] {
+                let count = count_started_since(&db, trigger, 10).await.unwrap();
+                assert_eq!(count, expected, "{backend}");
+            }
             drop_schema(schema).await;
         }
     }
