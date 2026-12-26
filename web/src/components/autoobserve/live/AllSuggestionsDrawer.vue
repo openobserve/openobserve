@@ -128,7 +128,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="row.insight.cta"
             variant="outline"
             size="xs"
-            class="max-w-full"
+            class="h-auto max-w-full py-1 text-left whitespace-normal"
             :title="row.insight.cta.label"
             :loading="pendingId === row.id"
             :data-test="`autoobserve2-suggestions-next-${row.id}`"
@@ -403,6 +403,6 @@ const columns = computed<OTableColumnDef<SuggestionRow>[]>(() => [
     size: 150,
   },
   { id: "kind", header: t("autoobserveLive.suggestions.columns.kind"), size: 150 },
-  { id: "next", header: t("insight.labels.nextStep"), size: 190 },
+  { id: "next", header: t("insight.labels.nextStep"), size: 220 },
 ]);
 </script>

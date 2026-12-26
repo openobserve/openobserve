@@ -48,6 +48,23 @@ const OUTSIDE: VolumeClass[] = ["low", "high", "missing", "busy_missing"];
 
 export const volumeId = (s: IssueStream) => `${s.type}/${s.name}`;
 
+type VolumeBucket = VolumeSeries["buckets"][number];
+
+const BUSY_MISSING_RUN = 2;
+
+// Buckets sorted by time; a busy_missing bucket alone on the quarter-hour grid is left unshaded.
+const loneBusyMissing = (buckets: readonly VolumeBucket[], widthUs: number, parts: number) => {
+  const lone = new Set<VolumeBucket>();
+  if (parts >= BUSY_MISSING_RUN) return lone;
+  const busy = (b: VolumeBucket | undefined, t: number) =>
+    b?.class === "busy_missing" && Math.abs(b.t - t) === widthUs;
+  buckets.forEach((b, i) => {
+    if (b.class === "busy_missing" && !busy(buckets[i - 1], b.t) && !busy(buckets[i + 1], b.t))
+      lone.add(b);
+  });
+  return lone;
+};
+
 const mergeSpans = (spans: AoSparkSpan[]) =>
   spans.reduce<AoSparkSpan[]>((out, s) => {
     const last = out[out.length - 1];
@@ -64,10 +81,12 @@ export const toIssueBaseline = (series: VolumeSeries, w: IssueWindow): IssueBase
   const expected: AoSparkPoint[] = [];
   const band: AoSparkBand[] = [];
   const outside: AoSparkSpan[] = [];
-  for (const b of [...series.buckets].sort((a, c) => a.t - c.t)) {
+  const sorted = [...series.buckets].sort((a, c) => a.t - c.t);
+  const lone = loneBusyMissing(sorted, widthMs * 1000, parts);
+  for (const b of sorted) {
     const startMs = Math.floor(b.t / 1000);
     if (startMs + widthMs <= w.startMs || startMs >= w.endMs) continue;
-    if (b.class && OUTSIDE.includes(b.class))
+    if (b.class && OUTSIDE.includes(b.class) && !lone.has(b))
       outside.push({
         from: Math.max(startMs, w.startMs),
         to: Math.min(startMs + widthMs, w.endMs),

@@ -20,12 +20,13 @@ import { IDB_PREFIX } from "@/composables/query/persisters";
 import { onQueryPurge } from "@/composables/query/queryClient";
 import { autoobserveKeys } from "@/services/autoobserve.querykeys";
 import { scopeWhereOf, type ServiceScope } from "../bulk/bulkTargets";
-import { readHits, type Hit } from "./baseline";
+import { BASELINE_LOOKBACK_US, readHits, readPartialHits, type Hit } from "./baseline";
 
 /** Whether a stream's last 7 days hold rows of the service: some, none while others arrived, or no rows at all. */
 export type ScopeMatch = "match" | "none" | "quiet";
 
-type Fields = { names: string[]; types: Record<string, string> } | null;
+// `firstAt` is the stream stats' first row (microseconds), read with the schema.
+type Fields = { names: string[]; types: Record<string, string>; firstAt?: number } | null;
 
 type Kept<T> = { value: T; at: number };
 
@@ -33,6 +34,7 @@ type Kept<T> = { value: T; at: number };
 interface SavedMatches {
   known: [string, Kept<ScopeMatch>][];
   rows: [string, Kept<boolean>][];
+  rates?: [string, Kept<number>][];
 }
 
 // A week of rows barely changes in minutes, so one answer serves every card and review for a while.
@@ -41,9 +43,12 @@ const PROBES_AT_ONCE = 4;
 const SAVE_DELAY_MS = 1_000;
 // One query answers this many services of a stream; more columns only make the statement longer.
 const SCOPES_PER_QUERY = 50;
+const HOUR_US = 3_600_000_000;
 
 const known = reactive(new Map<string, Kept<ScopeMatch>>());
 const running = new Map<string, Promise<ScopeMatch | null>>();
+// Rows an hour each batched scope's filter kept, so a no-data draft's Usually is its own scope's.
+const rates = reactive(new Map<string, Kept<number>>());
 // Whether a stream had any row, and its fields, are the same for every service on it.
 const streamRows = new Map<string, Kept<boolean>>();
 const streamFields = new Map<string, Kept<NonNullable<Fields>>>();
@@ -83,6 +88,8 @@ const restore = (org: string): Promise<void> => {
       if (fresh(kept) !== undefined && !known.has(key)) known.set(key, kept);
     for (const [key, kept] of saved?.rows ?? [])
       if (fresh(kept) !== undefined && !streamRows.has(key)) streamRows.set(key, kept);
+    for (const [key, kept] of saved?.rates ?? [])
+      if (fresh(kept) !== undefined && !rates.has(key)) rates.set(key, kept);
   });
   restored.set(org, read);
   return read;
@@ -96,7 +103,11 @@ const saveSoon = (org: string): void => {
     saveTimers.delete(org);
     void restore(org).then(() => {
       if (started !== generation) return;
-      const saved: SavedMatches = { known: freshOf(known, org), rows: freshOf(streamRows, org) };
+      const saved: SavedMatches = {
+        known: freshOf(known, org),
+        rows: freshOf(streamRows, org),
+        rates: freshOf(rates, org),
+      };
       return cacheSet(storageKeyOf(org), saved, KEEP_MS);
     });
   }, SAVE_DELAY_MS);
@@ -145,9 +156,14 @@ export const knownMatch = (org: string, s: ServiceScope): ScopeMatch | undefined
   return kept && Date.now() - kept.at < KEEP_MS ? kept.value : undefined;
 };
 
+/** Rows an hour the scope's filter kept over the last 7 days, once a batched probe counted them. */
+export const knownRate = (org: string, s: ServiceScope): number | undefined =>
+  fresh(rates.get(`${org}\n${scopeIdOf(s)}`));
+
 /** Drops every kept answer, so the next read asks again. */
 export const forgetMatches = (): void => {
   known.clear();
+  rates.clear();
   streamRows.clear();
   streamFields.clear();
 };
@@ -231,6 +247,7 @@ const checkBatch = async (
   org: string,
   batch: ServiceScope[],
   signal: AbortSignal,
+  firstAt: number | undefined,
 ): Promise<void> => {
   const scoped = batch.flatMap((s) => {
     const where = scopeWhereOf(s);
@@ -243,15 +260,22 @@ const checkBatch = async (
     stream.name,
     scoped.map((x) => x.where),
   );
-  const hits = await readHits(org, stream.type, sql, Date.now() * 1000, signal);
-  if (!hits || signal.aborted || started !== generation) return;
+  const end = Date.now() * 1000;
+  const read = await readPartialHits(org, stream.type, sql, end, signal);
+  if (!read || signal.aborted || started !== generation) return;
+  const { hits } = read;
   // A partitioned read can answer in partial rows; the counts add up.
   const total = (column: string) => hits.reduce((sum, hit) => sum + (Number(hit[column]) || 0), 0);
   const any = total("n") > 0;
+  // A stream younger than the week spreads its rows over the hours it has existed; a partial count is no rate.
+  const span = firstAt ? Math.min(BASELINE_LOOKBACK_US, end - firstAt) : null;
+  const hours = !read.partial && any && span !== null ? Math.max(1, span / HOUR_US) : null;
   streamRows.set(streamKeyOf(org, scoped[0].s), { value: any, at: Date.now() });
   scoped.forEach(({ s }, i) => {
+    const key = `${org}\n${scopeIdOf(s)}`;
+    if (hours !== null) rates.set(key, { value: total(`m${i}`) / hours, at: Date.now() });
     const value: ScopeMatch = total(`m${i}`) > 0 ? "match" : any ? "none" : "quiet";
-    keep(org, `${org}\n${scopeIdOf(s)}`, value, started);
+    keep(org, key, value, started);
   });
 };
 
@@ -290,7 +314,9 @@ export const probeScopes = async (
         batches.push(ready.slice(i, i + SCOPES_PER_QUERY));
       await Promise.all(
         batches.map((batch) =>
-          run.signal.aborted ? null : inSlot(run.signal, () => checkBatch(org, batch, run.signal)),
+          run.signal.aborted
+            ? null
+            : inSlot(run.signal, () => checkBatch(org, batch, run.signal, fields?.firstAt)),
         ),
       );
     }),

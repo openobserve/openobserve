@@ -260,7 +260,7 @@ describe("BulkReviewDrawer — rows that can't be added (T2-11, T2-18, T2-24)", 
       "Errors",
       "Stops sending",
     ]);
-    expect(text("bulk-review-stream-y:errors")).toBe("logs · app_logs");
+    expect(text("bulk-review-stream-y:errors")).toContain("svc-y");
   });
 
   it("says why a negative threshold can't be used, and keeps what was typed", async () => {

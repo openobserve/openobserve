@@ -163,7 +163,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-else
           class="text-text-secondary ms-auto text-xs tabular-nums"
           data-test="autoobserve-coverage-detectors"
-          >{{ detectorCountText(t, totals.detectors) }}</span
+          >{{ coveringAlertsText(t, totals.detectors) }}</span
         >
       </div>
 
@@ -327,6 +327,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <span class="text-text-heading font-medium">{{
               isGroup(row) ? row.title : row.service
             }}</span>
+            <span
+              v-if="!isGroup(row) && learningNote(row)"
+              class="text-text-secondary block text-xs"
+              :data-test="`autoobserve-coverage-learning-${row.service}`"
+              >{{ learningNote(row) }}</span
+            >
           </template>
           <template #cell-where="{ row }">
             <span
@@ -363,7 +369,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   })
                 }}
               </template>
+              <span
+                v-else-if="groupNa(row, check)"
+                class="text-text-muted"
+                :data-test="`autoobserve-coverage-group-na-${row.title}-${check}`"
+                >{{ t("autoobserveLive.cell.na") }}</span
+              >
             </span>
+            <span
+              v-else-if="row.checks?.[check].state === 'na'"
+              class="text-text-muted text-xs"
+              :title="row.checks[check].reason"
+              :data-test="`autoobserve-coverage-cell-${row.service}-${check}`"
+              >{{ t("autoobserveLive.cell.na") }}</span
+            >
             <OButton
               v-else-if="row.checks"
               variant="ghost"
@@ -380,7 +399,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 v-if="cellLook(row, check) === 'gap'"
                 variant="warning-soft"
                 size="xs"
-                :label="t('autoobserve.coverageLive.gapChip')"
+                :label="
+                  row.checks[check].engine?.alertsOff
+                    ? t('insight.kind.chip.alertsOff')
+                    : t('autoobserve.coverageLive.gapChip')
+                "
               />
               <span v-else-if="cellLook(row, check) === 'learning'" class="text-text-secondary">{{
                 liveLookWord(t, "learning")
@@ -494,6 +517,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ liveLookWord(t, "gap") }}
             </li>
             <li
+              v-if="alertsOffShown"
+              class="flex items-center gap-1.5"
+              data-test="autoobserve-coverage-legend-alerts-off-key"
+            >
+              <OTag variant="warning-soft" size="xs" :label="t('insight.kind.chip.alertsOff')" />
+              {{ t("autoobserve.coverageLive.alertsOffKey") }}
+            </li>
+            <li
               v-if="totals.learning"
               class="flex items-center gap-1.5"
               data-test="autoobserve-coverage-legend-learning-key"
@@ -553,6 +584,7 @@ import type { CoverageSource } from "./live/liveAdapter";
 import {
   countText,
   coverageWord,
+  coveringAlertsText,
   detectorCountText,
   emptyCoverageNotice,
   LIVE_DOT,
@@ -570,6 +602,9 @@ import { useLoadPhase } from "./live/liveModel";
 import { justAdded } from "./insight/coverageCta";
 import LiveNoticeState from "./live/LiveNoticeState.vue";
 import LiveRefreshFailed from "./live/LiveRefreshFailed.vue";
+import { rowLearningText, type LearningStream } from "./live/LiveCoverageLearning";
+import { useLiveZone } from "./live/liveModel";
+import { useNow } from "@/composables/useNow";
 import {
   chooseCoverageGrouping,
   coverageName,
@@ -579,6 +614,7 @@ import {
   chooseMapGrouping,
   groupCoverage,
   groupPrefix,
+  groupMix,
   groupWorst,
   isGroup,
   mapCoverage,
@@ -705,8 +741,19 @@ const loadPhase = useLoadPhase(
 );
 const loadText = computed(() => liveLoadText(t, "coverage", loadPhase.value));
 
+const zone = useLiveZone();
+const now = useNow();
+// Dates are whole days, so the table re-renders once a minute, not on every clock tick.
+const minute = computed(() => Math.floor(now.value / 60_000) * 60_000);
+// Learning is about each stream's usual level, not alerts, so a row of any state can carry it.
+const learningNote = (row: CoverageRow) =>
+  rowLearningText(t, zone.value, (row.identity?.streams ?? []) as LearningStream[], minute.value);
+
+const isLearning = (row: CoverageRow) =>
+  serviceState(row) === "learning" || (!isGroup(row) && !!learningNote(row));
+
 const filters = computed(() =>
-  FILTERS.filter((f) => f !== "learning" || props.source.totals.learning > 0),
+  FILTERS.filter((f) => f !== "learning" || props.source.rows.some(isLearning)),
 );
 
 const filterLabel = (option: CoverageFilter): I18nText => {
@@ -876,7 +923,7 @@ const inFilter = (row: CoverageRow, f: CoverageFilter) => {
   if (f === "needs") return serviceState(row) === "gap" || serviceState(row) === "partial";
   if (f === "watched") return serviceState(row) === "watched";
   if (f === "partial") return serviceState(row) === "partial";
-  if (f === "learning") return serviceState(row) === "learning";
+  if (f === "learning") return isLearning(row);
   if (f === "gaps") return serviceState(row) === "gap";
   return true;
 };
@@ -944,7 +991,16 @@ const groupWhere = (row: CoverageGroup): I18nText => {
 };
 
 const groupGaps = (row: CoverageGroup, check: LiveCheck) =>
-  row.children.filter((c) => cellLook(c, check) === "gap").length;
+  row.children.filter((c) => c.checks?.[check].state !== "na" && cellLook(c, check) === "gap")
+    .length;
+
+// Like learning, the Alerts off key shows only while some cell carries that tag.
+const alertsOffShown = computed(() =>
+  props.source.rows.some((row) => LIVE_CHECKS.some((c) => row.checks?.[c].engine?.alertsOff)),
+);
+
+const groupNa = (row: CoverageGroup, check: LiveCheck) =>
+  row.children.every((c) => c.checks?.[check].state === "na");
 
 // Worst state first, so the count a reader acts on leads.
 const groupState = (row: CoverageGroup): I18nText =>
@@ -1087,6 +1143,7 @@ const toGroupItem = (row: CoverageGroup): HexItem => {
     title: String(t("autoobserve.coverage.hexGroup", { name: raw(row.title), count: num(count) })),
     cls: fillClass(worst),
     stateCls: groupWorst(row),
+    mix: groupMix(row).length > 1 ? groupMix(row) : undefined,
     state,
     stream: "",
     detectors: t("autoobserve.coverage.groupServices", { count: num(count) }, count),
@@ -1244,7 +1301,10 @@ const column = (
 const columns: OTableColumnDef<CoverageTableRow>[] = [
   column("service", t("autoobserve.coverage.service"), 220),
   column("where", t("autoobserveLive.coverage.columns.where"), 170),
-  column("traffic", t("autoobserve.coverage.traffic"), 100, { align: "right" }),
+  column("traffic", t("autoobserve.coverage.trafficPerHour"), 120, {
+    align: "right",
+    headerTooltip: t("autoobserve.coverage.trafficTooltip"),
+  }),
   ...LIVE_CHECKS.map((check) => column(`check-${check}`, liveCheckName(t, check), 130)),
   column("state", t("autoobserveLive.coverage.columns.state"), 180),
   column("lastScanned", t("autoobserveLive.coverage.columns.lastChecked"), 130),

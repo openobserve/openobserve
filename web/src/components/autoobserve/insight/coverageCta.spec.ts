@@ -87,11 +87,10 @@ describe("Signals watched gap line (flagged surface 2)", () => {
     expect(parts?.cta?.label).toBe("Review and add alerts");
     const target = parts?.cta?.target;
     if (target?.type !== "bulk") throw new Error("expected bulk");
-    // Only the no-data row's usual level is the service's traffic; errors and latency measure theirs.
     expect(target.request.rows.map((r) => [r.kind, r.scope.stream.name, r.usually])).toEqual([
       ["errors", "ingest_c", null],
       ["latency", "default", null],
-      ["no_data", "ingest_c", 1_500_000],
+      ["no_data", "ingest_c", null],
     ]);
     expect(parts?.ai?.subject).toBe("svc-ingest-c");
   });
@@ -275,7 +274,7 @@ describe("Why matches the summary for an alert that falls short (T2-5, T2-6)", (
       stated("blind", "traces-route-errors"),
     );
     expect(parts?.why).toBe(
-      "traces-route-errors watches svc-ingest-c's errors, but it can't see this service's data.",
+      "traces-route-errors watches errors on svc-ingest-c, but it can't see this service's data.",
     );
   });
 
@@ -288,7 +287,7 @@ describe("Why matches the summary for an alert that falls short (T2-5, T2-6)", (
       stated("weak", "ingress-slow-requests", "ingress-upstream-blips"),
     );
     expect(parts?.why).toBe(
-      "Only ingress-slow-requests and ingress-upstream-blips, broad alerts, watch svc-ingest-c's latency, and they aren't scoped to this service.",
+      "Only ingress-slow-requests and ingress-upstream-blips, broad alerts, watch latency on svc-ingest-c, and they aren't scoped to this service.",
     );
     expect(parts?.cta?.label).toBe("Add alert");
   });
@@ -302,7 +301,7 @@ describe("Why matches the summary for an alert that falls short (T2-5, T2-6)", (
       stated("silent", "sec-twin-normal"),
     );
     expect(parts?.why).toBe(
-      "sec-twin-normal watches svc-ingest-c's errors, but it notifies no one.",
+      "sec-twin-normal watches errors on svc-ingest-c, but it notifies no one.",
     );
   });
 });

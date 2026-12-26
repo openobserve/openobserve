@@ -266,7 +266,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="text-text-body"
             :data-test="`bulk-review-stream-${row.key}`"
           >
-            {{ streamLabel(row) }}
+            {{ streamLabel(t, row) }}
           </OTruncatedText>
         </template>
         <template #cell-firesWhen="{ row }">
@@ -581,7 +581,7 @@ const mixed = computed(() => mixedKinds(kind.value, reviewRows.value));
 const compactLine = (row: ReviewRow) =>
   [
     mixed.value ? alertName(row) : "",
-    streamLabel(row),
+    streamLabel(t, row),
     firesWhenOf(t, locale.value, kind.value, row),
     usuallyOf(t, locale.value, row, kind.value),
   ]
