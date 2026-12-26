@@ -19607,7 +19607,8 @@
       "clickToExpand": "Kliknij, aby rozwinąć",
       "clickToCollapse": "Kliknij, aby zwinąć",
       "errorSpan": "Span błędu",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} dziecko | {count} dzieci"
     },
     "sessionDetails": {
       "missingSessionInfo": "Brak ID sesji lub strumienia w URL",

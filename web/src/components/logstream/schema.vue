@@ -227,11 +227,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       data-test="schema-log-stream-mapping-title-text"
                     >
                       <div v-if="indexData.defaultFts" class="mt-3 font-normal">
-                        <label
-                          class="bg-banner-warning-bg rounded-default border-banner-warning-border text-banner-warning-text border px-4 py-1 font-semibold max-md:inline-block max-md:max-w-full"
+                        <span
+                          class="text-compact bg-banner-warning-bg rounded-default border-banner-warning-border text-banner-warning-text border px-4 py-1 font-semibold max-md:inline-block max-md:max-w-full"
                         >
                           {{ t("logStream.mapping") }}
-                          {{ t("logStream.defaultFtsKeysUsed") }}</label
+                          {{ t("logStream.defaultFtsKeysUsed") }}</span
                         >
                       </div>
                     </div>
@@ -449,9 +449,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                               <OTooltip side="right" :content="sdrConflict(row)" />
                             </span>
                             <span
-                              class="text-brand-indigo cursor-pointer"
+                              class="focus-visible:ring-focus-ring-accent text-brand-indigo cursor-pointer focus-visible:ring-2 focus-visible:ring-inset"
                               :data-test="`schema-field-${row.name}-pattern-action`"
                               @click="openPatternAssociationDialog(row.name)"
+                              role="button"
+                              tabindex="0"
+                              @keydown.enter.stop.prevent="openPatternAssociationDialog(row.name)"
+                              @keydown.space.stop.prevent="openPatternAssociationDialog(row.name)"
                             >
                               {{
                                 patternAssociations[row.name]?.length
@@ -483,11 +487,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       >
                         <!-- Data Retention -->
                         <div v-if="showDataRetention" class="flex flex-col gap-1 p-3">
-                          <label class="text-compact text-text-heading font-[500]">
+                          <label
+                            for="stream-details-data-retention"
+                            class="text-compact text-text-heading font-[500]"
+                          >
                             {{ t("logStream.dataRetentionDaysLabel") }}
                           </label>
                           <OInput
                             data-test="stream-details-data-retention-input"
+                            id="stream-details-data-retention"
                             v-model="dataRetentionDays"
                             type="number"
                             min="1"
@@ -505,11 +513,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                         <!-- Max Query Range -->
                         <div class="flex flex-col gap-1 p-3">
-                          <label class="text-compact text-text-heading font-[500]">
+                          <label
+                            for="stream-details-max-query-range"
+                            class="text-compact text-text-heading font-[500]"
+                          >
                             {{ t("logStream.maxQueryRangeHoursLabel") }}
                           </label>
                           <OInput
                             data-test="stream-details-max-query-range-input"
+                            id="stream-details-max-query-range"
                             v-model="maxQueryRange"
                             type="number"
                             min="0"
@@ -521,11 +533,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                         <!-- Flatten Level -->
                         <div class="flex flex-col gap-1 p-3">
-                          <label class="text-compact text-text-heading font-[500]">
+                          <label
+                            for="stream-details-flatten-level"
+                            class="text-compact text-text-heading font-[500]"
+                          >
                             {{ t("logStream.flattenLevel") }}
                           </label>
                           <OInput
                             data-test="stream-details-flatten-level-input"
+                            id="stream-details-flatten-level"
                             v-model="flattenLevel"
                             type="number"
                             min="0"

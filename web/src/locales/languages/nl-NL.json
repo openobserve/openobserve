@@ -19607,7 +19607,8 @@
       "clickToExpand": "Klik om uit te vouwen",
       "clickToCollapse": "Klik om in te vouwen",
       "errorSpan": "Fout-span",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} kind | {count} kinderen"
     },
     "sessionDetails": {
       "missingSessionInfo": "Ontbrekende sessie-ID of stream in URL",

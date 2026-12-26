@@ -275,11 +275,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <template v-for="(tok, i) in selectedTemplateTokens" :key="i">
                 <span v-if="tok.kind === 'text'">{{ tok.value }}</span>
+                <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- focus opens the same values popover as hover; there is nothing to press -->
                 <span
                   v-else
-                  class="rounded-default bg-pattern-var-bg text-pattern-var-text px-0.5"
+                  tabindex="0"
+                  data-test="pattern-details-wildcard"
+                  class="rounded-default focus-visible:ring-accent bg-pattern-var-bg text-pattern-var-text px-0.5 focus-visible:ring-2 focus-visible:outline-none"
                   @mouseenter="onMouseEnter(tok.value, tok.sampleValues, $event)"
                   @mouseleave="onMouseLeave"
+                  @focus="onMouseEnter(tok.value, tok.sampleValues, $event)"
+                  @blur="onMouseLeave"
                   >{{ tok.mask ?? wildcardLabel(tok.value, tok.sampleValues) }}</span
                 >
               </template>

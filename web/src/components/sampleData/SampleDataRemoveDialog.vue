@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <ODialog
     :open="session.removeDialogOpen.value"
     size="md"
-    :aria-title="title"
+    :ariaTitle="title"
     :show-close="false"
     data-test="sample-remove-dialog"
     @update:open="(open) => !open && session.closeRemoveDialog()"

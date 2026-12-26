@@ -19607,7 +19607,8 @@
       "clickToExpand": "点击展开",
       "clickToCollapse": "点击折叠",
       "errorSpan": "错误 Span",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} 个子节点 | {count} 个子节点"
     },
     "sessionDetails": {
       "missingSessionInfo": "URL中缺少会话ID或流",

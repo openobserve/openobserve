@@ -62,6 +62,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @mouseenter="locateOnHover(row)"
             @mouseleave="cancelHover"
             @focus="emit('locate-trace', row)"
+            @blur="cancelHover"
           >
             {{ row.trace_id }}
             <OTooltip :content="t('traces.sqlMode.openTrace')" side="bottom" />

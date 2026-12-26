@@ -416,6 +416,14 @@ describe("ODateRangeCalendar", () => {
       expect(outer).toHaveBeenCalledTimes(1);
     });
 
+    it("previews the range up to the focused day while the end date is pending", async () => {
+      wrapper = mountAt();
+      await wrapper.find(sel("cell-2026-12-14")).trigger("click");
+      await wrapper.find(sel("cell-2026-12-17")).trigger("focus");
+      expect(wrapper.find(sel("cell-2026-12-16")).attributes("data-preview")).toBeDefined();
+      expect(wrapper.find(sel("cell-2026-12-18")).attributes("data-preview")).toBeUndefined();
+    });
+
     it("keeps the picker's year in step with the month arrows", async () => {
       wrapper = mountAt({ startDate: "2026/01/10", endDate: "2026/01/12" });
       await wrapper.find(sel("prev")).trigger("click");

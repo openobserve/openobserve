@@ -38,13 +38,11 @@ describe("OTextarea", () => {
     });
     expect(wrapper.html()).toMatchInlineSnapshot(`
       "<div data-test="box" class="flex flex-col gap-1 w-full">
-        <!-- Label -->
         <!--v-if-->
-        <!-- Textarea wrapper -->
         <div class="flex items-stretch w-full rounded-default border transition-[color,background-color,border-color,box-shadow] duration-150 ring-offset-1 ring-offset-surface-base bg-input-bg border-input-border hover:border-input-border-hover focus-within:border-input-border-focus flex-col">
           <p>h</p><textarea id="t" rows="1" data-test="box-field" style="overflow: auto; max-height: calc(6lh + 1rem);" class="min-w-0 flex-1 bg-transparent outline-none text-input-text placeholder:text-input-placeholder disabled:cursor-not-allowed px-3 py-2 text-sm min-h-0 resize-none" value="hi"></textarea>
           <p>f</p>
-        </div><!-- Bottom row: helpText / error / counter -->
+        </div>
         <!--v-if-->
       </div>"
     `);

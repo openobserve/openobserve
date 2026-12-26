@@ -19607,7 +19607,8 @@
       "clickToExpand": "Genişletmek için tıklayın",
       "clickToCollapse": "Daraltmak için tıklayın",
       "errorSpan": "Hata Span",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} alt öğe | {count} alt öğe"
     },
     "sessionDetails": {
       "missingSessionInfo": "URL'de eksik oturum id veya akış",

@@ -19,8 +19,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OSeparator />
     <div>
       <div
+        role="button"
+        tabindex="0"
+        :aria-expanded="showErrors"
+        @keydown.enter.prevent="onDropDownClick"
+        @keydown.space.prevent="onDropDownClick"
         data-test="dashboard-errors-expand-bar"
-        class="bg-section-header-bg hover:bg-surface-subtle-hover flex cursor-pointer items-center gap-2 overflow-hidden px-2 py-2"
+        class="focus-visible:ring-focus-ring-accent bg-section-header-bg hover:bg-surface-subtle-hover flex cursor-pointer items-center gap-2 overflow-hidden px-2 py-2 focus-visible:ring-2 focus-visible:ring-inset"
         @click="onDropDownClick"
       >
         <OIcon :name="!showErrors ? 'arrow-right' : 'arrow-drop-down'" size="sm" class="me-1" />

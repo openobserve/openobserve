@@ -286,6 +286,7 @@ const send = async () => {
 </script>
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only catches Escape bubbling from the controls inside -->
   <section
     class="bg-surface-base flex min-h-0 flex-1 flex-col"
     :aria-label="t('alerts.testRun.region')"

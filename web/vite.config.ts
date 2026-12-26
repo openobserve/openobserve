@@ -232,7 +232,8 @@ export default defineConfig(({ mode }) => {
     },
     base: "./",
     plugins: [
-      vue(),
+      // As in production builds: a comment above a root element would make the component a fragment.
+      vue({ template: { compilerOptions: { comments: false } } }),
       localeSplitPlugin({ inject: !isTesting }),
       fontLicensePlugin,
       dropSquareFlagsPlugin,

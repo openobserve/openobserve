@@ -19602,7 +19602,8 @@
       "clickToExpand": "點擊展開",
       "clickToCollapse": "點擊折疊",
       "errorSpan": "錯誤區間",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} 個子節點 | {count} 個子節點"
     },
     "sessionDetails": {
       "missingSessionInfo": "URL 中缺少工作階段 ID 或串流",

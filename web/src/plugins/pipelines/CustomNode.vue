@@ -209,13 +209,20 @@ const handleNodeHover = (nodeId: string | undefined, ioType: string | undefined)
   showButtons.value = true;
 };
 
+const scheduleHideButtons = () => {
+  hideButtonsTimeout = window.setTimeout(() => {
+    // Hiding a button the keyboard is on would drop the focus.
+    const focused = document.querySelector(":focus-visible")?.closest("[data-id]");
+    if (focused?.getAttribute("data-id") === props.id) return;
+    showButtons.value = false;
+  }, 200);
+};
+
 const handleNodeLeave = (nodeId: string | undefined) => {
   updateEdgeColors(nodeId, null, true);
 
   // Add delay before hiding buttons
-  hideButtonsTimeout = window.setTimeout(() => {
-    showButtons.value = false;
-  }, 200);
+  scheduleHideButtons();
 };
 
 // Handle mouse enter on action buttons to prevent hiding
@@ -228,9 +235,7 @@ const handleActionButtonsEnter = () => {
 
 // Handle mouse leave on action buttons to hide after delay
 const handleActionButtonsLeave = () => {
-  hideButtonsTimeout = window.setTimeout(() => {
-    showButtons.value = false;
-  }, 200);
+  scheduleHideButtons();
 };
 
 // Handle delete tooltip show/hide
@@ -344,6 +349,10 @@ const streamNameLabel = computed(() => {
   return name;
 });
 
+const nodeEditLabel = computed(() =>
+  raw(`${t("common.edit")}: ${streamNameLabel.value || props.data?.name || props.data?.node_type}`),
+);
+
 // Error count for this node, read from the runtime-only `last_error` payload.
 const nodeErrorCount = computed<number | undefined>(() => {
   const lastError = getLastError();
@@ -377,6 +386,8 @@ function getIcon(data: NodeData | undefined, ioType: string | undefined) {
       class="btn-fixed-width"
       @mouseenter="handleNodeHover(id, io_type)"
       @mouseleave="handleNodeLeave(id)"
+      @focusin="handleNodeHover(id, io_type)"
+      @focusout="handleNodeLeave(id)"
       @click="onCardClick"
       @output-click="onOutputClick"
     >
@@ -431,11 +442,24 @@ function getIcon(data: NodeData | undefined, ioType: string | undefined) {
 
       <!-- Error badge (function nodes) + delete button, shared across types -->
       <template #actions>
+        <!-- Stretched over the row for the keyboard only; its click bubbles to the row's own handler. -->
+        <button
+          type="button"
+          class="rounded-default focus-visible:ring-accent pointer-events-none absolute inset-0 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+          :aria-label="nodeEditLabel"
+          v-if="!readOnly"
+          :data-test="`pipeline-node-${io_type}-edit-key`"
+        />
         <div
           v-if="data.node_type == 'function' && hasNodeError"
           data-test="pipeline-node-error-badge"
-          class="bg-status-negative error-badge shadow-status-negative/50 absolute -top-3 -right-3 z-15 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border-2 border-white shadow-sm transition-all duration-200"
+          role="button"
+          tabindex="0"
+          :aria-label="getNodeErrorInfo || t('common.errorOccurred')"
+          class="bg-status-negative focus-visible:ring-accent error-badge shadow-status-negative/50 absolute -top-3 -right-3 z-15 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border-2 border-white shadow-sm transition-all duration-200 focus-visible:ring-2 focus-visible:outline-none"
           @click.stop="navigateToFunction(data.name)"
+          @keydown.enter.self.prevent="navigateToFunction(data.name)"
+          @keydown.space.self.prevent="navigateToFunction(data.name)"
         >
           <OIcon name="error" size="sm" />
           <span
@@ -454,6 +478,7 @@ function getIcon(data: NodeData | undefined, ioType: string | undefined) {
           </OTooltip>
         </div>
 
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/mouse-events-have-key-events -- hover only keeps the buttons on screen; focus inside the node does the same -->
         <div
           v-show="showButtons"
           class="node-action-buttons absolute -top-7.5 right-0 z-10 flex gap-1.5 px-1.25 pt-1.25 pb-2.5 transition-all duration-300"

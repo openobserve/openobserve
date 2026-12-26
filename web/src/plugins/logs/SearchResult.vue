@@ -344,6 +344,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             searchObj.data.histogram.errorCode != -1
           "
         >
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- mouse-only pin on a canvas bar; the field list includes or excludes the same values by keyboard -->
           <div
             v-if="histogramView.phase === 'chart'"
             ref="histogramChartWrap"
@@ -447,6 +448,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
             </span>
           </h6>
+          <!-- eslint-disable-next-line vuejs-accessibility/heading-has-content -- SanitizedHtmlRenderer renders the text -->
           <h6 class="text-center" v-else-if="searchObj.data.histogram.errorCode != -1">
             <SanitizedHtmlRenderer
               data-test="logs-search-histogram-error-message"
@@ -457,10 +459,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <!-- Pinned breakdown tooltip — teleported to body to avoid stacking context issues -->
         <Teleport to="body">
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- click-away area; Escape closes the tooltip, which takes focus when it opens -->
           <div v-if="pinnedTooltip.visible" class="oo-pin-backdrop" @click="closePinnedTooltip" />
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only listens to Escape bubbling from the buttons inside -->
           <div
             v-if="pinnedTooltip.visible"
-            class="oo-pin-tooltip bg-surface-base border-border-default text-text-heading border"
+            ref="pinnedTooltipRef"
+            class="oo-pin-tooltip bg-surface-base border-border-default text-text-heading border outline-none"
             :style="{
               top: pinnedTooltip.y + 'px',
               left: pinnedTooltip.x + 'px',
@@ -476,18 +481,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <span class="oo-pin-tooltip__name">{{ row.displayLabel }}</span>
               <span class="oo-pin-tooltip__count">{{ formatCount(row.count) }}</span>
               <span class="oo-pin-tooltip__row-actions">
-                <span
-                  class="oo-pin-tooltip__action oo-pin-tooltip__action--include text-status-info-text"
+                <button
+                  type="button"
+                  :aria-label="raw(`${t('logs.searchResult.include')}: ${row.displayLabel}`)"
+                  class="oo-pin-tooltip__action focus-visible:ring-accent oo-pin-tooltip__action--include text-status-info-text focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                   :title="t('logs.searchResult.include')"
                   @click.stop="applyPinnedFilter(row.rawValue, 'include')"
-                  >=</span
                 >
-                <span
-                  class="oo-pin-tooltip__action oo-pin-tooltip__action--exclude text-status-error-text"
+                  =
+                </button>
+                <button
+                  type="button"
+                  :aria-label="raw(`${t('logs.searchResult.exclude')}: ${row.displayLabel}`)"
+                  class="oo-pin-tooltip__action focus-visible:ring-accent oo-pin-tooltip__action--exclude text-status-error-text focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                   :title="t('logs.searchResult.exclude')"
                   @click.stop="applyPinnedFilter(row.rawValue, 'exclude')"
-                  >≠</span
                 >
+                  ≠
+                </button>
               </span>
             </div>
           </div>
@@ -535,6 +546,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                every cell can offer actions. -->
           <OContextMenu @update:open="onContextMenuOpenChange">
             <template #trigger>
+              <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the menu repeats the cell toolbar, which focus-toolbar opens on the focused cell -->
               <div class="contents" @contextmenu.capture="handleTableContextMenu">
                 <OTable
                   v-show="!showTableSkeleton"
@@ -1694,6 +1706,8 @@ export default defineComponent({
       chartResizeObserver.observe(el);
     });
 
+    const pinnedTooltipRef = ref<HTMLElement | null>(null);
+
     const closePinnedTooltip = () => {
       pinnedTooltip.value.visible = false;
       // Restore tooltip mouse tracking
@@ -1777,6 +1791,7 @@ export default defineComponent({
         timestamp,
         rows,
       };
+      void nextTick(() => pinnedTooltipRef.value?.focus({ preventScroll: true }));
 
       eChart.dispatchAction({ type: "hideTip" });
       eChart.setOption({ tooltip: { triggerOn: "none" } }, false);
@@ -3324,6 +3339,7 @@ export default defineComponent({
       histogramChart,
       histogramChartWrap,
       pinnedTooltip,
+      pinnedTooltipRef,
       closePinnedTooltip,
       onHistogramAreaClick,
       applyPinnedFilter,

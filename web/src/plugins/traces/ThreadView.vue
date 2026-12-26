@@ -176,8 +176,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="thread-system border-border-default border-s-trace-thread-model rounded-default bg-surface-base dark:border-s-trace-thread-model-strong mb-4 overflow-hidden border border-s-3"
       >
         <div
-          class="thread-system__head hover:bg-trace-thread-model/4 dark:hover:bg-trace-thread-model/8 flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-all duration-120"
+          role="button"
+          tabindex="0"
+          :aria-expanded="showSystemFull"
+          data-test="thread-system-toggle"
+          class="thread-system__head focus-visible:ring-accent hover:bg-trace-thread-model/4 dark:hover:bg-trace-thread-model/8 flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-all duration-120 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
           @click="showSystemFull = !showSystemFull"
+          @keydown.enter.self.prevent="showSystemFull = !showSystemFull"
+          @keydown.space.self.prevent="showSystemFull = !showSystemFull"
         >
           <span
             class="thread-system__badge text-trace-thread-model rounded-default text-2xs bg-trace-thread-model/10 dark:bg-trace-thread-model/18 dark:text-trace-thread-model-strong inline-flex shrink-0 items-center px-2 py-[0.15rem] font-semibold tracking-[0.02rem]"

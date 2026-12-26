@@ -19607,7 +19607,8 @@
       "clickToExpand": "クリックして展開",
       "clickToCollapse": "クリックして折りたたみ",
       "errorSpan": "エラースパン",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "子 {count} 個 | 子 {count} 個"
     },
     "sessionDetails": {
       "missingSessionInfo": "URLにセッションIDまたはストリームがありません",

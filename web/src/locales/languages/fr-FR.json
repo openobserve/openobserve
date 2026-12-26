@@ -19607,7 +19607,8 @@
       "clickToExpand": "Cliquer pour développer",
       "clickToCollapse": "Cliquer pour réduire",
       "errorSpan": "Span d'erreur",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} enfant | {count} enfants"
     },
     "sessionDetails": {
       "missingSessionInfo": "ID de session ou flux manquant dans l'URL",

@@ -321,7 +321,7 @@ describe("AlertLibraryPane", () => {
     });
     await flushPromises();
     const show = async (index: number, on: boolean) => {
-      fake.setVisible(w.findAllComponents(LibraryPaneRow)[index].element, on);
+      fake.setVisible(w.findAll("[data-entry-id]")[index].element, on);
       await flushPromises();
     };
     for (const index of [0, 1, 2, 3, 4]) await show(index, true);

@@ -110,6 +110,7 @@ function reasonLine(item: AttentionItem): I18nText {
       data-test="k8s2-overview-attention-empty"
     />
     <ul v-else class="m-0 flex list-none flex-col p-0">
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the row click is a mouse shortcut; the name button inside is the keyboard control -->
       <li
         v-for="row in rows"
         :key="row.item.key"

@@ -19607,7 +19607,8 @@
       "clickToExpand": "Clique para expandir",
       "clickToCollapse": "Clique para recolher",
       "errorSpan": "Span de erro",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} filho | {count} filhos"
     },
     "sessionDetails": {
       "missingSessionInfo": "ID da sessão ou stream ausente no URL",

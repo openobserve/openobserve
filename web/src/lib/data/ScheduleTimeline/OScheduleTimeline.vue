@@ -105,6 +105,7 @@ const pillSide = (offset: number) => (offset > 0.85 ? "-translate-x-full -ms-1.5
          below are drawn over the whole of it. The legend sits OUTSIDE, so the
          now line stops at the last lane rather than running through the key
          that explains it. -->
+    <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- decorative crosshair; every band is focusable and names its own times -->
     <div
       ref="plotRef"
       class="relative flex flex-col gap-1"

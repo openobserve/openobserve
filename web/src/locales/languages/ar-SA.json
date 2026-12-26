@@ -19607,7 +19607,8 @@
       "clickToExpand": "انقر للتوسع",
       "clickToCollapse": "انقر للطي",
       "errorSpan": "امتداد خطأ",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} عنصر فرعي | {count} عناصر فرعية"
     },
     "sessionDetails": {
       "missingSessionInfo": "معرف الجلسة أو التدفق مفقود في الرابط",

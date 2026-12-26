@@ -19607,7 +19607,8 @@
       "clickToExpand": "Нажмите, чтобы развернуть",
       "clickToCollapse": "Нажмите, чтобы свернуть",
       "errorSpan": "Спан с ошибкой",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} дочерний | {count} дочерних"
     },
     "sessionDetails": {
       "missingSessionInfo": "Отсутствует ID сессии или поток в URL",

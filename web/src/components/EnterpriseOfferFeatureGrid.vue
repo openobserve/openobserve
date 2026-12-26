@@ -46,11 +46,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="grid flex-1 grid-cols-3 content-start gap-x-[0.875rem] gap-y-[0.4375rem] overflow-y-auto px-8 pt-2 pb-4"
     >
       <!-- Column 1: Core Features -->
+      <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- role and tabindex are bound only on the tiles that open something -->
       <div
         v-for="feature in coreFeatures"
         :key="feature.name"
         data-test="enterprise-upgrade-feature-item"
-        class="rounded-default flex gap-2.5 border p-[0.5rem_0.75rem] transition-all duration-200"
+        class="rounded-default focus-visible:ring-focus-ring-accent flex gap-2.5 border p-[0.5rem_0.75rem] transition-all duration-200 focus-visible:ring-2 focus-visible:outline-none"
         :class="[
           'border-border-default',
           openable(feature)
@@ -61,7 +62,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               ? 'hover:bg-[rgba(255,255,255,0.05)]'
               : 'hover:border-[rgba(0,0,0,0.12)] hover:bg-[rgba(0,0,0,0.03)]',
         ]"
-        @click="openable(feature) && emit('open', feature)"
+        :role="openable(feature) ? 'button' : undefined"
+        :tabindex="openable(feature) ? 0 : undefined"
+        @click="open(feature)"
+        @keydown.enter.prevent="open(feature)"
+        @keydown.space.prevent="open(feature)"
       >
         <div
           class="rounded-default bg-theme-accent/10 text-theme-accent dark:bg-theme-accent/15 flex h-7.5 w-7.5 shrink-0 items-center justify-center"
@@ -88,12 +93,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <!-- Columns 2 & 3: Enterprise Features -->
+      <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- role and tabindex are bound only on the tiles that open something -->
       <div
         v-for="feature in enterpriseFeatures"
         v-show="!feature.cloudHidden"
         :key="feature.name"
         data-test="enterprise-upgrade-feature-item"
-        class="rounded-default flex gap-2.5 border p-[0.5rem_0.75rem] transition-all duration-200"
+        class="rounded-default focus-visible:ring-focus-ring-accent flex gap-2.5 border p-[0.5rem_0.75rem] transition-all duration-200 focus-visible:ring-2 focus-visible:outline-none"
         :class="[
           'border-border-default',
           openable(feature)
@@ -104,7 +110,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               ? 'hover:bg-[rgba(255,255,255,0.05)]'
               : 'hover:border-[rgba(0,0,0,0.12)] hover:bg-[rgba(0,0,0,0.03)]',
         ]"
-        @click="openable(feature) && emit('open', feature)"
+        :role="openable(feature) ? 'button' : undefined"
+        :tabindex="openable(feature) ? 0 : undefined"
+        @click="open(feature)"
+        @keydown.enter.prevent="open(feature)"
+        @keydown.space.prevent="open(feature)"
       >
         <div
           class="rounded-default bg-theme-accent/10 text-theme-accent dark:bg-theme-accent/15 flex h-7.5 w-7.5 shrink-0 items-center justify-center"
@@ -143,12 +153,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="enterprise-upgrade-features-list-standard"
       class="grid flex-1 grid-cols-2 content-start gap-x-[0.875rem] gap-y-[0.4375rem] overflow-y-auto px-8 pt-2 pb-4"
     >
+      <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- role and tabindex are bound only on the tiles that open something -->
       <div
         v-for="feature in enterpriseFeatures"
         v-show="!feature.cloudOnly"
         :key="feature.name"
         data-test="enterprise-upgrade-feature-item"
-        class="rounded-default flex gap-2.5 border p-[0.5rem_0.75rem] transition-all duration-200"
+        class="rounded-default focus-visible:ring-focus-ring-accent flex gap-2.5 border p-[0.5rem_0.75rem] transition-all duration-200 focus-visible:ring-2 focus-visible:outline-none"
         :class="[
           'border-border-default',
           openable(feature)
@@ -159,7 +170,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               ? 'hover:bg-[rgba(255,255,255,0.05)]'
               : 'hover:border-[rgba(0,0,0,0.12)] hover:bg-[rgba(0,0,0,0.03)]',
         ]"
-        @click="openable(feature) && emit('open', feature)"
+        :role="openable(feature) ? 'button' : undefined"
+        :tabindex="openable(feature) ? 0 : undefined"
+        @click="open(feature)"
+        @keydown.enter.prevent="open(feature)"
+        @keydown.space.prevent="open(feature)"
       >
         <div
           class="rounded-default bg-theme-accent/10 text-theme-accent dark:bg-theme-accent/15 flex h-7.5 w-7.5 shrink-0 items-center justify-center"
@@ -238,4 +253,7 @@ const emit = defineEmits<{ (e: "open", feature: OfferFeature): void }>();
 const { t } = useI18nTyped();
 
 const openable = (feature: OfferFeature) => !!(feature.link || feature.to);
+const open = (feature: OfferFeature) => {
+  if (openable(feature)) emit("open", feature);
+};
 </script>

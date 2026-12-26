@@ -43088,6 +43088,7 @@
       "spansAcrossServices": "9992f5d180b7e240"
     },
     "traceTree": {
+      "childCount": "df64baeb63867653",
       "clickToCollapse": "6b1cc72b8c2ac126",
       "clickToExpand": "2478da41171cd28f",
       "errorSpan": "d2e7b29a55aa2c49",

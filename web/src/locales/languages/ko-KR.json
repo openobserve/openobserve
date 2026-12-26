@@ -19607,7 +19607,8 @@
       "clickToExpand": "클릭하여 펼치기",
       "clickToCollapse": "클릭하여 접기",
       "errorSpan": "오류 스팬",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "하위 {count}개 | 하위 {count}개"
     },
     "sessionDetails": {
       "missingSessionInfo": "URL에 세션 ID 또는 스트림 누락",

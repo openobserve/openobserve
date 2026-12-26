@@ -19605,7 +19605,8 @@
       "clickToExpand": "คลิกเพื่อขยาย",
       "clickToCollapse": "คลิกเพื่อยุบ",
       "errorSpan": "สแปนที่ผิดพลาด",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} รายการย่อย | {count} รายการย่อย"
     },
     "sessionDetails": {
       "missingSessionInfo": "ไม่มี Session ID หรือสตรีมใน URL",

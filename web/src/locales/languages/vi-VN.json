@@ -19607,7 +19607,8 @@
       "clickToExpand": "Nhấp để mở rộng",
       "clickToCollapse": "Nhấp để thu gọn",
       "errorSpan": "Span lỗi",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} con | {count} con"
     },
     "sessionDetails": {
       "missingSessionInfo": "Thiếu id phiên hoặc stream trong URL",

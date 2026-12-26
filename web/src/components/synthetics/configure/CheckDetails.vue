@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, useId } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type { BrowserCheck, ProtocolCheck, SyntheticsFolder } from "@/types/synthetics";
 import OInput from "@/lib/forms/Input/OInput.vue";
@@ -47,6 +47,7 @@ const props = defineProps<{
 const emit = defineEmits<{ "update:check": [value: BrowserCheck] }>();
 
 const { t } = useI18nTyped();
+const tagInputId = useId();
 const prefill = useSyntheticPrefillView();
 const prefillView = computed(() => prefill?.value ?? null);
 
@@ -254,11 +255,12 @@ function handleTagKeydown(event: KeyboardEvent) {
       />
 
       <div>
-        <label class="text-text-body mb-1 block text-sm font-medium">{{
+        <label :for="tagInputId" class="text-text-body mb-1 block text-sm font-medium">{{
           t("synthetics.checkDetails.tags")
         }}</label>
         <div class="mb-2 flex items-center gap-2">
           <OInput
+            :id="tagInputId"
             v-model="tagInput"
             :placeholder="t('synthetics.checkDetails.tagPlaceholder')"
             data-test="synthetics-check-details-tag-input"
