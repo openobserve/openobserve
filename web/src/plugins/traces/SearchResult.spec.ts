@@ -2182,3 +2182,122 @@ describe("SearchResult query execution warning strip", () => {
     mockSearchObj.loading = false;
   });
 });
+
+describe("SearchResult when the span list finds nothing", () => {
+  let wrapper: any;
+  let savedHits: any[];
+  let savedPage: number;
+  let savedRangeFilters: unknown;
+  // v-show keeps the dashboard mounted, so visibility is its inline display style.
+  const dashboard = () => wrapper.find('[data-test="traces-metrics-dashboard"]');
+  const dashboardShown = () =>
+    dashboard().exists() && (dashboard().element as HTMLElement).style.display !== "none";
+
+  beforeEach(() => {
+    savedHits = mockSearchObj.data.queryResults.hits;
+    savedPage = mockSearchObj.data.resultGrid.currentPage;
+    savedRangeFilters = (mockSearchObj.meta as any).metricsRangeFilters;
+    mockSearchObj.data.resultGrid.currentPage = 0;
+    (mockSearchObj.meta as any).searchMode = "spans";
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    mockSearchObj.data.queryResults.hits = savedHits;
+    mockSearchObj.data.resultGrid.currentPage = savedPage;
+    (mockSearchObj.meta as any).searchMode = undefined;
+    (mockSearchObj.data as any).groupsRequest = null;
+    if (savedRangeFilters === undefined) delete (mockSearchObj.meta as any).metricsRangeFilters;
+    else (mockSearchObj.meta as any).metricsRangeFilters = savedRangeFilters;
+    mockSearchObj.loading = false;
+  });
+
+  const mountEmpty = async (props: Record<string, unknown> = {}) => {
+    mockSearchObj.data.queryResults.hits = [];
+    wrapper = mount(SearchResult, { global: globalOptions, props });
+    await flushPromises();
+  };
+
+  it("hides the RED charts once a finished search answered no spans, as Logs hides its histogram", async () => {
+    await mountEmpty();
+    expect(dashboard().exists()).toBe(true);
+    expect(dashboardShown()).toBe(false);
+    expect(wrapper.find('[data-test="traces-metrics-placeholder"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="traces-search-result-list"]').exists()).toBe(true);
+  });
+
+  it("hides the RED charts in the Traces view when a finished search found no traces", async () => {
+    (mockSearchObj.meta as any).searchMode = "traces";
+    await mountEmpty();
+    expect(dashboard().exists()).toBe(true);
+    expect(dashboardShown()).toBe(false);
+  });
+
+  it("hides and shows the RED charts as runs on a mounted page settle", async () => {
+    wrapper = mount(SearchResult, { global: globalOptions });
+    await flushPromises();
+    expect(dashboardShown()).toBe(true);
+
+    mockSearchObj.loading = true;
+    mockSearchObj.data.queryResults.hits = [];
+    await flushPromises();
+    expect(dashboardShown()).toBe(true);
+
+    mockSearchObj.loading = false;
+    await flushPromises();
+    expect(dashboardShown()).toBe(false);
+
+    mockSearchObj.data.queryResults.hits = savedHits;
+    await flushPromises();
+    expect(dashboardShown()).toBe(true);
+  });
+
+  it("keeps the RED charts when the search found spans", async () => {
+    wrapper = mount(SearchResult, { global: globalOptions });
+    await flushPromises();
+    expect(mockSearchObj.data.queryResults.hits.length).toBeGreaterThan(0);
+    expect(dashboardShown()).toBe(true);
+  });
+
+  it("keeps the RED charts through a run that has no spans yet, so they never flicker away mid-search", async () => {
+    mockSearchObj.loading = true;
+    await mountEmpty();
+    expect(dashboardShown()).toBe(true);
+
+    mockSearchObj.loading = false;
+    await wrapper.setProps({ pending: true });
+    await flushPromises();
+    expect(dashboardShown()).toBe(true);
+  });
+
+  it("keeps the RED charts before any search has run", async () => {
+    const savedResults = mockSearchObj.data.queryResults;
+    mockSearchObj.data.queryResults = { hits: [] } as any;
+    try {
+      wrapper = mount(SearchResult, { global: globalOptions });
+      await flushPromises();
+      expect(dashboardShown()).toBe(true);
+    } finally {
+      mockSearchObj.data.queryResults = savedResults;
+      savedHits = savedResults.hits;
+    }
+  });
+
+  it("keeps the RED charts when a later page runs out, since the query itself has data", async () => {
+    mockSearchObj.data.resultGrid.currentPage = 1;
+    await mountEmpty();
+    expect(dashboardShown()).toBe(true);
+  });
+
+  it("keeps the RED charts while Groups are shown", async () => {
+    (mockSearchObj.data as any).groupsRequest = { key: "service_name", runId: 1 };
+    await mountEmpty();
+    expect(dashboardShown()).toBe(true);
+  });
+
+  it("keeps the RED charts under a chart selection, so it can be undone from them", async () => {
+    (mockSearchObj.meta as any).metricsRangeFilters = new Map([["duration", { start: 1, end: 2 }]]);
+    await mountEmpty();
+    expect(dashboardShown()).toBe(true);
+  });
+});

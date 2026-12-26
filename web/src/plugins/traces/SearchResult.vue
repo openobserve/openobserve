@@ -264,7 +264,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <!-- ════════════════════ RED Metrics Section ════════════════════ -->
         <TracesMetricsDashboard
-          v-show="searchObj.meta.showHistogram"
+          v-show="searchObj.meta.showHistogram && !resultListEmpty"
           v-if="searchObj.data.stream.selectedStream.value && searchObj.searchApplied"
           ref="metricsDashboardRef"
           class="sticky start-0 z-1"
@@ -897,6 +897,17 @@ export default defineComponent({
         !searchObj.meta.sqlMode,
     );
 
+    // An empty first page of a finished search leaves only the empty state, as Logs does; a chart selection keeps the panels so it can be undone.
+    const resultListEmpty = computed(
+      () =>
+        searchPerformed.value &&
+        !(searchObj.loading || props.pending) &&
+        hits.value.length === 0 &&
+        searchObj.data.resultGrid.currentPage === 0 &&
+        !groupsShown.value &&
+        (searchObj.meta.metricsRangeFilters?.size ?? 0) === 0,
+    );
+
     // Scope and Group by narrow the filter's span list, so SQL mode and the Traces view have neither.
     const spanControlsShown = computed(
       () => searchObj.meta.searchMode === "spans" && !searchObj.meta.sqlMode,
@@ -1140,6 +1151,7 @@ export default defineComponent({
       changeSortBy,
       rowsPerPageOptions,
       groupsShown,
+      resultListEmpty,
       spanControlsShown,
       groupByFields,
       groupsCount,
