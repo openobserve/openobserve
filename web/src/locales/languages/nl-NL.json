@@ -14770,6 +14770,7 @@
       "servicenowPickSecret": "Kies een geheim",
       "servicenowSecretRequired": "Kies een geheim.",
       "servicenowUsernameColon": "De gebruikersnaam mag geen dubbele punt (:) bevatten.",
+      "servicenowSecretAlone": "Gebruik één secret op zichzelf, zonder andere tekst.",
       "usernameRequired": "Gebruikersnaam is vereist",
       "passwordRequired": "Wachtwoord is vereist",
       "emailRecipients": "E-mailadressen van ontvangers",
@@ -17819,7 +17820,7 @@
       "modeWorkspace": "Favorieten",
       "workspace": {
         "emptyScratchpadTitle": "Je hebt nog geen favorieten",
-        "emptyScratchpadDesc": "Voeg metrieken toe aan je favorieten in Explore (de ★ op een kaart) om ze hier te verzamelen. Wanneer je ze wilt bewaren, converteer naar een dashboard."
+        "emptyScratchpadDesc": "Voeg metrieken toe aan je favorieten in Verkennen (de ★ op een kaart) om ze hier te verzamelen. Om ze te bewaren, converteer ze naar een dashboard."
       },
       "railsAriaLabel": "Metriekfilters",
       "filterByPrefix": "Filteren op voorvoegsel",
@@ -18512,6 +18513,63 @@
       "usageStreamHelp": "Schrijft het gebruik van {org} naar een eigen stream, die je kunt bevragen.",
       "settingsUpdated": "Organisatie-instellingen succesvol bijgewerkt",
       "settingsSaveError": "Fout bij opslaan organisatie-instellingen"
+    },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "Hoeveel AutoObserve zelfstandig mag doen in deze organisatie. Elke wijziging wordt vooraf getoond en kan ongedaan worden gemaakt.",
+      "modeLabel": "AutoObserve-modus",
+      "defaultTag": "Standaard",
+      "modes": {
+        "advise": {
+          "label": "Adviseren",
+          "sentence": "AutoObserve vertelt je wat het ziet en wat het zou doen. Het verandert niets, zelfs geen tijdelijk alarm."
+        },
+        "ask": {
+          "label": "Vragen",
+          "sentence": "AutoObserve bereidt elke stap voor en vraagt vóór elke wijziging om toestemming, met één tik."
+        },
+        "auto": {
+          "label": "Auto",
+          "sentence": "AutoObserve houdt je alarmering zelfstandig gezond en vertelt je, met Ongedaan maken: tijdelijke alarmen, incidenten aan- of uitzetten, ruisige oproepen tegenhouden en alarmaflevering herstellen. Wijzigingen aan je gegevenspad (pipelines, collectors) vereisen dat AutoObserve er zeker van is en dat een persoon toestemt. Alles wat gegevens kan verliezen, vraagt altijd toestemming."
+        },
+        "full": {
+          "label": "Volledige autopilot",
+          "sentence": "AutoObserve wijzigt ook je gegevenspad wanneer het er zeker van is en de simulatie schoon is. Alles wat gegevens kan verliezen, vraagt nog steeds toestemming."
+        }
+      },
+      "setBy": "Ingesteld op {mode} door {name} op {date}.",
+      "changedElsewhere": "Iemand heeft de modus naar {mode} gewijzigd terwijl je aan het bewerken was. Sla opnieuw op om deze te vervangen, of kies Verwerpen om die van hen te behouden.",
+      "appliesOnResume": "Geldt wanneer wijzigingen worden hervat.",
+      "noPermissionMode": "Je hebt toestemming nodig om organisatie-instellingen te wijzigen.",
+      "noPermissionPause": "Je hebt toestemming nodig om alarmen te bewerken om AutoObserve te pauzeren.",
+      "pauseHelp": "Stopt alle AutoObserve-wijzigingen in één keer. Openstaande vragen worden ingetrokken; reeds uitgevoerde wijzigingen kunnen nog steeds ongedaan worden gemaakt.",
+      "pauseFromSlack": "Je kunt ook pauzeren vanuit {product} met {command}.",
+      "pauseButton": "Wijzigingen pauzeren",
+      "resumeButton": "Wijzigingen hervatten",
+      "pausedTitle": "AutoObserve-wijzigingen zijn gepauzeerd",
+      "pausedFrom": "Gepauzeerd door {name} op {date}, {time}, vanuit {source}. AutoObserve blijft meekijken en vertelt je wat het ziet; het verandert niets totdat iemand het hervat.",
+      "pausedThroughApi": "Gepauzeerd door {name} op {date}, {time}, via de API. AutoObserve blijft meekijken en vertelt je wat het ziet; het verandert niets totdat iemand het hervat.",
+      "pausedReason": "Reden: {reason}",
+      "engineOff": "AutoObserve is uitgeschakeld voor deze deployment.",
+      "spansRegions": "AutoObserve brengt geen wijzigingen aan zolang deze deployment zich over regio's uitstrekt. De modus wordt opgeslagen voor elke regio en geldt zodra het in één regio draait.",
+      "loadFailed": "Kan de AutoObserve-instelling niet laden.",
+      "saveFailed": "Kan de AutoObserve-instelling niet opslaan. Probeer het opnieuw.",
+      "pausedToast": "AutoObserve-wijzigingen gepauzeerd.",
+      "resumedToast": "AutoObserve-wijzigingen hervat.",
+      "pauseDialog": {
+        "title": "AutoObserve-wijzigingen pauzeren?",
+        "body": "AutoObserve blijft meekijken en melden, maar verandert niets totdat iemand hervat.",
+        "openAsks": "Er zijn geen openstaande vragen. | 1 openstaande vraag wordt ingetrokken. | {count} openstaande vragen worden ingetrokken.",
+        "applying": "{count} wijziging in uitvoering stopt na het huidige doel. | {count} wijzigingen in uitvoering stoppen na hun huidige doel.",
+        "countsUnknown": "Openstaande vragen worden ingetrokken; een wijziging in uitvoering stopt na het huidige doel.",
+        "reason": "Reden (optioneel)",
+        "confirm": "Pauzeren"
+      },
+      "resumeDialog": {
+        "title": "AutoObserve-wijzigingen hervatten?",
+        "body": "AutoObserve keert terug naar {mode}: {sentence}",
+        "confirm": "Hervatten"
+      }
     },
     "cipherKeysPage": {
       "subtitle": "Versleutelingssleutels voor gevoelige velden",
@@ -33505,7 +33563,42 @@
       "deniedDesc": "Oproepen worden één keer ingesteld voor de hele organisatie. Vraag een organisatiebeheerder om toegang.",
       "failedTitle": "Kon de oproepinstelling niet laden",
       "failedDesc": "Er ging iets mis bij het laden. Probeer het zo meteen opnieuw.",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "sources": {
+        "title": "Bronnen die nooit oproepen",
+        "helper": "AutoObserve registreert nog steeds wanneer deze bronnen stoppen, dalen of stijgen, maar roept nooit iemand op voor hen, en ze worden niet als bevindingen getoond. Gebruik dit voor test-, staging- en laptoptelemetrie.",
+        "empty": "Geen bronnen vermeld. AutoObserve kan voor elke bron oproepen.",
+        "add": "Bron toevoegen",
+        "matchBy": "Matchen op",
+        "value": "Waarde",
+        "confirm": "Toevoegen",
+        "cancel": "Annuleren",
+        "remove": "Verwijder {type} {value}",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "Cluster",
+          "namespace": "Namespace",
+          "workload": "Workload of service",
+          "stream_prefix": "Streamnaam begint met"
+        },
+        "placeholders": {
+          "cluster": "bijv. een clusternaam",
+          "namespace": "bijv. een namespace",
+          "workload": "bijv. een deployment- of servicenaam",
+          "stream_prefix": "bijv. het begin van een streamnaam"
+        },
+        "suggestion": "Zou in de afgelopen 28 dagen één keer hebben opgeroepen | Zou in de afgelopen 28 dagen {count} keer hebben opgeroepen",
+        "loading": "Recente bronnen laden…",
+        "suggestionsFailed": "Kon recente bronnen niet laden. Je kunt nog steeds een waarde typen.",
+        "noSuggestions": "Geen recente bevindingen om voor te stellen. Typ een waarde.",
+        "errors": {
+          "empty": "Voer een waarde in.",
+          "long": "Gebruik maximaal 256 tekens.",
+          "prefix": "Gebruik minstens 3 tekens, zodat het voorvoegsel niet met de meeste van je streams overeenkomt.",
+          "duplicate": "Deze bron staat al in de lijst."
+        },
+        "cap": "Je kunt maximaal 100 bronnen in de lijst opnemen. Verwijder er een om een andere toe te voegen."
+      }
     },
     "learning": {
       "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",

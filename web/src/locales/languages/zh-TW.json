@@ -14765,6 +14765,7 @@
       "servicenowPickSecret": "選擇密鑰",
       "servicenowSecretRequired": "請選擇密鑰。",
       "servicenowUsernameColon": "使用者名稱不能包含冒號 (:)。",
+      "servicenowSecretAlone": "僅使用一個密鑰，不要加入其他文字。",
       "usernameRequired": "使用者名稱為必填",
       "passwordRequired": "密碼為必填",
       "emailRecipients": "收件人電子郵件地址",
@@ -17814,7 +17815,7 @@
       "modeWorkspace": "我的最愛",
       "workspace": {
         "emptyScratchpadTitle": "您尚無任何最愛",
-        "emptyScratchpadDesc": "在 Explore 中將指標加入我的最愛（卡片上的 ★）以在此收集。當您想要保留它們時，請轉換為儀表板。"
+        "emptyScratchpadDesc": "在 Explore 中將指標加入我的最愛（卡片上的 ★）以收集到這裡。若要保留它們，請將其轉換為儀表板。"
       },
       "railsAriaLabel": "指標篩選器",
       "filterByPrefix": "依前綴篩選",
@@ -18507,6 +18508,63 @@
       "usageStreamHelp": "將 {org} 的使用量寫入其專屬串流，供您查詢。",
       "settingsUpdated": "組織設定已成功更新",
       "settingsSaveError": "儲存組織設定時發生錯誤"
+    },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "AutoObserve 在此組織中可自行執行多少操作。每項變更都會先預覽，且可以復原。",
+      "modeLabel": "AutoObserve 模式",
+      "defaultTag": "預設",
+      "modes": {
+        "advise": {
+          "label": "建議",
+          "sentence": "AutoObserve 會告訴您它看到什麼以及它會做什麼。它不會變更任何內容，連暫時的警示也不例外。"
+        },
+        "ask": {
+          "label": "詢問",
+          "sentence": "AutoObserve 會準備好每個步驟，並在每項變更前詢問，只需點一下。"
+        },
+        "auto": {
+          "label": "自動",
+          "sentence": "AutoObserve 會自行讓您的警示保持健康，並透過復原功能告知您：暫時的警示、事件切換、暫緩吵雜的值班通知、修正警示傳遞。對資料路徑（管線、收集器）的變更需要它具備信心且有人同意。任何可能造成資料遺失的操作一律會詢問。"
+        },
+        "full": {
+          "label": "全自動駕駛",
+          "sentence": "AutoObserve 也會在它有信心且模擬結果無異常時變更您的資料路徑。任何可能造成資料遺失的操作仍會詢問。"
+        }
+      },
+      "setBy": "設定為 {mode}，由 {name} 於 {date}。",
+      "changedElsewhere": "在您編輯期間，有人將模式變更為 {mode}。請再次儲存以取代它，或捨棄以保留對方的設定。",
+      "appliesOnResume": "當變更恢復時套用。",
+      "noPermissionMode": "您需要權限才能變更組織設定。",
+      "noPermissionPause": "您需要編輯警示的權限才能暫停 AutoObserve。",
+      "pauseHelp": "立即停止所有 AutoObserve 變更。未決的詢問會被撤回；已完成的變更仍可復原。",
+      "pauseFromSlack": "您也可以在 {product} 中使用 {command} 暫停。",
+      "pauseButton": "暫停變更",
+      "resumeButton": "恢復變更",
+      "pausedTitle": "AutoObserve 變更已暫停",
+      "pausedFrom": "由 {name} 於 {date}，{time}，從 {source} 暫停。AutoObserve 仍會監看並告知您它看到什麼；在有人恢復前不會變更任何內容。",
+      "pausedThroughApi": "由 {name} 於 {date}，{time}，透過 API 暫停。AutoObserve 仍會監看並告知您它看到什麼；在有人恢復前不會變更任何內容。",
+      "pausedReason": "原因：{reason}",
+      "engineOff": "此部署已關閉 AutoObserve。",
+      "spansRegions": "當此部署跨越多個區域時，AutoObserve 不會進行變更。此模式會為每個區域儲存，並在單一區域中執行時套用。",
+      "loadFailed": "無法載入 AutoObserve 設定。",
+      "saveFailed": "無法儲存 AutoObserve 設定。請再試一次。",
+      "pausedToast": "AutoObserve 變更已暫停。",
+      "resumedToast": "AutoObserve 變更已恢復。",
+      "pauseDialog": {
+        "title": "要暫停 AutoObserve 變更嗎？",
+        "body": "AutoObserve 會繼續監看與告知，但在有人恢復前不會變更任何內容。",
+        "openAsks": "沒有未決的詢問。 | 將撤回 1 個未決的詢問。 | 將撤回 {count} 個未決的詢問。",
+        "applying": "{count} 項進行中的變更會在目前的目標完成後停止。 | {count} 項進行中的變更會在目前的目標完成後停止。",
+        "countsUnknown": "未決的詢問會被撤回；進行中的變更會在目前的目標完成後停止。",
+        "reason": "原因（選填）",
+        "confirm": "暫停"
+      },
+      "resumeDialog": {
+        "title": "要恢復 AutoObserve 變更嗎？",
+        "body": "AutoObserve 會回到 {mode}：{sentence}",
+        "confirm": "恢復"
+      }
     },
     "cipherKeysPage": {
       "subtitle": "敏感欄位的加密金鑰",
@@ -33500,7 +33558,42 @@
       "deniedDesc": "值班通知是整個組織統一設定的。請向組織管理員要求存取權。",
       "failedTitle": "無法載入值班通知設定",
       "failedDesc": "載入時發生錯誤。請稍後再試。",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "sources": {
+        "title": "從不發出值班通知的來源",
+        "helper": "AutoObserve 仍會記錄這些來源何時停止、下降或上升，但絕不會為它們向任何人發出值班通知，且它們不會顯示為發現項目。可用於測試、預備環境和筆記型電腦的遙測。",
+        "empty": "未列出任何來源。AutoObserve 可以為任何來源發出值班通知。",
+        "add": "新增來源",
+        "matchBy": "比對方式",
+        "value": "值",
+        "confirm": "新增",
+        "cancel": "取消",
+        "remove": "移除 {type} {value}",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "叢集",
+          "namespace": "命名空間",
+          "workload": "工作負載或服務",
+          "stream_prefix": "串流名稱開頭為"
+        },
+        "placeholders": {
+          "cluster": "例如：叢集名稱",
+          "namespace": "例如：命名空間",
+          "workload": "例如：部署或服務名稱",
+          "stream_prefix": "例如：串流名稱的開頭"
+        },
+        "suggestion": "在過去 28 天內會發出 1 次值班通知 | 在過去 28 天內會發出 {count} 次值班通知",
+        "loading": "正在載入最近的來源…",
+        "suggestionsFailed": "無法載入最近的來源。您仍可輸入值。",
+        "noSuggestions": "沒有近期的發現可供建議。請輸入值。",
+        "errors": {
+          "empty": "請輸入值。",
+          "long": "請使用 256 個字元以內。",
+          "prefix": "請使用至少 3 個字元，以免此前綴比對到您大部分的串流。",
+          "duplicate": "此來源已在清單中。"
+        },
+        "cap": "您最多可以列出 100 個來源。請移除一個以新增另一個。"
+      }
     },
     "learning": {
       "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",

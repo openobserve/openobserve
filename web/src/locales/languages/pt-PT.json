@@ -14770,6 +14770,7 @@
       "servicenowPickSecret": "Selecione um segredo",
       "servicenowSecretRequired": "Selecione um segredo.",
       "servicenowUsernameColon": "O nome de utilizador não pode conter dois pontos (:).",
+      "servicenowSecretAlone": "Utilize apenas um segredo, sem qualquer outro texto.",
       "usernameRequired": "Nome de utilizador é obrigatório",
       "passwordRequired": "Palavra-passe é obrigatória",
       "emailRecipients": "Endereços de e-mail do destinatário",
@@ -17819,7 +17820,7 @@
       "modeWorkspace": "Favoritos",
       "workspace": {
         "emptyScratchpadTitle": "Ainda não tem favoritos",
-        "emptyScratchpadDesc": "Adicione métricas aos seus favoritos no Explore (a ★ num cartão) para coletá-las aqui. Quando quiser mantê-las, Converta num dashboard."
+        "emptyScratchpadDesc": "Adicione métricas aos seus favoritos em Explorar (a ★ num cartão) para as reunir aqui. Para as manter, converta-as num dashboard."
       },
       "railsAriaLabel": "Filtros de métricas",
       "filterByPrefix": "Filtrar por prefixo",
@@ -18512,6 +18513,63 @@
       "usageStreamHelp": "Escreve a utilização de {org} no seu próprio stream, que pode consultar.",
       "settingsUpdated": "Definições da organização atualizadas com sucesso",
       "settingsSaveError": "Erro ao guardar definições da organização"
+    },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "O que o AutoObserve pode fazer por conta própria nesta organização. Cada alteração é pré-visualizada e pode ser desfeita.",
+      "modeLabel": "Modo do AutoObserve",
+      "defaultTag": "Predefinido",
+      "modes": {
+        "advise": {
+          "label": "Aconselhar",
+          "sentence": "O AutoObserve diz-lhe o que vê e o que faria. Não altera nada, nem sequer um alerta temporário."
+        },
+        "ask": {
+          "label": "Perguntar",
+          "sentence": "O AutoObserve prepara cada passo e pergunta antes de cada alteração, com um toque."
+        },
+        "auto": {
+          "label": "Automático",
+          "sentence": "O AutoObserve mantém o seu sistema de alertas saudável por conta própria e informa-o, com a opção Desfazer, sobre: alertas temporários, ativação/desativação de incidentes, retenção de acionamentos ruidosos e correção da entrega de alertas. As alterações ao seu caminho de dados (pipelines, coletores) exigem que o AutoObserve esteja confiante e que uma pessoa diga sim. Tudo o que possa perder dados pergunta sempre."
+        },
+        "full": {
+          "label": "Piloto automático total",
+          "sentence": "O AutoObserve também altera o seu caminho de dados quando está confiante e a simulação decorre sem problemas. Tudo o que possa perder dados continua a perguntar."
+        }
+      },
+      "setBy": "Definido como {mode} por {name} em {date}.",
+      "changedElsewhere": "Alguém alterou o modo para {mode} enquanto estava a editar. Guarde novamente para o substituir ou escolha Descartar para manter o deles.",
+      "appliesOnResume": "Aplica-se quando as alterações forem retomadas.",
+      "noPermissionMode": "Precisa de permissão para alterar as definições da organização.",
+      "noPermissionPause": "Precisa de permissão para editar alertas para pausar o AutoObserve.",
+      "pauseHelp": "Interrompe imediatamente todas as alterações do AutoObserve. Os pedidos em aberto são retirados; as alterações já efetuadas mantêm a opção Desfazer.",
+      "pauseFromSlack": "Também pode pausar a partir de {product} com {command}.",
+      "pauseButton": "Pausar alterações",
+      "resumeButton": "Retomar alterações",
+      "pausedTitle": "As alterações do AutoObserve estão pausadas",
+      "pausedFrom": "Pausado por {name} em {date}, {time}, a partir de {source}. O AutoObserve continua a observar e a dizer-lhe o que vê; não altera nada até que alguém retome.",
+      "pausedThroughApi": "Pausado por {name} em {date}, {time}, através da API. O AutoObserve continua a observar e a dizer-lhe o que vê; não altera nada até que alguém retome.",
+      "pausedReason": "Motivo: {reason}",
+      "engineOff": "O AutoObserve está desativado para esta implementação.",
+      "spansRegions": "O AutoObserve não faz alterações enquanto esta implementação abranger várias regiões. O modo é guardado para cada região e aplica-se quando for executado numa.",
+      "loadFailed": "Não foi possível carregar a definição do AutoObserve.",
+      "saveFailed": "Não foi possível guardar a definição do AutoObserve. Tente novamente.",
+      "pausedToast": "Alterações do AutoObserve pausadas.",
+      "resumedToast": "Alterações do AutoObserve retomadas.",
+      "pauseDialog": {
+        "title": "Pausar as alterações do AutoObserve?",
+        "body": "O AutoObserve continua a observar e a informar, mas não altera nada até que alguém retome.",
+        "openAsks": "Não há pedidos em aberto. | 1 pedido em aberto será retirado. | {count} pedidos em aberto serão retirados.",
+        "applying": "{count} alteração em curso é interrompida após o alvo atual. | {count} alterações em curso são interrompidas após o alvo atual.",
+        "countsUnknown": "Os pedidos em aberto são retirados; uma alteração em curso é interrompida após o alvo atual.",
+        "reason": "Motivo (opcional)",
+        "confirm": "Pausar"
+      },
+      "resumeDialog": {
+        "title": "Retomar as alterações do AutoObserve?",
+        "body": "O AutoObserve volta ao modo {mode}: {sentence}",
+        "confirm": "Retomar"
+      }
     },
     "cipherKeysPage": {
       "subtitle": "Chaves de encriptação para campos sensíveis",
@@ -33505,7 +33563,42 @@
       "deniedDesc": "O acionamento é definido uma vez para toda a organização. Peça acesso a um administrador da organização.",
       "failedTitle": "Não foi possível carregar a definição de acionamento",
       "failedDesc": "Ocorreu um erro ao carregá-la. Tente novamente dentro de momentos.",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "sources": {
+        "title": "Fontes que nunca acionam",
+        "helper": "O AutoObserve continua a registar quando estas fontes param, caem ou sobem, mas nunca aciona ninguém por causa delas, e estas não aparecem como constatações. Utilize-o para telemetria de testes, pré-produção e portáteis.",
+        "empty": "Nenhuma fonte listada. O AutoObserve pode acionar por qualquer fonte.",
+        "add": "Adicionar fonte",
+        "matchBy": "Corresponder por",
+        "value": "Valor",
+        "confirm": "Adicionar",
+        "cancel": "Cancelar",
+        "remove": "Remover {type} {value}",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "Cluster",
+          "namespace": "Namespace",
+          "workload": "Carga de trabalho ou serviço",
+          "stream_prefix": "O nome do stream começa por"
+        },
+        "placeholders": {
+          "cluster": "p. ex., o nome de um cluster",
+          "namespace": "p. ex., um namespace",
+          "workload": "p. ex., o nome de uma implementação ou de um serviço",
+          "stream_prefix": "p. ex., o início do nome de um stream"
+        },
+        "suggestion": "Teria acionado uma vez nos últimos 28 dias | Teria acionado {count} vezes nos últimos 28 dias",
+        "loading": "A carregar fontes recentes…",
+        "suggestionsFailed": "Não foi possível carregar as fontes recentes. Ainda pode escrever um valor.",
+        "noSuggestions": "Não há deteções recentes para sugerir. Escreva um valor.",
+        "errors": {
+          "empty": "Introduza um valor.",
+          "long": "Utilize 256 caracteres ou menos.",
+          "prefix": "Utilize pelo menos 3 caracteres, para que o prefixo não corresponda à maioria dos seus streams.",
+          "duplicate": "Esta fonte já está na lista."
+        },
+        "cap": "Pode listar até 100 fontes. Remova uma para adicionar outra."
+      }
     },
     "learning": {
       "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",

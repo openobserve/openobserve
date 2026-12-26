@@ -14770,6 +14770,7 @@
       "servicenowPickSecret": "Choisir un secret",
       "servicenowSecretRequired": "Choisissez un secret.",
       "servicenowUsernameColon": "Le nom d'utilisateur ne peut pas contenir de deux-points (:).",
+      "servicenowSecretAlone": "Utilisez un secret seul, sans aucun autre texte.",
       "usernameRequired": "Le nom d'utilisateur est requis",
       "passwordRequired": "Le mot de passe est requis",
       "emailRecipients": "Adresses e-mail des destinataires",
@@ -17819,7 +17820,7 @@
       "modeWorkspace": "Favoris",
       "workspace": {
         "emptyScratchpadTitle": "Vous n'avez pas encore de favoris",
-        "emptyScratchpadDesc": "Ajoutez des métriques à vos favoris dans Explorer (l'étoile ★ sur une carte) pour les rassembler ici. Pour les conserver, convertissez-les en tableau de bord."
+        "emptyScratchpadDesc": "Ajoutez des métriques à vos favoris dans Explorer (la ★ sur une carte) pour les rassembler ici. Pour les conserver, convertissez-les en tableau de bord."
       },
       "railsAriaLabel": "Filtres de métriques",
       "filterByPrefix": "Filtrer par préfixe",
@@ -18512,6 +18513,63 @@
       "usageStreamHelp": "Écrit l'utilisation de {org} dans son propre flux, que vous pouvez interroger.",
       "settingsUpdated": "Paramètres de l'organisation mis à jour avec succès",
       "settingsSaveError": "Erreur lors de l'enregistrement des paramètres de l'organisation"
+    },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "Le niveau d'action autonome d'AutoObserve dans cette organisation. Chaque modification est prévisualisée et peut être annulée.",
+      "modeLabel": "Mode AutoObserve",
+      "defaultTag": "Par défaut",
+      "modes": {
+        "advise": {
+          "label": "Conseiller",
+          "sentence": "AutoObserve vous indique ce qu'il voit et ce qu'il ferait. Il ne modifie rien, pas même une alerte temporaire."
+        },
+        "ask": {
+          "label": "Demander",
+          "sentence": "AutoObserve prépare chaque étape et demande avant chaque modification, en un clic."
+        },
+        "auto": {
+          "label": "Auto",
+          "sentence": "AutoObserve maintient vos alertes en bonne santé de façon autonome et vous informe, avec Annuler : alertes temporaires, basculements d'incidents, mise en attente des notifications bruyantes, correction de la distribution des alertes. Les modifications de votre chemin de données (pipelines, collecteurs) nécessitent sa confiance et l'accord d'une personne. Tout ce qui pourrait entraîner une perte de données demande toujours."
+        },
+        "full": {
+          "label": "Pilote automatique complet",
+          "sentence": "AutoObserve modifie aussi votre chemin de données lorsqu'il est confiant et que la simulation est propre. Tout ce qui pourrait entraîner une perte de données demande toujours."
+        }
+      },
+      "setBy": "Défini sur {mode} par {name} le {date}.",
+      "changedElsewhere": "Quelqu'un a modifié le mode en {mode} pendant votre édition. Enregistrez à nouveau pour le remplacer, ou Abandonner pour garder le sien.",
+      "appliesOnResume": "S'applique à la reprise des modifications.",
+      "noPermissionMode": "Vous devez disposer de l'autorisation de modifier les paramètres de l'organisation.",
+      "noPermissionPause": "Vous devez disposer de l'autorisation de modifier les alertes pour mettre AutoObserve en pause.",
+      "pauseHelp": "Arrête immédiatement toute modification d'AutoObserve. Les demandes en cours sont retirées ; les modifications déjà effectuées conservent leur bouton Annuler.",
+      "pauseFromSlack": "Vous pouvez aussi mettre en pause depuis {product} avec {command}.",
+      "pauseButton": "Suspendre les modifications",
+      "resumeButton": "Reprendre les modifications",
+      "pausedTitle": "Les modifications d'AutoObserve sont en pause",
+      "pausedFrom": "Mises en pause par {name} le {date}, {time}, depuis {source}. AutoObserve continue de surveiller et de vous dire ce qu'il voit ; il ne change rien tant que personne ne reprend.",
+      "pausedThroughApi": "Mises en pause par {name} le {date}, {time}, via l'API. AutoObserve continue de surveiller et de vous dire ce qu'il voit ; il ne change rien tant que personne ne reprend.",
+      "pausedReason": "Raison : {reason}",
+      "engineOff": "AutoObserve est désactivé pour ce déploiement.",
+      "spansRegions": "AutoObserve n'effectue aucune modification tant que ce déploiement s'étend sur plusieurs régions. Le mode est enregistré pour chaque région et s'applique dès que le déploiement fonctionne dans une seule région.",
+      "loadFailed": "Impossible de charger le paramètre AutoObserve.",
+      "saveFailed": "Impossible d'enregistrer le paramètre AutoObserve. Réessayez.",
+      "pausedToast": "Modifications d'AutoObserve mises en pause.",
+      "resumedToast": "Modifications d'AutoObserve reprises.",
+      "pauseDialog": {
+        "title": "Mettre les modifications d'AutoObserve en pause ?",
+        "body": "AutoObserve continue d'observer et d'informer, mais ne modifie rien tant que quelqu'un ne reprend pas.",
+        "openAsks": "Aucune demande n'est ouverte. | 1 demande ouverte sera retirée. | {count} demandes ouvertes seront retirées.",
+        "applying": "{count} modification en cours s'arrête après sa cible actuelle. | {count} modifications en cours s'arrêtent après leur cible actuelle.",
+        "countsUnknown": "Les demandes ouvertes sont retirées ; une modification en cours s'arrête après sa cible actuelle.",
+        "reason": "Raison (facultative)",
+        "confirm": "Mettre en pause"
+      },
+      "resumeDialog": {
+        "title": "Reprendre les modifications d'AutoObserve ?",
+        "body": "AutoObserve revient à {mode} : {sentence}",
+        "confirm": "Reprendre"
+      }
     },
     "cipherKeysPage": {
       "subtitle": "Clés qui chiffrent et déchiffrent les valeurs de champs sensibles",
@@ -33505,7 +33563,42 @@
       "deniedDesc": "La notification se configure une seule fois pour toute l'organisation. Demandez l'accès à un administrateur de l'organisation.",
       "failedTitle": "Impossible de charger le paramètre de notification",
       "failedDesc": "Une erreur s'est produite lors du chargement. Réessayez dans un instant.",
-      "later": "Les autres destinataires qu'AutoObserve notifie, et son degré d'autonomie, seront définis ici dès que ces contrôles existeront."
+      "later": "Les autres destinataires qu'AutoObserve notifie, et son degré d'autonomie, seront définis ici dès que ces contrôles existeront.",
+      "sources": {
+        "title": "Sources qui ne notifient jamais",
+        "helper": "AutoObserve continue d'enregistrer quand ces sources s'arrêtent, chutent ou augmentent, mais ne notifie jamais personne à leur sujet, et elles n'apparaissent pas comme constats. Utilisez-le pour la télémétrie de test, de préproduction et des ordinateurs portables.",
+        "empty": "Aucune source répertoriée. AutoObserve peut notifier pour n'importe quelle source.",
+        "add": "Ajouter une source",
+        "matchBy": "Correspondance par",
+        "value": "Valeur",
+        "confirm": "Ajouter",
+        "cancel": "Annuler",
+        "remove": "Supprimer {type} {value}",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "Cluster",
+          "namespace": "Namespace",
+          "workload": "Charge de travail ou service",
+          "stream_prefix": "Le nom du flux commence par"
+        },
+        "placeholders": {
+          "cluster": "ex. un nom de cluster",
+          "namespace": "ex. un namespace",
+          "workload": "ex. un nom de déploiement ou de service",
+          "stream_prefix": "ex. le début d'un nom de flux"
+        },
+        "suggestion": "Aurait envoyé une notification au cours des 28 derniers jours | Aurait envoyé {count} notifications au cours des 28 derniers jours",
+        "loading": "Chargement des sources récentes…",
+        "suggestionsFailed": "Impossible de charger les sources récentes. Vous pouvez toujours saisir une valeur.",
+        "noSuggestions": "Aucun constat récent à suggérer. Saisissez une valeur.",
+        "errors": {
+          "empty": "Saisissez une valeur.",
+          "long": "Utilisez 256 caractères maximum.",
+          "prefix": "Utilisez au moins 3 caractères, pour que le préfixe ne corresponde pas à la plupart de vos flux.",
+          "duplicate": "Cette source figure déjà dans la liste."
+        },
+        "cap": "Vous pouvez lister jusqu'à 100 sources. Supprimez-en une pour en ajouter une autre."
+      }
     },
     "learning": {
       "line": "Apprentissage de {count} flux. Il sera prêt le {date} ; AutoObserve a besoin de {days} jours d'historique pour évaluer un flux. | Apprentissage de {count} flux. Le premier sera prêt le {date} ; AutoObserve a besoin de {days} jours d'historique pour évaluer un flux.",

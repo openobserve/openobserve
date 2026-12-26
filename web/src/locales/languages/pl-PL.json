@@ -14770,6 +14770,7 @@
       "servicenowPickSecret": "Wybierz sekret",
       "servicenowSecretRequired": "Wybierz sekret.",
       "servicenowUsernameColon": "Nazwa użytkownika nie może zawierać dwukropka (:).",
+      "servicenowSecretAlone": "Użyj jednego sekretu samodzielnie, bez żadnego innego tekstu.",
       "usernameRequired": "Nazwa użytkownika jest wymagana",
       "passwordRequired": "Hasło jest wymagane",
       "emailRecipients": "Adresy e-mail odbiorców",
@@ -17819,7 +17820,7 @@
       "modeWorkspace": "Ulubione",
       "workspace": {
         "emptyScratchpadTitle": "Nie masz jeszcze ulubionych",
-        "emptyScratchpadDesc": "Dodaj metryki do ulubionych w Eksploratorze (★ na karcie), aby je tutaj zebrać. Gdy chcesz je zachować, przekonwertuj na pulpit."
+        "emptyScratchpadDesc": "Dodaj metryki do ulubionych w widoku Explore (★ na karcie), aby zebrać je tutaj. Aby je zachować, przekonwertuj je na pulpit."
       },
       "railsAriaLabel": "Filtry metryk",
       "filterByPrefix": "Filtruj według prefiksu",
@@ -18512,6 +18513,63 @@
       "usageStreamHelp": "Zapisuje zużycie organizacji {org} w jej własnym strumieniu, który możesz odpytywać.",
       "settingsUpdated": "Ustawienia organizacji zaktualizowane pomyślnie",
       "settingsSaveError": "Błąd podczas zapisywania ustawień organizacji"
+    },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "Jak dużo AutoObserve może robić samodzielnie w tej organizacji. Każda zmiana jest wyświetlana w podglądzie i można ją cofnąć.",
+      "modeLabel": "Tryb AutoObserve",
+      "defaultTag": "Domyślny",
+      "modes": {
+        "advise": {
+          "label": "Doradzaj",
+          "sentence": "AutoObserve informuje, co widzi i co by zrobił. Nic nie zmienia, nawet tymczasowego alertu."
+        },
+        "ask": {
+          "label": "Pytaj",
+          "sentence": "AutoObserve przygotowuje każdy krok i pyta przed każdą zmianą, jednym dotknięciem."
+        },
+        "auto": {
+          "label": "Auto",
+          "sentence": "AutoObserve samodzielnie utrzymuje alerty w dobrej kondycji i informuje Cię, z opcją Cofnij, o: tymczasowych alertach, przełączaniu incydentów, wstrzymywaniu hałaśliwych wezwań i naprawianiu dostarczania alertów. Zmiany w ścieżce danych (potoki, kolektory) wymagają pewności AutoObserve i zgody człowieka. Wszystko, co mogłoby utracić dane, zawsze pyta."
+        },
+        "full": {
+          "label": "Pełny autopilot",
+          "sentence": "AutoObserve zmienia też Twoją ścieżkę danych, gdy ma pewność, a symulacja jest bez zarzutu. Wszystko, co mogłoby utracić dane, nadal pyta."
+        }
+      },
+      "setBy": "Ustawiono na {mode} przez {name} dnia {date}.",
+      "changedElsewhere": "Ktoś zmienił tryb na {mode}, podczas gdy edytowałeś. Zapisz ponownie, aby zastąpić tę zmianę, lub wybierz Odrzuć, aby zachować ich wersję.",
+      "appliesOnResume": "Obowiązuje po wznowieniu zmian.",
+      "noPermissionMode": "Potrzebujesz uprawnienia do zmiany ustawień organizacji.",
+      "noPermissionPause": "Potrzebujesz uprawnienia do edycji alertów, aby wstrzymać AutoObserve.",
+      "pauseHelp": "Natychmiast zatrzymuje wszystkie zmiany AutoObserve. Otwarte zapytania są wycofywane; już wprowadzone zmiany nadal mają opcję Cofnij.",
+      "pauseFromSlack": "Możesz też wstrzymać z poziomu {product} za pomocą {command}.",
+      "pauseButton": "Wstrzymaj zmiany",
+      "resumeButton": "Wznów zmiany",
+      "pausedTitle": "Zmiany AutoObserve są wstrzymane",
+      "pausedFrom": "Wstrzymane przez {name} dnia {date}, {time}, z {source}. AutoObserve nadal obserwuje i informuje, co widzi; nic nie zmienia, dopóki ktoś nie wznowi.",
+      "pausedThroughApi": "Wstrzymane przez {name} dnia {date}, {time}, przez API. AutoObserve nadal obserwuje i informuje, co widzi; nic nie zmienia, dopóki ktoś nie wznowi.",
+      "pausedReason": "Powód: {reason}",
+      "engineOff": "AutoObserve jest wyłączony w tym wdrożeniu.",
+      "spansRegions": "AutoObserve nie wprowadza zmian, dopóki to wdrożenie obejmuje wiele regionów. Tryb jest zapisywany dla każdego regionu i zacznie obowiązywać, gdy wdrożenie będzie działać w jednym regionie.",
+      "loadFailed": "Nie udało się wczytać ustawienia AutoObserve.",
+      "saveFailed": "Nie udało się zapisać ustawienia AutoObserve. Spróbuj ponownie.",
+      "pausedToast": "Zmiany AutoObserve wstrzymane.",
+      "resumedToast": "Zmiany AutoObserve wznowione.",
+      "pauseDialog": {
+        "title": "Wstrzymać zmiany AutoObserve?",
+        "body": "AutoObserve nadal obserwuje i informuje, ale nic nie zmienia, dopóki ktoś nie wznowi.",
+        "openAsks": "Brak otwartych zapytań. | 1 otwarte zapytanie zostanie wycofane. | {count} otwartych zapytań zostanie wycofanych.",
+        "applying": "{count} zmiana w toku zatrzyma się po osiągnięciu bieżącego celu. | {count} zmian w toku zatrzyma się po osiągnięciu bieżącego celu.",
+        "countsUnknown": "Otwarte zapytania są wycofywane; zmiana w toku zatrzyma się po osiągnięciu bieżącego celu.",
+        "reason": "Powód (opcjonalnie)",
+        "confirm": "Wstrzymaj"
+      },
+      "resumeDialog": {
+        "title": "Wznowić zmiany AutoObserve?",
+        "body": "AutoObserve wraca do trybu {mode}: {sentence}",
+        "confirm": "Wznów"
+      }
     },
     "cipherKeysPage": {
       "subtitle": "Klucze szyfrowania dla pól wrażliwych",
@@ -33505,7 +33563,42 @@
       "deniedDesc": "Wzywanie jest ustawiane raz dla całej organizacji. Poproś administratora organizacji o dostęp.",
       "failedTitle": "Nie udało się wczytać ustawienia wzywania",
       "failedDesc": "Coś poszło nie tak podczas wczytywania. Spróbuj ponownie za chwilę.",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "sources": {
+        "title": "Źródła, które nigdy nie wywołują wezwań",
+        "helper": "AutoObserve nadal rejestruje, gdy te źródła przestają działać, spadają lub rosną, ale nigdy nikogo za nie nie wzywa i nie pojawiają się one jako ustalenia. Użyj tego dla telemetrii testowej, ze środowisk staging i z laptopów.",
+        "empty": "Brak wymienionych źródeł. AutoObserve może wzywać w przypadku dowolnego źródła.",
+        "add": "Dodaj źródło",
+        "matchBy": "Dopasuj według",
+        "value": "Wartość",
+        "confirm": "Dodaj",
+        "cancel": "Anuluj",
+        "remove": "Usuń {type} {value}",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "Klaster",
+          "namespace": "Przestrzeń nazw",
+          "workload": "Obciążenie lub usługa",
+          "stream_prefix": "Nazwa strumienia zaczyna się od"
+        },
+        "placeholders": {
+          "cluster": "np. nazwa klastra",
+          "namespace": "np. przestrzeń nazw",
+          "workload": "np. nazwa wdrożenia lub usługi",
+          "stream_prefix": "np. początek nazwy strumienia"
+        },
+        "suggestion": "Wezwałoby raz w ciągu ostatnich 28 dni | Wezwałoby {count} razy w ciągu ostatnich 28 dni",
+        "loading": "Wczytywanie ostatnich źródeł…",
+        "suggestionsFailed": "Nie udało się wczytać ostatnich źródeł. Nadal możesz wpisać wartość.",
+        "noSuggestions": "Brak ostatnich wyników do zasugerowania. Wpisz wartość.",
+        "errors": {
+          "empty": "Wpisz wartość.",
+          "long": "Użyj maksymalnie 256 znaków.",
+          "prefix": "Użyj co najmniej 3 znaków, aby prefiks nie pasował do większości Twoich strumieni.",
+          "duplicate": "To źródło jest już na liście."
+        },
+        "cap": "Możesz wymienić maksymalnie 100 źródeł. Usuń jedno, aby dodać kolejne."
+      }
     },
     "learning": {
       "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",

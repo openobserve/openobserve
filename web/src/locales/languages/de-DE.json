@@ -14770,6 +14770,7 @@
       "servicenowPickSecret": "Geheimnis auswählen",
       "servicenowSecretRequired": "Wählen Sie ein Geheimnis.",
       "servicenowUsernameColon": "Der Benutzername darf keinen Doppelpunkt (:) enthalten.",
+      "servicenowSecretAlone": "Verwenden Sie ein Secret allein, ohne weiteren Text.",
       "usernameRequired": "Benutzername ist erforderlich",
       "passwordRequired": "Passwort ist erforderlich",
       "emailRecipients": "E-Mail-Adressen der Empfänger",
@@ -17819,7 +17820,7 @@
       "modeWorkspace": "Favoriten",
       "workspace": {
         "emptyScratchpadTitle": "Sie haben noch keine Favoriten",
-        "emptyScratchpadDesc": "Fügen Sie Metriken in Explore zu Ihren Favoriten hinzu (das ★ auf einer Karte), um sie hier zu sammeln. Wenn Sie sie behalten möchten, konvertieren Sie sie in ein Dashboard."
+        "emptyScratchpadDesc": "Fügen Sie Metriken in „Explore“ (der ★ auf einer Karte) zu Ihren Favoriten hinzu, um sie hier zu sammeln. Um sie zu behalten, wandeln Sie sie in ein Dashboard um."
       },
       "railsAriaLabel": "Metrikfilter",
       "filterByPrefix": "Nach Präfix filtern",
@@ -18512,6 +18513,63 @@
       "usageStreamHelp": "Schreibt die Nutzung von {org} in einen eigenen Stream, den Sie abfragen können.",
       "settingsUpdated": "Organisationseinstellungen erfolgreich aktualisiert.",
       "settingsSaveError": "Fehler beim Speichern der Organisationseinstellungen."
+    },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "Wie viel AutoObserve in dieser Organisation selbstständig tun darf. Jede Änderung wird in der Vorschau angezeigt und kann rückgängig gemacht werden.",
+      "modeLabel": "AutoObserve-Modus",
+      "defaultTag": "Standard",
+      "modes": {
+        "advise": {
+          "label": "Beraten",
+          "sentence": "AutoObserve teilt Ihnen mit, was es sieht und was es tun würde. Es ändert nichts, nicht einmal einen temporären Alarm."
+        },
+        "ask": {
+          "label": "Fragen",
+          "sentence": "AutoObserve bereitet jeden Schritt vor und fragt vor jeder Änderung – mit einem Tipp."
+        },
+        "auto": {
+          "label": "Auto",
+          "sentence": "AutoObserve hält Ihre Alarmierung selbstständig gesund und teilt Ihnen mit – mit Rückgängig-Option: temporäre Alarme, Vorfall-Umschaltungen, das Zurückhalten verrauschter Alarmierungen, das Beheben der Alarmzustellung. Änderungen an Ihrem Datenpfad (Pipelines, Collectors) erfordern sein Vertrauen und die Zustimmung einer Person. Alles, was Daten verlieren könnte, fragt immer nach."
+        },
+        "full": {
+          "label": "Vollständiger Autopilot",
+          "sentence": "AutoObserve ändert auch Ihren Datenpfad, wenn es sich sicher ist und die Simulation sauber ist. Alles, was Daten verlieren könnte, fragt weiterhin nach."
+        }
+      },
+      "setBy": "Gesetzt auf {mode} von {name} am {date}.",
+      "changedElsewhere": "Jemand hat den Modus während Ihrer Bearbeitung auf {mode} geändert. Speichern Sie erneut, um ihn zu ersetzen, oder verwerfen Sie, um den anderen zu behalten.",
+      "appliesOnResume": "Gilt, sobald Änderungen fortgesetzt werden.",
+      "noPermissionMode": "Sie benötigen die Berechtigung, um Organisationseinstellungen zu ändern.",
+      "noPermissionPause": "Sie benötigen die Berechtigung zum Bearbeiten von Alarmen, um AutoObserve zu pausieren.",
+      "pauseHelp": "Stoppt alle AutoObserve-Änderungen sofort. Offene Rückfragen werden zurückgezogen; bereits vorgenommene Änderungen behalten ihre Rückgängig-Option.",
+      "pauseFromSlack": "Sie können auch aus {product} mit {command} pausieren.",
+      "pauseButton": "Änderungen pausieren",
+      "resumeButton": "Änderungen fortsetzen",
+      "pausedTitle": "AutoObserve-Änderungen sind pausiert",
+      "pausedFrom": "Pausiert von {name} am {date}, {time}, aus {source}. AutoObserve beobachtet weiterhin und teilt Ihnen mit, was es sieht; es ändert nichts, bis jemand fortsetzt.",
+      "pausedThroughApi": "Pausiert von {name} am {date}, {time}, über die API. AutoObserve beobachtet weiterhin und teilt Ihnen mit, was es sieht; es ändert nichts, bis jemand fortsetzt.",
+      "pausedReason": "Grund: {reason}",
+      "engineOff": "AutoObserve ist für dieses Deployment deaktiviert.",
+      "spansRegions": "AutoObserve nimmt keine Änderungen vor, solange sich dieses Deployment über mehrere Regionen erstreckt. Der Modus wird für jede Region gespeichert und gilt, sobald es in einer Region läuft.",
+      "loadFailed": "Die AutoObserve-Einstellung konnte nicht geladen werden.",
+      "saveFailed": "Die AutoObserve-Einstellung konnte nicht gespeichert werden. Versuchen Sie es erneut.",
+      "pausedToast": "AutoObserve-Änderungen pausiert.",
+      "resumedToast": "AutoObserve-Änderungen fortgesetzt.",
+      "pauseDialog": {
+        "title": "AutoObserve-Änderungen pausieren?",
+        "body": "AutoObserve beobachtet und informiert weiterhin, ändert aber nichts, bis jemand fortsetzt.",
+        "openAsks": "Keine offenen Rückfragen. | 1 offene Rückfrage wird zurückgezogen. | {count} offene Rückfragen werden zurückgezogen.",
+        "applying": "{count} laufende Änderung endet nach ihrem aktuellen Ziel. | {count} laufende Änderungen enden nach ihrem aktuellen Ziel.",
+        "countsUnknown": "Offene Rückfragen werden zurückgezogen; eine laufende Änderung endet nach ihrem aktuellen Ziel.",
+        "reason": "Grund (optional)",
+        "confirm": "Pausieren"
+      },
+      "resumeDialog": {
+        "title": "AutoObserve-Änderungen fortsetzen?",
+        "body": "AutoObserve kehrt zu {mode} zurück: {sentence}",
+        "confirm": "Fortsetzen"
+      }
     },
     "cipherKeysPage": {
       "subtitle": "Schlüssel, die sensible Feldwerte verschlüsseln und entschlüsseln",
@@ -33505,7 +33563,42 @@
       "deniedDesc": "Die Alarmierung wird einmal für die gesamte Organisation festgelegt. Bitten Sie einen Organisationsadministrator um Zugriff.",
       "failedTitle": "Die Alarmierungseinstellung konnte nicht geladen werden",
       "failedDesc": "Beim Laden ist ein Fehler aufgetreten. Versuchen Sie es gleich noch einmal.",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "sources": {
+        "title": "Quellen, die nie alarmieren",
+        "helper": "AutoObserve zeichnet weiterhin auf, wenn diese Quellen stoppen, sinken oder steigen, alarmiert aber niemanden dafür, und sie erscheinen nicht als Befunde. Verwenden Sie es für Telemetrie von Tests, Staging und Laptops.",
+        "empty": "Keine Quellen aufgeführt. AutoObserve kann für jede Quelle alarmieren.",
+        "add": "Quelle hinzufügen",
+        "matchBy": "Abgleichen nach",
+        "value": "Wert",
+        "confirm": "Hinzufügen",
+        "cancel": "Abbrechen",
+        "remove": "{type} {value} entfernen",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "Cluster",
+          "namespace": "Namespace",
+          "workload": "Workload oder Dienst",
+          "stream_prefix": "Stream-Name beginnt mit"
+        },
+        "placeholders": {
+          "cluster": "z. B. ein Cluster-Name",
+          "namespace": "z. B. ein Namespace",
+          "workload": "z. B. ein Deployment- oder Dienstname",
+          "stream_prefix": "z. B. der Anfang eines Stream-Namens"
+        },
+        "suggestion": "Hätte in den letzten 28 Tagen einmal alarmiert | Hätte in den letzten 28 Tagen {count} Mal alarmiert",
+        "loading": "Aktuelle Quellen werden geladen…",
+        "suggestionsFailed": "Aktuelle Quellen konnten nicht geladen werden. Sie können trotzdem einen Wert eingeben.",
+        "noSuggestions": "Keine aktuellen Funde zum Vorschlagen. Geben Sie einen Wert ein.",
+        "errors": {
+          "empty": "Geben Sie einen Wert ein.",
+          "long": "Verwenden Sie höchstens 256 Zeichen.",
+          "prefix": "Verwenden Sie mindestens 3 Zeichen, damit das Präfix nicht die meisten Ihrer Streams trifft.",
+          "duplicate": "Diese Quelle ist bereits in der Liste."
+        },
+        "cap": "Sie können bis zu 100 Quellen auflisten. Entfernen Sie eine, um eine weitere hinzuzufügen."
+      }
     },
     "learning": {
       "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",

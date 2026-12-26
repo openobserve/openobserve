@@ -14770,6 +14770,7 @@
       "servicenowPickSecret": "选择密钥",
       "servicenowSecretRequired": "请选择密钥。",
       "servicenowUsernameColon": "用户名不能包含冒号 (:)。",
+      "servicenowSecretAlone": "单独使用一个密钥，不要包含其他文本。",
       "usernameRequired": "用户名是必填项",
       "passwordRequired": "密码是必填项",
       "emailRecipients": "收件人电子邮件地址",
@@ -17819,7 +17820,7 @@
       "modeWorkspace": "收藏夹",
       "workspace": {
         "emptyScratchpadTitle": "您还没有收藏",
-        "emptyScratchpadDesc": "在 Explore 中，将指标添加到收藏夹（卡片上的 ★）即可将它们收集到这里。若要保留它们，请转换为仪表板。"
+        "emptyScratchpadDesc": "在探索中将指标添加到收藏夹（卡片上的 ★），即可在此收集。若要保留它们，请将其转换为仪表盘。"
       },
       "railsAriaLabel": "指标过滤器",
       "filterByPrefix": "按前缀过滤",
@@ -18512,6 +18513,63 @@
       "usageStreamHelp": "将 {org} 的使用情况写入其独立的数据流，您可以对其查询。",
       "settingsUpdated": "组织设置更新成功",
       "settingsSaveError": "保存组织设置时出错"
+    },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "AutoObserve 在此组织中可自主执行的程度。每项更改都会先预览，并且可以撤销。",
+      "modeLabel": "AutoObserve 模式",
+      "defaultTag": "默认",
+      "modes": {
+        "advise": {
+          "label": "建议",
+          "sentence": "AutoObserve 会告知您它看到了什么以及它打算做什么。它不会做任何更改，甚至不会创建临时告警。"
+        },
+        "ask": {
+          "label": "询问",
+          "sentence": "AutoObserve 会准备好每一步，并在每次更改前询问您，只需点一下即可。"
+        },
+        "auto": {
+          "label": "自动",
+          "sentence": "AutoObserve 会自主保持您的告警处于健康状态，并告知您，且支持撤销：临时告警、事件开关、暂缓嘈杂的呼叫、修复告警投递。对数据路径（流水线、采集器）的更改需要它确信并获得人员同意。任何可能导致数据丢失的操作都会先询问。"
+        },
+        "full": {
+          "label": "完全自动驾驶",
+          "sentence": "当 AutoObserve 确信且模拟结果无误时，它还会更改您的数据路径。任何可能导致数据丢失的操作仍会先询问。"
+        }
+      },
+      "setBy": "由 {name} 于 {date} 设置为 {mode}。",
+      "changedElsewhere": "在您编辑期间，有人将模式更改为 {mode}。请再次保存以替换该设置，或选择“放弃”以保留对方的设置。",
+      "appliesOnResume": "恢复更改时生效。",
+      "noPermissionMode": "您需要更改组织设置的权限。",
+      "noPermissionPause": "您需要编辑告警的权限才能暂停 AutoObserve。",
+      "pauseHelp": "立即停止所有 AutoObserve 更改。待处理的询问会被撤回；已做出的更改仍可撤销。",
+      "pauseFromSlack": "您也可以在 {product} 中使用 {command} 暂停。",
+      "pauseButton": "暂停更改",
+      "resumeButton": "恢复更改",
+      "pausedTitle": "AutoObserve 更改已暂停",
+      "pausedFrom": "由 {name} 于 {date} {time} 从 {source} 暂停。AutoObserve 仍会监视并告知您它所看到的内容；在有人恢复之前，它不会做任何更改。",
+      "pausedThroughApi": "由 {name} 于 {date} {time} 通过 API 暂停。AutoObserve 仍会监视并告知您它所看到的内容；在有人恢复之前，它不会做任何更改。",
+      "pausedReason": "原因：{reason}",
+      "engineOff": "此部署已关闭 AutoObserve。",
+      "spansRegions": "此部署跨区域时，AutoObserve 不会进行更改。该模式会为每个区域保存，并在部署于单个区域运行时生效。",
+      "loadFailed": "无法加载 AutoObserve 设置。",
+      "saveFailed": "无法保存 AutoObserve 设置。请重试。",
+      "pausedToast": "AutoObserve 更改已暂停。",
+      "resumedToast": "AutoObserve 更改已恢复。",
+      "pauseDialog": {
+        "title": "暂停 AutoObserve 更改？",
+        "body": "AutoObserve 会继续监视并告知，但在有人恢复之前不会做任何更改。",
+        "openAsks": "没有待处理的询问。 | 1 个待处理的询问将被撤回。 | {count} 个待处理的询问将被撤回。",
+        "applying": "{count} 项进行中的更改会在完成当前目标后停止。 | {count} 项进行中的更改会在完成当前目标后停止。",
+        "countsUnknown": "待处理的询问将被撤回；进行中的更改会在完成当前目标后停止。",
+        "reason": "原因（可选）",
+        "confirm": "暂停"
+      },
+      "resumeDialog": {
+        "title": "恢复 AutoObserve 更改？",
+        "body": "AutoObserve 将恢复为 {mode}：{sentence}",
+        "confirm": "恢复"
+      }
     },
     "cipherKeysPage": {
       "subtitle": "用于加密和解密敏感字段值的密钥",
@@ -33505,7 +33563,42 @@
       "deniedDesc": "呼叫设置对整个组织统一配置。请联系组织管理员获取访问权限。",
       "failedTitle": "无法加载呼叫设置",
       "failedDesc": "加载时出现问题。请稍后重试。",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "sources": {
+        "title": "从不触发呼叫的来源",
+        "helper": "AutoObserve 仍会记录这些来源何时停止、下降或上升，但从不会因它们呼叫任何人，它们也不会显示为发现项。可用于测试、预发布和笔记本电脑遥测。",
+        "empty": "未列出任何来源。AutoObserve 可以为任何来源触发呼叫。",
+        "add": "添加来源",
+        "matchBy": "匹配依据",
+        "value": "值",
+        "confirm": "添加",
+        "cancel": "取消",
+        "remove": "移除 {type} {value}",
+        "group": "{type}（{count}）",
+        "types": {
+          "cluster": "集群",
+          "namespace": "命名空间",
+          "workload": "工作负载或服务",
+          "stream_prefix": "数据流名称以此开头"
+        },
+        "placeholders": {
+          "cluster": "例如：集群名称",
+          "namespace": "例如：命名空间",
+          "workload": "例如：部署或服务名称",
+          "stream_prefix": "例如：数据流名称的开头部分"
+        },
+        "suggestion": "过去 28 天内会触发 1 次呼叫 | 过去 28 天内会触发 {count} 次呼叫",
+        "loading": "正在加载最近的来源…",
+        "suggestionsFailed": "无法加载最近的来源。您仍可输入值。",
+        "noSuggestions": "没有可推荐的最近发现项。请输入一个值。",
+        "errors": {
+          "empty": "请输入一个值。",
+          "long": "请使用不超过 256 个字符。",
+          "prefix": "请至少使用 3 个字符，以免该前缀匹配到您的大多数数据流。",
+          "duplicate": "该来源已在列表中。"
+        },
+        "cap": "最多可列出 100 个来源。请移除一个后再添加。"
+      }
     },
     "learning": {
       "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",

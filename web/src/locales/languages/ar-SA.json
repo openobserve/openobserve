@@ -14770,6 +14770,7 @@
       "servicenowPickSecret": "اختر سرًا",
       "servicenowSecretRequired": "اختر سرًا.",
       "servicenowUsernameColon": "لا يمكن أن يحتوي اسم المستخدم على النقطتين (:).",
+      "servicenowSecretAlone": "استخدم سرًا واحدًا بمفرده، دون أي نص آخر.",
       "usernameRequired": "اسم المستخدم مطلوب",
       "passwordRequired": "كلمة المرور مطلوبة",
       "emailRecipients": "عناوين البريد الإلكتروني للمستلمين",
@@ -17819,7 +17820,7 @@
       "modeWorkspace": "المفضلة",
       "workspace": {
         "emptyScratchpadTitle": "ليس لديك مفضلات بعد",
-        "emptyScratchpadDesc": "أضف مقاييس إلى مفضلاتك في Explore (الموجودة ★ على البطاقة) لجمعها هنا. عندما تريد الاحتفاظ بها، قم بالتحويل إلى لوحة معلومات."
+        "emptyScratchpadDesc": "أضف المقاييس إلى مفضلاتك في Explore (الرمز ★ على البطاقة) لتجمعها هنا. للاحتفاظ بها، حوّلها إلى لوحة معلومات."
       },
       "railsAriaLabel": "فلاتر مترية",
       "filterByPrefix": "التصفية بالبادئة",
@@ -18512,6 +18513,63 @@
       "usageStreamHelp": "يكتب استخدام {org} إلى تدفقه الخاص، والذي يمكنك الاستعلام عنه.",
       "settingsUpdated": "تم تحديث إعدادات المؤسسة بنجاح",
       "settingsSaveError": "إعدادات المؤسسة في حفظ الخطأ"
+    },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "مقدار ما يُسمح لـ AutoObserve بفعله بمفرده في هذه المؤسسة. تتم معاينة كل تغيير ويمكن التراجع عنه.",
+      "modeLabel": "وضع AutoObserve",
+      "defaultTag": "افتراضي",
+      "modes": {
+        "advise": {
+          "label": "إرشاد",
+          "sentence": "يخبرك AutoObserve بما يراه وما سيفعله. لا يغيّر شيئًا، ولا حتى تنبيهًا مؤقتًا."
+        },
+        "ask": {
+          "label": "استئذان",
+          "sentence": "يهيّئ AutoObserve كل خطوة ويسألك قبل كل تغيير، بنقرة واحدة."
+        },
+        "auto": {
+          "label": "تلقائي",
+          "sentence": "يبقي AutoObserve نظام التنبيهات لديك سليمًا بمفرده ويخبرك، مع إمكانية التراجع: تنبيهات مؤقتة، تبديل الحوادث، تعليق الاستدعاءات المزعجة، إصلاح تسليم التنبيهات. تحتاج التغييرات على مسار البيانات لديك (مسارات المعالجة، والمجمعات) إلى ثقته وموافقة شخص. أي شيء قد يؤدي إلى فقدان البيانات يطلب الموافقة دائمًا."
+        },
+        "full": {
+          "label": "الطيار الآلي الكامل",
+          "sentence": "يغيّر AutoObserve أيضًا مسار البيانات لديك عندما يكون واثقًا وتكون المحاكاة سليمة. وأي شيء قد يؤدي إلى فقدان البيانات لا يزال يطلب الموافقة."
+        }
+      },
+      "setBy": "تم الضبط على {mode} بواسطة {name} في {date}.",
+      "changedElsewhere": "قام شخص ما بتغيير الوضع إلى {mode} أثناء تحريرك. احفظ مرة أخرى للاستبدال، أو اختر تجاهل للاحتفاظ بتغييرهم.",
+      "appliesOnResume": "يُطبَّق عند استئناف التغييرات.",
+      "noPermissionMode": "تحتاج إلى إذن لتغيير إعدادات المؤسسة.",
+      "noPermissionPause": "تحتاج إلى إذن لتحرير التنبيهات لإيقاف AutoObserve مؤقتًا.",
+      "pauseHelp": "يوقف كل تغييرات AutoObserve دفعة واحدة. تُسحب طلبات الموافقة المفتوحة؛ وتحتفظ التغييرات التي أُجريت بالفعل بخيار التراجع.",
+      "pauseFromSlack": "يمكنك أيضًا الإيقاف المؤقت من {product} عبر {command}.",
+      "pauseButton": "إيقاف التغييرات مؤقتًا",
+      "resumeButton": "استئناف التغييرات",
+      "pausedTitle": "تغييرات AutoObserve متوقفة مؤقتًا",
+      "pausedFrom": "تم الإيقاف المؤقت بواسطة {name} في {date}، {time}، من {source}. لا يزال AutoObserve يراقب ويخبرك بما يراه؛ ولا يغيّر شيئًا حتى يستأنف شخص ما.",
+      "pausedThroughApi": "تم الإيقاف المؤقت بواسطة {name} في {date}، {time}، عبر API. لا يزال AutoObserve يراقب ويخبرك بما يراه؛ ولا يغيّر شيئًا حتى يستأنف شخص ما.",
+      "pausedReason": "السبب: {reason}",
+      "engineOff": "AutoObserve معطّل في هذا النشر.",
+      "spansRegions": "لا يجري AutoObserve تغييرات عندما يمتد هذا النشر عبر عدة مناطق. يُحفظ الوضع لكل منطقة ويُطبّق بمجرد تشغيله في منطقة واحدة.",
+      "loadFailed": "تعذّر تحميل إعداد AutoObserve.",
+      "saveFailed": "تعذّر حفظ إعداد AutoObserve. حاول مرة أخرى.",
+      "pausedToast": "تم إيقاف تغييرات AutoObserve مؤقتًا.",
+      "resumedToast": "تم استئناف تغييرات AutoObserve.",
+      "pauseDialog": {
+        "title": "إيقاف تغييرات AutoObserve مؤقتًا؟",
+        "body": "يواصل AutoObserve المراقبة والإبلاغ، لكنه لا يغيّر شيئًا حتى يستأنف شخص ما.",
+        "openAsks": "لا توجد طلبات موافقة مفتوحة. | سيُسحب طلب موافقة مفتوح واحد. | ستُسحب {count} طلبات موافقة مفتوحة.",
+        "applying": "يتوقف {count} تغيير قيد التنفيذ بعد هدفه الحالي. | تتوقف {count} تغييرات قيد التنفيذ بعد أهدافها الحالية.",
+        "countsUnknown": "تُسحب طلبات الموافقة المفتوحة؛ ويتوقف التغيير قيد التنفيذ بعد هدفه الحالي.",
+        "reason": "السبب (اختياري)",
+        "confirm": "إيقاف مؤقت"
+      },
+      "resumeDialog": {
+        "title": "استئناف تغييرات AutoObserve؟",
+        "body": "يعود AutoObserve إلى {mode}: {sentence}",
+        "confirm": "استئناف"
+      }
     },
     "cipherKeysPage": {
       "subtitle": "مفاتيح تشفّر قيم الحقول الحساسة وتفك تشفيرها",
@@ -33505,7 +33563,42 @@
       "deniedDesc": "يُضبط الاستدعاء مرة واحدة للمؤسسة بأكملها. اطلب الوصول من مسؤول المؤسسة.",
       "failedTitle": "تعذّر تحميل إعداد الاستدعاء",
       "failedDesc": "حدث خطأ أثناء تحميله. أعد المحاولة بعد لحظة.",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "sources": {
+        "title": "المصادر التي لا ترسل نداءات أبدًا",
+        "helper": "لا يزال AutoObserve يسجّل متى تتوقف هذه المصادر أو تنخفض أو ترتفع، لكنه لا يرسل نداءات لأي شخص بشأنها، ولا تظهر كنتائج. استخدمه للبيانات التتبعية الخاصة بالاختبار والتجهيز والحواسيب المحمولة.",
+        "empty": "لا توجد مصادر مدرجة. يمكن لـ AutoObserve إرسال نداءات لأي مصدر.",
+        "add": "إضافة مصدر",
+        "matchBy": "المطابقة حسب",
+        "value": "القيمة",
+        "confirm": "إضافة",
+        "cancel": "إلغاء",
+        "remove": "إزالة {type} {value}",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "العنقود",
+          "namespace": "مساحة الاسم",
+          "workload": "حمل العمل أو الخدمة",
+          "stream_prefix": "اسم التدفق يبدأ بـ"
+        },
+        "placeholders": {
+          "cluster": "مثل اسم العنقود",
+          "namespace": "مثل مساحة اسم",
+          "workload": "مثل اسم نشر أو خدمة",
+          "stream_prefix": "مثل بداية اسم التدفق"
+        },
+        "suggestion": "كان سيستدعي مرة واحدة خلال آخر 28 يومًا | كان سيستدعي {count} مرات خلال آخر 28 يومًا",
+        "loading": "جارٍ تحميل المصادر الأخيرة…",
+        "suggestionsFailed": "تعذّر تحميل المصادر الأخيرة. لا يزال بإمكانك كتابة قيمة.",
+        "noSuggestions": "لا توجد نتائج حديثة للاقتراح. اكتب قيمة.",
+        "errors": {
+          "empty": "أدخل قيمة.",
+          "long": "استخدم 256 حرفًا أو أقل.",
+          "prefix": "استخدم 3 أحرف على الأقل، حتى لا تطابق البادئة معظم تدفقاتك.",
+          "duplicate": "هذا المصدر موجود بالفعل في القائمة."
+        },
+        "cap": "يمكنك إدراج ما يصل إلى 100 مصدر. أزل مصدرًا لإضافة آخر."
+      }
     },
     "learning": {
       "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",

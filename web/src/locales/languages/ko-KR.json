@@ -14770,6 +14770,7 @@
       "servicenowPickSecret": "시크릿 선택",
       "servicenowSecretRequired": "시크릿을 선택하세요.",
       "servicenowUsernameColon": "사용자 이름에는 콜론(:)을 포함할 수 없습니다.",
+      "servicenowSecretAlone": "다른 텍스트 없이 시크릿 하나만 단독으로 사용하세요.",
       "usernameRequired": "사용자 이름이 필요합니다.",
       "passwordRequired": "비밀번호가 필요합니다.",
       "emailRecipients": "수신자 이메일 주소",
@@ -17819,7 +17820,7 @@
       "modeWorkspace": "즐겨찾기",
       "workspace": {
         "emptyScratchpadTitle": "아직 즐겨찾기가 없습니다",
-        "emptyScratchpadDesc": "Explore에서 메트릭을 즐겨찾기에 추가하면(카드의 ★) 여기에 수집됩니다. 유지하려면 대시보드로 변환하세요."
+        "emptyScratchpadDesc": "Explore에서 카드의 ★를 눌러 메트릭을 즐겨찾기에 추가하면 여기에 모입니다. 보관하려면 대시보드로 변환하세요."
       },
       "railsAriaLabel": "메트릭 필터",
       "filterByPrefix": "접두사로 필터",
@@ -18512,6 +18513,63 @@
       "usageStreamHelp": "{org}의 사용량을 자체 스트림에 기록하며, 이 스트림을 쿼리할 수 있습니다.",
       "settingsUpdated": "조직 설정이 성공적으로 업데이트되었습니다.",
       "settingsSaveError": "조직 설정 저장 중 오류가 발생했습니다."
+    },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "이 조직에서 AutoObserve가 자체적으로 할 수 있는 범위입니다. 모든 변경은 미리 보여 주며 되돌릴 수 있습니다.",
+      "modeLabel": "AutoObserve 모드",
+      "defaultTag": "기본",
+      "modes": {
+        "advise": {
+          "label": "조언",
+          "sentence": "AutoObserve는 무엇을 보고 있는지, 무엇을 하려는지 알려 줍니다. 임시 알림조차 변경하지 않습니다."
+        },
+        "ask": {
+          "label": "요청",
+          "sentence": "AutoObserve는 모든 단계를 준비하고 각 변경 전에 탭 한 번으로 확인을 요청합니다."
+        },
+        "auto": {
+          "label": "자동",
+          "sentence": "AutoObserve는 알림 상태를 자체적으로 건강하게 유지하고, 실행 취소와 함께 알려 줍니다: 임시 알림, 인시던트 토글, 시끄러운 호출 보류, 알림 전달 수정. 데이터 경로(파이프라인, 수집기) 변경에는 AutoObserve의 확신과 사람의 승인이 필요합니다. 데이터를 잃을 수 있는 모든 작업은 항상 확인을 요청합니다."
+        },
+        "full": {
+          "label": "전체 자동 조종",
+          "sentence": "AutoObserve는 확신이 있고 시뮬레이션 결과가 깨끗할 때 데이터 경로도 변경합니다. 데이터를 잃을 수 있는 작업은 여전히 확인을 요청합니다."
+        }
+      },
+      "setBy": "{date}에 {name}님이 {mode} 모드로 설정했습니다.",
+      "changedElsewhere": "편집하는 동안 다른 사람이 모드를 {mode}로 변경했습니다. 덮어쓰려면 다시 저장하고, 상대의 변경을 유지하려면 버리세요.",
+      "appliesOnResume": "변경이 재개되면 적용됩니다.",
+      "noPermissionMode": "조직 설정을 변경할 권한이 필요합니다.",
+      "noPermissionPause": "AutoObserve를 일시 중지하려면 알림을 편집할 권한이 필요합니다.",
+      "pauseHelp": "모든 AutoObserve 변경을 즉시 중지합니다. 열려 있는 요청은 철회되며, 이미 적용된 변경은 실행 취소할 수 있습니다.",
+      "pauseFromSlack": "{product}에서 {command}로 일시 중지할 수도 있습니다.",
+      "pauseButton": "변경 일시 중지",
+      "resumeButton": "변경 재개",
+      "pausedTitle": "AutoObserve 변경이 일시 중지됨",
+      "pausedFrom": "{date}, {time}에 {source}에서 {name}님이 일시 중지했습니다. AutoObserve는 계속 관찰하고 보이는 내용을 알려 주지만, 누군가 재개할 때까지 아무것도 변경하지 않습니다.",
+      "pausedThroughApi": "{name}님이 {date}, {time}에 API를 통해 일시 중지했습니다. AutoObserve는 계속 관찰하고 보이는 내용을 알려 주지만, 누군가 재개할 때까지 아무것도 변경하지 않습니다.",
+      "pausedReason": "사유: {reason}",
+      "engineOff": "이 배포에서는 AutoObserve가 꺼져 있습니다.",
+      "spansRegions": "이 배포가 여러 리전에 걸쳐 있는 동안 AutoObserve는 변경하지 않습니다. 모드는 모든 리전에 저장되며, 한 리전에서 실행되면 적용됩니다.",
+      "loadFailed": "AutoObserve 설정을 불러오지 못했습니다.",
+      "saveFailed": "AutoObserve 설정을 저장하지 못했습니다. 다시 시도하세요.",
+      "pausedToast": "AutoObserve 변경이 일시 중지되었습니다.",
+      "resumedToast": "AutoObserve 변경이 재개되었습니다.",
+      "pauseDialog": {
+        "title": "AutoObserve 변경을 일시 중지할까요?",
+        "body": "AutoObserve는 계속 관찰하고 알려 주지만, 누군가 재개할 때까지 아무것도 변경하지 않습니다.",
+        "openAsks": "열려 있는 요청이 없습니다. | 열려 있는 요청 1개가 철회됩니다. | 열려 있는 요청 {count}개가 철회됩니다.",
+        "applying": "{count}개의 진행 중인 변경이 현재 대상 이후 중지됩니다. | {count}개의 진행 중인 변경이 현재 대상 이후 중지됩니다.",
+        "countsUnknown": "열려 있는 요청은 철회되며, 진행 중인 변경은 현재 대상 이후 중지됩니다.",
+        "reason": "사유(선택 사항)",
+        "confirm": "일시 중지"
+      },
+      "resumeDialog": {
+        "title": "AutoObserve 변경을 재개할까요?",
+        "body": "AutoObserve가 {mode} 모드로 돌아갑니다: {sentence}",
+        "confirm": "재개"
+      }
     },
     "cipherKeysPage": {
       "subtitle": "민감한 필드용 암호화 키",
@@ -33505,7 +33563,42 @@
       "deniedDesc": "호출은 조직 전체에 한 번 설정됩니다. 조직 관리자에게 액세스를 요청하세요.",
       "failedTitle": "호출 설정을 불러오지 못했습니다",
       "failedDesc": "불러오는 중 문제가 발생했습니다. 잠시 후 다시 시도하세요.",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "sources": {
+        "title": "절대 호출하지 않는 소스",
+        "helper": "AutoObserve는 이러한 소스가 중지, 하락 또는 상승할 때 계속 기록하지만, 해당 소스에 대해서는 누구에게도 호출하지 않으며 발견 항목으로 표시되지 않습니다. 테스트, 스테이징 및 노트북 텔레메트리에 사용하세요.",
+        "empty": "나열된 소스가 없습니다. AutoObserve는 모든 소스에 대해 호출할 수 있습니다.",
+        "add": "소스 추가",
+        "matchBy": "일치 기준",
+        "value": "값",
+        "confirm": "추가",
+        "cancel": "취소",
+        "remove": "{type} {value} 제거",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "클러스터",
+          "namespace": "네임스페이스",
+          "workload": "워크로드 또는 서비스",
+          "stream_prefix": "스트림 이름 시작 문자"
+        },
+        "placeholders": {
+          "cluster": "예: 클러스터 이름",
+          "namespace": "예: 네임스페이스",
+          "workload": "예: 디플로이먼트 또는 서비스 이름",
+          "stream_prefix": "예: 스트림 이름의 시작 부분"
+        },
+        "suggestion": "지난 28일 동안 한 번 호출되었을 것입니다 | 지난 28일 동안 {count}번 호출되었을 것입니다",
+        "loading": "최근 소스 불러오는 중…",
+        "suggestionsFailed": "최근 소스를 불러오지 못했습니다. 값을 직접 입력할 수 있습니다.",
+        "noSuggestions": "제안할 최근 결과가 없습니다. 값을 입력하세요.",
+        "errors": {
+          "empty": "값을 입력하세요.",
+          "long": "256자 이하로 입력하세요.",
+          "prefix": "대부분의 스트림과 일치하지 않도록 3자 이상 입력하세요.",
+          "duplicate": "이 소스는 이미 목록에 있습니다."
+        },
+        "cap": "소스는 최대 100개까지 나열할 수 있습니다. 다른 소스를 추가하려면 하나를 제거하세요."
+      }
     },
     "learning": {
       "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",

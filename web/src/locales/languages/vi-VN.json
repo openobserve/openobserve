@@ -14770,6 +14770,7 @@
       "servicenowPickSecret": "Chọn một secret",
       "servicenowSecretRequired": "Chọn một secret.",
       "servicenowUsernameColon": "Tên người dùng không được chứa dấu hai chấm (:).",
+      "servicenowSecretAlone": "Hãy dùng một secret riêng lẻ, không kèm văn bản nào khác.",
       "usernameRequired": "Tên người dùng là bắt buộc",
       "passwordRequired": "Mật khẩu là bắt buộc",
       "emailRecipients": "Địa chỉ email người nhận",
@@ -17819,7 +17820,7 @@
       "modeWorkspace": "Yêu thích",
       "workspace": {
         "emptyScratchpadTitle": "Bạn chưa có mục yêu thích nào",
-        "emptyScratchpadDesc": "Thêm chỉ số vào mục yêu thích của bạn trong Explore (dấu ★ trên thẻ) để thu thập chúng ở đây. Khi bạn muốn giữ chúng, hãy Chuyển đổi thành bảng điều khiển."
+        "emptyScratchpadDesc": "Thêm chỉ số vào mục yêu thích trong Khám phá (dấu ★ trên thẻ) để gom chúng vào đây. Để giữ chúng, hãy chuyển chúng thành bảng điều khiển."
       },
       "railsAriaLabel": "Bộ lọc chỉ số",
       "filterByPrefix": "Lọc theo tiền tố",
@@ -18512,6 +18513,63 @@
       "usageStreamHelp": "Ghi mức sử dụng của {org} vào stream riêng của nó, mà bạn có thể truy vấn.",
       "settingsUpdated": "Đã cập nhật cài đặt tổ chức thành công",
       "settingsSaveError": "Lỗi khi lưu cài đặt tổ chức"
+    },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "Mức độ AutoObserve được phép tự thực hiện trong tổ chức này. Mọi thay đổi đều được xem trước và có thể hoàn tác.",
+      "modeLabel": "Chế độ AutoObserve",
+      "defaultTag": "Mặc định",
+      "modes": {
+        "advise": {
+          "label": "Tư vấn",
+          "sentence": "AutoObserve cho bạn biết những gì nó thấy và những gì nó sẽ làm. Nó không thay đổi gì, kể cả cảnh báo tạm thời."
+        },
+        "ask": {
+          "label": "Hỏi",
+          "sentence": "AutoObserve chuẩn bị mọi bước và hỏi trước mỗi thay đổi, chỉ một lần nhấn."
+        },
+        "auto": {
+          "label": "Tự động",
+          "sentence": "AutoObserve tự duy trì hoạt động cảnh báo của bạn và thông báo cho bạn, kèm Hoàn tác: cảnh báo tạm thời, bật/tắt sự cố, tạm giữ các thông báo trực gây nhiễu, khắc phục việc gửi cảnh báo. Các thay đổi đối với đường dữ liệu của bạn (pipeline, bộ thu thập) cần độ tin cậy của nó và sự đồng ý của con người. Bất cứ điều gì có thể làm mất dữ liệu luôn hỏi."
+        },
+        "full": {
+          "label": "Tự động hoàn toàn",
+          "sentence": "AutoObserve cũng thay đổi đường dữ liệu của bạn khi nó tự tin và mô phỏng không có lỗi. Bất cứ điều gì có thể làm mất dữ liệu vẫn sẽ hỏi."
+        }
+      },
+      "setBy": "Được đặt thành {mode} bởi {name} vào {date}.",
+      "changedElsewhere": "Ai đó đã thay đổi chế độ thành {mode} trong khi bạn đang chỉnh sửa. Hãy lưu lại để thay thế, hoặc Hủy bỏ để giữ lựa chọn của họ.",
+      "appliesOnResume": "Có hiệu lực khi các thay đổi được tiếp tục.",
+      "noPermissionMode": "Bạn cần quyền để thay đổi cài đặt tổ chức.",
+      "noPermissionPause": "Bạn cần quyền chỉnh sửa cảnh báo để tạm dừng AutoObserve.",
+      "pauseHelp": "Dừng mọi thay đổi của AutoObserve ngay lập tức. Các yêu cầu đang mở sẽ bị rút lại; các thay đổi đã thực hiện vẫn giữ Hoàn tác.",
+      "pauseFromSlack": "Bạn cũng có thể tạm dừng từ {product} bằng {command}.",
+      "pauseButton": "Tạm dừng thay đổi",
+      "resumeButton": "Tiếp tục thay đổi",
+      "pausedTitle": "Các thay đổi của AutoObserve đã bị tạm dừng",
+      "pausedFrom": "Được tạm dừng bởi {name} vào {date}, {time}, từ {source}. AutoObserve vẫn theo dõi và thông báo những gì nó thấy; nó không thay đổi gì cho đến khi có người tiếp tục.",
+      "pausedThroughApi": "Được tạm dừng bởi {name} vào {date}, {time}, qua API. AutoObserve vẫn theo dõi và thông báo những gì nó thấy; nó không thay đổi gì cho đến khi có người tiếp tục.",
+      "pausedReason": "Lý do: {reason}",
+      "engineOff": "AutoObserve đã bị tắt cho triển khai này.",
+      "spansRegions": "AutoObserve không thực hiện thay đổi khi triển khai này trải rộng nhiều vùng. Chế độ được lưu cho mọi vùng và sẽ có hiệu lực khi nó chạy trong một vùng.",
+      "loadFailed": "Không thể tải cài đặt AutoObserve.",
+      "saveFailed": "Không thể lưu cài đặt AutoObserve. Hãy thử lại.",
+      "pausedToast": "Đã tạm dừng các thay đổi của AutoObserve.",
+      "resumedToast": "Đã tiếp tục các thay đổi của AutoObserve.",
+      "pauseDialog": {
+        "title": "Tạm dừng các thay đổi của AutoObserve?",
+        "body": "AutoObserve tiếp tục theo dõi và thông báo, nhưng không thay đổi gì cho đến khi có người tiếp tục.",
+        "openAsks": "Không có yêu cầu nào đang mở. | 1 yêu cầu đang mở sẽ bị rút lại. | {count} yêu cầu đang mở sẽ bị rút lại.",
+        "applying": "{count} thay đổi đang tiến hành sẽ dừng sau mục tiêu hiện tại của nó. | {count} thay đổi đang tiến hành sẽ dừng sau mục tiêu hiện tại của nó.",
+        "countsUnknown": "Các yêu cầu đang mở sẽ bị rút lại; một thay đổi đang tiến hành sẽ dừng sau mục tiêu hiện tại của nó.",
+        "reason": "Lý do (không bắt buộc)",
+        "confirm": "Tạm dừng"
+      },
+      "resumeDialog": {
+        "title": "Tiếp tục các thay đổi của AutoObserve?",
+        "body": "AutoObserve quay lại {mode}: {sentence}",
+        "confirm": "Tiếp tục"
+      }
     },
     "cipherKeysPage": {
       "subtitle": "Khóa mã hóa cho các trường nhạy cảm",
@@ -33505,7 +33563,42 @@
       "deniedDesc": "Gọi trực được thiết lập một lần cho toàn bộ tổ chức. Hãy yêu cầu quản trị viên tổ chức cấp quyền truy cập.",
       "failedTitle": "Không thể tải cài đặt gọi trực",
       "failedDesc": "Đã xảy ra lỗi khi tải. Hãy thử lại sau giây lát.",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "sources": {
+        "title": "Các nguồn không bao giờ gọi trực",
+        "helper": "AutoObserve vẫn ghi nhận khi các nguồn này dừng, giảm hoặc tăng, nhưng không bao giờ gọi trực cho bất kỳ ai vì chúng, và chúng không hiển thị dưới dạng phát hiện. Dùng cho dữ liệu telemetry từ thử nghiệm, staging và máy tính xách tay.",
+        "empty": "Chưa có nguồn nào được liệt kê. AutoObserve có thể gọi trực cho bất kỳ nguồn nào.",
+        "add": "Thêm nguồn",
+        "matchBy": "Khớp theo",
+        "value": "Giá trị",
+        "confirm": "Thêm",
+        "cancel": "Hủy",
+        "remove": "Xóa {type} {value}",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "Cụm",
+          "namespace": "Namespace",
+          "workload": "Workload hoặc dịch vụ",
+          "stream_prefix": "Tên stream bắt đầu bằng"
+        },
+        "placeholders": {
+          "cluster": "vd. tên cụm",
+          "namespace": "vd. một namespace",
+          "workload": "vd. tên deployment hoặc dịch vụ",
+          "stream_prefix": "vd. phần đầu của tên stream"
+        },
+        "suggestion": "Sẽ đã gọi trực một lần trong 28 ngày qua | Sẽ đã gọi trực {count} lần trong 28 ngày qua",
+        "loading": "Đang tải các nguồn gần đây…",
+        "suggestionsFailed": "Không thể tải các nguồn gần đây. Bạn vẫn có thể nhập giá trị.",
+        "noSuggestions": "Không có phát hiện gần đây để gợi ý. Hãy nhập một giá trị.",
+        "errors": {
+          "empty": "Nhập một giá trị.",
+          "long": "Sử dụng tối đa 256 ký tự.",
+          "prefix": "Sử dụng ít nhất 3 ký tự để tiền tố không khớp với hầu hết các stream của bạn.",
+          "duplicate": "Nguồn này đã có trong danh sách."
+        },
+        "cap": "Bạn có thể liệt kê tối đa 100 nguồn. Xóa một nguồn để thêm nguồn khác."
+      }
     },
     "learning": {
       "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",
