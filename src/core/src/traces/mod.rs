@@ -158,8 +158,8 @@ const GEN_AI_INT64_FIELDS: [&str; 6] = [
     "gen_ai_usage_cache_creation_input_tokens",
     "gen_ai_usage_reasoning_output_tokens",
 ];
-const GEN_AI_FLOAT64_FIELDS: [&str; 9] = [
-    "gen_ai_response_time_to_first_chunk",
+const TIME_TO_FIRST_CHUNK_FIELD: &str = "gen_ai_response_time_to_first_chunk";
+const GEN_AI_FLOAT64_FIELDS: [&str; 8] = [
     "gen_ai_usage_cost",
     "gen_ai_usage_cost_input",
     "gen_ai_usage_cost_output",
@@ -268,6 +268,16 @@ fn normalize_llm_field_types(record_val: &mut Map<String, json::Value>) {
             && value.as_i64().is_none()
         {
             *value = json::Value::Number(json::Number::from(json::get_int_value(value)));
+        }
+    }
+
+    // The conversion below stores 0 for text it cannot read, and 0 is a real delay.
+    if let Some(value) = record_val.get_mut(TIME_TO_FIRST_CHUNK_FIELD) {
+        match otel::processor::finite_seconds(value) {
+            Some(seconds) => *value = json::json!(seconds),
+            None => {
+                record_val.remove(TIME_TO_FIRST_CHUNK_FIELD);
+            }
         }
     }
 
@@ -1044,6 +1054,7 @@ pub async fn handle_otlp_request(
                         SpanContext {
                             name: &span.name,
                             start_nanos: start_time,
+                            end_nanos: end_time,
                             is_error: span
                                 .status
                                 .as_ref()
@@ -2323,6 +2334,25 @@ mod tests {
             record.get("gen_ai_agent_version").and_then(|v| v.as_str()),
             Some("0.1.0")
         );
+    }
+
+    #[test]
+    fn test_normalize_drops_a_malformed_time_to_first_chunk() {
+        let column = "gen_ai_response_time_to_first_chunk";
+        for (sent, stored) in [
+            (json!("0.25junk"), None),
+            (json!(null), None),
+            (json!(" 0.25 "), Some(0.25)),
+            (json!(3), Some(3.0)),
+        ] {
+            let mut record = json!({ column: sent }).as_object().unwrap().clone();
+            super::normalize_llm_field_types(&mut record);
+            assert_eq!(
+                record.get(column),
+                stored.map(|v: f64| json!(v)).as_ref(),
+                "{sent}"
+            );
+        }
     }
 
     #[test]
