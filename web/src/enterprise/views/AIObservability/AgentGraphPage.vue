@@ -186,6 +186,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   </AiPageShell>
 </template>
 
+<script lang="ts">
+const importServiceGraph = () => import("@/plugins/traces/ServiceGraph.vue");
+let graphChunk: ReturnType<typeof importServiceGraph> | undefined;
+// One request serves the early download and the component: a second import would not wait for the styles.
+// A failed one is dropped, so a retry loads again.
+const loadServiceGraph = () =>
+  (graphChunk ??= importServiceGraph().catch((error) => {
+    graphChunk = undefined;
+    throw error;
+  }));
+</script>
+
 <script setup lang="ts">
 import { defineAsyncComponent, ref, computed, onMounted, watch } from "vue";
 import analytics from "@/services/product_analytics";
@@ -242,7 +254,9 @@ const {
   onDateChange: onDateStateChange,
 } = useAiDateController();
 
-const ServiceGraph = defineAsyncComponent(() => import("@/plugins/traces/ServiceGraph.vue"));
+const ServiceGraph = defineAsyncComponent(loadServiceGraph);
+// Downloads beside the scope reads; the graph reports a failure when it mounts and imports again.
+loadServiceGraph().catch(() => {});
 
 // The scope in the URL (`type`, `stream`, `agent`, `env`, `version`) wins over
 // the defaults, so a link shared from any Monitor page opens the same agent
