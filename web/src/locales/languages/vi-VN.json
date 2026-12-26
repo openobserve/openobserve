@@ -35505,6 +35505,7 @@
           "why": "Không có dữ liệu nào đến {stream} ({type}) kể từ {time}.",
           "whyMany": "{streams} không gửi dữ liệu kể từ {time}.",
           "next": "Kiểm tra bộ gửi hoặc collector ghi vào stream này. Sự cố sẽ được giải quyết khi có dữ liệu trở lại.",
+          "nextStillOut": "Kiểm tra bên gửi hoặc collector ghi dữ liệu này.",
           "nextMany": "Có thể do một nguyên nhân chung, chẳng hạn một collector dùng chung.",
           "whyOne": "{stream} không gửi dữ liệu nào kể từ {time}.",
           "recovered": "{stream} ({type}) đang gửi dữ liệu trở lại. Nó đã dừng lúc {time}.",
@@ -35537,6 +35538,7 @@
           "headline": "{count} dịch vụ có tỷ lệ lỗi cao hơn nhiều so với bình thường",
           "why": "{service} có tỷ lệ lỗi cao hơn nhiều so với bình thường kể từ {time}.",
           "next": "Kiểm tra các lần triển khai gần đây của dịch vụ và các dịch vụ mà nó gọi. Sự cố sẽ được giải quyết khi tỷ lệ lỗi của nó trở lại bình thường.",
+          "nextStillOut": "Kiểm tra các lần triển khai gần đây của dịch vụ và các dịch vụ mà nó gọi.",
           "recovered": "{service} đã trở lại tỷ lệ lỗi bình thường. Tỷ lệ lỗi đã tăng lúc {time}.",
           "nextResolved": "Không cần làm gì lúc này: tỷ lệ lỗi đã trở lại bình thường."
         }

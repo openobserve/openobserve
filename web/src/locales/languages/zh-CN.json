@@ -35505,6 +35505,7 @@
           "why": "自 {time} 起，{stream}（{type}）未收到任何数据。",
           "whyMany": "{streams} 自 {time} 起未发送任何数据。",
           "next": "检查写入它的发送端或采集器。数据恢复到达后，事件将自动解决。",
+          "nextStillOut": "检查写入该数据流的发送方或采集器。",
           "nextMany": "很可能是同一个原因，例如共享的采集器。",
           "whyOne": "{stream} 自 {time} 起未发送任何数据。",
           "recovered": "{stream}（{type}）已恢复发送数据。它于 {time} 停止发送。",
@@ -35537,6 +35538,7 @@
           "headline": "{count} 个服务的错误率远高于平时",
           "why": "{service} 自 {time} 起错误率一直远高于平时。",
           "next": "检查该服务及其调用服务最近的部署。一旦错误率恢复到平时水平，该事件即告解决。",
+          "nextStillOut": "检查该服务及其所调用服务的近期部署情况。",
           "recovered": "{service} 的错误率已恢复到平时水平。它于 {time} 开始上升。",
           "nextResolved": "现在无需操作：错误率已恢复到平时水平。"
         }

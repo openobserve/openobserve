@@ -35500,6 +35500,7 @@
           "why": "自 {time} 起，{stream}（{type}）未收到任何資料。",
           "whyMany": "{streams} 自 {time} 起未傳送任何資料。",
           "next": "請檢查寫入它的傳送端或收集器。資料恢復送達後，事件會自動解決。",
+          "nextStillOut": "檢查寫入此資料的傳送端或收集器。",
           "nextMany": "很可能是同一個原因，例如共用的收集器。",
           "whyOne": "{stream} 自 {time} 起未傳送任何資料。",
           "recovered": "{stream}（{type}）已再次傳送資料。它於 {time} 停止。",
@@ -35532,6 +35533,7 @@
           "headline": "有 {count} 個服務的錯誤率遠高於平常",
           "why": "{service} 自 {time} 起錯誤率遠高於平常。",
           "next": "檢查該服務及其呼叫的服務最近的部署。錯誤率恢復平常後，事件即會解決。",
+          "nextStillOut": "檢查該服務及其所呼叫服務的近期部署。",
           "recovered": "{service} 的錯誤率已恢復平常。它是在 {time} 上升的。",
           "nextResolved": "目前無需處理：錯誤率已恢復平常。"
         }

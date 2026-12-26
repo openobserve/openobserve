@@ -35505,6 +35505,7 @@
           "why": "Nessun dato è arrivato su {stream} ({type}) da {time}.",
           "whyMany": "{streams} non inviano dati da {time}.",
           "next": "Controlla il mittente o il collector che vi scrive. L'incidente si risolve quando i dati tornano ad arrivare.",
+          "nextStillOut": "Controlla il mittente o il collector che lo scrive.",
           "nextMany": "È probabile una causa unica, ad esempio un collector condiviso.",
           "whyOne": "{stream} non invia dati da {time}.",
           "recovered": "{stream} ({type}) sta di nuovo inviando dati. Si è fermato alle {time}.",
@@ -35537,6 +35538,7 @@
           "headline": "{count} servizi hanno un tasso di errore molto più alto del normale",
           "why": "{service} ha un tasso di errore molto più alto del normale da {time}.",
           "next": "Controlla i deployment recenti del servizio e dei servizi che chiama. L'incidente si risolve quando il suo tasso di errore torna normale.",
+          "nextStillOut": "Controlla i deploy recenti del servizio e dei servizi che chiama.",
           "recovered": "{service} è tornato al suo tasso di errore normale. L'aumento risale a {time}.",
           "nextResolved": "Niente da fare ora: il tasso di errore è tornato normale."
         }
