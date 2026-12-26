@@ -186,6 +186,48 @@ string_enum! {
     }
 }
 
+string_enum! {
+    /// Class of a failed run's error, read from its code and details.
+    RunFailure {
+        ProviderOutOfCredit => "provider_out_of_credit",
+        ProviderUnavailable => "provider_unavailable",
+        TimedOut => "timed_out",
+        Interrupted => "interrupted",
+        Other => "other",
+    }
+}
+
+impl RunFailure {
+    /// Provider text reaches us only inside `details` ("turn: provider_error: <message>").
+    pub fn classify(code: &str, details: Option<&str>) -> Self {
+        const OUT_OF_CREDIT: [&str; 5] = [
+            "insufficient balance",
+            "insufficient_quota",
+            "credit balance",
+            "billing",
+            "out of credit",
+        ];
+        const UNAVAILABLE: [&str; 6] = ["unavailable", "overloaded", "502", "503", "504", "529"];
+        // Codes are core's `rca_runs::ERROR_*` values; config cannot import core. Only the agent
+        // codes blame the provider, so a timeout keeping a stale turn error stays a timeout.
+        let details = details.unwrap_or_default().to_ascii_lowercase();
+        match code {
+            "timeout" => Self::TimedOut,
+            "interrupted" => Self::Interrupted,
+            "agent_error" | "agent_unavailable"
+                if OUT_OF_CREDIT.iter().any(|p| details.contains(p)) =>
+            {
+                Self::ProviderOutOfCredit
+            }
+            "agent_unavailable" => Self::ProviderUnavailable,
+            "agent_error" if UNAVAILABLE.iter().any(|p| details.contains(p)) => {
+                Self::ProviderUnavailable
+            }
+            _ => Self::Other,
+        }
+    }
+}
+
 /// `rca_runs.error` of a `failed` run.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ToSchema)]
 pub struct RunError {
@@ -253,6 +295,12 @@ pub struct RunSummaryFields {
     /// Who cancelled the latest run (display only).
     pub cancelled_by: Option<String>,
     pub previous: Option<PreviousResult>,
+    /// Why a failed run stopped, so the UI never shows raw provider text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<RunFailure>,
+    /// When the run reached a terminal state, µs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
 }
 
 impl Default for RunSummaryFields {
@@ -270,6 +318,8 @@ impl Default for RunSummaryFields {
             deadline_at: None,
             cancelled_by: None,
             previous: None,
+            failure: None,
+            ended_at: None,
         }
     }
 }
