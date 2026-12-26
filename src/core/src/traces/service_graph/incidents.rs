@@ -120,7 +120,7 @@ pub(super) async fn read_drawn(
 ) -> AroundFacts {
     let drawn = drawn_services(ctx, settled, data, max);
     let scope = reads.scope(viewer, (trace_streams, window), ctx.subject.as_deref());
-    read_around(&scope, &drawn, &ctx.anchored.facts).await
+    read_around(&scope, &drawn, (&ctx.anchored.facts, &settled.proof)).await
 }
 
 async fn allowed_reads(viewer: &Viewer<'_>) -> Allowed {

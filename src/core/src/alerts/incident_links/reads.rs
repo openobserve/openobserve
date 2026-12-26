@@ -31,20 +31,22 @@ use config::meta::{
 use infra::table::alert_incidents::FiringEvidence;
 use o2_enterprise::enterprise::alerts::{
     incident_map::{
-        addresses::CallRow,
+        addresses::{CallRow, Proof},
         flows::{FlowPair, flow_lookup},
-        kube::{UnhealthyNodes, UnhealthyPods},
-        kube_facts::{KubeFacts, KubeReads, unread_pods},
+        kube::UnhealthyNodes,
+        kube_facts::{KubeFacts, KubeReads, OwnerAsk, unread_pods},
         layer::{AroundFacts, Facts, Liveness},
         placement::{
             PlacementLookup, PlacementRow, host_services_of, placement_rows_of, pod_placements_of,
+            workload_placements_of,
         },
-        pods::Pods,
+        pods::{Owners, Pods},
         reads::{
-            AddressLists, Anchored, AroundReads, Budget, Columns, IncidentLabels, LIVE_SECS,
-            Lookups, Query, READ_TIMEOUT_SECS, ReadScope, Reader, answers_of, around_facts,
-            around_hosts, calls_of, charge, host_names_bytes, liveness_of, read_named, rows_room,
-            run_stage, settle_flows, stage_within_caps, within,
+            AddressLists, Anchored, AroundReads, Budget, Columns, Heard, IncidentLabels, LIVE_SECS,
+            Lookups, Query, READ_TIMEOUT_SECS, Reached, ReachedReads, ReadScope, Reader,
+            ServiceLookup, answers_of, around_facts, around_hosts, calls_of, charge,
+            host_names_bytes, liveness_of, reached_pods, read_named, rows_room, run_stage,
+            settle_flows, stage_within_caps, within,
         },
         stages::Drawn,
     },
@@ -55,16 +57,23 @@ use serde_json::Value;
 
 use super::{
     fabric_reads::{fabric_budget, read_fabric_first, read_fabric_rest, run_instant, run_range},
-    kube_reads::{read_flow_pairs, read_found, read_fresh, read_unhealthy},
+    kube_reads::{
+        check_around, read_behind, read_drawn_owners, read_flow_pairs, read_found, read_fresh,
+        read_peers, read_unhealthy_nodes,
+    },
 };
 use crate::traces::service_graph::v4::read::{M_HOST_LOAD, instant_fetched, q_host_reports};
 
 /// What a series costs the request's budget besides its labels.
 const SERIES_OVERHEAD_BYTES: usize = 32;
 
-/// Stages 5 to 7 read together: the drawn services' placement, hosts' liveness, pods and flows;
-/// the linker reads nothing here, and `before` is what stages 1 to 3 read.
-pub async fn read_around(scope: &ReadScope<'_>, drawn: &Drawn, before: &Facts) -> AroundFacts {
+/// Stages 5 to 7: the drawn services' placement, hosts, pods and flows and the pods behind the
+/// drawn dependencies, then the health of the pods the map can draw; the linker reads nothing.
+pub async fn read_around(
+    scope: &ReadScope<'_>,
+    drawn: &Drawn,
+    before: (&Facts, &Proof),
+) -> AroundFacts {
     let present = infra::schema::exists(scope.org, StreamType::Metrics, M_HOST_LOAD);
     read_around_when(scope, drawn, before, present).await
 }
@@ -74,7 +83,7 @@ pub async fn read_around(scope: &ReadScope<'_>, drawn: &Drawn, before: &Facts) -
 async fn read_around_when(
     scope: &ReadScope<'_>,
     drawn: &Drawn,
-    before: &Facts,
+    (before, proof): (&Facts, &Proof),
     host_load_present: impl Future<Output = bool>,
 ) -> AroundFacts {
     let kubernetes = scope.allowed.kubernetes;
@@ -88,6 +97,28 @@ async fn read_around_when(
     if !(hosts || kubernetes) {
         return AroundFacts::default();
     }
+    let reached = async {
+        match kubernetes && !drawn.dependencies.is_empty() {
+            true => Some(read_reached(scope, &drawn.dependencies, proof).await),
+            false => None,
+        }
+    };
+    let drawn_read = read_drawn_first(scope, drawn, before, (hosts, kubernetes));
+    let ((mut facts, peers), reached) = tokio::join!(drawn_read, reached);
+    if kubernetes {
+        check_around(scope, (&before.kube, &mut facts), (peers, reached)).await;
+    }
+    facts
+}
+
+/// Stage 5's placement, then hosts' liveness beside stage 6's pods and owners, then the flows and
+/// the pods of their ends.
+async fn read_drawn_first(
+    scope: &ReadScope<'_>,
+    drawn: &Drawn,
+    before: &Facts,
+    (hosts, kubernetes): (bool, bool),
+) -> (AroundFacts, Option<Result<Owners, String>>) {
     let lookup = PlacementLookup::around(&drawn.names, (hosts, kubernetes));
     let placement = read_placement(scope, &Query::Around(&lookup)).await;
     let rows = placement.as_deref().unwrap_or_default();
@@ -103,25 +134,52 @@ async fn read_around_when(
     };
     let pod_read = async {
         match kubernetes {
-            true => Some(read_fresh_pods(scope, rows, &before.kube).await),
+            true => Some(read_drawn_pods(scope, rows, &before.kube).await),
             false => None,
         }
     };
     let ((hosts_cut, liveness), pods) = tokio::join!(host_read, pod_read);
+    let (pods, owners) = pods.unzip();
     let reads = AroundReads {
         services_cut: drawn.cut,
         placement,
         hosts_cut,
         liveness,
         pods,
+        owners,
     };
     let mut facts = around_facts(&before.kube, reads);
     let kube = (&before.kube, &facts.kube);
     facts.flows = read_flows(scope, drawn, kube, &mut facts.notes).await;
-    facts
+    let peers = read_peers(scope, &facts.flows).await;
+    (facts, peers)
 }
 
-/// Reads firing labels, then I4 and I6, then I3 with liveness, then addresses with placement;
+/// The pods behind the drawn dependencies: the addresses their callers used, then the answers
+/// beside the Kubernetes reads of the Services those addresses name.
+async fn read_reached(
+    scope: &ReadScope<'_>,
+    dependencies: &[String],
+    proof: &Proof,
+) -> Result<Reached, String> {
+    let calls = calls_of(per_stream(scope, &Query::Reached(dependencies)).await?)?;
+    let heard = Heard::of_all(&calls);
+    let lookup = ServiceLookup::of(&calls);
+    let (answers, backings) = tokio::join!(
+        read_answers(scope, &heard.asked),
+        read_behind(scope, &lookup)
+    );
+    let reads = ReachedReads {
+        calls,
+        heard,
+        answers: answers?,
+        backings: backings?,
+        lookup_cut: lookup.cut,
+    };
+    Ok(reached_pods(proof, &reads))
+}
+
+/// Reads firing labels beside I6, then I3 and I4 with liveness, then addresses with placement;
 /// `may_get` is whether the viewer may read firing labels.
 pub async fn read_anchors<R, Fut>(
     scope: &ReadScope<'_>,
@@ -144,7 +202,7 @@ where
     );
     let unhealthy = async {
         match kubernetes {
-            true => Some(read_unhealthy(scope).await),
+            true => Some(read_unhealthy_nodes(scope).await),
             false => None,
         }
     };
@@ -194,23 +252,33 @@ where
     found
 }
 
-/// Stage 2's I3, with stage 1's I4 and I6 results; `None` when Kubernetes is not read at all.
+/// Stage 2's I3 and I4, with stage 1's I6 result; `None` when Kubernetes is not read at all.
 async fn read_kube(
     scope: &ReadScope<'_>,
     lookups: &Lookups,
-    unhealthy: Option<(
-        Result<UnhealthyPods, String>,
-        Result<UnhealthyNodes, String>,
-    )>,
+    unhealthy_nodes: Option<Result<UnhealthyNodes, String>>,
 ) -> Option<KubeReads> {
-    let (pods, nodes) = unhealthy?;
+    let nodes = unhealthy_nodes?;
     let kube = lookups.kube.as_ref()?;
-    let found = read_found(scope, kube, &pods).await;
-    Some(KubeReads {
-        unhealthy_pods: pods,
-        unhealthy_nodes: nodes,
-        found,
-    })
+    Some(read_found(scope, kube, nodes).await)
+}
+
+/// Stage 6: I3 for the pods stage 5 found that earlier stages did not read, beside the owners of
+/// the drawn services' pods and workloads that the flow read is built from.
+async fn read_drawn_pods(
+    scope: &ReadScope<'_>,
+    rows: &[PlacementRow],
+    before: &KubeFacts,
+) -> (Result<Pods, String>, Result<Owners, String>) {
+    let ask = OwnerAsk::of(
+        &pod_placements_of(rows),
+        &workload_placements_of(rows),
+        before,
+    );
+    tokio::join!(
+        read_fresh_pods(scope, rows, before),
+        read_drawn_owners(scope, &ask)
+    )
 }
 
 /// Stage 6: I3 for the pods stage 5 found that earlier stages did not read.
@@ -726,6 +794,7 @@ mod tests {
     fn drawn(names: &[&str], cut: bool) -> Drawn {
         Drawn {
             names: names.iter().map(|n| n.to_string()).collect(),
+            dependencies: Vec::new(),
             cut,
         }
     }
@@ -735,7 +804,12 @@ mod tests {
         let shared = Shared::default();
         let streams = vec!["default".to_string()];
         let scope = around_scope(&shared, &streams, (Reader::Linker, true));
-        let facts = read_around(&scope, &drawn(&["orders"], true), &asked_vm1()).await;
+        let facts = read_around(
+            &scope,
+            &drawn(&["orders"], true),
+            (&asked_vm1(), &Proof::default()),
+        )
+        .await;
         assert!(facts.host_services.is_empty() && facts.liveness.is_empty());
         assert!(facts.notes.is_empty());
         assert!(!shared.budget.is_spent());
@@ -749,7 +823,7 @@ mod tests {
         let facts = read_around_when(
             &scope,
             &drawn(&["orders"], true),
-            &Facts::default(),
+            (&Facts::default(), &Proof::default()),
             std::future::ready(true),
         )
         .await;
@@ -769,7 +843,7 @@ mod tests {
         let facts = read_around_when(
             &scope,
             &drawn(&["orders"], false),
-            &Facts::default(),
+            (&Facts::default(), &Proof::default()),
             std::future::ready(true),
         )
         .await;
@@ -783,7 +857,7 @@ mod tests {
         let quiet = read_around_when(
             &scope,
             &drawn(&["orders"], false),
-            &Facts::default(),
+            (&Facts::default(), &Proof::default()),
             std::future::ready(true),
         )
         .await;
@@ -803,7 +877,7 @@ mod tests {
         let facts = read_around_when(
             &scope,
             &drawn(&["orders"], false),
-            &Facts::default(),
+            (&Facts::default(), &Proof::default()),
             std::future::ready(false),
         )
         .await;
@@ -818,7 +892,7 @@ mod tests {
         let facts = read_around_when(
             &scope,
             &drawn(&["orders"], true),
-            &Facts::default(),
+            (&Facts::default(), &Proof::default()),
             std::future::ready(false),
         )
         .await;
@@ -841,7 +915,7 @@ mod tests {
         read_around_when(
             &scope,
             &drawn(&["orders"], false),
-            &Facts::default(),
+            (&Facts::default(), &Proof::default()),
             lookup,
         )
         .await;
@@ -856,7 +930,7 @@ mod tests {
         let facts = read_around_when(
             &scope,
             &drawn(&[], false),
-            &Facts::default(),
+            (&Facts::default(), &Proof::default()),
             std::future::ready(true),
         )
         .await;
@@ -871,7 +945,7 @@ mod tests {
         let facts = read_around_when(
             &scope,
             &drawn(&["orders"], true),
-            &Facts::default(),
+            (&Facts::default(), &Proof::default()),
             std::future::ready(true),
         )
         .await;
@@ -891,7 +965,7 @@ mod tests {
         let facts = read_around_when(
             &scope,
             &drawn(&["orders"], false),
-            &Facts::default(),
+            (&Facts::default(), &Proof::default()),
             std::future::ready(true),
         )
         .await;
@@ -999,12 +1073,24 @@ mod tests {
         scope.allowed.kubernetes = true;
         let before = orders_on_a_workload();
         let drawn = drawn(&["orders"], false);
-        let off = read_around_when(&scope, &drawn, &before, std::future::ready(true)).await;
+        let off = read_around_when(
+            &scope,
+            &drawn,
+            (&before, &Proof::default()),
+            std::future::ready(true),
+        )
+        .await;
         assert!(off.flows.is_empty());
         assert!(!off.notes.iter().any(|n| n.starts_with("infra:flows")));
         scope.allowed.flows = true;
         scope.reader = Reader::Linker;
-        let linker = read_around_when(&scope, &drawn, &before, std::future::ready(true)).await;
+        let linker = read_around_when(
+            &scope,
+            &drawn,
+            (&before, &Proof::default()),
+            std::future::ready(true),
+        )
+        .await;
         assert!(linker.flows.is_empty());
         assert!(linker.notes.is_empty());
     }
@@ -1020,7 +1106,7 @@ mod tests {
         let facts = read_around_when(
             &scope,
             &drawn(&["orders"], false),
-            &before,
+            (&before, &Proof::default()),
             std::future::ready(true),
         )
         .await;
@@ -1039,7 +1125,7 @@ mod tests {
         let facts = read_around_when(
             &scope,
             &drawn(&["orders"], false),
-            &Facts::default(),
+            (&Facts::default(), &Proof::default()),
             std::future::ready(true),
         )
         .await;
@@ -1058,7 +1144,7 @@ mod tests {
         let facts = read_around_when(
             &scope,
             &drawn(&["orders"], false),
-            &orders_on_a_workload(),
+            (&orders_on_a_workload(), &Proof::default()),
             std::future::ready(true),
         )
         .await;

@@ -23,42 +23,124 @@ use std::{
 
 use config::meta::promql::value::{InstantValue, LabelsExt, RangeValue};
 use o2_enterprise::enterprise::alerts::incident_map::{
-    flows::{Flows, parse_flows, q_flows},
+    flows::{FlowPair, Flows, parse_flows, q_flows},
     kube::{
         NodeKey, PodKey, UnhealthyNodes, UnhealthyPods, WorkloadKey, WorkloadName,
         parse_unhealthy_nodes, parse_unhealthy_pods, q_unhealthy_nodes, q_unhealthy_pods,
     },
-    kube_facts::{KubeFound, PodAsk},
+    kube_facts::{
+        KubeFacts, KubeFound, KubeReads, OwnerAsk, PodAsk, flow_ends, kin_workloads,
+        unread_unhealthy,
+    },
+    layer::AroundFacts,
     pods::{
         Backing, ENDPOINT_STEP_SECS, OwnerBy, Owners, PODS_MAX, PodSelector, Pods,
-        backing_series_within_cap, parse_backings, parse_nodes, parse_owners, parse_pods,
-        q_endpoint_addresses, q_node_info, q_pod_info, q_pod_ips, q_pod_owners, q_pod_phase,
-        q_replicaset_owners, q_service_info,
+        backing_series_within_cap, endpoint_ips, parse_backings, parse_nodes, parse_owners,
+        parse_pods, q_endpoint_addresses, q_endpoints_of, q_node_info, q_pod_info, q_pod_ips,
+        q_pod_owners, q_pod_phase, q_replicaset_owners, q_service_info, q_services_by_ip,
+        services_of,
     },
-    reads::{KubeLookups, READ_TIMEOUT_SECS, ReadScope, within},
+    reads::{
+        KubeLookups, READ_TIMEOUT_SECS, Reached, ReadScope, ServiceLookup, settle_details,
+        settle_health, settle_peers, settle_reached, within,
+    },
 };
 use promql_service::search::CallerKind;
 
 use super::reads::{complete, series_bytes, take};
 use crate::traces::service_graph::v4::read::{instant_fetched, range_fetched};
 
-pub(super) async fn read_unhealthy(
-    scope: &ReadScope<'_>,
-) -> (
-    Result<UnhealthyPods, String>,
-    Result<UnhealthyNodes, String>,
-) {
-    tokio::join!(read_unhealthy_pods(scope), read_unhealthy_nodes(scope))
+/// The pods of the flows' ends and those behind the drawn dependencies, each read or not.
+type Beside = (
+    Option<Result<Owners, String>>,
+    Option<Result<Reached, String>>,
+);
+
+/// What stage 2's first reads found: the named and member pods with those on the named nodes,
+/// the named workloads' owners and members, and the named nodes.
+struct First {
+    pods: Pods,
+    by_workload: Owners,
+    members: BTreeSet<PodKey>,
+    on_nodes: BTreeSet<PodKey>,
+    nodes: HashSet<NodeKey>,
 }
 
-/// Stage 2's I3: the named pods, workloads and nodes, then I4's pods, with their owners and the
-/// Services they backed.
+/// Stage 2's I4 and the reads around it: the pods' owners, the named pods' kin, the health of all
+/// of them and the details of the kin found unhealthy.
+struct Checked {
+    owners: Result<Owners, String>,
+    kin: Result<Owners, String>,
+    health: Result<UnhealthyPods, String>,
+    asked: HashSet<(String, String)>,
+    details: Result<Pods, String>,
+}
+
+pub(super) async fn read_unhealthy_nodes(scope: &ReadScope<'_>) -> Result<UnhealthyNodes, String> {
+    let rows = instant(scope, &q_unhealthy_nodes(health_secs(scope))).await?;
+    Ok(parse_unhealthy_nodes(&rows))
+}
+
+/// Stage 2's I3 and I4 for what the firings name: the named pods, workloads and nodes with their
+/// owners and the Services they backed, and the health of those and of the named pods' kin.
 pub(super) async fn read_found(
     scope: &ReadScope<'_>,
     kube: &KubeLookups,
-    unhealthy: &Result<UnhealthyPods, String>,
-) -> Result<KubeFound, String> {
-    read_found_with(scope, kube, unhealthy, &|query| fetch(scope, query)).await
+    unhealthy_nodes: Result<UnhealthyNodes, String>,
+) -> KubeReads {
+    let run = |query| fetch(scope, query);
+    let range = |query| fetch_range(scope, query);
+    let (found, unhealthy_pods, checked) = read_found_with(scope, kube, (&run, &range)).await;
+    KubeReads {
+        unhealthy_pods,
+        unhealthy_nodes,
+        found,
+        checked,
+    }
+}
+
+/// Stage 6 beside the pods: the owners and workload pods `ask` names.
+pub(super) async fn read_drawn_owners(
+    scope: &ReadScope<'_>,
+    ask: &OwnerAsk,
+) -> Result<Owners, String> {
+    read_drawn_owners_with(scope, &|query| fetch(scope, query), ask).await
+}
+
+/// The pods of both ends of the flows, all of them for the health read; `None` without flows.
+pub(super) async fn read_peers(
+    scope: &ReadScope<'_>,
+    flows: &BTreeSet<FlowPair>,
+) -> Option<Result<Owners, String>> {
+    if flows.is_empty() {
+        return None;
+    }
+    let (ends, cut) = flow_ends(flows);
+    let read = read_members(scope, &|query| fetch(scope, query), &ends).await;
+    Some(read.map(|mut peers| {
+        peers.complete &= !cut;
+        peers
+    }))
+}
+
+/// I4 for the pods the map can draw that stage 2 did not check, then the details of the
+/// unhealthy ones no read has; a failed flow or address read leaves only its own pods out.
+pub(super) async fn check_around(
+    scope: &ReadScope<'_>,
+    (before, facts): (&KubeFacts, &mut AroundFacts),
+    found: Beside,
+) {
+    check_around_with(scope, &|query| fetch(scope, query), (before, facts), found).await
+}
+
+/// The pods behind the Services `lookup` names, with the steps they backed each.
+pub(super) async fn read_behind(
+    scope: &ReadScope<'_>,
+    lookup: &ServiceLookup,
+) -> Result<HashMap<PodKey, Vec<Backing>>, String> {
+    let run = |query| fetch(scope, query);
+    let range = |query| fetch_range(scope, query);
+    read_behind_with(scope, (&run, &range), lookup).await
 }
 
 /// Stage 6: the pods the placement rows named that no earlier stage read.
@@ -88,13 +170,65 @@ pub(super) async fn read_flow_pairs(
     Ok(parse_flows(&instant(scope, &query).await?))
 }
 
-/// `run` makes one instant read and leaves counting its rows against the budget to the caller.
-async fn read_found_with<I, Fut>(
+/// `run` and `range` make one read each and leave counting its rows against the budget to the
+/// caller; the backings read beside the health read, which waits for the named pods' kin.
+async fn read_found_with<I, Fut, R, RFut>(
     scope: &ReadScope<'_>,
     kube: &KubeLookups,
-    unhealthy: &Result<UnhealthyPods, String>,
+    (run, range): (&I, &R),
+) -> (
+    Result<KubeFound, String>,
+    Result<UnhealthyPods, String>,
+    HashSet<(String, String)>,
+)
+where
+    I: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Vec<InstantValue>, String>>,
+    R: Fn(String) -> RFut,
+    RFut: Future<Output = Result<Vec<RangeValue>, String>>,
+{
+    let (first, owned) = match read_first(scope, kube, run).await {
+        Ok(read) => read,
+        Err(e) => {
+            let ask = PodAsk::named_health(kube, &[]);
+            let health = read_health_with(scope, run, &ask).await;
+            return (Err(e), health, ask.pairs.into_iter().collect());
+        }
+    };
+    let ips = ips_of(&first.pods);
+    let (checked, backings) = tokio::join!(
+        read_checked(scope, (kube, run), (&first, owned)),
+        read_backings(scope, (run, range), &ips)
+    );
+    let more = match &checked.details {
+        Ok(pods) => read_backings(scope, (run, range), &ips_of(pods)).await,
+        Err(_) => Ok(HashMap::new()),
+    };
+    let Checked {
+        owners,
+        kin,
+        health,
+        asked,
+        details,
+    } = checked;
+    let backings = match (backings, more) {
+        (Ok(mut found), Ok(more)) => {
+            found.extend(more);
+            Ok(found)
+        }
+        (Err(e), _) | (_, Err(e)) => Err(e),
+    };
+    let found = found_of(first, (owners, kin, details), &health, backings);
+    (found, health, asked)
+}
+
+/// The named pods, workloads and nodes and the pods on those nodes, with the uncounted owner
+/// rows of the named, member and node pods read beside their info.
+async fn read_first<I, Fut>(
+    scope: &ReadScope<'_>,
+    kube: &KubeLookups,
     run: &I,
-) -> Result<KubeFound, String>
+) -> Result<(First, Result<Vec<InstantValue>, String>), String>
 where
     I: Fn(String) -> Fut,
     Fut: Future<Output = Result<Vec<InstantValue>, String>>,
@@ -109,57 +243,229 @@ where
     let members: BTreeSet<PodKey> = kube
         .workloads
         .iter()
-        .flat_map(|w| {
-            by_workload
-                .by_pod
-                .iter()
-                .filter(|(p, o)| named_workload(w, p, o))
-        })
+        .flat_map(|w| by_workload.by_pod.iter().filter(|(p, o)| w.holds(p, o)))
         .map(|(pod, _)| pod.clone())
         .collect();
-    let none = UnhealthyPods::default();
-    let ask = PodAsk::of(
-        kube,
-        (&members, &on_nodes),
-        unhealthy.as_ref().unwrap_or(&none),
-    );
+    let ask = PodAsk::of(kube, (&members, &on_nodes));
     let (asked, owned) = tokio::join!(
         read_asked(scope, run, &ask),
         read_pod_owner_rows(scope, run, (&ask, &on_nodes))
     );
     let mut pods = asked?;
+    let on: BTreeSet<PodKey> = on_nodes.pods.keys().cloned().collect();
     pods.merge(on_nodes);
-    let keys: Vec<PodKey> = pods.pods.keys().cloned().collect();
-    let ips: Vec<String> = pods
-        .pods
-        .values()
-        .flat_map(|p| p.incarnations.iter().filter_map(|i| i.ip.clone()))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
+    let first = First {
+        pods,
+        by_workload,
+        members,
+        on_nodes: on,
+        nodes,
+    };
+    Ok((first, owned))
+}
+
+/// The pods' owners, then the named pods' kin, then I4 for all of them, then the info of the kin
+/// found unhealthy, which is all stage 2 reads of the kin.
+async fn read_checked<I, Fut>(
+    scope: &ReadScope<'_>,
+    (kube, run): (&KubeLookups, &I),
+    (first, owned): (&First, Result<Vec<InstantValue>, String>),
+) -> Checked
+where
+    I: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Vec<InstantValue>, String>>,
+{
+    let keys: Vec<PodKey> = first.pods.pods.keys().cloned().collect();
+    let owners = read_owners_of_pods(scope, run, &keys, owned).await;
+    let kin = match &owners {
+        Ok(owners) => read_members(scope, run, &kin_workloads(kube, owners)).await,
+        Err(e) => Err(e.clone()),
+    };
+    let known = |p: &PodKey| first.pods.pods.contains_key(p) || first.members.contains(p);
+    let siblings: BTreeSet<PodKey> = (kin.iter())
+        .flat_map(|k| k.by_pod.keys())
+        .filter(|p| !known(p))
+        .cloned()
         .collect();
-    let (owners, backings) = tokio::join!(
-        read_owners_of_pods(scope, run, &keys, owned),
-        read_backings(scope, run, &ips)
-    );
-    let mut owners = owners?;
-    owners.complete &= by_workload.complete;
-    owners.by_pod.extend(by_workload.by_pod);
+    let ask = PodAsk::named_health(kube, &[&first.members, &first.on_nodes, &siblings]);
+    let health = read_health_with(scope, run, &ask).await;
+    let sick = (siblings.iter())
+        .filter(|p| health.as_ref().is_ok_and(|h| h.pods.contains_key(*p)))
+        .map(|p| (p.namespace.clone(), p.name.clone()));
+    let sick = PodAsk {
+        pairs: sick.collect(),
+        cut: false,
+    };
+    let details = read_asked(scope, run, &sick).await;
+    Checked {
+        owners,
+        kin,
+        health,
+        asked: ask.pairs.into_iter().collect(),
+        details,
+    }
+}
+
+/// What stage 2's I3 found; the kin enter only with an unhealthy pod, as their details do.
+fn found_of(
+    first: First,
+    (owners, kin, details): (
+        Result<Owners, String>,
+        Result<Owners, String>,
+        Result<Pods, String>,
+    ),
+    health: &Result<UnhealthyPods, String>,
+    backings: Result<HashMap<PodKey, Vec<Backing>>, String>,
+) -> Result<KubeFound, String> {
+    let (mut owners, kin, details) = (owners?, kin?, details?);
+    let sick = |pod: &PodKey| health.as_ref().is_ok_and(|h| h.pods.contains_key(pod));
+    let kin = kin.by_pod.into_iter().filter(|(pod, _)| sick(pod));
+    owners.by_pod.extend(kin.collect::<Vec<_>>());
+    owners.complete &= first.by_workload.complete;
+    owners.by_pod.extend(first.by_workload.by_pod);
+    let mut pods = first.pods;
+    pods.merge(details);
     Ok(KubeFound {
         pods,
         owners,
-        nodes,
+        nodes: first.nodes,
         backings,
     })
 }
 
-async fn read_unhealthy_pods(scope: &ReadScope<'_>) -> Result<UnhealthyPods, String> {
-    let rows = instant(scope, &q_unhealthy_pods(health_secs(scope))).await?;
-    Ok(parse_unhealthy_pods(&rows))
+/// The owners of `ask`'s pods, then those of the workload pods it names.
+async fn read_drawn_owners_with<I, Fut>(
+    scope: &ReadScope<'_>,
+    run: &I,
+    ask: &OwnerAsk,
+) -> Result<Owners, String>
+where
+    I: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Vec<InstantValue>, String>>,
+{
+    let by_pod = async {
+        let owned = read_owner_rows(scope, run, &ask.pods).await;
+        read_owners_of_pods(scope, run, &ask.pods, owned).await
+    };
+    let (by_pod, members) = tokio::join!(by_pod, read_members(scope, run, &ask.workloads));
+    let (mut owners, members) = (by_pod?, members?);
+    owners.complete &= members.complete && !ask.cut;
+    owners.by_pod.extend(members.by_pod);
+    Ok(owners)
 }
 
-async fn read_unhealthy_nodes(scope: &ReadScope<'_>) -> Result<UnhealthyNodes, String> {
-    let rows = instant(scope, &q_unhealthy_nodes(health_secs(scope))).await?;
-    Ok(parse_unhealthy_nodes(&rows))
+/// The pods of `workloads`, a Deployment's through its ReplicaSets, and none of a namesake.
+async fn read_members<I, Fut>(
+    scope: &ReadScope<'_>,
+    run: &I,
+    workloads: &[WorkloadName],
+) -> Result<Owners, String>
+where
+    I: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Vec<InstantValue>, String>>,
+{
+    let mut owners = read_owners_of_workloads(scope, run, workloads).await?;
+    let held = |pod: &PodKey, owner: &WorkloadKey| workloads.iter().any(|w| w.holds(pod, owner));
+    owners.by_pod.retain(|pod, owner| held(pod, owner));
+    Ok(owners)
+}
+
+async fn check_around_with<I, Fut>(
+    scope: &ReadScope<'_>,
+    run: &I,
+    (before, facts): (&KubeFacts, &mut AroundFacts),
+    (peers, reached): Beside,
+) where
+    I: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Vec<InstantValue>, String>>,
+{
+    let peers = settle_peers(peers, &mut facts.notes);
+    facts.reached = settle_reached(reached, &mut facts.notes);
+    let ask = PodAsk::around_health(before, &facts.kube, (&peers, &facts.reached));
+    settle_health(read_health_with(scope, run, &ask).await, facts);
+    let unhealthy = &facts.kube.unhealthy_pods;
+    let (info, unowned) = unread_unhealthy(unhealthy, (before, &facts.kube), &peers);
+    let (pods, owned) = tokio::join!(
+        read_asked(scope, run, &info),
+        read_owner_rows(scope, run, &unowned)
+    );
+    let details = match pods {
+        Ok(pods) => (read_owners_of_pods(scope, run, &unowned, owned).await).map(|o| (pods, o)),
+        Err(e) => Err(e),
+    };
+    settle_details(facts, (before, peers), details);
+}
+
+/// The superset read counts only the rows of pods asked about, as the info read does.
+async fn read_health_with<I, Fut>(
+    scope: &ReadScope<'_>,
+    run: &I,
+    ask: &PodAsk,
+) -> Result<UnhealthyPods, String>
+where
+    I: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Vec<InstantValue>, String>>,
+{
+    if ask.pairs.is_empty() {
+        return Ok(UnhealthyPods {
+            complete: !ask.cut,
+            ..Default::default()
+        });
+    }
+    if scope.budget.is_spent() {
+        return Err("unhealthy-pod read past the read budget".to_string());
+    }
+    let (namespaces, names) = (ask.namespaces(), ask.names());
+    let query = q_unhealthy_pods(health_secs(scope), (&namespaces, &names))?;
+    let read = run(query).await?;
+    count(scope, &rows_of_pods(&read, (&namespaces, &names)))?;
+    Ok(ask.keep_unhealthy(parse_unhealthy_pods(&read)))
+}
+
+/// The Services callers reached by cluster IP, then every cluster IP of those and the ones named,
+/// beside their endpoints, then the pods that held the endpoints' IPs.
+async fn read_behind_with<I, Fut, R, RFut>(
+    scope: &ReadScope<'_>,
+    (run, range): (&I, &R),
+    lookup: &ServiceLookup,
+) -> Result<HashMap<PodKey, Vec<Backing>>, String>
+where
+    I: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Vec<InstantValue>, String>>,
+    R: Fn(String) -> RFut,
+    RFut: Future<Output = Result<Vec<RangeValue>, String>>,
+{
+    let secs = placement_secs(scope);
+    let by_ip = match lookup.ips.is_empty() {
+        true => Vec::new(),
+        false => {
+            let rows = counted(scope, run, q_services_by_ip(&lookup.ips, secs)?).await?;
+            within_cap(&rows, "services by address")?;
+            rows
+        }
+    };
+    let mut services = lookup.services.clone();
+    services.extend(services_of(&by_ip));
+    if services.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let namespaces = distinct(services.iter().map(|(n, _)| n.clone()));
+    let names = distinct(services.iter().map(|(_, s)| s.clone()));
+    let info = async {
+        let rows = counted(scope, run, q_service_info(&namespaces, &names, secs)?).await?;
+        within_cap(&rows, "service info")?;
+        Ok::<_, String>(rows)
+    };
+    let endpoints = ranged(scope, range, q_endpoints_of(&namespaces, &names)?);
+    let (info, endpoints) = tokio::join!(info, endpoints);
+    let (info, endpoints) = (info?, endpoints?);
+    let ips = endpoint_ips(&endpoints);
+    if ips.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let pod_ips = ranged(scope, range, q_pod_ips(&ips)?).await?;
+    backing_series_within_cap(&endpoints, &pod_ips)?;
+    Ok(parse_backings((&endpoints, &pod_ips), &info))
 }
 
 /// I3: the pods a selector names, with whether `kube_pod_status_phase` reported for each.
@@ -214,6 +520,24 @@ where
         health_secs(scope),
     )?)
     .await
+}
+
+/// The `kube_pod_owner` rows of `pods`, not yet counted.
+async fn read_owner_rows<I, Fut>(
+    scope: &ReadScope<'_>,
+    run: &I,
+    pods: &[PodKey],
+) -> Result<Vec<InstantValue>, String>
+where
+    I: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Vec<InstantValue>, String>>,
+{
+    let (namespaces, names) = names_of(pods.iter());
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let query = q_pod_owners(&namespaces, (OwnerBy::Pod, &names), health_secs(scope))?;
+    run(query).await
 }
 
 /// I3: the workload of each of `pods`, from the `kube_pod_owner` rows, then
@@ -301,20 +625,25 @@ where
 
 /// I3: the Services each pod owning one of `ips` backed over the placement window, read at a
 /// 60-second step; a pod and a Service meet where both held the IP at the same step.
-async fn read_backings<I, Fut>(
+async fn read_backings<I, Fut, R, RFut>(
     scope: &ReadScope<'_>,
-    run: &I,
+    (run, range): (&I, &R),
     ips: &[String],
 ) -> Result<HashMap<PodKey, Vec<Backing>>, String>
 where
     I: Fn(String) -> Fut,
     Fut: Future<Output = Result<Vec<InstantValue>, String>>,
+    R: Fn(String) -> RFut,
+    RFut: Future<Output = Result<Vec<RangeValue>, String>>,
 {
     if ips.is_empty() {
         return Ok(HashMap::new());
     }
     let (endpoints, pod_ips) = (q_endpoint_addresses(ips)?, q_pod_ips(ips)?);
-    let (endpoints, pod_ips) = tokio::join!(range(scope, &endpoints), range(scope, &pod_ips));
+    let (endpoints, pod_ips) = tokio::join!(
+        ranged(scope, range, endpoints),
+        ranged(scope, range, pod_ips)
+    );
     let (endpoints, pod_ips) = (endpoints?, pod_ips?);
     backing_series_within_cap(&endpoints, &pod_ips)?;
     let services = service_names(&endpoints);
@@ -414,12 +743,10 @@ fn rows_of_pods(
     rows.iter().filter(asked).cloned().collect()
 }
 
-/// Whether `pod`, owned by `owner`, belongs to the workload a firing named.
-fn named_workload(name: &WorkloadName, pod: &PodKey, owner: &WorkloadKey) -> bool {
-    owner.kind == name.kind
-        && owner.name == name.name
-        && pod.namespace == name.namespace
-        && name.cluster.as_ref().is_none_or(|c| *c == owner.cluster)
+/// The distinct IPs the pods held.
+fn ips_of(pods: &Pods) -> Vec<String> {
+    let ips = pods.pods.values().flat_map(|p| p.incarnations.iter());
+    distinct(ips.filter_map(|i| i.ip.clone()))
 }
 
 fn health_secs(scope: &ReadScope<'_>) -> i64 {
@@ -511,22 +838,35 @@ fn count(scope: &ReadScope<'_>, rows: &[InstantValue]) -> Result<(), String> {
     take("kubernetes read", scope.budget, bytes)
 }
 
-/// One range read over the placement window at the endpoint step.
-async fn range(scope: &ReadScope<'_>, query: &str) -> Result<Vec<RangeValue>, String> {
-    gate(scope)?;
-    let (start, end) = scope.windows.placement;
-    let step = ENDPOINT_STEP_SECS * 1_000_000;
-    let read = range_fetched(scope.org, query, (start, end, step), READ_TIMEOUT_SECS);
-    let fetched = within(read)
-        .await
-        .map_err(|e| format!("kubernetes read: {e}"))?;
-    complete("kubernetes read", &fetched.warnings)?;
-    let bytes = fetched
-        .value
+/// One range read, counted against the budget with its samples.
+async fn ranged<R, RFut>(
+    scope: &ReadScope<'_>,
+    range: &R,
+    query: String,
+) -> Result<Vec<RangeValue>, String>
+where
+    R: Fn(String) -> RFut,
+    RFut: Future<Output = Result<Vec<RangeValue>, String>>,
+{
+    let series = range(query).await?;
+    let bytes = series
         .iter()
         .map(|r| series_bytes(&r.labels) + r.samples.len() * std::mem::size_of::<i64>() * 2)
         .sum();
     take("kubernetes read", scope.budget, bytes)?;
+    Ok(series)
+}
+
+/// One range read over the placement window at the endpoint step, not yet counted.
+async fn fetch_range(scope: &ReadScope<'_>, query: String) -> Result<Vec<RangeValue>, String> {
+    gate(scope)?;
+    let (start, end) = scope.windows.placement;
+    let step = ENDPOINT_STEP_SECS * 1_000_000;
+    let read = range_fetched(scope.org, &query, (start, end, step), READ_TIMEOUT_SECS);
+    let fetched = within(read)
+        .await
+        .map_err(|e| format!("kubernetes read: {e}"))?;
+    complete("kubernetes read", &fetched.warnings)?;
     Ok(fetched.value)
 }
 
@@ -591,6 +931,8 @@ mod tests {
     const WORKLOAD_PODS: &str =
         "kube_pod_owner{owner_is_controller=\"true\",namespace=~\"shop\",owner_name=~";
     const REPLICASET_OWNERS: &str = "replicaset=~";
+    /// The unhealthy-pod read's cap, which no other read uses.
+    const HEALTH: &str = "topk(5001";
 
     /// Logs each query as it starts, and named pods' info as it answers after the others had a
     /// turn.
@@ -691,7 +1033,7 @@ mod tests {
         let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
         let scope = scope_with(false, (&budget, &limiter, &rows));
         let run = |query| fetch(&scope, query);
-        assert!(read_unhealthy_pods(&scope).await.is_err());
+        let range = |query| fetch_range(&scope, query);
         assert!(read_unhealthy_nodes(&scope).await.is_err());
         let names = ["shop".to_string()];
         let selector = PodSelector::Named {
@@ -701,7 +1043,7 @@ mod tests {
         assert!(read_pods(&scope, &run, selector).await.is_err());
         assert!(read_nodes(&scope, &run, &names).await.is_err());
         assert!(
-            read_backings(&scope, &run, &["10.0.0.1".to_string()])
+            read_backings(&scope, (&run, &range), &["10.0.0.1".to_string()])
                 .await
                 .is_err()
         );
@@ -709,6 +1051,12 @@ mod tests {
             pairs: vec![("shop".to_string(), "a".to_string())],
             cut: false,
         };
+        assert!(read_health_with(&scope, &run, &ask).await.is_err());
+        let lookup = ServiceLookup {
+            ips: vec!["10.96.0.7".to_string()],
+            ..Default::default()
+        };
+        assert!(read_behind(&scope, &lookup).await.is_err());
         assert!(read_asked(&scope, &run, &ask).await.is_err());
         let owned = read_pod_owner_rows(&scope, &run, (&ask, &Pods::default())).await;
         assert!(owned.is_err());
@@ -719,8 +1067,18 @@ mod tests {
         let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
         let scope = scope_with(false, (&budget, &limiter, &rows));
         let run = |query| fetch(&scope, query);
+        let range = |query| fetch_range(&scope, query);
         assert!(read_nodes(&scope, &run, &[]).await.unwrap().is_empty());
-        assert!(read_backings(&scope, &run, &[]).await.unwrap().is_empty());
+        assert!(
+            read_backings(&scope, (&run, &range), &[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let behind = read_behind(&scope, &ServiceLookup::default()).await;
+        assert!(behind.unwrap().is_empty());
+        let health = read_health_with(&scope, &run, &PodAsk::default()).await;
+        assert!(health.unwrap().complete);
         let unread = Err("not read".to_string());
         let owners = read_owners_of_pods(&scope, &run, &[], unread).await;
         assert!(owners.unwrap().complete);
@@ -746,9 +1104,9 @@ mod tests {
         ];
         let log = Mutex::new(Vec::new());
         let kube = lookups(&["api-0"], &[], &[]);
-        let unhealthy = Ok(UnhealthyPods::default());
-        let found = read_found_with(&scope, &kube, &unhealthy, &stub(&log, &answers))
+        let found = read_found_with(&scope, &kube, (&stub(&log, &answers), &no_series))
             .await
+            .0
             .unwrap();
         let log = log.into_inner().unwrap();
         let at = |text: &str| log.iter().position(|l| l.contains(text)).unwrap();
@@ -766,12 +1124,13 @@ mod tests {
         let answers = vec![(NODE_PODS, Ok(vec![pod_row("web-0", "n1")]))];
         let log = Mutex::new(Vec::new());
         let kube = lookups(&[], &["n1"], &[]);
-        let unhealthy = Ok(UnhealthyPods::default());
-        read_found_with(&scope, &kube, &unhealthy, &stub(&log, &answers))
+        read_found_with(&scope, &kube, (&stub(&log, &answers), &no_series))
             .await
+            .0
             .unwrap();
         let log = log.into_inner().unwrap();
-        let phases: Vec<&String> = log.iter().filter(|l| l.contains(PHASE)).collect();
+        let phase_read = |l: &&String| l.contains(PHASE) && !l.contains(HEALTH);
+        let phases: Vec<&String> = log.iter().filter(phase_read).collect();
         assert_eq!(phases.len(), 1, "{log:?}");
         assert!(phases[0].contains("pod=~\"web-0\""), "{}", phases[0]);
     }
@@ -790,9 +1149,9 @@ mod tests {
         ];
         let log = Mutex::new(Vec::new());
         let kube = lookups(&["api-0", "api-1"], &[], &[]);
-        let unhealthy = Ok(UnhealthyPods::default());
-        let found = read_found_with(&scope, &kube, &unhealthy, &stub(&log, &answers))
+        let found = read_found_with(&scope, &kube, (&stub(&log, &answers), &no_series))
             .await
+            .0
             .unwrap();
         assert!(owner_of(&found, "api-0").is_some());
         assert_eq!(owner_of(&found, "api-1"), None);
@@ -830,9 +1189,9 @@ mod tests {
             let answers = missing_named_pods(phase);
             let log = Mutex::new(Vec::new());
             let kube = lookups(&["api-0"], &["n1"], &[(WorkloadKind::StatefulSet, "db")]);
-            let unhealthy = Ok(UnhealthyPods::default());
-            let found = read_found_with(&scope, &kube, &unhealthy, &stub(&log, &answers))
+            let found = read_found_with(&scope, &kube, (&stub(&log, &answers), &no_series))
                 .await
+                .0
                 .unwrap();
             let keys: Vec<&PodKey> = found.pods.pods.keys().collect();
             assert_eq!(keys, [&pod_key("web-0")]);
@@ -859,11 +1218,131 @@ mod tests {
     async fn i3_with_nothing_to_look_up_succeeds_with_its_service_addresses_as_their_own_result() {
         let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
         let scope = scope_with(false, (&budget, &limiter, &rows));
-        let unhealthy = Ok(UnhealthyPods::default());
-        let found = read_found(&scope, &KubeLookups::default(), &unhealthy)
+        let nodes = Ok(UnhealthyNodes::default());
+        let found = read_found(&scope, &KubeLookups::default(), nodes)
             .await
+            .found
             .unwrap();
         assert!(found.backings.unwrap().is_empty());
         assert!(found.pods.complete && found.owners.complete);
+    }
+
+    async fn no_series(_: String) -> Result<Vec<RangeValue>, String> {
+        Ok(Vec::new())
+    }
+
+    fn rule_row(pod: &str, rule: &str) -> InstantValue {
+        let at = [("k8s_cluster", "c1"), ("namespace", "shop")];
+        row(&[at[0], at[1], ("pod", pod), ("rule", rule)])
+    }
+
+    #[tokio::test]
+    async fn a_firing_that_names_no_kubernetes_entity_makes_no_pod_query() {
+        let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
+        let scope = scope_with(true, (&budget, &limiter, &rows));
+        let log = Mutex::new(Vec::new());
+        let answers = Answers::new();
+        let kube = KubeLookups::default();
+        let (found, health, checked) =
+            read_found_with(&scope, &kube, (&stub(&log, &answers), &no_series)).await;
+        assert!(log.into_inner().unwrap().is_empty());
+        assert!(found.unwrap().pods.pods.is_empty());
+        assert!(health.unwrap().complete && checked.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_named_pods_kin_are_checked_and_only_the_unhealthy_ones_read_in_detail() {
+        let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
+        let scope = scope_with(true, (&budget, &limiter, &rows));
+        let kin = ["api-0", "api-1", "api-2"].map(|p| owner_row(p, "ReplicaSet", "api-5d9"));
+        let sibling = || {
+            let at = [
+                ("k8s_cluster", "c1"),
+                ("namespace", "shop"),
+                ("pod", "api-1"),
+            ];
+            row(&[at[0], at[1], at[2], ("uid", "u1"), ("pod_ip", "10.0.0.6")])
+        };
+        let answers = vec![
+            (HEALTH, Ok(vec![rule_row("api-1", "failed")])),
+            ("pod=~\"api-1\"", Ok(vec![sibling()])),
+            (NAMED_INFO, Ok(vec![pod_row("api-0", "n1")])),
+            (POD_OWNERS, Ok(vec![kin[0].clone()])),
+            (WORKLOAD_PODS, Ok(kin.to_vec())),
+            (
+                "owner_name=~\"api\"",
+                Ok(vec![deployment_row("api-5d9", "api")]),
+            ),
+            (
+                REPLICASET_OWNERS,
+                Ok(vec![deployment_row("api-5d9", "api")]),
+            ),
+        ];
+        let log = Mutex::new(Vec::new());
+        let range = |query: String| {
+            let held = |labels: &[(&str, &str)]| RangeValue {
+                labels: labels
+                    .iter()
+                    .map(|(k, v)| Arc::new(Label::new(*k, *v)))
+                    .collect(),
+                samples: vec![Sample::new(0, 1.0)],
+                ..Default::default()
+            };
+            log.lock().unwrap().push(query.clone());
+            let at = [("k8s_cluster", "c1"), ("namespace", "shop")];
+            let series = match query.contains("kube_endpoint_address") {
+                true => held(&[at[0], at[1], ("endpoint", "api"), ("ip", "10.0.0.6")]),
+                false => held(&[at[0], at[1], ("pod", "api-1"), ("pod_ip", "10.0.0.6")]),
+            };
+            async move { Ok(vec![series]) }
+        };
+        let kube = lookups(&["api-0"], &[], &[]);
+        let (found, health, checked) =
+            read_found_with(&scope, &kube, (&stub(&log, &answers), &range)).await;
+        let found = found.unwrap();
+        assert!(health.unwrap().pods.contains_key(&pod_key("api-1")));
+        let pair = |p: &str| ("shop".to_string(), p.to_string());
+        assert_eq!(checked, ["api-0", "api-1", "api-2"].map(pair).into());
+        let api = Some((WorkloadKind::Deployment, "api".to_string()));
+        assert_eq!(owner_of(&found, "api-1"), api);
+        assert_eq!(owner_of(&found, "api-2"), None);
+        assert!(!found.pods.pods.contains_key(&pod_key("api-2")));
+        let backed = found.backings.unwrap();
+        assert_eq!(backed[&pod_key("api-1")][0].service.name, "api");
+        let log = log.into_inner().unwrap();
+        let at = |text: &str| log.iter().position(|l| l.contains(text)).unwrap();
+        assert!(at(HEALTH) < at("kube_endpoint_address"), "{log:?}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_flow_read_still_checks_the_drawn_services_pods() {
+        use o2_enterprise::enterprise::alerts::incident_map::placement::PodPlacement;
+        let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
+        let scope = scope_with(true, (&budget, &limiter, &rows));
+        let answers = vec![
+            (HEALTH, Ok(vec![rule_row("o-1", "failed")])),
+            (NAMED_INFO, Ok(vec![pod_row("o-1", "n1")])),
+        ];
+        let log = Mutex::new(Vec::new());
+        let mut facts = AroundFacts::default();
+        facts.kube.placements.push(PodPlacement {
+            service: "orders".to_string(),
+            pod: pod_key("o-1"),
+            uid: None,
+            workload: None,
+        });
+        let before = KubeFacts::default();
+        let failed = Some(Err("flow read failed".to_string()));
+        check_around_with(
+            &scope,
+            &stub(&log, &answers),
+            (&before, &mut facts),
+            (failed, None),
+        )
+        .await;
+        assert!(facts.kube.unhealthy_pods.pods.contains_key(&pod_key("o-1")));
+        assert!(!facts.kube.health_unread);
+        assert!(facts.kube.pods.contains_key(&pod_key("o-1")));
+        assert_eq!(facts.notes, ["infra:flows_unreadable"]);
     }
 }
