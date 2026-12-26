@@ -2627,6 +2627,20 @@ export function pairingRefusalOf(err: unknown): string | null {
   return typeof data?.error === "string" ? data.error : null;
 }
 
+const DEVICE_TEST_KEYS: ReadonlyMap<string | undefined, I18nKey> = new Map([
+  ["accepted", "oncall.deviceTestSent"],
+  ["unavailable", "oncall.deviceTestUnavailable"],
+  ["license_expired", "oncall.deviceTestLicenseExpired"],
+  ["rate_limited", "oncall.deviceTestRateLimited"],
+  ["token_invalid", "oncall.deviceTestTokenInvalid"],
+  ["not_sent", "oncall.deviceTestNotSent"],
+]);
+
+/** The toast for a device test's `relay_status`; an unknown status reads as not sent. [pure] */
+export function deviceTestResultKey(relayStatus: string | undefined): I18nKey {
+  return DEVICE_TEST_KEYS.get(relayStatus) ?? "oncall.deviceTestNotSent";
+}
+
 /** A typed match number the server could accept: two digits, 10 to 99, no leading zero. [pure] */
 export function matchNumberOf(typed: string): number | null {
   return /^[1-9][0-9]$/.test(typed.trim()) ? Number(typed.trim()) : null;
