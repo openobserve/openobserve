@@ -35,6 +35,8 @@ use crate::{
 
 pub const PARTIAL_ERROR_RESPONSE_MESSAGE: &str =
     "Please be aware that the response is based on partial data";
+/// Sent by a node that could not find every file it got to read.
+pub const MISSING_FILES_MSG: &str = "Some files were unavailable during the search. Results may be incomplete. Try running the search again.";
 /// The scan-level redaction function; the scanning node recognises its own projection by it.
 pub const SDR_REDACT_UDF_NAME: &str = "sdr_redact";
 /// The column a `track_total_hits` search returns its one count row in.

@@ -26,6 +26,7 @@ use config::{
         sql::TableReferenceExt,
         stream::{FileKey, StreamSettings, StreamType},
     },
+    utils::time::now_micros,
 };
 use hashbrown::{HashMap, HashSet};
 use infra::{
@@ -216,19 +217,20 @@ pub(super) struct PrecomputedAggregates {
     pub(super) index_aggregate: Option<IndexAggregate>,
 }
 
-/// Also returns the files left for the storage scan, `None` when the request has no file ids.
+/// Also returns the files left for the storage scan, `None` when the request has no file ids, and
+/// how many files of the request were not found.
 pub(super) async fn split_scan_files(
     query: &Arc<QueryParams>,
     req: &FlightSearchRequest,
     settings: &StreamSearchSettings,
     index: &IndexPlan,
     scan_stats: &mut ScanStats,
-) -> Result<(PrecomputedAggregates, Option<Vec<FileKey>>), Error> {
+) -> Result<(PrecomputedAggregates, Option<Vec<FileKey>>, usize), Error> {
     if req.search_info.file_id_list.is_empty() {
-        return Ok((PrecomputedAggregates::default(), None));
+        return Ok((PrecomputedAggregates::default(), None, 0));
     }
     let trace_id = query.trace_id.as_str();
-    let (mut scan_files, file_list_took) =
+    let (mut scan_files, missing_files, file_list_took) =
         get_file_list_by_ids(query, settings, &req.search_info.file_id_list).await?;
     log::info!(
         "{}",
@@ -317,7 +319,7 @@ pub(super) async fn split_scan_files(
         metadata_count_files,
         index_aggregate,
     };
-    Ok((aggregates, Some(scan_files)))
+    Ok((aggregates, Some(scan_files), missing_files))
 }
 
 pub(super) async fn collect_table_providers(
@@ -419,19 +421,31 @@ pub(super) fn collect_stats(files: &[FileKey]) -> ScanStats {
     scan_stats
 }
 
+/// The leader lists a joined enrichment table from its start, so its files can be older than the
+/// query's range.
+async fn lookup_range(query: &QueryParams) -> (i64, i64) {
+    let (start, end) = query.time_range;
+    if query.stream_type != StreamType::EnrichmentTables {
+        return (start, end);
+    }
+    let table_start =
+        infra::table::enrichment_tables::get_start_time(&query.org_id, &query.stream_name).await;
+    (start.min(table_start), end.max(now_micros()))
+}
+
 #[tracing::instrument(skip_all, fields(org_id = query.org_id, stream_name = query.stream_name))]
 async fn get_file_list_by_ids(
     query: &QueryParams,
     settings: &StreamSearchSettings,
     ids: &[i64],
-) -> Result<(Vec<FileKey>, usize), Error> {
+) -> Result<(Vec<FileKey>, usize, usize), Error> {
     let start = std::time::Instant::now();
-    let time_range = Some(query.time_range);
+    let time_range = Some(lookup_range(query).await);
     let partition_keys = settings
         .settings
         .as_ref()
         .map_or(&[][..], |settings| &settings.partition_keys);
-    let file_list = crate::file_list::query_by_ids(
+    let (file_list, missing_files) = crate::file_list::query_by_ids(
         &query.trace_id,
         &query.org_id,
         query.stream_type,
@@ -459,7 +473,7 @@ async fn get_file_list_by_ids(
     }
     files.par_sort_unstable_by(|a, b| a.key.cmp(&b.key));
     files.dedup_by(|a, b| a.key == b.key);
-    Ok((files, start.elapsed().as_millis() as usize))
+    Ok((files, missing_files, start.elapsed().as_millis() as usize))
 }
 
 fn split_metadata_count_files(
@@ -486,7 +500,11 @@ fn split_file_list_by_time_range(
 
 #[cfg(test)]
 mod tests {
-    use config::meta::stream::FileMeta;
+    use config::{
+        meta::stream::{EnrichmentTableMetaStreamStats, FileMeta},
+        utils::time::BASE_TIME,
+    };
+    use infra::table::enrichment_tables::ENRICHMENT_TABLE_META_STREAM_STATS_KEY;
 
     use super::*;
 
@@ -502,6 +520,50 @@ mod tests {
                 ..Default::default()
             },
             ..Default::default()
+        }
+    }
+
+    /// A search of the last minutes joins an enrichment table that was uploaded long before.
+    #[tokio::test]
+    async fn test_enrichment_files_older_than_the_query_are_found() {
+        const TS: i64 = 1_700_000_000_000_000;
+        infra::db_init().await.unwrap();
+        let mut file = make_file(TS, TS + 1, 0);
+        let table = format!("t{}", config::ider::uuid());
+        file.key = format!("files/old_upload/enrichment_tables/{table}/2023/11/14/22/a.parquet");
+        infra::file_list::batch_add(&[file]).await.unwrap();
+        let whole = (BASE_TIME.timestamp_micros(), now_micros());
+        let ids =
+            infra::file_list::query_ids("old_upload", StreamType::EnrichmentTables, &table, whole)
+                .await
+                .unwrap();
+        assert_eq!(ids.len(), 1);
+
+        let query = QueryParams {
+            trace_id: "enrich".to_string(),
+            org_id: "old_upload".to_string(),
+            stream: table.clone().into(),
+            stream_type: StreamType::EnrichmentTables,
+            stream_name: table.clone(),
+            time_range: (now_micros() - 900_000_000, now_micros()),
+            work_group: None,
+        };
+        // Without stats the lookup starts at the oldest time there is, with them at the table's.
+        let stats = EnrichmentTableMetaStreamStats {
+            start_time: TS,
+            ..Default::default()
+        };
+        for start in [whole.0, TS] {
+            assert_eq!(lookup_range(&query).await.0, start);
+            let (files, missing_files, _) =
+                get_file_list_by_ids(&query, &Default::default(), &[ids[0].id])
+                    .await
+                    .unwrap();
+            assert_eq!((files.len(), missing_files), (1, 0));
+            let key = format!("{ENRICHMENT_TABLE_META_STREAM_STATS_KEY}/old_upload/{table}");
+            let value = serde_json::to_vec(&stats).unwrap().into();
+            let db = infra::db::get_db().await;
+            db.put(&key, value, false, None).await.unwrap();
         }
     }
 

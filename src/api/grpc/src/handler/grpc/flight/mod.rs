@@ -137,7 +137,7 @@ impl FlightService for FlightServiceImpl {
         });
 
         // prepare dataufion context
-        let (ctx, plan, admission, scan_stats) = match result {
+        let (ctx, plan, admission, scan_stats, missing_files) = match result {
             Ok(v) => v,
             Err(e) => {
                 log::error!(
@@ -171,6 +171,7 @@ impl FlightService for FlightServiceImpl {
                 plan: plan.clone(),
                 build_profile: profile::build_profile,
             }),
+            missing_files,
             role: node_role(&plan),
         };
 
@@ -302,6 +303,8 @@ type PlanResult = (
     Arc<dyn ExecutionPlan>,
     Option<Admission>,
     ScanStats,
+    // files of the request that were not found
+    usize,
 );
 
 #[cfg(feature = "enterprise")]
@@ -315,10 +318,12 @@ async fn get_ctx_and_physical_plan(
         let registration = SEARCH_SERVER.register_follower(&req.query_identifier.org_id, trace_id);
         let (ctx, physical_plan, admission, scan_stats) =
             search_service::super_cluster::follower::search(registration.tracker(), req).await?;
-        Ok((ctx, physical_plan, Some(admission), scan_stats))
+        // its followers report their own missing files
+        Ok((ctx, physical_plan, Some(admission), scan_stats, 0))
     } else {
-        let (ctx, physical_plan, scan_stats) = grpcFlight::search(trace_id, req).await?;
-        Ok((ctx, physical_plan, None, scan_stats))
+        let (ctx, physical_plan, scan_stats, missing_files) =
+            grpcFlight::search(trace_id, req).await?;
+        Ok((ctx, physical_plan, None, scan_stats, missing_files))
     }
 }
 
@@ -328,8 +333,8 @@ async fn get_ctx_and_physical_plan(
     trace_id: &str,
     req: &FlightSearchRequest,
 ) -> Result<PlanResult, infra::errors::Error> {
-    let (ctx, physical_plan, scan_stats) = grpcFlight::search(trace_id, req).await?;
-    Ok((ctx, physical_plan, None, scan_stats))
+    let (ctx, physical_plan, scan_stats, missing_files) = grpcFlight::search(trace_id, req).await?;
+    Ok((ctx, physical_plan, None, scan_stats, missing_files))
 }
 
 fn clear_session_data(trace_id: &str) {
@@ -342,10 +347,157 @@ fn clear_session_data(trace_id: &str) {
 
 #[cfg(test)]
 mod tests {
+    use arrow::array::{Int64Array, RecordBatch};
+    use arrow_flight::flight_service_server::FlightServiceServer;
+    use arrow_schema::{DataType, Field, Schema};
+    use config::{
+        TIMESTAMP_COL_NAME,
+        meta::{
+            cluster::NodeInfo,
+            search::MISSING_FILES_MSG,
+            stream::{FileKey, FileMeta},
+        },
+        utils::parquet::write_recordbatch_to_parquet,
+    };
+    use datafusion::physical_plan::limit::GlobalLimitExec;
+    use futures::TryStreamExt;
+    use search::datafusion::{
+        distributed::remote_scan::{
+            node::{RemoteScanNode, SearchInfos},
+            remote_scan_exec::RemoteScanExec,
+        },
+        physical_plan::empty_exec::NewEmptyExec,
+        sort_order::FileSortOrder,
+    };
+
     use super::*;
 
     #[test]
     fn test_flight_service_impl_default() {
         let _impl = FlightServiceImpl;
+    }
+
+    #[derive(Debug)]
+    struct Follower(String);
+
+    impl NodeInfo for Follower {
+        fn get_grpc_addr(&self) -> String {
+            self.0.clone()
+        }
+        fn get_auth_token(&self) -> String {
+            "token".to_string()
+        }
+        fn get_name(&self) -> String {
+            "follower".to_string()
+        }
+        fn is_local(&self) -> bool {
+            false
+        }
+    }
+
+    /// A follower that cannot find every file it was sent answers with the rows of the others, and
+    /// the leader has a partial error.
+    #[tokio::test]
+    async fn test_a_missing_file_makes_the_answer_partial() {
+        const TS: i64 = 1_700_000_000_000_000;
+        infra::db_init().await.unwrap();
+        infra::table::migrate().await.unwrap();
+        let name = format!("s{}", config::ider::uuid());
+        let key = format!("files/missing_file/logs/{name}/2023/11/14/22/a.parquet");
+        let schema = Arc::new(Schema::new(vec![Field::new(
+            TIMESTAMP_COL_NAME,
+            DataType::Int64,
+            false,
+        )]));
+        let column = Arc::new(Int64Array::from(vec![TS + 2, TS + 1, TS]));
+        let batch = RecordBatch::try_new(schema.clone(), vec![column]).unwrap();
+        let mut meta = FileMeta {
+            min_ts: TS,
+            max_ts: TS + 2,
+            records: 3,
+            original_size: 24,
+            ..Default::default()
+        };
+        let data = write_recordbatch_to_parquet(schema.clone(), &[batch], &[], &meta)
+            .await
+            .unwrap();
+        meta.compressed_size = data.len() as i64;
+        infra::storage::put("", &key, data.into()).await.unwrap();
+        let file = FileKey::new(0, String::new(), key.clone(), meta, false);
+        infra::file_list::batch_add(std::slice::from_ref(&file))
+            .await
+            .unwrap();
+        let ids = infra::file_list::query_ids_by_files(&[file]).await.unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(
+                    FlightServiceServer::new(FlightServiceImpl)
+                        .accept_compressed(tonic::codec::CompressionEncoding::Gzip),
+                )
+                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+        );
+
+        let ask = async |file_ids: Vec<Vec<i64>>, limit: Option<usize>| {
+            let mut plan: Arc<dyn ExecutionPlan> = Arc::new(NewEmptyExec::new(
+                &name,
+                schema.clone(),
+                None,
+                &[],
+                None,
+                FileSortOrder::None,
+                schema.clone(),
+            ));
+            if limit.is_some() {
+                plan = Arc::new(GlobalLimitExec::new(plan, 0, limit));
+            }
+            let follower: Arc<dyn NodeInfo> = Arc::new(Follower(addr.clone()));
+            let mut node = RemoteScanNode {
+                nodes: vec![follower; file_ids.len()],
+                search_infos: SearchInfos {
+                    file_id_list: file_ids,
+                    start_time: TS,
+                    end_time: TS + 1_000,
+                    timeout: 30,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            node.query_identifier.trace_id = "missing-file".to_string();
+            node.query_identifier.org_id = "missing_file".to_string();
+            node.query_identifier.stream_type = "logs".to_string();
+            let nodes = node.nodes.len();
+            let scan = RemoteScanExec::new(plan, node).unwrap();
+            let mut rows = Vec::new();
+            for partition in 0..nodes {
+                let mut stream = scan.execute(partition, Default::default()).unwrap();
+                // Like a leader that stops as soon as it has enough rows.
+                let batch = stream.try_next().await.unwrap();
+                rows.push(batch.map_or(0, |batch| batch.num_rows()));
+            }
+            let err = scan.state.partial_err.lock().clone();
+            (rows, err)
+        };
+
+        let known = ids[&key];
+        let missing = MISSING_FILES_MSG.to_string();
+        let cases = [
+            (vec![vec![known]], None, vec![3], String::new()),
+            // The only node keeps the rows of the file it found.
+            (vec![vec![known, i64::MAX]], None, vec![3], missing.clone()),
+            (
+                vec![vec![known], vec![i64::MAX], vec![i64::MAX - 1]],
+                None,
+                vec![3, 0, 0],
+                missing.clone(),
+            ),
+            (vec![vec![known, i64::MAX]], Some(1), vec![1], missing),
+        ];
+        for (file_ids, limit, rows, err) in cases {
+            assert_eq!(ask(file_ids, limit).await, (rows, err));
+        }
+        server.abort();
     }
 }
