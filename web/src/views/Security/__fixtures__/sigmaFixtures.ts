@@ -148,6 +148,7 @@ export function compileFixture(body: SigmaCompileRequest): SigmaCompileResponse 
 
 const cell = (over: Partial<TechniqueCell> & { id: string }): TechniqueCell => ({
   name: "",
+  parent: over.id.split(".")[0],
   tactics: [],
   catalogRules: [],
   detections: [],
@@ -201,6 +202,7 @@ export const coverageFixture: MitreCoverage = {
       cell({
         id: "T1562.008",
         name: "Disable or Modify Cloud Log",
+        parent: "T1685",
         tactics: ["defense_impairment"],
         catalogRules: [RULE_STOP_LOGGING.id],
         detections: [seedDetection(RULE_STOP_LOGGING, "alert-stop-logging")],

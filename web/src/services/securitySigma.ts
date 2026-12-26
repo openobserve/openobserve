@@ -212,6 +212,8 @@ export interface MatrixDetection {
 export interface TechniqueCell {
   id: string;
   name: string;
+  /** The live parent technique, past revocation, that coverage counts it under. */
+  parent: string;
   tactics: string[];
   /** Catalog rule keys. */
   catalogRules: string[];

@@ -18,6 +18,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import type { Router } from "vue-router";
 import store from "@/test/unit/helpers/store";
 import alertsService from "@/services/alerts";
+import securitySigma from "@/services/securitySigma";
 import { invalidateSiemDetections } from "@/composables/security/useSiemDetections";
 import {
   alertListResponse,
@@ -25,8 +26,12 @@ import {
   grantAll,
   historySummaryResponse,
   makeSecurityRouter,
+  okResponse,
+  RULE_STOP_LOGGING,
+  siemAlert,
   triageOnly,
 } from "./__fixtures__/securityFixtures";
+import { coverageFixture } from "./__fixtures__/sigmaFixtures";
 
 vi.mock("@/services/securitySigma", async () =>
   (await import("@/views/Security/__fixtures__/sigmaFixtures")).mockSigmaService(),
@@ -115,6 +120,47 @@ describe("SecurityMitre", () => {
       path: "/security/detections",
       query: { org_identifier: "default", sigma_id: "2b1a2a3d-6b41-4e58-91f0-31b7e4b8b7a1" },
     });
+  });
+
+  it("counts a revoked id and its successor firing as one technique", async () => {
+    const successor = {
+      ...RULE_STOP_LOGGING,
+      id: "5e1c7a90-3b2d-4f6e-9a18-0c4d2b7e6f31",
+      title: "Cloud Log Disabled",
+      techniques: "T1685.002",
+      tactics: "defense_impairment",
+    };
+    const list = alertListResponse().data.list;
+    vi.mocked(alertsService.listByFolderId).mockResolvedValue(
+      okResponse({ list: [...list, siemAlert(successor, "alert-successor")] }) as never,
+    );
+    const history = historySummaryResponse();
+    history.data.rows.push({ ...history.data.rows[0], alert_id: "alert-successor" });
+    vi.mocked(alertsService.getHistorySummary).mockResolvedValue(history as never);
+    const extra = {
+      ...coverageFixture.matrix.cells.find((c) => c.id === "T1562.008")!,
+      id: "T1685.002",
+      catalogRules: [],
+      detections: [],
+    };
+    const coverage = vi.spyOn(securitySigma, "coverage").mockResolvedValue(
+      okResponse({
+        ...coverageFixture,
+        matrix: {
+          ...coverageFixture.matrix,
+          columns: coverageFixture.matrix.columns.map((c) =>
+            c.tactic === "defense_impairment" ? { ...c, cells: [...c.cells, extra.id] } : c,
+          ),
+          cells: [...coverageFixture.matrix.cells, extra],
+        },
+      }) as never,
+    );
+    const w = await mountView();
+    expect(w.find('[data-test="security-mitre-cell-T1685.002"]').exists()).toBe(true);
+    expect(w.find('[data-test="security-mitre-cell-T1685.002"]').text()).toContain("3");
+    expect(w.find('[data-test="security-mitre-stat-firing"]').text()).toContain("1");
+    expect(w.find('[data-test="security-mitre-stat-firing"]').text()).not.toContain("2");
+    coverage.mockRestore();
   });
 
   it("hides covered techniques under the Gaps view", async () => {

@@ -1955,6 +1955,17 @@ fn related_detections(
     related
 }
 
+/// Distinct ATT&CK tactics across detections, so legacy and hyphenated spellings count once.
+fn distinct_tactics<'a>(
+    attrs: impl IntoIterator<Item = Option<&'a hashbrown::HashMap<String, String>>>,
+) -> usize {
+    attrs
+        .into_iter()
+        .flat_map(o2_enterprise::enterprise::security::risk::score::tactics)
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+}
+
 /// What raises a detection's case above its rule level: the entity, the evidence, its other cases.
 async fn siem_case_risk(
     alert: &Alert,
@@ -1965,38 +1976,28 @@ async fn siem_case_risk(
     use o2_enterprise::enterprise::security::{cases, risk};
 
     let own_id = cases::detection_key(alert.context_attributes.as_ref(), &alert.get_unique_key());
-    let tactics_of = |attrs: Option<&hashbrown::HashMap<String, String>>| -> Vec<String> {
-        attrs
-            .and_then(|a| a.get("mitre_tactics"))
-            .map(|t| {
-                t.split(',')
-                    .map(|v| v.trim().to_ascii_lowercase())
-                    .filter(|v| !v.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
     let mut detections = std::collections::HashSet::from([own_id.clone()]);
-    let mut tactics: std::collections::HashSet<String> =
-        tactics_of(alert.context_attributes.as_ref())
-            .into_iter()
-            .collect();
+    let mut related = Vec::new();
     if let Some(entity) = entity {
         for other in related_detections(&scan.open_cases, entity, &own_id) {
             if let Some((_, stored)) =
                 crate::db::alerts::alert::get_alert_from_cache(&alert.org_id, &other).await
             {
-                tactics.extend(tactics_of(stored.context_attributes.as_ref()));
+                related.push(stored);
             }
             detections.insert(other);
         }
     }
+    let tactics = distinct_tactics(
+        std::iter::once(alert.context_attributes.as_ref())
+            .chain(related.iter().map(|a| a.context_attributes.as_ref())),
+    );
     let sql = alert.query_condition.sql.as_deref().unwrap_or_default();
     risk::RiskInputs {
         privileged_entity: entity.is_some_and(|e| risk::privileged_entity(e, &scan.tuning)),
         privileged_grant_external: risk::privileged_grant_external(evidence, &scan.tuning),
         related_detections: detections.len(),
-        related_tactics: tactics.len(),
+        related_tactics: tactics,
         intel_match: risk::intel_match(sql, evidence),
     }
 }
@@ -14232,6 +14233,17 @@ mod tests {
         let body = &body[..body.find("\n}\n").expect("function end")];
         assert!(body.contains("find_correlation_candidates_with("), "{body}");
         assert!(body.contains("get_orm_client_rw()"), "{body}");
+    }
+
+    #[test]
+    fn test_related_tactics_count_legacy_and_v19_spellings_once() {
+        let attrs = |tactics: &str| {
+            hashbrown::HashMap::from([("mitre_tactics".to_string(), tactics.to_string())])
+        };
+        let old = attrs("defense_evasion, Privilege-Escalation");
+        let new = attrs("stealth,privilege_escalation,execution");
+        assert_eq!(distinct_tactics([Some(&old), Some(&new), None]), 3);
+        assert_eq!(distinct_tactics([Some(&attrs("nonsense"))]), 0);
     }
 
     #[test]

@@ -254,7 +254,7 @@ const summary = computed(() => {
     gaps: 0,
   };
   const firing = [...matrix.value.cells.values()].filter((c) => c.firings > 0);
-  return { ...base, techniquesFiring: new Set(firing.map((c) => parentTechnique(c.id))).size };
+  return { ...base, techniquesFiring: new Set(firing.map((c) => c.parent)).size };
 });
 
 type View = "all" | "covered" | "gaps" | "firing";
