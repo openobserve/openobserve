@@ -77,7 +77,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             {{ option === "all" ? copy.allPriorities : option.toUpperCase() }}
             <span v-if="settled" class="ms-1 tabular-nums">{{
-              openBadge(locale, counts[option], issues.capped.value)
+              openBadge(locale, counts[option], issues.hasMore.value)
             }}</span>
           </OToggleGroupItem>
         </OToggleGroup>
