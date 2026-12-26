@@ -310,13 +310,14 @@ fn weakens(row: &PatternAssociationEntry, add: &PatternAssociation) -> bool {
         || (at_ingest(row.apply_at) && !at_ingest(apply_at))
 }
 
-/// True when `add` rewrites at ingestion a field that another pattern redacts at search, since
-/// the search regex may no longer match the rewritten text.
+/// True when `add` rewrites at ingestion a field another pattern redacts only at search, whose
+/// regex may then miss; a `Both` pattern scans the same original, and `DropField` leaves no text.
 fn blinds_search(stored: &[PatternAssociationEntry], add: &PatternAssociation) -> bool {
     !matches!(
         ApplyPolicy::parse_strict(&add.apply_at),
         Ok(ApplyPolicy::AtSearch)
     ) && PatternPolicy::from(&add.policy) != PatternPolicy::Detect
+        && PatternPolicy::from(&add.policy) != PatternPolicy::DropField
         && !stored.iter().any(|row| {
             row.field == add.field
                 && row.pattern_id == add.pattern_id
@@ -326,7 +327,8 @@ fn blinds_search(stored: &[PatternAssociationEntry], add: &PatternAssociation) -
         && stored.iter().any(|row| {
             row.field == add.field
                 && row.pattern_id != add.pattern_id
-                && is_search_rewrite(row.apply_at, row.policy)
+                && row.policy != PatternPolicy::Detect
+                && row.apply_at == ApplyPolicy::AtSearch
         })
 }
 
@@ -468,12 +470,43 @@ mod tests {
         let two = || vec![one().remove(0), named("p2", "body", Redact, AtSearch)];
         let ingest_only = || vec![named("p1", "body", Redact, AtIngestion)];
         let detect_only = || vec![named("p1", "body", Detect, Both)];
+        let both = || vec![named("p1", "body", Redact, Both)];
+        let mixed = || vec![both().remove(0), named("p3", "body", Redact, AtSearch)];
         // (case, stored rows, added pattern, field, policy, apply_at, weakened)
         let cases = [
             ("new", one(), "p2", "body", "Redact", "AtIngestion", true),
             ("new, both", one(), "p2", "body", "Hash", "Both", true),
             ("bad side", one(), "p2", "body", "Redact", "x", true),
             ("moved", two(), "p2", "body", "Redact", "Both", true),
+            ("mixed", mixed(), "p2", "body", "Hash", "AtIngestion", true),
+            (
+                "same scan",
+                both(),
+                "p2",
+                "body",
+                "Hash",
+                "AtIngestion",
+                false,
+            ),
+            ("same scans", both(), "p2", "body", "Redact", "Both", false),
+            (
+                "drop",
+                one(),
+                "p2",
+                "body",
+                "DropField",
+                "AtIngestion",
+                false,
+            ),
+            (
+                "drop, both",
+                one(),
+                "p2",
+                "body",
+                "DropField",
+                "Both",
+                false,
+            ),
             ("own", one(), "p1", "body", "Redact", "Both", false),
             (
                 "at search",
