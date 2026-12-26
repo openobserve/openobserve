@@ -405,7 +405,7 @@ aho-corasick = "1.1"
 anyhow = "1.0"
 arc-swap = "1.8"
 argon2 = { version = "0.5", features = ["alloc", "password-hash"] }
-async-nats = { version = "0.47", default-features = false, features = [
+async-nats = { version = "0.53", default-features = false, features = [
     "server_2_10",
     "server_2_11",
     "server_2_12",
