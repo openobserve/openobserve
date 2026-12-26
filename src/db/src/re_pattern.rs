@@ -28,7 +28,7 @@ use infra::{
         },
     },
 };
-use o2_enterprise::enterprise::re_patterns::get_pattern_manager;
+use o2_enterprise::enterprise::re_patterns::{PatternManager, get_pattern_manager};
 
 // DBKey to set patterns
 pub const RE_PATTERN_PREFIX: &str = "/re_patterns/";
@@ -386,10 +386,15 @@ pub async fn watch_patterns() -> Result<(), anyhow::Error> {
                         continue;
                     }
                 };
-                let mgr = get_pattern_manager().await?;
+                let Some(mgr) = loaded_pattern_manager().await else {
+                    continue;
+                };
                 if mgr.check_pattern_exists(&new_pattern.id) {
                     let org = new_pattern.org.clone();
-                    mgr.update_pattern(new_pattern.id, new_pattern.pattern)?;
+                    // Returning would leave this node on its old patterns until it restarts.
+                    if let Err(e) = mgr.update_pattern(new_pattern.id, new_pattern.pattern) {
+                        log::error!("error updating pattern {pattern_id}: {e}");
+                    }
                     // Each node bumps once it holds the new regex, so the last bump follows it.
                     invalidate_public_dashboards(&org).await;
                 } else {
@@ -398,7 +403,9 @@ pub async fn watch_patterns() -> Result<(), anyhow::Error> {
             }
             Event::Delete(ev) => {
                 let pattern_id = ev.key.strip_prefix(prefix).unwrap();
-                let mgr = get_pattern_manager().await?;
+                let Some(mgr) = loaded_pattern_manager().await else {
+                    continue;
+                };
                 mgr.remove_pattern(pattern_id);
             }
             Event::Empty => {}
@@ -456,8 +463,15 @@ pub async fn watch_pattern_associations() -> Result<(), anyhow::Error> {
 
                 degrade_unsupported_policies(org, stream, stype, &mut updates.add);
 
-                let mgr = get_pattern_manager().await?;
-                mgr.update_associations(org, stype, stream, updates.remove, updates.add)?;
+                let Some(mgr) = loaded_pattern_manager().await else {
+                    continue;
+                };
+                // Returning would leave this node on its old associations until it restarts.
+                if let Err(e) =
+                    mgr.update_associations(org, stype, stream, updates.remove, updates.add)
+                {
+                    log::error!("error updating pattern associations of {combo}: {e}");
+                }
                 invalidate_public_dashboards(org).await;
             }
             Event::Delete(ev) => {
@@ -467,12 +481,22 @@ pub async fn watch_pattern_associations() -> Result<(), anyhow::Error> {
                 let stype = StreamType::from(splits[1]);
                 let stream = splits[2];
 
-                let mgr = get_pattern_manager().await?;
+                let Some(mgr) = loaded_pattern_manager().await else {
+                    continue;
+                };
                 mgr.remove_stream_associations(org, stype, stream);
             }
             _ => {}
         }
     }
+}
+
+/// Skipping an event on `None` loses nothing: the next successful load reads the stored state.
+async fn loaded_pattern_manager() -> Option<&'static PatternManager> {
+    get_pattern_manager()
+        .await
+        .inspect_err(|e| log::error!("error loading the pattern manager: {e}"))
+        .ok()
 }
 
 /// Add-list only: rejecting a remove would strand a bad row, and an edit is a remove plus an add.
@@ -681,5 +705,79 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Repeats the event, because the watcher may not have subscribed yet.
+    async fn put_until(key: &str, value: &[u8], done: impl Fn() -> bool) -> bool {
+        for _ in 0..50 {
+            get_coordinator()
+                .await
+                .put(key, value.to_vec().into(), true, None)
+                .await
+                .unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if done() {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn a_failed_update_does_not_end_the_watchers() {
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return;
+        }
+        infra::db_init().await.unwrap();
+        infra::table::migrate().await.unwrap();
+        get_coordinator().await.create_table().await.unwrap();
+        let org = format!("t_watch_{}", config::utils::time::now_micros());
+        let id = format!("{org}_p");
+        infra::table::re_pattern::add(PatternEntry {
+            id: id.clone(),
+            org: org.clone(),
+            name: id.clone(),
+            description: String::new(),
+            created_by: String::new(),
+            created_at: 0,
+            updated_at: 0,
+            pattern: "first".to_string(),
+        })
+        .await
+        .unwrap();
+        let mgr = get_pattern_manager().await.unwrap();
+        let pattern_of = |stream: &str| {
+            let found = mgr.get_associations(&org, StreamType::Logs, stream);
+            found.first().map(|a| a.pattern.clone())
+        };
+        tokio::spawn(watch_patterns());
+        tokio::spawn(watch_pattern_associations());
+
+        let update = serde_json::to_vec(&UpdateSettingsWrapper {
+            add: vec![PatternAssociation {
+                pattern_id: id.clone(),
+                ..association("Redact", "AtIngestion")
+            }],
+            remove: vec![],
+        })
+        .unwrap();
+        let associate =
+            |stream: &str| format!("{RE_PATTERN_ASSOCIATIONS_PREFIX}{org}/logs/{stream}");
+        assert!(put_until(&associate("a"), &update, || pattern_of("a").is_some()).await);
+
+        // "(" does not compile, so both watchers meet an update that fails.
+        let key = format!("{RE_PATTERN_PREFIX}{id}");
+        infra::table::re_pattern::update_pattern(&id, "(")
+            .await
+            .unwrap();
+        assert!(put_until(&key, b"", || pattern_of("a").as_deref() == Some("(")).await);
+        assert!(put_until(&associate("b"), &update, || pattern_of("b").is_some()).await);
+
+        assert!(put_until(&associate("c"), &update, || pattern_of("c").is_some()).await);
+        infra::table::re_pattern::update_pattern(&id, "second")
+            .await
+            .unwrap();
+        assert!(put_until(&key, b"", || pattern_of("a").as_deref() == Some("second")).await);
     }
 }
