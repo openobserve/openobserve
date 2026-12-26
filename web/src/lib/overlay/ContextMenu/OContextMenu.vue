@@ -5,8 +5,9 @@ import {
   ContextMenuTrigger,
   ContextMenuPortal,
   ContextMenuContent,
+  injectContextMenuRootContext,
 } from "reka-ui";
-import { onBeforeUnmount, ref, watch } from "vue";
+import { defineComponent, onBeforeUnmount, onDeactivated, ref, watch } from "vue";
 import { setActiveOverlay, clearActiveOverlay } from "../Dropdown/ODropdown.context";
 
 const props = withDefaults(defineProps<ContextMenuProps>(), {
@@ -26,15 +27,23 @@ const isOpen = ref(false);
 
 function handleOpenChange(open: boolean) {
   isOpen.value = open;
+  if (open) leavingView = false;
   emit("update:open", open);
 }
 
-// ContextMenuRoot owns `open` with no imperative close and no `open` prop, so
-// the only way to dismiss it from outside is the path reka-ui already listens
-// on: an Escape keystroke on `window` (DismissableLayer binds it there).
+// ContextMenuRoot has no `open` prop and exposes no close, but its context has one for the parts inside it. An Escape
+// sent to `window` would close whichever overlay is on top, not this one.
+let closeRoot = () => {};
+const RootHandle = defineComponent({
+  name: "OContextMenuRootHandle",
+  setup() {
+    const root = injectContextMenuRootContext();
+    closeRoot = () => root.onOpenChange(false);
+    return () => null;
+  },
+});
 function closeSelf() {
-  if (!isOpen.value || typeof window === "undefined") return;
-  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  if (isOpen.value) closeRoot();
 }
 
 // Opening a context menu must dismiss any dropdown/select left open, and vice
@@ -45,6 +54,16 @@ watch(isOpen, (open) => {
 });
 
 onBeforeUnmount(() => clearActiveOverlay(closeSelf));
+// The menu is portalled to body, so a page kept alive behind another route would leave it on screen.
+let leavingView = false;
+onDeactivated(() => {
+  leavingView = isOpen.value;
+  closeSelf();
+});
+// The focus belongs to the next page by then.
+function handleCloseAutoFocus(event: Event) {
+  if (leavingView) event.preventDefault();
+}
 
 // The menu is anchored to a fixed pointer coordinate, so any scroll leaves it
 // stranded away from the content it describes. Close instead. Scrolls that
@@ -77,6 +96,7 @@ onBeforeUnmount(() => {
 
 <template>
   <ContextMenuRoot :modal="modal" @update:open="handleOpenChange">
+    <RootHandle />
     <ContextMenuTrigger :disabled="disabled" as-child>
       <slot name="trigger" />
     </ContextMenuTrigger>
@@ -85,6 +105,7 @@ onBeforeUnmount(() => {
       <ContextMenuContent
         :hide-when-detached="true"
         :collision-padding="8"
+        @close-auto-focus="handleCloseAutoFocus"
         :class="[
           // Layout + stacking — overlay layer 6000 (clears header 2000; ties with
           // drawer/dialog content broken by later DOM order). See tokens/base.css.

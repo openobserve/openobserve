@@ -48,7 +48,16 @@ import {
   PopoverPortal,
   PopoverContent,
 } from "reka-ui";
-import { inject, nextTick, onBeforeUnmount, provide, ref, watch, type Ref } from "vue";
+import {
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  onDeactivated,
+  provide,
+  ref,
+  watch,
+  type Ref,
+} from "vue";
 import useBreakpoint from "@/composables/useBreakpoint";
 import {
   O_DROPDOWN_NESTED_KEY,
@@ -100,6 +109,8 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   "update:open": [boolean];
+  /** Its kept-alive page went off screen while open; fires just before that close, so a host can drop a draft. */
+  leave: [];
   /** Forwards reka's initial-focus event so a consumer can redirect it (call `preventDefault()` to opt out of the default first-tabbable focus). */
   "open-auto-focus": [Event];
   /** Forwards reka's focus return as the content unmounts; with an `anchor` there is no trigger to return to. */
@@ -190,6 +201,12 @@ function withinNestedCloseGrace(): boolean {
 // Single-active-overlay: only one top-level O overlay open at a time. Nested
 // popovers opt out so they never close their ancestor.
 const closeSelf = () => handleOpenChange(false);
+// The content is portalled to body, so a page kept alive behind another route would leave it on screen.
+onDeactivated(() => {
+  if (!internalOpen.value) return;
+  emit("leave");
+  closeSelf();
+});
 if (!parentRegistry) {
   watch(internalOpen, (open) => {
     if (open) setActiveOverlay(closeSelf);
