@@ -48,7 +48,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             variant="on-dark-primary"
             size="cta"
             data-test="enterprise-features-primary-btn"
-            class="text-theme-accent! bg-white!"
             @click="trackCta('primary', handlePrimaryButtonClick)"
           >
             {{ dialogConfig.primaryButtonText }}

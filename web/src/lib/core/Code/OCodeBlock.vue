@@ -347,8 +347,6 @@ const onNativeCopy = () => {
   flex: none;
   padding-right: 1rem;
   text-align: right;
-  /* Muted rather than hidden: the numbers are for reference, not for reading. */
-  opacity: 0.65;
 }
 
 /* Wrapped mode: break anywhere, because a long SQL string can be one

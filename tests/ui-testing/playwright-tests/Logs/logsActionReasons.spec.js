@@ -3,6 +3,7 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const { trackSearches, ingestRows, waitForSearchable } = require('../utils/auto-run-helpers.js');
 const { getOrgIdentifier } = require('../utils/cloud-auth.js');
+const { axeScan } = require('../utils/axe-scan.js');
 const PageManager = require('../../pages/page-manager.js');
 
 const ORG = getOrgIdentifier() || 'default';
@@ -108,15 +109,11 @@ test.describe('G1 visible action reasons C2', () => {
             await expect(page.locator('[data-test="search-download-json-btn"]')).toHaveCount(0);
           }
         }
-        await page.addScriptTag({ path: require.resolve('axe-core/axe.min.js') });
-        const unexpected = await page.evaluate(async (base) => {
-          const { violations } = await window.axe.run({ include: [['[role="menu"]']] }, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } });
-          return violations.flatMap((violation) => violation.nodes.filter((node) => !base.some((known) => {
-            if (known.id !== violation.id || node.target.length !== 1 || typeof node.target[0] !== 'string') return false;
-            const candidates = document.querySelectorAll(known.target);
-            return candidates.length === 1 && candidates[0] === document.querySelector(node.target[0]);
-          })).map((node) => ({ id: violation.id, target: node.target })));
-        }, baseAxeNodes);
+        const { violations } = await axeScan(page, { include: ['[role="menu"]'] });
+        const unexpected = await page.evaluate(({ found, base }) => found.filter((node) => !base.some((known) => {
+          const candidates = known.id === node.rule ? document.querySelectorAll(known.target) : [];
+          return candidates.length === 1 && candidates[0] === document.querySelector(node.target);
+        })), { found: violations, base: baseAxeNodes });
         expect(unexpected).toEqual([]);
         // One Escape can land while the menu is mid-update (a Download submenu is
         // still open on `more`) and be lost, so close it deterministically before

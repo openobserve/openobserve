@@ -453,12 +453,13 @@ describe("AutoRefreshInterval", () => {
       expect(icon()).toBe("update");
     });
 
-    it("labels the labelled trigger with its state for screen readers", async () => {
+    it("names the labelled trigger by its visible text", async () => {
       wrapper = createWrapper({ modelValue: 0 });
       const btn = () => wrapper.find('[data-test="logs-search-bar-refresh-interval-btn-dropdown"]');
-      expect(btn().attributes("aria-label")).toBe("Auto refresh off");
+      expect(btn().attributes("aria-label")).toBeUndefined();
+      expect(btn().text()).toBe("Auto: Off");
       await wrapper.setProps({ modelValue: 300 });
-      expect(btn().attributes("aria-label")).toBe("Auto refresh on, every 5m");
+      expect(btn().text()).toBe("Auto: 5m");
     });
 
     it("gives each interval button the long label while showing the short one", () => {

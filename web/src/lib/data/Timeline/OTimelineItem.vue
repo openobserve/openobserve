@@ -34,7 +34,7 @@ const BRAND_VARIANTS: readonly TimelineItemVariant[] = ["primary", "info"];
 const dotStyle = computed(() => ({
   backgroundColor: dotColorMap[props.variant],
   color: BRAND_VARIANTS.includes(props.variant)
-    ? "var(--color-timeline-dot-primary-fg)"
+    ? "var(--color-text-on-primary)"
     : "var(--color-timeline-dot-fg)",
 }));
 

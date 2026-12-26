@@ -677,6 +677,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OSelect
               v-model="searchObj.meta.serviceGraphLayoutType"
               :options="serviceGraphLayoutOptions"
+              :aria-label="t('traces.serviceGraph.layout')"
               :searchable="false"
               class="h-[2.125rem]! min-h-[2.125rem]! w-[7.5rem] max-lg:w-24! max-md:min-w-0 max-md:flex-1"
               :disabled="searchObj.meta.serviceGraphVisualizationType === 'graph'"

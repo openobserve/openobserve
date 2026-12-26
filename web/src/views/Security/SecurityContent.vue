@@ -998,7 +998,7 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
         >
           {{ t("siem.content.logsources") }}
         </span>
-        <ul class="flex flex-col">
+        <ul role="group" class="flex flex-col">
           <li
             role="button"
             tabindex="0"
@@ -1627,7 +1627,11 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
           icon="rule"
           :title="t('siem.content.noRulesForSource')"
         />
-        <ul v-else class="border-border-default rounded-surface overflow-hidden border">
+        <ul
+          v-else
+          role="group"
+          class="border-border-default rounded-surface overflow-hidden border"
+        >
           <li
             v-for="rule in sourceRulesList"
             :key="rule.key"

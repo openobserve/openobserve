@@ -67,6 +67,8 @@ describe("SecurityAuditPanel", () => {
     expect(table.text()).toContain("v2/default/alerts/2abc/enable");
     expect(table.text()).toContain("Turned off");
     expect(table.text()).toContain("Detection");
+    // Rows hold nothing focusable, so the scroller itself must take the keyboard.
+    expect(table.get('[data-test="o2-table-scroll-container"]').attributes("tabindex")).toBe("0");
   });
 
   it("turns pages on the server and asks for reads only when switched on", async () => {

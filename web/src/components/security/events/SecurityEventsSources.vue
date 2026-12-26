@@ -77,7 +77,7 @@ function onAdd(name: unknown) {
       <span>{{ t("siem.events.sources") }}</span>
       <span class="tabular-nums">{{ names.length }}</span>
     </div>
-    <ul class="flex max-h-48 flex-col overflow-y-auto">
+    <ul role="group" class="flex max-h-48 flex-col overflow-y-auto">
       <li
         v-for="name in names"
         :key="name"

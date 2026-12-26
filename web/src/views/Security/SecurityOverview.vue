@@ -721,7 +721,7 @@ function nav(path: string, query: Record<string, string> = {}) {
             icon="task-alt"
             :title="t('siem.overview.noOpenCases')"
           />
-          <ul v-else class="min-h-0 flex-1 overflow-y-auto">
+          <ul v-else role="group" class="min-h-0 flex-1 overflow-y-auto">
             <li
               v-for="c in openCases"
               :key="c.id"
@@ -853,7 +853,11 @@ function nav(path: string, query: Record<string, string> = {}) {
             icon="task-alt"
             :title="t('siem.overview.quiet')"
           />
-          <ul v-else class="px-page-edge flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-3">
+          <ul
+            v-else
+            role="group"
+            class="px-page-edge flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-3"
+          >
             <li
               v-for="d in topDetections"
               :key="d.alertName"
@@ -968,7 +972,7 @@ function nav(path: string, query: Record<string, string> = {}) {
             :title="t('siem.overview.noSources')"
             :description="t('siem.overview.noSourcesHint')"
           />
-          <ul v-else class="min-h-0 flex-1 overflow-y-auto">
+          <ul v-else role="group" class="min-h-0 flex-1 overflow-y-auto">
             <li
               v-for="s in sources"
               :key="s.name"

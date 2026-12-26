@@ -227,7 +227,7 @@ const openSelected = () => {
       <OIcon name="package-2" size="sm" />
     </template>
     <span class="max-lg:hidden">{{ t("starterPacks.headerChip.label") }}</span>
-    <span aria-hidden="true" class="opacity-60 max-lg:hidden">{{ raw("·") }}</span>
+    <span aria-hidden="true" class="max-lg:hidden">{{ raw("·") }}</span>
     <span
       v-if="running"
       class="flex items-center gap-1 font-bold"
