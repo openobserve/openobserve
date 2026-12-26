@@ -437,7 +437,9 @@ fn limit_cut(target: &EvidenceTarget, input: &Value, body: &Value) -> bool {
         SqlLimit::Unprovable => return true,
     };
     let rows = sql_rows(body).map(|rows| i64::try_from(rows.len()).unwrap_or(i64::MAX));
-    cap.is_some_and(|cap| rows.is_none_or(|rows| rows >= cap))
+    // The VRL drops or adds rows after the page is cut, so the rows fetched tell if it was full.
+    let fetched = decoded.get("fetched_rows").and_then(Value::as_i64);
+    cap.is_some_and(|cap| fetched.or(rows).is_none_or(|rows| rows >= cap))
 }
 
 /// The trace list stops at `size` without saying more traces exist, so a full page may be cut.
@@ -1482,5 +1484,17 @@ mod tests {
             json!({"hits": [{"a": 1}], "size": 2, "is_partial": false}),
         );
         assert!(!short.rows_cut && short.is_complete());
+        let vrl_dropped = coverage(
+            SQL,
+            &input,
+            json!({"hits": [{"a": 1}], "size": 2, "fetched_rows": 2, "is_partial": false}),
+        );
+        assert!(vrl_dropped.rows_cut && !vrl_dropped.is_complete());
+        let vrl_added = coverage(
+            SQL,
+            &input,
+            json!({"hits": [{"a": 1}, {"a": 1}], "size": 2, "fetched_rows": 1, "is_partial": false}),
+        );
+        assert!(!vrl_added.rows_cut && vrl_added.is_complete());
     }
 }

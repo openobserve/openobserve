@@ -603,6 +603,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <!-- Empty slot opts out of OTable's default banner, which would shift the grid on every partition. -->
                   <template #loading-banner />
 
+                  <template v-if="emptyPage" #empty>
+                    <OEmptyState
+                      :preset="emptyPage === 'cancelled' ? 'search-cancelled' : undefined"
+                      illustration="logs"
+                      size="hero"
+                      :hide-action="true"
+                      :title="emptyPage === 'cancelled' ? undefined : t('logs.vrlEmptyPage.title')"
+                      :description="
+                        emptyPage === 'dropped'
+                          ? searchObj.data.queryResults.pagination?.length > 1
+                            ? t('logs.vrlEmptyPage.description')
+                            : t('logs.vrlEmptyPage.singlePageDescription')
+                          : undefined
+                      "
+                      data-test="logs-search-result-empty-page"
+                    />
+                  </template>
+
                   <!-- FTS-highlighted cell content; falls back to the plain value. -->
                   <template
                     v-for="col in tableColumns"
@@ -973,6 +991,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import { logsPageCount } from "@/utils/logs/pageCount";
+import { searchOutcome } from "@/utils/logs/searchOutcome";
 import { announceInto } from "@/utils/announceInto";
 import {
   computed,
@@ -1449,7 +1468,7 @@ export default defineComponent({
       // extraction sample (capped at ~10K). Showing that read as "this window
       // holds 10K events" when it holds millions, and disagreed with the same
       // chip when arriving from the search page.
-      const totalEvents = patternWindowTotal.value ?? searchObj.data.queryResults?.total ?? null;
+      const totalEvents = patternWindowTotal.value ?? (searchObj.data.queryResults?.total || null);
       const totalEventsStr = totalEvents === null ? null : formatLargeNumber(totalEvents);
       const totalTimeMs =
         (searchObj.data.queryResults?.took || 0) + (stats.extraction_time_ms || 0);
@@ -2722,6 +2741,13 @@ export default defineComponent({
     });
 
     const hasResultRows = computed(() => (searchObj.data.queryResults?.hits?.length ?? 0) > 0);
+    const emptyPage = computed(() => {
+      if (searchObj.loading || searchOutcome(searchObj) !== "emptyPage") return null;
+      if (searchObj.meta.runCancelled?.logs) return "cancelled";
+
+      const { fetched_rows: fetched, null_rows: nulls } = searchObj.data.queryResults;
+      return fetched > (nulls ?? 0) ? "dropped" : "empty";
+    });
     // First paint has nothing to show, so the skeleton is right; once rows exist we switch to `streaming` so partial results stay on screen.
     const isResultsSkeleton = computed(() => searchObj.loading && !hasResultRows.value);
     const isResultsStreaming = computed(() => searchObj.loading && hasResultRows.value);
@@ -3355,6 +3381,7 @@ export default defineComponent({
       noOfRecordsTitle,
       patternSummaryText,
       recordsChips,
+      emptyPage,
       patternChips,
       rowsPerPageOptions,
       pageNumberInput,

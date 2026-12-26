@@ -103,10 +103,12 @@ pub(super) fn merge_chunk(merged: &mut Option<Response>, chunk: Response, stream
 
     if !streaming_aggs {
         acc.hits.append(&mut other.hits);
+        acc.total += other.total;
+        acc.fetched_rows += other.fetched_rows;
+        acc.null_rows += other.null_rows;
         acc.cached_ratio = acc.cached_ratio.max(other.cached_ratio);
         acc.result_cache_ratio = acc.result_cache_ratio.max(other.result_cache_ratio);
     }
-    acc.total = acc.hits.len();
     add_cost(&mut acc, &other);
     acc.work_group = get_work_group(vec![acc.work_group.take(), other.work_group.take()]);
     acc.is_partial |= other.is_partial;
@@ -217,6 +219,8 @@ fn merge_query_result(multi: &mut Response, res: Response, per_query: bool) {
     multi.total = multi.total.max(res.total);
     multi.from = res.from;
     multi.size += res.size;
+    multi.fetched_rows += res.fetched_rows;
+    multi.null_rows += res.null_rows;
     multi.scan_files += res.scan_files;
     multi.columns.extend(res.columns);
     multi.cached_ratio += res.cached_ratio;
@@ -262,6 +266,7 @@ mod tests {
 
     fn chunk(hits: Vec<config::utils::json::Value>, scan_size: usize) -> Response {
         Response {
+            total: hits.len(),
             hits,
             scan_size,
             took: 10,
@@ -369,6 +374,8 @@ mod tests {
         let mut second = chunk(vec![json!({"a": 2}), json!({"a": 3})], 50);
         second.function_error = vec!["range clamped".to_string()];
         second.is_partial = true;
+        second.fetched_rows = 3;
+        second.null_rows = 1;
         second.work_group = Some("short".to_string());
         merge_chunk(&mut merged, second.clone(), false);
         merge_chunk(&mut merged, second, false);
@@ -379,6 +386,7 @@ mod tests {
         );
         assert_eq!(res.work_group.as_deref(), Some("short"));
         assert!(res.is_partial);
+        assert_eq!((res.fetched_rows, res.null_rows), (6, 2));
         assert_eq!(res.function_error, vec!["range clamped"]);
 
         let mut merged = None;

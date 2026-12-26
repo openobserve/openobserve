@@ -29,13 +29,13 @@ const createMockState = () => ({
         scan_size: 0,
         took: 0,
         pagination: [],
-        pageCountTotal: undefined,
+        fetched_rows: 0,
       },
       resultGrid: { currentPage: 1 },
     },
     meta: {
       jobId: "",
-      resultGrid: { rowsPerPage: 100 },
+      resultGrid: { rowsPerPage: 100, showPagination: true },
       refreshInterval: 0,
     },
   },
@@ -106,16 +106,33 @@ describe("useSearchPagination", () => {
       });
     });
 
-    it("should use pageCountTotal when greater than aggs total", () => {
-      // Use mockState directly
-      mockState.searchObj.meta.resultGrid.rowsPerPage = 100;
-      mockState.searchObj.data.resultGrid.currentPage = 1;
-      mockState.searchObj.data.queryResults.aggs = [{ zo_sql_key: "key1", zo_sql_num: 100 }];
-      mockState.searchObj.data.queryResults.pageCountTotal = 500;
+    it("offers the next page of a full page whatever was counted, and none after a short one", () => {
+      const { queryResults, resultGrid } = mockState.searchObj.data;
+      const page = (currentPage: number, fetchedRows: number, hits: number, counted: number) => {
+        mockState.searchObj.meta.resultGrid.rowsPerPage = 50;
+        resultGrid.currentPage = currentPage;
+        queryResults.fetched_rows = fetchedRows;
+        queryResults.hits = Array.from({ length: hits }, (_, i) => ({ id: i })) as any;
+        queryResults.aggs = [{ zo_sql_key: "key1", zo_sql_num: counted }];
+        pagination.refreshPagination();
+        return [queryResults.total, queryResults.pagination.length];
+      };
 
-      pagination.refreshPagination();
+      // The VRL dropped 48 of the 50 rows, and the count is missing or too small.
+      expect(page(1, 50, 2, 0)).toEqual([50, 2]);
+      expect(page(3, 50, 2, 100)).toEqual([150, 4]);
+      expect(page(3, 50, 50, 2392)).toEqual([2392, 13]);
+      expect(page(3, 20, 40, 100)).toEqual([120, 3]);
+      expect(page(3, 0, 0, 100)).toEqual([100, 3]);
 
-      expect(mockState.searchObj.data.queryResults.total).toBe(500);
+      // A live tick always shows the newest page.
+      mockState.searchObj.meta.refreshInterval = 5;
+      expect(page(1, 50, 50, 0)).toEqual([0, 0]);
+      mockState.searchObj.meta.refreshInterval = 0;
+
+      // A LIMIT search has no pages, however many rows it returns.
+      mockState.searchObj.meta.resultGrid.showPagination = false;
+      expect(page(1, 100, 100, 0)).toEqual([0, 0]);
     });
 
     it("should limit pagination to currentPage + 10", () => {
@@ -217,143 +234,11 @@ describe("useSearchPagination", () => {
         { from: 101, size: 100 },
       ];
       mockState.searchObj.data.queryResults.total = 500;
-      mockState.searchObj.data.queryResults.pageCountTotal = 500;
 
       pagination.resetPagination();
 
       expect(mockState.searchObj.data.queryResults.pagination).toEqual([]);
       expect(mockState.searchObj.data.queryResults.total).toBe(0);
-      expect(mockState.searchObj.data.queryResults.pageCountTotal).toBeUndefined();
-    });
-  });
-
-  describe("shouldGetPageCount", () => {
-    it("should return false for queries with LIMIT", () => {
-      const queryReq = {
-        query: { sql: "SELECT * FROM stream LIMIT 100" },
-      };
-
-      const result = pagination.shouldGetPageCount(queryReq);
-      expect(result).toBe(false);
-    });
-
-    it("should return false for queries with DISTINCT", () => {
-      const queryReq = {
-        query: { sql: "SELECT DISTINCT field FROM stream" },
-      };
-
-      const result = pagination.shouldGetPageCount(queryReq);
-      expect(result).toBe(false);
-    });
-
-    it("should return false for queries with GROUP BY", () => {
-      const queryReq = {
-        query: { sql: "SELECT COUNT(*) FROM stream GROUP BY field" },
-      };
-
-      const result = pagination.shouldGetPageCount(queryReq);
-      expect(result).toBe(false);
-    });
-
-    it("should return true for simple queries", () => {
-      const queryReq = {
-        query: { sql: "SELECT * FROM stream" },
-      };
-
-      const result = pagination.shouldGetPageCount(queryReq);
-      expect(result).toBe(true);
-    });
-
-    it("should return false for invalid queryReq", () => {
-      expect(pagination.shouldGetPageCount(null)).toBe(false);
-      expect(pagination.shouldGetPageCount({})).toBe(false);
-      // Empty query object without SQL returns true (since there's no LIMIT/DISTINCT/GROUP BY)
-      expect(pagination.shouldGetPageCount({ query: {} })).toBe(true);
-    });
-  });
-
-  describe("updatePageCountTotal", () => {
-    it("should update page count when at boundary", () => {
-      // Use mockState directly
-      mockState.searchObj.meta.resultGrid.rowsPerPage = 100;
-      mockState.searchObj.data.resultGrid.currentPage = 2;
-
-      const queryReq = {
-        query: { size: 100, sql: "SELECT * FROM stream" },
-      };
-
-      pagination.updatePageCountTotal(queryReq, 100, 100);
-
-      expect(mockState.searchObj.data.queryResults.pageCountTotal).toBe(201);
-    });
-
-    it("should update page count when not at boundary", () => {
-      // Use mockState directly
-      mockState.searchObj.meta.resultGrid.rowsPerPage = 100;
-      mockState.searchObj.data.resultGrid.currentPage = 2;
-
-      const queryReq = {
-        query: { size: 100, sql: "SELECT * FROM stream" },
-      };
-
-      pagination.updatePageCountTotal(queryReq, 75, 75);
-
-      expect(mockState.searchObj.data.queryResults.pageCountTotal).toBe(175);
-    });
-
-    it("should not update for queries that do not support page count", () => {
-      // Use mockState directly
-      mockState.searchObj.data.queryResults.pageCountTotal = undefined;
-
-      const queryReq = {
-        query: { size: 100, sql: "SELECT * FROM stream LIMIT 100" },
-      };
-
-      pagination.updatePageCountTotal(queryReq, 100, 100);
-
-      expect(mockState.searchObj.data.queryResults.pageCountTotal).toBeUndefined();
-    });
-  });
-
-  describe("trimPageCountExtraHit", () => {
-    it("should trim last hit when at page boundary", () => {
-      // Use mockState directly
-      mockState.searchObj.data.queryResults.hits = [{ id: 1 }, { id: 2 }, { id: 3 }];
-
-      const queryReq = {
-        query: { size: 3, sql: "SELECT * FROM stream" },
-      };
-
-      pagination.trimPageCountExtraHit(queryReq, 3);
-
-      expect(mockState.searchObj.data.queryResults.hits.length).toBe(2);
-      expect(mockState.searchObj.data.queryResults.hits[1].id).toBe(2);
-    });
-
-    it("should not trim when not at boundary", () => {
-      // Use mockState directly
-      mockState.searchObj.data.queryResults.hits = [{ id: 1 }, { id: 2 }];
-
-      const queryReq = {
-        query: { size: 3, sql: "SELECT * FROM stream" },
-      };
-
-      pagination.trimPageCountExtraHit(queryReq, 2);
-
-      expect(mockState.searchObj.data.queryResults.hits.length).toBe(2);
-    });
-
-    it("should not trim for queries with LIMIT", () => {
-      // Use mockState directly
-      mockState.searchObj.data.queryResults.hits = [{ id: 1 }, { id: 2 }, { id: 3 }];
-
-      const queryReq = {
-        query: { size: 3, sql: "SELECT * FROM stream LIMIT 100" },
-      };
-
-      pagination.trimPageCountExtraHit(queryReq, 3);
-
-      expect(mockState.searchObj.data.queryResults.hits.length).toBe(3);
     });
   });
 

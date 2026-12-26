@@ -46,19 +46,19 @@ export const useSearchPagination = (t: TranslateFn) => {
 
       if (searchObj.meta.jobId != "") searchObj.meta.resultGrid.rowsPerPage = 100;
 
-      let total = 0;
-      let totalPages = 0;
+      let total = getAggsTotal();
+      let totalPages = Math.ceil(total / rowsPerPage);
 
-      total = getAggsTotal();
-
-      if ((searchObj.data.queryResults.pageCountTotal || -1) > total) {
-        total = searchObj.data.queryResults.pageCountTotal;
+      // The count can miss rows, so a full page always offers the next one. Live ticks never page.
+      if (searchObj.meta.refreshInterval == 0 && searchObj.meta.resultGrid.showPagination) {
+        const { fetched_rows: fetchedRows, hits } = searchObj.data.queryResults;
+        const rows = fetchedRows ?? hits?.length ?? 0;
+        total = Math.max(total, (currentPage - 1) * rowsPerPage + rows);
+        totalPages = Math.max(totalPages, rows >= rowsPerPage ? currentPage + 1 : currentPage);
       }
 
       searchObj.data.queryResults.total = total;
       searchObj.data.queryResults.pagination = [];
-
-      totalPages = Math.ceil(total / rowsPerPage);
 
       for (let i = 0; i < totalPages; i++) {
         if (i + 1 > currentPage + 10) {
@@ -173,51 +173,6 @@ export const useSearchPagination = (t: TranslateFn) => {
   const resetPagination = () => {
     searchObj.data.queryResults.pagination = [];
     searchObj.data.queryResults.total = 0;
-    searchObj.data.queryResults.pageCountTotal = undefined;
-  };
-
-  const updatePageCountTotal = (queryReq: any, currentHits: number, totalHits: number) => {
-    try {
-      const shouldGetPageCountResult = shouldGetPageCount(queryReq);
-
-      if (shouldGetPageCountResult && totalHits === queryReq.query.size) {
-        searchObj.data.queryResults.pageCountTotal =
-          searchObj.meta.resultGrid.rowsPerPage * searchObj.data.resultGrid.currentPage + 1;
-      } else if (shouldGetPageCountResult && totalHits !== queryReq.query.size) {
-        searchObj.data.queryResults.pageCountTotal =
-          searchObj.meta.resultGrid.rowsPerPage *
-            Math.max(searchObj.data.resultGrid.currentPage - 1, 0) +
-          currentHits;
-      }
-    } catch (e: any) {
-      console.error("Error while updating page count total", e);
-    }
-  };
-
-  const trimPageCountExtraHit = (queryReq: any, totalHits: number) => {
-    try {
-      const shouldGetPageCountResult = shouldGetPageCount(queryReq);
-
-      if (shouldGetPageCountResult && totalHits === queryReq.query.size) {
-        searchObj.data.queryResults.hits = searchObj.data.queryResults.hits.slice(
-          0,
-          searchObj.data.queryResults.hits.length - 1,
-        );
-      }
-    } catch (e: any) {
-      console.error("Error while trimming page count extra hit", e);
-    }
-  };
-
-  const shouldGetPageCount = (queryReq: any): boolean => {
-    if (!queryReq || !queryReq.query) return false;
-
-    // Check if it's a simple query that supports page count
-    const hasLimit = queryReq.query.sql?.includes("LIMIT");
-    const hasDistinct = queryReq.query.sql?.includes("DISTINCT");
-    const hasGroupBy = queryReq.query.sql?.includes("GROUP BY");
-
-    return !hasLimit && !hasDistinct && !hasGroupBy;
   };
 
   const getCurrentPageData = () => {
@@ -308,9 +263,6 @@ export const useSearchPagination = (t: TranslateFn) => {
     handlePageCountResponse,
     calculatePageInfo,
     resetPagination,
-    updatePageCountTotal,
-    trimPageCountExtraHit,
-    shouldGetPageCount,
     getCurrentPageData,
     getAggsTotal,
     sortResponse,

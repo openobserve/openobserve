@@ -696,9 +696,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
             <ODropdownItem
               data-test="logs-search-bar-download-custom-range-btn"
-              :disabled="isDownloadDisabled || !!customRangeReason"
+              :disabled="!!customRangeReason"
               focusable-unavailable
-              :description="customRangeReason || downloadReason || customRangeNote"
+              :description="customRangeReason || customRangeNote"
               @select="toggleCustomDownloadDialog"
             >
               <template #icon-left>
@@ -1932,6 +1932,7 @@ import { allSelectionFieldsHaveAlias } from "@/utils/query/visualizationUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { isExplainQuery } from "@/utils/query/sqlUtils";
 import { applyDownloadRange, partialDownloadReason } from "@/utils/logs/downloadRange";
+import { searchFoundRows } from "@/utils/logs/searchOutcome";
 import { isSchemaBackedField } from "@/utils/logs/interestingFields";
 import {
   appendConjunct,
@@ -2112,7 +2113,7 @@ export default defineComponent({
       this.deleteSavedViews();
     },
     toggleCustomDownloadDialog() {
-      if (this.blockWithReason(this.customRangeReason || this.downloadReason)) return;
+      if (this.blockWithReason(this.customRangeReason)) return;
       this.customDownloadDialog = true;
     },
     downloadRangeData() {
@@ -2915,7 +2916,7 @@ export default defineComponent({
               variant: "info",
             });
             searchObj.meta.jobId = "";
-            searchObj.data.queryResults.hits = [];
+            searchObj.data.queryResults = { hits: [] };
             // getQueryData(false);
           }
         }
@@ -3218,7 +3219,7 @@ export default defineComponent({
               variant: "info",
             });
             searchObj.meta.jobId = "";
-            searchObj.data.queryResults.hits = [];
+            searchObj.data.queryResults = { hits: [] };
             // getQueryData(false);
           }
         }
@@ -4627,6 +4628,9 @@ export default defineComponent({
     const customRangeReason = computed<I18nText | null>(() => {
       if (autoRun.searchAroundActive()) return t("search.autoRunSearchAroundActive");
       if (!searchObj.meta.executed?.complete) return queryRunReason.value;
+      if (!searchObj.data.stream.selectedStream?.length)
+        return t("logs.searchBar.selectStreamBeforeSchedule");
+      if (!searchFoundRows(searchObj)) return t("logs.searchBar.noDataToDownload");
       return null;
     });
     const downloadNote = computed<I18nText | null>(() =>
@@ -4635,7 +4639,7 @@ export default defineComponent({
         : null,
     );
     const customRangeNote = computed<I18nText | null>(() =>
-      !isDownloadDisabled.value && !customRangeReason.value && autoRun.engine.isResultsStale()
+      !customRangeReason.value && autoRun.engine.isResultsStale()
         ? t("search.queryActions.downloadsLastRun")
         : null,
     );
@@ -4896,11 +4900,7 @@ export default defineComponent({
         // cancel all the visualize queries
         cancelVisualizeQueries();
 
-        if (
-          searchObj.meta.logsVisualizeDirtyFlag === true ||
-          !Object.hasOwn(searchObj.data?.queryResults, "hits") ||
-          searchObj.data?.queryResults?.hits?.length == 0
-        ) {
+        if (searchObj.meta.logsVisualizeDirtyFlag === true || !searchFoundRows(searchObj)) {
           if (searchObj.meta.sqlMode) {
             searchObj.data.queryResults.aggs = undefined;
           }
@@ -4912,15 +4912,7 @@ export default defineComponent({
         searchObj.meta.logsVisualizeToggle == "patterns"
       ) {
         // Switching from patterns to logs - check if we need to fetch logs
-        const hasLogs =
-          searchObj.data?.queryResults?.hits && searchObj.data.queryResults.hits.length > 0;
-
-        // console.log("[SearchBar] Switching patterns ? logs, hasLogs:", hasLogs);
-
-        // Reset pagination visibility when switching back to logs
-        searchObj.meta.resultGrid.showPagination = true;
-
-        if (!hasLogs) {
+        if (!searchFoundRows(searchObj)) {
           tabRunPending = "tab";
         }
       } else if (
@@ -5011,10 +5003,7 @@ export default defineComponent({
       if (tabRunPending) autoRun.request(tabRunPending);
 
       if (searchObj.meta.logsVisualizeToggle === "logs") {
-        const hasLogs =
-          searchObj.data?.queryResults?.hits && searchObj.data.queryResults.hits.length > 0;
-
-        if (hasLogs) {
+        if (searchFoundRows(searchObj)) {
           searchObj.data.histogram.chartParams.title = getHistogramTitle();
           searchObj.data.histogram.chartParams.titleParts = getHistogramTitleParts();
         }

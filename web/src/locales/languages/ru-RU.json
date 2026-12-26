@@ -23303,6 +23303,11 @@
       "openHistory": "Открыть историю поиска",
       "selectedRange": "выбранный диапазон"
     },
+    "vrlEmptyPage": {
+      "title": "На этой странице не осталось строк",
+      "description": "Функция VRL отбросила все строки на этой странице. На других страницах строки ещё могут быть.",
+      "singlePageDescription": "Функция VRL отбросила все строки на этой странице."
+    },
     "chunkedContent": {
       "loadMore": "Загрузить ещё ({loaded}КБ / {total}КБ)",
       "showingChunk": "Показан фрагмент {current} из {total}"

@@ -23303,6 +23303,11 @@
       "openHistory": "Arama geçmişini aç",
       "selectedRange": "Seçilen aralık"
     },
+    "vrlEmptyPage": {
+      "title": "Bu sayfada satır kalmadı",
+      "description": "VRL fonksiyonu bu sayfadaki tüm satırları çıkardı. Diğer sayfalarda hâlâ satır olabilir.",
+      "singlePageDescription": "VRL fonksiyonu bu sayfadaki tüm satırları çıkardı."
+    },
     "chunkedContent": {
       "loadMore": "Daha fazla yükle ({loaded}KB / {total}KB)",
       "showingChunk": "Toplam {total} parçadan {current} gösteriliyor"

@@ -723,6 +723,8 @@ describe("SearchBar — auto-run wiring (item 2)", () => {
         wrapper!.vm.searchObj.meta.logsVisualizeDirtyFlag = false;
         if (change === "time") changeTime();
         if (change === "query") wrapper!.vm.searchObj.data.query = 'SELECT count(*) FROM "app"';
+        // As a LIMIT search leaves it.
+        wrapper!.vm.searchObj.meta.resultGrid.showPagination = false;
       });
       logs.mockClear();
       await switchTab(to);
@@ -747,6 +749,15 @@ describe("SearchBar — auto-run wiring (item 2)", () => {
       "keeps Search's rows on return from %s when nothing changed there",
       async (from) => {
         const logs = await returnToLogs(from, null);
+        expect(logs).not.toHaveBeenCalled();
+        expect(wrapper!.vm.searchObj.meta.resultGrid.showPagination).toBe(false);
+
+        // The VRL emptied the page, so it is as complete as one with rows.
+        wrapper!.vm.searchObj.data.queryResults = { hits: [], fetched_rows: 50 };
+        await switchTab(from);
+        wrapper!.vm.searchObj.meta.logsVisualizeDirtyFlag = false;
+        logs.mockClear();
+        await switchTab("logs");
         expect(logs).not.toHaveBeenCalled();
       },
     );
@@ -967,6 +978,13 @@ describe("SearchBar — auto-run wiring (item 2)", () => {
       markExecuted();
       searchObj.data.customDownloadQueryObj = { query: { sql: "x" } };
       expect(wrapper!.vm.customRangeReason).toBeNull();
+
+      // A VRL can empty the shown page of a search that found rows.
+      Object.assign(searchObj.data.queryResults, { hits: [], fetched_rows: 50 });
+      expect(wrapper!.vm.customRangeReason).toBeNull();
+      searchObj.data.queryResults.fetched_rows = 0;
+      expect(wrapper!.vm.customRangeReason).toBe("No data found to download.");
+
       await applyView(viewOf());
 
       expect(searchObj.meta.executed).toBeNull();

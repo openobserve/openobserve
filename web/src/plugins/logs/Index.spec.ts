@@ -590,6 +590,11 @@ describe("Logs Index", async () => {
       expect(wrapper.find('[data-test="logs-no-fts-panel"]').text()).toContain(
         "Full-text search fields are not configured for nofts_b",
       );
+
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "drilldown";
+      await flushPromises();
+      expect(wrapper.find('[data-test="logs-no-fts-panel"]').exists()).toBe(true);
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
       wrapper.vm.searchObj.data.freeTextBlocked = null;
     });
 
@@ -1622,11 +1627,14 @@ describe("Logs Index", async () => {
       searchObj.data.stream.streamLists = [{ label: "stream1", value: "stream1" }];
       searchObj.data.query = "";
       searchObj.meta.searchApplied = false;
+      searchObj.meta.resultGrid.showPagination = true;
 
       await wrapper.vm.extractPatternsForCurrentQuery();
       await flushPromises();
 
       expect(searchObj.meta.searchApplied).toBe(true);
+      // A Search run still loading reads this flag to lay out its pages.
+      expect(searchObj.meta.resultGrid.showPagination).toBe(true);
     });
 
     it("consumes the clear-cache flag so the next Search run keeps its cache", async () => {
@@ -1786,7 +1794,10 @@ describe("Logs Index", async () => {
       searchObj.data.streamResults = { list: [] };
       searchObj.loading = true;
       await flushPromises();
-      searchObj.data.queryResults = { hits: withHits ? hits : [] };
+      searchObj.data.queryResults = {
+        hits: withHits ? hits : [],
+        fetched_rows: withHits ? hits.length : 0,
+      };
       searchObj.data.errorMsg = errorMsg;
       searchObj.data.filterErrMsg = filterErrMsg;
       searchObj.meta.searchApplied = searchApplied;
@@ -2293,7 +2304,6 @@ describe("Logs Index", async () => {
       it.each([
         ["the page sent another filter", { pageQuery: "level = 'info'" }],
         ["it covers another range", { query: histogramQuery({ end_time: END + 1 }) }],
-        ["a function reshapes its rows", { query: histogramQuery({ query_fn: "Lg==" }) }],
         ["it failed", { data: histogramData({ errorMsg: "boom" }) }],
       ])("hands nothing over when %s", async (_, options) => {
         await search(options);
@@ -2523,6 +2533,30 @@ describe("Logs Index", async () => {
         true,
       );
       expect(wrapper.find('[data-test="logs-drill-down-apply-search-text"]').exists()).toBe(false);
+
+      // The VRL emptied the page, but the search did find rows.
+      const { searchObj } = wrapper.vm;
+      searchObj.loading = true;
+      await flushPromises();
+      searchObj.data.queryResults = { hits: [], fetched_rows: 50 };
+      searchObj.loading = false;
+      await flushPromises();
+      expect(dashboard().exists()).toBe(true);
+
+      // It stays mounted while the search runs again.
+      searchObj.loading = true;
+      searchObj.data.queryResults = {};
+      await flushPromises();
+      expect(dashboard().exists()).toBe(true);
+
+      // A stream switch empties the results but keeps the page number.
+      searchObj.data.resultGrid.currentPage = 2;
+      searchObj.data.queryResults = { hits: [] };
+      searchObj.loading = false;
+      await flushPromises();
+      expect(dashboard().exists()).toBe(false);
+      expect(wrapper.find('[data-test="logs-drill-down-apply-search-text"]').exists()).toBe(true);
+      searchObj.data.resultGrid.currentPage = 1;
     });
 
     it("shows Search cancelled, not no-events, when the run was cancelled before any rows", async () => {

@@ -182,6 +182,12 @@ describe(
       expect(wrapper.find('[data-test="logs-search-cancelled-state"]').exists()).toBe(false);
       expect(wrapper.vm.searchObj.data.queryResults.hits).toHaveLength(2);
       expect(wrapper.text()).not.toContain("No events found");
+
+      // The VRL had emptied the earlier page, whose pager must stay.
+      Object.assign(wrapper.vm.searchObj.data.queryResults, { hits: [], fetched_rows: 2 });
+      await flushPromises();
+      expect(wrapper.find('[data-test="logs-search-cancelled-state"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="logs-search-search-result"]').exists()).toBe(true);
     });
 
     it.each([false, true])(

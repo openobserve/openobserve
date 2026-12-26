@@ -23301,6 +23301,11 @@
       "openHistory": "เปิดประวัติการค้นหา",
       "selectedRange": "ช่วงเวลาที่เลือก"
     },
+    "vrlEmptyPage": {
+      "title": "ไม่มีแถวเหลืออยู่ในหน้านี้",
+      "description": "ฟังก์ชัน VRL ตัดแถวทั้งหมดในหน้านี้ออก หน้าอื่นอาจยังมีแถวอยู่",
+      "singlePageDescription": "ฟังก์ชัน VRL ตัดแถวทั้งหมดในหน้านี้ออก"
+    },
     "chunkedContent": {
       "loadMore": "โหลดเพิ่ม ({loaded}KB / {total}KB)",
       "showingChunk": "กำลังแสดงส่วนที่ {current} จาก {total}"

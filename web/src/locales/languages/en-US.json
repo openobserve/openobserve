@@ -23301,6 +23301,11 @@
       "openHistory": "Open search history",
       "selectedRange": "the selected range"
     },
+    "vrlEmptyPage": {
+      "title": "No rows left on this page",
+      "description": "The VRL function dropped every row on this page. Other pages may still have rows.",
+      "singlePageDescription": "The VRL function dropped every row on this page."
+    },
     "chunkedContent": {
       "loadMore": "Load more ({loaded}KB / {total}KB)",
       "showingChunk": "Showing chunk {current} of {total}"

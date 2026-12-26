@@ -31,8 +31,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 export const useHistogram = () => {
   const store = useStore();
   const { t } = useI18nTyped();
-  let { searchObj, notificationMsg, histogramMappedData, histogramResults, searchAggData } =
-    searchState();
+  let { searchObj, notificationMsg, histogramMappedData, histogramResults } = searchState();
 
   const { fnParsedSQL, hasAggregation } = logsUtils();
 
@@ -47,10 +46,9 @@ export const useHistogram = () => {
       const startCount = currentPage * searchObj.meta.resultGrid.rowsPerPage + 1;
       let endCount;
 
-      let totalCount = Math.max(
-        searchObj.data.queryResults.hits?.length,
-        searchObj.data.queryResults.total,
-      );
+      const { fetched_rows: fetchedRows, aggs, hits, total } = searchObj.data.queryResults;
+      // A VRL can add rows to `hits`, which the total does not count.
+      let totalCount = Math.max(fetchedRows ?? hits?.length, total);
 
       if (!searchObj.meta.resultGrid.showPagination) {
         endCount = searchObj.data.queryResults.hits?.length;
@@ -68,10 +66,6 @@ export const useHistogram = () => {
         } else {
           endCount = searchObj.meta.resultGrid.rowsPerPage * (currentPage + 1);
         }
-      }
-
-      if (searchObj.meta.sqlMode && searchAggData.hasAggregation) {
-        totalCount = searchAggData.total;
       }
 
       if (isNaN(totalCount)) {
@@ -99,24 +93,13 @@ export const useHistogram = () => {
         plusSign = "+";
       }
 
-      // Live ticks fetch only the newest page and no count, so a full page means more events exist.
-      if (
-        Number(searchObj.meta.refreshInterval ?? 0) > 0 &&
-        !searchObj.data.queryResults.aggs?.length &&
-        (searchObj.data.queryResults.hits?.length ?? 0) >= searchObj.meta.resultGrid.rowsPerPage
-      ) {
-        plusSign = "+";
-      }
-
-      // A failed histogram leaves only the rows probe's page-plus-one total; code -1 means unavailable, not failed.
-      if (
-        searchObj.meta.showHistogram &&
-        searchObj.data.histogram?.errorMsg &&
-        searchObj.data.histogram?.errorCode !== -1 &&
-        !searchObj.data.queryResults.aggs?.length &&
-        endCount < totalCount
-      ) {
-        totalCount = endCount;
+      // A full page means more events may exist, unless a drawn histogram counted them all.
+      // A search job already knows all its rows.
+      const pageFull =
+        searchObj.meta.jobId == "" && fetchedRows >= searchObj.meta.resultGrid.rowsPerPage;
+      const histogramDrawn =
+        searchObj.meta.showHistogram && !searchObj.data.histogram?.errorMsg && !!aggs?.length;
+      if (searchObj.meta.resultGrid.showPagination && pageFull && !histogramDrawn) {
         plusSign = "+";
       }
 
@@ -126,10 +109,12 @@ export const useHistogram = () => {
           ? t("search.deltaScanSize")
           : t("search.scanSize");
 
+      const pastEnd = startCount > endCount;
+
       // `plusSign` is a data suffix ("1.2K+"), not copy, so it rides with the value.
       const parts: HistogramTitleParts = {
-        start: startCount,
-        end: endCount,
+        start: pastEnd ? 0 : startCount,
+        end: pastEnd ? 0 : endCount,
         total: formatLargeNumber(totalCount) + plusSign,
         took: searchObj.data.queryResults.took,
       };

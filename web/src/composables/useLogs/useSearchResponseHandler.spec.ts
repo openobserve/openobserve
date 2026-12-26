@@ -80,7 +80,7 @@ let mockState: ReturnType<typeof createMockState>;
 // Create a separate shared searchPartitionMap that persists across the composable and tests
 const mockSearchPartitionMap: Record<
   string,
-  { partition: number; chunks: Record<number, number> }
+  { partition: number; chunks: Record<number, number>; streamingAggs?: boolean }
 > = {};
 
 // Create shared mock functions
@@ -395,6 +395,12 @@ describe("useSearchResponseHandler", () => {
       expect(mockState.searchObj.data.histogram.errorMsg).toBe(
         "search.histogramSearchQueryCancelled",
       );
+
+      // A page the VRL emptied has a histogram too.
+      mockState.searchObj.data.histogram.errorMsg = "";
+      Object.assign(mockState.searchObj.data.queryResults, { hits: [], fetched_rows: 50 });
+      responseHandler.setCancelSearchError();
+      expect(mockState.searchObj.data.histogram.errorMsg).not.toBe("");
     });
   });
 
@@ -425,6 +431,8 @@ describe("useSearchResponseHandler", () => {
       mockState.searchObj.loadingProgressPercentage = 80;
       mockState.searchObj.loadingHistogramProgressPercentage = 60;
 
+      mockState.searchObj.data.queryResults = { hits: [], fetched_rows: 50 };
+
       const request = { type: "search" };
       const error = {
         content: { message: "boom", trace_id: "t", code: 500 },
@@ -434,6 +442,7 @@ describe("useSearchResponseHandler", () => {
 
       expect(mockState.searchObj.loadingProgressPercentage).toBe(0);
       expect(mockState.searchObj.loadingHistogramProgressPercentage).toBe(0);
+      expect(mockState.searchObj.data.queryResults.fetched_rows).toBeUndefined();
     });
 
     it("should handle cancelled search error", () => {
@@ -695,7 +704,11 @@ describe("useSearchResponseHandler", () => {
         type: "search_response_metadata",
         content: {
           results: {
-            total: 1000,
+            total: 1,
+            fetched_rows: 30,
+            null_rows: 2,
+            from: 0,
+            size: 100,
             took: 50,
             scan_size: 5000,
           },
@@ -706,6 +719,72 @@ describe("useSearchResponseHandler", () => {
 
       expect(mockSearchPartitionMap["trace-2"]).toBeDefined();
       expect(mockSearchPartitionMap["trace-2"].partition).toBe(1);
+
+      // Each partition counts its own rows.
+      response.content.results = { ...response.content.results, fetched_rows: 70 };
+      responseHandler.handleSearchResponse(payload as any, response as any);
+      expect(mockState.searchObj.data.queryResults).toMatchObject({
+        fetched_rows: 100,
+        null_rows: 4,
+      });
+      expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(true);
+
+      // A LIMIT the parser missed: the server ignores the page asked for.
+      mockState.searchObj.data.resultGrid.currentPage = 2;
+      payload.queryReq.query.from = 100;
+      responseHandler.handleSearchResponse(payload as any, response as any);
+      expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(false);
+      expect(mockState.searchObj.data.resultGrid.currentPage).toBe(1);
+    });
+
+    it("replaces the rows for each streaming aggs partition and joins its chunks", () => {
+      const payload = {
+        type: "search",
+        traceId: "trace-aggs",
+        isPagination: false,
+        queryReq: { query: { from: 0, size: -1 } },
+      };
+      const send = (type: string, results: any) =>
+        responseHandler.handleSearchResponse(
+          payload as any,
+          { type, content: { streaming_aggs: true, results } } as any,
+        );
+      const metadata = { total: 0, fetched_rows: 1, from: 0, size: -1, took: 1, scan_size: 1 };
+
+      for (const chunks of [[["a"]], [["a", "b"], ["c"]]]) {
+        send("search_response_metadata", metadata);
+        chunks.forEach((hits) => send("search_response_hits", { hits: [...hits] }));
+        expect(mockState.searchObj.data.queryResults.hits).toEqual(chunks.flat());
+      }
+
+      // The VRL drops every row of the final result, or a HAVING leaves none in it.
+      for (const fetched_rows of [1, 0]) {
+        mockState.searchObj.data.queryResults.hits = ["a"];
+        send("search_response_metadata", { ...metadata, fetched_rows });
+        expect(mockState.searchObj.data.queryResults).toMatchObject({ fetched_rows, hits: [] });
+      }
+    });
+
+    it("joins the partitions of a page after a count query that streamed aggs", () => {
+      const send = (type: string, traceId: string, streamingAggs: boolean, partitions: any[][]) => {
+        const isPagination = type === "search";
+        const payload = { type, traceId, isPagination, queryReq: { query: { from: 2, size: 2 } } };
+        for (const hits of partitions) {
+          for (const event of ["search_response_metadata", "search_response_hits"]) {
+            const isHits = event === "search_response_hits";
+            const results = isHits ? { hits: [...hits] } : { from: 2, size: 2, total: 1 };
+            const content = isHits ? { results } : { results, streaming_aggs: streamingAggs };
+            responseHandler.handleSearchResponse(payload as any, { type: event, content } as any);
+          }
+        }
+      };
+      const counted = [{ zo_sql_num: 4 }];
+
+      send("pageCount", "count", true, [[{ zo_sql_num: 3 }], counted]);
+      expect(mockState.searchObj.data.queryResults.aggs).toEqual(counted);
+
+      send("search", "page", false, [["c"], ["d"]]);
+      expect(mockState.searchObj.data.queryResults.hits).toEqual(["c", "d"]);
     });
 
     it("should handle histogram_response_hits", () => {
@@ -861,95 +940,10 @@ describe("useSearchResponseHandler", () => {
       });
       vi.mocked(utils.hasAggregation).mockReturnValue(true);
 
-      const queryReq = { query: {} };
-      const response = {
-        content: {
-          results: {
-            total: 500,
-          },
-        },
-      };
-
-      responseHandler.handleAggregation(queryReq as any, response);
+      responseHandler.handleAggregation();
 
       expect(mockState.searchAggData.hasAggregation).toBe(true);
       expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(false);
-    });
-
-    it("should handle streaming aggs total", () => {
-      // Use mockState directly
-      mockState.searchObj.meta.sqlMode = true;
-
-      const utils = logsUtils();
-      vi.mocked(utils.fnParsedSQL).mockReturnValue({
-        columns: [{ name: "COUNT(*)" }],
-        groupby: null,
-      });
-      vi.mocked(utils.hasAggregation).mockReturnValue(true);
-
-      const queryReq = { query: {} };
-      const response = {
-        content: {
-          streaming_aggs: true,
-          results: {
-            total: 1000,
-          },
-        },
-      };
-
-      responseHandler.handleAggregation(queryReq as any, response);
-
-      expect(mockState.searchAggData.total).toBe(1000);
-    });
-  });
-
-  describe("updatePageCountTotal", () => {
-    it("should update page count when at page boundary", () => {
-      // Use mockState directly
-      mockState.searchObj.meta.resultGrid.rowsPerPage = 100;
-      mockState.searchObj.data.resultGrid.currentPage = 2;
-
-      const queryReq = { query: { size: 100, from: 100 } };
-
-      responseHandler.updatePageCountTotal(queryReq as any, 100, 100);
-
-      expect(mockState.searchObj.data.queryResults.pageCountTotal).toBe(201);
-    });
-
-    it("should update page count when not at page boundary", () => {
-      // Use mockState directly
-      mockState.searchObj.meta.resultGrid.rowsPerPage = 100;
-      mockState.searchObj.data.resultGrid.currentPage = 2;
-
-      const queryReq = { query: { size: 100, from: 100 } };
-
-      responseHandler.updatePageCountTotal(queryReq as any, 75, 75);
-
-      expect(mockState.searchObj.data.queryResults.pageCountTotal).toBe(175);
-    });
-  });
-
-  describe("trimPageCountExtraHit", () => {
-    it("should trim last hit when at page boundary", () => {
-      // Use mockState directly
-      mockState.searchObj.data.queryResults.hits = [{ id: 1 }, { id: 2 }, { id: 3 }];
-
-      const queryReq = { query: { size: 3, from: 0 } };
-
-      responseHandler.trimPageCountExtraHit(queryReq as any, 3);
-
-      expect(mockState.searchObj.data.queryResults.hits.length).toBe(2);
-    });
-
-    it("should not trim when not at page boundary", () => {
-      // Use mockState directly
-      mockState.searchObj.data.queryResults.hits = [{ id: 1 }, { id: 2 }];
-
-      const queryReq = { query: { size: 3, from: 0 } };
-
-      responseHandler.trimPageCountExtraHit(queryReq as any, 2);
-
-      expect(mockState.searchObj.data.queryResults.hits.length).toBe(2);
     });
   });
 });

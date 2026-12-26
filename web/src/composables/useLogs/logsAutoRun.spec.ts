@@ -105,6 +105,7 @@ function makeSearchObj(overrides: Record<string, any> = {}) {
     loadingProgressPercentage: 0,
     loadingHistogramProgressPercentage: 0,
     meta: {
+      resultGrid: { showPagination: true, rowsPerPage: 50 },
       sqlMode: false,
       quickMode: false,
       liveMode: true,
@@ -327,14 +328,14 @@ describe("transport binding (AC4.1, P2 records)", () => {
       signature: run().readSignature(),
     });
 
-  it("captures pendingExecution.req at the transport boundary, after the page-count extra row", () => {
+  it("captures pendingExecution.req at the transport boundary, asking for one page of rows", () => {
     const connection = useSearchConnection((key: string) => key as any);
     const generation = openGrid();
     const queryReq: any = { query: { sql: 'select * from "app"', from: 0, size: 50 } };
     connection.getDataThroughStream(queryReq, false, callbacks, generation.id);
 
     expect(sentPayloads).toHaveLength(1);
-    expect(sentPayloads[0].query.size).toBe(51);
+    expect(sentPayloads[0].query.size).toBe(50);
     expect(fakeSearchObj.value.meta.pendingExecution.req).toEqual(sentPayloads[0]);
     expect(fakeSearchObj.value.data.resultGrid.hitsSettled).toBe(false);
   });
@@ -1318,12 +1319,19 @@ describe("recent searches: settled runs", () => {
     };
 
     it("is true for a finished run with no hits and a zero total", () => {
-      expect(settle({ hits: [], total: 0 }).mock.calls[0][0].noResults).toBe(true);
+      const noMatch = { hits: [], total: 0, fetched_rows: 0 };
+      expect(settle(noMatch).mock.calls[0][0].noResults).toBe(true);
+      // An avg over no rows.
+      const allNull = { hits: [], total: 0, fetched_rows: 1, null_rows: 1 };
+      expect(settle(allNull).mock.calls[0][0].noResults).toBe(true);
     });
 
-    it("is false when rows came back or the total is positive", () => {
+    it("is false when rows came back, the total is positive or the VRL dropped the rows found", () => {
       expect(settle({ hits: [{ a: 1 }], total: 1 }).mock.calls[0][0].noResults).toBe(false);
       expect(settle({ hits: [], total: 5 }).mock.calls[0][0].noResults).toBe(false);
+      expect(settle({ hits: [], total: 0, fetched_rows: 9 }).mock.calls[0][0].noResults).toBe(
+        false,
+      );
     });
 
     it("is false when the result is not an array yet", () => {
