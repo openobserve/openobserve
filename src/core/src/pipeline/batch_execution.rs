@@ -17,7 +17,7 @@
 use std::hash::{Hash, Hasher};
 use std::{
     collections::{HashMap, HashSet},
-    sync::LazyLock as Lazy,
+    sync::{Arc, LazyLock as Lazy},
     time::{Duration, Instant},
 };
 
@@ -134,7 +134,7 @@ static DYNAMIC_STREAM_NAME_PATTERN: Lazy<regex::Regex> =
 /// Enum to represent compiled function runtime (VRL or JS)
 #[derive(Clone, Debug)]
 pub enum CompiledFunctionRuntime {
-    VRL(Box<VRLResultResolver>, bool), // (resolver, is_result_array)
+    VRL(Arc<VRLResultResolver>, bool), // (resolver, is_result_array)
     JS(JSRuntimeConfig, bool),         // (js_config, is_result_array)
 }
 
@@ -179,7 +179,7 @@ impl PipelineExt for Pipeline {
                         .unwrap();
                     registry.finish_load();
                     CompiledFunctionRuntime::VRL(
-                        Box::new(VRLResultResolver {
+                        Arc::new(VRLResultResolver {
                             program: vrl_runtime_config.program,
                             fields: vrl_runtime_config.fields,
                         }),
@@ -1542,7 +1542,7 @@ async fn process_function_node(
                         res
                     }
                 };
-                let Some(result_arr) = result.as_array() else {
+                let json::Value::Array(result_arr) = result else {
                     if let Err(send_err) = channels
                         .error_sender
                         .send((
@@ -1562,13 +1562,13 @@ async fn process_function_node(
                     return count;
                 };
                 // since apply_vrl_fn can produce unflattened data
-                for record in result_arr.iter() {
+                for record in result_arr {
                     // use usize::MAX as a flag to disregard original_value
                     send_to_children(
                         &mut channels.child_senders,
                         PipelineItem {
                             idx: usize::MAX,
-                            record: record.clone(),
+                            record,
                             flattened: false,
                         },
                         "FunctionNode",
@@ -1613,14 +1613,14 @@ async fn process_function_node(
                     }
                 };
                 // Process result array
-                if let Some(result_arr) = result.as_array() {
-                    for record in result_arr.iter() {
+                if let json::Value::Array(result_arr) = result {
+                    for record in result_arr {
                         // use usize::MAX as a flag to disregard original_value
                         send_to_children(
                             &mut channels.child_senders,
                             PipelineItem {
                                 idx: usize::MAX,
-                                record: record.clone(),
+                                record,
                                 flattened: false,
                             },
                             "FunctionNode",
@@ -2125,22 +2125,22 @@ async fn send_to_children(
     item: PipelineItem,
     node_type: &str,
 ) {
-    if child_senders.len() == 1 {
-        // HACK to avoid cloning
-        if let Err(send_err) = child_senders[0].send(item).await {
+    let Some((last, others)) = child_senders.split_last_mut() else {
+        return;
+    };
+    for child_sender in others {
+        if let Err(send_err) = child_sender.send(item.clone()).await {
             log::error!(
                 "[Pipeline]: {node_type} errors sending record to its children caused by: {send_err}"
             );
+            return;
         }
-    } else {
-        for child_sender in child_senders.iter_mut() {
-            if let Err(send_err) = child_sender.send(item.clone()).await {
-                log::error!(
-                    "[Pipeline]: {node_type} errors sending record to its children caused by: {send_err}"
-                );
-                break;
-            }
-        }
+    }
+    // the last child takes the record itself, which saves one copy
+    if let Err(send_err) = last.send(item).await {
+        log::error!(
+            "[Pipeline]: {node_type} errors sending record to its children caused by: {send_err}"
+        );
     }
 }
 
@@ -2242,10 +2242,7 @@ fn resolve_stream_name(haystack: &str, record: &Value) -> Result<String> {
 mod tests {
     use std::{
         collections::HashMap,
-        sync::{
-            Arc,
-            atomic::{AtomicU64, Ordering},
-        },
+        sync::atomic::{AtomicU64, Ordering},
     };
 
     use config::{
@@ -2692,7 +2689,7 @@ mod tests {
             fields: fields.clone(),
         };
 
-        let runtime = CompiledFunctionRuntime::VRL(Box::new(vrl_resolver), false);
+        let runtime = CompiledFunctionRuntime::VRL(Arc::new(vrl_resolver), false);
 
         // Test pattern matching
         match runtime {
@@ -2731,7 +2728,7 @@ mod tests {
             program: vrl_config.program,
             fields,
         };
-        let vrl_runtime = CompiledFunctionRuntime::VRL(Box::new(vrl_resolver), true);
+        let vrl_runtime = CompiledFunctionRuntime::VRL(Arc::new(vrl_resolver), true);
         match vrl_runtime {
             CompiledFunctionRuntime::VRL(_, is_result_array) => {
                 assert!(is_result_array, "VRL result array flag should be true");
@@ -2976,7 +2973,7 @@ mod tests {
             .unwrap()
             .program;
         let runtime = CompiledFunctionRuntime::VRL(
-            Box::new(VRLResultResolver {
+            Arc::new(VRLResultResolver {
                 program,
                 fields: vec![],
             }),
@@ -3371,10 +3368,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_send_to_children_gives_every_child_the_same_record() {
+        for children in 0..4 {
+            let (mut senders, mut receivers): (Vec<_>, Vec<_>) =
+                (0..children).map(|_| channel(1)).unzip();
+            let item = PipelineItem {
+                idx: 7,
+                record: json::json!({"a": {"b": [1, "x"]}}),
+                flattened: true,
+            };
+            send_to_children(&mut senders, item.clone(), "TestNode").await;
+            for receiver in &mut receivers {
+                let got = receiver.try_recv().unwrap();
+                assert_eq!(got.record, item.record);
+                assert_eq!((got.idx, got.flattened), (7, true));
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn test_result_array_vrl_returning_non_array_reports_node_error() {
         let vrl = transform::compile_vrl_function(". = {\"not\": \"an array\"}", "org-1").unwrap();
         let runtime = CompiledFunctionRuntime::VRL(
-            Box::new(VRLResultResolver {
+            Arc::new(VRLResultResolver {
                 program: vrl.program,
                 fields: vec![],
             }),
