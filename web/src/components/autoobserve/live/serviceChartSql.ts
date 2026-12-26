@@ -186,6 +186,7 @@ export const toSeries = (
   nowMs: number,
   pick: (hit: BucketHit) => number | null,
   missing: 0 | null,
+  partial = false,
 ): { series: MetricSeries; facts: ServiceChartFacts; hasData: boolean } => {
   const { count, stepMs } = STEPS[range];
   const { start } = chartWindow(range, nowMs);
@@ -199,9 +200,11 @@ export const toSeries = (
   const points = Array.from({ length: count }, (_, i): [number, number | null] => {
     const ms = start + i * stepMs;
     const value = byBucket.get(ms);
-    return [ms, value == null ? missing : round(value)];
+    // A bucket an unfinished answer has not reached yet is unknown, not 0.
+    return [ms, value == null ? (partial ? null : missing) : round(value)];
   });
   const measured = points.filter((p): p is [number, number] => p[1] != null);
+  const current = partial ? (measured.at(-1)?.[1] ?? null) : points[count - 1][1];
   const present = [...byBucket.values()].filter((v): v is number => v != null).map(round);
   const peak = measured.reduce<[number, number] | null>(
     (best, p) => (best == null || p[1] > best[1] ? p : best),
@@ -209,7 +212,7 @@ export const toSeries = (
   );
   const facts: ServiceChartFacts = present.length
     ? {
-        current: points[count - 1][1],
+        current,
         usual: round(median(present)),
         peak: peak?.[1] ?? null,
         peakAt: peak?.[0] ?? null,
@@ -221,8 +224,8 @@ export const toSeries = (
       points,
       band: null,
       anomalies: [],
-      current: points[count - 1][1],
-      previous: points[0][1],
+      current,
+      previous: partial ? null : points[0][1],
       low: null,
       high: null,
     },

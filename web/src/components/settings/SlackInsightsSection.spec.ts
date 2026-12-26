@@ -162,7 +162,7 @@ describe("SlackInsightsSection: load (S7a)", () => {
     expect(text).toContain("Allow changes from Slack");
     expect(find(w, "slack-insights-channel-select").text()).toContain("#ops-insights");
     expect(find(w, "slack-insights-channel-line").text()).toContain(
-      "Last digest today 09:00: 2 need attention, 30 suggestions, 1 calibration run.",
+      "Last digest today 09:00 posted 2 need attention, 30 suggestions, 1 calibration run.",
     );
     expect(find(w, "slack-insights-open-digest").attributes("href")).toBe(
       fixture.adminOneChannel.last_digest.link,

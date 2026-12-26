@@ -493,13 +493,14 @@ const subTitle = computed(() => {
       detectors: detectorText.value,
       library: props.row.where ?? raw(library.value),
     });
-  const watched = LIVE_CHECKS.filter((check) => checks[check].state !== "gap").length;
+  const measured = LIVE_CHECKS.filter((check) => checks[check].state !== "na");
+  const watched = measured.filter((check) => checks[check].state !== "gap").length;
   const parts = [
     props.row.stream,
     String(
       t("autoobserve.coverageLive.checksWatched", {
         count: watched,
-        total: LIVE_CHECKS.length,
+        total: measured.length,
       }),
     ),
     props.row.where ? String(props.row.where) : "",
@@ -560,13 +561,14 @@ const addedChecks = computed(
 
 const liveChips = computed(() =>
   LIVE_CHECKS.map((check) => {
-    const stateKey = liveChecks.value?.[check].engine?.stateKey ?? "none";
+    const engine = liveChecks.value?.[check].engine;
+    const stateKey = engine?.stateKey ?? "none";
     const added = addedChecks.value.has(check);
     return {
       check,
       look: liveCellLook(stateKey, added, isLearning.value),
       open: props.expanded === check,
-      text: liveCheckText(t, check, stateKey, added, isLearning.value),
+      text: liveCheckText(t, check, stateKey, added, isLearning.value, engine?.alertsOff),
     };
   }),
 );

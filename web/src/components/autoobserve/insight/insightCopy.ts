@@ -230,7 +230,7 @@ const timeText = (micros: number, zone: InsightZone): I18nText =>
     }).format(micros / 1000),
   );
 
-const windowText = (secs: number, locale: string): I18nText => {
+export const windowText = (secs: number, locale: string): I18nText => {
   const [size, unit] = WINDOW_UNITS.find(([s]) => secs >= s && secs % s === 0) ?? [60, "minute"];
   const value = Math.max(1, Math.round(secs / size));
   return raw(
@@ -333,9 +333,12 @@ const alertWhy = (t: TranslateFn, zone: InsightZone, item: AutoObserveSuggestion
   const ev = item.evidence;
   if (text(ev.pattern) === "empty_scope") {
     const searched = num(ev.searched_secs);
-    return searched && searched > 0
-      ? t("insight.alert.whyEmptyScope", { window: windowText(searched, zone.locale) })
-      : null;
+    const fired = num(ev.last_fired_at);
+    if (!searched || searched <= 0) return null;
+    const window = windowText(searched, zone.locale);
+    return fired
+      ? t("insight.alert.whyEmptyScopeFired", { window, time: timeText(fired, zone) })
+      : t("insight.alert.whyEmptyScope", { window });
   }
   const failed = num(ev.evaluation_errors);
   const total = num(ev.evaluations);

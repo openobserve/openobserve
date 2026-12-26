@@ -86,6 +86,8 @@ export interface CoverageCell {
 export interface EngineCellInfo {
   state: I18nText;
   stateKey: AutoObserveCellState;
+  /** A silent cell whose detector has its alerts turned off, not one without a destination. */
+  alertsOff?: boolean;
   detectorKind?: I18nText;
   monitors: EngineMonitor[];
 }

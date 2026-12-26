@@ -34,7 +34,6 @@ import type { SyntheticsLocation } from "@/types/synthetics";
 import {
   cantBuild,
   readStreamFields,
-  usuallyFor,
   type BulkKind,
   type BulkRow,
   type StreamFields,
@@ -162,7 +161,7 @@ const bulkRowOf = (row: CoverageRow, kind: BulkKind, owned: OwnedAlert[]): BulkR
   key: `${row.identity?.serviceId ?? row.service}:${kind}`,
   kind,
   scope: scopeOf(row, kind === "latency" ? streamOf(row, "traces")! : rowStream(row)!),
-  usually: usuallyFor(kind, row.identity?.trafficPerHour),
+  usually: null,
   ...ownership(nameOf(row), owned),
   ...(kind === "latency" ? { inputs: { durationField: "duration", p95Ms: null } } : {}),
 });

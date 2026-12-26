@@ -75,6 +75,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="stroke-accent pointer-events-none"
           data-test="autoobserve-coverage-hex-ring"
         />
+        <g
+          v-if="hex.mix"
+          aria-hidden="true"
+          class="pointer-events-none"
+          data-test="autoobserve-coverage-hex-mix"
+        >
+          <rect
+            :x="hex.mix.x"
+            :y="hex.mix.y"
+            :width="hex.mix.width"
+            :height="hex.mix.height"
+            :rx="hex.mix.height / 2"
+            class="fill-surface-base stroke-text-heading stroke-1"
+          />
+          <rect
+            v-for="mark in hex.mix.marks"
+            :key="mark.state"
+            :x="mark.x"
+            :y="hex.mix.y + hex.mix.pad"
+            :width="hex.mix.size"
+            :height="hex.mix.size"
+            :rx="hex.mix.size * 0.2"
+            class="stroke-1"
+            :class="MARK[mark.state]"
+          />
+        </g>
         <text
           v-if="hex.label"
           :font-size="hex.label.font"
@@ -138,6 +164,8 @@ export interface HexItem {
   state: I18nText;
   stream: string;
   detectors: I18nText;
+  // A group hex with services in more than one state lists them, worst first.
+  mix?: HexClass[];
 }
 
 const props = defineProps<{
@@ -174,6 +202,14 @@ const SWATCH: Record<HexClass, string> = {
   s3: "bg-map-seq-3",
   s4: "bg-map-seq-4",
   s5: "bg-map-seq-5",
+};
+
+// Square marks in the legend's colours on a surface pill whose heading-coloured edge reads on every hex fill.
+const MARK: Partial<Record<HexClass, string>> = {
+  watched: "fill-badge-success-soft-text/15 stroke-badge-success-soft-text",
+  partial: "fill-ingest-accent-amber/25 stroke-ingest-accent-amber",
+  learning: "fill-badge-default-soft-bg stroke-status-neutral-text",
+  gap: "fill-ingest-accent-amber stroke-ingest-accent-amber",
 };
 
 const LABEL: Record<HexClass, string> = {
@@ -233,6 +269,16 @@ const hexPath = (cx: number, cy: number, r: number) => {
   const corner = (p: number[], k: number) =>
     `${k ? "L" : "M"}${at(p, pts[(k + 5) % 6])}Q${p[0].toFixed(2)},${p[1].toFixed(2)} ${at(p, pts[(k + 1) % 6])}`;
   return `${pts.map(corner).join("")}Z`;
+};
+
+// A pill centred on (cx, cy) holding one square per state, so the mix reads as a marker, never as letters.
+const mixMarker = (mix: HexClass[], cx: number, cy: number, r: number) => {
+  const size = Math.max(4, r * 0.14);
+  const pad = size * 0.5;
+  const width = mix.length * size + (mix.length - 1) * pad + 2 * pad;
+  const x = cx - width / 2;
+  const marks = mix.map((state, k) => ({ state, x: x + pad + k * (size + pad) }));
+  return { x, y: cy - size / 2 - pad, width, height: size + 2 * pad, size, pad, marks };
 };
 
 let canvas: CanvasRenderingContext2D | null = null;
@@ -295,6 +341,7 @@ const layout = computed(() => {
       cy,
       path: hexPath(cx, cy, r),
       ring: hexPath(cx, cy, r + 2.5),
+      mix: item.mix ? mixMarker(item.mix, cx, cy + r * 0.62, r) : null,
       label: labels[i],
     };
   });
