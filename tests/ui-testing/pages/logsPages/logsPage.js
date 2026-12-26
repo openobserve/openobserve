@@ -12663,7 +12663,9 @@ export class LogsPage {
      */
     async clickPageNumber(pageNum) {
         const pageBtn = this.page.locator(this.resultPaginationPageBtn(pageNum));
-        await pageBtn.click({ force: true });
+        // Page buttons are disabled while a search or the histogram is still settling; a click then is dropped.
+        await expect(pageBtn).toBeEnabled();
+        await pageBtn.click();
         await this.waitForResultsLoaded();
     }
 
