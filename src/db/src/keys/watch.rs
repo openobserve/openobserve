@@ -15,9 +15,7 @@
 
 use std::sync::Arc;
 
-use ::openobserve_cipher::registry::REGISTRY;
 use infra::db::Event;
-use o2_enterprise::enterprise::cipher::{CipherData, secret_refs::holds_ref};
 
 use super::CIPHER_KEY_PREFIX;
 
@@ -58,28 +56,13 @@ pub async fn watch() -> Result<(), anyhow::Error> {
                         continue;
                     }
                 };
-                let kname = format!("{org}:{name}");
-                let cd: CipherData = match serde_json::from_str(&item) {
-                    Ok(cd) => cd,
-                    Err(e) => {
-                        log::error!("cipher key {kname} is corrupt: {e}");
-                        REGISTRY.write().remove_key(&kname);
-                        continue;
-                    }
-                };
-                let built = cd.build_key(org, name).await;
-                super::cache::install_changed(kname, built, holds_ref(&cd));
+                super::cache::apply_put(org, name, &item).await;
             }
             Event::Delete(ev) => {
                 let item_key = ev.key.strip_prefix(prefix).unwrap();
                 let (org, name) = item_key.split_once("/").unwrap();
                 let kname = format!("{org}:{name}");
                 super::cache::forget(&kname);
-                {
-                    let mut lock = REGISTRY.write();
-                    lock.remove_key(&kname);
-                    drop(lock);
-                }
             }
             Event::Empty => {}
         }
