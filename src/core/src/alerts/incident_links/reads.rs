@@ -111,74 +111,6 @@ async fn read_around_when(
     facts
 }
 
-/// Stage 5's placement, then hosts' liveness beside stage 6's pods and owners, then the flows and
-/// the pods of their ends.
-async fn read_drawn_first(
-    scope: &ReadScope<'_>,
-    drawn: &Drawn,
-    before: &Facts,
-    (hosts, kubernetes): (bool, bool),
-) -> (AroundFacts, Option<Result<Owners, String>>) {
-    let lookup = PlacementLookup::around(&drawn.names, (hosts, kubernetes));
-    let placement = read_placement(scope, &Query::Around(&lookup)).await;
-    let rows = placement.as_deref().unwrap_or_default();
-    let host_read = async {
-        match hosts {
-            true => {
-                let (found, cut) =
-                    around_hosts(&host_services_of(rows), &before.hosts_asked, &drawn.names);
-                (cut, read_liveness(scope, &found).await)
-            }
-            false => (false, Ok(HashMap::new())),
-        }
-    };
-    let pod_read = async {
-        match kubernetes {
-            true => Some(read_drawn_pods(scope, rows, &before.kube).await),
-            false => None,
-        }
-    };
-    let ((hosts_cut, liveness), pods) = tokio::join!(host_read, pod_read);
-    let (pods, owners) = pods.unzip();
-    let reads = AroundReads {
-        services_cut: drawn.cut,
-        placement,
-        hosts_cut,
-        liveness,
-        pods,
-        owners,
-    };
-    let mut facts = around_facts(&before.kube, reads);
-    let kube = (&before.kube, &facts.kube);
-    facts.flows = read_flows(scope, drawn, kube, &mut facts.notes).await;
-    let peers = read_peers(scope, &facts.flows).await;
-    (facts, peers)
-}
-
-/// The pods behind the drawn dependencies: the addresses their callers used, then the answers
-/// beside the Kubernetes reads of the Services those addresses name.
-async fn read_reached(
-    scope: &ReadScope<'_>,
-    drawn: &Drawn,
-    proof: &Proof,
-) -> Result<Reached, String> {
-    let calls = calls_of(per_stream(scope, &Query::Reached(&drawn.dependencies)).await?)?;
-    let heard = Heard::of_all(&calls);
-    let lookup = ServiceLookup::of(&calls);
-    let (answers, backings) = tokio::join!(
-        read_answers(scope, &heard.asked),
-        read_behind(scope, &lookup)
-    );
-    let reads = ReachedReads {
-        calls,
-        heard,
-        answers: answers?,
-        backings: backings?,
-        lookup_cut: lookup.cut || drawn.dependencies_cut,
-    };
-    Ok(reached_pods(proof, &reads))
-}
-
 /// Reads firing labels beside I6, then I3 and I4 with liveness, then addresses with placement;
 /// `may_get` is whether the viewer may read firing labels.
 pub async fn read_anchors<R, Fut>(
@@ -250,6 +182,74 @@ where
     lookups.record(&mut found, ((liveness, services, calls, answers), heard));
     lookups.record_fabric(&mut found, fabric);
     found
+}
+
+/// Stage 5's placement, then hosts' liveness beside stage 6's pods and owners, then the flows and
+/// the pods of their ends.
+async fn read_drawn_first(
+    scope: &ReadScope<'_>,
+    drawn: &Drawn,
+    before: &Facts,
+    (hosts, kubernetes): (bool, bool),
+) -> (AroundFacts, Option<Result<Owners, String>>) {
+    let lookup = PlacementLookup::around(&drawn.names, (hosts, kubernetes));
+    let placement = read_placement(scope, &Query::Around(&lookup)).await;
+    let rows = placement.as_deref().unwrap_or_default();
+    let host_read = async {
+        match hosts {
+            true => {
+                let (found, cut) =
+                    around_hosts(&host_services_of(rows), &before.hosts_asked, &drawn.names);
+                (cut, read_liveness(scope, &found).await)
+            }
+            false => (false, Ok(HashMap::new())),
+        }
+    };
+    let pod_read = async {
+        match kubernetes {
+            true => Some(read_drawn_pods(scope, rows, &before.kube).await),
+            false => None,
+        }
+    };
+    let ((hosts_cut, liveness), pods) = tokio::join!(host_read, pod_read);
+    let (pods, owners) = pods.unzip();
+    let reads = AroundReads {
+        services_cut: drawn.cut,
+        placement,
+        hosts_cut,
+        liveness,
+        pods,
+        owners,
+    };
+    let mut facts = around_facts(&before.kube, reads);
+    let kube = (&before.kube, &facts.kube);
+    facts.flows = read_flows(scope, drawn, kube, &mut facts.notes).await;
+    let peers = read_peers(scope, &facts.flows).await;
+    (facts, peers)
+}
+
+/// The pods behind the drawn dependencies: the addresses their callers used, then the answers
+/// beside the Kubernetes reads of the Services those addresses name.
+async fn read_reached(
+    scope: &ReadScope<'_>,
+    drawn: &Drawn,
+    proof: &Proof,
+) -> Result<Reached, String> {
+    let calls = calls_of(per_stream(scope, &Query::Reached(&drawn.dependencies)).await?)?;
+    let heard = Heard::of_all(&calls);
+    let lookup = ServiceLookup::of(&calls);
+    let (answers, backings) = tokio::join!(
+        read_answers(scope, &heard.asked),
+        read_behind(scope, &lookup)
+    );
+    let reads = ReachedReads {
+        calls,
+        heard,
+        answers: answers?,
+        backings: backings?,
+        lookup_cut: lookup.cut || drawn.dependencies_cut,
+    };
+    Ok(reached_pods(proof, &reads))
 }
 
 /// Stage 2's I3 and I4, with stage 1's I6 result; `None` when Kubernetes is not read at all.
