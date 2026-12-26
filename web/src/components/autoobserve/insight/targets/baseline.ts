@@ -155,14 +155,16 @@ export const readPartialHits = (
       },
       {
         data: (_payload: unknown, res: any) => {
-          if (res?.content?.results?.is_partial) partial = true;
+          if (searchFailed(res?.content?.results)) partial = true;
           if (res?.type !== "search_response_hits") return;
           const chunk: Hit[] = res.content?.results?.hits ?? [];
           // A streamed aggregate resends its running total, so only the latest chunk counts.
           hits = res.content?.streaming_aggs ? chunk : [...hits, ...chunk];
         },
         error: () => resolve(null),
-        complete: () => resolve({ hits, partial }),
+        // A body cut before the server's end marker counted only part of the rows.
+        complete: (_data: unknown, end?: StreamEnd) =>
+          resolve({ hits, partial: partial || end?.partial === true }),
       },
     );
   });

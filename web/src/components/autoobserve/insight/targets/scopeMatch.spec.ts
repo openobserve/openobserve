@@ -160,37 +160,58 @@ describe("checkScopeMatch: a draft must match rows of its own stream", () => {
           ? [{ n: 2, m0: 2 }]
           : sql.includes(`"old_logs"`)
             ? [{ n: 336, m0: 336 }]
-            : [{ n: 0, m0: null }];
+            : sql.includes(`"cut_logs"`) || sql.includes(`"err_logs"`)
+              ? [{ n: 2, m0: 2 }]
+              : [{ n: 0, m0: null }];
       const is_partial = sql.includes(`"part_logs"`);
       handlers.data(null, {
         type: "search_response_hits",
-        content: { results: { hits, is_partial } },
+        content: {
+          results: {
+            hits,
+            is_partial,
+            function_error: sql.includes(`"err_logs"`) ? ["Query duration is modified"] : [],
+          },
+        },
       });
-      handlers.complete();
+      // cut_logs ends without the server's DONE marker, as when a proxy cuts the body short.
+      handlers.complete(null, {
+        type: "end",
+        traceId: req.traceId,
+        partial: sql.includes(`"cut_logs"`),
+      });
     });
     const pay = { ...BATCH, service: "payments", stream: { type: "logs", name: "pay_api" } };
     const part = { ...BATCH, stream: { type: "logs", name: "part_logs" } };
     const old = { ...BATCH, stream: { type: "logs", name: "old_logs" } };
+    const cut = { ...BATCH, stream: { type: "logs", name: "cut_logs" } };
+    const err = { ...BATCH, stream: { type: "logs", name: "err_logs" } };
     const scopes = [{ ...BATCH, service: "svc-batch-x1" }, BATCH, pay];
     // The span comes from the stream stats read with the schema: 3 hours, or a month capped at the 7-day window.
     const firstAt: Record<string, number> = { batch_x1: hoursAgo(3), old_logs: hoursAgo(720) };
-    await probeScopes(ORG, [...scopes, part, old], async (_org, stream) => ({
+    await probeScopes(ORG, [...scopes, part, old, cut, err], async (_org, stream) => ({
       names: SCHEMA,
       types: {},
       firstAt: firstAt[stream.name] ?? hoursAgo(3),
     }));
-    expect(api.fetch).toHaveBeenCalledTimes(4);
-    const batchSql = [0, 1, 2, 3].map((i) => sentSql(i)).find((q) => q.includes(`"batch_x1"`));
+    expect(api.fetch).toHaveBeenCalledTimes(6);
+    const batchSql = [0, 1, 2, 3, 4, 5]
+      .map((i) => sentSql(i))
+      .find((q) => q.includes(`"batch_x1"`));
     expect(batchSql).toBe(
       `SELECT COUNT(*) AS n, ` +
         `SUM(CASE WHEN "service_name" = 'svc-batch-x1' THEN 1 ELSE 0 END) AS m0, ` +
         `SUM(CASE WHEN "service_name" = 'batchjobs' THEN 1 ELSE 0 END) AS m1 FROM "batch_x1"`,
     );
     expect(scopes.map((s) => knownMatch(ORG, s))).toEqual(["match", "none", "quiet"]);
-    // Three rows over the three hours the stream has existed; an empty stream or a partial answer has no rate.
+    // Three rows over the three hours the stream has existed; an empty stream, a partial, cut or errored answer has no rate.
     expect(knownRate(ORG, scopes[0])).toBeCloseTo(1, 2);
     expect([knownRate(ORG, scopes[1]), knownRate(ORG, pay)]).toEqual([0, undefined]);
-    expect([knownMatch(ORG, part), knownRate(ORG, part)]).toEqual(["match", undefined]);
+    expect([part, cut, err].map((s) => [knownMatch(ORG, s), knownRate(ORG, s)])).toEqual([
+      ["match", undefined],
+      ["match", undefined],
+      ["match", undefined],
+    ]);
     expect(knownRate(ORG, old)).toBeCloseTo(2, 2);
   });
 });
