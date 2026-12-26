@@ -26,11 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <template #actions>
         <div class="flex items-center gap-2">
-          <IssuesRangePicker
-            v-if="tab === 'issues'"
-            :model-value="issuesRange"
-            @update:model-value="setIssuesRange"
-          />
+          <IssuesRangePicker v-if="tab === 'issues'" v-model="issuesRange" />
           <ViewSwitch />
         </div>
       </template>
@@ -118,9 +114,9 @@ import { useLiveIssues } from "@/components/autoobserve/live/useLiveIssues";
 import { openBadge } from "@/components/autoobserve/live/incidentsCopy";
 import {
   AUTOOBSERVE_DRAWERS,
-  ISSUES_RANGES,
   type AutoObserveDrawer,
   type IssuesRange,
+  useIssuesRange,
 } from "@/components/autoobserve/v2/autoobserveRoute";
 
 const NERD_TABS = ["issues", "coverage", "activity", "policy"] as const;
@@ -136,15 +132,7 @@ const liveData = useLiveAutoObserve({
   active: () => tab.value === "coverage" || tab.value === "activity",
   rail: () => true,
 });
-const issuesRange = computed<IssuesRange>(() => {
-  const value = route.query.issuesRange as IssuesRange;
-  return ISSUES_RANGES.includes(value) ? value : "30d";
-});
-const setIssuesRange = (value: IssuesRange) => {
-  void router.replace({
-    query: { ...route.query, issuesRange: value === "30d" ? undefined : value },
-  });
-};
+const issuesRange = useIssuesRange();
 // The tab lives in the URL, so reload and browser Back land on the tab the reader picked.
 watch(tab, (next) => {
   const value = next === "issues" ? undefined : next;
