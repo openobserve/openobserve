@@ -1036,6 +1036,14 @@ describe("FieldValuesPanel.vue", () => {
       expect(display).toHaveLength(1);
       expect(display[0].key).toBe("error");
     });
+
+    it("keeps the values a refresh left on screen over the unfiltered cache", async () => {
+      wrapper = createWrapper({ fieldValues: buildFieldValues(3) });
+      await wrapper.find("input").setValue("value");
+      const kept = [{ key: "value-9", count: 7 }];
+      await wrapper.setProps({ fieldValues: { isLoading: true, values: kept, errMsg: "" } });
+      expect(internals().displayValues).toEqual(kept);
+    });
   });
 
   // ─── Cache watch ─────────────────────────────────────────────────────────────
@@ -1071,6 +1079,91 @@ describe("FieldValuesPanel.vue", () => {
     it("accepts 'light' theme without errors", () => {
       wrapper = createWrapper({ theme: "light", fieldValues: buildFieldValues(1) });
       expect(wrapper.exists()).toBe(true);
+    });
+  });
+
+  describe("Counts status", () => {
+    const list = () => wrapper.find('[data-test="field-values-panel-scroll"]');
+    const bar = () => wrapper.find('[data-test="field-values-panel-filter-mode-bar"]');
+    const counts = () => wrapper.findAll('[data-test="field-values-panel-value-count"]');
+    const marked = () => counts().filter((count) => count.classes().includes("italic")).length;
+
+    it.each(["stale", "refreshing", "failed"])(
+      "marks only the counts while %s and leaves the filter bar as it is",
+      async (status) => {
+        wrapper = createWrapper();
+        const before = bar().text();
+        expect(before).toContain("Select Filter");
+        expect(marked()).toBe(0);
+        const isLoading = status === "refreshing";
+        await wrapper.setProps({ status, fieldValues: buildFieldValues(3, { isLoading }) });
+        expect(bar().text()).toBe(before);
+        expect(marked()).toBe(3);
+        expect(list().classes()).not.toContain("opacity-60");
+      },
+    );
+
+    it("adds no row for a field without tick boxes", () => {
+      wrapper = createWrapper({ status: "stale", showMultiSelect: false });
+      const container = wrapper.find('[data-test="field-values-panel-container"]').element;
+      const withStatus = container.children.length;
+      wrapper.unmount();
+      wrapper = createWrapper({ showMultiSelect: false });
+      expect(
+        wrapper.find('[data-test="field-values-panel-container"]').element.children.length,
+      ).toBe(withStatus);
+      expect(marked()).toBe(0);
+    });
+
+    it("keeps a failed recount's old counts with no error row below them", () => {
+      wrapper = createWrapper({
+        status: "failed",
+        fieldValues: buildFieldValues(3, { errMsg: "failed", hasMore: true }),
+      });
+      expect(wrapper.find('[data-test="field-values-panel-load-error"]').exists()).toBe(false);
+      expect(marked()).toBe(3);
+    });
+
+    it("still shows a failed next page on a field whose counts are only stale", () => {
+      wrapper = createWrapper({
+        status: "stale",
+        fieldValues: buildFieldValues(3, { errMsg: "failed", hasMore: true }),
+      });
+      expect(wrapper.find('[data-test="field-values-panel-load-error"]').exists()).toBe(true);
+    });
+
+    it("leaves the selection count alone in the bar", () => {
+      wrapper = createWrapper({ status: "stale", activeIncludeValues: ["value-1"] });
+      expect(bar().text()).toBe("1 selected");
+    });
+  });
+
+  describe("Search text kept by the source", () => {
+    const box = () => wrapper.find("input").element as HTMLInputElement;
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it("opens with the text the list is filtered by, even over an empty list, and sends nothing", () => {
+      wrapper = createWrapper({ searchTerm: "abc", fieldValues: buildFieldValues(0) });
+      expect(box().value).toBe("abc");
+      vi.advanceTimersByTime(500);
+      expect(wrapper.emitted("search-field-values")).toBeUndefined();
+    });
+
+    it("asks for the whole list again when the restored text is cleared", async () => {
+      wrapper = createWrapper({ searchTerm: "abc" });
+      await wrapper.find("input").setValue("");
+      expect(wrapper.emitted("search-field-values")).toEqual([["status", ""]]);
+    });
+
+    it("follows the source back to an earlier text without searching again", async () => {
+      wrapper = createWrapper({ searchTerm: "abc" });
+      await wrapper.find("input").setValue("abcd");
+      await wrapper.setProps({ searchTerm: "ab" });
+      expect(box().value).toBe("ab");
+      vi.advanceTimersByTime(500);
+      await nextTick();
+      expect(wrapper.emitted("search-field-values")).toBeUndefined();
     });
   });
 });

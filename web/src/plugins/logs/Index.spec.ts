@@ -1057,7 +1057,7 @@ describe("Logs Index", async () => {
     // do not rely on spying internal closures; assert state change
     await wrapper.vm.runQueryFn();
     expect(wrapper.vm.autoRun.engine.currentGeneration("grid")).toMatchObject({
-      reason: "run",
+      reason: "explicit",
       kind: "explicit",
     });
     await flushPromises();

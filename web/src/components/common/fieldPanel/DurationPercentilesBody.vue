@@ -2,10 +2,14 @@
 
 <template>
   <div class="text-xs" data-test="field-panel-duration-percentiles">
-    <div v-if="isLoading" class="flex justify-center py-2">
+    <div v-if="isLoading && !hasPercentiles" class="flex justify-center py-2">
       <OSpinner size="xs" />
     </div>
-    <template v-else-if="hasPercentiles">
+    <div
+      v-else-if="hasPercentiles"
+      :aria-busy="isLoading || undefined"
+      data-test="field-panel-duration-list"
+    >
       <div
         v-for="p in percentileRows"
         :key="p.key"
@@ -13,9 +17,11 @@
         :data-test="`field-panel-duration-${p.key}`"
       >
         <span class="text-text-secondary w-8 shrink-0">{{ p.label }}</span>
-        <span class="text-field-list-label-text flex-1 font-mono">{{
-          formatPercentile(percentiles[p.key])
-        }}</span>
+        <span
+          class="flex-1 font-mono"
+          :class="status ? 'text-text-secondary italic' : 'text-field-list-label-text'"
+          >{{ formatPercentile(percentiles[p.key]) }}</span
+        >
         <span class="flex gap-0.5">
           <OButton
             v-if="p.key !== 'max'"
@@ -60,7 +66,7 @@
           </OButton>
         </span>
       </div>
-    </template>
+    </div>
     <div v-else class="text-text-secondary py-1 ps-4">
       {{ errMsg || t("common.noValuesFound") }}
     </div>
@@ -75,16 +81,18 @@ import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import useDurationPercentiles from "@/composables/useDurationPercentiles";
 import { formatTimeWithSuffix } from "@/utils/zincutils";
-import type { ValuesRequest } from "./fieldPanel.types";
+import type { ExpansionLoadState, FieldValuesStatus, ValuesRequest } from "./fieldPanel.types";
 
 const props = defineProps<{
   request: ValuesRequest;
   /** Why the bounds cannot be written into the query; null while they can. */
   filterBlockedReason?: I18nText | null;
+  status?: FieldValuesStatus | null;
 }>();
 
 const emit = defineEmits<{
   "add-filter": [expression: string];
+  "load-state": [state: ExpansionLoadState];
 }>();
 
 const { t } = useI18nTyped();
@@ -108,15 +116,41 @@ const hasPercentiles = computed(() => percentileRows.value.length > 0);
 
 const formatPercentile = (value: number | null) => formatTimeWithSuffix(value ?? 0);
 
+const requestKey = () => {
+  const { streamName, whereClause, startTime, endTime, attempt } = props.request;
+  return JSON.stringify([streamName, whereClause, startTime, endTime, attempt]);
+};
+
+let shownKey: string | null = null;
+
 function load() {
   cancelFetch();
-  fetchPercentiles({
-    streamName: props.request.streamName,
-    startTime: props.request.startTime,
-    endTime: props.request.endTime,
-    whereClause: props.request.whereClause,
-  });
+  const key = requestKey();
+  // A failed refresh goes back to the request whose numbers are still shown.
+  if (key === shownKey) {
+    errMsg.value = "";
+    return;
+  }
+  fetchPercentiles(
+    {
+      streamName: props.request.streamName,
+      startTime: props.request.startTime,
+      endTime: props.request.endTime,
+      whereClause: props.request.whereClause,
+    },
+    () => {
+      shownKey = key;
+    },
+  );
 }
+
+watch([isLoading, errMsg, hasPercentiles], () =>
+  emit("load-state", {
+    isLoading: isLoading.value,
+    hasValues: hasPercentiles.value,
+    errMsg: errMsg.value,
+  }),
+);
 
 // Raw microseconds: a bound cut to the label or a whole number drops the slowest span.
 function emitFilter(op: ">=" | "<=", value: number | null) {
@@ -126,16 +160,8 @@ function emitFilter(op: ">=" | "<=", value: number | null) {
 
 onMounted(load);
 
-// Separate sources compare by value; the parent builds a fresh request object on every render.
-watch(
-  [
-    () => props.request.streamName,
-    () => props.request.whereClause,
-    () => props.request.startTime,
-    () => props.request.endTime,
-  ],
-  load,
-);
+// Compared by value: the parent builds a fresh request object on every render.
+watch(requestKey, load);
 
 onBeforeUnmount(cancelFetch);
 </script>

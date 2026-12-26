@@ -42,6 +42,16 @@
       </template>
     </StreamPicker>
 
+    <!-- One region for the whole list; a region per field would announce every one of them on each run -->
+    <span
+      v-if="source.valuesStatus"
+      role="status"
+      aria-live="polite"
+      class="sr-only"
+      data-test="stream-field-panel-counts-announcement"
+      >{{ countsAnnouncement }}</span
+    >
+
     <div
       v-if="noStream"
       class="flex min-h-0 flex-1 flex-col"
@@ -98,7 +108,9 @@
           :filter-blocked="!!filterBlockedReason"
           :group-by="source.groupByOffered?.(asPanelField(row)) ?? false"
           :grouped="isGrouped(row)"
+          :values-status="valuesStatusFor(row)"
           @add-filter="source.addFilter"
+          @refresh-values="(name: string) => source.refreshValues?.(name)"
           @group-by="(name: string) => source.groupBy?.(name)"
           @toggle-column="(field: PanelField) => source.toggleColumn?.(field)"
           @toggle-interesting="(field: PanelField) => source.toggleInteresting?.(field)"
@@ -110,10 +122,13 @@
         <component
           :is="overrideFor(row)"
           v-if="overrideFor(row)"
+          :key="source.valuesRequest(asPanelField(row)).streamName"
           :field="asPanelField(row)"
           :request="source.valuesRequest(asPanelField(row))"
           :filter-blocked-reason="filterBlockedReason"
+          :status="valuesStatusFor(row)"
           @add-filter="source.addFilter"
+          @load-state="(state: ExpansionLoadState) => source.onExpansionLoad?.(keyOf(row), state)"
         />
         <div v-else>
           <FieldValuesPanel
@@ -124,6 +139,8 @@
             :active-include-values="activeIncludeValues[keyOf(row)] ?? []"
             :active-exclude-values="activeExcludeValues[keyOf(row)] ?? []"
             :refused-picks="source.refusedPicks?.value ?? 0"
+            :status="valuesStatusFor(row)"
+            :search-term="source.valueSearchTerm?.(asPanelField(row))"
             @set-value-filters="
               (_name: string, include: string[], exclude: string[]) =>
                 source.addValueFilters(keyOf(row), include, exclude)
@@ -215,9 +232,11 @@ import FieldPanelRow from "./FieldPanelRow.vue";
 import StreamPicker from "./StreamPicker.vue";
 import type { FieldItem } from "@/lib/lists/FieldList/OFieldList.types";
 import type {
+  ExpansionLoadState,
   FieldPanelCapabilities,
   FieldPanelEmptyTexts,
   FieldPanelSource,
+  FieldValuesStatus,
   FooterToggle,
   PanelField,
   StreamOption,
@@ -444,6 +463,28 @@ function captionFor(row: FieldItem) {
   if (reason) return { text: reason, testId: "stream-field-panel-values-blocked-reason" };
   return props.source.valuesCaption?.(asPanelField(row)) ?? null;
 }
+
+function valuesStatusFor(row: FieldItem) {
+  return props.source.valuesStatus?.(asPanelField(row)) ?? null;
+}
+
+const countsAnnouncement = computed<string>(() => {
+  const statuses = new Map(
+    props.source.fields.value
+      .filter((row) => !row.isGroup && expandedSet.value.has(keyOf(row)))
+      .map((row) => [keyOf(row), valuesStatusFor(row)]),
+  );
+  const countOf = (status: FieldValuesStatus) =>
+    [...statuses.values()].filter((value) => value === status).length;
+  const stale = countOf("stale");
+  const failed = countOf("failed");
+  return [
+    stale ? t("search.staleCountsAnnouncement", { count: stale }, stale) : "",
+    failed ? t("search.failedCountsAnnouncement", { count: failed }, failed) : "",
+  ]
+    .filter(Boolean)
+    .join(". ");
+});
 
 function valuesFor(row: FieldItem) {
   const state = props.source.fieldValues.value[keyOf(row)];

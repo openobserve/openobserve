@@ -22,7 +22,17 @@ import type { ActiveFilterValues } from "./activeFilterValues";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { readTracesActiveFilters, writeTracesValueFilters } from "./tracesValueFilters";
 export { buildTracesValueFilter } from "./tracesValueFilters";
-import type { FieldPanelSource, PanelField, StreamOption, ValuesRequest } from "./fieldPanel.types";
+import { canonicalSql } from "./canonicalSql";
+import { relativeRangeKey } from "./relativeRangeKey";
+import { useStaleFieldCounts } from "./useStaleFieldCounts";
+import type {
+  ExpansionLoadState,
+  FieldPanelSource,
+  FieldValuesStatus,
+  PanelField,
+  StreamOption,
+  ValuesRequest,
+} from "./fieldPanel.types";
 
 const STREAM_TYPE = "traces";
 
@@ -77,6 +87,12 @@ export interface TracesFieldSourceOptions {
 export interface TracesFieldSource extends FieldPanelSource {
   /** Fetches every open field again once the page has the new stream's fields and query. */
   refreshOpenFieldValues: () => void;
+  /** Records the query a run sends, so open fields can be compared with it. */
+  noteRun: (run?: { manual?: boolean }) => void;
+  /** Called once the noted run brought results: every count from before the latest manual run is stale. */
+  landRun: () => void;
+  /** Marks each open field whose counts came from another query than the last run's, or from before a manual run. */
+  markStaleFields: () => void;
 }
 
 export interface TracesSchemaRow {
@@ -87,6 +103,36 @@ export interface TracesSchemaRow {
 interface TimeRange {
   startTime: number;
   endTime: number;
+}
+
+/** The query a field's list was read with; load more, value search and the override page through it. */
+interface PinnedQuery {
+  stream: string;
+  range: TimeRange;
+  rangeKey: string;
+  where: string;
+  from: string | undefined;
+  /** Tells a repeated request of the override apart from the one before it. */
+  attempt: number | undefined;
+  /** The latest manual run started before this read; older than the last landed one means stale. */
+  manualRun: number;
+}
+
+interface PinnedRequest {
+  query: PinnedQuery;
+  offset: number;
+  keyword: string;
+}
+
+interface QueryContext {
+  range: TimeRange;
+  /** A relative range is keyed by its period, so a re-run of "last 1 hour" is the same query; a calendar one also by its start. */
+  rangeKey: string;
+  where: string;
+  typed: boolean;
+  scope: string;
+  from: string | undefined;
+  stream: string;
 }
 
 /** Flat traces field list: important fields first, then the schema minus timestamp columns. */
@@ -324,16 +370,55 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
       : resolveTracesFilter(searchObj.data.editorValue, tracesParser.value, streamName.value),
   );
 
+  const fromFor = () => typedSql.value?.fromClause || undefined;
+
+  const currentRange = (): TimeRange => ({
+    startTime: searchObj.data.datetime.startTime,
+    endTime: searchObj.data.datetime.endTime,
+  });
+
+  const liveContext = (): QueryContext => {
+    const datetime = searchObj.data.datetime;
+    return {
+      range: currentRange(),
+      rangeKey:
+        datetime.type === "relative"
+          ? relativeRangeKey(datetime.relativeTimePeriod, datetime.startTime)
+          : `absolute:${datetime.startTime}-${datetime.endTime}`,
+      where: whereClause.value,
+      typed: !!typedSql.value,
+      scope: activeScopePredicate(searchObj),
+      from: fromFor(),
+      stream: streamName.value,
+    };
+  };
+
   // The scope goes on last, so neither the field's removal nor the span_kind rewrite touches it.
-  const whereFor = (fieldName: string) =>
+  const whereFor = (fieldName: string, context: QueryContext = liveContext()) =>
     withScope(
-      typedSql.value
-        ? stripTypedFieldCondition(whereClause.value, fieldName)
-        : stripFieldCondition(whereClause.value, fieldName),
-      activeScopePredicate(searchObj),
+      context.typed
+        ? stripTypedFieldCondition(context.where, fieldName)
+        : stripFieldCondition(context.where, fieldName),
+      context.scope,
     );
 
-  const fromFor = () => typedSql.value?.fromClause || undefined;
+  const comparableWhere = (where: string): string => {
+    if (!where.trim()) return "";
+    const parsed = fnParsedSQL(`SELECT * FROM "stream" WHERE ${where}`);
+    return parsed.where ? canonicalSql(parsed.where) : where.trim();
+  };
+
+  // A field's list leaves out its own condition, so an edit to that condition alone changes nothing it reads.
+  const readsSameCounts = (fieldName: string, pinned: PinnedQuery, run: QueryContext): boolean => {
+    const wholeStream = `"${run.stream.replaceAll('"', '""')}"`;
+    const where = whereFor(fieldName, run);
+    return (
+      pinned.stream === run.stream &&
+      pinned.rangeKey === run.rangeKey &&
+      (pinned.from ?? wholeStream) === (run.from ?? wholeStream) &&
+      (pinned.where === where || comparableWhere(pinned.where) === comparableWhere(where))
+    );
+  };
 
   // Parsed from the raw editor text so span_kind labels match the labels the values list shows.
   const activeFilters = computed<ActiveFilterValues>(() =>
@@ -363,22 +448,46 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
   const expandedFields = ref<string[]>([]);
   const fromPerField = ref<Record<string, number>>({});
   const keywordPerField = ref<Record<string, string>>({});
-  const pinnedRange = ref<Record<string, TimeRange>>({});
-  // Pinned like the range, so load more, value search and the override page through the query the list opened with.
-  const pinnedWhere = ref<Record<string, string>>({});
-  const pinnedFrom = ref<Record<string, string | undefined>>({});
+  const pinned = ref<Record<string, PinnedQuery>>({});
+  const lastRun = ref<QueryContext | null>(null);
+  let manualRuns = 0;
+  let landedManualRun = 0;
+  let runUnsettled = false;
+  const counts = useStaleFieldCounts<PinnedRequest>({
+    fieldValues,
+    matchesLastRun: (name) => {
+      const run = lastRun.value;
+      const query = pinned.value[name];
+      if (!run || run.stream !== streamName.value || !query) return true;
+      return query.manualRun >= landedManualRun && readsSameCounts(name, query, run);
+    },
+    saveRequest: (name) => ({
+      query: pinned.value[name],
+      offset: fromPerField.value[name] ?? 0,
+      keyword: keywordPerField.value[name] ?? "",
+    }),
+    restoreRequest: (name, request) => {
+      pinned.value[name] = request.query;
+      fromPerField.value[name] = request.offset;
+      keywordPerField.value[name] = request.keyword;
+    },
+  });
+  const { clearStatus } = counts;
 
-  const pinQuery = (name: string) => {
-    pinnedRange.value[name] = currentRange();
-    pinnedWhere.value[name] = whereFor(name);
-    pinnedFrom.value[name] = fromFor();
+  const pinQuery = (name: string, attempt?: number) => {
+    const context = liveContext();
+    pinned.value[name] = {
+      stream: context.stream,
+      range: context.range,
+      rangeKey: context.rangeKey,
+      where: whereFor(name, context),
+      from: context.from,
+      attempt,
+      manualRun: manualRuns,
+    };
   };
 
-  const currentRange = (): TimeRange => ({
-    startTime: searchObj.data.datetime.startTime,
-    endTime: searchObj.data.datetime.endTime,
-  });
-  const rangeFor = (fieldName: string) => pinnedRange.value[fieldName] ?? currentRange();
+  const rangeFor = (fieldName: string) => pinned.value[fieldName]?.range ?? currentRange();
 
   const isExpandable = (field: PanelField) =>
     field.isSchemaField && field.showValues && !(field.ftsKey && !showFtsFieldValues.value);
@@ -393,7 +502,7 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     fetch: typeof fetchFieldValues = fetchFieldValues,
   ) => {
     const stream = streamName.value;
-    const where = pinnedWhere.value[fieldName] ?? whereFor(fieldName);
+    const where = pinned.value[fieldName]?.where ?? whereFor(fieldName);
     const range = rangeFor(fieldName);
     fetch(
       buildFieldValuesRequest({
@@ -405,7 +514,7 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
         size: from + defaultValuesCount.value,
         from,
         where,
-        fromClause: pinnedFrom.value[fieldName] ?? fromFor(),
+        fromClause: pinned.value[fieldName]?.from ?? fromFor(),
         keyword,
       }),
     );
@@ -423,12 +532,14 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
   const openField = (field: PanelField) => {
     if (!isExpandable(field)) return;
     const name = field.name;
+    clearStatus(name);
     pinQuery(name);
     if (!expandedFields.value.includes(name))
       expandedFields.value = [...expandedFields.value, name];
     forgetUnfiltered(name);
     if (hasOverride(name)) return;
     startFieldValues(name, "");
+    counts.trackLoad(name);
   };
 
   const closeField = (name: string) => {
@@ -436,9 +547,8 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     forgetUnfiltered(name);
     delete fromPerField.value[name];
     delete keywordPerField.value[name];
-    delete pinnedRange.value[name];
-    delete pinnedWhere.value[name];
-    delete pinnedFrom.value[name];
+    delete pinned.value[name];
+    clearStatus(name);
     resetFieldValues(name);
     expandedFields.value = expandedFields.value.filter((id) => id !== name);
   };
@@ -452,7 +562,7 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
         keywordPerField.value[name] = "";
         return;
       }
-    } else {
+    } else if (!keywordPerField.value[name]) {
       rememberUnfiltered(name, fromPerField.value[name] ?? 0);
     }
     startFieldValues(name, term);
@@ -479,11 +589,62 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
         closeField(name);
         continue;
       }
+      clearStatus(name);
       pinQuery(name);
-      if (hasOverride(name)) continue;
+      if (hasOverride(name)) {
+        // The override may have reported this load before the marks were cleared.
+        if (fieldValues.value[name]?.isLoading) counts.trackLoad(name);
+        continue;
+      }
       startFieldValues(name, keywordPerField.value[name] ?? "", true);
+      counts.trackLoad(name);
     }
   };
+
+  const noteRun = ({ manual = false } = {}) => {
+    lastRun.value = liveContext();
+    runUnsettled = true;
+    if (manual) manualRuns++;
+  };
+
+  // An auto run that replaced a manual one before it finished still brings rows newer than the user's click.
+  const landRun = () => {
+    landedManualRun = manualRuns;
+  };
+
+  // Loading a page of rows settles too, but it is no run, so counts read for a later edit stay unmarked.
+  const markStaleFields = () => {
+    if (!runUnsettled) return;
+    runUnsettled = false;
+    expandedFields.value.forEach(counts.markStale);
+  };
+
+  // The override loads itself, so its field's state is what it reports.
+  const onExpansionLoad = (name: string, state: ExpansionLoadState) => {
+    if (!expandedFields.value.includes(name)) return;
+    if (!fieldValues.value[name]) resetFieldValues(name);
+    Object.assign(fieldValues.value[name], state);
+    if (state.isLoading) counts.trackLoad(name);
+  };
+
+  let attempts = 0;
+
+  const refreshValues = (name: string) => {
+    if (!expandedFields.value.includes(name)) return;
+    forgetUnfiltered(name);
+    counts.recount(name, () => {
+      if (hasOverride(name)) {
+        pinQuery(name, ++attempts);
+        resetFieldValues(name, true);
+        return;
+      }
+      pinQuery(name);
+      startFieldValues(name, keywordPerField.value[name] ?? "", true);
+    });
+  };
+
+  const valuesStatus = (field: PanelField): FieldValuesStatus | null =>
+    counts.valuesStatus(field.name);
 
   const valuesRequest = (field: PanelField): ValuesRequest => {
     const range = rangeFor(field.name);
@@ -492,7 +653,8 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
       streamType: STREAM_TYPE,
       startTime: range.startTime,
       endTime: range.endTime,
-      whereClause: pinnedWhere.value[field.name] ?? whereFor(field.name),
+      whereClause: pinned.value[field.name]?.where ?? whereFor(field.name),
+      attempt: pinned.value[field.name]?.attempt,
     };
   };
 
@@ -566,6 +728,7 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     tableColumns,
     definedSchemaFields,
     expansionOverride,
+    onExpansionLoad,
     valueMapper,
     valuesCaption,
     valuesRequest,
@@ -588,5 +751,11 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     toggleColumn,
     resetColumns,
     refreshOpenFieldValues,
+    noteRun,
+    landRun,
+    markStaleFields,
+    valueSearchTerm: (field) => keywordPerField.value[field.name] ?? "",
+    valuesStatus,
+    refreshValues,
   };
 }

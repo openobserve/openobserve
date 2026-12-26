@@ -16,6 +16,15 @@ export interface DurationPercentiles {
   max: number | null;
 }
 
+const percentilesOf = (row: Partial<DurationPercentiles>): DurationPercentiles => ({
+  p25: row.p25 ?? null,
+  p50: row.p50 ?? null,
+  p75: row.p75 ?? null,
+  p95: row.p95 ?? null,
+  p99: row.p99 ?? null,
+  max: row.max ?? null,
+});
+
 export interface FetchPercentilesPayload {
   streamName: string;
   startTime: number;
@@ -133,20 +142,16 @@ export const parseDurationWhereClause = (
 const useDurationPercentiles = (t: TranslateFn) => {
   const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
 
-  const percentiles = ref<DurationPercentiles>({
-    p25: null,
-    p50: null,
-    p75: null,
-    p95: null,
-    p99: null,
-    max: null,
-  });
+  const percentiles = ref<DurationPercentiles>(percentilesOf({}));
   const isLoading = ref(false);
   const errMsg = ref("");
 
   let currentTraceId: string | null = null;
+  // Set while the numbers shown are a part of a request that has not ended.
+  let showsPart = false;
 
-  const fetchPercentiles = (payload: FetchPercentilesPayload) => {
+  /** Percentiles already shown stay until the whole request ends; `onLoaded` runs only if it succeeds. */
+  const fetchPercentiles = (payload: FetchPercentilesPayload, onLoaded?: () => void) => {
     const orgId = store.state.selectedOrganization.identifier;
 
     if (currentTraceId) {
@@ -159,14 +164,8 @@ const useDurationPercentiles = (t: TranslateFn) => {
 
     isLoading.value = true;
     errMsg.value = "";
-    percentiles.value = {
-      p25: null,
-      p50: null,
-      p75: null,
-      p95: null,
-      p99: null,
-      max: null,
-    };
+    const keepShown = Object.values(percentiles.value).some((value) => value !== null);
+    let loaded = percentilesOf({});
 
     const { traceId } = generateTraceContext();
     currentTraceId = traceId;
@@ -201,33 +200,33 @@ const useDurationPercentiles = (t: TranslateFn) => {
       },
       {
         data: (_p: any, response: any) => {
+          if (currentTraceId !== traceId) return;
           if (
-            response.type === "search_response_hits" ||
-            response.type === "search_response_metadata"
+            response.type !== "search_response_hits" &&
+            response.type !== "search_response_metadata"
           ) {
-            const hits: any[] = response.content?.results?.hits ?? [];
-            if (hits.length > 0) {
-              const row = hits[0];
-              percentiles.value = {
-                p25: row.p25 ?? null,
-                p50: row.p50 ?? null,
-                p75: row.p75 ?? null,
-                p95: row.p95 ?? null,
-                p99: row.p99 ?? null,
-                max: row.max ?? null,
-              };
-              isLoading.value = false;
-            }
+            return;
           }
+          const [row] = response.content?.results?.hits ?? [];
+          if (!row) return;
+          loaded = percentilesOf(row);
+          if (keepShown) return;
+          percentiles.value = loaded;
+          showsPart = true;
         },
         error: () => {
+          if (currentTraceId !== traceId) return;
           errMsg.value = t("traces.failedToLoadPercentiles");
           isLoading.value = false;
           currentTraceId = null;
         },
         complete: () => {
+          if (currentTraceId !== traceId) return;
+          percentiles.value = loaded;
+          showsPart = false;
           isLoading.value = false;
           currentTraceId = null;
+          onLoaded?.();
         },
         reset: () => {
           // no-op — percentile fetches are not retriable via reset
@@ -245,6 +244,8 @@ const useDurationPercentiles = (t: TranslateFn) => {
       });
       currentTraceId = null;
     }
+    if (showsPart) percentiles.value = percentilesOf({});
+    showsPart = false;
     isLoading.value = false;
   };
 

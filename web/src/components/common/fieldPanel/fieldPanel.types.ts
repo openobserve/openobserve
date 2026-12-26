@@ -17,6 +17,9 @@ export type GroupingMode = "semantic" | "common-per-stream" | "per-source" | "cu
 
 export type ValueFilterMode = "include" | "exclude";
 
+/** An open field's counts: from an earlier run, being recounted, or a recount that failed. */
+export type FieldValuesStatus = "stale" | "refreshing" | "failed";
+
 export interface FieldPanelCapabilities {
   streamPicker: StreamPickerMode;
   streamType?: StreamTypeMode;
@@ -87,6 +90,15 @@ export interface ValuesRequest {
   startTime: number;
   endTime: number;
   whereClause: string;
+  /** Changes when the same request is asked again, as after a failed load. */
+  attempt?: number;
+}
+
+/** What an expansion that loads itself reports, so its field gets the same counts status as any other. */
+export interface ExpansionLoadState {
+  isLoading: boolean;
+  hasValues: boolean;
+  errMsg: string;
 }
 
 /** Logs-only picker behaviour: internal-stream header actions, a live region and a close request. */
@@ -137,6 +149,7 @@ export interface FieldPanelSource {
   isDefinedSchemaField?: (field: PanelField) => boolean;
   chips?: (field: PanelField) => ChipSpec[];
   expansionOverride?: (field: PanelField) => Component | null;
+  onExpansionLoad?: (name: string, state: ExpansionLoadState) => void;
   valueMapper?: (field: PanelField, values: FieldValueEntry[]) => FieldValueEntry[];
   /** What an open field's value counts cover, shown behind an info icon. */
   valuesCaption?: (field: PanelField) => ValuesCaption | null;
@@ -151,10 +164,16 @@ export interface FieldPanelSource {
   closeField: (name: string) => void;
   searchValues: (name: string, term: string) => void;
   loadMoreValues: (name: string) => void;
+  /** The text the field's values are filtered by, so a list drawn again shows it in the search box. */
+  valueSearchTerm?: (field: PanelField) => string;
   addFilter: (expression: string) => void;
   /** Sets the field's value filter to the included and excluded values, each with its own operator. */
   addValueFilters: (name: string, include: string[], exclude: string[]) => void;
   removeFieldFilter: (name: string) => void;
+  /** Null unless the field's counts are old, being recounted or failed; pages without it never show a status. */
+  valuesStatus?: (field: PanelField) => FieldValuesStatus | null;
+  /** Recounts one field for what the page holds now, run or not. */
+  refreshValues?: (name: string) => void;
   /** Bumped when a value pick could not be written into the query, so the panel drops the ticks it shows for it. */
   refusedPicks?: Ref<number>;
   /** Why the field's values are read-only (no checkboxes); null while they can be filtered. */

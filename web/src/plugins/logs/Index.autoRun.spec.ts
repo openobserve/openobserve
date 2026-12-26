@@ -523,7 +523,7 @@ describe("Logs Index — first landing and URL loads (item 2)", { timeout: 30000
       wrapper.vm.searchObj.meta.refreshInterval = 0;
       wrapper.vm.onChangeInterval();
       await flushPromises();
-      expect(logs.mock.calls.map((c: any[]) => c[0].reason)).toEqual(["run"]);
+      expect(logs.mock.calls.map((c: any[]) => c[0].reason)).toEqual(["explicit"]);
       logs.mockClear();
       wrapper.vm.onChangeInterval();
       await flushPromises();
