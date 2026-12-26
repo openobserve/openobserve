@@ -42,7 +42,7 @@ use o2_enterprise::enterprise::autoobserve::{
     contract::DAY_US,
     engine::MAX_HOOK_TIMEOUT,
     job::MODULE_KEY,
-    names::streams::STREAM_PRESENCE,
+    names::streams::{OUTCOMES, OUTCOMES_RETENTION_DAYS, STREAM_PRESENCE},
     ports::{
         AiPermit, AiUsagePort, ContextReadPort, DbmColumns, DbmEvent, DbmPort, DbmProbes,
         HourRecords, KvWritePort, OssSource, Ports, QueryRejected, SearchPage, SearchPort,
@@ -859,12 +859,13 @@ fn engine_settings(stream: &str, settings: &mut StreamSettings) -> bool {
     retention || partition
 }
 
-/// The presence rollup holds a quiet stream as long as the stream watch does, past the others.
+/// The presence rollup holds a quiet stream as long as the stream watch does, and outcome
+/// history as long as the longest trust window; both outlast the other engine streams.
 fn retention_days(stream: &str) -> i64 {
-    if stream == STREAM_PRESENCE {
-        PRESENCE_RETENTION_DAYS
-    } else {
-        META_RETENTION_DAYS
+    match stream {
+        STREAM_PRESENCE => PRESENCE_RETENTION_DAYS,
+        OUTCOMES => OUTCOMES_RETENTION_DAYS,
+        _ => META_RETENTION_DAYS,
     }
 }
 
@@ -1055,6 +1056,9 @@ mod tests {
             vec![StreamPartition::new_hash("org_id", ORG_BUCKETS)]
         );
         assert!(!engine_settings("_o2_autoobserve_x", &mut unset));
+        let mut outcomes = StreamSettings::default();
+        assert!(engine_settings(OUTCOMES, &mut outcomes));
+        assert_eq!(outcomes.data_retention, 180);
         let operator = vec![StreamPartition::new("cluster")];
         let mut chosen = StreamSettings {
             data_retention: 400,
