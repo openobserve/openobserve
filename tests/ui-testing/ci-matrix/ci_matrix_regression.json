@@ -152,7 +152,8 @@
       "dashboard-3294-bar-gauge-view-logs.spec.js",
       "dashboard-10458-tooltip-bucket-time.spec.js",
       "dashboard-17055-breakdown-series.spec.js",
-      "dashboard-17055-exports-links-defaults.spec.js"
+      "dashboard-17055-exports-links-defaults.spec.js",
+      "dashboard-18475-heatmap-order-and-duplicates.spec.js"
     ],
     "disabled": []
   },
