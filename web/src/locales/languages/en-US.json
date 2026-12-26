@@ -35504,6 +35504,7 @@
           "why": "No data has arrived on {stream} ({type}) since {time}.",
           "whyMany": "{streams} have sent no data since {time}.",
           "next": "Check the sender or collector that writes it. The incident resolves once data arrives again.",
+          "nextStillOut": "Check the sender or collector that writes it.",
           "nextMany": "One cause is likely, such as a shared collector.",
           "whyOne": "{stream} has sent no data since {time}.",
           "recovered": "{stream} ({type}) is sending data again. It stopped at {time}.",
@@ -35536,6 +35537,7 @@
           "headline": "{count} services have a much higher error rate than usual",
           "why": "{service} has had a much higher error rate than usual since {time}.",
           "next": "Check recent deploys of the service and the services it calls. The incident resolves once its error rate is back to usual.",
+          "nextStillOut": "Check recent deploys of the service and the services it calls.",
           "recovered": "{service} is back to its usual error rate. It rose at {time}.",
           "nextResolved": "Nothing to do now: the error rate is back to usual."
         }

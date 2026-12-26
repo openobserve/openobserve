@@ -35506,6 +35506,7 @@
           "why": "Aucune donnée n'est arrivée sur {stream} ({type}) depuis {time}.",
           "whyMany": "{streams} n'ont envoyé aucune donnée depuis {time}.",
           "next": "Vérifiez l'émetteur ou le collecteur qui y écrit. L'incident se résout dès que des données arrivent de nouveau.",
+          "nextStillOut": "Vérifiez l'émetteur ou le collecteur qui l'écrit.",
           "nextMany": "Une cause unique est probable, par exemple un collecteur partagé.",
           "whyOne": "{stream} n'a envoyé aucune donnée depuis {time}.",
           "recovered": "{stream} ({type}) envoie à nouveau des données. L'envoi s'est arrêté à {time}.",
@@ -35538,6 +35539,7 @@
           "headline": "{count} services ont un taux d'erreur bien plus élevé que d'habitude",
           "why": "{service} a un taux d'erreur bien plus élevé que d'habitude depuis {time}.",
           "next": "Vérifiez les déploiements récents du service et des services qu'il appelle. L'incident se résout une fois que son taux d'erreur est revenu à la normale.",
+          "nextStillOut": "Vérifiez les déploiements récents du service et des services qu'il appelle.",
           "recovered": "{service} a retrouvé son taux d'erreur habituel. Celui-ci avait augmenté à {time}.",
           "nextResolved": "Rien à faire pour l'instant : le taux d'erreur est revenu à la normale."
         }
