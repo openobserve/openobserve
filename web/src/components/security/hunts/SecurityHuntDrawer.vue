@@ -40,6 +40,19 @@ const bookmarksQuery = useQuery(() => ({
   enabled: props.open && !!props.orgId && !!props.hunt,
 }));
 const bookmarks = computed<Bookmark[]>(() => bookmarksQuery.data.value ?? []);
+// Until the read succeeds, the hunt's own count is the only honest number to show.
+const bookmarkTotal = computed(() =>
+  bookmarksQuery.isSuccess.value ? bookmarks.value.length : (props.hunt?.bookmarkCount ?? 0),
+);
+/** A scheduled run that searched but says why its results may be incomplete. */
+const runProblem = computed(() => {
+  const run = props.hunt?.lastRun;
+  if (!run) return null;
+  if (run.status === "skipped" || run.status === "error") {
+    return t("siem.hunts.drawer.lastRunProblem", { reason: raw(run.error ?? "") });
+  }
+  return run.error ? t("siem.hunts.drawer.lastRunPartial", { reason: raw(run.error) }) : null;
+});
 const removeBookmark = useMutation(computed(() => deleteBookmarkMutation(props.orgId)));
 const caseOpen = ref(false);
 
@@ -106,13 +119,13 @@ async function onDeleteBookmark(b: Bookmark) {
           >
         </div>
         <OBanner
-          v-if="hunt.lastRun?.status === 'skipped' || hunt.lastRun?.status === 'error'"
+          v-if="runProblem"
           variant="warning"
           icon="warning-amber"
           dense
           data-test="security-hunt-drawer-run-problem"
         >
-          {{ t("siem.hunts.drawer.lastRunProblem", { reason: raw(hunt.lastRun.error ?? "") }) }}
+          {{ runProblem }}
         </OBanner>
       </section>
 
@@ -168,11 +181,31 @@ async function onDeleteBookmark(b: Bookmark) {
 
       <section class="flex flex-col gap-2" data-test="security-hunt-drawer-bookmarks">
         <h3 class="text-text-heading text-sm font-semibold">
-          {{ t("siem.hunts.drawer.bookmarks", { n: bookmarks.length }, bookmarks.length) }}
+          {{ t("siem.hunts.drawer.bookmarks", { n: bookmarkTotal }, bookmarkTotal) }}
         </h3>
         <div v-if="bookmarksQuery.isLoading.value" class="flex justify-center py-4">
           <OSpinner size="sm" />
         </div>
+        <OBanner
+          v-else-if="bookmarksQuery.isError.value"
+          variant="error-soft"
+          icon="error-outline"
+          dense
+          data-test="security-hunt-drawer-bookmarks-error"
+        >
+          {{ t("siem.hunts.drawer.bookmarksFailed") }}
+          <template #actions>
+            <OButton
+              variant="outline"
+              size="sm"
+              icon-left="refresh"
+              :loading="bookmarksQuery.isFetching.value"
+              data-test="security-hunt-drawer-bookmarks-retry"
+              @click="bookmarksQuery.refetch()"
+              >{{ t("common.retry") }}</OButton
+            >
+          </template>
+        </OBanner>
         <OEmptyState
           v-else-if="!bookmarks.length"
           size="inline"

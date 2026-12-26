@@ -2117,7 +2117,10 @@
         "settingsSaveFailed": "설정을 저장하지 못했습니다. 다시 시도하세요.",
         "sendsTo": "중단 알림은 {destinations}(으)로 전송됩니다.",
         "noDestinations": "중단 알림은 Security 케이스를 열지만 어디에도 전송되지 않습니다.",
-        "readOnly": "Security 관리자만 이 설정을 변경할 수 있습니다."
+        "readOnly": "Security 관리자만 이 설정을 변경할 수 있습니다.",
+        "settingsLoadFailed": "The settings couldn't be loaded.",
+        "disabled": "Silence alerts are off.",
+        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
       }
     },
     "nav": {
@@ -2295,7 +2298,9 @@
         "noBookmarksHint": "이 헌트가 열려 있는 동안 이벤트에서 북마크하세요",
         "promote": "케이스로 승격",
         "promoteNeedsBookmarks": "먼저 이벤트를 북마크하세요",
-        "lastRunProblem": "마지막 예약 실행에서 검색하지 않았습니다: {reason}"
+        "lastRunProblem": "마지막 예약 실행에서 검색하지 않았습니다: {reason}",
+        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
+        "bookmarksFailed": "The bookmarks couldn't be loaded."
       },
       "bookmark": {
         "action": "북마크",
@@ -2432,7 +2437,9 @@
         "failed": "케이스를 인계할 수 없습니다",
         "arrived": "케이스 {n}건이 인계되었습니다 | 케이스 {n}건이 인계되었습니다",
         "showMine": "내 미해결 보기",
-        "handedToYou": "나에게 인계됨"
+        "handedToYou": "나에게 인계됨",
+        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
+        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
       },
       "teams": {
         "open": "팀",
@@ -2452,7 +2459,8 @@
         "tooMany": "팀은 최대 {max}개",
         "nameTaken": "같은 이름의 팀이 있습니다",
         "saveFailed": "팀을 저장할 수 없습니다",
-        "saved": "팀을 저장했습니다"
+        "saved": "팀을 저장했습니다",
+        "loadFailed": "The teams couldn't be loaded."
       },
       "settings": {
         "sla": "대응 목표",
@@ -2463,7 +2471,8 @@
         "dueSoon": "곧 기한 기준",
         "dueSoonHint": "목표보다 이만큼 앞서부터 케이스를 곧 기한으로 봅니다.",
         "targetOf": "{priority} 목표",
-        "targetValue": "확인 {ack}분, 해결 {resolve}시간"
+        "targetValue": "확인 {ack}분, 해결 {resolve}시간",
+        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
       },
       "stats": {
         "breached": "SLA 초과",

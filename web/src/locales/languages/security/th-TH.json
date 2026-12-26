@@ -2117,7 +2117,10 @@
         "settingsSaveFailed": "ไม่ได้บันทึกการตั้งค่า โปรดลองอีกครั้ง",
         "sendsTo": "การแจ้งเตือนความเงียบส่งไปที่ {destinations}",
         "noDestinations": "การแจ้งเตือนความเงียบเปิดเคส Security แต่ไม่ส่งไปยังปลายทางใด",
-        "readOnly": "เฉพาะผู้ดูแล Security เท่านั้นที่เปลี่ยนการตั้งค่าเหล่านี้ได้"
+        "readOnly": "เฉพาะผู้ดูแล Security เท่านั้นที่เปลี่ยนการตั้งค่าเหล่านี้ได้",
+        "settingsLoadFailed": "The settings couldn't be loaded.",
+        "disabled": "Silence alerts are off.",
+        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
       }
     },
     "nav": {
@@ -2295,7 +2298,9 @@
         "noBookmarksHint": "บุ๊กมาร์กเหตุการณ์ในหน้าเหตุการณ์ขณะเปิดการล่านี้",
         "promote": "เปลี่ยนเป็นเคส",
         "promoteNeedsBookmarks": "บุ๊กมาร์กเหตุการณ์ก่อน",
-        "lastRunProblem": "การรันตามกำหนดการครั้งล่าสุดไม่ได้ค้นหา: {reason}"
+        "lastRunProblem": "การรันตามกำหนดการครั้งล่าสุดไม่ได้ค้นหา: {reason}",
+        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
+        "bookmarksFailed": "The bookmarks couldn't be loaded."
       },
       "bookmark": {
         "action": "บุ๊กมาร์ก",
@@ -2432,7 +2437,9 @@
         "failed": "ส่งต่อเคสไม่ได้",
         "arrived": "มีเคส {n} รายการส่งต่อถึงคุณ | มีเคส {n} รายการส่งต่อถึงคุณ",
         "showMine": "ดูที่เปิดอยู่ของฉัน",
-        "handedToYou": "ส่งต่อถึงคุณ"
+        "handedToYou": "ส่งต่อถึงคุณ",
+        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
+        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
       },
       "teams": {
         "open": "ทีม",
@@ -2452,7 +2459,8 @@
         "tooMany": "ไม่เกิน {max} ทีม",
         "nameTaken": "มีทีมอื่นใช้ชื่อนี้แล้ว",
         "saveFailed": "บันทึกทีมไม่ได้",
-        "saved": "บันทึกทีมแล้ว"
+        "saved": "บันทึกทีมแล้ว",
+        "loadFailed": "The teams couldn't be loaded."
       },
       "settings": {
         "sla": "เป้าหมายการตอบสนอง",
@@ -2463,7 +2471,8 @@
         "dueSoon": "ระยะเตือนใกล้ครบกำหนด",
         "dueSoonHint": "เคสจะนับว่าใกล้ครบกำหนดเมื่อเหลือเวลาเท่านี้ก่อนเป้าหมาย",
         "targetOf": "เป้าหมาย {priority}",
-        "targetValue": "รับทราบ {ack} นาที แก้ไข {resolve} ชม."
+        "targetValue": "รับทราบ {ack} นาที แก้ไข {resolve} ชม.",
+        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
       },
       "stats": {
         "breached": "เกิน SLA",

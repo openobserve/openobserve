@@ -2117,7 +2117,10 @@
         "settingsSaveFailed": "Chưa lưu được cài đặt. Hãy thử lại.",
         "sendsTo": "Cảnh báo im lặng được gửi đến {destinations}.",
         "noDestinations": "Cảnh báo im lặng mở vụ việc Security nhưng không gửi đến đích nào.",
-        "readOnly": "Chỉ quản trị viên Security mới có thể thay đổi các cài đặt này."
+        "readOnly": "Chỉ quản trị viên Security mới có thể thay đổi các cài đặt này.",
+        "settingsLoadFailed": "The settings couldn't be loaded.",
+        "disabled": "Silence alerts are off.",
+        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
       }
     },
     "nav": {
@@ -2295,7 +2298,9 @@
         "noBookmarksHint": "Đánh dấu sự kiện trong Sự kiện khi cuộc săn này đang mở",
         "promote": "Chuyển thành vụ việc",
         "promoteNeedsBookmarks": "Hãy đánh dấu một sự kiện trước",
-        "lastRunProblem": "Lần chạy theo lịch gần nhất đã không tìm kiếm: {reason}"
+        "lastRunProblem": "Lần chạy theo lịch gần nhất đã không tìm kiếm: {reason}",
+        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
+        "bookmarksFailed": "The bookmarks couldn't be loaded."
       },
       "bookmark": {
         "action": "Đánh dấu",
@@ -2432,7 +2437,9 @@
         "failed": "Không thể bàn giao vụ việc",
         "arrived": "{n} vụ việc đã được bàn giao cho bạn | {n} vụ việc đã được bàn giao cho bạn",
         "showMine": "Xem việc đang mở của tôi",
-        "handedToYou": "Bàn giao cho bạn"
+        "handedToYou": "Bàn giao cho bạn",
+        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
+        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
       },
       "teams": {
         "open": "Nhóm",
@@ -2452,7 +2459,8 @@
         "tooMany": "Tối đa {max} nhóm",
         "nameTaken": "Nhóm khác đã dùng tên này",
         "saveFailed": "Không thể lưu các nhóm",
-        "saved": "Đã lưu các nhóm"
+        "saved": "Đã lưu các nhóm",
+        "loadFailed": "The teams couldn't be loaded."
       },
       "settings": {
         "sla": "Mục tiêu phản hồi",
@@ -2463,7 +2471,8 @@
         "dueSoon": "Thời gian báo sắp đến hạn",
         "dueSoonHint": "Vụ việc được xem là sắp đến hạn từ thời điểm này trước mục tiêu.",
         "targetOf": "Mục tiêu {priority}",
-        "targetValue": "Xác nhận {ack} phút, xử lý {resolve} giờ"
+        "targetValue": "Xác nhận {ack} phút, xử lý {resolve} giờ",
+        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
       },
       "stats": {
         "breached": "Vi phạm SLA",

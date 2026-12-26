@@ -2532,16 +2532,16 @@ pub async fn update_assigned_to(
         .ok_or_else(|| Error::DbError(DbError::SeaORMError("Incident not found".to_string())))?;
 
     let now = chrono::Utc::now().timestamp_micros();
-    let handed_off = matches!(
-        (incident.assigned_to.as_deref(), assigned_to),
-        (Some(from), Some(to)) if from != to
+    let stamp = handoff_stamp(
+        incident.assigned_to.as_deref(),
+        assigned_to,
+        incident.handed_off_at,
+        now,
     );
     let mut active: alert_incidents::ActiveModel = incident.into();
     active.assigned_to = Set(assigned_to.map(str::to_string));
     active.updated_at = Set(now);
-    if handed_off {
-        active.handed_off_at = Set(Some(now));
-    }
+    active.handed_off_at = Set(stamp);
     active
         .update(client)
         .await
@@ -4442,6 +4442,20 @@ pub fn running_clocks(case: &alert_incidents::Model) -> (Option<i64>, Option<i64
     }
     let ack = case.sla_ack_due_at.filter(|_| case.triaged_at.is_none());
     (ack, case.sla_resolve_due_at)
+}
+
+/// The handoff time of the current analyst: an unassign or a first assignment has none.
+pub fn handoff_stamp(
+    from: Option<&str>,
+    to: Option<&str>,
+    stamp: Option<i64>,
+    now: i64,
+) -> Option<i64> {
+    match (from, to) {
+        (Some(from), Some(to)) if from.eq_ignore_ascii_case(to) => stamp,
+        (Some(_), Some(_)) => Some(now),
+        _ => None,
+    }
 }
 
 /// Sets or clears the Security team whose queue holds the case.
@@ -9685,6 +9699,26 @@ mod tests {
         assert_eq!(running_clocks(&case), (None, Some(20)));
         case.status = "resolved".to_string();
         assert_eq!(running_clocks(&case), (None, None));
+    }
+
+    #[test]
+    fn a_handoff_stamp_belongs_to_the_current_analyst_only() {
+        assert_eq!(handoff_stamp(Some("a"), Some("b"), None, 2), Some(2));
+        assert_eq!(
+            handoff_stamp(Some("b"), None, Some(2), 3),
+            None,
+            "unassigned"
+        );
+        assert_eq!(
+            handoff_stamp(None, Some("c"), Some(2), 4),
+            None,
+            "a first assignment"
+        );
+        assert_eq!(
+            handoff_stamp(Some("c"), Some("C"), Some(2), 5),
+            Some(2),
+            "kept"
+        );
     }
 
     #[test]

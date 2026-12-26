@@ -1775,7 +1775,7 @@ mod tests {
     }
 
     #[test]
-    fn test_the_security_hunt_lane_is_its_own_and_never_region_local() {
+    fn test_the_security_hunt_lane_is_its_own_and_runs_in_every_region() {
         let lane = security_hunt_module_config(&make_config());
         assert_eq!(lane.module, TriggerModule::SecurityHunt);
         assert!(lane.concurrency >= 1);
@@ -1794,7 +1794,11 @@ mod tests {
             has_lane(resolve_module_configs(&cfg, &make_config())),
             wanted
         );
-        assert!(!has_lane(region_local_module_configs(&make_config())));
+        assert_eq!(
+            has_lane(region_local_module_configs(&make_config())),
+            wanted,
+            "a hunt and its job live only in the region it was saved in"
+        );
         assert_eq!(
             keep_alive_lifetime_secs(&TriggerModule::SecurityHunt, 1, 1),
             super::super::security_hunt::claim_lifetime_secs()

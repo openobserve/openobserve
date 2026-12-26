@@ -44,6 +44,21 @@ describe("caseQueue", () => {
     expect(slaBadge(late, NOW)).toEqual({ key: "siem.queue.sla.resolveOverdue", minutes: -90 });
   });
 
+  it("is not overdue in the last minute before the deadline", () => {
+    const soon = {
+      state: "due_soon" as const,
+      clock: "ack" as const,
+      due_at: (NOW + 20_000) * 1000,
+    };
+    expect(slaBadge(soon, NOW).key).toBe("siem.queue.sla.ackDue");
+    const past = {
+      state: "due_soon" as const,
+      clock: "ack" as const,
+      due_at: (NOW - 20_000) * 1000,
+    };
+    expect(slaBadge(past, NOW).key).toBe("siem.queue.sla.ackOverdue");
+  });
+
   it("prints spans in minutes, hours and days", () => {
     expect(spanText(0)).toBe("1 min");
     expect(spanText(-45)).toBe("45 min");
@@ -62,6 +77,17 @@ describe("caseQueue", () => {
     const views = [{ id: "builtin:my_open", filters: mine } as QueueView];
     expect(activeView(views, mine)?.id).toBe("builtin:my_open");
     expect(activeView(views, filters())).toBeUndefined();
+  });
+
+  it("names the picked view when two views share its filters, and no view when unsure", () => {
+    const same = filters({ status: ["open"] });
+    const views = [
+      { id: "first", filters: same } as QueueView,
+      { id: "second", filters: same } as QueueView,
+    ];
+    expect(activeView(views, same, "second")?.id).toBe("second");
+    expect(activeView(views, same)).toBeUndefined();
+    expect(activeView(views, filters(), "second")).toBeUndefined();
   });
 
   it("names a case's team, or says the team is gone", () => {

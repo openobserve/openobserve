@@ -2117,7 +2117,10 @@
         "settingsSaveFailed": "設定未儲存，請重試。",
         "sendsTo": "靜默告警傳送到 {destinations}。",
         "noDestinations": "靜默告警會建立 Security 案件，但不傳送到任何目標。",
-        "readOnly": "只有 Security 管理員可以變更這些設定。"
+        "readOnly": "只有 Security 管理員可以變更這些設定。",
+        "settingsLoadFailed": "The settings couldn't be loaded.",
+        "disabled": "Silence alerts are off.",
+        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
       }
     },
     "nav": {
@@ -2295,7 +2298,9 @@
         "noBookmarksHint": "開啟此狩獵時，在事件中為事件加上書籤",
         "promote": "升級為案例",
         "promoteNeedsBookmarks": "請先為一個事件加上書籤",
-        "lastRunProblem": "上次排程執行未進行搜尋：{reason}"
+        "lastRunProblem": "上次排程執行未進行搜尋：{reason}",
+        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
+        "bookmarksFailed": "The bookmarks couldn't be loaded."
       },
       "bookmark": {
         "action": "書籤",
@@ -2432,7 +2437,9 @@
         "failed": "無法移交案件",
         "arrived": "有 {n} 件案件移交給你 | 有 {n} 件案件移交給你",
         "showMine": "查看我的未結案件",
-        "handedToYou": "已移交給你"
+        "handedToYou": "已移交給你",
+        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
+        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
       },
       "teams": {
         "open": "團隊",
@@ -2452,7 +2459,8 @@
         "tooMany": "最多 {max} 個團隊",
         "nameTaken": "已有其他團隊使用此名稱",
         "saveFailed": "無法儲存團隊",
-        "saved": "已儲存團隊"
+        "saved": "已儲存團隊",
+        "loadFailed": "The teams couldn't be loaded."
       },
       "settings": {
         "sla": "回應目標",
@@ -2463,7 +2471,8 @@
         "dueSoon": "即將到期提前量",
         "dueSoonHint": "在目標前這段時間內，案件視為即將到期。",
         "targetOf": "{priority} 目標",
-        "targetValue": "確認 {ack} 分鐘，解決 {resolve} 小時"
+        "targetValue": "確認 {ack} 分鐘，解決 {resolve} 小時",
+        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
       },
       "stats": {
         "breached": "SLA 違約",

@@ -479,4 +479,23 @@ describe("SecurityNewDetectionDialog SQL preset", () => {
       hunt_id: "hunt-1",
     });
   });
+
+  it("keeps the chosen backfill on a detection saved from a hunt's SQL", async () => {
+    authorOnly();
+    vi.mocked(streamService.schema).mockResolvedValue(okResponse({ schema: [] }) as never);
+    vi.mocked(alertsService.create_by_alert_id).mockResolvedValue(okResponse({}) as never);
+    const w = await mountDialog({
+      sql: `SELECT * FROM "sysmon_process"`,
+      stream: "sysmon_process",
+      huntId: "hunt-1",
+      title: "LOLBins",
+    });
+    await w
+      .find('[data-test="security-detections-new-backfill"] [role="checkbox"]')
+      .trigger("click");
+    await flushPromises();
+    await submit(w);
+    const alert = vi.mocked(alertsService.create_by_alert_id).mock.calls[0][1] as any;
+    expect(alert.context_attributes.siem_backfill_minutes).toBe("1440");
+  });
 });

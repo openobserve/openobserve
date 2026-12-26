@@ -54,3 +54,18 @@ export const makeCaseHandoffSchema = (
     });
 
 export type CaseHandoffForm = z.infer<ReturnType<typeof makeCaseHandoffSchema>>;
+
+export type BulkHandoffValues = { note: string };
+
+/** A bulk assign that moves any case off another analyst always carries its note. */
+export const makeBulkHandoffSchema = (t: Translate) =>
+  z.object({
+    note: z
+      .string()
+      .trim()
+      .min(1, t("siem.queue.handoff.noteRequired"))
+      .max(
+        MAX_HANDOFF_NOTE_CHARS,
+        t("siem.queue.handoff.noteTooLong", { max: MAX_HANDOFF_NOTE_CHARS }),
+      ),
+  });

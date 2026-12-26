@@ -44,8 +44,10 @@ export const SLA_VARIANT: Record<SlaState, BadgeVariant> = {
 
 /** The locale key and the minutes left (negative once overdue) a badge shows. */
 export function slaBadge(sla: CaseSla, nowMs: number): { key: string; minutes: number } {
-  const minutes = Math.round((sla.due_at / 1000 - nowMs) / 60_000);
-  const late = sla.state === "breached" || minutes <= 0;
+  const leftMs = sla.due_at / 1000 - nowMs;
+  const minutes = Math.round(leftMs / 60_000);
+  // Rounding the span to minutes must not call a case overdue before its deadline.
+  const late = sla.state === "breached" || leftMs <= 0;
   const clock = sla.clock === "ack" ? "ack" : "resolve";
   return { key: `siem.queue.sla.${clock}${late ? "Overdue" : "Due"}`, minutes };
 }
@@ -73,9 +75,15 @@ export function sameFilters(a: QueueFilters, b: QueueFilters): boolean {
   );
 }
 
-/** The view whose filters are the ones on screen, if any. */
-export function activeView(views: QueueView[], filters: QueueFilters): QueueView | undefined {
-  return views.find((v) => sameFilters(v.filters, filters));
+/** The view on screen: the one picked while its filters still hold, else the only match. */
+export function activeView(
+  views: QueueView[],
+  filters: QueueFilters,
+  pickedId?: string | null,
+): QueueView | undefined {
+  const matches = views.filter((v) => sameFilters(v.filters, filters));
+  // Two views can share filters, and Delete acts on the one named here.
+  return matches.find((v) => v.id === pickedId) ?? (matches.length === 1 ? matches[0] : undefined);
 }
 
 /** A team's name for a case row; `null` for none, and `removed` when the team is gone. */

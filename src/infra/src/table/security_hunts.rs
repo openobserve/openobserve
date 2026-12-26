@@ -17,6 +17,7 @@
 
 use std::collections::HashMap;
 
+use config::meta::triggers::Trigger;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait,
     QueryFilter, QueryOrder, QuerySelect, SqlErr, TransactionTrait,
@@ -30,6 +31,22 @@ use crate::{
     db::get_orm_client_rw,
     errors::{DbError, Error},
 };
+
+/// What a save does to the hunt's scheduler job.
+#[derive(Debug, Clone)]
+pub enum JobWrite {
+    Arm(Trigger),
+    Disarm(Trigger),
+    Keep,
+}
+
+/// Whether a bookmark was added, and why not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookmarkAdd {
+    Added,
+    HuntGone,
+    Full,
+}
 
 /// Inserts a hunt; a name the org already uses is `DbError::UniqueViolation`.
 pub async fn create<C: ConnectionTrait>(conn: &C, hunt: Hunt) -> Result<(), Error> {
@@ -82,6 +99,28 @@ pub async fn update<C: ConnectionTrait>(conn: &C, hunt: &Hunt) -> Result<bool, E
     Ok(result.rows_affected > 0)
 }
 
+/// Saves the hunt and its job in one transaction; false when an updated hunt is gone.
+pub async fn save_with_job<C: TransactionTrait>(
+    conn: &C,
+    hunt: &Hunt,
+    created: bool,
+    job: &JobWrite,
+) -> Result<bool, Error> {
+    let txn = conn.begin().await?;
+    if created {
+        create(&txn, hunt.clone()).await?;
+    } else if !update(&txn, hunt).await? {
+        return Ok(false);
+    }
+    match job {
+        JobWrite::Arm(trigger) => crate::scheduler::arm_with(&txn, trigger).await?,
+        JobWrite::Disarm(trigger) => crate::scheduler::delete_with(&txn, trigger).await?,
+        JobWrite::Keep => {}
+    }
+    txn.commit().await?;
+    Ok(true)
+}
+
 /// Records a scheduled run; leaves `updated_at` alone, since a run is not an edit.
 pub async fn set_last_run<C: ConnectionTrait>(
     conn: &C,
@@ -101,23 +140,42 @@ pub async fn set_last_run<C: ConnectionTrait>(
 /// Deletes a hunt and its bookmarks in one transaction; false when it was already gone.
 pub async fn delete<C: TransactionTrait>(conn: &C, org_id: &str, id: &str) -> Result<bool, Error> {
     let txn = conn.begin().await?;
-    bookmarks::Entity::delete_many()
-        .filter(bookmarks::Column::OrgId.eq(org_id))
-        .filter(bookmarks::Column::HuntId.eq(id))
-        .exec(&txn)
-        .await?;
+    // The hunt row goes first, so a bookmark insert holding its lock commits before ours reads.
     let gone = hunts::Entity::delete_many()
         .filter(hunts::Column::OrgId.eq(org_id))
         .filter(hunts::Column::Id.eq(id))
+        .exec(&txn)
+        .await?;
+    bookmarks::Entity::delete_many()
+        .filter(bookmarks::Column::OrgId.eq(org_id))
+        .filter(bookmarks::Column::HuntId.eq(id))
         .exec(&txn)
         .await?;
     txn.commit().await?;
     Ok(gone.rows_affected > 0)
 }
 
-pub async fn add_bookmark<C: ConnectionTrait>(conn: &C, bookmark: Bookmark) -> Result<(), Error> {
-    bookmarks::ActiveModel::from(bookmark).insert(conn).await?;
-    Ok(())
+/// Adds a bookmark under its hunt's row lock, so the cap holds and none outlives a deleted hunt.
+pub async fn add_bookmark<C: TransactionTrait>(
+    conn: &C,
+    bookmark: Bookmark,
+    max: u64,
+) -> Result<BookmarkAdd, Error> {
+    let txn = conn.begin().await?;
+    let hunt = hunts::Entity::find_by_id(&bookmark.hunt_id)
+        .filter(hunts::Column::OrgId.eq(&bookmark.org_id))
+        .lock_exclusive()
+        .one(&txn)
+        .await?;
+    if hunt.is_none() {
+        return Ok(BookmarkAdd::HuntGone);
+    }
+    if count_bookmarks(&txn, &bookmark.org_id, &bookmark.hunt_id).await? >= max {
+        return Ok(BookmarkAdd::Full);
+    }
+    bookmarks::ActiveModel::from(bookmark).insert(&txn).await?;
+    txn.commit().await?;
+    Ok(BookmarkAdd::Added)
 }
 
 /// A hunt's bookmarks, oldest event first, so a case built from them reads in order.
@@ -217,6 +275,7 @@ fn unique_violation(e: DbErr) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use config::meta::triggers::{TriggerModule, TriggerStatus};
     use sea_orm::{Database, DatabaseConnection};
 
     use super::*;
@@ -324,7 +383,10 @@ mod tests {
         create(&db, hunt("o1", "h1", "LOLBins", 1)).await.unwrap();
         create(&db, hunt("o1", "h2", "Spray", 2)).await.unwrap();
         for (h, id, at) in [("h1", "b2", 20), ("h1", "b1", 10), ("h2", "b3", 30)] {
-            add_bookmark(&db, bookmark("o1", h, id, at)).await.unwrap();
+            let added = add_bookmark(&db, bookmark("o1", h, id, at), 10)
+                .await
+                .unwrap();
+            assert_eq!(added, BookmarkAdd::Added);
         }
         let ids: Vec<String> = list_bookmarks(&db, "o1", "h1")
             .await
@@ -350,6 +412,94 @@ mod tests {
             count_bookmarks(&db, "o1", "h2").await.unwrap(),
             1,
             "other hunts keep theirs"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bookmark_needs_its_hunt_and_room_under_the_cap() {
+        let db = db().await;
+        create(&db, hunt("o1", "h1", "LOLBins", 1)).await.unwrap();
+        for (id, want) in [
+            ("b1", BookmarkAdd::Added),
+            ("b2", BookmarkAdd::Added),
+            ("b3", BookmarkAdd::Full),
+        ] {
+            let added = add_bookmark(&db, bookmark("o1", "h1", id, 1), 2)
+                .await
+                .unwrap();
+            assert_eq!(added, want, "{id}");
+        }
+        assert_eq!(count_bookmarks(&db, "o1", "h1").await.unwrap(), 2);
+        assert!(delete(&db, "o1", "h1").await.unwrap());
+        let late = add_bookmark(&db, bookmark("o1", "h1", "b4", 1), 2)
+            .await
+            .unwrap();
+        assert_eq!(late, BookmarkAdd::HuntGone);
+        assert!(
+            list_bookmarks(&db, "o1", "h1").await.unwrap().is_empty(),
+            "no snapshot outlives its hunt"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_save_whose_job_fails_leaves_the_hunt_so_the_retry_arms_it() {
+        let db = db().await;
+        let trigger = Trigger {
+            org: "o1".to_string(),
+            module: TriggerModule::SecurityHunt,
+            module_key: "h1".to_string(),
+            next_run_at: 5,
+            status: TriggerStatus::Waiting,
+            ..Default::default()
+        };
+        let arm = JobWrite::Arm(trigger);
+        let first = hunt("o1", "h1", "LOLBins", 1);
+        assert!(save_with_job(&db, &first, true, &arm).await.is_err());
+        assert!(
+            get(&db, "o1", "h1").await.unwrap().is_none(),
+            "no hunt without its job"
+        );
+        assert!(
+            save_with_job(&db, &first, true, &JobWrite::Keep)
+                .await
+                .unwrap()
+        );
+
+        let mut scheduled = first.clone();
+        scheduled.schedule = Some(r#"{"intervalMinutes":60,"onNew":"notify"}"#.to_string());
+        assert!(save_with_job(&db, &scheduled, false, &arm).await.is_err());
+        let kept = get(&db, "o1", "h1").await.unwrap().unwrap();
+        assert_eq!(
+            kept.schedule, None,
+            "the stored schedule still differs, so a retry re-arms"
+        );
+
+        db.execute_unprepared(
+            "CREATE TABLE scheduled_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, org TEXT NOT NULL, \
+             module INT NOT NULL, module_key TEXT NOT NULL, is_realtime BOOLEAN DEFAULT false \
+             NOT NULL, is_silenced BOOLEAN DEFAULT false NOT NULL, status INT NOT NULL, \
+             start_time BIGINT, end_time BIGINT, retries INT NOT NULL, next_run_at BIGINT NOT \
+             NULL, data TEXT NOT NULL, claim_epoch BIGINT DEFAULT 0 NOT NULL, \
+             UNIQUE (org, module, module_key))",
+        )
+        .await
+        .unwrap();
+        assert!(save_with_job(&db, &scheduled, false, &arm).await.unwrap());
+        let row = db
+            .query_one(sea_orm::Statement::from_string(
+                db.get_database_backend(),
+                "SELECT next_run_at FROM scheduled_jobs WHERE module_key = 'h1'",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.try_get::<i64>("", "next_run_at").unwrap(), 5);
+        let mut gone = scheduled.clone();
+        gone.id = "nope".to_string();
+        assert!(
+            !save_with_job(&db, &gone, false, &JobWrite::Keep)
+                .await
+                .unwrap()
         );
     }
 }

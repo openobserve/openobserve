@@ -19,7 +19,10 @@ use std::sync::Arc;
 
 use config::{
     meta::{
-        alerts::alert::{Alert, SIEM_ATTRIBUTE},
+        alerts::{
+            alert::{Alert, SIEM_ATTRIBUTE},
+            recovery::RecoveryEvent,
+        },
         self_reporting::usage::{RunOutcome, TriggerData, TriggerDataType},
         stream::{StreamSettings, StreamType},
     },
@@ -32,7 +35,14 @@ use o2_enterprise::enterprise::security::sources::{
 };
 use usage_reporting::publish_triggers_usage;
 
-use crate::alerts::alert::AlertExt;
+use crate::alerts::alert::{AlertError, AlertExt, NotificationOutcome};
+
+/// How an event reaches its destinations: a firing opens an episode, a recovery resolves it.
+#[derive(Debug, PartialEq)]
+pub(super) enum Notice {
+    Firing { episode_id: String },
+    Recovery(Box<RecoveryEvent>),
+}
 
 /// One org's Security sources, with their settings, from the node's settings cache.
 pub(super) fn security_sources(org_id: &str) -> Vec<(String, Arc<StreamSettings>)> {
@@ -198,8 +208,47 @@ pub(super) async fn deliver(
     if firing {
         open_case(&alert, &row, now).await;
     }
-    let sent = send(trace_id, &alert, &row, now, opened_at).await;
+    let notice = notice_of(&alert, opened_at, now);
+    let sent = send(trace_id, &alert, &row, now, notice).await;
     publish_triggers_usage(run_row(&alert, firing, opened_at, now, sent));
+}
+
+/// A start's episode is keyed by `now`, the start `check` stamps, so its recovery names it too.
+pub(super) fn notice_of(alert: &Alert, opened_at: Option<i64>, now: i64) -> Notice {
+    let episode = |at: i64| format!("{}/{at}", alert.get_unique_key());
+    match opened_at {
+        None => Notice::Firing {
+            episode_id: episode(now),
+        },
+        Some(opened_at) => Notice::Recovery(Box::new(RecoveryEvent {
+            org_id: alert.org_id.clone(),
+            alert_id: alert.get_unique_key(),
+            group_key: String::new(),
+            episode_id: episode(opened_at),
+            incident_id: None,
+            opened_at,
+            recovered_at: now,
+            emitted_at: now,
+            last_notified_level: None,
+            group_labels: None,
+            firing_started_at: Some(opened_at),
+            reason: Default::default(),
+            group_label_set: None,
+            value: None,
+        })),
+    }
+}
+
+/// A send that reached some destinations but not others is still a failed delivery.
+pub(super) fn sent_of(sent: Result<NotificationOutcome, AlertError>) -> Result<(), String> {
+    match sent {
+        Ok(outcome) if outcome.failed.is_empty() => Ok(()),
+        Ok(outcome) if outcome.error_message.is_empty() => {
+            Err(format!("not sent to {}", outcome.failed.join(", ")))
+        }
+        Ok(outcome) => Err(outcome.error_message),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 async fn open_case(alert: &Alert, row: &Map<String, Value>, now: i64) {
@@ -232,26 +281,33 @@ async fn send(
     alert: &Alert,
     row: &Map<String, Value>,
     now: i64,
-    opened_at: Option<i64>,
+    notice: Notice,
 ) -> Option<Result<(), String>> {
     if alert.destinations.is_empty() {
         return None;
     }
-    let sent = alert
-        .send_notification(
-            trace_id,
-            std::slice::from_ref(row),
-            now,
-            opened_at,
-            now,
-            None,
-            None,
-            None,
-            &[],
-            None,
-        )
-        .await;
-    Some(sent.map(|_| ()).map_err(|e| e.to_string()))
+    let sent = match notice {
+        Notice::Firing { episode_id } => sent_of(
+            alert
+                .send_notification(
+                    trace_id,
+                    std::slice::from_ref(row),
+                    now,
+                    None,
+                    now,
+                    None,
+                    None,
+                    None,
+                    &[],
+                    Some(episode_id),
+                )
+                .await,
+        ),
+        Notice::Recovery(event) => crate::alerts::alert::send_recovery_notification(alert, &event)
+            .await
+            .map_err(|e| e.to_string()),
+    };
+    Some(sent)
 }
 
 pub(super) fn run_row(

@@ -64,6 +64,8 @@ import SecurityCaseMergeDialog from "@/components/security/SecurityCaseMergeDial
 import SecurityCaseSlaBadge from "@/components/security/SecurityCaseSlaBadge.vue";
 import SecurityCaseQueueBar from "@/components/security/SecurityCaseQueueBar.vue";
 import SecurityCaseHandoffDialog from "@/components/security/SecurityCaseHandoffDialog.vue";
+import SecurityCaseBulkHandoffDialog from "@/components/security/SecurityCaseBulkHandoffDialog.vue";
+import { handsOff } from "@/components/security/SecurityCaseHandoffDialog.schema";
 import SecurityTeamsDialog from "@/components/security/SecurityTeamsDialog.vue";
 import SecurityCaseSuppressDialog from "@/components/security/SecurityCaseSuppressDialog.vue";
 import type {
@@ -1107,7 +1109,33 @@ async function bulkClose(form: CaseCloseForm): Promise<boolean> {
   }
   return false;
 }
-const bulkAssign = (assignee: string) => void runBulk({ action: "assign", assigned_to: assignee });
+/** The analyst a bulk assign waits on a handoff note for. */
+const bulkHandoffTo = ref<string | null>(null);
+const bulkHandoffOpen = computed({
+  get: () => bulkHandoffTo.value !== null,
+  set: (open: boolean) => {
+    if (!open) bulkHandoffTo.value = null;
+  },
+});
+// A case from another page or "select all" has an owner this page never saw, so it may be a handoff.
+const bulkHandsOff = (assignee: string) =>
+  !!assignee &&
+  selectedIds.value.slice(0, MAX_BULK_IDS).some((id) => {
+    const c = seenCases.get(id);
+    return !c || handsOff(c.assigned_to, assignee);
+  });
+function bulkAssign(assignee: string) {
+  if (bulkHandsOff(assignee)) {
+    bulkHandoffTo.value = assignee;
+    return;
+  }
+  void runBulk({ action: "assign", assigned_to: assignee });
+}
+async function bulkHandOff(note: string): Promise<boolean> {
+  const to = bulkHandoffTo.value;
+  if (to === null) return false;
+  return runBulk({ action: "assign", assigned_to: to, reason: note });
+}
 const bulkPriority = (severity: CasePriority) => void runBulk({ action: "priority", severity });
 
 const mergeBlocked = computed(() =>
@@ -1941,7 +1969,8 @@ const queueFilters = computed<QueueFilters>(() => ({
   sla: [...slaFilter.value],
   sort: sortOrder.value,
 }));
-const currentView = computed(() => activeView(views.value, queueFilters.value));
+const pickedViewId = ref<string | null>(null);
+const currentView = computed(() => activeView(views.value, queueFilters.value, pickedViewId.value));
 /** The page's status filter for a view's statuses: one status, the working queue, or all. */
 function statusOfView(statuses: CaseStatus[]): StatusFilter {
   if (statuses.length === 1) return statuses[0];
@@ -1952,6 +1981,7 @@ function statusOfView(statuses: CaseStatus[]): StatusFilter {
 }
 function applyView(view: QueueView) {
   const f = view.filters;
+  pickedViewId.value = view.id;
   batched(() => {
     statusFilter.value = statusOfView(f.status);
     priorityFilter.value = [...f.priority];
@@ -1961,6 +1991,13 @@ function applyView(view: QueueView) {
     sortOrder.value = f.sort ?? "activity";
     detectionFilter.value = [];
     responseFilter.value = null;
+    // A view names no search or entity, so text left from a deep link would hide its cases.
+    clearTimeout(debounceTimer);
+    debounceTimer = undefined;
+    search.value = "";
+    entityFilter.value = "";
+    debouncedSearch.value = "";
+    debouncedEntity.value = "";
   }, true);
 }
 const saveView = useMutation(() => saveQueueViewMutation(orgId.value));
@@ -2008,6 +2045,9 @@ async function onHandOff(body: CaseHandoff) {
   handoffError.value = null;
   try {
     const res = await handoff.mutateAsync({ caseId: c.id, body });
+    // The incident read does not carry the team, so the reply is its only source off this page.
+    if (res)
+      seenCases.set(c.id, { ...(seenCases.get(c.id) ?? (c as CaseRow)), team: res.team ?? null });
     analytics.track("security_case_handed_off", { team: body.team !== undefined });
     toast({
       variant: "success",
@@ -2024,26 +2064,33 @@ async function onHandOff(body: CaseHandoff) {
 /** When this analyst last opened Cases, per browser, so a handoff since then is news. */
 const handoffSeenAt = ref(0);
 const handoffSeenKey = (org: string, user: string) => `security.cases.handoffSeen.${org}.${user}`;
+let handoffNoticeShown = false;
+/** Set before this visit's read is sent, so the seen mark never passes what the server saw. */
+let visitStartedAt = Date.now();
 watch(
   [orgId, userEmail],
   ([org, user]) => {
     handoffSeenAt.value =
       org && user ? Number(localStorage.getItem(handoffSeenKey(org, user)) ?? 0) : 0;
+    handoffNoticeShown = false;
+    visitStartedAt = Date.now();
   },
   { immediate: true },
 );
 const myCases = useQuery(() => ({
   ...caseSearchQuery(orgId.value, { assignee: "me", status: [...WORKING_STATUSES], limit: 100 }),
   enabled: !!orgId.value && !!userEmail.value,
+  // Cached rows predate this visit, so they cannot say what was handed over since the last one.
+  refetchOnMount: "always" as const,
 }));
-let handoffNoticeShown = false;
 watch(
-  () => myCases.data.value,
-  (data) => {
+  () => [myCases.data.value, myCases.dataUpdatedAt.value] as const,
+  ([data, updatedAt]) => {
     if (!data || handoffNoticeShown || !orgId.value || !userEmail.value) return;
+    if (myCases.isPlaceholderData.value || updatedAt < visitStartedAt) return;
     handoffNoticeShown = true;
     const n = handedToSince(data.incidents, userEmail.value, handoffSeenAt.value);
-    localStorage.setItem(handoffSeenKey(orgId.value, userEmail.value), String(Date.now()));
+    localStorage.setItem(handoffSeenKey(orgId.value, userEmail.value), String(visitStartedAt));
     const mine = views.value.find((v) => v.id === "builtin:my_open");
     if (n > 0) {
       toast({
@@ -3359,6 +3406,12 @@ onMounted(() => {
       :read-only="!canAdmin"
     />
     <SecurityTeamsDialog v-if="canAdmin" v-model:open="teamsOpen" :assignees="assigneeList" />
+    <SecurityCaseBulkHandoffDialog
+      v-if="canTriage"
+      v-model:open="bulkHandoffOpen"
+      :count="selectedIds.length"
+      :hand-off="bulkHandOff"
+    />
     <SecurityCaseHandoffDialog
       v-if="canTriage && summary"
       v-model:open="handoffOpen"

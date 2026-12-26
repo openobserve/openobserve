@@ -42,9 +42,9 @@ const bookmark = (id: string): Bookmark => ({
   canDelete: true,
 });
 
-const mountDialog = async () => {
+const mountDialog = async (ids = ["b1", "b2", "b3"]) => {
   wrapper = mount(SecurityHuntCaseDialog, {
-    props: { open: true, orgId: "acme", hunt: HUNT, bookmarks: ["b1", "b2", "b3"].map(bookmark) },
+    props: { open: true, orgId: "acme", hunt: HUNT, bookmarks: ids.map(bookmark) },
     global: { provide: { store }, plugins: [store, withQueryClient()] },
   });
   await flushPromises();
@@ -69,12 +69,12 @@ afterEach(() => {
 });
 
 describe("SecurityHuntCaseDialog", () => {
-  it("opens a new case from every bookmark, titled after the hunt", async () => {
+  it("opens a new case from every bookmark, named by id so later additions stay out", async () => {
     const w = await mountDialog();
     await submit(w);
     expect(securityHunts.promoteToCase).toHaveBeenCalledWith("acme", {
       huntId: "h1",
-      bookmarkIds: undefined,
+      bookmarkIds: ["b1", "b2", "b3"],
       title: "Hunt: LOLBins",
       priority: "P3",
       note: "",
@@ -89,6 +89,23 @@ describe("SecurityHuntCaseDialog", () => {
     expect(vi.mocked(securityHunts.promoteToCase).mock.calls[0][1]).toMatchObject({
       huntId: "h1",
       bookmarkIds: ["b1", "b3"],
+    });
+  });
+
+  it("offers every bookmark past the first 200 and promotes one of them on its own", async () => {
+    const ids = Array.from({ length: 201 }, (_, i) => `b${i + 1}`);
+    const w = await mountDialog(ids);
+    for (const id of ids.slice(0, 200)) {
+      await w
+        .find(`[data-test="security-hunt-case-bookmark-${id}"] [role="checkbox"]`)
+        .trigger("click");
+    }
+    const last = w.find('[data-test="security-hunt-case-bookmark-b201"] [role="checkbox"]');
+    expect(last.exists()).toBe(true);
+    await last.trigger("click");
+    await submit(w);
+    expect(vi.mocked(securityHunts.promoteToCase).mock.calls[0][1]).toMatchObject({
+      bookmarkIds: ["b201"],
     });
   });
 });

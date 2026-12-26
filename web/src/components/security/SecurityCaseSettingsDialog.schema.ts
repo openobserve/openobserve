@@ -93,13 +93,15 @@ export const slaFields = (targets: SlaTargets): SlaFields =>
     sla_due_soon: targets.due_soon_minutes,
   }) as SlaFields;
 
-/** The targets to save: the stored value of every field left as shown, the typed one otherwise. */
+/** The targets to save: the stored value of every field left untouched, the typed one otherwise. */
 export const slaTargetsFrom = (
   value: SlaFields,
   shown: SlaFields,
   stored: SlaTargets,
+  touched: ReadonlySet<string> = new Set(),
 ): SlaTargets => {
-  const edited = (k: keyof SlaFields) => Number(value[k]) !== Number(shown[k]);
+  // A resolve field shows whole hours, so a typed 0 over a 15-minute target equals what was shown.
+  const edited = (k: keyof SlaFields) => touched.has(k) || Number(value[k]) !== Number(shown[k]);
   const out: SlaTargets = { ...stored };
   for (const p of SLA_PRIORITIES) {
     out[p] = {

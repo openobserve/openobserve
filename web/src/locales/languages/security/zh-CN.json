@@ -2117,7 +2117,10 @@
         "settingsSaveFailed": "设置未保存，请重试。",
         "sendsTo": "静默告警发送到 {destinations}。",
         "noDestinations": "静默告警会创建 Security 案例，但不发送到任何目标。",
-        "readOnly": "只有 Security 管理员可以更改这些设置。"
+        "readOnly": "只有 Security 管理员可以更改这些设置。",
+        "settingsLoadFailed": "The settings couldn't be loaded.",
+        "disabled": "Silence alerts are off.",
+        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
       }
     },
     "nav": {
@@ -2295,7 +2298,9 @@
         "noBookmarksHint": "在打开此狩猎时，于事件中为事件添加书签",
         "promote": "升级为案例",
         "promoteNeedsBookmarks": "请先为一个事件添加书签",
-        "lastRunProblem": "上次计划运行未执行搜索：{reason}"
+        "lastRunProblem": "上次计划运行未执行搜索：{reason}",
+        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
+        "bookmarksFailed": "The bookmarks couldn't be loaded."
       },
       "bookmark": {
         "action": "书签",
@@ -2432,7 +2437,9 @@
         "failed": "无法移交案例",
         "arrived": "有 {n} 个案例移交给你 | 有 {n} 个案例移交给你",
         "showMine": "查看我的未结案例",
-        "handedToYou": "已移交给你"
+        "handedToYou": "已移交给你",
+        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
+        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
       },
       "teams": {
         "open": "团队",
@@ -2452,7 +2459,8 @@
         "tooMany": "最多 {max} 个团队",
         "nameTaken": "已有其他团队使用此名称",
         "saveFailed": "无法保存团队",
-        "saved": "团队已保存"
+        "saved": "团队已保存",
+        "loadFailed": "The teams couldn't be loaded."
       },
       "settings": {
         "sla": "响应目标",
@@ -2463,7 +2471,8 @@
         "dueSoon": "即将到期提前量",
         "dueSoonHint": "在目标前这段时间内，案例视为即将到期。",
         "targetOf": "{priority} 目标",
-        "targetValue": "确认 {ack} 分钟，解决 {resolve} 小时"
+        "targetValue": "确认 {ack} 分钟，解决 {resolve} 小时",
+        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
       },
       "stats": {
         "breached": "SLA 违约",

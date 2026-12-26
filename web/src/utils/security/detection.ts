@@ -261,6 +261,7 @@ export interface BuildSqlDetectionInput {
   period?: number;
   frequency?: number;
   silence?: number;
+  backfillMinutes?: number;
 }
 
 /** A SIEM detection from a hunt's SQL: marked like any detection, with no Sigma rule behind it. */
@@ -295,6 +296,7 @@ export function buildSqlDetectionAlert(input: BuildSqlDetectionInput): Record<st
     period: input.period,
     frequency: input.frequency,
     silence: input.silence,
+    backfillMinutes: input.backfillMinutes,
     sql: input.sql,
   });
   alert.context_attributes[HUNT_ATTRIBUTE] = input.huntId;

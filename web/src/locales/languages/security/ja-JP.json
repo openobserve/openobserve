@@ -2117,7 +2117,10 @@
         "settingsSaveFailed": "設定を保存できませんでした。もう一度お試しください。",
         "sendsTo": "停止アラートの送信先: {destinations}",
         "noDestinations": "停止アラートは Security のケースを作成しますが、送信先はありません。",
-        "readOnly": "この設定を変更できるのは Security 管理者のみです。"
+        "readOnly": "この設定を変更できるのは Security 管理者のみです。",
+        "settingsLoadFailed": "The settings couldn't be loaded.",
+        "disabled": "Silence alerts are off.",
+        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
       }
     },
     "nav": {
@@ -2295,7 +2298,9 @@
         "noBookmarksHint": "このハントを開いた状態でイベントをブックマークしてください",
         "promote": "ケースに昇格",
         "promoteNeedsBookmarks": "先にイベントをブックマークしてください",
-        "lastRunProblem": "前回のスケジュール実行では検索されませんでした: {reason}"
+        "lastRunProblem": "前回のスケジュール実行では検索されませんでした: {reason}",
+        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
+        "bookmarksFailed": "The bookmarks couldn't be loaded."
       },
       "bookmark": {
         "action": "ブックマーク",
@@ -2432,7 +2437,9 @@
         "failed": "ケースを引き継げませんでした",
         "arrived": "{n} 件のケースがあなたに引き継がれました | {n} 件のケースがあなたに引き継がれました",
         "showMine": "自分の未解決を表示",
-        "handedToYou": "あなたに引き継ぎ"
+        "handedToYou": "あなたに引き継ぎ",
+        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
+        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
       },
       "teams": {
         "open": "チーム",
@@ -2452,7 +2459,8 @@
         "tooMany": "チームは最大 {max} 個",
         "nameTaken": "この名前の別のチームがあります",
         "saveFailed": "チームを保存できませんでした",
-        "saved": "チームを保存しました"
+        "saved": "チームを保存しました",
+        "loadFailed": "The teams couldn't be loaded."
       },
       "settings": {
         "sla": "対応目標",
@@ -2463,7 +2471,8 @@
         "dueSoon": "期限間近の猶予",
         "dueSoonHint": "目標のこの時間前から、ケースは期限間近と見なされます。",
         "targetOf": "{priority} の目標",
-        "targetValue": "確認 {ack} 分、解決 {resolve} 時間"
+        "targetValue": "確認 {ack} 分、解決 {resolve} 時間",
+        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
       },
       "stats": {
         "breached": "SLA 超過",

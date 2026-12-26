@@ -28,9 +28,9 @@ const CHECK_EVERY_SECS: i64 = 300;
 const RUN_BUDGET_SECS: i64 = 60;
 const WRITE_ALLOWANCE_SECS: i64 = 60;
 
-/// Orgs whose row this node has already ensured, so a Sources listing costs no scheduler read.
-static ENSURED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
-    std::sync::LazyLock::new(Default::default);
+/// Deliveries started at once, so one stalled destination leaves the rest of a check sent.
+#[cfg(feature = "enterprise")]
+const DELIVERIES_IN_FLIGHT: usize = 16;
 
 /// How long the scheduler keeps a run's claim alive: its budget plus room to write.
 pub(super) fn claim_lifetime_secs() -> i64 {
@@ -59,22 +59,42 @@ pub(super) async fn handle_triggers(
     Ok(())
 }
 
-/// Creates the org's row once per node; a row that already exists is left as it is.
-pub async fn ensure_trigger(org_id: &str) {
-    if !cfg!(feature = "enterprise") || !first_ensure(org_id) {
-        return;
+/// Creates a missing row and offers it to peer regions, so the claim-holding region has one.
+pub async fn ensure_trigger(org_id: &str) -> Result<(), String> {
+    if !cfg!(feature = "enterprise") {
+        return Ok(());
     }
-    match infra::scheduler::get(org_id, TriggerModule::SourceSilence, org_id).await {
-        Ok(_) => {}
-        Err(infra::errors::Error::DbError(infra::errors::DbError::KeyNotExists(_))) => {
-            if let Err(e) = infra::scheduler::push(silence_trigger(org_id, now_micros())).await {
-                log::debug!("[source_silence] org={org_id} row not created: {e}");
-            }
-        }
-        Err(e) => {
-            forget_ensure(org_id);
-            log::warn!("[source_silence] org={org_id} row unreadable: {e}");
-        }
+    ensure_with(
+        || infra::scheduler::get(org_id, TriggerModule::SourceSilence, org_id),
+        || db::scheduler::push(silence_trigger(org_id, now_micros())),
+    )
+    .await
+    .inspect_err(|e| log::warn!("[source_silence] org={org_id}: {e}"))
+}
+
+/// Offers the org's row to every region even when this one has it, for a check just turned on.
+pub async fn arm_everywhere(org_id: &str) -> Result<(), String> {
+    if !cfg!(feature = "enterprise") {
+        return Ok(());
+    }
+    db::scheduler::push(silence_trigger(org_id, now_micros()))
+        .await
+        .map_err(|e| format!("the silence check could not be scheduled: {e}"))
+}
+
+async fn ensure_with<G, GF, P, PF>(get: G, push: P) -> Result<(), String>
+where
+    G: FnOnce() -> GF,
+    GF: std::future::Future<Output = infra::errors::Result<Trigger>>,
+    P: FnOnce() -> PF,
+    PF: std::future::Future<Output = infra::errors::Result<()>>,
+{
+    match get().await {
+        Ok(_) => Ok(()),
+        Err(infra::errors::Error::DbError(infra::errors::DbError::KeyNotExists(_))) => push()
+            .await
+            .map_err(|e| format!("the silence check could not be scheduled: {e}")),
+        Err(e) => Err(format!("the silence check's job is unreadable: {e}")),
     }
 }
 
@@ -92,19 +112,6 @@ fn silence_trigger(org_id: &str, next_run_at: i64) -> Trigger {
 
 fn next_run_at(now: i64) -> i64 {
     now.saturating_add(second_micros(CHECK_EVERY_SECS))
-}
-
-fn first_ensure(org_id: &str) -> bool {
-    ENSURED
-        .lock()
-        .map(|mut seen| seen.insert(org_id.to_string()))
-        .unwrap_or(true)
-}
-
-fn forget_ensure(org_id: &str) {
-    if let Ok(mut seen) = ENSURED.lock() {
-        seen.remove(org_id);
-    }
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -145,10 +152,25 @@ async fn run(trace_id: &str, trigger: &Trigger) -> Result<(), anyhow::Error> {
     }
     // Saved before delivery, so a failed send is never repeated by the next check.
     infra::table::kv_store::set(org_id, STATE_KEY, &state.to_bytes()).await?;
-    for event in &events {
-        delivery::deliver(trace_id, org_id, &settings, event, now).await;
-    }
+    deliver_all(&events, |event| {
+        delivery::deliver(trace_id, org_id, &settings, event, now)
+    })
+    .await;
     Ok(())
+}
+
+/// Every event's delivery starts before any can use up the check's budget.
+#[cfg(feature = "enterprise")]
+async fn deliver_all<'a, E, F, Fut>(events: &'a [E], send: F)
+where
+    F: FnMut(&'a E) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    use futures::StreamExt;
+
+    futures::stream::iter(events)
+        .for_each_concurrent(DELIVERIES_IN_FLIGHT, send)
+        .await;
 }
 
 /// An unreadable claim runs the check: the lane runs only where startup won the election.
@@ -183,12 +205,63 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_failed_create_is_retried_and_only_a_missing_row_is_created() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use infra::errors::{DbError, Error};
+
+        let (gets, pushes) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let missing = || async {
+            gets.fetch_add(1, Ordering::SeqCst);
+            Err(Error::DbError(DbError::KeyNotExists("k".into())))
+        };
+        let down = || async {
+            pushes.fetch_add(1, Ordering::SeqCst);
+            Err(Error::Message("db".into()))
+        };
+        assert!(ensure_with(missing, down).await.is_err());
+        let up = || async {
+            pushes.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        };
+        assert_eq!(ensure_with(missing, up).await, Ok(()));
+        assert_eq!(
+            (gets.load(Ordering::SeqCst), pushes.load(Ordering::SeqCst)),
+            (2, 2),
+            "the failed create was not remembered"
+        );
+        let found = || async { Ok(silence_trigger("acme", 1)) };
+        assert_eq!(ensure_with(found, up).await, Ok(()));
+        assert_eq!(pushes.load(Ordering::SeqCst), 2, "an existing row is left");
+        let unreadable = || async { Err(Error::Message("down".into())) };
+        assert!(ensure_with(unreadable, up).await.is_err());
+    }
+
     #[test]
-    fn a_node_ensures_an_org_once_until_a_read_fails() {
-        assert!(first_ensure("ensure_org"));
-        assert!(!first_ensure("ensure_org"));
-        forget_ensure("ensure_org");
-        assert!(first_ensure("ensure_org"));
+    fn the_row_is_offered_to_peer_regions_since_only_the_claim_holder_runs_it() {
+        let text = include_str!("source_silence.rs");
+        let code = &text[..text.find("#[cfg(test)]").unwrap()];
+        assert!(!code.contains(concat!("infra::scheduler::", "push(")));
+        assert_eq!(code.matches("db::scheduler::push(").count(), 2);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_stalled_delivery_leaves_the_others_sent() {
+        let sent = std::sync::Mutex::new(Vec::new());
+        let events: [&'static str; 2] = ["stalls", "quick"];
+        let sent = &sent;
+        let deliver = |event: &'static str| async move {
+            if event == "stalls" {
+                std::future::pending::<()>().await;
+            }
+            sent.lock().unwrap().push(event);
+        };
+        let budget = std::time::Duration::from_millis(50);
+        let all = tokio::time::timeout(budget, deliver_all(&events, |e| deliver(e))).await;
+        assert!(all.is_err(), "the budget ended the stalled one");
+        assert_eq!(*sent.lock().unwrap(), ["quick"]);
     }
 
     #[cfg(feature = "enterprise")]
@@ -243,5 +316,56 @@ mod tests {
         assert_eq!(recovered.status, RunOutcome::Normal);
         assert_eq!(recovered.cleared_firing_started_at, Some(2));
         assert_eq!(recovered.delivery_attempted, Some(false));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_recovery_resolves_the_episode_its_start_opened() {
+        use super::delivery::*;
+
+        let alert = silence_alert(
+            "acme",
+            Some("cloudtrail"),
+            "aws_cloudtrail",
+            &["ops".into()],
+        );
+        let Notice::Firing { episode_id } = notice_of(&alert, None, 10) else {
+            panic!("a start fires");
+        };
+        let Notice::Recovery(event) = notice_of(&alert, Some(10), 99) else {
+            panic!("a recovery resolves");
+        };
+        assert_eq!(event.episode_id, episode_id);
+        assert_eq!((event.opened_at, event.recovered_at), (10, 99));
+        assert_eq!(event.alert_id, alert.get_unique_key());
+        let Notice::Firing { episode_id: next } = notice_of(&alert, None, 200) else {
+            panic!("a start fires");
+        };
+        assert_ne!(next, episode_id, "a new episode is a new incident");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_send_that_missed_a_destination_is_a_failed_delivery() {
+        use super::delivery::sent_of;
+        use crate::alerts::alert::NotificationOutcome;
+
+        let all = NotificationOutcome {
+            succeeded: vec!["ops".into()],
+            attempted: true,
+            ..Default::default()
+        };
+        assert_eq!(sent_of(Ok(all.clone())), Ok(()));
+        let partial = NotificationOutcome {
+            failed: vec!["pager".into()],
+            error_message: "bad".into(),
+            ..all.clone()
+        };
+        assert_eq!(sent_of(Ok(partial)), Err("bad".to_string()));
+        let silent = NotificationOutcome {
+            failed: vec!["pager".into()],
+            ..all
+        };
+        assert_eq!(sent_of(Ok(silent)), Err("not sent to pager".to_string()));
     }
 }

@@ -2117,7 +2117,10 @@
         "settingsSaveFailed": "Nie zapisano ustawień. Spróbuj ponownie.",
         "sendsTo": "Alerty ciszy trafiają do {destinations}.",
         "noDestinations": "Alerty ciszy otwierają sprawy Security, ale nie trafiają do żadnego miejsca docelowego.",
-        "readOnly": "Tylko administrator Security może zmienić te ustawienia."
+        "readOnly": "Tylko administrator Security może zmienić te ustawienia.",
+        "settingsLoadFailed": "The settings couldn't be loaded.",
+        "disabled": "Silence alerts are off.",
+        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
       }
     },
     "nav": {
@@ -2295,7 +2298,9 @@
         "noBookmarksHint": "Dodawaj zakładki w Zdarzeniach, gdy to polowanie jest otwarte",
         "promote": "Przekształć w sprawę",
         "promoteNeedsBookmarks": "Najpierw dodaj zdarzenie do zakładek",
-        "lastRunProblem": "Ostatnie zaplanowane uruchomienie nie wyszukiwało: {reason}"
+        "lastRunProblem": "Ostatnie zaplanowane uruchomienie nie wyszukiwało: {reason}",
+        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
+        "bookmarksFailed": "The bookmarks couldn't be loaded."
       },
       "bookmark": {
         "action": "Zakładka",
@@ -2432,7 +2437,9 @@
         "failed": "Nie udało się przekazać sprawy",
         "arrived": "Przekazano Ci {n} sprawę | Przekazano Ci {n} sprawy",
         "showMine": "Pokaż moje otwarte",
-        "handedToYou": "Przekazana Tobie"
+        "handedToYou": "Przekazana Tobie",
+        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
+        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
       },
       "teams": {
         "open": "Zespoły",
@@ -2452,7 +2459,8 @@
         "tooMany": "Maksymalnie {max} zespołów",
         "nameTaken": "Inny zespół ma tę nazwę",
         "saveFailed": "Nie udało się zapisać zespołów",
-        "saved": "Zespoły zapisane"
+        "saved": "Zespoły zapisane",
+        "loadFailed": "The teams couldn't be loaded."
       },
       "settings": {
         "sla": "Cele reakcji",
@@ -2463,7 +2471,8 @@
         "dueSoon": "Wyprzedzenie dla wkrótce terminu",
         "dueSoonHint": "Tyle przed celem sprawa liczy się jako zbliżająca się do terminu.",
         "targetOf": "Cele {priority}",
-        "targetValue": "Potwierdzenie {ack} min, rozwiązanie {resolve} h"
+        "targetValue": "Potwierdzenie {ack} min, rozwiązanie {resolve} h",
+        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
       },
       "stats": {
         "breached": "Przekroczone SLA",

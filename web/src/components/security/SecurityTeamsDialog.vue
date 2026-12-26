@@ -106,7 +106,27 @@ const removeTeam = (position: number) => {
         data-test="security-teams-save-error"
         >{{ saveError }}</OBanner
       >
-      <div v-if="!teams.data.value" class="flex justify-center py-6">
+      <OBanner
+        v-if="!teams.data.value && teams.isError.value"
+        variant="error-soft"
+        icon="error-outline"
+        dense
+        data-test="security-teams-load-error"
+      >
+        {{ t("siem.queue.teams.loadFailed") }}
+        <template #actions>
+          <OButton
+            variant="outline"
+            size="sm"
+            icon-left="refresh"
+            :loading="teams.isFetching.value"
+            data-test="security-teams-retry"
+            @click="teams.refetch()"
+            >{{ t("common.retry") }}</OButton
+          >
+        </template>
+      </OBanner>
+      <div v-else-if="!teams.data.value" class="flex justify-center py-6">
         <OSpinner />
       </div>
       <OForm v-else :id="FORM_ID" :form="form" class="flex flex-col gap-5">

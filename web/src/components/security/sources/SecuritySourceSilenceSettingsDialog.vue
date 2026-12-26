@@ -12,6 +12,7 @@ import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import destinationService from "@/services/alert_destination";
@@ -53,6 +54,21 @@ const defaults = computed<SilenceSettingsValues | null>(() => {
   return s
     ? { enabled: s.enabled, destinations: s.destinations, settle_minutes: s.settle_minutes }
     : null;
+});
+
+const readOnlyText = computed(() => {
+  const d = defaults.value;
+  if (!d) return "";
+  const destinations = d.destinations.join(", ");
+  // The scheduler sends nothing while monitoring is off, whatever destinations are kept.
+  if (!d.enabled) {
+    return destinations
+      ? t("siem.sources.silence.disabledKeeps", { destinations })
+      : t("siem.sources.silence.disabled");
+  }
+  return destinations
+    ? t("siem.sources.silence.sendsTo", { destinations })
+    : t("siem.sources.silence.noDestinations");
 });
 
 async function loadDestinations() {
@@ -125,14 +141,32 @@ async function onSubmit(value: SilenceSettingsValues) {
         data-test="security-source-silence-settings-error"
         >{{ saveError }}</OBanner
       >
-      <div v-if="!defaults" class="flex justify-center py-6">
+      <OBanner
+        v-if="!defaults && settings.isError.value"
+        variant="error-soft"
+        icon="error-outline"
+        dense
+        data-test="security-source-silence-settings-load-error"
+      >
+        {{ t("siem.sources.silence.settingsLoadFailed") }}
+        <template #actions>
+          <OButton
+            variant="outline"
+            size="sm"
+            icon-left="refresh"
+            :loading="settings.isFetching.value"
+            data-test="security-source-silence-settings-retry"
+            @click="settings.refetch()"
+            >{{ t("common.retry") }}</OButton
+          >
+        </template>
+      </OBanner>
+      <div v-else-if="!defaults" class="flex justify-center py-6">
         <OSpinner />
       </div>
       <template v-else-if="readOnly">
         <span class="text-text-secondary text-sm" data-test="security-source-silence-read-only">{{
-          defaults.destinations.length
-            ? t("siem.sources.silence.sendsTo", { destinations: defaults.destinations.join(", ") })
-            : t("siem.sources.silence.noDestinations")
+          readOnlyText
         }}</span>
         <span class="text-text-secondary text-xs">{{ t("siem.sources.silence.readOnly") }}</span>
       </template>

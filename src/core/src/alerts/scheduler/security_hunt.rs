@@ -213,6 +213,17 @@ impl RunReport {
         }
     }
 
+    /// A failed run that keeps the last digests, so the next run finds the same results new.
+    fn undelivered(self, error: String) -> Self {
+        Self {
+            status: RunStatus::Error,
+            error: Some(error),
+            assessment: None,
+            first_new: None,
+            ..self
+        }
+    }
+
     fn new_count(&self) -> u64 {
         self.assessment.as_ref().map_or(0, |a| a.new)
     }
@@ -264,11 +275,23 @@ pub fn hunt_trigger(org_id: &str, hunt_id: &str, interval_minutes: u32, now: i64
     }
 }
 
-/// Upserts the job, so a re-save moves the next run to one interval from now.
-pub async fn arm(org_id: &str, hunt_id: &str, interval_minutes: u32) -> Result<(), anyhow::Error> {
-    let trigger = hunt_trigger(org_id, hunt_id, interval_minutes, now_micros());
-    infra::scheduler::arm_with(infra::db::get_orm_client_rw().await, &trigger).await?;
-    Ok(())
+/// The job write of a save: a new interval arms, a stopped schedule disarms, else it is kept.
+pub fn job_write(
+    org_id: &str,
+    hunt_id: &str,
+    was: Option<u32>,
+    next: Option<u32>,
+    now: i64,
+) -> infra::table::security_hunts::JobWrite {
+    use infra::table::security_hunts::JobWrite;
+
+    match (was, next) {
+        (was, Some(minutes)) if was != Some(minutes) => {
+            JobWrite::Arm(hunt_trigger(org_id, hunt_id, minutes, now))
+        }
+        (Some(_), None) => JobWrite::Disarm(hunt_trigger(org_id, hunt_id, 0, now)),
+        _ => JobWrite::Keep,
+    }
 }
 
 pub async fn disarm(org_id: &str, hunt_id: &str) -> Result<(), anyhow::Error> {
@@ -356,7 +379,7 @@ pub(super) async fn handle_triggers(
         trigger.retries,
         infra::scheduler::get_scheduler_max_retries(),
     );
-    let report = match &pass {
+    let mut report = match &pass {
         Pass::Due(hunt) => {
             let budget = time_left(trigger.start_time, started_at);
             tokio::time::timeout(budget, run(&trigger.org, hunt, started_at))
@@ -368,7 +391,6 @@ pub(super) async fn handle_triggers(
         _ => RunReport::skipped(String::new()),
     };
     let finished_at = now_micros();
-    let outcome = pass.settle(&report, finished_at);
     if let Pass::Due(hunt) = &pass {
         // Only the claim's holder records, or a reclaimed run would notify twice.
         let cfg = config::get_config();
@@ -386,10 +408,18 @@ pub(super) async fn handle_triggers(
             );
             return Ok(());
         }
-        let case_id = deliver(&trigger.org, hunt, &report).await;
+        let previous_case = hunt.state.as_ref().and_then(|s| s.last.case_id.clone());
+        let case_id = match deliver(&trigger.org, hunt, &report).await {
+            Ok(case_id) => case_id,
+            Err(e) => {
+                report = report.undelivered(e);
+                previous_case
+            }
+        };
         let state = report.state(finished_at, hunt.state.as_ref(), case_id);
         record(&trigger.org, &hunt.row.id, &state).await;
     }
+    let outcome = pass.settle(&report, finished_at);
     let row = trigger_data(
         &trigger,
         &outcome,
@@ -521,52 +551,75 @@ fn new_row(stream: &str, tagged: &Value, now: i64) -> NewRow {
     }
 }
 
-/// One search under the owner's own permissions, at most [`RESULT_CAP`] rows.
+/// One search as the owner on a Background querier, since a scheduler node has none of its own.
 #[cfg(feature = "enterprise")]
 async fn search(
     org_id: &str,
     owner: &str,
     sql: String,
-    (start, end): (i64, i64),
+    window: (i64, i64),
 ) -> Result<(Vec<Value>, bool), infra::errors::Error> {
-    use search_service::input::SearchInput;
+    let input = search_input(org_id, owner, sql, window);
+    let res = search_service::grpc_search::grpc_search(input)
+        .await
+        .and_then(|output| output.into_response())?;
+    Ok((res.hits, res.is_partial || !res.function_error.is_empty()))
+}
 
-    let req = config::meta::search::Request::new(sql, start, end).with_size(RESULT_CAP);
+/// A partitioned search, so the querier streams the window instead of collecting it whole.
+#[cfg(feature = "enterprise")]
+fn search_input(
+    org_id: &str,
+    owner: &str,
+    sql: String,
+    (start, end): (i64, i64),
+) -> search_service::input::SearchInput {
+    use config::meta::search::{AgentOptions, AgentSearchMode, Request};
+
+    let req = Request::new(sql, start, end)
+        .with_size(RESULT_CAP)
+        .with_timeout(RUN_BUDGET_SECS)
+        .with_agent_options(AgentOptions {
+            mode: AgentSearchMode::Partition,
+            ..Default::default()
+        });
     let trace_id = config::ider::generate_trace_id();
-    let input = SearchInput::internal(
+    search_service::input::SearchInput::internal(
         &trace_id,
         org_id,
         config::meta::stream::StreamType::Logs,
         req,
     )
-    .with_user_id(Some(owner));
-    let res = search_service::search(input).await?;
-    Ok((res.hits, res.is_partial || !res.function_error.is_empty()))
+    .with_user_id(Some(owner))
 }
 
-/// Notifies the owner or files a case for new results; returns the case new results went to.
+/// Notifies the owner or files a case for new results; the case they went to, or why it failed.
 #[cfg(feature = "enterprise")]
-async fn deliver(org_id: &str, hunt: &StoredHunt, report: &RunReport) -> Option<String> {
+async fn deliver(
+    org_id: &str,
+    hunt: &StoredHunt,
+    report: &RunReport,
+) -> Result<Option<String>, String> {
     let previous_case = hunt.state.as_ref().and_then(|s| s.last.case_id.clone());
     let (Some(schedule), Some(row)) = (&hunt.draft.schedule, &report.first_new) else {
-        return previous_case;
+        return Ok(previous_case);
     };
     let new = report.new_count();
     match schedule.on_new {
         OnNew::Notify => {
             notify_owner(org_id, hunt, new).await;
-            previous_case
+            Ok(previous_case)
         }
-        OnNew::Case => match file_case(org_id, hunt, row, new, previous_case.clone()).await {
-            Ok(case_id) => Some(case_id),
-            Err(e) => {
+        OnNew::Case => file_case(org_id, hunt, row, new, previous_case)
+            .await
+            .map(Some)
+            .map_err(|e| {
                 log::error!(
                     "[security_hunt] could not file a case for {org_id}/{}: {e}",
                     hunt.row.id
                 );
-                previous_case
-            }
-        },
+                format!("the new results could not be filed as a case: {e}")
+            }),
     }
 }
 
@@ -893,6 +946,65 @@ mod tests {
             RUN_BUDGET_SECS + WRITE_ALLOWANCE_SECS
         );
         assert_eq!(time_left(Some(NOW - 5 * MINUTE), NOW).as_secs(), 600);
+    }
+
+    #[test]
+    fn a_save_arms_on_a_new_interval_and_disarms_a_stopped_schedule() {
+        use infra::table::security_hunts::JobWrite;
+
+        let write = |was, next| job_write("acme", "h1", was, next, NOW);
+        assert!(matches!(
+            write(None, Some(60)),
+            JobWrite::Arm(t) if t.module_key == "h1" && t.next_run_at == NOW + 60 * MINUTE
+        ));
+        assert!(matches!(write(Some(30), Some(60)), JobWrite::Arm(_)));
+        assert!(
+            matches!(write(Some(60), Some(60)), JobWrite::Keep),
+            "keeps its next run"
+        );
+        assert!(matches!(write(Some(60), None), JobWrite::Disarm(t) if t.module_key == "h1"));
+        assert!(matches!(write(None, None), JobWrite::Keep));
+    }
+
+    #[test]
+    fn a_scheduled_search_runs_partitioned_on_a_querier_as_the_owner() {
+        use config::meta::search::AgentSearchMode;
+
+        let input = search_input("acme", "hunter@acme.io", "SELECT 1".into(), (1, 2));
+        let mode = input.req.agent_options.as_ref().map(|o| o.mode);
+        assert_eq!(mode, Some(AgentSearchMode::Partition));
+        assert_eq!(
+            (
+                input.req.query.start_time,
+                input.req.query.end_time,
+                input.req.query.size
+            ),
+            (1, 2, RESULT_CAP)
+        );
+        assert_eq!(input.req.timeout, RUN_BUDGET_SECS);
+    }
+
+    #[test]
+    fn new_results_whose_case_failed_stay_new_for_the_next_run() {
+        let rows = |n: usize| -> Vec<(String, Value)> {
+            (0..n)
+                .map(|i| ("s".to_string(), tagged(0, json!({"n": i}))))
+                .collect()
+        };
+        let mut hunt = stored("active", Some(NOTIFY));
+        hunt.state = Some(report_of(&hunt, rows(1), false, NOW).state(NOW, None, None));
+        let found = report_of(&hunt, rows(2), false, NOW);
+        assert_eq!(found.new_count(), 1);
+        let failed = found.undelivered("db down".into());
+        let state = failed.state(NOW, hunt.state.as_ref(), None);
+        assert_eq!(state.last.status, RunStatus::Error);
+        assert_eq!(state.last.error.as_deref(), Some("db down"));
+        assert_eq!(state.digests, hunt.state.as_ref().unwrap().digests);
+        hunt.state = Some(state);
+        let again = report_of(&hunt, rows(2), false, NOW);
+        assert_eq!(again.new_count(), 1, "the result is still new");
+        let out = Pass::Due(&hunt).settle(&failed, NOW);
+        assert_eq!(out.status, RunOutcome::Error);
     }
 
     #[test]

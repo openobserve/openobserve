@@ -435,10 +435,16 @@ pub async fn update_silence_settings(
     })
     .await
     {
-        Ok(_) => {
-            openobserve_core::alerts::scheduler::source_silence::ensure_trigger(&org_id).await;
-            MetaHttpResponse::json(settings)
+        Ok(_) if settings.enabled => {
+            match openobserve_core::alerts::scheduler::source_silence::arm_everywhere(&org_id).await
+            {
+                Ok(()) => MetaHttpResponse::json(settings),
+                Err(e) => MetaHttpResponse::internal_error(format!(
+                    "The settings were saved but {e}; save them again"
+                )),
+            }
         }
+        Ok(_) => MetaHttpResponse::json(settings),
         Err(e) => MetaHttpResponse::internal_error(e),
     }
 }
@@ -725,7 +731,8 @@ async fn silence_views(
 ) -> BTreeMap<String, SilenceView> {
     use o2_enterprise::enterprise::security::sources::silence::{STATE_KEY, view};
 
-    openobserve_core::alerts::scheduler::source_silence::ensure_trigger(org_id).await;
+    // Already logged; the listing still shows what the stored state knows.
+    let _ = openobserve_core::alerts::scheduler::source_silence::ensure_trigger(org_id).await;
     let settings =
         db::organization::read_org_setting(org_id, |s| s.security_source_silence.clone())
             .await
@@ -1147,7 +1154,8 @@ async fn store_setting_as(
         crate::request::stream::audit_security_change(org_id, stream_name, by, change).await;
     }
     if source_reason(stored.as_ref()).is_some() {
-        openobserve_core::alerts::scheduler::source_silence::ensure_trigger(org_id).await;
+        // Already logged, and the next Sources listing tries again.
+        let _ = openobserve_core::alerts::scheduler::source_silence::ensure_trigger(org_id).await;
     }
     Ok(stored.unwrap_or_default())
 }

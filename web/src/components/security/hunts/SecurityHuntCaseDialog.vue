@@ -87,11 +87,11 @@ const bookmarkLabel = (b: Bookmark) =>
 
 async function save(value: HuntCaseValues) {
   const parsed = schema.parse(value);
-  const all = parsed.bookmarkIds.length === props.bookmarks.length;
   try {
+    // Explicit ids, since an omitted list means every bookmark, including ones added since.
     const created = await promote.mutateAsync({
       huntId: props.hunt.id,
-      bookmarkIds: all ? undefined : parsed.bookmarkIds,
+      bookmarkIds: parsed.bookmarkIds,
       ...(parsed.target === NEW_CASE
         ? { title: parsed.title, priority: parsed.priority }
         : { caseId: parsed.target }),
@@ -162,7 +162,7 @@ async function save(value: HuntCaseValues) {
           <div class="border-border-default rounded-default max-h-56 overflow-y-auto border p-2">
             <div class="flex flex-col gap-1.5">
               <OCheckbox
-                v-for="b in bookmarks.slice(0, MAX_PROMOTED_BOOKMARKS)"
+                v-for="b in bookmarks"
                 :key="b.id"
                 :value="b.id"
                 :label="bookmarkLabel(b)"

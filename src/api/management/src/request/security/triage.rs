@@ -428,7 +428,7 @@ pub async fn search_cases(
     let scan_capped = rows.len() as u64 >= SEARCH_SCAN_CAP;
     // Without a detection filter the facets count the same rows the page does.
     let matched_all: Vec<alert_incidents::Model> = if search.alert_ids.is_empty() {
-        rows.clone()
+        in_sla_states(rows.clone(), &states, now, soon)
     } else {
         Vec::new()
     };
@@ -454,8 +454,7 @@ pub async fn search_cases(
                 .unwrap_or_default();
             case_matches(row, text.as_deref(), entity.as_deref(), &names)
                 && wanted.is_none_or(|w| responses.get(&row.id) == Some(&w))
-                && (states.is_empty()
-                    || case_sla(row, now, soon).is_some_and(|sla| states.contains(&sla.state)))
+                && in_sla_state(row, &states, now, soon)
         })
         .collect();
     let matched = match sort {
@@ -476,7 +475,7 @@ pub async fn search_cases(
         )
         .await
         {
-            Ok(rows) => Some(rows),
+            Ok(rows) => Some(in_sla_states(rows, &states, now, soon)),
             Err(e) => return MetaHttpResponse::internal_error(e),
         }
     };
@@ -617,7 +616,7 @@ pub async fn bulk_update(
             continue;
         }
         let before = case.clone();
-        let outcome = apply_change(&org_id, case, &change, &user_id).await;
+        let mut outcome = apply_change(&org_id, case, &change, &user_id).await;
         if outcome.is_ok()
             && let Some(note) = &note
         {
@@ -625,7 +624,9 @@ pub async fn bulk_update(
                 Change::Assign(user) => Owner::Analyst(user.as_deref()),
                 _ => Owner::Team(team_of(&change).map(|t| team_name(&teams, t))),
             };
-            finish_handoff(&org_id, &before, to, note, &user_id).await;
+            outcome = finish_handoff(&org_id, &before, to, note, &user_id)
+                .await
+                .map(|_| ());
         }
         let outcome = match (&outcome, &change, suppress) {
             (Ok(()), Change::Close(_, reason), Some(minutes))
@@ -834,22 +835,29 @@ pub async fn hand_off_case(
         },
     };
     audit::mark();
-    if let Some(team) = &team
-        && *team != case.team
-        && let Err(e) =
-            infra::table::alert_incidents::update_team(&org_id, &case_id, team.as_deref()).await
-    {
-        return MetaHttpResponse::internal_error(e);
-    }
-    if let Some(user) = &assignee
-        && let Err(e) = openobserve_core::alerts::incidents::update_assignee(
-            &org_id,
-            &case_id,
-            user.as_deref(),
-            &user_id,
-        )
-        .await
-    {
+    let (org, id, by) = (org_id.as_str(), case_id.as_str(), user_id.as_str());
+    let set_team = team
+        .as_ref()
+        .filter(|t| **t != case.team)
+        .map(|t| async move {
+            infra::table::alert_incidents::update_team(org, id, t.as_deref())
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        });
+    let set_analyst = assignee.as_ref().map(|user| async move {
+        openobserve_core::alerts::incidents::update_assignee(org, id, user.as_deref(), by)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    });
+    let restore = async {
+        infra::table::alert_incidents::update_team(org, id, case.team.as_deref())
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    if let Err(e) = write_owners(set_team, set_analyst, restore).await {
         return MetaHttpResponse::internal_error(e);
     }
     let mut ack_moved = false;
@@ -858,7 +866,10 @@ pub async fn hand_off_case(
             (Some(user), _) => Owner::Analyst(user.as_deref()),
             (None, team) => Owner::Team(team.clone().flatten().map(|t| team_name(&teams, &t))),
         };
-        ack_moved = finish_handoff(&org_id, &case, to, note, &user_id).await;
+        ack_moved = match finish_handoff(&org_id, &case, to, note, &user_id).await {
+            Ok(moved) => moved,
+            Err(e) => return MetaHttpResponse::internal_error(e),
+        };
     }
     let updated = match infra::table::alert_incidents::get_rw(&org_id, &case_id).await {
         Ok(Some(updated)) => updated,
@@ -1005,14 +1016,44 @@ async fn apply_change(
     }
 }
 
-/// Records a handoff note and moves the previous analyst's ack to the new one; true when it moved.
+/// Writes the team, then the analyst; a failed analyst write puts the old team back.
+async fn write_owners<T, A, R>(
+    team: Option<T>,
+    analyst: Option<A>,
+    restore: R,
+) -> Result<(), String>
+where
+    T: std::future::Future<Output = Result<(), String>>,
+    A: std::future::Future<Output = Result<(), String>>,
+    R: std::future::Future<Output = Result<(), String>>,
+{
+    let team_moved = match team {
+        Some(write) => {
+            write.await?;
+            true
+        }
+        None => false,
+    };
+    let Some(write) = analyst else {
+        return Ok(());
+    };
+    let Err(e) = write.await else {
+        return Ok(());
+    };
+    if team_moved && let Err(undo) = restore.await {
+        return Err(format!("{e}; the team could not be put back: {undo}"));
+    }
+    Err(e)
+}
+
+/// Records the required handoff note, then moves the old analyst's ack; true when it moved.
 async fn finish_handoff(
     org_id: &str,
     case: &alert_incidents::Model,
     to: Owner<'_>,
     note: &str,
     user_id: &str,
-) -> bool {
+) -> Result<bool, String> {
     use openobserve_core::alerts::ack;
 
     let (who, analyst) = match to {
@@ -1032,12 +1073,15 @@ async fn finish_handoff(
             "[SECURITY] could not record the handoff of {org_id}/{}: {e}",
             case.id
         );
+        return Err(format!(
+            "The case was handed to {who}, but its note was not saved; add it as a comment: {e}"
+        ));
     }
     let (Some(new), Some(holder)) = (analyst, case.acknowledged_by.as_deref()) else {
-        return false;
+        return Ok(false);
     };
     if case.status != "acknowledged" || holder.eq_ignore_ascii_case(new) {
-        return false;
+        return Ok(false);
     }
     let problem = ack::Problem::Incident {
         org_id: org_id.to_string(),
@@ -1045,11 +1089,13 @@ async fn finish_handoff(
     };
     let source = config::meta::alerts::ack::AckSource::Incident;
     if ack::take_over(&problem, new, source).await.is_ok() {
-        return true;
+        return Ok(true);
     }
     // A case with nothing firing has no pages to move; its row's ack still changes hands.
-    match infra::table::alert_incidents::take_over_acknowledgement(org_id, &case.id, holder, new)
-        .await
+    let moved = match infra::table::alert_incidents::take_over_acknowledgement(
+        org_id, &case.id, holder, new,
+    )
+    .await
     {
         Ok(true) => {
             if let Err(e) = openobserve_core::incidents::append_event(
@@ -1074,7 +1120,8 @@ async fn finish_handoff(
             );
             false
         }
-    }
+    };
+    Ok(moved)
 }
 
 /// Whether a bulk change moves this case from one analyst or team to another.
@@ -1309,6 +1356,24 @@ fn search_item(
 fn case_sla(case: &alert_incidents::Model, now: i64, soon: i64) -> Option<CaseSla> {
     let (ack, resolve) = infra::table::alert_incidents::running_clocks(case);
     CaseSla::of(ack, resolve, now, soon)
+}
+
+/// Whether a case's running clock is in an asked SLA state; no states keeps every case.
+fn in_sla_state(case: &alert_incidents::Model, states: &[SlaState], now: i64, soon: i64) -> bool {
+    states.is_empty() || case_sla(case, now, soon).is_some_and(|sla| states.contains(&sla.state))
+}
+
+/// The facet candidates the list's SLA filter keeps, so facets count what the list shows.
+fn in_sla_states(
+    cases: Vec<alert_incidents::Model>,
+    states: &[SlaState],
+    now: i64,
+    soon: i64,
+) -> Vec<alert_incidents::Model> {
+    cases
+        .into_iter()
+        .filter(|c| in_sla_state(c, states, now, soon))
+        .collect()
 }
 
 /// Earliest running due time first, cases without a clock last; ties keep latest activity first.
@@ -2063,6 +2128,48 @@ pub(super) mod tests {
         let sorted = by_due_time(vec![none, later, late], now, 60);
         let order: Vec<&str> = sorted.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(order, ["late", "later", "none"]);
+    }
+
+    #[test]
+    fn facet_candidates_keep_only_the_cases_the_sla_filter_lists() {
+        let mut breached = case("a", serde_json::json!({}), None);
+        breached.id = "breached".into();
+        breached.sla_resolve_due_at = Some(90);
+        let mut soon = breached.clone();
+        soon.id = "soon".into();
+        soon.sla_resolve_due_at = Some(130);
+        let rows = vec![breached, soon];
+        let kept = in_sla_states(rows.clone(), &[SlaState::Breached], 100, 60);
+        let ids: Vec<&str> = kept.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["breached"]);
+        assert_eq!(in_sla_states(rows, &[], 100, 60).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_failed_analyst_write_puts_the_team_back() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let restored = AtomicBool::new(false);
+        let ok = || async { Ok::<(), String>(()) };
+        let fail = || async { Err::<(), String>("db".into()) };
+        let restore = async {
+            restored.store(true, Ordering::SeqCst);
+            Ok(())
+        };
+        let out = write_owners(Some(ok()), Some(fail()), restore).await;
+        assert_eq!(out, Err("db".to_string()));
+        assert!(restored.load(Ordering::SeqCst), "the team change is undone");
+
+        let analyst_ran = AtomicBool::new(false);
+        let analyst = async {
+            analyst_ran.store(true, Ordering::SeqCst);
+            Ok(())
+        };
+        let out = write_owners(Some(fail()), Some(analyst), ok()).await;
+        assert!(out.is_err());
+        assert!(!analyst_ran.load(Ordering::SeqCst), "nothing else moves");
+        let no_team = None::<std::future::Ready<Result<(), String>>>;
+        assert_eq!(write_owners(no_team, Some(ok()), fail()).await, Ok(()));
     }
 
     #[test]

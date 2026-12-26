@@ -2117,7 +2117,10 @@
         "settingsSaveFailed": "لم يتم حفظ الإعدادات. حاول مرة أخرى.",
         "sendsTo": "تُرسل تنبيهات الصمت إلى {destinations}.",
         "noDestinations": "تفتح تنبيهات الصمت حالات Security لكنها لا تُرسل إلى أي وجهة.",
-        "readOnly": "يمكن لمسؤول Security فقط تغيير هذه الإعدادات."
+        "readOnly": "يمكن لمسؤول Security فقط تغيير هذه الإعدادات.",
+        "settingsLoadFailed": "The settings couldn't be loaded.",
+        "disabled": "Silence alerts are off.",
+        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
       }
     },
     "nav": {
@@ -2295,7 +2298,9 @@
         "noBookmarksHint": "أضف إشارات مرجعية إلى الأحداث في صفحة الأحداث أثناء فتح هذا البحث",
         "promote": "تحويل إلى حالة",
         "promoteNeedsBookmarks": "أضف إشارة مرجعية إلى حدث أولًا",
-        "lastRunProblem": "لم يُجرِ آخر تشغيل مجدول أي بحث: {reason}"
+        "lastRunProblem": "لم يُجرِ آخر تشغيل مجدول أي بحث: {reason}",
+        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
+        "bookmarksFailed": "The bookmarks couldn't be loaded."
       },
       "bookmark": {
         "action": "إشارة مرجعية",
@@ -2432,7 +2437,9 @@
         "failed": "تعذّر تسليم الحالة",
         "arrived": "سُلّمت إليك {n} حالة | سُلّمت إليك {n} حالات",
         "showMine": "عرض المفتوحة لي",
-        "handedToYou": "مُسلّمة إليك"
+        "handedToYou": "مُسلّمة إليك",
+        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
+        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
       },
       "teams": {
         "open": "الفرق",
@@ -2452,7 +2459,8 @@
         "tooMany": "{max} فريقًا كحد أقصى",
         "nameTaken": "فريق آخر يحمل هذا الاسم",
         "saveFailed": "تعذّر حفظ الفرق",
-        "saved": "تم حفظ الفرق"
+        "saved": "تم حفظ الفرق",
+        "loadFailed": "The teams couldn't be loaded."
       },
       "settings": {
         "sla": "أهداف الاستجابة",
@@ -2463,7 +2471,8 @@
         "dueSoon": "مهلة التنبيه بالاستحقاق",
         "dueSoonHint": "تُعد الحالة مستحقة قريبًا قبل الهدف بهذه المدة.",
         "targetOf": "أهداف {priority}",
-        "targetValue": "الإقرار {ack} دقيقة، الحل {resolve} ساعة"
+        "targetValue": "الإقرار {ack} دقيقة، الحل {resolve} ساعة",
+        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
       },
       "stats": {
         "breached": "تجاوز SLA",

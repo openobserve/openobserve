@@ -123,13 +123,17 @@ const readRows = computed<KeyValueRow[]>(() => {
     ...SLA_PRIORITIES.map((p) => ({
       key: `sla_${p}`,
       label: t("siem.queue.settings.targetOf", { priority: raw(p.toUpperCase()) }),
-      value: t("siem.queue.settings.targetValue", {
-        ack: Number(v[`sla_${p}_ack`]),
-        resolve: Number(v[`sla_${p}_resolve`]),
-      }),
+      value: targetText(Number(v[`sla_${p}_ack`]), storedTargets.value[p].resolve_minutes),
     })),
   ];
 });
+const storedTargets = computed(() => settings.data.value?.sla_targets ?? DEFAULT_SLA_TARGETS);
+// The stored minutes, not the form's whole hours, so a 15-minute resolve target never reads as 0 h.
+function targetText(ack: number, resolveMinutes: number) {
+  return resolveMinutes % 60
+    ? t("siem.queue.settings.targetValueMinutes", { ack, resolve: resolveMinutes })
+    : t("siem.queue.settings.targetValue", { ack, resolve: resolveMinutes / 60 });
+}
 // The stored minutes, not the form's whole hours, so a 15-minute window never reads as Off.
 function windowText(minutes: number) {
   if (!minutes) return t(key("readOnlyOff"));
@@ -154,6 +158,17 @@ const windowListeners = {
     windowEdited.value = true;
   },
 };
+const resolveTouched = new Set<string>();
+const resolveListeners = Object.fromEntries(
+  SLA_PRIORITIES.map((p) => [
+    p,
+    {
+      onChange: () => {
+        resolveTouched.add(`sla_${p}_resolve`);
+      },
+    },
+  ]),
+);
 
 watch(
   () => props.open,
@@ -166,6 +181,7 @@ const shown = ref<CaseSettingsValues | null>(null);
 // Every mount of the form starts from the stored window, so the edit bit lives as long as it.
 function onFormMounted() {
   windowEdited.value = false;
+  resolveTouched.clear();
   shown.value = defaults.value;
 }
 
@@ -188,7 +204,7 @@ function slaTargetsToSave(
   stored: SlaTargets | undefined,
 ): { sla_targets?: SlaTargets } {
   if (!before) return stored ? { sla_targets: stored } : {};
-  const targets = slaTargetsFrom(value, before, stored ?? DEFAULT_SLA_TARGETS);
+  const targets = slaTargetsFrom(value, before, stored ?? DEFAULT_SLA_TARGETS, resolveTouched);
   const edited = JSON.stringify(targets) !== JSON.stringify(stored ?? DEFAULT_SLA_TARGETS);
   return stored || edited ? { sla_targets: targets } : {};
 }
@@ -406,6 +422,7 @@ async function onSubmit(value: CaseSettingsValues) {
               :label="t('siem.queue.settings.resolveOf', { priority: raw(p.toUpperCase()) })"
               :suffix="t('siem.cases.settings.hours')"
               required
+              :listeners="resolveListeners[p]"
               :data-test="`security-case-settings-sla-${p}-resolve`"
             />
           </div>

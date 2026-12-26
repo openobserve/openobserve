@@ -22,7 +22,7 @@ use config::meta::alerts::incidents::IncidentEvent;
 use infra::{
     db::{get_orm_client_ro, get_orm_client_rw},
     errors::{DbError, Error as InfraError},
-    table::security_hunts::{self as store, Bookmark, Hunt},
+    table::security_hunts::{self as store, Bookmark, BookmarkAdd, Hunt},
 };
 use o2_enterprise::enterprise::security::hunts::{
     BookmarkDraft, HuntDraft, HuntTemplate, LastRun, MAX_CASE_BOOKMARKS, templates,
@@ -211,15 +211,13 @@ pub async fn create_hunt(
         Ok(row) => row,
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
-    if let Err(e) = store::create(get_orm_client_rw().await, row.clone()).await {
+    let interval = draft
+        .schedule
+        .filter(|_| draft.runs_on_schedule())
+        .map(|s| s.interval_minutes);
+    let job = job::job_write(&org_id, &row.id, None, interval, now);
+    if let Err(e) = store::save_with_job(get_orm_client_rw().await, &row, true, &job).await {
         return write_error(&draft.name, e);
-    }
-    if let Some(schedule) = draft.schedule.filter(|_| draft.runs_on_schedule())
-        && let Err(e) = job::arm(&org_id, &row.id, schedule.interval_minutes).await
-    {
-        return MetaHttpResponse::internal_error(format!(
-            "The hunt was saved but its schedule could not be set; save it again: {e}"
-        ));
     }
     respond(row, 0, &user_id, true)
 }
@@ -256,31 +254,23 @@ pub async fn update_hunt(
         Ok(row) => row,
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
-    match store::update(get_orm_client_rw().await, &row).await {
+    let interval = |d: &HuntDraft| {
+        d.schedule
+            .filter(|_| d.runs_on_schedule())
+            .map(|s| s.interval_minutes)
+    };
+    // The job is written with the hunt, so a failed job leaves the stored schedule to retry.
+    let job = job::job_write(
+        &org_id,
+        &hunt_id,
+        interval(&stored.draft),
+        interval(&draft),
+        row.updated_at,
+    );
+    match store::save_with_job(get_orm_client_rw().await, &row, false, &job).await {
         Ok(true) => {}
         Ok(false) => return MetaHttpResponse::not_found("Hunt not found"),
         Err(e) => return write_error(&draft.name, e),
-    }
-    let schedule = draft.schedule.filter(|_| draft.runs_on_schedule());
-    let was = stored
-        .draft
-        .schedule
-        .filter(|_| stored.draft.runs_on_schedule());
-    let rearm = match (was, schedule) {
-        (Some(was), Some(now)) => was.interval_minutes != now.interval_minutes,
-        (None, Some(_)) => true,
-        _ => false,
-    };
-    let armed = match schedule {
-        Some(s) if rearm => job::arm(&org_id, &hunt_id, s.interval_minutes).await,
-        Some(_) => Ok(()),
-        None if was.is_some() => job::disarm(&org_id, &hunt_id).await,
-        None => Ok(()),
-    };
-    if let Err(e) = armed {
-        return MetaHttpResponse::internal_error(format!(
-            "The hunt was saved but its schedule could not be changed; save it again: {e}"
-        ));
     }
     let count = store::count_bookmarks(get_orm_client_ro().await, &org_id, &hunt_id)
         .await
@@ -355,16 +345,6 @@ pub async fn add_bookmark(
     if let Err(resp) = super::guard_stream_reads(&org_id, &user_id, [draft.stream.as_str()]).await {
         return resp;
     }
-    let conn = get_orm_client_rw().await;
-    match store::count_bookmarks(conn, &org_id, &hunt_id).await {
-        Ok(n) if n >= MAX_BOOKMARKS => {
-            return MetaHttpResponse::bad_request(format!(
-                "A hunt keeps at most {MAX_BOOKMARKS} bookmarks"
-            ));
-        }
-        Ok(_) => {}
-        Err(e) => return MetaHttpResponse::internal_error(e),
-    }
     let fields = Value::Object(draft.fields).to_string();
     let bookmark = Bookmark {
         id: config::ider::ksuid(),
@@ -378,8 +358,13 @@ pub async fn add_bookmark(
         created_by: user_id,
         created_at: chrono::Utc::now().timestamp_micros(),
     };
-    match store::add_bookmark(conn, bookmark.clone()).await {
-        Ok(()) => MetaHttpResponse::json(bookmark_view(bookmark, true)),
+    let conn = get_orm_client_rw().await;
+    match store::add_bookmark(conn, bookmark.clone(), MAX_BOOKMARKS).await {
+        Ok(BookmarkAdd::Added) => MetaHttpResponse::json(bookmark_view(bookmark, true)),
+        Ok(BookmarkAdd::HuntGone) => MetaHttpResponse::not_found("Hunt not found"),
+        Ok(BookmarkAdd::Full) => {
+            MetaHttpResponse::bad_request(format!("A hunt keeps at most {MAX_BOOKMARKS} bookmarks"))
+        }
         Err(e) => MetaHttpResponse::internal_error(e),
     }
 }
@@ -466,12 +451,15 @@ pub async fn promote_hunt(org_id: &str, user_id: &str, promotion: HuntPromotion<
         }
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
+    let mut unrecorded = Vec::new();
     for bookmark in &chosen {
         let at = bookmark.event_ts;
+        let mut recorded = true;
         if let Err(e) =
             infra::table::alert_incidents::widen_case_span(org_id, &case.id, at, at).await
         {
             log::error!("[security_hunts] widening case {org_id}/{}: {e}", case.id);
+            recorded = false;
         }
         let entry = IncidentEvent::hunt_bookmark(
             user_id,
@@ -486,9 +474,26 @@ pub async fn promote_hunt(org_id: &str, user_id: &str, promotion: HuntPromotion<
                 "[security_hunts] recording a bookmark on {org_id}/{}: {e}",
                 case.id
             );
+            recorded = false;
+        }
+        if !recorded {
+            unrecorded.push(bookmark.id.as_str());
         }
     }
-    MetaHttpResponse::json(case)
+    match promotion_lost(&case.id, &unrecorded) {
+        Some(message) => MetaHttpResponse::internal_error(message),
+        None => MetaHttpResponse::json(case),
+    }
+}
+
+/// Why a promotion is not a success: the case holds only part of the chosen evidence.
+fn promotion_lost(case_id: &str, unrecorded: &[&str]) -> Option<String> {
+    (!unrecorded.is_empty()).then(|| {
+        format!(
+            "Case {case_id} was saved without bookmarks {}; add them to it again",
+            unrecorded.join(", ")
+        )
+    })
 }
 
 /// Refuses callers without `method` on Security; a write, even refused, joins the Change log.
@@ -932,6 +937,13 @@ mod tests {
             ],
             "one entry per bookmark, oldest event first"
         );
+    }
+
+    #[test]
+    fn a_promotion_that_lost_evidence_names_the_case_and_what_is_missing() {
+        assert_eq!(promotion_lost("c1", &[]), None);
+        let lost = promotion_lost("c1", &["b2", "b3"]).unwrap();
+        assert!(lost.contains("c1") && lost.contains("b2, b3"), "{lost}");
     }
 
     #[test]

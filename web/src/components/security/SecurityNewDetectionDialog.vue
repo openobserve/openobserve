@@ -351,6 +351,7 @@ function buildDraft(
       period: timing.period,
       frequency: timing.frequency,
       silence: timing.silence,
+      backfillMinutes: timing.backfillMinutes,
     });
   }
   const rule = draftRule.value;

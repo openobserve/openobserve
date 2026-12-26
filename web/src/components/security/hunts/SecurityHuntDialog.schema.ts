@@ -4,6 +4,7 @@
 
 import { z } from "zod";
 
+import { sqlStream } from "@/utils/security/hunts";
 import {
   MAX_SCHEDULE_MINUTES,
   MIN_SCHEDULE_MINUTES,
@@ -127,12 +128,22 @@ export function draftOf(values: HuntFormValues, base: HuntDraft): HuntDraft {
       rangeMinutes === FIXED_RANGE && !("relativeMinutes" in base.timeRange)
         ? base.timeRange
         : { relativeMinutes: rangeMinutes || 1440 },
-    queries: base.queries.map((q, i) =>
-      q.kind === "sql" ? { ...q, sql: (values.sqls[i] ?? q.sql).trim() } : q,
-    ),
+    queries: base.queries.map((q, i) => (q.kind === "sql" ? sqlQueryOf(q, values.sqls[i]) : q)),
     schedule: values.scheduled
       ? { intervalMinutes: Number(values.intervalMinutes), onNew: values.onNew }
       : null,
     templateId: base.templateId,
   };
+}
+
+/** A SQL query with edited text; a stream named for the old text gives way to the new FROM. */
+function sqlQueryOf(
+  q: Extract<HuntQuerySpec, { kind: "sql" }>,
+  edited: string | undefined,
+): HuntQuerySpec {
+  const sql = (edited ?? q.sql).trim();
+  if (sql === q.sql.trim()) return { ...q, sql };
+  const { stream: _old, ...rest } = q;
+  const stream = sqlStream(sql);
+  return stream ? { ...rest, sql, stream } : { ...rest, sql };
 }
