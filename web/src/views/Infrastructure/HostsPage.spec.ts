@@ -19,7 +19,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
 import { createStore } from "vuex";
 import { createRouter, createMemoryHistory } from "vue-router";
-import { defineComponent, h, nextTick, ref } from "vue";
+import { computed, defineComponent, h, nextTick, ref } from "vue";
 import HostsPage from "./HostsPage.vue";
 import i18n from "@/locales";
 import analytics from "@/services/product_analytics";
@@ -46,7 +46,8 @@ vi.mock("@/services/stream", () => ({
 }));
 
 const isMobile = ref(false);
-vi.mock("@/composables/useBreakpoint", () => ({ default: () => ({ isMobile }) }));
+const lgUp = computed(() => !isMobile.value);
+vi.mock("@/composables/useBreakpoint", () => ({ default: () => ({ isMobile, lgUp }) }));
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
