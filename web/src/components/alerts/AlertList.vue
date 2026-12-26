@@ -652,7 +652,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
 
               <template #cell-folder_name="{ row }">
-                <div @click.stop="updateActiveFolderId(row.folder_name.id)">
+                <div
+                  role="button"
+                  tabindex="0"
+                  class="focus-visible:ring-focus-ring-accent focus-visible:ring-2 focus-visible:ring-inset"
+                  @click.stop="updateActiveFolderId(row.folder_name.id)"
+                  @keydown.enter.stop.prevent="updateActiveFolderId(row.folder_name.id)"
+                  @keydown.space.stop.prevent="updateActiveFolderId(row.folder_name.id)"
+                >
                   {{ row.folder_name.name }}
                 </div>
               </template>
@@ -1308,6 +1315,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @click="bulkToggleAlerts('resume')"
                   >{{ t("alerts.resume") }}</OButton
                 >
+                <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- swallows pointer and key activation of the button inside while a bulk write runs; it has no action of its own -->
                 <span
                   v-if="downtimesEnabled"
                   class="contents"

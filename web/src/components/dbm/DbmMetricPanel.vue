@@ -83,6 +83,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           target="_blank"
           rel="noopener"
           class="text-text-label hover:text-accent relative shrink-0"
+          :aria-label="t('dbm.metrics.explore')"
           :data-test="`dbm-metric-panel-explore-${panelKey}`"
         >
           <OIcon name="open-in-new" size="xs" />

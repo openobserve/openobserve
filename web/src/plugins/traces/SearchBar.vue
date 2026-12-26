@@ -700,6 +700,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       "
       class="border-border-default flex min-h-0 flex-1 border-b"
     >
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only listens to keys bubbling from the controls inside, which hold the focus -->
       <div
         ref="queryEditorBoxRef"
         class="relative flex h-full w-full flex-col overflow-hidden"

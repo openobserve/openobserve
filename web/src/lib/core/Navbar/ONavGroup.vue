@@ -737,6 +737,7 @@ function onChildMouseenter(event: MouseEvent) {
 </script>
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the arrow key towards the flyout opens it from the tile, and Escape closes it -->
   <div
     v-if="hasVisibleChildren"
     ref="wrapperRef"
@@ -937,6 +938,7 @@ function onChildMouseenter(event: MouseEvent) {
     <!-- Flyout submenu — teleported to escape the rail's overflow clip; styled
          exactly like O2's native dropdown for consistency. -->
     <Teleport to="body">
+      <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus, vuejs-accessibility/mouse-events-have-key-events -- focus stays on the menu items inside, whose arrow, Escape and Tab keys land here -->
       <div
         v-if="isOpen && !isMobile"
         ref="flyoutRef"
@@ -1003,6 +1005,7 @@ function onChildMouseenter(event: MouseEvent) {
                   <!-- `div` when locked, never `router-link` — see the comment on
                    the mobile block above (RouterLink's own click handler runs
                    before onChildClick's preventDefault). -->
+                  <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events -- hover only moves focus here, as the arrow keys do -->
                   <component
                     :is="child.locked ? 'div' : 'router-link'"
                     :data-test="childRowTestId(child)"
@@ -1069,6 +1072,7 @@ function onChildMouseenter(event: MouseEvent) {
               </div>
 
               <template v-else>
+                <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events -- hover only moves focus here, as the arrow keys do -->
                 <component
                   :is="block.child.locked ? 'div' : 'router-link'"
                   :data-test="childRowTestId(block.child)"

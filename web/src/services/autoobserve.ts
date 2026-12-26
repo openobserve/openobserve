@@ -292,6 +292,9 @@ export interface AutoObserveSuggestionList {
 
 export type AutoObserveFindingKind = "stream_silence" | "stream_drop" | "stream_rise";
 
+// A traced service's finding; the stream-worded list copy falls back to the server's title for it.
+export type AutoObserveServiceFindingKind = "service_errors";
+
 export type AutoObservePageOutcome = "paged" | "unrouted" | "failed" | "pending";
 
 // Who a stopped stream paged; absent on a server that does not record it.
@@ -319,6 +322,8 @@ export interface AutoObserveIncidentItem {
     kind: AutoObserveFindingKind | string | null;
     stream_type: string | null;
     stream_name: string | null;
+    // Present only on a service finding.
+    service?: string;
     first_seen_at: number;
   };
   incident: {

@@ -135,10 +135,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            `transform-origin:0 0` (which scaled it toward the top-left). This
            card is positioned by us, so it needs neither. -->
     <div
+      role="button"
+      tabindex="0"
       data-test="pipeline-flow-start-node"
-      class="vue-flow__node vue-flow__node-input relative! w-max origin-top! scale-[var(--ghost-zoom,1)] cursor-pointer! whitespace-nowrap"
+      class="vue-flow__node vue-flow__node-input focus-visible:ring-accent relative! w-max origin-top! scale-[var(--ghost-zoom,1)] cursor-pointer! whitespace-nowrap focus-visible:ring-2 focus-visible:outline-none"
       :style="{ '--ghost-zoom': viewport.zoom }"
       @click="openSourcePicker($event)"
+      @keydown.enter.self.prevent="openSourcePickerByKey($event)"
+      @keydown.space.self.prevent="openSourcePickerByKey($event)"
     >
       <FlowNodeCard icon="add" io-type="input" :has-input="false" :has-output="false">
         <template #body>{{ t("pipeline.chooseSource") }}</template>
@@ -207,6 +211,15 @@ export default {
         isDragOver.value = value;
       },
     );
+    // The picker opens at the click point; a key press has none, so the card's own place stands in.
+    const openSourcePickerByKey = (event: KeyboardEvent) => {
+      const { left, top, width, height } = (
+        event.currentTarget as HTMLElement
+      ).getBoundingClientRect();
+      openSourcePicker(
+        new MouseEvent("click", { clientX: left + width / 2, clientY: top + height / 2 }),
+      );
+    };
     const vueFlowRef: Ref<VueFlowStore | null> = ref(null);
     const isCanvasEmpty = computed(() => pipelineObj.currentSelectedPipeline.nodes.length === 0);
     // The start node ("Choose a Source") shows whenever the pipeline has NO
@@ -306,6 +319,7 @@ export default {
       isCanvasEmpty,
       needsSource,
       openSourcePicker,
+      openSourcePickerByKey,
       viewport,
       store,
       setViewport,

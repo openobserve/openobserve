@@ -370,6 +370,7 @@ const nextSteps = computed<I18nText[]>(() =>
           </OButton>
         </template>
         <template #extra>
+          <!-- eslint-disable-next-line vuejs-accessibility/no-redundant-roles -- Safari drops list semantics from a list styled with list-none -->
           <ol
             class="m-0 grid w-full max-w-2xl list-none grid-cols-1 gap-3 p-0 text-start"
             :class="nextSteps.length === 3 ? 'md:grid-cols-3' : 'md:grid-cols-2'"

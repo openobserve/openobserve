@@ -17,7 +17,7 @@
 // fully prop-driven: `items` in, `pick`/`close` out.
 
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { mount } from "@vue/test-utils";
+import { DOMWrapper, flushPromises, mount } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 
@@ -51,23 +51,23 @@ const items = [
 
 const globalConfig = {
   plugins: [i18n, store],
-  // The picker is an anchored popover teleported to <body>, so its content is
-  // outside the wrapper's tree. Stubbing Teleport renders it inline and keeps
-  // every query below working against `wrapper`.
-  stubs: { teleport: true },
 };
 
-function mountPicker(props: Record<string, any> = {}) {
-  return mount(StepPickerDialog as any, {
+async function mountPicker(props: Record<string, any> = {}) {
+  const mounted = mount(StepPickerDialog as any, {
     props: { items, ...props },
     global: globalConfig,
   });
+  await flushPromises();
+  return mounted;
 }
 
-const cards = (wrapper: any) => wrapper.findAll(".flow-step-card");
-const panel = (wrapper: any) => wrapper.find('[data-test="flow-step-dialog"]');
-const backdrop = (wrapper: any) => wrapper.find('[data-test="flow-step-backdrop"]');
-const searchInput = (wrapper: any) => wrapper.find("input");
+// The picker is teleported to <body>, outside the wrapper's tree.
+const page = () => new DOMWrapper(document.body);
+const cards = () => page().findAll(".flow-step-card");
+const panel = () => page().find('[data-test="flow-step-dialog"]');
+const backdrop = () => page().find('[data-test="flow-step-backdrop"]');
+const searchInput = () => page().find("input");
 
 describe("StepPickerDialog", () => {
   let wrapper: any = null;
@@ -79,66 +79,66 @@ describe("StepPickerDialog", () => {
   });
 
   describe("dialog shell", () => {
-    it("mounts and renders the anchored panel", () => {
-      wrapper = mountPicker();
+    it("mounts and renders the anchored panel", async () => {
+      wrapper = await mountPicker();
       expect(wrapper.exists()).toBe(true);
-      expect(panel(wrapper).exists()).toBe(true);
+      expect(panel().exists()).toBe(true);
     });
 
-    it("opens at the anchor point, offset below it", () => {
-      wrapper = mountPicker({ anchor: { x: 300, y: 200 } });
-      const style = panel(wrapper).attributes("style") || "";
+    it("opens at the anchor point, offset below it", async () => {
+      wrapper = await mountPicker({ anchor: { x: 300, y: 200 } });
+      const style = panel().attributes("style") || "";
       expect(style).toContain("--sp-x: 300px");
       expect(style).toContain("--sp-y: 208px");
     });
 
-    it('data-test on the dialog uses the default "flow-step" prefix', () => {
-      wrapper = mountPicker();
-      expect(wrapper.find('[data-test="flow-step-dialog"]').exists()).toBe(true);
+    it('data-test on the dialog uses the default "flow-step" prefix', async () => {
+      wrapper = await mountPicker();
+      expect(page().find('[data-test="flow-step-dialog"]').exists()).toBe(true);
     });
 
-    it("data-test on the dialog honours a custom testPrefix", () => {
-      wrapper = mountPicker({ testPrefix: "pipeline-step" });
-      expect(wrapper.find('[data-test="pipeline-step-dialog"]').exists()).toBe(true);
+    it("data-test on the dialog honours a custom testPrefix", async () => {
+      wrapper = await mountPicker({ testPrefix: "pipeline-step" });
+      expect(page().find('[data-test="pipeline-step-dialog"]').exists()).toBe(true);
     });
   });
 
   describe("item cards", () => {
-    it("renders one card per item", () => {
-      wrapper = mountPicker();
-      expect(cards(wrapper)).toHaveLength(3);
+    it("renders one card per item", async () => {
+      wrapper = await mountPicker();
+      expect(cards()).toHaveLength(3);
     });
 
-    it("renders nothing but the empty state when items is empty", () => {
-      wrapper = mountPicker({ items: [] });
-      expect(cards(wrapper)).toHaveLength(0);
-      expect(wrapper.text()).toContain("No matches");
+    it("renders nothing but the empty state when items is empty", async () => {
+      wrapper = await mountPicker({ items: [] });
+      expect(cards()).toHaveLength(0);
+      expect(page().text()).toContain("No matches");
     });
 
-    it("stamps `${testPrefix}-${item.key}` on each card", () => {
-      wrapper = mountPicker({ testPrefix: "pipeline-step" });
-      expect(wrapper.find('[data-test="pipeline-step-condition"]').exists()).toBe(true);
-      expect(wrapper.find('[data-test="pipeline-step-function"]').exists()).toBe(true);
-      expect(wrapper.find('[data-test="pipeline-step-destination"]').exists()).toBe(true);
+    it("stamps `${testPrefix}-${item.key}` on each card", async () => {
+      wrapper = await mountPicker({ testPrefix: "pipeline-step" });
+      expect(page().find('[data-test="pipeline-step-condition"]').exists()).toBe(true);
+      expect(page().find('[data-test="pipeline-step-function"]').exists()).toBe(true);
+      expect(page().find('[data-test="pipeline-step-destination"]').exists()).toBe(true);
     });
 
-    it("renders the title and description of each item", () => {
-      wrapper = mountPicker();
-      const text = wrapper.text();
+    it("renders the title and description of each item", async () => {
+      wrapper = await mountPicker();
+      const text = page().text();
       expect(text).toContain("Condition");
       expect(text).toContain("Filter records before continuing");
       expect(text).toContain("Send To Destination");
     });
 
-    it("applies the item's iconTint classes to the icon square", () => {
-      wrapper = mountPicker();
-      const square = wrapper.find('[data-test="flow-step-condition"]').find("div");
+    it("applies the item's iconTint classes to the icon square", async () => {
+      wrapper = await mountPicker();
+      const square = page().find('[data-test="flow-step-condition"]').find("div");
       expect(square.classes()).toContain("bg-amber-100");
       expect(square.classes()).toContain("text-amber-700");
     });
 
-    it("renders the item's icon", () => {
-      wrapper = mountPicker();
+    it("renders the item's icon", async () => {
+      wrapper = await mountPicker();
       const icons = wrapper.findAllComponents({ name: "OIcon" });
       const names = icons.map((i: any) => i.props("name"));
       expect(names).toContain("alt-route");
@@ -146,15 +146,15 @@ describe("StepPickerDialog", () => {
       expect(names).toContain("share");
     });
 
-    it('falls back to the "help" icon when an item has no icon', () => {
-      wrapper = mountPicker({ items: [{ key: "x", title: "X" }] });
+    it('falls back to the "help" icon when an item has no icon', async () => {
+      wrapper = await mountPicker({ items: [{ key: "x", title: "X" }] });
       const names = wrapper.findAllComponents({ name: "OIcon" }).map((i: any) => i.props("name"));
       expect(names).toContain("help");
     });
 
-    it("omits the description line when the item has no description", () => {
-      wrapper = mountPicker({ items: [{ key: "x", title: "X" }] });
-      const card = wrapper.find('[data-test="flow-step-x"]');
+    it("omits the description line when the item has no description", async () => {
+      wrapper = await mountPicker({ items: [{ key: "x", title: "X" }] });
+      const card = page().find('[data-test="flow-step-x"]');
       expect(card.text()).toBe("X");
       expect(card.findAll(".text-xs")).toHaveLength(0);
     });
@@ -162,72 +162,72 @@ describe("StepPickerDialog", () => {
 
   describe("search / filter", () => {
     it("filters by title (case-insensitive)", async () => {
-      wrapper = mountPicker();
-      await searchInput(wrapper).setValue("FUNC");
-      expect(cards(wrapper)).toHaveLength(1);
-      expect(wrapper.find('[data-test="flow-step-function"]').exists()).toBe(true);
+      wrapper = await mountPicker();
+      await searchInput().setValue("FUNC");
+      expect(cards()).toHaveLength(1);
+      expect(page().find('[data-test="flow-step-function"]').exists()).toBe(true);
     });
 
     it("filters by description", async () => {
-      wrapper = mountPicker();
-      await searchInput(wrapper).setValue("vrl");
-      expect(cards(wrapper)).toHaveLength(1);
-      expect(wrapper.find('[data-test="flow-step-function"]').exists()).toBe(true);
+      wrapper = await mountPicker();
+      await searchInput().setValue("vrl");
+      expect(cards()).toHaveLength(1);
+      expect(page().find('[data-test="flow-step-function"]').exists()).toBe(true);
     });
 
     it("matches multiple items on a shared term", async () => {
-      wrapper = mountPicker();
-      await searchInput(wrapper).setValue("o");
-      expect(cards(wrapper).length).toBeGreaterThan(1);
+      wrapper = await mountPicker();
+      await searchInput().setValue("o");
+      expect(cards().length).toBeGreaterThan(1);
     });
 
     it("trims whitespace-only input and treats it as no query", async () => {
-      wrapper = mountPicker();
-      await searchInput(wrapper).setValue("   ");
-      expect(cards(wrapper)).toHaveLength(3);
+      wrapper = await mountPicker();
+      await searchInput().setValue("   ");
+      expect(cards()).toHaveLength(3);
     });
 
     it("trims a padded query before matching", async () => {
-      wrapper = mountPicker();
-      await searchInput(wrapper).setValue("  condition  ");
-      expect(cards(wrapper)).toHaveLength(1);
-      expect(wrapper.find('[data-test="flow-step-condition"]').exists()).toBe(true);
+      wrapper = await mountPicker();
+      await searchInput().setValue("  condition  ");
+      expect(cards()).toHaveLength(1);
+      expect(page().find('[data-test="flow-step-condition"]').exists()).toBe(true);
     });
 
     it("shows the empty state when nothing matches", async () => {
-      wrapper = mountPicker();
-      await searchInput(wrapper).setValue("zzz-nothing");
-      expect(cards(wrapper)).toHaveLength(0);
-      expect(wrapper.text()).toContain("No matches");
+      wrapper = await mountPicker();
+      await searchInput().setValue("zzz-nothing");
+      expect(cards()).toHaveLength(0);
+      expect(page().text()).toContain("No matches");
     });
 
     it("shows a custom noMatchText when nothing matches", async () => {
-      wrapper = mountPicker({ noMatchText: "Nothing Found" });
-      await searchInput(wrapper).setValue("zzz-nothing");
-      expect(wrapper.text()).toContain("Nothing Found");
+      wrapper = await mountPicker({ noMatchText: "Nothing Found" });
+      await searchInput().setValue("zzz-nothing");
+      expect(page().text()).toContain("Nothing Found");
     });
 
     it("tolerates items with missing title / description while filtering", async () => {
-      wrapper = mountPicker({
+      wrapper = await mountPicker({
         items: [{ key: "blank" } as any, { key: "keep", title: "Keep Me" }],
       });
-      await searchInput(wrapper).setValue("keep");
-      expect(cards(wrapper)).toHaveLength(1);
-      expect(wrapper.find('[data-test="flow-step-keep"]').exists()).toBe(true);
+      await searchInput().setValue("keep");
+      expect(cards()).toHaveLength(1);
+      expect(page().find('[data-test="flow-step-keep"]').exists()).toBe(true);
     });
 
     it("restores every card when the query is cleared", async () => {
-      wrapper = mountPicker();
-      await searchInput(wrapper).setValue("function");
-      expect(cards(wrapper)).toHaveLength(1);
-      await searchInput(wrapper).setValue("");
-      expect(cards(wrapper)).toHaveLength(3);
+      wrapper = await mountPicker();
+      await searchInput().setValue("function");
+      expect(cards()).toHaveLength(1);
+      await searchInput().setValue("");
+      expect(cards()).toHaveLength(3);
     });
   });
 
   describe("search input props", () => {
-    it("uses the default placeholder and testPrefix-derived data-test", () => {
-      wrapper = mountPicker();
+    it("uses the default placeholder and testPrefix-derived data-test", async () => {
+      wrapper = await mountPicker();
       const search = wrapper.findComponent({ name: "OSearchInput" });
       // Defaults now come from the locale rather than a hardcoded English
       // string — asserted against the key so a copy change doesn't break this,
@@ -236,11 +236,11 @@ describe("StepPickerDialog", () => {
       expect(search.props("placeholder")).toBe(expected);
       expect(expected).not.toBe("common.search");
       expect(search.props("clearable")).toBe(true);
-      expect(wrapper.find('[data-test="flow-step-search"]').exists()).toBe(true);
+      expect(page().find('[data-test="flow-step-search"]').exists()).toBe(true);
     });
 
-    it("honours a custom searchPlaceholder", () => {
-      wrapper = mountPicker({ searchPlaceholder: "Search Steps" });
+    it("honours a custom searchPlaceholder", async () => {
+      wrapper = await mountPicker({ searchPlaceholder: "Search Steps" });
       expect(wrapper.findComponent({ name: "OSearchInput" }).props("placeholder")).toBe(
         "Search Steps",
       );
@@ -249,8 +249,8 @@ describe("StepPickerDialog", () => {
 
   describe("emits", () => {
     it("emits `pick` with the whole item (extra fields echoed back) when a card is clicked", async () => {
-      wrapper = mountPicker();
-      await wrapper.find('[data-test="flow-step-destination"]').trigger("click");
+      wrapper = await mountPicker();
+      await page().find('[data-test="flow-step-destination"]').trigger("click");
       const picked = wrapper.emitted("pick");
       expect(picked).toHaveLength(1);
       expect(picked![0][0]).toMatchObject({
@@ -261,46 +261,76 @@ describe("StepPickerDialog", () => {
     });
 
     it("emits `pick` with the filtered item after a search", async () => {
-      wrapper = mountPicker();
-      await searchInput(wrapper).setValue("condition");
-      await wrapper.find(".flow-step-card").trigger("click");
+      wrapper = await mountPicker();
+      await searchInput().setValue("condition");
+      await page().find(".flow-step-card").trigger("click");
       expect((wrapper.emitted("pick")![0][0] as any).key).toBe("condition");
     });
 
     it("does not emit `close` when a card is picked", async () => {
-      wrapper = mountPicker();
-      await wrapper.find('[data-test="flow-step-condition"]').trigger("click");
+      wrapper = await mountPicker();
+      await page().find('[data-test="flow-step-condition"]').trigger("click");
       expect(wrapper.emitted("close")).toBeUndefined();
     });
 
     it("emits `close` when the backdrop is clicked", async () => {
-      wrapper = mountPicker();
-      await backdrop(wrapper).trigger("click");
+      wrapper = await mountPicker();
+      await backdrop().trigger("click");
       expect(wrapper.emitted("close")).toHaveLength(1);
     });
 
     it("does NOT emit `close` when the click is inside the panel", async () => {
-      wrapper = mountPicker();
-      await panel(wrapper).trigger("click");
+      wrapper = await mountPicker();
+      await panel().trigger("click");
       expect(wrapper.emitted("close")).toBeUndefined();
     });
   });
 
   describe("reactivity to the items prop", () => {
     it("re-renders when items are replaced", async () => {
-      wrapper = mountPicker();
-      expect(cards(wrapper)).toHaveLength(3);
+      wrapper = await mountPicker();
+      expect(cards()).toHaveLength(3);
       await wrapper.setProps({ items: [{ key: "only", title: "Only One" }] });
-      expect(cards(wrapper)).toHaveLength(1);
-      expect(wrapper.text()).toContain("Only One");
+      expect(cards()).toHaveLength(1);
+      expect(page().text()).toContain("Only One");
     });
 
     it("keeps the active query applied against the new items", async () => {
-      wrapper = mountPicker();
-      await searchInput(wrapper).setValue("function");
+      wrapper = await mountPicker();
+      await searchInput().setValue("function");
       await wrapper.setProps({ items: [{ key: "only", title: "Only One" }] });
-      expect(cards(wrapper)).toHaveLength(0);
-      expect(wrapper.text()).toContain("No matches");
+      expect(cards()).toHaveLength(0);
+      expect(page().text()).toContain("No matches");
+    });
+  });
+
+  describe("modal behaviour", () => {
+    it("is a named modal dialog that focuses the search and hands focus back when it closes", async () => {
+      const opener = document.body.appendChild(document.createElement("button"));
+      opener.focus();
+      wrapper = mount(StepPickerDialog as any, {
+        props: { items },
+        global: { plugins: [i18n, store] },
+        attachTo: document.body,
+      });
+      await flushPromises();
+      const dialog = document.querySelector<HTMLElement>('[data-test="flow-step-dialog"]')!;
+      expect(dialog.getAttribute("role")).toBe("dialog");
+      const name = document.getElementById(dialog.getAttribute("aria-labelledby")!);
+      expect(name?.textContent).toBe("Add step");
+      expect(document.activeElement).toBe(dialog.querySelector("input"));
+
+      // The focus trap: focus sent outside comes straight back.
+      opener.focus();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+
+      dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(wrapper.emitted("close")).toHaveLength(1);
+
+      wrapper.unmount();
+      wrapper = null;
+      await vi.waitFor(() => expect(document.activeElement).toBe(opener));
+      opener.remove();
     });
   });
 });

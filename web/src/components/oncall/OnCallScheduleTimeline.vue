@@ -143,6 +143,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @action="(id) => (id === 'presets' ? emit('presets') : emit('add'))"
     />
 
+    <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events -- a component event that moves the time marker with the pointer; the lanes and axis already state every shift time -->
     <OScheduleTimeline
       v-else
       lane-headers

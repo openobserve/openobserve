@@ -52,6 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
         <textarea
           v-model="jsonString"
+          :aria-label="t('synthetics.locations.importJsonLabel')"
           class="rounded-default border-input-border bg-input-bg min-h-0 w-full flex-1 resize-none border p-3 font-mono text-sm"
           :placeholder="t('synthetics.locations.importPlaceholder')"
           data-test="synthetics-locations-import-json-input"
@@ -69,6 +70,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <input
             ref="fileInputRef"
             type="file"
+            :aria-label="t('synthetics.locations.uploadFile')"
             accept=".json"
             class="hidden"
             @change="handleFileChange"

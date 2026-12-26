@@ -180,7 +180,7 @@ describe("buildRoleModules - assistant groups", () => {
     expect(LLM.map(groupOf)).toEqual(LLM.map(() => "llmObservability"));
     expect(GROUP_ORDER_V2.indexOf("assistant")).toBe(GROUP_ORDER_V2.indexOf("alerting") + 1);
     expect(GROUP_ORDER_V2.indexOf("assistant")).toBeLessThan(GROUP_ORDER_V2.indexOf("access"));
-    expect(Object.keys(MODULE_COPY).sort()).toEqual([...ASSISTANT].sort());
+    expect(Object.keys(MODULE_COPY).sort()).toEqual([...ASSISTANT, "autoobserve"].sort());
   });
 
   it("starts the order with Data and keeps Fleet before Access", () => {

@@ -1514,6 +1514,7 @@ mod tests {
             action: ActionKind::Investigate,
             signal_at: 1,
             peers: Vec::new(),
+            details: std::collections::BTreeMap::new(),
         };
         let e = port.start(&request).await.unwrap_err();
         // ENT defaults incidents on; then the request passes the gate into the incident path.

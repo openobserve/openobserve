@@ -149,6 +149,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             {{ dayLabel(group) }} · {{ group.entries.length }}
           </h3>
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the row click is a mouse shortcut; the re-run buttons inside do the same by keyboard -->
           <div
             v-for="entry in group.entries"
             :key="entry.id"

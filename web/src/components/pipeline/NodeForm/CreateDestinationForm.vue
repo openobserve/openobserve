@@ -43,6 +43,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   aria-required="true"
                   :aria-label="t('alert_destinations.selectDestinationType')"
                 >
+                  <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -- the bound tabindex is the group's roving tab stop -->
                   <div
                     v-for="(destType, index) in destinationTypes"
                     :key="destType.value"

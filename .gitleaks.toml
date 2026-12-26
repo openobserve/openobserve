@@ -53,3 +53,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^web/src/components/ingestion/(networking|setupCard/content)/(?i:gnmi|redfish|snmp|postgres)\.spec\.ts$''']
 regexes = ['''token: "(dGVzdEB0b2tlbg==|ZGV2QGFjbWUuaW86c2VjcmV0)"''']
+
+[[allowlists]]
+description = "Keyboard shortcut names in the table header that match generic-api-key"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^web/src/lib/core/Table/sub-components/OTableHeader\.vue$''']
+regexes = ['''"aria-keyshortcuts": "Shift\+ArrowLeft Shift\+ArrowRight"''']

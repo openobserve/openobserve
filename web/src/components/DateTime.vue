@@ -92,6 +92,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           /></template>
         </OButton>
       </template>
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only watches keys and pastes aimed at the picker's own fields and buttons -->
       <div
         id="date-time-menu"
         class="date-time-dialog z-10001 flex max-h-[calc(var(--reka-popper-available-height,37.5rem)-0.75rem)] max-w-[calc(100vw-1rem)] flex-col max-sm:overflow-y-auto"
@@ -181,6 +182,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="bg-surface-panel border-border-default relative col-span-1 col-start-1 row-span-2 row-start-1 border-e max-sm:static max-sm:order-1 max-sm:border-e-0 max-sm:border-b"
             data-test="date-time-rail-frame"
           >
+            <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events -- the rail emits hover on focus as well -->
             <DateTimeRail
               :recent="recentRailItems"
               :calendar="calendarRailItems"

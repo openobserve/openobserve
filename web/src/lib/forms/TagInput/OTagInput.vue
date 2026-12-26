@@ -28,6 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <label
         v-if="label"
+        :for="fieldId"
         data-test="tag-input-label"
         class="group-focus-within:text-theme-accent pointer-events-none absolute top-4 left-3 -ms-1 origin-top-left bg-transparent px-1 text-base transition-all duration-300 ease-[cubic-bezier(0.25,0.8,0.5,1)]"
         :class="
@@ -64,6 +65,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OTag>
         <input
           v-bind="controlAttrs"
+          :id="fieldId"
           data-test="tag-input-field"
           ref="inputRef"
           v-model="inputValue"
@@ -88,7 +90,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { ref, computed, useAttrs } from "vue";
+import { ref, computed, useAttrs, useId } from "vue";
 import { splitControlAttrs } from "@/lib/forms/controlAttrs";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -106,6 +108,8 @@ interface Props {
   modelValue: string[];
   placeholder?: I18nText;
   label?: I18nText;
+  /** Id of the text field, for a label rendered by the caller. */
+  inputId?: string;
   /** Case-insensitive substring — tags containing it get a highlight ring (search-match affordance). */
   highlightQuery?: string;
   disabled?: boolean;
@@ -118,6 +122,9 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   label: raw(""),
 });
+
+const autoId = useId();
+const fieldId = computed(() => props.inputId ?? autoId);
 
 const hasContent = computed(() => props.modelValue.length > 0 || inputValue.value.length > 0);
 

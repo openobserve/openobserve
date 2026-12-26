@@ -46,6 +46,22 @@ describe("OToast", () => {
     expect(document.body.textContent).toContain("Body text");
   });
 
+  it("pauses its countdown while focus is inside", async () => {
+    mountToast({ id: "1", open: true, message: "Saved", timeout: 5000 });
+    await vueNextTick();
+    const bar = document.body.querySelector<HTMLElement>('[style*="animation-play-state"]')!;
+    const close = document.body.querySelector<HTMLElement>("button")!;
+    expect(bar.style.animationPlayState).toBe("running");
+
+    close.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await vueNextTick();
+    expect(bar.style.animationPlayState).toBe("paused");
+
+    close.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await vueNextTick();
+    expect(bar.style.animationPlayState).toBe("running");
+  });
+
   it("renders success icon for success variant", async () => {
     mountToast({ id: "1", open: true, message: "Done", variant: "success" });
     await vueNextTick();

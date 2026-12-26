@@ -728,6 +728,37 @@ describe("OTable", () => {
   // ── Exposed API ─────────────────────────────────────────────
 
   describe("exposed hasResizedColumns", () => {
+    it("resizes a column with Shift and an arrow key on its sort button", async () => {
+      wrapper = mount(OTable, {
+        props: { data: makeRows(3), columns: makeColumns(), enableColumnResize: true },
+      });
+      const trigger = wrapper.get(
+        '[data-test="o2-table-th-name"] [data-test="o2-table-th-sort-trigger"]',
+      );
+      expect(trigger.attributes("aria-keyshortcuts")).toBe("Shift+ArrowLeft Shift+ArrowRight");
+      const size = () => (wrapper.vm as any).table.getColumn("name").getSize();
+      await trigger.trigger("keydown", { key: "ArrowRight" });
+      expect(wrapper.vm.hasResizedColumns).toBe(false);
+      await trigger.trigger("keydown", { key: "ArrowRight", shiftKey: true });
+      const grown = size();
+      await trigger.trigger("keydown", { key: "ArrowLeft", shiftKey: true });
+      expect(size()).toBe(grown - 16);
+    });
+
+    it("gives a column without a sort button a focusable resize handle", async () => {
+      const columns = makeColumns().map((column) => ({ ...column, sortable: false }));
+      wrapper = mount(OTable, {
+        props: { data: makeRows(3), columns, enableColumnResize: true },
+      });
+      const handle = wrapper.get('[data-test="o2-table-th-name"] [role="separator"]');
+      expect(handle.attributes("tabindex")).toBe("0");
+      expect(Number(handle.attributes("aria-valuemax"))).toBeGreaterThanOrEqual(
+        Number(handle.attributes("aria-valuenow")),
+      );
+      await handle.trigger("keydown", { key: "ArrowRight", shiftKey: true });
+      expect(wrapper.vm.hasResizedColumns).toBe(true);
+    });
+
     it("should expose false until a column is resized, then true", async () => {
       wrapper = mount(OTable, {
         props: {
