@@ -1485,7 +1485,36 @@
         "openAllowlists": "開啟允許清單"
       },
       "otherSourceOnly": "僅其他來源",
-      "otherSourceOnlyHint": "為 {logsource} 撰寫。它只因共用欄位名稱才能在你的資料流上編譯，因此不計為可安裝。"
+      "otherSourceOnlyHint": "為 {logsource} 撰寫。它只因共用欄位名稱才能在你的資料流上編譯，因此不計為可安裝。",
+      "version": {
+        "version": "版本",
+        "number": "v{version}",
+        "license": "授權",
+        "source": "來源",
+        "badge": {
+          "update": "有可用更新",
+          "edited": "已編輯",
+          "deprecated": "已淘汰"
+        },
+        "review": "檢視更新",
+        "reviewTitle": "檢視規則更新",
+        "updateDetection": "{stream} 上的偵測執行 v{from}；v{to} 已可用。",
+        "deprecatedDetection": "此規則已淘汰。{stream} 上的偵測會繼續執行，直到你將其移除。",
+        "installedVersion": "已安裝：v{version}",
+        "latestVersion": "最新：v{version}",
+        "update": "更新偵測",
+        "fork": "將 v{version} 安裝為新偵測",
+        "forkHint": "你編輯過的偵測維持不變。版本 {version} 會以獨立偵測安裝在旁邊。",
+        "openReplacement": "開啟替代規則",
+        "updated": "{name} 現在執行 v{version}",
+        "updateFailed": "無法更新偵測",
+        "loadError": "無法載入更新",
+        "folded": "{n} 行未變更 | {n} 行未變更",
+        "addedLine": "已新增：",
+        "removedLine": "已移除：",
+        "attribution": "規則作者：{author}",
+        "attributionLicensed": "規則作者：{author} · {license}"
+      }
     },
     "entities": {
       "title": "實體",
@@ -1825,7 +1854,7 @@
         "added": "已新增 {n} 個指標至 {table} | 已新增 {n} 個指標至 {table}",
         "importedSkipped": "已新增 {n} 個指標至 {table}；略過 {skipped} 列非指標的資料 | 已新增 {n} 個指標至 {table}；略過 {skipped} 列非指標的資料",
         "saveFailed": "無法儲存指標",
-        "feedReadOnly": "{table} 會從情報來源更新，無法接受新增的資料列。請選擇其他清單。",
+        "feedReadOnly": "{table} 由 URL 填入，無法新增資料列。請選擇其他清單；排程來源請在「情資來源」分頁中設定。",
         "importTitle": "從 CSV 匯入指標",
         "importSubtitle": "需要一個指標欄位；類型、嚴重度、來源與到期時間為選填。",
         "importSubmit": "匯入",
@@ -1872,7 +1901,116 @@
       },
       "partialChecked": "結果不完整：已檢查 {total} 個指標中的 {checked} 個。其餘指標的計數可能偏低。",
       "partialCapped": "結果不完整：已檢查 {total} 個指標中的 {checked} 個。掃描在 {n} 個查詢處停止；嚴重程度最低的指標未被檢查。",
-      "inText": "{column}（文字中）"
+      "inText": "{column}（文字中）",
+      "feeds": {
+        "tab": "情資來源",
+        "add": "新增情資來源",
+        "edit": "編輯",
+        "delete": "刪除",
+        "enable": "啟用",
+        "disable": "停用",
+        "syncNow": "立即同步",
+        "syncDisabled": "請先啟用情資來源再同步",
+        "syncQueued": "{name} 即將同步。",
+        "syncRunning": "{name} 正在同步，請在完成後重試。",
+        "syncFailed": "無法開始同步。",
+        "enabled": "已啟用 {name}。",
+        "disabled": "已暫停 {name}。",
+        "saved": "已儲存 {name}。",
+        "saveFailed": "無法儲存情資來源。",
+        "forbidden": "變更情資來源需要 Security 作者權限。",
+        "deleteTitle": "刪除情資來源？",
+        "deleteMessage": "將移除 {name} 及其儲存的指標。此動作無法復原。",
+        "deleted": "已刪除 {name}。",
+        "deleteFailed": "無法刪除情資來源。",
+        "loadFailed": "無法載入情資來源。",
+        "retry": "重試",
+        "search": "搜尋情資來源",
+        "empty": "尚無情資來源",
+        "emptyHint": "新增 {examples} 等來源，伺服器會依排程更新。",
+        "noMatch": "沒有符合搜尋的情資來源",
+        "paused": "已暫停",
+        "never": "從未",
+        "warnings": "{n} 則警告 | {n} 則警告",
+        "status": {
+          "never": "尚未同步",
+          "ok": "正常",
+          "warning": "已同步但有警告",
+          "error": "失敗"
+        },
+        "skippedReason": {
+          "invalid": "無效：{n}",
+          "unsupported_type": "不支援的類型：{n}",
+          "complex_pattern": "複雜模式：{n}",
+          "duplicate": "重複：{n}",
+          "over_cap": "超出指標上限：{n}"
+        },
+        "col": {
+          "name": "名稱",
+          "kind": "類型",
+          "status": "狀態",
+          "lastSync": "上次同步",
+          "nextRun": "下次執行",
+          "active": "有效",
+          "activeHint": "情資來源目前持有的指標",
+          "added": "新增",
+          "updated": "更新",
+          "removed": "移除",
+          "removedHint": "上次同步中過期、撤回或撤銷的指標",
+          "lastSyncHint": "上次同步中",
+          "skipped": "略過",
+          "actions": "動作"
+        },
+        "form": {
+          "addTitle": "新增情資來源",
+          "editTitle": "編輯情資來源",
+          "subtitle": "伺服器依排程擷取來源，並讓其指標保持最新。",
+          "save": "儲存",
+          "name": "名稱",
+          "nameRequired": "請輸入名稱。",
+          "nameTaken": "已有同名的情資來源。",
+          "kind": "類型",
+          "url": "URL",
+          "urlHelp": "憑證只會傳送到此 URL 的來源網域。",
+          "urlInvalid": "請輸入 http 或 https URL。",
+          "urlHoldsSecret": "請勿在 URL 中放入密鑰參照，請填寫在憑證中。",
+          "collection": "集合",
+          "collectionHelp": "TAXII 集合的 ID 或標題。當 API 根目錄只有一個可讀取的集合時請留空。",
+          "header": "憑證標頭",
+          "headerNone": "此來源不需要憑證。",
+          "headerInvalid": "這不是有效的標頭名稱。",
+          "headerRequired": "請輸入傳送憑證所用的標頭。",
+          "value": "憑證值",
+          "valueHelp": "組織密鑰的參照，例如 {example}。",
+          "valueRequired": "請輸入密鑰參照，或清空標頭。",
+          "valueNotReference": "請參照組織密鑰，例如 {example}。直接填入金鑰會被拒絕。",
+          "cadence": "間隔（分鐘）",
+          "cadenceHelp": "至少 {min} 分鐘。",
+          "cadenceRange": "請輸入 {min} 到 {max} 之間的整數分鐘。",
+          "jitter": "抖動（分鐘）",
+          "jitterHelp": "每次執行附加的隨機延遲，避免所有情資來源同時觸發。",
+          "jitterRange": "請輸入 0 到 {max} 之間的整數分鐘，最多為間隔的一半。",
+          "confidence": "預設信賴度",
+          "confidenceRange": "請輸入 0 到 100 之間的整數。",
+          "defaultsHelp": "來源未提供時使用。",
+          "severity": "預設嚴重性",
+          "tlp": "預設 TLP",
+          "enabled": "依排程執行"
+        }
+      },
+      "match": {
+        "title": "威脅情報",
+        "none": "沒有清單或來源包含這些值。",
+        "error": "無法讀取威脅情報。",
+        "truncated": "由於記憶體上限，{n} 個指標未參與比對。",
+        "list": "清單",
+        "feed": "來源",
+        "confidence": "信賴度 {n}",
+        "tlp": "TLP {level}",
+        "firstSeen": "首次發現",
+        "lastSeen": "最近發現",
+        "seenAs": "以 {value} 出現"
+      }
     },
     "sources": {
       "title": "資料來源",
@@ -2007,6 +2145,38 @@
       "indicatorType": "指標類型",
       "severityFilter": "嚴重性篩選",
       "stream": "串流"
+    },
+    "risk": {
+      "column": "風險",
+      "cellHint": "通報視窗內 {points} 分 · {tactics} 個戰術 · {sources} 個來源",
+      "tab": "風險",
+      "points": "+{n}",
+      "reason": {
+        "privileged": "特權或關鍵實體",
+        "externalGrant": "來自外部位址的管理員授權",
+        "intel": "威脅情資比對"
+      },
+      "rule": {
+        "score": "視窗內風險 {value} 分（門檻 {threshold}）",
+        "tactics": "{value} 個 ATT&CK 戰術（門檻 {threshold}）：{items}",
+        "sources": "{value} 個安全來源（門檻 {threshold}）：{items}"
+      },
+      "reasons": {
+        "title": "風險原因",
+        "entity": "{entity} 的風險通報",
+        "score": "分數 {score}"
+      },
+      "history": {
+        "window": "通報視窗內 {points} 分、{tactics} 個戰術和 {sources} 個來源",
+        "lastNotable": "最近通報",
+        "partial": "部分風險貢獻無法讀取。",
+        "error": "無法載入風險歷程。",
+        "empty": "過去 {n} 天內沒有偵測增加風險。",
+        "notable": "通報"
+      },
+      "timeline": {
+        "notable": "{entity} 的風險通報"
+      }
     }
   }
 }

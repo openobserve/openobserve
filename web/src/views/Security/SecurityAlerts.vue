@@ -33,6 +33,7 @@ import SecurityRecordDrawer, {
   type RecordTab,
 } from "@/components/security/SecurityRecordDrawer.vue";
 import SecurityKeyValues, { type KeyValueRow } from "@/components/security/SecurityKeyValues.vue";
+import SecurityIntelMatchPanel from "@/components/security/SecurityIntelMatchPanel.vue";
 import SecurityNotices, { type SecurityNotice } from "@/components/security/SecurityNotices.vue";
 import SecurityAccessLock from "@/components/security/SecurityAccessLock.vue";
 import { failedRequests, viewDenial, type AccessDenial } from "@/composables/useAccessStore";
@@ -1468,6 +1469,7 @@ onUnmounted(() => {
           </h3>
           <SecurityKeyValues :rows="rowFields" data-test="security-alerts-drawer-why" />
         </section>
+        <SecurityIntelMatchPanel :org="orgId" :row="selected.row" />
         <section v-if="selected.techniques.length" class="flex flex-col gap-1.5">
           <h3 class="text-text-secondary text-xs font-semibold tracking-wide uppercase">
             {{ t("siem.drawer.attack") }}

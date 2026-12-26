@@ -1485,7 +1485,36 @@
         "openAllowlists": "Mở danh sách cho phép"
       },
       "otherSourceOnly": "Chỉ nguồn khác",
-      "otherSourceOnlyHint": "Được viết cho {logsource}. Nó chỉ biên dịch trên luồng của bạn nhờ tên trường dùng chung, nên không được tính là sẵn sàng cài đặt."
+      "otherSourceOnlyHint": "Được viết cho {logsource}. Nó chỉ biên dịch trên luồng của bạn nhờ tên trường dùng chung, nên không được tính là sẵn sàng cài đặt.",
+      "version": {
+        "version": "Phiên bản",
+        "number": "v{version}",
+        "license": "Giấy phép",
+        "source": "Nguồn",
+        "badge": {
+          "update": "Có bản cập nhật",
+          "edited": "Đã chỉnh sửa",
+          "deprecated": "Đã ngừng dùng"
+        },
+        "review": "Xem bản cập nhật",
+        "reviewTitle": "Xem bản cập nhật quy tắc",
+        "updateDetection": "Phát hiện trên {stream} đang chạy v{from}; đã có v{to}.",
+        "deprecatedDetection": "Quy tắc này đã ngừng dùng. Phát hiện trên {stream} vẫn chạy cho đến khi bạn xóa nó.",
+        "installedVersion": "Đã cài: v{version}",
+        "latestVersion": "Mới nhất: v{version}",
+        "update": "Cập nhật phát hiện",
+        "fork": "Cài v{version} thành phát hiện mới",
+        "forkHint": "Phát hiện bạn đã chỉnh sửa vẫn giữ nguyên. Phiên bản {version} được cài bên cạnh như một phát hiện riêng.",
+        "openReplacement": "Mở quy tắc thay thế",
+        "updated": "{name} hiện chạy v{version}",
+        "updateFailed": "Không thể cập nhật phát hiện",
+        "loadError": "Không thể tải bản cập nhật",
+        "folded": "{n} dòng không đổi | {n} dòng không đổi",
+        "addedLine": "Đã thêm:",
+        "removedLine": "Đã xóa:",
+        "attribution": "Quy tắc của {author}",
+        "attributionLicensed": "Quy tắc của {author} · {license}"
+      }
     },
     "entities": {
       "title": "Thực thể",
@@ -1825,7 +1854,7 @@
         "added": "Đã thêm {n} chỉ báo vào {table} | Đã thêm {n} chỉ báo vào {table}",
         "importedSkipped": "Đã thêm {n} chỉ báo vào {table}; bỏ qua {skipped} hàng không phải là chỉ báo | Đã thêm {n} chỉ báo vào {table}; bỏ qua {skipped} hàng không phải là chỉ báo",
         "saveFailed": "Không thể lưu các chỉ báo",
-        "feedReadOnly": "{table} được làm mới từ feed và không thể nhận thêm hàng. Hãy chọn danh sách khác.",
+        "feedReadOnly": "{table} được nạp từ một URL và không nhận hàng thêm vào. Hãy chọn danh sách khác; nguồn theo lịch được thiết lập trên tab Nguồn cấp.",
         "importTitle": "Nhập chỉ báo từ CSV",
         "importSubtitle": "Cần có cột chỉ báo; loại, mức độ nghiêm trọng, nguồn và ngày hết hạn là tùy chọn.",
         "importSubmit": "Nhập",
@@ -1872,7 +1901,116 @@
       },
       "partialChecked": "Kết quả một phần: đã kiểm tra {checked} trên {total} chỉ báo. Số liệu của phần còn lại có thể thấp hơn thực tế.",
       "partialCapped": "Kết quả một phần: đã kiểm tra {checked} trên {total} chỉ báo. Lượt quét dừng ở {n} truy vấn; các chỉ báo ít nghiêm trọng nhất chưa được kiểm tra.",
-      "inText": "{column} (trong văn bản)"
+      "inText": "{column} (trong văn bản)",
+      "feeds": {
+        "tab": "Nguồn cấp",
+        "add": "Thêm nguồn cấp",
+        "edit": "Sửa",
+        "delete": "Xóa",
+        "enable": "Bật",
+        "disable": "Tắt",
+        "syncNow": "Đồng bộ ngay",
+        "syncDisabled": "Bật nguồn cấp để đồng bộ",
+        "syncQueued": "{name} sẽ được đồng bộ trong giây lát.",
+        "syncRunning": "{name} đang được đồng bộ. Hãy thử lại khi hoàn tất.",
+        "syncFailed": "Không thể bắt đầu đồng bộ.",
+        "enabled": "Đã bật {name}.",
+        "disabled": "Đã tạm dừng {name}.",
+        "saved": "Đã lưu {name}.",
+        "saveFailed": "Không thể lưu nguồn cấp.",
+        "forbidden": "Thay đổi nguồn cấp cần quyền tác giả Security.",
+        "deleteTitle": "Xóa nguồn cấp?",
+        "deleteMessage": "{name} và các chỉ báo đã lưu sẽ bị xóa. Không thể hoàn tác thao tác này.",
+        "deleted": "Đã xóa {name}.",
+        "deleteFailed": "Không thể xóa nguồn cấp.",
+        "loadFailed": "Không thể tải các nguồn cấp.",
+        "retry": "Thử lại",
+        "search": "Tìm nguồn cấp",
+        "empty": "Chưa có nguồn cấp",
+        "emptyHint": "Thêm một nguồn như {examples}, máy chủ sẽ làm mới nó theo lịch.",
+        "noMatch": "Không có nguồn cấp nào khớp với tìm kiếm",
+        "paused": "Đã tạm dừng",
+        "never": "Chưa bao giờ",
+        "warnings": "{n} cảnh báo | {n} cảnh báo",
+        "status": {
+          "never": "Chưa đồng bộ",
+          "ok": "Bình thường",
+          "warning": "Đã đồng bộ, có cảnh báo",
+          "error": "Thất bại"
+        },
+        "skippedReason": {
+          "invalid": "Không hợp lệ: {n}",
+          "unsupported_type": "Loại không hỗ trợ: {n}",
+          "complex_pattern": "Mẫu phức tạp: {n}",
+          "duplicate": "Trùng lặp: {n}",
+          "over_cap": "Vượt giới hạn chỉ báo: {n}"
+        },
+        "col": {
+          "name": "Tên",
+          "kind": "Loại",
+          "status": "Trạng thái",
+          "lastSync": "Đồng bộ gần nhất",
+          "nextRun": "Lần chạy tiếp",
+          "active": "Đang hiệu lực",
+          "activeHint": "Các chỉ báo nguồn cấp đang giữ",
+          "added": "Đã thêm",
+          "updated": "Đã cập nhật",
+          "removed": "Đã loại",
+          "removedHint": "Hết hạn, bị rút hoặc bị thu hồi trong lần đồng bộ gần nhất",
+          "lastSyncHint": "Trong lần đồng bộ gần nhất",
+          "skipped": "Bỏ qua",
+          "actions": "Thao tác"
+        },
+        "form": {
+          "addTitle": "Thêm nguồn cấp",
+          "editTitle": "Sửa nguồn cấp",
+          "subtitle": "Máy chủ lấy nguồn theo lịch và giữ các chỉ báo luôn cập nhật.",
+          "save": "Lưu",
+          "name": "Tên",
+          "nameRequired": "Nhập tên.",
+          "nameTaken": "Đã có nguồn cấp khác dùng tên này.",
+          "kind": "Loại",
+          "url": "URL",
+          "urlHelp": "Thông tin xác thực chỉ được gửi tới origin của URL này.",
+          "urlInvalid": "Nhập URL http hoặc https.",
+          "urlHoldsSecret": "Đừng đặt tham chiếu bí mật trong URL; hãy đặt chúng trong thông tin xác thực.",
+          "collection": "Bộ sưu tập",
+          "collectionHelp": "ID hoặc tiêu đề của bộ sưu tập TAXII. Để trống khi API root chỉ có một bộ sưu tập đọc được.",
+          "header": "Header thông tin xác thực",
+          "headerNone": "Nguồn này không cần thông tin xác thực.",
+          "headerInvalid": "Đây không phải tên header hợp lệ.",
+          "headerRequired": "Nhập header dùng để gửi thông tin xác thực.",
+          "value": "Giá trị thông tin xác thực",
+          "valueHelp": "Tham chiếu tới một bí mật của tổ chức, ví dụ {example}.",
+          "valueRequired": "Nhập tham chiếu bí mật hoặc xóa header.",
+          "valueNotReference": "Hãy tham chiếu một bí mật của tổ chức, ví dụ {example}. Khóa nhập trực tiếp sẽ bị từ chối.",
+          "cadence": "Chu kỳ (phút)",
+          "cadenceHelp": "Ít nhất {min} phút.",
+          "cadenceRange": "Nhập số phút nguyên từ {min} đến {max}.",
+          "jitter": "Độ lệch (phút)",
+          "jitterHelp": "Độ trễ ngẫu nhiên cộng vào mỗi lần chạy để các nguồn cấp không chạy cùng lúc.",
+          "jitterRange": "Nhập số phút nguyên từ 0 đến {max}, tối đa một nửa chu kỳ.",
+          "confidence": "Độ tin cậy mặc định",
+          "confidenceRange": "Nhập số nguyên từ 0 đến 100.",
+          "defaultsHelp": "Dùng khi nguồn không cung cấp giá trị.",
+          "severity": "Mức độ nghiêm trọng mặc định",
+          "tlp": "TLP mặc định",
+          "enabled": "Chạy theo lịch"
+        }
+      },
+      "match": {
+        "title": "Thông tin mối đe dọa",
+        "none": "Không có danh sách hoặc nguồn cấp nào chứa các giá trị này.",
+        "error": "Không thể đọc thông tin mối đe dọa.",
+        "truncated": "{n} chỉ báo bị loại khỏi việc đối chiếu do giới hạn bộ nhớ.",
+        "list": "Danh sách",
+        "feed": "Nguồn cấp",
+        "confidence": "Độ tin cậy {n}",
+        "tlp": "TLP {level}",
+        "firstSeen": "Thấy lần đầu",
+        "lastSeen": "Thấy lần cuối",
+        "seenAs": "Thấy dưới dạng {value}"
+      }
     },
     "sources": {
       "title": "Nguồn dữ liệu",
@@ -2007,6 +2145,38 @@
       "indicatorType": "Loại chỉ báo",
       "severityFilter": "Bộ lọc mức độ nghiêm trọng",
       "stream": "Stream"
+    },
+    "risk": {
+      "column": "Rủi ro",
+      "cellHint": "{points} điểm trong cửa sổ notable · {tactics} chiến thuật · {sources} nguồn",
+      "tab": "Rủi ro",
+      "points": "+{n}",
+      "reason": {
+        "privileged": "Thực thể đặc quyền hoặc quan trọng",
+        "externalGrant": "Cấp quyền quản trị từ địa chỉ bên ngoài",
+        "intel": "Khớp thông tin tình báo mối đe dọa"
+      },
+      "rule": {
+        "score": "{value} điểm rủi ro trong cửa sổ (ngưỡng {threshold})",
+        "tactics": "{value} chiến thuật ATT&CK (ngưỡng {threshold}): {items}",
+        "sources": "{value} nguồn bảo mật (ngưỡng {threshold}): {items}"
+      },
+      "reasons": {
+        "title": "Lý do rủi ro",
+        "entity": "Notable rủi ro trên {entity}",
+        "score": "Điểm {score}"
+      },
+      "history": {
+        "window": "{points} điểm, {tactics} chiến thuật và {sources} nguồn trong các cửa sổ notable",
+        "lastNotable": "Notable gần nhất",
+        "partial": "Không đọc được một số đóng góp rủi ro.",
+        "error": "Không tải được lịch sử rủi ro.",
+        "empty": "Không có phát hiện nào thêm rủi ro trong {n} ngày qua.",
+        "notable": "Notable"
+      },
+      "timeline": {
+        "notable": "Notable rủi ro trên {entity}"
+      }
     }
   }
 }

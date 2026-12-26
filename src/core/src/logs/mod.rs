@@ -640,6 +640,11 @@ async fn write_logs(
         }
     };
     let stream_settings = infra::schema::unwrap_stream_settings(&schema).unwrap_or_default();
+    // after the pack and before the schema check, so the intel columns join the schema
+    #[cfg(feature = "enterprise")]
+    if crate::threat_intel::reads_stream(stream_settings.security.as_ref()) {
+        crate::threat_intel::tag_rows(org_id, json_data.iter_mut().map(|(_, row)| row));
+    }
     let has_uds = !stream_settings.defined_schema_fields.is_empty();
 
     let mut partition_keys: Vec<StreamPartition> = vec![];

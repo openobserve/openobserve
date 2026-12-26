@@ -98,6 +98,8 @@ import IncidentAutoResolve from "@/components/alerts/IncidentAutoResolve.vue";
 import AutoResolveEntityStatus from "@/components/autoresolve/AutoResolveEntityStatus.vue";
 import AutoResolveUnblockDialog from "@/components/autoresolve/AutoResolveUnblockDialog.vue";
 import SecurityCaseAnalysis from "@/components/security/SecurityCaseAnalysis.vue";
+import SecurityCaseRiskReasons from "@/components/security/SecurityCaseRiskReasons.vue";
+import SecurityIntelMatchPanel from "@/components/security/SecurityIntelMatchPanel.vue";
 import { autoresolveIncidentQuery } from "@/services/autoresolve.queries";
 import { isForbidden, type AutoResolveResponseEntity } from "@/services/autoresolve";
 import {
@@ -1625,7 +1627,7 @@ function linkEventTitle(e: TimelineEntry) {
 /** A run line also counts the digests it folded, in its own plural. */
 function eventTitle(e: TimelineEntry) {
   if (e.kind === "link") return linkEventTitle(e);
-  if (e.response) return t(e.key, e.params);
+  if (e.response || e.fullKey) return t(e.key, e.params);
   const n = Number(e.params.n ?? 1);
   const digests = Number(e.params.digests ?? 0);
   const params = {
@@ -2596,6 +2598,8 @@ onMounted(() => {
             </RouterLink>
           </div>
         </section>
+        <SecurityCaseRiskReasons :entries="events" />
+        <SecurityIntelMatchPanel :org="orgId" :values="shownEntities.map((e) => e.value)" />
         <section class="flex flex-col gap-2">
           <h3 class="text-text-secondary text-xs font-semibold tracking-wide uppercase">
             {{ t("siem.cases.detections") }}

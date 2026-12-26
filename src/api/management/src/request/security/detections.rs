@@ -512,7 +512,7 @@ fn objects(rows: Vec<Value>) -> Vec<config::utils::json::Map<String, Value>> {
 }
 
 /// Refuses a caller who may not update the alert in its folder, as the alert's own route does.
-async fn guard_alert_update(
+pub(super) async fn guard_alert_update(
     org_id: &str,
     user_id: &str,
     alert_id: &str,

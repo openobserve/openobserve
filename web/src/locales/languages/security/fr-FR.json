@@ -1485,7 +1485,36 @@
         "openAllowlists": "Ouvrir les listes d'autorisation"
       },
       "otherSourceOnly": "Autres sources uniquement",
-      "otherSourceOnlyHint": "Écrite pour {logsource}. Elle ne se compile sur vos flux que via des noms de champs partagés, elle n'est donc pas comptée comme prête à installer."
+      "otherSourceOnlyHint": "Écrite pour {logsource}. Elle ne se compile sur vos flux que via des noms de champs partagés, elle n'est donc pas comptée comme prête à installer.",
+      "version": {
+        "version": "Version",
+        "number": "v{version}",
+        "license": "Licence",
+        "source": "Source",
+        "badge": {
+          "update": "Mise à jour disponible",
+          "edited": "Modifiée",
+          "deprecated": "Obsolète"
+        },
+        "review": "Examiner la mise à jour",
+        "reviewTitle": "Examiner la mise à jour de la règle",
+        "updateDetection": "La détection sur {stream} exécute la v{from} ; la v{to} est disponible.",
+        "deprecatedDetection": "Cette règle est obsolète. La détection sur {stream} continue de s'exécuter jusqu'à ce que vous la supprimiez.",
+        "installedVersion": "Installée : v{version}",
+        "latestVersion": "Plus récente : v{version}",
+        "update": "Mettre à jour la détection",
+        "fork": "Installer la v{version} comme nouvelle détection",
+        "forkHint": "Votre détection modifiée reste telle quelle. La version {version} s'installe à côté comme une détection distincte.",
+        "openReplacement": "Ouvrir la règle de remplacement",
+        "updated": "{name} exécute maintenant la v{version}",
+        "updateFailed": "Impossible de mettre à jour la détection",
+        "loadError": "Impossible de charger la mise à jour",
+        "folded": "{n} ligne inchangée | {n} lignes inchangées",
+        "addedLine": "Ajoutée :",
+        "removedLine": "Supprimée :",
+        "attribution": "Règle de {author}",
+        "attributionLicensed": "Règle de {author} · {license}"
+      }
     },
     "entities": {
       "title": "Entités",
@@ -1825,7 +1854,7 @@
         "added": "{n} indicateur ajouté à {table} | {n} indicateurs ajoutés à {table}",
         "importedSkipped": "{n} indicateurs ajoutés à {table} ; {skipped} ligne qui n’était pas un indicateur a été ignorée | {n} indicateurs ajoutés à {table} ; {skipped} lignes qui n’étaient pas des indicateurs ont été ignorées",
         "saveFailed": "Impossible d’enregistrer les indicateurs",
-        "feedReadOnly": "{table} est actualisée depuis un flux et ne peut pas accepter de nouvelles lignes. Choisissez une autre liste.",
+        "feedReadOnly": "{table} est alimentée depuis une URL et n'accepte pas de lignes ajoutées. Choisissez une autre liste ; les sources planifiées se configurent dans l'onglet Flux.",
         "importTitle": "Importer des indicateurs depuis un CSV",
         "importSubtitle": "Nécessite une colonne d’indicateur ; le type, la sévérité, la source et l’expiration sont facultatifs.",
         "importSubmit": "Importer",
@@ -1872,7 +1901,116 @@
       },
       "partialChecked": "Résultat partiel : {checked} indicateurs sur {total} vérifiés. Les totaux pour les autres peuvent être trop bas.",
       "partialCapped": "Résultat partiel : {checked} indicateurs sur {total} vérifiés. Le balayage s'arrête à {n} requêtes ; les indicateurs les moins graves n'ont pas été vérifiés.",
-      "inText": "{column} (dans le texte)"
+      "inText": "{column} (dans le texte)",
+      "feeds": {
+        "tab": "Flux",
+        "add": "Ajouter un flux",
+        "edit": "Modifier",
+        "delete": "Supprimer",
+        "enable": "Activer",
+        "disable": "Désactiver",
+        "syncNow": "Synchroniser maintenant",
+        "syncDisabled": "Activez le flux pour le synchroniser",
+        "syncQueued": "{name} va être synchronisé dans un instant.",
+        "syncRunning": "{name} est déjà en cours de synchronisation. Réessayez une fois terminé.",
+        "syncFailed": "La synchronisation n'a pas pu démarrer.",
+        "enabled": "{name} est activé.",
+        "disabled": "{name} est en pause.",
+        "saved": "{name} enregistré.",
+        "saveFailed": "Le flux n'a pas pu être enregistré.",
+        "forbidden": "La modification des flux nécessite l'autorisation d'auteur Security.",
+        "deleteTitle": "Supprimer le flux ?",
+        "deleteMessage": "{name} et les indicateurs qu'il a stockés sont supprimés. Cette action est irréversible.",
+        "deleted": "{name} supprimé.",
+        "deleteFailed": "Le flux n'a pas pu être supprimé.",
+        "loadFailed": "Impossible de charger les flux.",
+        "retry": "Réessayer",
+        "search": "Rechercher des flux",
+        "empty": "Aucun flux pour l'instant",
+        "emptyHint": "Ajoutez une source comme {examples}, et le serveur l'actualise selon une planification.",
+        "noMatch": "Aucun flux ne correspond à la recherche",
+        "paused": "En pause",
+        "never": "Jamais",
+        "warnings": "{n} avertissement | {n} avertissements",
+        "status": {
+          "never": "Pas encore synchronisé",
+          "ok": "Sain",
+          "warning": "Synchronisé avec avertissements",
+          "error": "Échec"
+        },
+        "skippedReason": {
+          "invalid": "Invalides : {n}",
+          "unsupported_type": "Type non pris en charge : {n}",
+          "complex_pattern": "Motif complexe : {n}",
+          "duplicate": "Doublons : {n}",
+          "over_cap": "Au-delà du plafond d'indicateurs : {n}"
+        },
+        "col": {
+          "name": "Nom",
+          "kind": "Type",
+          "status": "État",
+          "lastSync": "Dernière synchronisation",
+          "nextRun": "Prochaine exécution",
+          "active": "Actifs",
+          "activeHint": "Indicateurs que le flux contient actuellement",
+          "added": "Ajoutés",
+          "updated": "Mis à jour",
+          "removed": "Retirés",
+          "removedHint": "Expirés, retirés ou révoqués lors de la dernière synchronisation",
+          "lastSyncHint": "Lors de la dernière synchronisation",
+          "skipped": "Ignorés",
+          "actions": "Actions"
+        },
+        "form": {
+          "addTitle": "Ajouter un flux",
+          "editTitle": "Modifier le flux",
+          "subtitle": "Le serveur récupère la source selon une planification et maintient ses indicateurs à jour.",
+          "save": "Enregistrer",
+          "name": "Nom",
+          "nameRequired": "Saisissez un nom.",
+          "nameTaken": "Un autre flux porte ce nom.",
+          "kind": "Type",
+          "url": "URL",
+          "urlHelp": "L'identifiant n'est envoyé qu'à l'origine de cette URL.",
+          "urlInvalid": "Saisissez une URL http ou https.",
+          "urlHoldsSecret": "Ne mettez pas de références de secret dans l'URL ; placez-les dans l'identifiant.",
+          "collection": "Collection",
+          "collectionHelp": "L'ID ou le titre de la collection TAXII. Laissez vide si la racine de l'API n'a qu'une seule collection lisible.",
+          "header": "En-tête de l'identifiant",
+          "headerNone": "Cette source ne nécessite aucun identifiant.",
+          "headerInvalid": "Ce nom d'en-tête n'est pas valide.",
+          "headerRequired": "Saisissez l'en-tête dans lequel l'identifiant est envoyé.",
+          "value": "Valeur de l'identifiant",
+          "valueHelp": "Une référence à un secret de l'organisation, par exemple {example}.",
+          "valueRequired": "Saisissez une référence de secret ou videz l'en-tête.",
+          "valueNotReference": "Faites référence à un secret de l'organisation, par exemple {example}. Une clé en clair est refusée.",
+          "cadence": "Intervalle (minutes)",
+          "cadenceHelp": "Au moins {min} minutes.",
+          "cadenceRange": "Saisissez un nombre entier de minutes entre {min} et {max}.",
+          "jitter": "Gigue (minutes)",
+          "jitterHelp": "Un délai aléatoire ajouté à chaque exécution, pour que les flux ne partent pas tous en même temps.",
+          "jitterRange": "Saisissez un nombre entier de minutes entre 0 et {max}, au plus la moitié de l'intervalle.",
+          "confidence": "Confiance par défaut",
+          "confidenceRange": "Saisissez un nombre entier entre 0 et 100.",
+          "defaultsHelp": "Utilisé lorsque la source n'en fournit pas.",
+          "severity": "Gravité par défaut",
+          "tlp": "TLP par défaut",
+          "enabled": "Exécuter selon la planification"
+        }
+      },
+      "match": {
+        "title": "Renseignement sur les menaces",
+        "none": "Aucune liste ni aucun flux ne contient ces valeurs.",
+        "error": "Impossible de lire le renseignement sur les menaces.",
+        "truncated": "{n} indicateurs ont été exclus de la correspondance par le budget mémoire.",
+        "list": "Liste",
+        "feed": "Flux",
+        "confidence": "Confiance {n}",
+        "tlp": "TLP {level}",
+        "firstSeen": "Vu pour la première fois",
+        "lastSeen": "Vu pour la dernière fois",
+        "seenAs": "Vu comme {value}"
+      }
     },
     "sources": {
       "title": "Sources de données",
@@ -2007,6 +2145,38 @@
       "indicatorType": "Type d’indicateur",
       "severityFilter": "Filtre de gravité",
       "stream": "Flux"
+    },
+    "risk": {
+      "column": "Risque",
+      "cellHint": "{points} points dans la fenêtre de notable · {tactics} tactiques · {sources} sources",
+      "tab": "Risque",
+      "points": "+{n}",
+      "reason": {
+        "privileged": "Entité privilégiée ou critique",
+        "externalGrant": "Droits d'administrateur accordés depuis une adresse externe",
+        "intel": "Correspondance de renseignement sur les menaces"
+      },
+      "rule": {
+        "score": "{value} points de risque dans la fenêtre (seuil {threshold})",
+        "tactics": "{value} tactiques ATT&CK (seuil {threshold}) : {items}",
+        "sources": "{value} sources de sécurité (seuil {threshold}) : {items}"
+      },
+      "reasons": {
+        "title": "Raisons du risque",
+        "entity": "Notable de risque sur {entity}",
+        "score": "Score {score}"
+      },
+      "history": {
+        "window": "{points} points, {tactics} tactiques et {sources} sources dans les fenêtres de notable",
+        "lastNotable": "Dernier notable",
+        "partial": "Certaines contributions au risque n'ont pas pu être lues.",
+        "error": "L'historique du risque n'a pas pu être chargé.",
+        "empty": "Aucune détection n'a ajouté de risque au cours des {n} derniers jours.",
+        "notable": "Notable"
+      },
+      "timeline": {
+        "notable": "Notable de risque sur {entity}"
+      }
     }
   }
 }

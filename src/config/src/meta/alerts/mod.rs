@@ -50,6 +50,7 @@ pub mod prom_rule;
 pub mod rca_runs;
 pub mod rca_steering;
 pub mod recovery;
+pub mod risk;
 pub mod state;
 pub mod state_level;
 pub mod tags;

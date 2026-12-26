@@ -2638,12 +2638,22 @@ fn service_route_table() -> Router {
             // Reading a page is Security read, so viewers see indicators without the table grant
             .route("/{org_id}/security/intel/lists/{table}/indicators", post(security::intel_lists::add_indicators).get(security::intel_inventory::list_intel_indicators))
             .route("/{org_id}/security/intel/lists/{table}/indicators/remove", post(security::intel_lists::remove_indicators))
+            // SIEM Phase 1 item 2b: scheduled threat-intel feeds; readers see health, authors manage
+            .route("/{org_id}/security/intel/feeds", get(security::intel_feeds::list_feeds).post(security::intel_feeds::create_feed))
+            .route("/{org_id}/security/intel/feeds/{feed_id}", get(security::intel_feeds::get_feed).put(security::intel_feeds::update_feed).delete(security::intel_feeds::delete_feed))
+            .route("/{org_id}/security/intel/feeds/{feed_id}/sync", post(security::intel_feeds::sync_feed))
+            // SIEM Phase 1 item 2a: intel matching; the lookup is a read with a body, settings are authoring
+            .route("/{org_id}/security/intel/match", post(security::intel_match::lookup))
+            .route("/{org_id}/security/intel/match/settings", get(security::intel_match::get_settings).put(security::intel_match::update_settings))
             // Investigation reads (Security GET); every search runs with the caller's own permissions
             .route("/{org_id}/security/entities", post(security::investigate::list_entities))
             .route("/{org_id}/security/entities/graph", post(security::investigate::get_entity_graph))
             .route("/{org_id}/security/entities/detail", post(security::investigate::get_entity_detail))
             .route("/{org_id}/security/ueba", post(security::investigate::score_users))
             .route("/{org_id}/security/events/search", post(security::investigate::search_events))
+            // SIEM Phase 1 item 1: entity risk; settings writes need Security admin (handler)
+            .route("/{org_id}/security/risk/settings", get(security::risk::get_risk_settings).put(security::risk::update_risk_settings))
+            .route("/{org_id}/security/risk/entities/{kind}/{value}", get(security::risk::get_entity_risk))
             // Built-in OCSF packs: read-only, no org data
             .route("/{org_id}/security/ocsf/packs", get(security::list_ocsf_packs))
             // Security sources: the classifier, the source list and OCSF pack attach/detach
@@ -2665,6 +2675,8 @@ fn service_route_table() -> Router {
             // Detection authoring: edit in place from Sigma, and a scheduler-faithful history preview
             .route("/{org_id}/security/detections/preview", post(security::detections::preview_detection))
             .route("/{org_id}/security/detections/{alert_id}", put(security::detections::update_detection))
+            // SIEM Phase 1 item 3a: a detection against the shipped content; the update is an edit
+            .route("/{org_id}/security/detections/{alert_id}/content", get(security::content::get_detection_content).put(security::content::update_detection_content))
             // Instance-wide native-user auth policy: authored on the meta org, enforced everywhere
             .route("/{org_id}/settings/password_policy", get(organization::password_policy::get_policy).put(organization::password_policy::set_policy))
             // Complexity requirements only: readable by any authenticated user, including one the

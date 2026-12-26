@@ -99,6 +99,8 @@ pub mod stream_utils;
 pub mod synthetics;
 pub mod system_settings;
 pub mod telemetry_advisor;
+#[cfg(feature = "enterprise")]
+pub mod threat_intel;
 pub mod traces;
 #[cfg(feature = "cloud")]
 pub mod trial_quota;

@@ -912,15 +912,16 @@ async function onCreated() {
 
 /** Arriving from Events or Content with a rule already chosen. */
 function openFromQuery() {
-  const { sigma_id: sigmaId, stream, source } = route.query;
+  const { sigma_id: sigmaId, stream, source, name } = route.query;
   if (!sigmaId) return;
   openNew({
     sigmaId: String(sigmaId),
     stream: stream ? String(stream) : undefined,
     source: source ? String(source) : undefined,
+    name: name ? String(name) : undefined,
   });
   // Consumed so a reload does not reopen the dialog.
-  const { sigma_id: _a, stream: _b, source: _c, ...rest } = route.query;
+  const { sigma_id: _a, stream: _b, source: _c, name: _d, ...rest } = route.query;
   void router.replace({ query: rest });
 }
 

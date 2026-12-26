@@ -229,7 +229,9 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 212: index security_entity_evaluations by entity, for the second-detection check.
 // 213: add alert_incidents closing verdict, closer and first action, for SOC metrics.
 // 214: eval_job_states scheduler facts (cursor, skipped range, error); drop shared eval watermarks.
-pub const DB_SCHEMA_VERSION: u64 = 214;
+// 215: create security_entity_risk, each entity's decayed detection risk.
+// 216: create the threat-intel feeds table and its indicator store.
+pub const DB_SCHEMA_VERSION: u64 = 216;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -2495,6 +2497,10 @@ pub struct Common {
     /// Comma-separated hostnames only send-only destinations may resolve privately; needs restart.
     #[env_config(name = "ZO_SSRF_ALLOWED_HOSTS", default = "")]
     pub ssrf_allowed_hosts: String,
+    /// Comma-separated `host[:port]` origins threat-intel feeds may reach privately; needs
+    /// restart.
+    #[env_config(name = "ZO_THREAT_INTEL_FEED_ALLOWED_ORIGINS", default = "")]
+    pub threat_intel_feed_allowed_origins: String,
     #[env_config(name = "ZO_BASE_URI", default = "")] // /abc
     pub base_uri: String,
     #[env_config(name = "ZO_DATA_DIR", default = "./data/openobserve/")]
@@ -3572,6 +3578,12 @@ pub struct Limit {
         help = "Maximum size of a single enrichment table in mb"
     )]
     pub enrichment_table_max_size: usize,
+    #[env_config(
+        name = "ZO_THREAT_INTEL_MATCH_MAX_INDICATORS",
+        default = 2000000,
+        help = "Most distinct threat-intel indicators one org's ingest matcher holds per node"
+    )]
+    pub threat_intel_match_max_indicators: usize,
     #[env_config(name = "ZO_SHORT_URL_RETENTION_DAYS", default = 30)] // days
     pub short_url_retention_days: i64,
     #[env_config(

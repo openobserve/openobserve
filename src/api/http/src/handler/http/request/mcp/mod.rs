@@ -1343,7 +1343,13 @@ mod tests {
             .into_iter()
             .filter(|tool| tool.category.as_deref() == Some("security"))
             .collect();
-        assert_eq!(security.len(), 14, "{security:?}");
+        assert_eq!(security.len(), 15, "{security:?}");
+        assert!(
+            security
+                .iter()
+                .any(|tool| tool.name == "GetSecurityEntityRisk"),
+            "the entity risk read is a tool"
+        );
         for tool in &security {
             assert_eq!(
                 tool.annotations,

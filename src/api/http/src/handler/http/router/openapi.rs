@@ -1171,6 +1171,7 @@ struct EnterpriseSecurityPaths;
     openobserve_api_management::request::security::investigate::get_entity_detail,
     openobserve_api_management::request::security::investigate::score_users,
     openobserve_api_management::request::security::investigate::search_events,
+    openobserve_api_management::request::security::risk::get_entity_risk,
     openobserve_api_management::request::security::sigma::get_mitre_coverage,
     openobserve_api_management::request::security::sources::list_sources,
     openobserve_api_management::request::security::triage::search_cases,

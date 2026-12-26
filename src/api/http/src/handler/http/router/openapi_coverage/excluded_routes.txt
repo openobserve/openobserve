@@ -253,6 +253,8 @@ GET /api/{org_id}/security/cases/stats | MCP-only tool (openapi::mcp_spec), kept
 POST /api/{org_id}/security/cases/{case_id}/escalate | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/detections/preview | backend of the Security (SIEM) pages, not a public API
 PUT /api/{org_id}/security/detections/{alert_id} | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/detections/{alert_id}/content | backend of the Security (SIEM) pages, not a public API
+PUT /api/{org_id}/security/detections/{alert_id}/content | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/detections/{alert_id}/evidence | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/detections/{alert_id}/exceptions | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/detections/{alert_id}/exceptions | backend of the Security (SIEM) pages, not a public API
@@ -262,14 +264,26 @@ POST /api/{org_id}/security/entities | MCP-only tool (openapi::mcp_spec), kept o
 POST /api/{org_id}/security/entities/detail | MCP-only tool (openapi::mcp_spec), kept out of the public spec
 POST /api/{org_id}/security/entities/graph | MCP-only tool (openapi::mcp_spec), kept out of the public spec
 POST /api/{org_id}/security/events/search | MCP-only tool (openapi::mcp_spec), kept out of the public spec
+GET /api/{org_id}/security/intel/feeds | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/feeds | backend of the Security (SIEM) pages, not a public API
+DELETE /api/{org_id}/security/intel/feeds/{feed_id} | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/intel/feeds/{feed_id} | backend of the Security (SIEM) pages, not a public API
+PUT /api/{org_id}/security/intel/feeds/{feed_id} | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/feeds/{feed_id}/sync | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/intel/lists | MCP-only tool (openapi::mcp_spec), kept out of the public spec
 GET /api/{org_id}/security/intel/lists/{table}/indicators | MCP-only tool (openapi::mcp_spec), kept out of the public spec
 POST /api/{org_id}/security/intel/lists/{table}/indicators | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/lists/{table}/indicators/remove | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/match | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/intel/match/settings | backend of the Security (SIEM) pages, not a public API
+PUT /api/{org_id}/security/intel/match/settings | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/sightings | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/sweep | MCP-only tool (openapi::mcp_spec), kept out of the public spec
 POST /api/{org_id}/security/intel/validate | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/mitre/coverage | MCP-only tool (openapi::mcp_spec), kept out of the public spec
+GET /api/{org_id}/security/risk/entities/{kind}/{value} | MCP-only tool (openapi::mcp_spec), kept out of the public spec
+GET /api/{org_id}/security/risk/settings | backend of the Security (SIEM) pages, not a public API
+PUT /api/{org_id}/security/risk/settings | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/sigma/catalog | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/sigma/compile | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/sources | MCP-only tool (openapi::mcp_spec), kept out of the public spec

@@ -94,6 +94,13 @@ impl JsonColumnar {
         if settings.partition_keys.iter().any(|key| !key.disabled) {
             return None;
         }
+        // the intel step tags JSON rows only
+        #[cfg(feature = "enterprise")]
+        if crate::threat_intel::reads_stream(settings.security.as_ref())
+            && crate::threat_intel::holds_intel(org_id)
+        {
+            return None;
+        }
         let mut columnar = Self::for_schema(
             stream_name,
             &schema,

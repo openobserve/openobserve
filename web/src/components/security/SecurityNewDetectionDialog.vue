@@ -79,6 +79,8 @@ export interface NewDetectionPreset {
   sigmaId?: string;
   stream?: string;
   source?: string;
+  /** A fork of an edited detection takes its own name, so both can live in one folder. */
+  name?: string;
 }
 
 /** An installed detection opened for editing; its name, history and cases stay as they are. */
@@ -333,8 +335,11 @@ function buildDraft(
   if (!rule || !compiled?.runnable || !pickedStream.value) return null;
   const correlation = draftCorrelation.value;
   if (rule.correlation && !correlation?.runnable) return null;
+  const presetName =
+    props.preset?.name && props.preset.sigmaId === rule.id ? props.preset.name : undefined;
   return buildDetectionAlert({
     rule,
+    name: presetName,
     where: compiled.where,
     fields: compiled.fields,
     stream: pickedStream.value,

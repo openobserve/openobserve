@@ -1485,7 +1485,36 @@
         "openAllowlists": "허용 목록 열기"
       },
       "otherSourceOnly": "다른 소스만",
-      "otherSourceOnlyHint": "{logsource}용으로 작성되었습니다. 공유 필드 이름으로만 스트림에서 컴파일되므로 설치 준비 완료로 집계하지 않습니다."
+      "otherSourceOnlyHint": "{logsource}용으로 작성되었습니다. 공유 필드 이름으로만 스트림에서 컴파일되므로 설치 준비 완료로 집계하지 않습니다.",
+      "version": {
+        "version": "버전",
+        "number": "v{version}",
+        "license": "라이선스",
+        "source": "출처",
+        "badge": {
+          "update": "업데이트 가능",
+          "edited": "편집됨",
+          "deprecated": "사용 중단"
+        },
+        "review": "업데이트 검토",
+        "reviewTitle": "규칙 업데이트 검토",
+        "updateDetection": "{stream}의 탐지가 v{from}로 실행 중입니다. v{to}를 사용할 수 있습니다.",
+        "deprecatedDetection": "이 규칙은 사용 중단되었습니다. {stream}의 탐지는 제거할 때까지 계속 실행됩니다.",
+        "installedVersion": "설치됨: v{version}",
+        "latestVersion": "최신: v{version}",
+        "update": "탐지 업데이트",
+        "fork": "v{version}를 새 탐지로 설치",
+        "forkHint": "편집한 탐지는 그대로 유지됩니다. 버전 {version}은 별도의 탐지로 옆에 설치됩니다.",
+        "openReplacement": "대체 규칙 열기",
+        "updated": "{name}이(가) 이제 v{version}로 실행됩니다",
+        "updateFailed": "탐지를 업데이트할 수 없습니다",
+        "loadError": "업데이트를 불러올 수 없습니다",
+        "folded": "변경되지 않은 줄 {n}개 | 변경되지 않은 줄 {n}개",
+        "addedLine": "추가됨:",
+        "removedLine": "삭제됨:",
+        "attribution": "규칙 작성자: {author}",
+        "attributionLicensed": "규칙 작성자: {author} · {license}"
+      }
     },
     "entities": {
       "title": "엔터티",
@@ -1825,7 +1854,7 @@
         "added": "{table}에 인디케이터 {n}개 추가됨 | {table}에 인디케이터 {n}개 추가됨",
         "importedSkipped": "{table}에 인디케이터 {n}개 추가됨, 인디케이터가 아닌 {skipped}개 행 건너뜀 | {table}에 인디케이터 {n}개 추가됨, 인디케이터가 아닌 {skipped}개 행 건너뜀",
         "saveFailed": "인디케이터를 저장할 수 없습니다",
-        "feedReadOnly": "{table}은(는) 피드에서 새로 고쳐지므로 행을 추가할 수 없습니다. 다른 목록을 선택하세요.",
+        "feedReadOnly": "{table}은(는) URL에서 채워지므로 행을 추가할 수 없습니다. 다른 목록을 선택하세요. 예약된 소스는 피드 탭에서 설정합니다.",
         "importTitle": "CSV에서 인디케이터 가져오기",
         "importSubtitle": "인디케이터 열이 필요하며, 유형, 심각도, 출처, 만료는 선택 사항입니다.",
         "importSubmit": "가져오기",
@@ -1872,7 +1901,116 @@
       },
       "partialChecked": "부분 결과: 지표 {total}개 중 {checked}개를 확인했습니다. 나머지 건수는 실제보다 적을 수 있습니다.",
       "partialCapped": "부분 결과: 지표 {total}개 중 {checked}개를 확인했습니다. 스윕이 쿼리 {n}개에서 중단되어 심각도가 낮은 지표는 확인되지 않았습니다.",
-      "inText": "{column}(텍스트 내)"
+      "inText": "{column}(텍스트 내)",
+      "feeds": {
+        "tab": "피드",
+        "add": "피드 추가",
+        "edit": "편집",
+        "delete": "삭제",
+        "enable": "활성화",
+        "disable": "비활성화",
+        "syncNow": "지금 동기화",
+        "syncDisabled": "동기화하려면 피드를 활성화하세요",
+        "syncQueued": "{name}이(가) 곧 동기화됩니다.",
+        "syncRunning": "{name}이(가) 이미 동기화 중입니다. 완료된 후 다시 시도하세요.",
+        "syncFailed": "동기화를 시작할 수 없습니다.",
+        "enabled": "{name}을(를) 활성화했습니다.",
+        "disabled": "{name}을(를) 일시 중지했습니다.",
+        "saved": "{name}을(를) 저장했습니다.",
+        "saveFailed": "피드를 저장할 수 없습니다.",
+        "forbidden": "피드를 변경하려면 Security 작성자 권한이 필요합니다.",
+        "deleteTitle": "피드를 삭제할까요?",
+        "deleteMessage": "{name}과(와) 저장된 지표가 제거됩니다. 이 작업은 되돌릴 수 없습니다.",
+        "deleted": "{name}을(를) 삭제했습니다.",
+        "deleteFailed": "피드를 삭제할 수 없습니다.",
+        "loadFailed": "피드를 불러올 수 없습니다.",
+        "retry": "다시 시도",
+        "search": "피드 검색",
+        "empty": "아직 피드가 없습니다",
+        "emptyHint": "{examples} 같은 소스를 추가하면 서버가 일정에 따라 새로 고칩니다.",
+        "noMatch": "검색과 일치하는 피드가 없습니다",
+        "paused": "일시 중지됨",
+        "never": "없음",
+        "warnings": "경고 {n}개 | 경고 {n}개",
+        "status": {
+          "never": "아직 동기화 안 됨",
+          "ok": "정상",
+          "warning": "경고와 함께 동기화됨",
+          "error": "실패"
+        },
+        "skippedReason": {
+          "invalid": "잘못됨: {n}",
+          "unsupported_type": "지원되지 않는 유형: {n}",
+          "complex_pattern": "복잡한 패턴: {n}",
+          "duplicate": "중복: {n}",
+          "over_cap": "지표 한도 초과: {n}"
+        },
+        "col": {
+          "name": "이름",
+          "kind": "유형",
+          "status": "상태",
+          "lastSync": "마지막 동기화",
+          "nextRun": "다음 실행",
+          "active": "활성",
+          "activeHint": "피드가 현재 보유한 지표",
+          "added": "추가됨",
+          "updated": "업데이트됨",
+          "removed": "제외됨",
+          "removedHint": "마지막 동기화에서 만료, 철회 또는 폐기됨",
+          "lastSyncHint": "마지막 동기화 기준",
+          "skipped": "건너뜀",
+          "actions": "작업"
+        },
+        "form": {
+          "addTitle": "피드 추가",
+          "editTitle": "피드 편집",
+          "subtitle": "서버가 일정에 따라 소스를 가져와 지표를 최신 상태로 유지합니다.",
+          "save": "저장",
+          "name": "이름",
+          "nameRequired": "이름을 입력하세요.",
+          "nameTaken": "같은 이름의 피드가 이미 있습니다.",
+          "kind": "유형",
+          "url": "URL",
+          "urlHelp": "자격 증명은 이 URL의 오리진으로만 전송됩니다.",
+          "urlInvalid": "http 또는 https URL을 입력하세요.",
+          "urlHoldsSecret": "비밀 참조는 URL이 아니라 자격 증명에 넣으세요.",
+          "collection": "컬렉션",
+          "collectionHelp": "TAXII 컬렉션의 ID 또는 제목입니다. API 루트에 읽을 수 있는 컬렉션이 하나뿐이면 비워 두세요.",
+          "header": "자격 증명 헤더",
+          "headerNone": "이 소스는 자격 증명이 필요하지 않습니다.",
+          "headerInvalid": "올바른 헤더 이름이 아닙니다.",
+          "headerRequired": "자격 증명을 보낼 헤더를 입력하세요.",
+          "value": "자격 증명 값",
+          "valueHelp": "조직 비밀에 대한 참조입니다(예: {example}).",
+          "valueRequired": "비밀 참조를 입력하거나 헤더를 비우세요.",
+          "valueNotReference": "조직 비밀을 참조하세요(예: {example}). 키를 직접 입력하면 거부됩니다.",
+          "cadence": "간격(분)",
+          "cadenceHelp": "최소 {min}분입니다.",
+          "cadenceRange": "{min}에서 {max} 사이의 정수 분을 입력하세요.",
+          "jitter": "지터(분)",
+          "jitterHelp": "피드가 한꺼번에 실행되지 않도록 각 실행에 더하는 임의 지연입니다.",
+          "jitterRange": "0에서 {max} 사이의 정수 분을 입력하세요(최대 간격의 절반).",
+          "confidence": "기본 신뢰도",
+          "confidenceRange": "0에서 100 사이의 정수를 입력하세요.",
+          "defaultsHelp": "소스가 값을 주지 않을 때 사용됩니다.",
+          "severity": "기본 심각도",
+          "tlp": "기본 TLP",
+          "enabled": "일정에 따라 실행"
+        }
+      },
+      "match": {
+        "title": "위협 인텔리전스",
+        "none": "이 값을 포함하는 목록이나 피드가 없습니다.",
+        "error": "위협 인텔리전스를 읽을 수 없습니다.",
+        "truncated": "메모리 한도로 인해 지표 {n}개가 매칭에서 제외되었습니다.",
+        "list": "목록",
+        "feed": "피드",
+        "confidence": "신뢰도 {n}",
+        "tlp": "TLP {level}",
+        "firstSeen": "최초 확인",
+        "lastSeen": "최근 확인",
+        "seenAs": "{value}(으)로 확인됨"
+      }
     },
     "sources": {
       "title": "데이터 소스",
@@ -2007,6 +2145,38 @@
       "indicatorType": "지표 유형",
       "severityFilter": "심각도 필터",
       "stream": "스트림"
+    },
+    "risk": {
+      "column": "위험",
+      "cellHint": "노터블 기간 내 {points}점 · 전술 {tactics}개 · 소스 {sources}개",
+      "tab": "위험",
+      "points": "+{n}",
+      "reason": {
+        "privileged": "권한 있는 또는 중요한 엔터티",
+        "externalGrant": "외부 주소에서의 관리자 권한 부여",
+        "intel": "위협 인텔리전스 일치"
+      },
+      "rule": {
+        "score": "기간 내 위험 {value}점 (기준 {threshold})",
+        "tactics": "ATT&CK 전술 {value}개 (기준 {threshold}): {items}",
+        "sources": "보안 소스 {value}개 (기준 {threshold}): {items}"
+      },
+      "reasons": {
+        "title": "위험 사유",
+        "entity": "{entity}의 위험 노터블",
+        "score": "점수 {score}"
+      },
+      "history": {
+        "window": "노터블 기간 내 {points}점, 전술 {tactics}개, 소스 {sources}개",
+        "lastNotable": "최근 노터블",
+        "partial": "일부 위험 기여를 읽지 못했습니다.",
+        "error": "위험 기록을 불러오지 못했습니다.",
+        "empty": "지난 {n}일 동안 위험을 추가한 탐지가 없습니다.",
+        "notable": "노터블"
+      },
+      "timeline": {
+        "notable": "{entity}의 위험 노터블"
+      }
     }
   }
 }

@@ -27,6 +27,7 @@ import SecurityRecordDrawer, {
   type RecordTab,
 } from "@/components/security/SecurityRecordDrawer.vue";
 import SecurityKeyValues, { type KeyValueRow } from "@/components/security/SecurityKeyValues.vue";
+import SecurityIntelMatchPanel from "@/components/security/SecurityIntelMatchPanel.vue";
 import SecurityOpenCaseDialog from "@/components/security/SecurityOpenCaseDialog.vue";
 import {
   eventCaseTitle,
@@ -462,6 +463,7 @@ function copy(text: string) {
         :title="t('siem.drawer.noEntities')"
         :description="t('siem.drawer.noEntitiesHint')"
       />
+      <SecurityIntelMatchPanel :org="orgId" :row="event" />
 
       <div v-if="detected" class="bg-surface-subtle rounded-surface flex flex-col gap-1.5 p-3">
         <span class="text-text-secondary text-xs font-medium">{{

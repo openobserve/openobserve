@@ -1073,6 +1073,9 @@ async fn run_trigger(trace_id: &str, trigger: db::scheduler::Trigger) -> Result<
             super::telemetry_advisor::handle_triggers(trace_id, trigger).await
         }
         db::scheduler::TriggerModule::EvalJob => handle_eval_job_triggers(trace_id, trigger).await,
+        db::scheduler::TriggerModule::ThreatIntelFeed => {
+            super::threat_intel_feed::handle_triggers(trace_id, trigger).await
+        }
     }
 }
 

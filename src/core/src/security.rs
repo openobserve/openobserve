@@ -22,7 +22,7 @@ use std::{
 };
 
 use config::meta::{
-    self_reporting::usage::SIEM_TRIGGERS_STREAM,
+    self_reporting::usage::{SIEM_RISK_STREAM, SIEM_TRIGGERS_STREAM},
     stream::{SecuritySourceSetting, StreamSettings, StreamType},
     user::UserRole,
 };
@@ -190,11 +190,16 @@ pub async fn try_security_source_readable(
 
 /// Whether the logs stream `name` holds Security data whatever its setting says.
 pub fn is_security_stream(name: &str) -> bool {
-    name == SIEM_TRIGGERS_STREAM
+    name == SIEM_TRIGGERS_STREAM || name == SIEM_RISK_STREAM
 }
 
 /// The refusal for a user without Security read who reads the Security source `stream`.
 pub fn security_source_refusal(stream: &str) -> String {
+    if stream == SIEM_RISK_STREAM {
+        return format!(
+            "Stream '{stream}' holds Security entity risk: reading it needs the Security read permission (security GET)"
+        );
+    }
     if is_security_stream(stream) {
         return format!(
             "Stream '{stream}' holds Security detection runs: reading it needs the Security read permission (security GET)"
@@ -620,7 +625,9 @@ fn in_mode(
 
 /// The `kind` label of a would-be refusal: the SIEM run history, or a Security source.
 fn report_kind(stream: Option<&str>) -> &'static str {
-    if stream.is_some_and(is_security_stream) {
+    if stream == Some(SIEM_RISK_STREAM) {
+        "siem_risk"
+    } else if stream.is_some_and(is_security_stream) {
         "siem_runs"
     } else {
         "source"
@@ -1438,6 +1445,35 @@ mod tests {
         assert!(
             message.contains("Security read permission") && message.contains(SIEM_TRIGGERS_STREAM)
         );
+    }
+
+    #[tokio::test]
+    async fn the_entity_risk_stream_is_gated_like_the_runs() {
+        let env = FakeGate::new();
+        let risk = [(SIEM_RISK_STREAM, StreamType::Logs)];
+        assert_eq!(
+            gate(&env, &risk).await,
+            Ok(Some(SIEM_RISK_STREAM.to_string()))
+        );
+        assert_eq!(*env.settings_reads.lock().unwrap(), 0);
+        let saved = [sql(
+            "org",
+            &format!(r#"SELECT entity FROM "{SIEM_RISK_STREAM}""#),
+        )];
+        assert_eq!(
+            gate_sources(&env, "sre", &saved).await,
+            Ok(Some(SIEM_RISK_STREAM.to_string()))
+        );
+        let reader = FakeGate {
+            security: Ok(true),
+            ..FakeGate::new()
+        };
+        assert_eq!(gate(&reader, &risk).await, Ok(None));
+        assert!(security_source_refusal(SIEM_RISK_STREAM).contains("entity risk"));
+        assert_eq!(report_kind(Some(SIEM_RISK_STREAM)), "siem_risk");
+        assert!(config::meta::self_reporting::usage::is_internal_stream(
+            SIEM_RISK_STREAM
+        ));
     }
 
     #[tokio::test]

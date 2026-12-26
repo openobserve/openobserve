@@ -665,6 +665,7 @@ fn keep_alive_lifetime_secs(
         TriggerModule::Alert => ALERT_CLAIM_LIFETIME_SECS,
         TriggerModule::AutoObserve => autoobserve_claim_lifetime_secs(alert_timeout),
         TriggerModule::TelemetryAdvisor => super::telemetry_advisor::claim_lifetime_secs(),
+        TriggerModule::ThreatIntelFeed => super::threat_intel_feed::claim_lifetime_secs(),
         _ => std::cmp::max(alert_timeout, report_timeout) * 3,
     }
 }
@@ -766,6 +767,9 @@ fn resolve_module_configs(
     if eval_job_lane_wanted() {
         configs.push(eval_job_module_config(base));
     }
+    if super::threat_intel_feed::lane_wanted() {
+        configs.push(threat_intel_feed_module_config(base));
+    }
     configs
 }
 
@@ -797,16 +801,22 @@ fn always_on_module_configs(
     if eval_job_lane_wanted() {
         lanes.push(eval_job_module_config(base));
     }
+    if super::threat_intel_feed::lane_wanted() {
+        lanes.push(threat_intel_feed_module_config(base));
+    }
     lanes
 }
 
-/// Each region has its own AutoObserve row, so a region the job election passed over still runs it.
+/// AutoObserve and threat-intel feeds are per region, so a region passed over still runs them.
 fn region_local_module_configs(base: &SchedulerConfig) -> Vec<ModuleSchedulerConfig> {
+    let mut lanes = Vec::new();
     if autoobserve_lane_wanted() {
-        vec![autoobserve_module_config(base)]
-    } else {
-        Vec::new()
+        lanes.push(autoobserve_module_config(base));
     }
+    if super::threat_intel_feed::lane_wanted() {
+        lanes.push(threat_intel_feed_module_config(base));
+    }
+    lanes
 }
 
 /// The AutoObserve lane: its region has one engine row, so one worker is all it can use.
@@ -838,6 +848,16 @@ fn eval_job_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
     ModuleSchedulerConfig {
         module: TriggerModule::EvalJob,
         concurrency: std::cmp::max(1, config::get_config().limit.cpu_num as i64),
+        poll_interval_secs: base.poll_interval_secs,
+        lease_timeout_secs: None,
+    }
+}
+
+/// Two workers: a sync mostly waits on its source, and feeds of one org must not crowd others.
+fn threat_intel_feed_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
+    ModuleSchedulerConfig {
+        module: TriggerModule::ThreatIntelFeed,
+        concurrency: 2,
         poll_interval_secs: base.poll_interval_secs,
         lease_timeout_secs: None,
     }
@@ -1168,9 +1188,12 @@ mod tests {
             TriggerModule::AutoObserve,
             TriggerModule::TelemetryAdvisor,
             TriggerModule::EvalJob,
+            TriggerModule::ThreatIntelFeed,
         ];
         all.retain(|m| *m != TriggerModule::AutoObserve || autoobserve_lane_wanted());
         all.retain(|m| *m != TriggerModule::TelemetryAdvisor || telemetry_advisor_lane_wanted());
+        let feeds_wanted = super::super::threat_intel_feed::lane_wanted();
+        all.retain(|m| *m != TriggerModule::ThreatIntelFeed || feeds_wanted);
         all.retain(|m| *m != TriggerModule::EvalJob || eval_job_lane_wanted());
         assert_eq!(configs.len(), all.len());
         let modules: std::collections::HashSet<_> =
@@ -1525,6 +1548,9 @@ mod tests {
             if eval_job_lane_wanted() {
                 expected.push(TriggerModule::EvalJob);
             }
+            if super::super::threat_intel_feed::lane_wanted() {
+                expected.push(TriggerModule::ThreatIntelFeed);
+            }
             assert_eq!(
                 modules, expected,
                 "on-call gets its lanes, AutoObserve its own"
@@ -1600,20 +1626,57 @@ mod tests {
     }
 
     #[test]
-    fn test_a_region_outside_the_job_election_runs_only_its_autoobserve_lane() {
-        let wanted = autoobserve_lane_wanted();
+    fn test_a_region_outside_the_job_election_runs_only_its_region_local_lanes() {
         let modules: Vec<TriggerModule> = region_local_module_configs(&make_config())
             .into_iter()
             .map(|l| l.module)
             .collect();
-        let own = if wanted {
-            vec![TriggerModule::AutoObserve]
-        } else {
-            vec![]
-        };
+        let mut own = Vec::new();
+        if autoobserve_lane_wanted() {
+            own.push(TriggerModule::AutoObserve);
+        }
+        if super::super::threat_intel_feed::lane_wanted() {
+            own.push(TriggerModule::ThreatIntelFeed);
+        }
         assert_eq!(modules, own);
         let lanes = Scheduler::region_local(make_config()).map(|s| s.lanes.len());
-        assert_eq!(lanes, wanted.then_some(1), "no shared lane");
+        assert_eq!(
+            lanes,
+            (!own.is_empty()).then_some(own.len()),
+            "no shared lane"
+        );
+    }
+
+    #[test]
+    fn test_the_threat_intel_feed_lane_runs_in_every_region_on_two_workers() {
+        let lane = threat_intel_feed_module_config(&make_config());
+        assert_eq!(
+            (lane.module.clone(), lane.concurrency),
+            (TriggerModule::ThreatIntelFeed, 2)
+        );
+        let wanted = super::super::threat_intel_feed::lane_wanted();
+        let has_lane = |lanes: Vec<ModuleSchedulerConfig>| {
+            lanes
+                .iter()
+                .any(|l| l.module == TriggerModule::ThreatIntelFeed)
+        };
+        let cfg = config::Config::default();
+        assert_eq!(
+            has_lane(always_on_module_configs(&cfg, &make_config())),
+            wanted
+        );
+        assert_eq!(
+            has_lane(resolve_module_configs(&cfg, &make_config())),
+            wanted
+        );
+        assert_eq!(
+            has_lane(region_local_module_configs(&make_config())),
+            wanted
+        );
+        assert_eq!(
+            keep_alive_lifetime_secs(&TriggerModule::ThreatIntelFeed, 300, 300),
+            super::super::threat_intel_feed::claim_lifetime_secs()
+        );
     }
 
     #[test]

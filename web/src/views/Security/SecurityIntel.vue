@@ -42,6 +42,7 @@ import SecurityKeyValues, { type KeyValueRow } from "@/components/security/Secur
 import SecuritySeverityChart from "@/components/security/SecuritySeverityChart.vue";
 import SecurityIntelAddDialog from "@/components/security/SecurityIntelAddDialog.vue";
 import SecurityIntelImportDialog from "@/components/security/SecurityIntelImportDialog.vue";
+import SecurityIntelFeeds from "@/components/security/SecurityIntelFeeds.vue";
 import SecurityNotices, { type SecurityNotice } from "@/components/security/SecurityNotices.vue";
 import SecurityAccessLock from "@/components/security/SecurityAccessLock.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
@@ -426,9 +427,9 @@ function onStat(key: string) {
   if (key === "expiring") expiryFilter.value = true;
 }
 
-const tab = ref<"matches" | "indicators" | "coverage">(
-  ["indicators", "coverage"].includes(String(route.query.tab))
-    ? (route.query.tab as "indicators" | "coverage")
+const tab = ref<"matches" | "indicators" | "coverage" | "feeds">(
+  ["indicators", "coverage", "feeds"].includes(String(route.query.tab))
+    ? (route.query.tab as "indicators" | "coverage" | "feeds")
     : "matches",
 );
 const search = ref("");
@@ -1098,7 +1099,7 @@ async function onSaved() {
       data-test="security-intel-access-lock"
     />
     <div
-      v-else-if="!loading && !tables.length && !loadError"
+      v-else-if="!loading && !tables.length && !loadError && tab !== 'feeds'"
       class="flex min-h-0 flex-1 items-center justify-center"
     >
       <OEmptyState
@@ -1177,6 +1178,11 @@ async function onSaved() {
               size="xs"
               class="text-status-warning-text"
             />
+          </span>
+        </OTab>
+        <OTab name="feeds" data-test="security-intel-tab-feeds">
+          <span class="flex items-center gap-1.5">
+            <OIcon name="sync" size="sm" />{{ t("siem.intel.feeds.tab") }}
           </span>
         </OTab>
       </OTabs>
@@ -1458,6 +1464,7 @@ async function onSaved() {
         </template>
       </OTable>
 
+      <SecurityIntelFeeds v-else-if="tab === 'feeds'" />
       <div v-else class="min-h-0 flex-1 overflow-y-auto" data-test="security-intel-coverage">
         <OContent class="flex flex-col gap-3 py-4">
           <OBanner

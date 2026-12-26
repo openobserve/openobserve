@@ -32,6 +32,7 @@ use o2_enterprise::enterprise::security::sigma::{
     attack::{MatrixDetection, matrix_detection},
     catalog::{self, SourceLogsource},
     compile::{CompiledSigma, UnseenField},
+    content::{self, Attribution},
     correlation::{CompiledCorrelation, FiredGroup, fired_groups},
     types::SigmaRule,
 };
@@ -80,6 +81,8 @@ pub struct SigmaCatalogError {
 pub struct SigmaCatalogResponse {
     /// Single-event rules, then correlations.
     pub rules: Vec<CatalogRule>,
+    /// Deprecated rules: never offered for install, listed so their detections can be flagged.
+    pub deprecated: Vec<CatalogRule>,
     /// Shipped rules that failed to parse, surfaced rather than dropped.
     pub errors: Vec<SigmaCatalogError>,
 }
@@ -177,6 +180,9 @@ pub struct DetectionEvidence {
     /// False when the firing predates stored groups, so they were re-derived from its window.
     pub stored: bool,
     pub groups: Vec<EvidenceGroup>,
+    /// Who wrote the rule; DRL 1.1 asks for the author wherever matches are shown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attribution: Option<Attribution>,
     /// Why there is no evidence query, such as a rule that no longer compiles on the stream.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -202,6 +208,10 @@ pub async fn get_catalog(
         .collect();
     MetaHttpResponse::json(SigmaCatalogResponse {
         rules: catalog::detection_catalog()
+            .iter()
+            .map(sigma::catalog_rule)
+            .collect(),
+        deprecated: catalog::deprecated_catalog()
             .iter()
             .map(sigma::catalog_rule)
             .collect(),
@@ -357,6 +367,7 @@ pub async fn get_detection_evidence(
     let mut evidence = DetectionEvidence {
         stream: stream.clone(),
         correlation: rule.correlation.is_some(),
+        attribution: content::attribution_of(&attrs, rule.author.as_deref()),
         ..Default::default()
     };
     let firing = match stored_firing(&org_id, &user_id, &alert_id, params.firing_time).await {

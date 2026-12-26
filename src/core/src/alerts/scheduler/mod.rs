@@ -20,6 +20,7 @@ pub mod handlers;
 #[cfg(feature = "enterprise")]
 mod siem;
 mod telemetry_advisor;
+mod threat_intel_feed;
 pub mod worker;
 
 pub use calibration::{LastRun, last_run};

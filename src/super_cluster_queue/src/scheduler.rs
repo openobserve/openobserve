@@ -241,6 +241,13 @@ async fn update(msg: Message) -> Result<()> {
                 trigger.module_key
             );
         }
+        // Feeds and their store never replicate, so each region runs only its own feeds.
+        TriggerModule::ThreatIntelFeed => {
+            log::debug!(
+                "[SUPER_CLUSTER:sync] threat-intel feed jobs are region-local: {}",
+                trigger.module_key
+            );
+        }
         // Keyed on the response record. Pushing a timer for a record this
         // region has not synced yet would create a job that escalates
         // nothing; the handler drops such a job, but not creating it is

@@ -46,12 +46,13 @@ const UNTYPED_BODIES: &str = include_str!("untyped_bodies.txt");
 
 /// The tools published only to MCP, with their category; designs/siem/24-security-mcp-tools.md.
 #[cfg(feature = "enterprise")]
-const MCP_ONLY_TOOLS: [(&str, &str); 14] = [
+const MCP_ONLY_TOOLS: [(&str, &str); 15] = [
     ("GetIncidentEvents", "alerts"),
     ("GetMitreCoverage", "security"),
     ("GetSecurityCaseStats", "security"),
     ("GetSecurityEntityDetail", "security"),
     ("GetSecurityEntityGraph", "security"),
+    ("GetSecurityEntityRisk", "security"),
     ("ListSecurityAudit", "security"),
     ("ListSecurityEntities", "security"),
     ("ListSecurityIntelIndicators", "security"),

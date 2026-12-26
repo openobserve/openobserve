@@ -1485,7 +1485,36 @@
         "openAllowlists": "Otwórz listy dozwolonych"
       },
       "otherSourceOnly": "Tylko inne źródła",
-      "otherSourceOnlyHint": "Napisana dla {logsource}. Kompiluje się na Twoich strumieniach tylko dzięki wspólnym nazwom pól, więc nie jest liczona jako gotowa do instalacji."
+      "otherSourceOnlyHint": "Napisana dla {logsource}. Kompiluje się na Twoich strumieniach tylko dzięki wspólnym nazwom pól, więc nie jest liczona jako gotowa do instalacji.",
+      "version": {
+        "version": "Wersja",
+        "number": "v{version}",
+        "license": "Licencja",
+        "source": "Źródło",
+        "badge": {
+          "update": "Dostępna aktualizacja",
+          "edited": "Edytowana",
+          "deprecated": "Przestarzała"
+        },
+        "review": "Przejrzyj aktualizację",
+        "reviewTitle": "Przejrzyj aktualizację reguły",
+        "updateDetection": "Wykrywanie na {stream} używa v{from}; dostępna jest v{to}.",
+        "deprecatedDetection": "Ta reguła jest przestarzała. Wykrywanie na {stream} działa dalej, dopóki go nie usuniesz.",
+        "installedVersion": "Zainstalowana: v{version}",
+        "latestVersion": "Najnowsza: v{version}",
+        "update": "Zaktualizuj wykrywanie",
+        "fork": "Zainstaluj v{version} jako nowe wykrywanie",
+        "forkHint": "Twoje edytowane wykrywanie pozostaje bez zmian. Wersja {version} instaluje się obok jako osobne wykrywanie.",
+        "openReplacement": "Otwórz regułę zastępczą",
+        "updated": "{name} używa teraz v{version}",
+        "updateFailed": "Nie udało się zaktualizować wykrywania",
+        "loadError": "Nie udało się wczytać aktualizacji",
+        "folded": "{n} niezmieniony wiersz | {n} niezmienionych wierszy",
+        "addedLine": "Dodano:",
+        "removedLine": "Usunięto:",
+        "attribution": "Reguła autorstwa {author}",
+        "attributionLicensed": "Reguła autorstwa {author} · {license}"
+      }
     },
     "entities": {
       "title": "Encje",
@@ -1825,7 +1854,7 @@
         "added": "Dodano {n} wskaźnik do {table} | Dodano {n} wskaźników do {table}",
         "importedSkipped": "Dodano {n} wskaźników do {table}; pominięto {skipped} wiersz, który nie był wskaźnikiem | Dodano {n} wskaźników do {table}; pominięto {skipped} wierszy, które nie były wskaźnikami",
         "saveFailed": "Nie udało się zapisać wskaźników",
-        "feedReadOnly": "{table} jest odświeżana z kanału i nie może przyjmować dodanych wierszy. Wybierz inną listę.",
+        "feedReadOnly": "{table} jest wypełniana z adresu URL i nie może przyjmować dodanych wierszy. Wybierz inną listę; zaplanowane źródła konfiguruje się na karcie Kanały.",
         "importTitle": "Import wskaźników z CSV",
         "importSubtitle": "Wymaga kolumny wskaźnika; typ, istotność, źródło i data wygaśnięcia są opcjonalne.",
         "importSubmit": "Importuj",
@@ -1872,7 +1901,116 @@
       },
       "partialChecked": "Wynik częściowy: sprawdzono {checked} z {total} wskaźników. Liczby dla pozostałych mogą być zaniżone.",
       "partialCapped": "Wynik częściowy: sprawdzono {checked} z {total} wskaźników. Skanowanie kończy się na {n} zapytaniach; najmniej poważne wskaźniki nie zostały sprawdzone.",
-      "inText": "{column} (w tekście)"
+      "inText": "{column} (w tekście)",
+      "feeds": {
+        "tab": "Kanały",
+        "add": "Dodaj kanał",
+        "edit": "Edytuj",
+        "delete": "Usuń",
+        "enable": "Włącz",
+        "disable": "Wyłącz",
+        "syncNow": "Synchronizuj teraz",
+        "syncDisabled": "Włącz kanał, aby go zsynchronizować",
+        "syncQueued": "{name} zostanie zaraz zsynchronizowany.",
+        "syncRunning": "{name} jest już synchronizowany. Spróbuj ponownie, gdy się zakończy.",
+        "syncFailed": "Nie udało się uruchomić synchronizacji.",
+        "enabled": "{name} jest włączony.",
+        "disabled": "{name} jest wstrzymany.",
+        "saved": "Zapisano {name}.",
+        "saveFailed": "Nie udało się zapisać kanału.",
+        "forbidden": "Zmiana kanałów wymaga uprawnienia autora Security.",
+        "deleteTitle": "Usunąć kanał?",
+        "deleteMessage": "{name} i zapisane przez niego wskaźniki zostaną usunięte. Tej operacji nie można cofnąć.",
+        "deleted": "Usunięto {name}.",
+        "deleteFailed": "Nie udało się usunąć kanału.",
+        "loadFailed": "Nie udało się wczytać kanałów.",
+        "retry": "Spróbuj ponownie",
+        "search": "Szukaj kanałów",
+        "empty": "Brak kanałów",
+        "emptyHint": "Dodaj źródło, takie jak {examples}, a serwer będzie je odświeżać według harmonogramu.",
+        "noMatch": "Żaden kanał nie pasuje do wyszukiwania",
+        "paused": "Wstrzymany",
+        "never": "Nigdy",
+        "warnings": "{n} ostrzeżenie | {n} ostrzeżeń",
+        "status": {
+          "never": "Jeszcze nie zsynchronizowano",
+          "ok": "Sprawny",
+          "warning": "Zsynchronizowano z ostrzeżeniami",
+          "error": "Błąd"
+        },
+        "skippedReason": {
+          "invalid": "Nieprawidłowe: {n}",
+          "unsupported_type": "Nieobsługiwany typ: {n}",
+          "complex_pattern": "Złożony wzorzec: {n}",
+          "duplicate": "Duplikaty: {n}",
+          "over_cap": "Ponad limit wskaźników: {n}"
+        },
+        "col": {
+          "name": "Nazwa",
+          "kind": "Typ",
+          "status": "Stan",
+          "lastSync": "Ostatnia synchronizacja",
+          "nextRun": "Następne uruchomienie",
+          "active": "Aktywne",
+          "activeHint": "Wskaźniki, które kanał zawiera teraz",
+          "added": "Dodane",
+          "updated": "Zaktualizowane",
+          "removed": "Usunięte",
+          "removedHint": "Wygasłe, wycofane lub unieważnione w ostatniej synchronizacji",
+          "lastSyncHint": "W ostatniej synchronizacji",
+          "skipped": "Pominięte",
+          "actions": "Akcje"
+        },
+        "form": {
+          "addTitle": "Dodaj kanał",
+          "editTitle": "Edytuj kanał",
+          "subtitle": "Serwer pobiera źródło według harmonogramu i utrzymuje jego wskaźniki w aktualności.",
+          "save": "Zapisz",
+          "name": "Nazwa",
+          "nameRequired": "Wpisz nazwę.",
+          "nameTaken": "Inny kanał ma tę nazwę.",
+          "kind": "Typ",
+          "url": "URL",
+          "urlHelp": "Poświadczenie jest wysyłane tylko do źródła (origin) tego adresu URL.",
+          "urlInvalid": "Wpisz adres URL http lub https.",
+          "urlHoldsSecret": "Nie umieszczaj odwołań do sekretów w adresie URL; wpisz je w poświadczeniu.",
+          "collection": "Kolekcja",
+          "collectionHelp": "ID lub tytuł kolekcji TAXII. Pozostaw puste, gdy katalog główny API ma tylko jedną czytelną kolekcję.",
+          "header": "Nagłówek poświadczenia",
+          "headerNone": "To źródło nie wymaga poświadczenia.",
+          "headerInvalid": "To nie jest prawidłowa nazwa nagłówka.",
+          "headerRequired": "Wpisz nagłówek, w którym wysyłane jest poświadczenie.",
+          "value": "Wartość poświadczenia",
+          "valueHelp": "Odwołanie do sekretu organizacji, np. {example}.",
+          "valueRequired": "Wpisz odwołanie do sekretu lub wyczyść nagłówek.",
+          "valueNotReference": "Odwołaj się do sekretu organizacji, np. {example}. Jawny klucz jest odrzucany.",
+          "cadence": "Interwał (minuty)",
+          "cadenceHelp": "Co najmniej {min} minut.",
+          "cadenceRange": "Wpisz pełne minuty od {min} do {max}.",
+          "jitter": "Rozrzut (minuty)",
+          "jitterHelp": "Losowe opóźnienie dodawane do każdego uruchomienia, aby kanały nie startowały naraz.",
+          "jitterRange": "Wpisz pełne minuty od 0 do {max}, najwyżej połowę interwału.",
+          "confidence": "Domyślna pewność",
+          "confidenceRange": "Wpisz liczbę całkowitą od 0 do 100.",
+          "defaultsHelp": "Używane, gdy źródło nie podaje wartości.",
+          "severity": "Domyślna istotność",
+          "tlp": "Domyślny TLP",
+          "enabled": "Uruchamiaj według harmonogramu"
+        }
+      },
+      "match": {
+        "title": "Analiza zagrożeń",
+        "none": "Żadna lista ani kanał nie zawiera tych wartości.",
+        "error": "Nie udało się odczytać analizy zagrożeń.",
+        "truncated": "{n} wskaźników pominięto w dopasowaniu z powodu limitu pamięci.",
+        "list": "Lista",
+        "feed": "Kanał",
+        "confidence": "Pewność {n}",
+        "tlp": "TLP {level}",
+        "firstSeen": "Pierwsze wystąpienie",
+        "lastSeen": "Ostatnie wystąpienie",
+        "seenAs": "Widziane jako {value}"
+      }
     },
     "sources": {
       "title": "Źródła danych",
@@ -2007,6 +2145,38 @@
       "indicatorType": "Typ wskaźnika",
       "severityFilter": "Filtr ważności",
       "stream": "Strumień"
+    },
+    "risk": {
+      "column": "Ryzyko",
+      "cellHint": "{points} pkt w oknie notable · taktyki: {tactics} · źródła: {sources}",
+      "tab": "Ryzyko",
+      "points": "+{n}",
+      "reason": {
+        "privileged": "Uprzywilejowana lub krytyczna encja",
+        "externalGrant": "Nadanie uprawnień administratora z adresu zewnętrznego",
+        "intel": "Dopasowanie threat intelligence"
+      },
+      "rule": {
+        "score": "{value} pkt ryzyka w oknie (próg {threshold})",
+        "tactics": "Taktyki ATT&CK: {value} (próg {threshold}): {items}",
+        "sources": "Źródła bezpieczeństwa: {value} (próg {threshold}): {items}"
+      },
+      "reasons": {
+        "title": "Przyczyny ryzyka",
+        "entity": "Notable ryzyka dla {entity}",
+        "score": "Wynik {score}"
+      },
+      "history": {
+        "window": "{points} pkt, taktyki: {tactics} i źródła: {sources} w oknach notable",
+        "lastNotable": "Ostatni notable",
+        "partial": "Nie udało się odczytać części wkładów do ryzyka.",
+        "error": "Nie udało się wczytać historii ryzyka.",
+        "empty": "Żadna detekcja nie dodała ryzyka w ciągu ostatnich {n} dni.",
+        "notable": "Notable"
+      },
+      "timeline": {
+        "notable": "Notable ryzyka dla {entity}"
+      }
     }
   }
 }

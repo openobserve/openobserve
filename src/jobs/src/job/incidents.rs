@@ -82,6 +82,7 @@ pub async fn run() -> Result<(), anyhow::Error> {
                     }
                     purge_expired_alert_pairs().await;
                     purge_old_entity_evaluations().await;
+                    purge_cold_entity_risk().await;
                 }
             },
             sleep_after
@@ -256,6 +257,16 @@ async fn purge_old_entity_evaluations() {
         Ok(0) => {}
         Ok(removed) => log::info!("[INCIDENTS::JOB] Removed {removed} week-old entity evaluations"),
         Err(e) => log::error!("[INCIDENTS::JOB] Entity evaluation prune failed: {e}"),
+    }
+}
+
+/// Risk rows that decayed under 1 with no contribution for 30 days go; each region prunes its own.
+#[cfg(feature = "enterprise")]
+async fn purge_cold_entity_risk() {
+    match openobserve_core::alerts::entity_risk::prune().await {
+        Ok(0) => {}
+        Ok(removed) => log::info!("[INCIDENTS::JOB] Removed {removed} cold entity risk rows"),
+        Err(e) => log::error!("[INCIDENTS::JOB] Entity risk prune failed: {e}"),
     }
 }
 

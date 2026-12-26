@@ -1485,7 +1485,36 @@
         "openAllowlists": "許可リストを開く"
       },
       "otherSourceOnly": "他のソースのみ",
-      "otherSourceOnlyHint": "{logsource} 向けに書かれたルールです。共通のフィールド名によってのみストリームでコンパイルされるため、インストール準備完了には数えません。"
+      "otherSourceOnlyHint": "{logsource} 向けに書かれたルールです。共通のフィールド名によってのみストリームでコンパイルされるため、インストール準備完了には数えません。",
+      "version": {
+        "version": "バージョン",
+        "number": "v{version}",
+        "license": "ライセンス",
+        "source": "ソース",
+        "badge": {
+          "update": "更新あり",
+          "edited": "編集済み",
+          "deprecated": "非推奨"
+        },
+        "review": "更新を確認",
+        "reviewTitle": "ルールの更新を確認",
+        "updateDetection": "{stream} の検出は v{from} で動作しています。v{to} が利用できます。",
+        "deprecatedDetection": "このルールは非推奨です。{stream} の検出は削除するまで動作し続けます。",
+        "installedVersion": "インストール済み: v{version}",
+        "latestVersion": "最新: v{version}",
+        "update": "検出を更新",
+        "fork": "v{version} を新しい検出としてインストール",
+        "forkHint": "編集した検出はそのまま残ります。バージョン {version} は別の検出として横にインストールされます。",
+        "openReplacement": "置き換えルールを開く",
+        "updated": "{name} は v{version} で動作するようになりました",
+        "updateFailed": "検出を更新できませんでした",
+        "loadError": "更新を読み込めませんでした",
+        "folded": "変更のない {n} 行 | 変更のない {n} 行",
+        "addedLine": "追加:",
+        "removedLine": "削除:",
+        "attribution": "ルール作成者: {author}",
+        "attributionLicensed": "ルール作成者: {author} · {license}"
+      }
     },
     "entities": {
       "title": "エンティティ",
@@ -1825,7 +1854,7 @@
         "added": "{table} に {n} 件のインジケーターを追加しました | {table} に {n} 件のインジケーターを追加しました",
         "importedSkipped": "{table} に {n} 件のインジケーターを追加しました。インジケーターではない {skipped} 行をスキップしました | {table} に {n} 件のインジケーターを追加しました。インジケーターではない {skipped} 行をスキップしました",
         "saveFailed": "インジケーターを保存できませんでした",
-        "feedReadOnly": "{table} はフィードから更新されているため、行を追加できません。別のリストを選択してください。",
+        "feedReadOnly": "{table} は URL から取り込まれるため、行を追加できません。別のリストを選択してください。定期取得するソースは「フィード」タブで設定します。",
         "importTitle": "CSV からインジケーターをインポート",
         "importSubtitle": "インジケーター列が必要です。type、severity、source、expiry は任意です。",
         "importSubmit": "インポート",
@@ -1872,7 +1901,116 @@
       },
       "partialChecked": "部分的な結果: インジケーター{total}件中{checked}件を確認しました。残りの件数は実際より少ない可能性があります。",
       "partialCapped": "部分的な結果: インジケーター{total}件中{checked}件を確認しました。スイープはクエリ{n}件で停止し、重大度の低いインジケーターは確認されていません。",
-      "inText": "{column}(テキスト内)"
+      "inText": "{column}(テキスト内)",
+      "feeds": {
+        "tab": "フィード",
+        "add": "フィードを追加",
+        "edit": "編集",
+        "delete": "削除",
+        "enable": "有効化",
+        "disable": "無効化",
+        "syncNow": "今すぐ同期",
+        "syncDisabled": "同期するにはフィードを有効にしてください",
+        "syncQueued": "{name} はまもなく同期されます。",
+        "syncRunning": "{name} はすでに同期中です。完了後にもう一度お試しください。",
+        "syncFailed": "同期を開始できませんでした。",
+        "enabled": "{name} を有効にしました。",
+        "disabled": "{name} を一時停止しました。",
+        "saved": "{name} を保存しました。",
+        "saveFailed": "フィードを保存できませんでした。",
+        "forbidden": "フィードの変更には Security の作成者権限が必要です。",
+        "deleteTitle": "フィードを削除しますか？",
+        "deleteMessage": "{name} と保存されたインジケーターが削除されます。この操作は元に戻せません。",
+        "deleted": "{name} を削除しました。",
+        "deleteFailed": "フィードを削除できませんでした。",
+        "loadFailed": "フィードを読み込めませんでした。",
+        "retry": "再試行",
+        "search": "フィードを検索",
+        "empty": "フィードはまだありません",
+        "emptyHint": "{examples} などのソースを追加すると、サーバーがスケジュールに沿って更新します。",
+        "noMatch": "検索に一致するフィードはありません",
+        "paused": "一時停止中",
+        "never": "なし",
+        "warnings": "{n} 件の警告 | {n} 件の警告",
+        "status": {
+          "never": "未同期",
+          "ok": "正常",
+          "warning": "警告ありで同期",
+          "error": "失敗"
+        },
+        "skippedReason": {
+          "invalid": "無効: {n}",
+          "unsupported_type": "未対応の種類: {n}",
+          "complex_pattern": "複雑なパターン: {n}",
+          "duplicate": "重複: {n}",
+          "over_cap": "インジケーター上限超過: {n}"
+        },
+        "col": {
+          "name": "名前",
+          "kind": "種類",
+          "status": "状態",
+          "lastSync": "最終同期",
+          "nextRun": "次回実行",
+          "active": "有効",
+          "activeHint": "フィードが現在保持しているインジケーター",
+          "added": "追加",
+          "updated": "更新",
+          "removed": "除外",
+          "removedHint": "前回の同期で期限切れ、取り下げ、または失効したもの",
+          "lastSyncHint": "前回の同期",
+          "skipped": "スキップ",
+          "actions": "操作"
+        },
+        "form": {
+          "addTitle": "フィードを追加",
+          "editTitle": "フィードを編集",
+          "subtitle": "サーバーがスケジュールに沿ってソースを取得し、インジケーターを最新に保ちます。",
+          "save": "保存",
+          "name": "名前",
+          "nameRequired": "名前を入力してください。",
+          "nameTaken": "同じ名前のフィードがすでにあります。",
+          "kind": "種類",
+          "url": "URL",
+          "urlHelp": "認証情報はこの URL のオリジンにのみ送信されます。",
+          "urlInvalid": "http または https の URL を入力してください。",
+          "urlHoldsSecret": "シークレット参照は URL ではなく認証情報に入力してください。",
+          "collection": "コレクション",
+          "collectionHelp": "TAXII コレクションの ID またはタイトル。API ルートに読み取り可能なコレクションが 1 つだけの場合は空欄にします。",
+          "header": "認証情報のヘッダー",
+          "headerNone": "このソースに認証情報は不要です。",
+          "headerInvalid": "有効なヘッダー名ではありません。",
+          "headerRequired": "認証情報を送信するヘッダーを入力してください。",
+          "value": "認証情報の値",
+          "valueHelp": "組織のシークレットへの参照（例: {example}）。",
+          "valueRequired": "シークレット参照を入力するか、ヘッダーを空にしてください。",
+          "valueNotReference": "組織のシークレットを参照してください（例: {example}）。キーを直接入力することはできません。",
+          "cadence": "間隔（分）",
+          "cadenceHelp": "{min} 分以上。",
+          "cadenceRange": "{min} から {max} までの整数の分数を入力してください。",
+          "jitter": "ジッター（分）",
+          "jitterHelp": "フィードが一斉に実行されないよう、各実行に加えるランダムな遅延です。",
+          "jitterRange": "0 から {max} までの整数の分数を入力してください（間隔の半分まで）。",
+          "confidence": "既定の信頼度",
+          "confidenceRange": "0 から 100 までの整数を入力してください。",
+          "defaultsHelp": "ソースが値を示さない場合に使われます。",
+          "severity": "既定の重大度",
+          "tlp": "既定の TLP",
+          "enabled": "スケジュールに沿って実行"
+        }
+      },
+      "match": {
+        "title": "脅威インテリジェンス",
+        "none": "これらの値を含むリストやフィードはありません。",
+        "error": "脅威インテリジェンスを読み込めませんでした。",
+        "truncated": "メモリ上限のため {n} 件のインジケーターが照合から除外されました。",
+        "list": "リスト",
+        "feed": "フィード",
+        "confidence": "信頼度 {n}",
+        "tlp": "TLP {level}",
+        "firstSeen": "初回検出",
+        "lastSeen": "最終検出",
+        "seenAs": "{value} として検出"
+      }
     },
     "sources": {
       "title": "データソース",
@@ -2007,6 +2145,38 @@
       "indicatorType": "インジケーターの種類",
       "severityFilter": "重大度フィルター",
       "stream": "ストリーム"
+    },
+    "risk": {
+      "column": "リスク",
+      "cellHint": "ノータブル期間内 {points} ポイント · {tactics} 戦術 · {sources} ソース",
+      "tab": "リスク",
+      "points": "+{n}",
+      "reason": {
+        "privileged": "特権または重要なエンティティ",
+        "externalGrant": "外部アドレスからの管理者権限の付与",
+        "intel": "脅威インテリジェンスとの一致"
+      },
+      "rule": {
+        "score": "期間内のリスク {value} ポイント（しきい値 {threshold}）",
+        "tactics": "ATT&CK 戦術 {value} 件（しきい値 {threshold}）: {items}",
+        "sources": "セキュリティソース {value} 件（しきい値 {threshold}）: {items}"
+      },
+      "reasons": {
+        "title": "リスクの理由",
+        "entity": "{entity} のリスクノータブル",
+        "score": "スコア {score}"
+      },
+      "history": {
+        "window": "ノータブル期間内に {points} ポイント、{tactics} 戦術、{sources} ソース",
+        "lastNotable": "最新のノータブル",
+        "partial": "一部のリスク寄与を読み取れませんでした。",
+        "error": "リスク履歴を読み込めませんでした。",
+        "empty": "過去 {n} 日間にリスクを加えた検出はありません。",
+        "notable": "ノータブル"
+      },
+      "timeline": {
+        "notable": "{entity} のリスクノータブル"
+      }
     }
   }
 }

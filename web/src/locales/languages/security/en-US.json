@@ -1485,7 +1485,36 @@
         "openAllowlists": "Open allowlists"
       },
       "otherSourceOnly": "Other sources only",
-      "otherSourceOnlyHint": "Written for {logsource}. It compiles on your streams only through shared field names, so it is not counted as ready to install."
+      "otherSourceOnlyHint": "Written for {logsource}. It compiles on your streams only through shared field names, so it is not counted as ready to install.",
+      "version": {
+        "version": "Version",
+        "number": "v{version}",
+        "license": "License",
+        "source": "Source",
+        "badge": {
+          "update": "Update available",
+          "edited": "Edited",
+          "deprecated": "Deprecated"
+        },
+        "review": "Review update",
+        "reviewTitle": "Review the rule update",
+        "updateDetection": "The detection on {stream} runs v{from}; v{to} is available.",
+        "deprecatedDetection": "This rule is deprecated. The detection on {stream} keeps running until you remove it.",
+        "installedVersion": "Installed: v{version}",
+        "latestVersion": "Newest: v{version}",
+        "update": "Update detection",
+        "fork": "Install v{version} as a new detection",
+        "forkHint": "Your edited detection stays as it is. Version {version} installs next to it as a separate detection.",
+        "openReplacement": "Open the replacement rule",
+        "updated": "{name} now runs v{version}",
+        "updateFailed": "Could not update the detection",
+        "loadError": "Could not load the update",
+        "folded": "{n} unchanged line | {n} unchanged lines",
+        "addedLine": "Added:",
+        "removedLine": "Removed:",
+        "attribution": "Rule by {author}",
+        "attributionLicensed": "Rule by {author} · {license}"
+      }
     },
     "entities": {
       "title": "Entities",
@@ -1825,7 +1854,7 @@
         "added": "Added {n} indicator to {table} | Added {n} indicators to {table}",
         "importedSkipped": "Added {n} indicators to {table}; skipped {skipped} row that was not an indicator | Added {n} indicators to {table}; skipped {skipped} rows that were not indicators",
         "saveFailed": "Could not save the indicators",
-        "feedReadOnly": "{table} is refreshed from a feed and cannot take added rows. Pick another list.",
+        "feedReadOnly": "{table} is filled from a URL and cannot take added rows. Pick another list, or set up a scheduled source on the Feeds tab.",
         "importTitle": "Import indicators from CSV",
         "importSubtitle": "Needs an indicator column; type, severity, source and expiry are optional.",
         "importSubmit": "Import",
@@ -1872,7 +1901,116 @@
       },
       "partialChecked": "Partial result: {checked} of {total} indicators checked. Counts for the rest may be low.",
       "partialCapped": "Partial result: {checked} of {total} indicators checked. The sweep stops at {n} queries; the least severe indicators were not checked.",
-      "inText": "{column} (in text)"
+      "inText": "{column} (in text)",
+      "feeds": {
+        "tab": "Feeds",
+        "add": "Add feed",
+        "edit": "Edit",
+        "delete": "Delete",
+        "enable": "Enable",
+        "disable": "Disable",
+        "syncNow": "Sync now",
+        "syncDisabled": "Enable the feed to sync it",
+        "syncQueued": "{name} will sync in a moment.",
+        "syncRunning": "{name} is already syncing. Try again when it finishes.",
+        "syncFailed": "The sync could not be started.",
+        "enabled": "{name} is enabled.",
+        "disabled": "{name} is paused.",
+        "saved": "{name} saved.",
+        "saveFailed": "The feed could not be saved.",
+        "forbidden": "Changing feeds needs the Security author permission.",
+        "deleteTitle": "Delete feed?",
+        "deleteMessage": "{name} and the indicators it stored are removed. This cannot be undone.",
+        "deleted": "{name} deleted.",
+        "deleteFailed": "The feed could not be deleted.",
+        "loadFailed": "Feeds could not be loaded.",
+        "retry": "Retry",
+        "search": "Search feeds",
+        "empty": "No feeds yet",
+        "emptyHint": "Add a source such as {examples}, and the server refreshes it on a schedule.",
+        "noMatch": "No feeds match the search",
+        "paused": "Paused",
+        "never": "Never",
+        "warnings": "{n} warning | {n} warnings",
+        "status": {
+          "never": "Not synced yet",
+          "ok": "Healthy",
+          "warning": "Synced with warnings",
+          "error": "Failed"
+        },
+        "skippedReason": {
+          "invalid": "Invalid: {n}",
+          "unsupported_type": "Unsupported type: {n}",
+          "complex_pattern": "Complex pattern: {n}",
+          "duplicate": "Duplicate: {n}",
+          "over_cap": "Over the indicator cap: {n}"
+        },
+        "col": {
+          "name": "Name",
+          "kind": "Type",
+          "status": "Status",
+          "lastSync": "Last sync",
+          "nextRun": "Next run",
+          "active": "Active",
+          "activeHint": "Indicators the feed holds now",
+          "added": "Added",
+          "updated": "Updated",
+          "removed": "Removed",
+          "removedHint": "Expired, withdrawn or revoked in the last sync",
+          "lastSyncHint": "In the last sync",
+          "skipped": "Skipped",
+          "actions": "Actions"
+        },
+        "form": {
+          "addTitle": "Add feed",
+          "editTitle": "Edit feed",
+          "subtitle": "The server fetches the source on a schedule and keeps its indicators current.",
+          "save": "Save",
+          "name": "Name",
+          "nameRequired": "Enter a name.",
+          "nameTaken": "Another feed has this name.",
+          "kind": "Type",
+          "url": "URL",
+          "urlHelp": "The credential is sent only to this URL's origin.",
+          "urlInvalid": "Enter an http or https URL.",
+          "urlHoldsSecret": "Keep secret references out of the URL and put them in the credential.",
+          "collection": "Collection",
+          "collectionHelp": "The TAXII collection's ID or title. Leave it empty when the API root has only one readable collection.",
+          "header": "Credential header",
+          "headerNone": "This source needs no credential.",
+          "headerInvalid": "This is not a valid header name.",
+          "headerRequired": "Enter the header the credential is sent in.",
+          "value": "Credential value",
+          "valueHelp": "A reference to an org secret, such as {example}.",
+          "valueRequired": "Enter a secret reference, or clear the header.",
+          "valueNotReference": "Reference an org secret, such as {example}. A raw key is refused.",
+          "cadence": "Interval (minutes)",
+          "cadenceHelp": "At least {min} minutes.",
+          "cadenceRange": "Enter whole minutes from {min} to {max}.",
+          "jitter": "Jitter (minutes)",
+          "jitterHelp": "A random delay added to each run, so feeds do not all fire together.",
+          "jitterRange": "Enter whole minutes from 0 to {max}, at most half the interval.",
+          "confidence": "Default confidence",
+          "confidenceRange": "Enter a whole number from 0 to 100.",
+          "defaultsHelp": "Used when the source gives none.",
+          "severity": "Default severity",
+          "tlp": "Default TLP",
+          "enabled": "Run on schedule"
+        }
+      },
+      "match": {
+        "title": "Threat intel",
+        "none": "No list or feed holds these values.",
+        "error": "Threat intel could not be read.",
+        "truncated": "{n} indicators were left out of matching by the memory budget.",
+        "list": "List",
+        "feed": "Feed",
+        "confidence": "Confidence {n}",
+        "tlp": "TLP {level}",
+        "firstSeen": "First seen",
+        "lastSeen": "Last seen",
+        "seenAs": "Seen as {value}"
+      }
     },
     "sources": {
       "title": "Data Sources",
@@ -2007,6 +2145,38 @@
       "indicatorType": "Indicator type",
       "severityFilter": "Severity filter",
       "stream": "Stream"
+    },
+    "risk": {
+      "column": "Risk",
+      "cellHint": "{points} points in the notable window · {tactics} tactics · {sources} sources",
+      "tab": "Risk",
+      "points": "+{n}",
+      "reason": {
+        "privileged": "Privileged or critical entity",
+        "externalGrant": "Admin grant from an external address",
+        "intel": "Threat-intel match"
+      },
+      "rule": {
+        "score": "{value} risk points in the window (bar {threshold})",
+        "tactics": "{value} ATT&CK tactics (bar {threshold}): {items}",
+        "sources": "{value} Security sources (bar {threshold}): {items}"
+      },
+      "reasons": {
+        "title": "Risk reasons",
+        "entity": "Risk notable on {entity}",
+        "score": "Score {score}"
+      },
+      "history": {
+        "window": "{points} points, {tactics} tactics and {sources} sources in the notable windows",
+        "lastNotable": "Last notable",
+        "partial": "Some risk contributions could not be read.",
+        "error": "The risk history could not be loaded.",
+        "empty": "No detection added risk in the last {n} days.",
+        "notable": "Notable"
+      },
+      "timeline": {
+        "notable": "Risk notable on {entity}"
+      }
     }
   }
 }

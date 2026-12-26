@@ -156,6 +156,18 @@ export interface BuildDetectionInput {
   learnFirstRun?: boolean;
 }
 
+/** Where a shipped rule came from, so update checks and attribution travel with the detection. */
+function contentAttributes(rule: CatalogRule): Record<string, string> {
+  if (!rule.version || !rule.contentHash) return {};
+  return {
+    sigma_version: String(rule.version),
+    sigma_hash: rule.contentHash,
+    ...(rule.author ? { sigma_author: rule.author } : {}),
+    ...(rule.license ? { sigma_license: rule.license } : {}),
+    ...(rule.sourceRepo ? { sigma_source: rule.sourceRepo } : {}),
+  };
+}
+
 /** Fires on any matching row; a count on top would be a threshold the Sigma rule's author never wrote. */
 export function buildDetectionAlert(input: BuildDetectionInput): Record<string, any> {
   const {
@@ -222,6 +234,7 @@ export function buildDetectionAlert(input: BuildDetectionInput): Record<string, 
       mitre_techniques: rule.techniques.join(","),
       mitre_tactics: rule.tactics.join(","),
       source_type: sourceType,
+      ...contentAttributes(rule),
       ...(correlation
         ? {
             [GROUP_BY_ATTRIBUTE]: correlation.groupColumns.join(","),

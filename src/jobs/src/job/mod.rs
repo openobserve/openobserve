@@ -967,10 +967,26 @@ pub async fn init() -> Result<(), anyhow::Error> {
 
     cache_module_summaries().await;
 
+    #[cfg(not(feature = "enterprise"))]
     if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() || LOCAL_NODE.is_scheduler() {
         tokio::task::spawn(enrichment_data::enrichment_table::runtime::watch(
             openobserve_core::pipeline::db::recompile_enrichment_table_readers,
         ));
+    }
+    // the intel snapshot rebuilds only after the node reloaded the changed list
+    #[cfg(feature = "enterprise")]
+    if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() || LOCAL_NODE.is_scheduler() {
+        tokio::task::spawn(enrichment_data::enrichment_table::runtime::watch(
+            |org: String, table: String| async move {
+                openobserve_core::pipeline::db::recompile_enrichment_table_readers(
+                    org.clone(),
+                    table.clone(),
+                )
+                .await;
+                openobserve_core::threat_intel::list_changed(org, table).await;
+            },
+        ));
+        tokio::task::spawn(openobserve_core::threat_intel::watch());
     }
 
     tokio::task::yield_now().await;

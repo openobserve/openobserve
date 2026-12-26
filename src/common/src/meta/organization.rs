@@ -686,6 +686,10 @@ pub struct OrganizationSetting {
     #[serde(default)]
     #[schema(value_type = o2_enterprise::enterprise::security::tuning::TuningSettings)]
     pub security_tuning: o2_enterprise::enterprise::security::tuning::SharedTuning,
+    /// Set through the Security risk settings route; left out of the org settings response.
+    #[cfg(feature = "enterprise")]
+    #[serde(default)]
+    pub security_risk: o2_enterprise::enterprise::security::risk::settings::RiskSettings,
     #[cfg(feature = "enterprise")]
     #[serde(default = "default_claim_parser_function")]
     pub claim_parser_function: String,
@@ -752,6 +756,8 @@ impl Default for OrganizationSetting {
             autoobserve: Default::default(),
             #[cfg(feature = "enterprise")]
             security_tuning: Default::default(),
+            #[cfg(feature = "enterprise")]
+            security_risk: Default::default(),
             #[cfg(feature = "enterprise")]
             claim_parser_function: default_claim_parser_function(),
             #[cfg(feature = "enterprise")]
@@ -1806,6 +1812,8 @@ mod tests {
             #[cfg(feature = "enterprise")]
             security_tuning: Default::default(),
             #[cfg(feature = "enterprise")]
+            security_risk: Default::default(),
+            #[cfg(feature = "enterprise")]
             claim_parser_function: String::new(),
             #[cfg(feature = "enterprise")]
             data_retention: DataRetentionDefaults::default(),
@@ -1856,6 +1864,8 @@ mod tests {
             autoobserve: Default::default(),
             #[cfg(feature = "enterprise")]
             security_tuning: Default::default(),
+            #[cfg(feature = "enterprise")]
+            security_risk: Default::default(),
             #[cfg(feature = "enterprise")]
             claim_parser_function: String::new(),
             #[cfg(feature = "enterprise")]
