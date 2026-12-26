@@ -214,8 +214,13 @@ impl RunFailure {
         let provider = details
             .and_then(|d| d.split_once("provider_error:"))
             .map_or(String::new(), |(_, text)| text.to_ascii_lowercase());
+        // The turn writes `turn: <code>[: <message>]`; its own code is matched whole.
+        let turn_code = details
+            .and_then(|d| d.strip_prefix("turn: "))
+            .map(|rest| rest.split_once(':').map_or(rest, |(code, _)| code).trim());
         let credit = OUT_OF_CREDIT.iter().any(|p| provider.contains(p));
-        let busy = UNAVAILABLE.iter().any(|p| provider.contains(p))
+        let busy = turn_code == Some("agent_unavailable")
+            || UNAVAILABLE.iter().any(|p| provider.contains(p))
             || provider
                 .split(|c: char| !c.is_ascii_alphanumeric())
                 .any(|token| STATUS.contains(&token));
