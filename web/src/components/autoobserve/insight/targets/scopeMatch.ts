@@ -30,11 +30,13 @@ type Fields = { names: string[]; types: Record<string, string>; firstAt?: number
 
 type Kept<T> = { value: T; at: number };
 
+// `rate` is rows an hour the scope's filter kept, set only by a full batched count.
+type Known = Kept<ScopeMatch> & { rate?: number };
+
 /** What a page load leaves for the next: each answer with the time it was read. */
 interface SavedMatches {
-  known: [string, Kept<ScopeMatch>][];
+  known: [string, Known][];
   rows: [string, Kept<boolean>][];
-  rates?: [string, Kept<number>][];
 }
 
 // A week of rows barely changes in minutes, so one answer serves every card and review for a while.
@@ -45,10 +47,8 @@ const SAVE_DELAY_MS = 1_000;
 const SCOPES_PER_QUERY = 50;
 const HOUR_US = 3_600_000_000;
 
-const known = reactive(new Map<string, Kept<ScopeMatch>>());
+const known = reactive(new Map<string, Known>());
 const running = new Map<string, Promise<ScopeMatch | null>>();
-// Rows an hour each batched scope's filter kept, so a no-data draft's Usually is its own scope's.
-const rates = reactive(new Map<string, Kept<number>>());
 // Whether a stream had any row, and its fields, are the same for every service on it.
 const streamRows = new Map<string, Kept<boolean>>();
 const streamFields = new Map<string, Kept<NonNullable<Fields>>>();
@@ -88,8 +88,6 @@ const restore = (org: string): Promise<void> => {
       if (fresh(kept) !== undefined && !known.has(key)) known.set(key, kept);
     for (const [key, kept] of saved?.rows ?? [])
       if (fresh(kept) !== undefined && !streamRows.has(key)) streamRows.set(key, kept);
-    for (const [key, kept] of saved?.rates ?? [])
-      if (fresh(kept) !== undefined && !rates.has(key)) rates.set(key, kept);
   });
   restored.set(org, read);
   return read;
@@ -103,20 +101,22 @@ const saveSoon = (org: string): void => {
     saveTimers.delete(org);
     void restore(org).then(() => {
       if (started !== generation) return;
-      const saved: SavedMatches = {
-        known: freshOf(known, org),
-        rows: freshOf(streamRows, org),
-        rates: freshOf(rates, org),
-      };
+      const saved: SavedMatches = { known: freshOf(known, org), rows: freshOf(streamRows, org) };
       return cacheSet(storageKeyOf(org), saved, KEEP_MS);
     });
   }, SAVE_DELAY_MS);
   saveTimers.set(org, timer);
 };
 
-const keep = (org: string, key: string, value: ScopeMatch, started: number): void => {
+const keep = (
+  org: string,
+  key: string,
+  value: ScopeMatch,
+  started: number,
+  rate?: number,
+): void => {
   if (started !== generation) return;
-  known.set(key, { value, at: Date.now() });
+  known.set(key, rate === undefined ? { value, at: Date.now() } : { value, at: Date.now(), rate });
   saveSoon(org);
 };
 
@@ -157,13 +157,14 @@ export const knownMatch = (org: string, s: ServiceScope): ScopeMatch | undefined
 };
 
 /** Rows an hour the scope's filter kept over the last 7 days, once a batched probe counted them. */
-export const knownRate = (org: string, s: ServiceScope): number | undefined =>
-  fresh(rates.get(`${org}\n${scopeIdOf(s)}`));
+export const knownRate = (org: string, s: ServiceScope): number | undefined => {
+  const kept = known.get(`${org}\n${scopeIdOf(s)}`);
+  return fresh(kept) === undefined ? undefined : kept?.rate;
+};
 
 /** Drops every kept answer, so the next read asks again. */
 export const forgetMatches = (): void => {
   known.clear();
-  rates.clear();
   streamRows.clear();
   streamFields.clear();
 };
@@ -272,10 +273,9 @@ const checkBatch = async (
   const hours = !read.partial && any && span !== null ? Math.max(1, span / HOUR_US) : null;
   streamRows.set(streamKeyOf(org, scoped[0].s), { value: any, at: Date.now() });
   scoped.forEach(({ s }, i) => {
-    const key = `${org}\n${scopeIdOf(s)}`;
-    if (hours !== null) rates.set(key, { value: total(`m${i}`) / hours, at: Date.now() });
     const value: ScopeMatch = total(`m${i}`) > 0 ? "match" : any ? "none" : "quiet";
-    keep(org, key, value, started);
+    const rate = hours === null ? undefined : total(`m${i}`) / hours;
+    keep(org, `${org}\n${scopeIdOf(s)}`, value, started, rate);
   });
 };
 
