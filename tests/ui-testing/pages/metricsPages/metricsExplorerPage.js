@@ -97,6 +97,9 @@ export class MetricsExplorerPage {
         this.loadErrorState = '[data-test="metrics-explorer-load-error"]';
         this.noMatchState = '[data-test="metrics-explorer-no-match"]';
         this.workspaceEmptyState = '[data-test="metrics-workspace-empty-grid"]';
+        this.scanningState = '[data-test="metrics-explorer-scanning"]';
+        this.noMatchYetState = '[data-test="metrics-explorer-no-match-yet"]';
+        this.dataCheckUrlPart = '/prometheus/api/v1/';
 
         // ===== SHARE TOASTS (OToast exposes variant + message as data-test attrs) =====
         this.shareSuccessToast = page.locator(
@@ -586,6 +589,37 @@ export class MetricsExplorerPage {
 
     async expectNoMatchSaysNoData(timeout = 60000) {
         await expect(this.page.locator(this.noMatchState)).toContainText('returned no data', { timeout });
+    }
+
+    /** Lists `count` metrics that have no data, so every card the grid checks comes back empty. */
+    async stubMetricListWithoutData(count) {
+        await this.page.route(`**${this.streamListUrlPart}*`, async (route) => {
+            const real = await route.fetch();
+            const body = await real.json();
+            const template = body.list?.[0] ?? { name: 'x', stream_type: 'metrics', schema: [], settings: {} };
+            const list = Array.from({ length: count }, (_, i) => ({
+                ...template,
+                name: `scan_stub_metric_${String(i).padStart(3, '0')}`,
+            }));
+            await route.fulfill({ response: real, json: { ...body, list } });
+        });
+    }
+
+    /** Holds every Prometheus data check for `ms`, so the scan is still running when the page is read. */
+    async delayDataChecks(ms) {
+        await this.page.route(`**${this.dataCheckUrlPart}**`, async (route) => {
+            await new Promise((resolve) => setTimeout(resolve, ms));
+            await route.fallback().catch(() => {});
+        });
+    }
+
+    async expectScanningNotNoMatchYet(timeout = 30000) {
+        await expect(this.page.locator(this.scanningState)).toBeVisible({ timeout });
+        await expect(this.page.locator(this.noMatchYetState)).toHaveCount(0);
+    }
+
+    async expectScanSettled(timeout = 90000) {
+        await expect(this.page.locator(this.scanningState)).toHaveCount(0, { timeout });
     }
 
     /* ---------------------------------------------------------------- refresh */
