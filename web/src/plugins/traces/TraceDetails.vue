@@ -837,6 +837,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div v-if="activeTab === 'waterfall'" class="bg-card-glass-bg! flex h-full">
               <div
                 class="isolate flex min-h-0 flex-col"
+                :inert="isTraceCovered || undefined"
                 :style="{
                   width: isSidebarOpen ? leftWidth + 'px' : '100%',
                 }"
@@ -981,6 +982,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div v-if="hasLLMSpans && activeTab === 'dag'" class="flex min-h-0 flex-1">
               <div
                 class="isolate h-full min-h-0 min-w-[12.5rem] overflow-hidden p-4"
+                :inert="isTraceCovered || undefined"
                 :style="{
                   width:
                     !spanPanelCovers && isSidebarOpen && (selectedSpanId || showTraceDetails)
@@ -1093,6 +1095,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <div
                 class="thread-left-panel isolate h-full min-w-[20rem] overflow-hidden"
+                :inert="isTraceCovered || undefined"
                 :style="{
                   width:
                     !spanPanelCovers && isSidebarOpen && (selectedSpanId || showTraceDetails)
@@ -2915,6 +2918,14 @@ export default defineComponent({
       return searchObj.data.traceDetails.selectedSpanId ?? undefined;
     });
 
+    // The open span lies over the trace, so Tab must not reach the rows under it.
+    const isTraceCovered = computed(
+      () =>
+        spanPanelCovers.value &&
+        isSidebarOpen.value &&
+        Boolean(selectedSpanId.value || showTraceDetails.value),
+    );
+
     // A narrow pane shares its width between the names and the bars, or gives an open span the larger part.
     watch(
       [
@@ -4243,6 +4254,7 @@ export default defineComponent({
       isMobile,
       metaRow,
       spanPanelCovers,
+      isTraceCovered,
       standaloneActionSize,
       viewTabsBar,
       viewTabsIconOnly,
