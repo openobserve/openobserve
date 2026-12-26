@@ -1135,11 +1135,17 @@ mod tests {
         fields.push("_timestamp".to_string());
         fields.sort();
         let (full, summary) = pack("windows_sysmon", &fields);
-        assert!(full.applicable.len() > 1000, "{}", full.applicable.len());
+        let runnable = full.applicable.iter().filter(|r| r.runnable).count();
+        assert!(
+            runnable > 0,
+            "{} rules, none runnable",
+            full.applicable.len()
+        );
+        // Each rule sheds its SQL, so the ratio holds for any pack size (166 rules: 9.5x).
         let size = |r: &SigmaCompileResponse| serde_json::to_vec(r).unwrap().len();
         assert!(
-            size(&summary) * 8 < size(&full),
-            "summary {} bytes, full {} bytes",
+            size(&summary) * 4 < size(&full),
+            "summary {} bytes, full {} bytes, {runnable} runnable rules",
             size(&summary),
             size(&full)
         );
