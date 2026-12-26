@@ -979,6 +979,7 @@
       "enabled": "Aan",
       "disabled": "Uit",
       "inCatalog": "Beschikbaar in de catalogus",
+      "showAllRules": "Show all {n} rules",
       "enable": "Inschakelen",
       "noFirings": "Niets afgegaan voor deze techniek in de afgelopen {range}",
       "referenceHint": "Technieknamen, procedures en mitigaties worden onderhouden door MITRE. Deze pagina toont de id die je regels bevatten en linkt naar de officiële vermelding.",

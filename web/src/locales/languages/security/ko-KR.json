@@ -979,6 +979,7 @@
       "enabled": "켜짐",
       "disabled": "꺼짐",
       "inCatalog": "카탈로그에서 사용 가능",
+      "showAllRules": "Show all {n} rules",
       "enable": "활성화",
       "noFirings": "지난 {range} 동안 이 기술에 대해 발생한 항목이 없습니다",
       "referenceHint": "기술 이름, 절차 및 완화 조치는 MITRE에서 관리합니다. 이 페이지는 규칙에 포함된 id를 표시하고 공식 항목으로 연결합니다.",

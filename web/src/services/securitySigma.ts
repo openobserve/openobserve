@@ -176,6 +176,8 @@ export interface SigmaCompileRequest {
   stream_type?: string;
   fields?: string[];
   field_types?: Record<string, string>;
+  /** With no rule named, answer runnability and reasons only; each rule's where and SQL stay empty. */
+  summary?: boolean;
 }
 
 export interface SigmaCompileResponse {

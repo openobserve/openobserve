@@ -979,6 +979,7 @@
       "enabled": "Activada",
       "disabled": "Desactivada",
       "inCatalog": "Disponible en el catálogo",
+      "showAllRules": "Show all {n} rules",
       "enable": "Habilitar",
       "noFirings": "No se ha disparado nada para esta técnica durante {range}",
       "referenceHint": "Los nombres de las técnicas, los procedimientos y las mitigaciones los mantiene MITRE. Esta página muestra el id que llevan tus reglas y enlaza con la entrada oficial.",

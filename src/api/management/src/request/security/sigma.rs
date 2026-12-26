@@ -109,6 +109,9 @@ pub struct SigmaCompileRequest {
     /// Column to stored type; loaded with the schema when `fields` is omitted.
     #[serde(default)]
     pub field_types: Option<HashMap<String, String>>,
+    /// With no rule named, list runnability and reasons only, without predicates or SQL.
+    #[serde(default)]
+    pub summary: bool,
 }
 
 /// The OCSF class guard a rule runs under on an OCSF-native stream.
@@ -711,9 +714,15 @@ fn respond(
                     "source_type is required to list the rules for a stream",
                 ));
             };
+            // A source's pack runs to thousands of rules, so listing pages skip the SQL.
+            let applicable = if req.summary {
+                sigma::applicable_summaries(source, fields, field_types)
+            } else {
+                sigma::applicable_rules(source, stream, fields, field_types)
+            };
             return Ok(SigmaCompileResponse {
                 applies: true,
-                applicable: sigma::applicable_rules(source, stream, fields, field_types),
+                applicable,
                 ..Default::default()
             });
         }
@@ -1065,6 +1074,54 @@ mod tests {
         let types = types.unwrap();
         assert_eq!(types["eventid"], "Int64");
         assert_eq!(types["user"], "Utf8");
+    }
+
+    #[test]
+    fn test_a_summary_lists_the_whole_pack_without_its_sql() {
+        let pack = |source_id: &str, fields: &[String]| {
+            let source = catalog::source_logsource(source_id).unwrap();
+            let mut req = request(None, None);
+            req.source_type = Some(source_id.to_string());
+            let full = respond(&req, Some(source), "s", fields, None).unwrap();
+            req.summary = true;
+            let summary = respond(&req, Some(source), "s", fields, None).unwrap();
+            assert_eq!(summary.applicable.len(), full.applicable.len());
+            for (s, f) in summary.applicable.iter().zip(&full.applicable) {
+                assert_eq!(
+                    (&s.key, s.runnable, &s.reason),
+                    (&f.key, f.runnable, &f.reason)
+                );
+                assert_eq!(s.compiled.assumed_absent, f.compiled.assumed_absent);
+                assert_eq!(s.compiled.unsupported, f.compiled.unsupported);
+                assert!(s.sql.is_none() && s.compiled.where_clause.is_empty());
+            }
+            let again = respond(&req, Some(source), "s", fields, None).unwrap();
+            assert_eq!(
+                again.applicable, summary.applicable,
+                "a cached pack answers the same"
+            );
+            (full, summary)
+        };
+        let sysmon = catalog::source_logsource("windows_sysmon").unwrap();
+        let mut fields: Vec<String> = catalog::documented_fields(sysmon).into_keys().collect();
+        fields.push("_timestamp".to_string());
+        fields.sort();
+        let (full, summary) = pack("windows_sysmon", &fields);
+        assert!(full.applicable.len() > 1000, "{}", full.applicable.len());
+        let size = |r: &SigmaCompileResponse| serde_json::to_vec(r).unwrap().len();
+        assert!(
+            size(&summary) * 8 < size(&full),
+            "summary {} bytes, full {} bytes",
+            size(&summary),
+            size(&full)
+        );
+        let (_, refused) = pack("ocsf_native", &strings(&["class_uid"]));
+        assert!(
+            refused
+                .applicable
+                .iter()
+                .any(|r| !r.runnable && r.reason.is_some())
+        );
     }
 
     #[test]

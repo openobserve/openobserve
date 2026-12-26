@@ -979,6 +979,7 @@
       "enabled": "Attivo",
       "disabled": "Disattivo",
       "inCatalog": "Disponibile nel catalogo",
+      "showAllRules": "Show all {n} rules",
       "enable": "Abilita",
       "noFirings": "Nessuna attivazione per questa tecnica negli ultimi {range}",
       "referenceHint": "I nomi delle tecniche, le procedure e le mitigazioni sono gestiti da MITRE. Questa pagina mostra l'id che le tue regole riportano e collega alla voce ufficiale.",

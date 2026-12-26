@@ -233,6 +233,7 @@ const packQuery = useQuery(() => ({
     stream: pickedStream.value,
     fields: streamFields.value,
     field_types: streamFieldTypes.value,
+    summary: true,
   }),
   enabled: shown.value && !!props.orgId && fieldsReady.value && !!draftSource.value,
 }));
@@ -264,10 +265,10 @@ const draftCompiled = computed(() => {
   return compileResult.value?.compiled ?? null;
 });
 
-/** The server-built detection SQL for the picked rule, from its own compile or the pack's. */
+/** The server-built detection SQL for the picked rule, from its own compile. */
 const draftServerSql = computed(() => {
   if (!draftRule.value || !draftCompiled.value) return undefined;
-  return draftCompiled.value.sql || packCompiled.value.get(draftRule.value.key)?.sql || undefined;
+  return draftCompiled.value.sql || undefined;
 });
 
 /** The picked correlation compiled for the picked stream; null for a single-event rule. */

@@ -979,6 +979,7 @@
       "enabled": "オン",
       "disabled": "オフ",
       "inCatalog": "カタログで利用可能",
+      "showAllRules": "Show all {n} rules",
       "enable": "有効化",
       "noFirings": "過去{range}の間にこのテクニックの発火はありません",
       "referenceHint": "テクニック名、手順、緩和策はMITREが管理しています。このページにはルールが持つIDが表示され、正式なエントリへのリンクがあります。",

@@ -979,6 +979,7 @@
       "enabled": "开",
       "disabled": "关",
       "inCatalog": "目录中可用",
+      "showAllRules": "Show all {n} rules",
       "enable": "启用",
       "noFirings": "最近 {range} 内此技术没有触发",
       "referenceHint": "技术名称、攻击过程与缓解措施由 MITRE 维护。本页展示你的规则所包含的 ID，并链接到权威条目。",

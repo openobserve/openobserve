@@ -979,6 +979,7 @@
       "enabled": "Ein",
       "disabled": "Aus",
       "inCatalog": "Im Katalog verfügbar",
+      "showAllRules": "Show all {n} rules",
       "enable": "Aktivieren",
       "noFirings": "In den letzten {range} wurde für diese Technik nichts ausgelöst",
       "referenceHint": "Techniknamen, Prozeduren und Gegenmaßnahmen werden von MITRE gepflegt. Diese Seite zeigt die ID, die Ihre Regeln tragen, und verlinkt auf den maßgeblichen Eintrag.",

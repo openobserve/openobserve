@@ -979,6 +979,7 @@
       "enabled": "On",
       "disabled": "Off",
       "inCatalog": "Available in the catalog",
+      "showAllRules": "Show all {n} rules",
       "enable": "Enable",
       "noFirings": "Nothing fired for this technique in the last {range}",
       "referenceHint": "Technique names, procedures and mitigations are maintained by MITRE. This page shows the id your rules carry and links to the authoritative entry.",

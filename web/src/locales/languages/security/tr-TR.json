@@ -979,6 +979,7 @@
       "enabled": "Açık",
       "disabled": "Kapalı",
       "inCatalog": "Katalogda kullanılabilir",
+      "showAllRules": "Show all {n} rules",
       "enable": "Etkinleştir",
       "noFirings": "Son {range} içinde bu teknik için hiçbir şey tetiklenmedi",
       "referenceHint": "Teknik adları, prosedürler ve azaltma önlemleri MITRE tarafından sürdürülür. Bu sayfa, kurallarınızın taşıdığı kimliği gösterir ve yetkili girdiye bağlantı verir.",

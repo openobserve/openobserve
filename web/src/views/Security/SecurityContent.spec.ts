@@ -478,3 +478,65 @@ describe("SecurityContent rules not runnable yet", () => {
     expect(w.find('[data-test="security-content-access-lock"]').text()).toContain("alerts");
   });
 });
+
+describe("SecurityContent at catalog scale", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const bulkCatalog = async (n: number) => {
+    const sigma = (await import("@/services/securitySigma")).default;
+    const { rootRule, sigmaCatalogFixture } =
+      await import("@/views/Security/__fixtures__/sigmaFixtures");
+    const rules = Array.from({ length: n }, (_, i) => ({
+      ...rootRule,
+      key: `bulk-${i}`,
+      id: `bulk-${i}`,
+      title: `Bulk rule ${String(i).padStart(4, "0")}`,
+    }));
+    vi.spyOn(sigma, "catalog").mockResolvedValue({
+      data: { ...sigmaCatalogFixture, rules },
+    } as never);
+    return sigma;
+  };
+  const sourceRuleRows = (w: VueWrapper) =>
+    w.findAll('[data-test^="security-content-source-rule-"]');
+
+  it("asks the server for each stream's pack as a summary, without its SQL", async () => {
+    const sigma = (await import("@/services/securitySigma")).default;
+    const compile = vi.spyOn(sigma, "compile");
+    await mountView();
+    expect(compile).toHaveBeenCalledWith(
+      "default",
+      expect.objectContaining({ stream: "aws_cloudtrail", summary: true }),
+    );
+  });
+
+  it("pages a source's 1,800 rules in its drawer, one page at a time", async () => {
+    await bulkCatalog(1800);
+    const w = await mountView("/security/content?tab=sources&source=aws_cloudtrail");
+    await w
+      .find('[data-test="security-content-source-drawer-tab-rules"]')
+      .trigger("mousedown", { button: 0 });
+    await flushPromises();
+    const table = w.find('[data-test="security-content-source-rules-table"]');
+    expect(table.exists()).toBe(true);
+    expect(sourceRuleRows(w).length).toBe(50);
+    expect(w.find('[data-test="security-content-source-rule-bulk-0"]').exists()).toBe(true);
+    await table.find('[data-test="o2-table-next-page-btn"]').trigger("click");
+    await flushPromises();
+    expect(sourceRuleRows(w).length).toBe(50);
+    expect(w.find('[data-test="security-content-source-rule-bulk-0"]').exists()).toBe(false);
+    expect(w.find('[data-test="security-content-source-rule-bulk-50"]').exists()).toBe(true);
+  });
+
+  it("opens a rule from the paged source list by keyboard", async () => {
+    await bulkCatalog(120);
+    const w = await mountView("/security/content?tab=sources&source=aws_cloudtrail");
+    await w
+      .find('[data-test="security-content-source-drawer-tab-rules"]')
+      .trigger("mousedown", { button: 0 });
+    await flushPromises();
+    await w.find('[data-test="security-content-source-rule-bulk-3"]').trigger("keydown.enter");
+    await flushPromises();
+    expect(w.find('[data-test="security-content-rule-drawer"]').text()).toContain("Bulk rule 0003");
+  });
+});

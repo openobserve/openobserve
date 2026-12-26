@@ -325,6 +325,8 @@ const streamCompiles = useQueries({
         source_type: source.id,
         stream,
         fields: fieldsByStream.value.get(stream) ?? [],
+        // The page reads only runnability; a rule's SQL is compiled when it is installed.
+        summary: true,
       }),
     ),
   ),
@@ -785,6 +787,10 @@ function showRule(id: string | null, fromSource: string | null = null) {
   const { rule: _r, source: _s, ...rest } = route.query;
   router.replace({ query: id ? { ...rest, rule: id } : rest });
 }
+/** A rule opened from the source drawer steps through that source's rules. */
+function showSourceRule(key: string) {
+  showRule(key, openSourceId.value);
+}
 function showSource(id: string | null) {
   if (id && !openRuleId.value && !openSourceId.value)
     analytics.track("security_detail_opened", { view: "content_source" });
@@ -952,6 +958,24 @@ function viewDetection() {
   });
 }
 
+const sourceRuleColumns = computed<OTableColumnDef<CatalogRule>[]>(() => [
+  { id: "severity", header: t("siem.common.severity"), accessorKey: "level", size: 110 },
+  {
+    id: "title",
+    header: t("siem.content.column.rule"),
+    accessorKey: "title",
+    size: 320,
+    minSize: 200,
+    meta: { isName: true },
+    sortable: true,
+  },
+  {
+    id: "installed",
+    header: t("siem.content.column.installed"),
+    accessorKey: "id",
+    size: 120,
+  },
+]);
 const sourceRulesList = computed(() =>
   openSource.value ? rulesForSource(openSource.value.source, catalog.value) : [],
 );
@@ -1777,39 +1801,47 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
           icon="rule"
           :title="t('siem.content.noRulesForSource')"
         />
-        <ul
+        <OTable
           v-else
-          role="group"
-          class="border-border-default rounded-surface overflow-hidden border"
+          :data="sourceRulesList"
+          :columns="sourceRuleColumns"
+          row-key="key"
+          :page-size="50"
+          :page-size-options="[50, 100, 250]"
+          :show-global-filter="false"
+          :fill-height="false"
+          data-test="security-content-source-rules-table"
+          @row-click="(rule: CatalogRule) => showSourceRule(rule.key)"
         >
-          <li
-            v-for="rule in sourceRulesList"
-            :key="rule.key"
-            role="button"
-            tabindex="0"
-            class="border-border-subtle hover:bg-surface-subtle focus-visible:ring-accent flex cursor-pointer items-center gap-2 border-b px-3 py-2 outline-none last:border-b-0 focus-visible:ring-2 focus-visible:ring-inset"
-            :data-test="`security-content-source-rule-${rule.key}`"
-            @click="showRule(rule.key, openSource.id)"
-            @keydown.enter="showRule(rule.key, openSource.id)"
-            @keydown.space.prevent="showRule(rule.key, openSource.id)"
-          >
+          <template #cell-severity="{ row }">
             <OTag
               type="severity"
-              :value="severityTagValue(toneOfSigmaLevel(rule.level))"
-              :label="t(toneLabelKey(toneOfSigmaLevel(rule.level)))"
+              :value="severityTagValue(toneOfSigmaLevel(row.level))"
+              :label="t(toneLabelKey(toneOfSigmaLevel(row.level)))"
               size="xs"
             />
-            <span class="text-text-heading min-w-0 flex-1 truncate text-sm">{{ rule.title }}</span>
+          </template>
+          <template #cell-title="{ row }">
+            <span
+              role="button"
+              tabindex="0"
+              class="text-text-heading focus-visible:ring-accent rounded-default min-w-0 truncate text-sm outline-none focus-visible:ring-2"
+              :data-test="`security-content-source-rule-${row.key}`"
+              @keydown.enter="showSourceRule(row.key)"
+              @keydown.space.prevent="showSourceRule(row.key)"
+              >{{ row.title }}</span
+            >
+          </template>
+          <template #cell-installed="{ row }">
             <OTag
-              v-if="installed.has(rule.id ?? '')"
+              v-if="installed.has(row.id ?? '')"
               variant="success-soft"
               icon="check-circle"
               size="xs"
               >{{ t("siem.content.installed") }}</OTag
             >
-            <OIcon name="chevron-right" size="sm" class="text-text-secondary" />
-          </li>
-        </ul>
+          </template>
+        </OTable>
       </template>
 
       <template #tab-mapping>

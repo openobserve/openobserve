@@ -979,6 +979,7 @@
       "enabled": "Bật",
       "disabled": "Tắt",
       "inCatalog": "Có trong danh mục",
+      "showAllRules": "Show all {n} rules",
       "enable": "Bật",
       "noFirings": "Không có lần kích hoạt nào cho kỹ thuật này trong {range} gần nhất",
       "referenceHint": "Tên kỹ thuật, quy trình và biện pháp giảm thiểu do MITRE duy trì. Trang này hiển thị id mà các quy tắc của bạn mang theo và liên kết đến mục tham chiếu chính thức.",

@@ -979,6 +979,7 @@
       "enabled": "Włączona",
       "disabled": "Wyłączona",
       "inCatalog": "Dostępna w katalogu",
+      "showAllRules": "Show all {n} rules",
       "enable": "Włącz",
       "noFirings": "Brak wyzwolonych alertów dla tej techniki w ciągu ostatnich {range}",
       "referenceHint": "Nazwy technik, procedury i środki zaradcze są utrzymywane przez MITRE. Ta strona pokazuje identyfikator używany przez Twoje reguły i prowadzi do oficjalnego wpisu.",

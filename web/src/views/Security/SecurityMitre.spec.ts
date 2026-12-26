@@ -163,6 +163,42 @@ describe("SecurityMitre", () => {
     coverage.mockRestore();
   });
 
+  it("opens a technique's 169 catalog rules on the first 50, with Show all for the rest", async () => {
+    const { rootRule, sigmaCatalogFixture } = await import("./__fixtures__/sigmaFixtures");
+    const rules = Array.from({ length: 169 }, (_, i) => ({
+      ...rootRule,
+      key: `bulk-${i}`,
+      id: `bulk-${i}`,
+      title: `Bulk rule ${i}`,
+    }));
+    vi.spyOn(securitySigma, "catalog").mockResolvedValue(
+      okResponse({ ...sigmaCatalogFixture, rules }) as never,
+    );
+    vi.spyOn(securitySigma, "coverage").mockResolvedValue(
+      okResponse({
+        ...coverageFixture,
+        matrix: {
+          ...coverageFixture.matrix,
+          cells: coverageFixture.matrix.cells.map((c) =>
+            c.id === "T1078.004" ? { ...c, catalogRules: rules.map((r) => r.key) } : c,
+          ),
+        },
+      }) as never,
+    );
+    const w = await mountView();
+    await w.find('[data-test="security-mitre-cell-T1078.004"]').trigger("click");
+    await flushPromises();
+    const listed = () => w.findAll('[data-test^="security-mitre-catalog-bulk-"]');
+    expect(listed().length).toBe(50);
+    const showAll = w.find('[data-test="security-mitre-catalog-show-all"]');
+    expect(showAll.text()).toContain("Show all 169 rules");
+    await showAll.trigger("click");
+    await flushPromises();
+    expect(listed().length).toBe(169);
+    expect(w.find('[data-test="security-mitre-catalog-show-all"]').exists()).toBe(false);
+    vi.restoreAllMocks();
+  });
+
   it("hides covered techniques under the Gaps view", async () => {
     const w = await mountView();
     await w.find('[data-test="security-mitre-view-gaps"]').trigger("click");

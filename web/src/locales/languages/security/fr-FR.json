@@ -979,6 +979,7 @@
       "enabled": "Activée",
       "disabled": "Désactivée",
       "inCatalog": "Disponible dans le catalogue",
+      "showAllRules": "Show all {n} rules",
       "enable": "Activer",
       "noFirings": "Aucun déclenchement pour cette technique sur la période {range}",
       "referenceHint": "Les noms des techniques, les procédures et les mesures d'atténuation sont maintenus par MITRE. Cette page affiche l'identifiant porté par vos règles et renvoie à l'entrée de référence.",

@@ -979,6 +979,7 @@
       "enabled": "開啟",
       "disabled": "關閉",
       "inCatalog": "目錄中可用",
+      "showAllRules": "Show all {n} rules",
       "enable": "啟用",
       "noFirings": "過去 {range} 內此技術沒有觸發紀錄",
       "referenceHint": "技術名稱、程序與緩解措施由 MITRE 維護。此頁面顯示您的規則所帶的 ID，並連結至權威條目。",

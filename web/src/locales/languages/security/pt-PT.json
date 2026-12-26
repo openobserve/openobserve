@@ -979,6 +979,7 @@
       "enabled": "Ativa",
       "disabled": "Inativa",
       "inCatalog": "Disponível no catálogo",
+      "showAllRules": "Show all {n} rules",
       "enable": "Ativar",
       "noFirings": "Nada disparou para esta técnica nos últimos {range}",
       "referenceHint": "Os nomes das técnicas, os procedimentos e as mitigações são mantidos pela MITRE. Esta página mostra o id que as suas regras transportam e liga à entrada autoritativa.",
