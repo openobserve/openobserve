@@ -427,6 +427,15 @@ pub async fn count_open(org_id: &str, filter: &ResponseFilter<'_>) -> Result<u64
     Ok(open_query(org_id, filter).count(client).await?)
 }
 
+/// Pages opened since `since`, across orgs.
+pub async fn count_opened_since(
+    db: &sea_orm::DatabaseConnection,
+    since: i64,
+) -> Result<u64, sea_orm::DbErr> {
+    let opened = sea_orm::Condition::all().add(oncall_responses::Column::OpenedAt.gte(since));
+    super::count_rows::<oncall_responses::Entity>(db, opened).await
+}
+
 fn open_query(org_id: &str, filter: &ResponseFilter<'_>) -> Select<oncall_responses::Entity> {
     let mut states = vec![
         ResponseState::Triggered.to_i32(),
@@ -3326,5 +3335,32 @@ mod tests {
             Some(&600),
             "no stored run is the first run"
         );
+    }
+
+    #[tokio::test]
+    async fn pages_count_from_the_cutoff_across_orgs() {
+        use sea_orm::{Database, Schema};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let backend = db.get_database_backend();
+        db.execute(
+            backend.build(&Schema::new(backend).create_table_from_entity(oncall_responses::Entity)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(count_opened_since(&db, 0).await.unwrap(), 0);
+        for (id, opened_at) in [("a", 99), ("b", 100), ("c", 101)] {
+            let row = oncall_responses::Model {
+                id: id.into(),
+                org_id: id.into(),
+                opened_at,
+                ..model()
+            };
+            oncall_responses::ActiveModel::from(row)
+                .insert(&db)
+                .await
+                .unwrap();
+        }
+        assert_eq!(count_opened_since(&db, 100).await.unwrap(), 2);
     }
 }
