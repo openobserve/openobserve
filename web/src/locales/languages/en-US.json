@@ -11700,6 +11700,7 @@
       "firstFailure": "First recorded failure",
       "lastFailure": "Last recorded failure",
       "lastSuccess": "Last recorded success",
+      "lastFired": "Last fired",
       "lastEdit": "Latest alert edit",
       "errorSample": "Error message",
       "queryTimeLimit": "Query time limit",
