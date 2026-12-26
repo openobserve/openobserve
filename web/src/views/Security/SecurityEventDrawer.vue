@@ -20,7 +20,6 @@ import {
   promoteEventMutation,
 } from "@/services/securityCases.queries";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
-import { runSql } from "@/composables/security/useSecurityStreamPlans";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import SecurityRecordDrawer, {
   type RecordFact,
@@ -35,7 +34,7 @@ import {
   type CasePriority,
 } from "@/components/security/SecurityOpenCaseDialog.schema";
 import type { PromoteEventOptions } from "@/services/securityCases";
-import { buildRuleCountSql, type RuleHit } from "@/composables/security/useSigmaRules";
+import { countRuleHits, type RuleHit } from "@/composables/security/useSigmaRules";
 import type { Classification } from "@/services/securitySources";
 import { ocsfCategoryOf, ocsfStatusName, type NormalizedEvent } from "@/utils/security/ocsf";
 import { sourceColumnFor } from "@/utils/security/normalize";
@@ -192,15 +191,16 @@ async function evaluateRules() {
   if (!rules.length || !Number.isFinite(ts) || !props.stream) return;
   matching.value = true;
   try {
-    const sql = `${buildRuleCountSql(
+    const counts = await countRuleHits(
+      props.orgId,
       props.stream,
       rules.map((r) => r.compiled.where),
-    )} WHERE ${eventMatchWhere(props.event)}`;
-    const { hits } = await runSql(props.orgId, sql, ts - 1_000_000, ts + 1_000_000, 1);
+      { start: ts - 1_000_000, end: ts + 1_000_000 },
+      eventMatchWhere(props.event),
+    );
     // A different event may have been opened while this one was evaluating.
     if (eventKey(props.event) !== key) return;
-    const row = hits[0] ?? {};
-    matched.value = rules.filter((_, i) => Number(row[`r${i}`] ?? 0) > 0);
+    matched.value = rules.filter((_, i) => counts[i] > 0);
   } catch (e: any) {
     if (eventKey(props.event) !== key) return;
     matchError.value = e?.response?.data?.error ?? e?.message ?? t("siem.drawer.matchError");

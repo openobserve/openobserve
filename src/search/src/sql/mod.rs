@@ -664,4 +664,86 @@ mod tests {
             "str_match(service, 'api') AND true"
         );
     }
+
+    #[cfg(feature = "enterprise")]
+    mod sigma_count {
+        use datafusion::{datasource::MemTable, prelude::SessionContext};
+        use o2_enterprise::enterprise::security::sigma::{self, catalog};
+
+        use super::*;
+
+        /// The web's rule-count batch budget (`useSigmaRules.ts`).
+        const BATCH_BYTES: usize = 65_536;
+        const BATCH_RULES: usize = 100;
+
+        fn count_sql(wheres: &[&String]) -> String {
+            let projections: Vec<String> = wheres
+                .iter()
+                .enumerate()
+                .map(|(i, w)| format!("SUM(CASE WHEN {w} THEN 1 ELSE 0 END) AS r{i}"))
+                .collect();
+            format!("SELECT {} FROM \"sysmon\"", projections.join(", "))
+        }
+
+        async fn plan(ctx: &SessionContext, sql: &str) -> datafusion::error::Result<Vec<u8>> {
+            let mut statement = parse_statement(sql).unwrap();
+            rewriter::rewrite_query(&mut statement);
+            let plan = ctx
+                .sql(&statement.to_string())
+                .await?
+                .create_physical_plan()
+                .await?;
+            Ok(datafusion_proto::bytes::physical_plan_to_bytes(plan)?.to_vec())
+        }
+
+        #[tokio::test]
+        async fn test_the_largest_sigma_count_batches_plan_on_the_default_stack() {
+            let source = catalog::source_logsource("windows_sysmon").unwrap();
+            let mut fields: Vec<String> = catalog::documented_fields(source).into_keys().collect();
+            fields.push(TIMESTAMP_COL_NAME.to_string());
+            fields.sort();
+            let rules = sigma::applicable_rules(source, "", &fields, None);
+            let wheres: Vec<&String> = rules
+                .iter()
+                .filter(|r| r.runnable)
+                .map(|r| &r.compiled.where_clause)
+                .collect();
+            assert!(wheres.len() > 1000, "{}", wheres.len());
+            let mut batches: Vec<(usize, usize)> = Vec::new();
+            let (mut start, mut bytes) = (0, 0);
+            for (i, w) in wheres.iter().enumerate() {
+                if i > start && (bytes + w.len() > BATCH_BYTES || i - start >= BATCH_RULES) {
+                    batches.push((start, i));
+                    (start, bytes) = (i, 0);
+                }
+                bytes += w.len();
+            }
+            batches.push((start, wheres.len()));
+            let size = |b: &&(usize, usize)| count_sql(&wheres[b.0..b.1]).len();
+            let widest = batches
+                .iter()
+                .filter(|b| b.1 - b.0 > 1)
+                .max_by_key(size)
+                .unwrap();
+            let oversized = batches.iter().max_by_key(size).unwrap();
+            let schema = Schema::new(
+                fields
+                    .iter()
+                    .map(|f| match f.as_str() {
+                        TIMESTAMP_COL_NAME => Field::new(f, DataType::Int64, false),
+                        _ => Field::new(f, DataType::Utf8, true),
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            let ctx = SessionContext::new();
+            crate::datafusion::exec::register_builtin_udfs(&ctx);
+            let table = MemTable::try_new(Arc::new(schema), vec![vec![]]).unwrap();
+            ctx.register_table("sysmon", Arc::new(table)).unwrap();
+            for (a, b) in [widest, oversized] {
+                let sql = count_sql(&wheres[*a..*b]);
+                let encoded = plan(&ctx, &sql).await.unwrap();
+                assert!(!encoded.is_empty(), "{} rules, {} bytes", b - a, sql.len());
+            }
+        }
+    }
 }

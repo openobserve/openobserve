@@ -1,6 +1,6 @@
 // Copyright 2026 OpenObserve Inc.
 
-// Every rule is a conditional aggregate in ONE query, so the data is read once however many rules run.
+// Rules are conditional aggregates, so one bounded batch reads the data once for all of its rules.
 
 import { computed, ref, shallowRef } from "vue";
 
@@ -27,12 +27,71 @@ export interface SigmaRunRange {
   end: number;
 }
 
+/** A Sysmon pack is ~1.4 MB of predicates, which one statement takes seconds to plan, so counts run in bounded batches. */
+export const RULE_COUNT_BATCH_BYTES = 65_536;
+export const RULE_COUNT_BATCH_RULES = 100;
+const RULE_COUNT_LANES = 3;
+
 /** Aliases are positional (`r0`, `r1`) because a free-text rule title would need escaping into an identifier. */
 export function buildRuleCountSql(stream: string, wheres: string[]): string {
   const projections = wheres.map(
     (where, index) => `SUM(CASE WHEN ${where} THEN 1 ELSE 0 END) AS r${index}`,
   );
   return `SELECT ${projections.join(", ")} FROM ${quoteIdent(stream)}`;
+}
+
+/** Consecutive `[start, end)` runs of predicates within the byte and rule budgets; one over budget runs alone. */
+export function ruleCountBatches(
+  wheres: string[],
+  maxBytes = RULE_COUNT_BATCH_BYTES,
+  maxRules = RULE_COUNT_BATCH_RULES,
+): [number, number][] {
+  const batches: [number, number][] = [];
+  let start = 0;
+  let bytes = 0;
+  wheres.forEach((where, i) => {
+    if (i > start && (bytes + where.length > maxBytes || i - start >= maxRules)) {
+      batches.push([start, i]);
+      start = i;
+      bytes = 0;
+    }
+    bytes += where.length;
+  });
+  if (start < wheres.length) batches.push([start, wheres.length]);
+  return batches;
+}
+
+/** Matching rows per predicate, in order; `filter` narrows every batch, and any failed batch fails the count. */
+export async function countRuleHits(
+  orgId: string,
+  stream: string,
+  wheres: string[],
+  range: SigmaRunRange,
+  filter?: string,
+): Promise<number[]> {
+  const counts = new Array<number>(wheres.length).fill(0);
+  const batches = ruleCountBatches(wheres);
+  let next = 0;
+  const lane = async () => {
+    while (next < batches.length) {
+      const [start, end] = batches[next++];
+      const sql = buildRuleCountSql(stream, wheres.slice(start, end));
+      const { hits } = await runSql(
+        orgId,
+        filter ? `${sql} WHERE ${filter}` : sql,
+        range.start,
+        range.end,
+        1,
+      );
+      const row = hits[0] ?? {};
+      for (let i = start; i < end; i++) {
+        const value = Number(row[`r${i - start}`] ?? 0);
+        counts[i] = Number.isFinite(value) ? value : 0;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(RULE_COUNT_LANES, batches.length) }, lane));
+  return counts;
 }
 
 export function useSigmaRules() {
@@ -74,18 +133,16 @@ export function useSigmaRules() {
     counting.value = true;
     error.value = "";
     try {
-      const sql = buildRuleCountSql(
+      const hits = await countRuleHits(
+        orgId,
         stream,
         runnable.map((entry) => entry.compiled.where),
+        range,
       );
-      const { hits } = await runSql(orgId, sql, range.start, range.end, 1);
-      const row = hits[0] ?? {};
       // Rebuilt rather than mutated so the shallowRef actually notifies.
-      const counts = new Map<ApplicableRule, number>();
-      runnable.forEach((entry, index) => {
-        const value = Number(row[`r${index}`] ?? 0);
-        counts.set(entry, Number.isFinite(value) ? value : 0);
-      });
+      const counts = new Map<ApplicableRule, number>(
+        runnable.map((entry, index) => [entry, hits[index]]),
+      );
       rules.value = rules.value.map((entry) => ({
         ...entry,
         count: counts.has(entry) ? counts.get(entry)! : entry.count,
