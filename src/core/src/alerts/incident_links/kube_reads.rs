@@ -22,6 +22,7 @@ use std::{
 };
 
 use config::meta::promql::value::{InstantValue, LabelsExt, RangeValue};
+use futures::StreamExt;
 use o2_enterprise::enterprise::alerts::incident_map::{
     flows::{FlowPair, Flows, parse_flows, q_flows},
     kube::{
@@ -49,6 +50,9 @@ use promql_service::search::CallerKind;
 
 use super::reads::{complete, series_bytes, take};
 use crate::traces::service_graph::v4::read::{instant_fetched, range_fetched};
+
+/// A large map's health read has several parts, and all of them run on the same querier.
+const HEALTH_READS_AT_ONCE: usize = 2;
 
 /// The pods of the flows' ends and those behind the drawn dependencies, each read or not.
 type Beside = (
@@ -394,7 +398,11 @@ where
         complete: true,
         ..Default::default()
     };
-    let read = futures::future::join_all(reads).await;
+    let reads: Vec<_> = reads.collect();
+    let read: Vec<_> = futures::stream::iter(reads)
+        .buffer_unordered(HEALTH_READS_AT_ONCE)
+        .collect()
+        .await;
     if !read.is_empty() && read.iter().all(Result::is_err) {
         return read.into_iter().next().unwrap_or(Ok(health));
     }
@@ -892,6 +900,7 @@ fn gate(scope: &ReadScope<'_>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use std::{
+        cell::Cell,
         pin::Pin,
         sync::{Arc, Mutex},
     };
@@ -1349,6 +1358,29 @@ mod tests {
         }
         let run = |_: String| async { Err("timed out".to_string()) };
         assert!(read_health_with(&scope, &run, &ask).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn only_a_few_parts_of_the_health_read_run_at_once() {
+        let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
+        let scope = scope_with(true, (&budget, &limiter, &rows));
+        let ask = PodAsk {
+            pairs: (0..PODS_MAX * 5)
+                .map(|n| ("shop".to_string(), format!("p{n:05}")))
+                .collect(),
+            cut: false,
+        };
+        let (running, most) = (Cell::new(0), Cell::new(0));
+        let run = |_: String| async {
+            running.set(running.get() + 1);
+            most.set(most.get().max(running.get()));
+            tokio::task::yield_now().await;
+            running.set(running.get() - 1);
+            Ok(Vec::new())
+        };
+        let health = read_health_with(&scope, &run, &ask).await.unwrap();
+        assert!(health.complete);
+        assert_eq!(most.get(), HEALTH_READS_AT_ONCE);
     }
 
     #[tokio::test]

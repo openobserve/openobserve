@@ -240,7 +240,8 @@ async fn read_reached(
     drawn: &Drawn,
     proof: &Proof,
 ) -> Result<Reached, String> {
-    let calls = calls_of(per_stream(scope, &Query::Reached(&drawn.dependencies)).await?)?;
+    let asked = proof.by_stream(&drawn.dependencies);
+    let calls = calls_of(per_stream(scope, &Query::Reached(&asked)).await?)?;
     let calls = provable(calls, proof);
     let heard = Heard::of_all(&calls);
     let lookup = ServiceLookup::of(&calls);
