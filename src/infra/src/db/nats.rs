@@ -1379,6 +1379,28 @@ mod tests {
     use super::*;
     use crate::table::service_name_aliases::{list, put_learned_batch, upsert, upsert_learned};
 
+    /// The shared client dies with the runtime that opened it, so no test may open it on its own.
+    static CLIENT_RUNTIME: Lazy<tokio::runtime::Runtime> =
+        Lazy::new(|| tokio::runtime::Runtime::new().unwrap());
+
+    /// Connects the shared client to `O2_TEST_NATS_URL`; false when the variable is not set.
+    async fn live_nats() -> bool {
+        let Ok(url) = std::env::var("O2_TEST_NATS_URL") else {
+            return false;
+        };
+        let connected = CLIENT_RUNTIME.spawn(async {
+            NATS_CLIENT
+                .get_or_try_init(|| async_nats::connect(url))
+                .await
+                .map(|_| ())
+        });
+        connected
+            .await
+            .unwrap()
+            .expect("connect to O2_TEST_NATS_URL");
+        true
+    }
+
     #[tokio::test]
     async fn test_collect_keys_fails_on_stream_error() {
         let subject = |key: &str| format!("$KV.nodes.{}", key_encode(key));
@@ -1489,7 +1511,7 @@ mod tests {
 
     #[tokio::test]
     async fn takeover_with_suspended_renewal_rejects_stale_writer() {
-        if std::env::var("O2_TEST_NATS_URL").is_err() {
+        if !live_nats().await {
             return;
         }
         let key = format!("/service_signals/takeover_{}", ider::generate());
@@ -1618,7 +1640,7 @@ mod tests {
 
     #[tokio::test]
     async fn native_lock_taken_after_a_wait_is_not_short_lived() {
-        if std::env::var("O2_TEST_NATS_URL").is_err() {
+        if !live_nats().await {
             return;
         }
         let mut waiter = Locker::new(&format!("/late_expiry/{}", ider::generate()));
@@ -1650,7 +1672,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn native_expired_lock_goes_to_one_waiter() {
-        if std::env::var("O2_TEST_NATS_URL").is_err() {
+        if !live_nats().await {
             return;
         }
         let cfg = get_config();
@@ -1680,7 +1702,7 @@ mod tests {
     #[tokio::test]
     async fn native_revision_cas_refuses_stale_owner_and_handles_missing_key() {
         use crate::db::Db;
-        if std::env::var("O2_TEST_NATS_URL").is_err() {
+        if !live_nats().await {
             return;
         }
         let store = NatsDb::new("service_signals_cas_test");
