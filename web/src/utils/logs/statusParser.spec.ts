@@ -1269,3 +1269,9 @@ describe("severity inference review fixes (M9-M13)", () => {
     expect(runs).toBe(1);
   });
 });
+
+describe("severity of ANSI coloured messages", () => {
+  it("finds the level behind escape codes", () => {
+    expect(inferSeverityFromMessage("\u001b[31mERROR\u001b[39m boom")).toBe("error");
+  });
+});

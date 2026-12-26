@@ -610,21 +610,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     #[`cell-${col.id}`]="{ row, value }"
                   >
                     <span
-                      v-if="logsCellHtml(col.id, row)"
+                      v-if="logsCellHtml(col.id, row, value)"
                       class="log-cell-html"
-                      :class="severityFieldTextClass(col.id, value)"
+                      :class="[
+                        severityFieldTextClass(col.id, value),
+                        logLineClass(col.id, row, value),
+                      ]"
                       :data-test="
                         col.id === logsTimestampCol ? 'log-row-timestamp-value' : undefined
                       "
-                      v-html="logsCellHtml(col.id, row)"
+                      v-html="logsCellHtml(col.id, row, value)"
                     />
                     <span
                       v-else
-                      :class="severityFieldTextClass(col.id, value)"
+                      :class="[
+                        severityFieldTextClass(col.id, value),
+                        logLineClass(col.id, row, value),
+                      ]"
                       :data-test="
                         col.id === logsTimestampCol ? 'log-row-timestamp-value' : undefined
                       "
-                      >{{ value }}</span
+                      >{{ plainCellValue(col.id, row, value) }}</span
                     >
                     <span
                       v-if="col.id === logsTimestampCol"
@@ -675,6 +681,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :column="column"
                         :row="row"
                         :value="value"
+                        :copy-value="logLineCopyText(column.id, row, value)"
                         :selected-stream-fields="searchObj.data.stream.selectedStreamFields"
                         :hide-search-term-actions="false"
                         :hide-ai="column.id === 'source'"
@@ -741,7 +748,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OContextMenuItem
                 icon-left="content-copy"
                 data-test="log-context-menu-copy-value"
-                @select="copyLogToClipboard(contextCell.value)"
+                @select="
+                  copyLogToClipboard(
+                    logLineCopyText(contextCell.columnId, contextCell.row, contextCell.value) ??
+                      contextCell.value,
+                  )
+                "
               >
                 {{ t("logs.cellActions.copy") }}
               </OContextMenuItem>
@@ -1095,6 +1107,7 @@ import {
 } from "@/composables/useLogs/freeTextSearch";
 import LogsMissingStreamBanner from "@/plugins/logs/LogsMissingStreamBanner.vue";
 import { useLogsHighlighter } from "@/composables/useLogsHighlighter";
+import { ESC, logLineBody, stripAnsi } from "@/utils/logs/ansi";
 import {
   severityFieldTextClass,
   severityIndicatorColor,
@@ -3016,6 +3029,28 @@ export default defineComponent({
     const showLogCellActions = (column: any, row: any) =>
       column.meta?.closable ? row[column.id] != null : column.id === "source";
 
+    // The text of a cell shown as an ANSI log line; null for every other cell.
+    const logLineText = (columnId: string, row: any, value: unknown): string | null => {
+      if (columnId === "source") return logLineBody(row);
+      return typeof value === "string" && value.includes(ESC) ? value : null;
+    };
+    const logLineClass = (columnId: string, row: any, value: unknown): string => {
+      if (logLineText(columnId, row, value) === null) return "";
+      return searchObj.meta.toggleSourceWrap ? "whitespace-pre-wrap" : "whitespace-pre";
+    };
+    // The source cell stands for the whole record, so it copies the record and not its line.
+    const logLineCopyText = (columnId: string, row: any, value: unknown): string | undefined => {
+      const line = columnId === "source" ? null : logLineText(columnId, row, value);
+      return line === null ? undefined : stripAnsi(line);
+    };
+    // whitespace-pre would break lines even with wrap off, making rows uneven in height.
+    const fitToRow = (text: string): string =>
+      searchObj.meta.toggleSourceWrap ? text : text.replace(/[\r\n]+/g, " ");
+    const plainCellValue = (columnId: string, row: any, value: unknown): unknown => {
+      const line = logLineText(columnId, row, value);
+      return line === null ? value : fitToRow(stripAnsi(line));
+    };
+
     // ── Right-click cell actions ──────────────────────────────────────────────
     // The cell the user last right-clicked, held as plain values (not the
     // TanStack cell) so the menu keeps rendering correctly even if the
@@ -3131,12 +3166,14 @@ export default defineComponent({
       return m;
     });
     const logsRowIndex = (row: any): number => logsHitIndexMap.value.get(row) ?? -1;
-    const logsCellHtml = (columnId: string, row: any): string | null => {
+    const logsCellHtml = (columnId: string, row: any, value?: unknown): string | null => {
       // The highlight cache is keyed by row position in the current hits, which stale rows no longer match.
       if (showStaleRows.value) return null;
       const idx = logsRowIndex(row);
       if (idx < 0) return null;
-      return (processedResults.value as any)[`${columnId}_${idx}`] ?? null;
+      const html = (processedResults.value as any)[`${columnId}_${idx}`];
+      if (!html) return null;
+      return logLineText(columnId, row, value) === null ? html : fitToRow(html);
     };
 
     const reprocessLogsHighlight = (clearCache: boolean) => {
@@ -3147,6 +3184,7 @@ export default defineComponent({
         searchObj.data.highlightQuery || "",
         100,
         selectedStreamFullTextSearchKeys.value,
+        true,
       );
     };
     // `immediate` so a mount with results already present still highlights them.
@@ -3314,6 +3352,9 @@ export default defineComponent({
       logsTimestampCol,
       showLogCellActions,
       logsCellHtml,
+      logLineClass,
+      logLineCopyText,
+      plainCellValue,
       logsRowIndex,
       logsRowKey,
       getLogRowStatusColor,
