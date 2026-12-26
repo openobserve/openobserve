@@ -116,7 +116,13 @@ const keep = (
   rate?: number,
 ): void => {
   if (started !== generation) return;
-  known.set(key, rate === undefined ? { value, at: Date.now() } : { value, at: Date.now(), rate });
+  const prior = known.get(key);
+  // A single read that lands after a batch keeps the batch's rate for the same answer.
+  const kept = rate ?? (fresh(prior) === value ? prior?.rate : undefined);
+  known.set(
+    key,
+    kept === undefined ? { value, at: Date.now() } : { value, at: Date.now(), rate: kept },
+  );
   saveSoon(org);
 };
 

@@ -214,6 +214,31 @@ describe("checkScopeMatch: a draft must match rows of its own stream", () => {
     ]);
     expect(knownRate(ORG, old)).toBeCloseTo(2, 2);
   });
+
+  it("a single read that lands after the batch keeps the batch's rate", async () => {
+    let single = () => {};
+    api.fetch.mockImplementation((req: any, handlers: any) => {
+      const sql = b64DecodeUnicode(req.queryReq.query.sql) ?? "";
+      const reply = (hits: Record<string, unknown>[]) => {
+        handlers.data(null, { type: "search_response_hits", content: { results: { hits } } });
+        handlers.complete();
+      };
+      if (sql.includes("LIMIT 1")) single = () => reply(ROW);
+      else reply([{ n: 3, m0: 3 }]);
+    });
+    const draft = { ...BATCH, schema: SCHEMA };
+    const read = checkScopeMatch(ORG, draft);
+    await settle();
+    await probeScopes(ORG, [BATCH], async () => ({
+      names: SCHEMA,
+      types: {},
+      firstAt: Date.now() * 1000 - 3 * 3_600_000_000,
+    }));
+    expect(knownRate(ORG, BATCH)).toBeCloseTo(1, 2);
+    single();
+    expect(await read).toBe("match");
+    expect(knownRate(ORG, BATCH)).toBeCloseTo(1, 2);
+  });
 });
 
 // Holds every probe open until the test finishes it, counting the ones still running.
