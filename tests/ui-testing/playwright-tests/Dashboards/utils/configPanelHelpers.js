@@ -124,6 +124,8 @@ async function buildPanel(page, pm, dashboardName, {
 }) {
   await setupTestDashboard(page, pm, dashboardName);
   await pm.dashboardCreate.addPanel();
+  // The panel opens on a remembered or freshest stream, not `stream`, so wait for any builder query.
+  await pm.dashboardLivePreview.expectBuilderQueryWritten();
   await pm.chartTypeSelector.selectChartType(chartType);
   await pm.chartTypeSelector.selectStreamType("logs");
   await pm.chartTypeSelector.selectStream(stream);

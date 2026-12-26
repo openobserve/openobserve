@@ -350,9 +350,9 @@ test.describe("Traces Pipeline Tests", { tag: ['@all', '@pipelines', '@traces', 
     await pageManager.pipelinesPage.connectNodesViaMiddleNode();
     const pipelineName = await pageManager.pipelinesPage.savePipelineWithName('vrl-traces-pipeline');
     const seed = new PipelineSeedApi(pageManager.apiCleanup);
-    const made = { pipelines: [], functions: [funcName], streams: [{ name: destination, type: 'traces' }] };
+    const made = { pipelineNames: [pipelineName], functions: [funcName], streams: [{ name: destination, type: 'traces' }] };
     try {
-      made.pipelines.push(await seed.pipelineIdByName(pipelineName));
+      await seed.pipelineIdByName(pipelineName);
       // Spans from beforeEach predate the pipeline, so every destination row came through the function.
       let hits = [];
       await expect.poll(async () => {

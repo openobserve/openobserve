@@ -79,8 +79,18 @@ class PipelineSeedApi {
    * Deletes what a test made, pipelines first since a function a pipeline calls cannot be deleted.
    * Throws once every delete has been tried if any returned other than 2xx or 404.
    */
-  async cleanup({ pipelines = [], functions = [], streams = [] }) {
+  async cleanup({ pipelines = [], pipelineNames = [], functions = [], streams = [] }) {
     const errors = [];
+    const ids = new Set(pipelines);
+    if (pipelineNames.length) {
+      try {
+        for (const p of await this.api.listPipelinesStrict()) {
+          if (pipelineNames.includes(p.name)) ids.add(p.pipeline_id);
+        }
+      } catch (e) {
+        errors.push(`list pipelines: ${e.message}`);
+      }
+    }
     const del = async (path) => {
       try {
         const response = await this.api._fetch(`${this.api.baseUrl}/api/${this.org}/${path}`, {
@@ -94,7 +104,7 @@ class PipelineSeedApi {
         errors.push(`DELETE ${path}: ${e.message}`);
       }
     };
-    for (const id of pipelines) await del(`pipelines/${id}`);
+    for (const id of ids) await del(`pipelines/${id}`);
     for (const fn of functions) await del(`functions/${encodeURIComponent(fn)}`);
     for (const stream of streams) {
       const { name, type } = typeof stream === 'string' ? { name: stream, type: 'logs' } : stream;
@@ -115,10 +125,14 @@ class PipelineSeedApi {
     }
   }
 
-  async pipelineIdByName(name) {
-    const found = (await this.api.listPipelinesStrict()).find((p) => p.name === name);
-    if (!found) throw new Error(`pipeline ${name} is not listed`);
-    return found.pipeline_id;
+  /** Waits until a pipeline saved through the UI is listed; returns its id. */
+  async pipelineIdByName(name, timeout = 60000) {
+    let id;
+    await expect.poll(async () => {
+      id = (await this.api.listPipelinesStrict()).find((p) => p.name === name)?.pipeline_id;
+      return id;
+    }, { message: `pipeline ${name} must be listed`, timeout, intervals: [2000] }).toBeTruthy();
+    return id;
   }
 
   async getPipeline(pipelineId) {

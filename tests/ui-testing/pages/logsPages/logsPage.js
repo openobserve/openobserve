@@ -3465,7 +3465,7 @@ export class LogsPage {
         if (isSQL) {
             // Toggle OFF: clear editor so auto-detection sets sqlMode = false
             await this.setQueryEditorContent('');
-            await this.page.waitForTimeout(300);
+            await this.waitForSearchQueryCommitted('');
             testLogger.info('clickSQLModeToggle: toggled OFF (editor cleared)');
             return;
         }
@@ -3488,7 +3488,9 @@ export class LogsPage {
             : `SELECT * FROM "${stream}"`;
 
         await this.setQueryEditorContent(sql);
-        await this.page.waitForTimeout(300);
+        // The app flips sqlMode only when the debounced edit commits; a run before that parses the SELECT as a filter.
+        await this.waitForSearchQueryCommitted(sql);
+        await this.expectSqlModeActive();
         testLogger.info(`clickSQLModeToggle: toggled ON — set SQL="${sql.substring(0, 80)}"`);
     }
 
@@ -4675,14 +4677,11 @@ export class LogsPage {
 
     async fillIndexFieldSearchInput(text) {
         const inputLocator = this.page.locator(this.logSearchIndexListFieldSearchInput);
-        if (!text) {
-            await inputLocator.fill('');
-        } else {
+        // The input can still hold text from an earlier call, and typing appends to it.
+        await inputLocator.fill('');
+        if (text) {
             // pressSequentially fires per-character input events that reliably
             // trigger the input's debounced update:model-value chain.
-            // force:true bypasses Monaco editor's <span class="highlight">code</span>
-            // overlay that can intercept pointer events on the splitter panel.
-            await inputLocator.click({ clickCount: 3, force: true });
             await inputLocator.pressSequentially(text, { delay: 30 });
         }
         // Wait deterministically for the input value to reflect the typed text —
@@ -12661,7 +12660,9 @@ export class LogsPage {
      */
     async clickPageNumber(pageNum) {
         const pageBtn = this.page.locator(this.resultPaginationPageBtn(pageNum));
-        await pageBtn.click({ force: true });
+        // Page buttons are disabled while a search or the histogram is still settling; a click then is dropped.
+        await expect(pageBtn).toBeEnabled();
+        await pageBtn.click();
         await this.waitForResultsLoaded();
     }
 

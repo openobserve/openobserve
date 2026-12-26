@@ -1658,10 +1658,15 @@ export class PipelinesPage {
         await this.page.waitForTimeout(1000);
 
         await this.enterPipelineName(pipelineName);
-        await this.savePipeline();
-
-        // Wait for save to complete
-        await this.page.waitForTimeout(3000);
+        // Leaving the editor before the create POST returns cancels the save on a slow server.
+        const [response] = await Promise.all([
+            this.page.waitForResponse(
+                (r) => /\/api\/[^/]+\/pipelines$/.test(r.url()) && r.request().method() === 'POST',
+                { timeout: 60000 }
+            ),
+            this.savePipeline(),
+        ]);
+        expect(response.ok(), `saving pipeline ${pipelineName}: HTTP ${response.status()} ${await response.text()}`).toBe(true);
     }
 
     async deletePipelineByName(pipelineName) {
@@ -4237,13 +4242,16 @@ export class PipelinesPage {
         const pipelineName = `${namePrefix}-${Math.random().toString(36).substring(7)}`;
         await this.enterPipelineName(pipelineName);
         const urlBefore = this.page.url();
+        // Callers navigate away next, which cancels a save POST that is still in flight.
+        const saveResponse = this.page.waitForResponse((r) =>
+            /\/api\/[^/]+\/pipelines$/.test(new URL(r.url()).pathname) && r.request().method() === 'POST');
         await this.savePipeline();
-        await this.page.waitForTimeout(2000);
+        const saved = await saveResponse;
         const urlAfter = this.page.url();
         // Check for any error toasts/alerts on the page
         // TODO(data-test): notification toasts and banners; using role="alert" which covers both Reka and legacy patterns.
         const errorToast = await this.page.locator('[role="alert"]').allTextContents().catch(() => []);
-        testLogger.info(`Pipeline saved: ${pipelineName}`, { urlBefore, urlAfter, redirected: urlBefore !== urlAfter, toasts: errorToast });
+        testLogger.info(`Pipeline saved: ${pipelineName}`, { status: saved.status(), urlBefore, urlAfter, redirected: urlBefore !== urlAfter, toasts: errorToast });
         return pipelineName;
     }
 

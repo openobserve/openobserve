@@ -50,6 +50,8 @@ test.describe('Alert list: search survives a delete (ENT#529)', {
     await pm.alertsPage.searchAlert(term);
     await pm.alertsPage.expectAlertRowVisible(names[0], 20000);
     await pm.alertsPage.expectAlertRowVisible(names[1], 20000);
+    await pm.alertsPage.expectAlertSearchValue(term);
+    await pm.alertsPage.expectAlertRowCount(2);
 
     await pm.alertsPage.deleteAlertByRow(names[0]);
 
