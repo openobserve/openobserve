@@ -1896,6 +1896,16 @@ mod tests {
                 Some("turn: tool_failed: bad json"),
                 RunFailure::Other,
             ),
+            (
+                "agent_error",
+                Some("turn: tool_failed: billing_events is unavailable"),
+                RunFailure::Other,
+            ),
+            (
+                "agent_error",
+                Some("turn: provider_error: bad request, request id req_8f503a"),
+                RunFailure::Other,
+            ),
             ("no_report", None, RunFailure::Other),
         ] {
             let mut upd = update(Some(RunState::Failed), T0);
