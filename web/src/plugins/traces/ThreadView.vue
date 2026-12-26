@@ -160,7 +160,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </span>
       </template>
     </OEmptyState>
-    <div v-else class="thread-scroll-body bg-surface-base flex-1 overflow-auto px-4 py-3">
+    <div
+      v-else
+      ref="threadBodyRef"
+      class="thread-scroll-body bg-surface-base flex-1 overflow-auto px-4 py-3"
+    >
       <div
         v-if="errorsOnly"
         class="text-text-secondary mb-2 text-center text-xs"
@@ -213,7 +217,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </div>
 
-      <template v-for="group in displayGroups" :key="group.traceId">
+      <template v-for="(group, groupIndex) in displayGroups" :key="group.traceId">
         <!-- Hint about historical user messages from prior traces in the
              same session — these are answered in earlier traces. -->
         <div
@@ -267,9 +271,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <!-- Timeline rail of turns. -->
         <div class="thread-rail relative ps-0">
-          <div
-            v-for="turn in shownTurns(group)"
-            :key="turn.span.span_id"
+          <ApproachingRow
+            v-for="(turn, turnIndex) in shownTurns(group)"
+            :key="turnKey(turn)"
+            v-slot="{ filled }"
+            :rows="approachingRows"
+            :eager="groupIndex + turnIndex < EAGER_TURNS || turnKey(turn) === lastTurnKey"
             class="thread-turn before:bg-border-default relative flex gap-3.5 pb-4 before:absolute before:top-[1.875rem] before:bottom-0 before:left-3.5 before:w-0.5 before:rounded-full before:content-[''] last:before:hidden"
           >
             <div
@@ -280,141 +287,149 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
             <div class="thread-turn__body flex min-w-0 flex-1 flex-col gap-2">
               <span class="sr-only">{{ t("llmObservability.threadView.assistant") }}</span>
-              <!-- Genuine follow-up user message(s). -->
               <div
-                v-for="(u, uIdx) in turn.followupUsers"
-                :key="`u-${uIdx}`"
-                class="thread-bubble thread-bubble--user thread-bubble--user-followup rounded-default text-text-body border-trace-thread-user-border bg-trace-thread-user dark:border-thread-bubble-border-dark max-w-[min(40rem,75%)] border px-3.5 py-2.5 text-sm leading-normal break-words whitespace-pre-wrap shadow-xs dark:shadow-white/8"
+                v-if="!filled"
+                class="line-clamp-6 text-sm leading-normal break-words whitespace-pre-wrap"
+                data-test="thread-turn-preview"
               >
-                <div
-                  :class="{
-                    'line-clamp-6': isClamped(`f-${turn.span.span_id}-${uIdx}`, u.content),
-                  }"
-                  v-text="u.content"
-                />
-                <div v-if="isLong(u.content)" class="mt-1 text-xs">
-                  <OButton
-                    variant="link"
-                    :data-test="`thread-more-f-${turn.span.span_id}-${uIdx}`"
-                    @click="toggle(`f-${turn.span.span_id}-${uIdx}`)"
-                  >
-                    {{ moreLabel(`f-${turn.span.span_id}-${uIdx}`) }}
-                  </OButton>
-                </div>
+                {{ turnPreview(turn, modelName(turn.span), painted) }}
               </div>
+              <template v-else>
+                <!-- Genuine follow-up user message(s). -->
+                <div
+                  v-for="(u, uIdx) in turn.followupUsers"
+                  :key="`u-${uIdx}`"
+                  class="thread-bubble thread-bubble--user thread-bubble--user-followup rounded-default text-text-body border-trace-thread-user-border bg-trace-thread-user dark:border-thread-bubble-border-dark max-w-[min(40rem,75%)] border px-3.5 py-2.5 text-sm leading-normal break-words whitespace-pre-wrap shadow-xs dark:shadow-white/8"
+                >
+                  <div
+                    :class="{
+                      'line-clamp-6': isClamped(`f-${turnKey(turn)}-${uIdx}`, u.content),
+                    }"
+                    v-text="u.content"
+                  />
+                  <div v-if="isLong(u.content)" class="mt-1 text-xs">
+                    <OButton
+                      variant="link"
+                      :data-test="`thread-more-f-${turn.span.span_id}-${uIdx}`"
+                      @click="toggle(`f-${turnKey(turn)}-${uIdx}`)"
+                    >
+                      {{ moreLabel(`f-${turnKey(turn)}-${uIdx}`) }}
+                    </OButton>
+                  </div>
+                </div>
 
-              <!-- Tool calls — between the user input and the assistant output
+                <!-- Tool calls — between the user input and the assistant output
                (the model calls tools, then answers). Shared component, also
                used by the Session Detail collapsed turn body. -->
-              <ThreadToolCalls
-                :tool-calls="turn.toolCalls"
-                :failed-only="errorsOnly"
-                @span-selected="emit('span-selected', $event)"
-              />
+                <ThreadToolCalls
+                  :tool-calls="turn.toolCalls"
+                  :failed-only="errorsOnly"
+                  @span-selected="emit('span-selected', $event)"
+                />
 
-              <!-- Assistant text (the final answer, after any tool calls). Rendered
+                <!-- Assistant text (the final answer, after any tool calls). Rendered
                as markdown — headings, tables, code, bold. v-html is sanitized in
                renderMarkdown(). -->
-              <div
-                v-for="(msg, mIdx) in turn.assistant"
-                :key="`a-${mIdx}`"
-                class="thread-bubble thread-bubble--assistant bg-surface-base border-border-default text-text-body rounded-default max-w-full self-start border px-3.5 py-2.5 text-sm leading-normal break-words whitespace-normal shadow-xs dark:shadow-white/8"
-              >
                 <div
-                  class="markdown-body"
-                  :class="{
-                    'max-h-36 overflow-hidden': isClamped(
-                      `a-${turn.span.span_id}-${mIdx}`,
-                      msg.content,
-                    ),
-                  }"
-                  v-html="renderMarkdown(msg.content)"
+                  v-for="(msg, mIdx) in turn.assistant"
+                  :key="`a-${mIdx}`"
+                  class="thread-bubble thread-bubble--assistant bg-surface-base border-border-default text-text-body rounded-default max-w-full self-start border px-3.5 py-2.5 text-sm leading-normal break-words whitespace-normal shadow-xs dark:shadow-white/8"
+                >
+                  <div
+                    class="markdown-body"
+                    :class="{
+                      'max-h-36 overflow-hidden': isClamped(
+                        `a-${turnKey(turn)}-${mIdx}`,
+                        msg.content,
+                      ),
+                    }"
+                    v-html="renderMarkdown(msg.content)"
+                  />
+                  <div v-if="isLong(msg.content)" class="mt-1 text-xs">
+                    <OButton
+                      variant="link"
+                      :data-test="`thread-more-a-${turn.span.span_id}-${mIdx}`"
+                      @click="toggle(`a-${turnKey(turn)}-${mIdx}`)"
+                    >
+                      {{ moreLabel(`a-${turnKey(turn)}-${mIdx}`) }}
+                    </OButton>
+                  </div>
+                </div>
+
+                <BehindThisStep
+                  v-if="explain(turn.span.span_id)"
+                  :step="explain(turn.span.span_id)!"
                 />
-                <div v-if="isLong(msg.content)" class="mt-1 text-xs">
-                  <OButton
-                    variant="link"
-                    :data-test="`thread-more-a-${turn.span.span_id}-${mIdx}`"
-                    @click="toggle(`a-${turn.span.span_id}-${mIdx}`)"
+
+                <!-- Footer. -->
+                <div
+                  class="thread-turn__footer border-border-default text-text-secondary mt-2 flex flex-wrap items-center gap-[0.35rem] border-t border-dashed pt-2 text-xs"
+                >
+                  <span
+                    class="thread-metric rounded-default bg-surface-subtle border-border-default text-text-secondary text-2xs inline-flex shrink-0 items-center gap-1 border px-2 py-[0.18rem] leading-none whitespace-nowrap"
                   >
-                    {{ moreLabel(`a-${turn.span.span_id}-${mIdx}`) }}
+                    <OIcon name="schedule" size="xs" />
+                    {{ formatTime(turn.span.start_time) }}
+                    <OTooltip
+                      :content="
+                        t('traces.threadView.startedAt', { time: formatTime(turn.span.start_time) })
+                      "
+                    />
+                  </span>
+                  <span
+                    class="thread-metric thread-metric--model rounded-default text-trace-thread-model text-2xs border-trace-thread-model/20 bg-trace-thread-model/6 dark:border-trace-thread-model/30 dark:bg-trace-thread-model/12 dark:text-trace-thread-model-strong inline-flex max-w-50 shrink-0 items-center gap-1 overflow-hidden border px-2 py-[0.18rem] leading-none font-medium"
+                  >
+                    <OIcon name="bolt" size="xs" />
+                    <OTruncatedText>{{ modelName(turn.span) }}</OTruncatedText>
+                  </span>
+                  <span
+                    class="thread-metric rounded-default bg-surface-subtle border-border-default text-text-secondary text-2xs inline-flex shrink-0 items-center gap-1 border px-2 py-[0.18rem] leading-none whitespace-nowrap"
+                  >
+                    <OIcon name="timer" size="xs" />
+                    <OTooltip :content="t('traces.threadView.duration')" />
+                    {{ formatTimeWithSuffix(Number(turn.span.duration)) }}
+                  </span>
+                  <span
+                    class="thread-metric rounded-default bg-surface-subtle border-border-default text-text-secondary text-2xs inline-flex shrink-0 items-center gap-1 border px-2 py-[0.18rem] leading-none whitespace-nowrap"
+                  >
+                    <OIcon name="data-usage" size="xs" />
+                    <OTooltip :content="t('traces.threadView.tokens')" />
+                    {{ formatTokens(getTokens(turn.span)) }}
+                    {{ t("traces.threadView.tokensSuffix") }}
+                  </span>
+                  <span
+                    class="thread-metric rounded-default bg-surface-subtle border-border-default text-text-secondary text-2xs inline-flex shrink-0 items-center gap-1 border px-2 py-[0.18rem] leading-none whitespace-nowrap"
+                  >
+                    <OIcon name="payments" size="xs" />
+                    <OTooltip :content="t('traces.threadView.cost')" />
+                    {{ formatCost(getCost(turn.span)) }}
+                  </span>
+                  <LLMCacheChip
+                    v-if="cacheByTurn.get(turnKey(turn))"
+                    data-test="thread-turn-cache"
+                    class="thread-metric"
+                    :cache="cacheByTurn.get(turnKey(turn))!"
+                  />
+                  <span
+                    v-if="turn.span.span_status === 'ERROR'"
+                    class="thread-metric thread-metric--error rounded-default text-error-600 dark:text-error-400 text-2xs border-error-600/25 bg-error-600/8 dark:border-error-400/30 dark:bg-error-400/12 inline-flex shrink-0 items-center gap-1 border px-2 py-[0.18rem] leading-none font-medium whitespace-nowrap"
+                  >
+                    <OIcon name="error-outline" size="xs" />
+                    {{ t("traces.threadView.error") }}
+                  </span>
+                  <OButton
+                    variant="ghost-primary"
+                    size="xs"
+                    icon-right="arrow-forward"
+                    class="thread-turn__view-span ms-auto"
+                    @click="emit('span-selected', turn.span.span_id)"
+                  >
+                    {{ t("traces.threadView.viewSpan") }}
                   </OButton>
                 </div>
-              </div>
-
-              <BehindThisStep
-                v-if="explain(turn.span.span_id)"
-                :step="explain(turn.span.span_id)!"
-              />
-
-              <!-- Footer. -->
-              <div
-                class="thread-turn__footer border-border-default text-text-secondary mt-2 flex flex-wrap items-center gap-[0.35rem] border-t border-dashed pt-2 text-xs"
-              >
-                <span
-                  class="thread-metric rounded-default bg-surface-subtle border-border-default text-text-secondary text-2xs inline-flex shrink-0 items-center gap-1 border px-2 py-[0.18rem] leading-none whitespace-nowrap"
-                >
-                  <OIcon name="schedule" size="xs" />
-                  {{ formatTime(turn.span.start_time) }}
-                  <OTooltip
-                    :content="
-                      t('traces.threadView.startedAt', { time: formatTime(turn.span.start_time) })
-                    "
-                  />
-                </span>
-                <span
-                  class="thread-metric thread-metric--model rounded-default text-trace-thread-model text-2xs border-trace-thread-model/20 bg-trace-thread-model/6 dark:border-trace-thread-model/30 dark:bg-trace-thread-model/12 dark:text-trace-thread-model-strong inline-flex max-w-50 shrink-0 items-center gap-1 overflow-hidden border px-2 py-[0.18rem] leading-none font-medium"
-                >
-                  <OIcon name="bolt" size="xs" />
-                  <OTruncatedText>{{
-                    getModel(turn.span) || t("traces.threadView.unknown")
-                  }}</OTruncatedText>
-                </span>
-                <span
-                  class="thread-metric rounded-default bg-surface-subtle border-border-default text-text-secondary text-2xs inline-flex shrink-0 items-center gap-1 border px-2 py-[0.18rem] leading-none whitespace-nowrap"
-                >
-                  <OIcon name="timer" size="xs" />
-                  <OTooltip :content="t('traces.threadView.duration')" />
-                  {{ formatTimeWithSuffix(Number(turn.span.duration)) }}
-                </span>
-                <span
-                  class="thread-metric rounded-default bg-surface-subtle border-border-default text-text-secondary text-2xs inline-flex shrink-0 items-center gap-1 border px-2 py-[0.18rem] leading-none whitespace-nowrap"
-                >
-                  <OIcon name="data-usage" size="xs" />
-                  <OTooltip :content="t('traces.threadView.tokens')" />
-                  {{ formatTokens(getTokens(turn.span)) }} {{ t("traces.threadView.tokensSuffix") }}
-                </span>
-                <span
-                  class="thread-metric rounded-default bg-surface-subtle border-border-default text-text-secondary text-2xs inline-flex shrink-0 items-center gap-1 border px-2 py-[0.18rem] leading-none whitespace-nowrap"
-                >
-                  <OIcon name="payments" size="xs" />
-                  <OTooltip :content="t('traces.threadView.cost')" />
-                  {{ formatCost(getCost(turn.span)) }}
-                </span>
-                <LLMCacheChip
-                  v-if="cacheByTurn.get(String(turn.span.span_id))"
-                  data-test="thread-turn-cache"
-                  class="thread-metric"
-                  :cache="cacheByTurn.get(String(turn.span.span_id))!"
-                />
-                <span
-                  v-if="turn.span.span_status === 'ERROR'"
-                  class="thread-metric thread-metric--error rounded-default text-error-600 dark:text-error-400 text-2xs border-error-600/25 bg-error-600/8 dark:border-error-400/30 dark:bg-error-400/12 inline-flex shrink-0 items-center gap-1 border px-2 py-[0.18rem] leading-none font-medium whitespace-nowrap"
-                >
-                  <OIcon name="error-outline" size="xs" />
-                  {{ t("traces.threadView.error") }}
-                </span>
-                <OButton
-                  variant="ghost-primary"
-                  size="xs"
-                  icon-right="arrow-forward"
-                  class="thread-turn__view-span ms-auto"
-                  @click="emit('span-selected', turn.span.span_id)"
-                >
-                  {{ t("traces.threadView.viewSpan") }}
-                </OButton>
-              </div>
+              </template>
             </div>
-          </div>
+          </ApproachingRow>
         </div>
       </template>
     </div>
@@ -422,7 +437,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, inject, ref, useSlots, watch } from "vue";
+import { computed, inject, onMounted, ref, useSlots, watch } from "vue";
 import { useStore } from "vuex";
 import { timestampToTimezoneDate } from "@/utils/timezone";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -450,6 +465,8 @@ export interface Props {
   warmCacheModels?: string[];
   /** Fold long messages behind Show more, so a long session stays scannable. */
   clampMessages?: boolean;
+  /** The element that scrolls the thread, when a host page does it instead of the thread itself. */
+  scroller?: HTMLElement | null;
 }
 const props = withDefaults(defineProps<Props>(), {
   showSummary: true,
@@ -490,6 +507,7 @@ import {
   addCacheUse,
   classifyCacheUse,
   buildTraceGroup,
+  spanKey,
   spanTimeBounds,
   type Message,
   type Turn,
@@ -500,12 +518,15 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
+import ApproachingRow from "./ApproachingRow.vue";
 import ThreadToolCalls from "./ThreadToolCalls.vue";
 import LLMCacheChip from "./LLMCacheChip.vue";
 import BehindThisStep from "./BehindThisStep.vue";
 import { REQUEST_TIMELINE_KEY, stepToExplain } from "./timeAttribution";
 import { renderMarkdown } from "./markdown";
+import { turnPreview } from "./turnPreview";
 import { formatTimeWithSuffix } from "@/utils/zincutils";
+import { useFillOnApproach } from "@/composables/useFillOnApproach";
 
 const { t } = useI18nTyped();
 const store = useStore();
@@ -585,25 +606,38 @@ const displayGroups = computed<TraceGroup[]>(() => {
   });
 });
 
-// Keyed by the rendered turn's span id; a condensed turn sums the calls it merged.
+/** Names a rendered turn: two traces can hold the same span id, and a condensed turn is its whole trace. */
+function turnKey(turn: Turn): string {
+  return props.condenseTurns ? String(turn.span.trace_id) : spanKey(turn.span);
+}
+
+// A condensed turn sums the calls it merged.
 const cacheByTurn = computed<Map<string, TurnCacheUse>>(() => {
   const byCall = classifyCacheUse(
     traceGroups.value.flatMap((g) => g.turns.map((t) => t.span)),
     props.warmCacheModels,
   );
   const out = new Map<string, TurnCacheUse>();
-  for (const g of traceGroups.value) {
-    const merged = props.condenseTurns && g.turns.length > 1;
-    const lastId = String(g.turns[g.turns.length - 1].span.span_id);
-    for (const turn of g.turns) {
-      const use = byCall.get(String(turn.span.span_id));
-      if (!use) continue;
-      const key = merged ? lastId : String(turn.span.span_id);
-      out.set(key, addCacheUse(out.get(key), use));
-    }
+  for (const turn of traceGroups.value.flatMap((g) => g.turns)) {
+    const use = byCall.get(spanKey(turn.span));
+    if (use) out.set(turnKey(turn), addCacheUse(out.get(turnKey(turn)), use));
   }
   return out;
 });
+
+/** Turns with their full content from the first render, enough for the first screen. */
+const EAGER_TURNS = 6;
+const threadBodyRef = ref<HTMLElement | null>(null);
+/** Parsing the answers for their previews takes time, so it waits until the first screen is there. */
+const painted = ref(false);
+onMounted(() => requestAnimationFrame(() => setTimeout(() => (painted.value = true))));
+/** Kept by a host that shows another thread view later, while the find bar can still be open. */
+const findOpened = defineModel<boolean>("findOpened", { default: false });
+const { rows: approachingRows } = useFillOnApproach(
+  computed(() => (props.scroller === undefined ? threadBodyRef.value : props.scroller)),
+  threadBodyRef,
+  findOpened,
+);
 
 /** Single-trace shortcuts for the existing template (back-compat). */
 const turns = computed<Turn[]>(() => (traceGroups.value.length ? traceGroups.value[0].turns : []));
@@ -631,6 +665,11 @@ const hiddenTurnCount = computed(() => allTurns.value.length - failedTurnCount.v
 function shownTurns(group: TraceGroup) {
   return errorsOnly.value ? group.turns.filter(turnFailed) : group.turns;
 }
+/** Shift+Tab enters the thread from below by its last turn, so that one never waits to be filled. */
+const lastTurnKey = computed(() => {
+  const last = displayGroups.value.flatMap(shownTurns).at(-1);
+  return last && turnKey(last);
+});
 function toggleErrorsOnly() {
   if (failedTurnCount.value > 0) errorsOnly.value = !errorsOnly.value;
 }
@@ -686,6 +725,11 @@ const summary = computed(() => {
 });
 
 /* ─── formatters ──────────────────────────────────────────────────────── */
+/** The turn's model, also what its preview shows when the answer has no text. */
+function modelName(span: any): string {
+  return getModel(span).trim() || t("traces.threadView.unknown");
+}
+
 function formatCost(usd: number): string {
   return `$${formatLlmCost(usd > 0 ? usd : 0)}`;
 }
