@@ -74,6 +74,7 @@ impl RecordBatchRegistry {
             let Some(uses) = entry.uses.checked_sub(1) else {
                 panic!("underflow of uses for batch {id}");
             };
+            entry.uses = uses;
 
             if uses == 0 {
                 // remove the record batch from the registry
@@ -842,5 +843,34 @@ mod tests {
             5,
         );
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_batch_is_released_when_its_last_row_leaves_the_heap() {
+        let schema = Arc::new(Schema::new(vec![Field::new(
+            "count",
+            DataType::Int64,
+            false,
+        )]));
+        let batch = |values: Vec<i64>| {
+            RecordBatch::try_new(schema.clone(), vec![Arc::new(Int64Array::from(values))]).unwrap()
+        };
+        let stream: SendableRecordBatchStream =
+            Box::pin(TestRecordBatchStream::new(schema.clone(), vec![]));
+        let mut topk = TopKHeapStream::new(
+            schema.clone(),
+            stream,
+            "count".to_string(),
+            SortOptions::default().desc(),
+            2,
+        )
+        .unwrap();
+
+        topk.process_batch(batch(vec![1, 2, 3])).unwrap();
+        assert_eq!(topk.record_batch_registry.store[&0].uses, 2);
+
+        topk.process_batch(batch(vec![10, 20, 30])).unwrap();
+        let held: Vec<_> = topk.record_batch_registry.store.keys().collect();
+        assert_eq!(held, [&1], "no heap row points to batch 0 any more");
     }
 }
