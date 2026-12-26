@@ -76,7 +76,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :data-test="`autoobserve-live-issues-priority-${option}`"
           >
             {{ option === "all" ? copy.allPriorities : option.toUpperCase() }}
-            <span v-if="settled" class="ms-1 tabular-nums">{{ counts[option] }}</span>
+            <span v-if="settled" class="ms-1 tabular-nums">{{
+              openBadge(locale, counts[option], issues.capped.value)
+            }}</span>
           </OToggleGroupItem>
         </OToggleGroup>
         <OToggleGroup
@@ -405,6 +407,7 @@ import {
   type PageCell,
   statusLabel,
   type AnalysisLine,
+  openBadge,
 } from "./incidentsCopy";
 import { formatWhen, liveNotice, type LiveFailure, type LiveNoticeView } from "./liveCopy";
 import {

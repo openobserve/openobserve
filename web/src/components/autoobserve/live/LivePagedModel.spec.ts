@@ -88,6 +88,10 @@ describe("LivePagedModel", () => {
     const week = homeView(rows, "7d", "all", 0, NOW);
     expect(week.counts).toEqual({ all: 2, p1: 1, p2: 1, p3: 0, p4: 0 });
     expect(ids(homeView(rows, "30d", "p4", 0, NOW).visible)).toEqual(["c"]);
+    expect([day, week].map((v) => v.floor)).toEqual([false, false]);
+    expect(homeView(rows, "24h", "all", 0, NOW, true).floor).toBe(false);
+    expect(homeView(rows, "30d", "all", 0, NOW, true).floor).toBe(false);
+    expect(homeView(rows.slice(0, 3), "30d", "all", 0, NOW, true).floor).toBe(true);
   });
 
   it("groups a month by week and heads each week once", () => {
