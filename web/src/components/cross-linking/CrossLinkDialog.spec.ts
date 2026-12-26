@@ -83,11 +83,6 @@ describe("CrossLinkDialog Component", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should mount successfully", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("CrossLinkDialog");
@@ -253,11 +248,6 @@ describe("CrossLinkDialog Component", () => {
       const values = wrapper.vm.availableFieldOptions.map((o: any) => o.value);
       expect(values).not.toContain("trace_id");
       expect(values).toContain("span_id");
-    });
-
-    it("should return empty array when availableFields is empty", () => {
-      wrapper = createWrapper({ availableFields: [] });
-      expect(wrapper.vm.availableFieldOptions).toEqual([]);
     });
   });
 

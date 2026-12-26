@@ -158,75 +158,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </span>
         </div>
       </div>
-      <!-- Status legend -->
-      <!-- <div
-        class="ms-auto flex items-center gap-3 px-2.5 py-[0.325rem] rounded-default border border-card-glass-border"
-        data-test="services-catalog-status-legend"
-      >
-        <span
-          class="text-2xs font-bold text-text-heading whitespace-nowrap"
-        >
-          {{ t("traces.servicesCatalog.legend.title") }}
-        </span>
-        <div class="flex items-center gap-3.5">
-          <div
-            class="flex items-center gap-1.5"
-            data-test="services-catalog-legend-healthy"
-          >
-            <span class="sc-legend-dot sc-legend-dot--healthy" />
-            <span
-              class="text-2xs font-semibold text-text-secondary"
-              >{{ t("traces.servicesCatalog.status.healthy") }}</span
-            >
-            <span
-              class="text-3xs text-text-label"
-              >&lt;&nbsp;1%</span
-            >
-          </div>
-          <div
-            class="flex items-center gap-1.5"
-            data-test="services-catalog-legend-degraded"
-          >
-            <span class="sc-legend-dot sc-legend-dot--degraded" />
-            <span
-              class="text-2xs font-semibold text-text-secondary"
-              >{{ t("traces.servicesCatalog.status.degraded") }}</span
-            >
-            <span
-              class="text-3xs text-text-label"
-              >1&nbsp;–&nbsp;5%</span
-            >
-          </div>
-          <div
-            class="flex items-center gap-1.5"
-            data-test="services-catalog-legend-warning"
-          >
-            <span class="sc-legend-dot sc-legend-dot--warning" />
-            <span
-              class="text-2xs font-semibold text-text-secondary"
-              >{{ t("traces.servicesCatalog.status.warning") }}</span
-            >
-            <span
-              class="text-3xs text-text-label"
-              >5&nbsp;–&nbsp;10%</span
-            >
-          </div>
-          <div
-            class="flex items-center gap-1.5"
-            data-test="services-catalog-legend-critical"
-          >
-            <span class="sc-legend-dot sc-legend-dot--critical" />
-            <span
-              class="text-2xs font-semibold text-text-secondary"
-              >{{ t("traces.servicesCatalog.status.critical") }}</span
-            >
-            <span
-              class="text-3xs text-text-label"
-              >&gt;&nbsp;10%</span
-            >
-          </div>
-        </div>
-      </div> -->
 
       <div
         v-if="redInsightsEnabled"
@@ -2567,25 +2498,9 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-/* keep(lib-override:o-tabs): the vertical entity-type rail restyles OTabs' own
-   .o-tabs / .o-tabs--vertical / .o-tab DOM (rendered by the OTabs/OTab library
-   components) so the active row matches the Dashboards folder-list rail —
-   reachable only via :deep. */
+/* keep(lib-override:o-tabs): the entity-type rail lets the OTabs root grow with its rows; reachable only via :deep. */
 .catalog-type-filter :deep(.o-tabs) {
   height: auto !important;
   max-height: none !important;
-}
-
-.catalog-type-filter :deep(.o-tabs--vertical) {
-  margin: 0;
-}
-
-/* Horizontal padding intentionally omitted — OTab's vertical variant derives it
-   from --spacing-page-edge so this rail lines up with the page header. */
-.catalog-type-filter :deep(.o-tabs--vertical .o-tab) {
-  justify-content: flex-start;
-  border-radius: 0.5rem;
-  font-weight: 500;
-  width: 100%;
 }
 </style>

@@ -17,7 +17,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   promRulePreviewQuery,
   alertHistoryQuery,
-  alertHistorySummaryQuery,
   alertAcksQuery,
   alertDetailQuery,
   ackAlertMutation,
@@ -50,7 +49,6 @@ vi.mock("./product_analytics", () => ({ default: { track: vi.fn() } }));
 vi.mock("./alerts", () => ({
   default: {
     getHistory: vi.fn().mockResolvedValue({ data: { hits: [], total: 0 } }),
-    getHistorySummary: vi.fn().mockResolvedValue({ data: { rows: [] } }),
     listAlertAcks: vi.fn(),
     ackAlert: vi.fn(),
     unackAlert: vi.fn(),
@@ -87,10 +85,7 @@ describe("alertHistoryQuery", () => {
     expect(JSON.stringify(first.queryKey)).toContain(String(BUCKETED_END_US));
   });
 
-  it.each([
-    ["history", alertHistoryQuery, () => alerts.getHistory],
-    ["summary", alertHistorySummaryQuery, () => alerts.getHistorySummary],
-  ] as const)(
+  it.each([["history", alertHistoryQuery, () => alerts.getHistory]] as const)(
     "the %s requests the caller's exact window — a bucketed end hides the current minute's evaluations",
     async (_name, query, api) => {
       const options = query(ORG, { start_time: START_US, end_time: END_US, from: 0, size: 1 });

@@ -25,13 +25,20 @@ import {
 } from "./findingDimensions";
 
 const F = { autoobserve_finding: "stream_silence", stream_type: "logs", stream_name: "checkout" };
+const SVC = {
+  autoobserve_finding: "service_errors",
+  stream_type: "traces",
+  stream_name: "default",
+  service: "gateway",
+  autoobserve_entity: "default/gateway@k8s:prod-eu/shop",
+};
 const T = (at: number) => ({
   alert_kind: "autoobserve",
   alert_name: "checkout (logs) stopped sending data",
   alert_fired_at: at,
   labels: undefined,
 });
-const RAW = /autoobserve_finding|stream_name|stream_type|stream_silence/;
+const RAW = /autoobserve_finding|autoobserve_entity|stream_name|stream_type|stream_silence/;
 
 describe("findingDimensions", () => {
   it("finding dimensions read as words, never keys", () => {
@@ -42,6 +49,7 @@ describe("findingDimensions", () => {
       dimensionDisplay(gt, { ...F, autoobserve_finding: k }, "autoobserve_finding", k).value;
     expect(kind("stream_drop")).toBe("Volume dropped sharply");
     expect(kind("stream_rise")).toBe("Volume rose sharply");
+    expect(kind("service_errors")).toBe("Error rate rose sharply");
     expect(kind("stream_gap")).toBe("Stream finding");
     const all = [
       ...shown.flatMap((d) => [d.label, d.value]),
@@ -64,7 +72,17 @@ describe("findingDimensions", () => {
       what: "Stopped sending data",
       streamType: "logs",
       streamName: "checkout",
+      service: null,
+      windowMinutes: null,
       startedAt: 1762300000000000,
+    });
+    expect(findingFacts(gt, SVC, [T(7)])).toEqual({
+      what: "Error rate rose sharply",
+      streamType: "traces",
+      streamName: "default",
+      service: "gateway",
+      windowMinutes: 15,
+      startedAt: 7,
     });
 
     const { stream_name: _dropped, ...noName } = F;
@@ -87,6 +105,12 @@ describe("findingDimensions", () => {
     const labels = findingLabels(gt, F);
     expect(Object.keys(labels!)).toEqual(["Finding", "Stream name", "Stream type"]);
     expect(Object.values(labels!)).toEqual(["Stopped sending data", "checkout", "Logs"]);
+    expect(findingLabels(gt, SVC)).toEqual({
+      Finding: "Error rate rose sharply",
+      Service: "gateway",
+      "Stream name": "default",
+      "Stream type": "Traces",
+    });
     expect(findingLabels(gt, { service: "api" })).toBeNull();
   });
 
@@ -118,6 +142,14 @@ describe("findingDimensions", () => {
       "stream_type",
       "env",
     ]);
+    // The engine's lookup id stays in the incident but never reaches a chip or a row.
+    expect(chipDimensionKeys(SVC)).toEqual([
+      "autoobserve_finding",
+      "service",
+      "stream_name",
+      "stream_type",
+    ]);
+    expect(orderedDimensionKeys(SVC)).not.toContain("autoobserve_entity");
   });
 
   it("another incident keeps the alphabetical chips", () => {

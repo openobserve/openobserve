@@ -211,12 +211,6 @@ describe("ModelPricingEditor.vue", () => {
   });
 
   describe("Mounting", () => {
-    it("mounts successfully", async () => {
-      const wrapper = createWrapper();
-      await flushPromises();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders the New title when not in edit mode", async () => {
       const wrapper = createWrapper();
       await flushPromises();

@@ -696,18 +696,25 @@ describe("AddAlert calibration handoff", () => {
     );
   });
 
-  it("a server without the decision route saves as today, with no notice (D7)", async () => {
-    vi.mocked(autoobserveDecisions.decide).mockRejectedValueOnce({
-      response: { status: 404, data: {} },
-    });
-    writeAlertEditHandoff(handoff());
-    await mountEditor();
-    await vm().handleSave();
-    await flushPromises();
-    expect(alertsService.update_by_alert_id).toHaveBeenCalledTimes(1);
-    const messages = vi.mocked(toast).mock.calls.map(([options]) => String(options.message));
-    expect(messages.join(" ")).not.toMatch(/not recorded/);
-  });
+  it.each([
+    ["a server without the decision route", 404, {}, false],
+    ["a caller who may not act on AutoObserve", 403, {}, false],
+    ["a refused decision", 403, { code: "decision_refused", message: "refused" }, true],
+  ])(
+    "%s: the save stands, and only a refusal says it was not recorded (D7)",
+    async (_who, status, data, warns) => {
+      vi.mocked(autoobserveDecisions.decide).mockRejectedValueOnce({
+        response: { status, data },
+      });
+      writeAlertEditHandoff(handoff());
+      await mountEditor();
+      await vm().handleSave();
+      await flushPromises();
+      expect(alertsService.update_by_alert_id).toHaveBeenCalledTimes(1);
+      const messages = vi.mocked(toast).mock.calls.map(([options]) => String(options.message));
+      expect(/not recorded/.test(messages.join(" "))).toBe(warns);
+    },
+  );
 
   it("Save records nothing when the handoff did not apply", async () => {
     vi.mocked(autoobserveDecisions.decide).mockClear();

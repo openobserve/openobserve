@@ -47,15 +47,6 @@ export class FieldIndex {
   has(path: string): boolean {
     return this.resolve(path) !== null;
   }
-
-  /** Past the flatten depth the rest is JSON text in the deepest column; keys inside keep producer spelling. */
-  resolveNested(path: string): { column: string; keys: string[] } | null {
-    // Only the column at exactly the flatten depth holds a JSON remainder; a shallower one is a plain value.
-    const parts = path.split(".");
-    if (parts.length <= INGEST_FLATTEN_LEVEL) return null;
-    const column = this.resolve(parts.slice(0, INGEST_FLATTEN_LEVEL).join("."));
-    return column ? { column, keys: parts.slice(INGEST_FLATTEN_LEVEL) } : null;
-  }
 }
 
 /**

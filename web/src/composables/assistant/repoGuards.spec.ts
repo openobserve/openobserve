@@ -80,18 +80,6 @@ const AI_TOKEN_LEGACY_CONSUMERS = [
 ];
 const AI_ASSISTANT_KEYS: string[] = [
   "aiChat.confirmToolExecution",
-  "aiChat.entity.action",
-  "aiChat.entity.alert",
-  "aiChat.entity.dashboard",
-  "aiChat.entity.folder",
-  "aiChat.entity.function",
-  "aiChat.entity.panel",
-  "aiChat.entity.pipeline",
-  "aiChat.entity.report",
-  "aiChat.entity.stream",
-  "aiChat.entity.user",
-  "aiChat.errorOccurred",
-  "aiChat.toolExecutionFailed",
   "aiChat.unexpectedError",
   "capabilities.alert.description",
   "capabilities.alert.prompt",
@@ -107,8 +95,6 @@ const AI_ASSISTANT_KEYS: string[] = [
   "capabilities.query.title",
   "creditsExhausted",
   "creditsExhaustedWithRemedy",
-  "deleteChatConfirmMessage",
-  "deleteChatWithLinksMessage",
   "greeting.afternoon",
   "greeting.evening",
   "greeting.morning",
@@ -118,9 +104,6 @@ const AI_ASSISTANT_KEYS: string[] = [
   "greetingNamed.morning",
   "greetingNamed.night",
   "messageFailedToSend",
-  "placeholderRotation.one",
-  "placeholderRotation.three",
-  "placeholderRotation.two",
   "responseStoppedByUser",
   "turnErrorCode",
   "turnFailed",
@@ -129,7 +112,6 @@ const AI_ASSISTANT_KEYS: string[] = [
   "turnRunningViewer",
   "viewInTarget",
   "viewTarget",
-  "welcome.taglineHighlight",
 ];
 // Status dots and switch tracks only; every composer control is a 6 px square.
 const ROUNDED_FULL_FILES = [

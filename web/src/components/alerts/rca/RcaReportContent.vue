@@ -48,7 +48,6 @@ defineProps<{
   --rca-bg-primary: var(--color-blue-50);
   --rca-bg-secondary: var(--color-blue-50);
   --rca-bg-code: var(--color-surface-subtle);
-  --rca-bg-table-even: var(--color-blue-50);
   --rca-bg-table-hover: var(--color-blue-100);
   --rca-bg-section: color-mix(in srgb, var(--color-blue-600) 5%, transparent);
   --rca-bg-blockquote: var(--color-blue-50);
@@ -84,7 +83,6 @@ defineProps<{
      to on its own: the info-blue washes go neutral/deep-blue, accents brighten. */
   --rca-bg-primary: var(--color-surface-panel);
   --rca-bg-secondary: var(--color-surface-subtle);
-  --rca-bg-table-even: color-mix(in srgb, var(--color-blue-900) 35%, var(--color-surface-base));
   --rca-bg-table-hover: color-mix(in srgb, var(--color-blue-800) 30%, var(--color-surface-panel));
   --rca-bg-section: color-mix(in srgb, var(--color-blue-400) 8%, transparent);
   --rca-bg-blockquote: var(--color-blue-900);
@@ -145,10 +143,6 @@ defineProps<{
   }
 
   .rca-list-item {
-    color: var(--rca-text-list);
-  }
-
-  .rca-ol-item {
     color: var(--rca-text-list);
   }
 

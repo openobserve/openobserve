@@ -177,12 +177,6 @@ describe("MoveDashboardToAnotherFolder", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should render component with default props", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-      expect(wrapper.vm).toBeTruthy();
-    });
-
     it("should initialize with correct default values", () => {
       wrapper = createWrapper();
 
@@ -637,11 +631,6 @@ describe("MoveDashboardToAnotherFolder", () => {
     it("should have the body container element", () => {
       const body = wrapper.find('[data-test="dashboard-folder-move-body"]');
       expect(body.exists()).toBe(true);
-    });
-
-    it("should render disabled current folder input", () => {
-      const currentFolderInput = wrapper.find('[data-test="dashboard-folder-move-name"]');
-      expect(currentFolderInput.exists()).toBe(true);
     });
   });
 });

@@ -20,7 +20,6 @@ import type {
   IncidentAlertDefinition,
   IncidentTopology,
 } from "@/services/incidents";
-import type { UnfoldHistogram, UnfoldTone } from "@/components/autoobserve/unfold.types";
 import { formatTimestampInTimezone } from "@/utils/date";
 import { relativeTimeText } from "@/lib/core/Table/cells/relativeTime";
 import { resolveBrowserTimezone } from "@/utils/timezone";
@@ -107,25 +106,6 @@ export interface IncidentLive {
   total: number;
   /** The incident's own latest firing, microseconds. */
   lastFiring?: number;
-}
-
-/** One alert of the incident, as the side panel reads it. */
-export interface IncidentAlertSummary {
-  alertKind?: IncidentAlert["alert_kind"];
-  sourceUrl?: string | null;
-  alertId: string;
-  name: string;
-  tone: UnfoldTone;
-  tag?: I18nKey;
-  count: number;
-  first: number;
-  last: number;
-  /** Fire times in the app zone, dated when not today, up to 8 firings. */
-  times?: string[];
-  medianInterval?: number;
-  longestGap?: number;
-  histogram?: UnfoldHistogram;
-  groupedBy?: I18nText;
 }
 
 /** The app's configured IANA zone, else the browser's. */
@@ -256,39 +236,4 @@ export function incidentLiveWords(t: TranslateFn, live: IncidentLive, locale: st
 export function incidentFiringCounts(triggers: IncidentUnfoldInput["triggers"]) {
   const firings = new Set(triggers.map((tr) => `${tr.alert_id}@${tr.alert_fired_at}`));
   return { firings: firings.size, alerts: new Set(triggers.map((tr) => tr.alert_id)).size };
-}
-
-const LIVE_WORDS: Record<AlertLiveKind, { label: I18nKey; tone: UnfoldTone; tooltip: I18nKey }> = {
-  firing: {
-    label: "alerts.incidents.unfold.firingNow",
-    tone: "warning",
-    tooltip: "alerts.incidents.unfold.liveRule",
-  },
-  quiet: {
-    label: "alerts.incidents.unfold.quietNow",
-    tone: "neutral",
-    tooltip: "alerts.incidents.unfold.liveRule",
-  },
-  error: {
-    label: "alerts.incidents.unfold.cantRun",
-    tone: "danger",
-    tooltip: "alerts.incidents.unfold.cantRunWhy",
-  },
-  disabled: {
-    label: "alerts.incidents.unfold.disabled",
-    tone: "neutral",
-    tooltip: "alerts.incidents.unfold.disabledWhy",
-  },
-};
-
-/** The alert's state now in words, its tone and why; one rule for card, panel and header. */
-export function alertLiveWords(t: TranslateFn, state: AlertLiveState) {
-  const words = LIVE_WORDS[state.state];
-  return {
-    firing: state.firing,
-    state: state.state,
-    tone: words.tone,
-    label: t(words.label),
-    tooltip: t(words.tooltip),
-  };
 }

@@ -56,7 +56,7 @@ export interface TimelineEntry {
   variant: "primary" | "success" | "destructive" | "info" | "muted";
 }
 
-export type { UnfoldCard, UnfoldKind, UnfoldOutcome, UnfoldTone } from "./unfold.types";
+export type { UnfoldCard, UnfoldKind, UnfoldOutcome } from "./unfold.types";
 
 // The fields the live issue model fills for the analysis and Unfold views.
 export interface Issue {

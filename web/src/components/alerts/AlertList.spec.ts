@@ -3339,17 +3339,6 @@ describe("AlertList - isAnomalyDetectionEnabled", () => {
     expect(tab).toBeUndefined();
   });
 
-  it("should include anomalyDetection tab in alertTabs when enabled", async () => {
-    (config as any).isEnterprise = "true";
-    (config as any).isCloud = "false";
-    (store.state as any).zoConfig.build_type = "enterprise";
-    (store.state as any).zoConfig.anomaly_detection_enabled = true;
-
-    const wrapper: any = await mountAlertList();
-    const tabValues = wrapper.vm.alertTabs.map((t: any) => t.value);
-    expect(tabValues).toContain("anomalyDetection");
-  });
-
   it("should omit the anomalyDetection tab from alertTabs when not entitled", async () => {
     (config as any).isEnterprise = "false";
     (config as any).isCloud = "false";

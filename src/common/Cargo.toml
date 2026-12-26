@@ -61,3 +61,6 @@ url.workspace = true
 utoipa.workspace = true
 config.workspace = true
 infra.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

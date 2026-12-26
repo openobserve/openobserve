@@ -53,6 +53,7 @@ use o2_enterprise::enterprise::autoobserve::{
     },
     contract::EntityRef,
     coverage_scope::CoverageReader,
+    decisions::NOT_FOUND,
     marks::MarkSource,
     names::{dims, kinds},
 };
@@ -92,6 +93,8 @@ use crate::{
 const MAX_DELETE_BODY: usize = 64 * 1024;
 const PERMISSION_CHECK_CONCURRENCY: usize = 16;
 const DISABLED_MESSAGE: &str = "AutoObserve is disabled (O2_AUTOOBSERVE_ENABLED=false)";
+/// The OpenFGA type the AutoObserve routes check; POST on it is AutoObserve act.
+pub(crate) const RESOURCE: &str = "autoobserve";
 
 #[derive(ToSchema)]
 pub struct AutoObserveUnavailableBody {
@@ -759,7 +762,7 @@ pub async fn list_marks(
         (status = 200, description = "`change` is created, updated or unchanged", content_type = "application/json", body = Object),
         (status = 400, description = "An unknown mark or entity type, a malformed id, an over-long field, or an invalid body", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-        (status = 404, description = "AutoObserve is disabled for this deployment", content_type = "application/json", body = Object),
+        (status = 404, description = "The caller cannot read the marked item, or AutoObserve is disabled for this deployment", content_type = "application/json", body = Object),
         (status = 500, description = "The write failed, or the mark changed but its history row was not written", content_type = "application/json", body = Object),
         (status = 503, description = "The engine is not running on this node", content_type = "application/json", body = Object),
     ),
@@ -784,12 +787,6 @@ pub async fn put_mark(
         Ok(body) => body,
         Err(e) => return MetaHttpResponse::bad_request(e),
     };
-    let answer = try_may_change_mark(&org_id, &user.user_id, &entity_type, &entity_id).await;
-    if let Err(res) =
-        openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
-    {
-        return res;
-    }
     let put = MarkPut {
         target: MarkTarget {
             mark,
@@ -801,10 +798,15 @@ pub async fn put_mark(
         source: MarkSource::Manual,
         suggestion_id: None,
     };
-    serve(|deps| async move {
-        api::put_mark(&deps, &org_id, &put, &user.user_id, now_micros()).await
-    })
-    .await
+    let deps = match Deps::live() {
+        Ok(deps) => deps,
+        Err(e) => return failed(&e),
+    };
+    let latch = AuthzLatch::default();
+    if let Some(hidden) = unreadable_mark(&org_id, &user.user_id, &put.target, &latch).await {
+        return hidden;
+    }
+    respond(api::put_mark(&deps, &org_id, &put, &user.user_id, now_micros()).await)
 }
 
 #[utoipa::path(
@@ -827,7 +829,7 @@ pub async fn put_mark(
         (status = 200, description = "`change` is deleted or absent", content_type = "application/json", body = Object),
         (status = 400, description = "An unknown mark or entity type, a malformed id or query, or a request body", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
-        (status = 404, description = "AutoObserve is disabled for this deployment", content_type = "application/json", body = Object),
+        (status = 404, description = "The caller cannot read the marked item, or AutoObserve is disabled for this deployment", content_type = "application/json", body = Object),
         (status = 500, description = "The delete failed, or the mark was removed but its history row was not written", content_type = "application/json", body = Object),
         (status = 503, description = "The engine is not running on this node", content_type = "application/json", body = Object),
     ),
@@ -852,22 +854,21 @@ pub async fn delete_mark(
     if let Err(refused) = refuse_body(body).await {
         return refused;
     }
-    let answer = try_may_change_mark(&org_id, &user.user_id, &entity_type, &entity_id).await;
-    if let Err(res) =
-        openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
-    {
-        return res;
-    }
     let target = MarkTarget {
         mark,
         entity_type,
         entity_id,
         group_key: query.group_key.unwrap_or_default(),
     };
-    serve(|deps| async move {
-        api::delete_mark(&deps, &org_id, &target, &user.user_id, now_micros()).await
-    })
-    .await
+    let deps = match Deps::live() {
+        Ok(deps) => deps,
+        Err(e) => return failed(&e),
+    };
+    let latch = AuthzLatch::default();
+    if let Some(hidden) = unreadable_mark(&org_id, &user.user_id, &target, &latch).await {
+        return hidden;
+    }
+    respond(api::delete_mark(&deps, &org_id, &target, &user.user_id, now_micros()).await)
 }
 
 pub(crate) async fn readable_streams(
@@ -1084,6 +1085,25 @@ async fn readable_subjects(
     }
 }
 
+/// A mark on an item the caller cannot read is missing, as the marks list hides it.
+/// An outage answers 503, as every latched read here does.
+async fn unreadable_mark(
+    org_id: &str,
+    user_id: &str,
+    target: &MarkTarget,
+    latch: &AuthzLatch,
+) -> Option<Response> {
+    let subject = EntityRef::new(&target.entity_type, &[(dims::ENTITY_ID, &target.entity_id)]);
+    let readable = readable_subjects(org_id, user_id, vec![subject], latch).await;
+    if readable.first().copied().unwrap_or(false) {
+        return None;
+    }
+    Some(with_authz_failure(
+        latch,
+        MetaHttpResponse::not_found(NOT_FOUND),
+    ))
+}
+
 /// Each stream needs the read right a search of it needs, decided by `try_readable_org_streams`.
 async fn raw_readable_streams(
     org_id: &str,
@@ -1200,10 +1220,6 @@ async fn try_may_change_mark(
     entity_type: &str,
     entity_id: &str,
 ) -> Result<bool, AuthzUnavailable> {
-    #[cfg(test)]
-    if let Some(allowed) = tests::MAY_CHANGE.with(std::cell::Cell::get) {
-        return Ok(allowed);
-    }
     if !rbac_enforced().await {
         return Ok(true);
     }
@@ -1214,16 +1230,6 @@ async fn try_may_change_mark(
     }
     Ok(try_org_wide_allows(org_id, user_id, "alerts", "PUT").await?
         || try_org_wide_allows(org_id, user_id, "alert_folders", "PUT").await?)
-}
-
-/// Alerts PUT org-wide, or PUT on every alert folder: `alert:_all_{org}` has no folder parent,
-/// so a role granting all folders reaches every alert only through the folder check.
-async fn changes_every_mark<F, Fut>(allows: F) -> bool
-where
-    F: Fn(&'static str, &'static str) -> Fut,
-    Fut: Future<Output = bool>,
-{
-    allows("alerts", "PUT").await || allows("alert_folders", "PUT").await
 }
 
 /// The per-alert check the alert handlers make; `None` when no alert has this id.
@@ -1279,8 +1285,6 @@ pub(crate) mod tests {
     thread_local! {
         /// The deployment switch as this test's thread sees it; None reads the config.
         pub(crate) static ENGINE_ON: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
-        /// The RBAC answer for a mark change on this test's thread; None asks RBAC.
-        pub(super) static MAY_CHANGE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     }
 
     struct HangingReader<'a> {
@@ -1581,11 +1585,9 @@ pub(crate) mod tests {
         assert!(is_json(&refused));
     }
 
-    /// Refused before the permission check, so the caller learns its request was wrong.
     #[tokio::test]
     async fn a_mark_route_refuses_a_group_key_it_would_ignore() {
         ENGINE_ON.with(|on| on.set(Some(true)));
-        MAY_CHANGE.with(|may| may.set(Some(false)));
         let mark = "/v2/o/autoobserve/marks/protected/alert/a1";
         for (method, uri) in [
             ("DELETE", format!("{mark}?groupKey=host%3Da")),
@@ -1766,36 +1768,6 @@ pub(crate) mod tests {
         assert!(readable_mask(&auth, &[Subject::of(&alert)]).await.is_err());
     }
 
-    #[tokio::test]
-    async fn a_grant_on_every_alert_folder_changes_every_mark() {
-        let every = &[
-            ("alerts", "GET"),
-            ("alerts", "PUT"),
-            ("alert_folders", "GET"),
-            ("alert_folders", "PUT"),
-        ][..];
-        let folder_admin = &[("alert_folders", "GET"), ("alert_folders", "PUT")][..];
-        for (who, grants, want) in [
-            ("root", every, true),
-            ("base-role admin", every, true),
-            (
-                "custom-role admin with All on every folder",
-                folder_admin,
-                true,
-            ),
-            (
-                "reader of every folder",
-                &[("alert_folders", "GET")][..],
-                false,
-            ),
-            ("plain user", &[][..], false),
-        ] {
-            let allows =
-                |resource, method| std::future::ready(grants.contains(&(resource, method)));
-            assert_eq!(changes_every_mark(allows).await, want, "{who}");
-        }
-    }
-
     /// Answers the create check per folder from `allowed`; `None` stands for RBAC switched off.
     struct Writes {
         every_folder: bool,
@@ -1896,7 +1868,6 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn every_route_is_a_404_while_the_deployment_switch_is_off() {
         ENGINE_ON.with(|on| on.set(Some(false)));
-        MAY_CHANGE.with(|may| may.set(Some(false)));
         let mark = "/v2/o/autoobserve/marks/protected/alert/a1";
         for (method, uri, body) in [
             ("GET", "/v2/o/autoobserve/coverage", ""),
@@ -1931,24 +1902,9 @@ pub(crate) mod tests {
         );
     }
 
-    /// A real permission denial stays a 403 while the engine is on.
-    #[tokio::test]
-    async fn a_denied_mark_change_is_a_403_not_a_404() {
-        ENGINE_ON.with(|on| on.set(Some(true)));
-        MAY_CHANGE.with(|may| may.set(Some(false)));
-        let mark = "/v2/o/autoobserve/marks/protected/alert/a1";
-        for method in ["PUT", "DELETE"] {
-            let response = send(method, mark, "").await;
-            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method}");
-            assert!(is_json(&response), "{method}");
-        }
-    }
-
     #[tokio::test]
     async fn without_the_engine_a_valid_request_is_a_503_and_a_bad_one_a_400() {
         ENGINE_ON.with(|on| on.set(Some(true)));
-        // RBAC is on for the whole process once any test installs the fake checker.
-        MAY_CHANGE.with(|may| may.set(Some(true)));
         let mark = "/v2/o/autoobserve/marks/protected/alert/a1";
         for (method, uri, body) in [
             ("GET", "/v2/o/autoobserve/coverage", ""),

@@ -19,12 +19,7 @@ import { orgKey } from "@/composables/query/keys";
  * Keys only, dependency-free apart from `orgKey`, so a write in another domain
  * can drop this scope without importing this domain's transport — and so two
  * domains invalidating each other cannot form an import cycle.
- *
- * `all` is the invalidation scope; the rest are entries beneath it.
  */
 export const queryFunctionKeys = {
-  // The functions root, matching the previous scope: the VRL catalogue is
-  // dropped alongside the user's own functions.
-  all: (org: string) => orgKey(org, "functions"),
   catalogue: (org: string) => orgKey(org, "functions", "queryFunctions"),
 };

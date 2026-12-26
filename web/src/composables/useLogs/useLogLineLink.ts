@@ -307,7 +307,7 @@ export function useLogLineLink() {
       });
   };
 
-  return { lineLinkState, copyLineLink, buildLineLink };
+  return { lineLinkState, copyLineLink };
 }
 
 export function resetLineLinkForTests(): void {

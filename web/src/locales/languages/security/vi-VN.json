@@ -182,7 +182,6 @@
       "addSource": "Thêm một stream làm nguồn",
       "removeSource": "Xóa khỏi nguồn",
       "autoSource": "Tự động chọn: {label}, khớp {n}%",
-      "nameSource": "Được chọn vì tên của nó giống nguồn bảo mật",
       "autoTag": "tự động",
       "suggested": "Đề xuất",
       "suggestedSource": "Có vẻ là {label} (khớp {n}%)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "Dòng thời gian và phân tích mức độ nghiêm trọng theo bộ lọc của trình dựng. Chuyển về Trình dựng để xem chúng cho tìm kiếm này.",
       "noStreamTitle": "Không có stream để tìm kiếm",
       "noStreamHint": "Tiếp nhận nhật ký bảo mật để bắt đầu săn tìm. Stream sẽ xuất hiện ở đây ngay khi dữ liệu đến.",
-      "showingOf": "Đang hiển thị {shown} sự kiện mới nhất trong {total} sự kiện",
       "count": "{n} sự kiện | {n} sự kiện",
       "hideTimeline": "Ẩn dòng thời gian",
       "showTimeline": "Hiện dòng thời gian",
@@ -233,7 +231,6 @@
       "searchFailed": "Tìm kiếm thất bại",
       "cancel": "Hủy",
       "cancelled": "Đã hủy tìm kiếm",
-      "latestCount": "{n} sự kiện khớp mới nhất | {n} sự kiện khớp mới nhất",
       "sql": "SQL",
       "invertFilter": "Chuyển đổi giữa bao gồm và loại trừ",
       "timeColumnAlwaysShown": "Luôn hiển thị dưới dạng cột Thời gian",
@@ -385,7 +382,6 @@
         "evaluation": "Thời gian đánh giá",
         "windowRange": "Cửa sổ đã đánh giá",
         "group": "Nhóm",
-        "error": "Lỗi",
         "evaluatedAt": "Đánh giá lúc"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "Vụ việc",
       "subtitle": "Các lần kích hoạt tương quan, được phân loại để đưa ra kết luận",
       "eyebrow": "Vụ việc",
-      "search": "Lọc trang này theo tiêu đề, id, người phụ trách hoặc thực thể",
       "refresh": "Làm mới",
       "loadError": "Không thể tải vụ việc",
       "openError": "Không thể mở vụ việc",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "Mức ưu tiên",
         "title": "Vụ việc",
-        "entity": "Thực thể",
         "status": "Trạng thái",
         "alerts": "Cảnh báo",
         "assignee": "Người phụ trách",
@@ -639,7 +633,6 @@
         "loadFailed": "Không thể tải cài đặt vụ việc",
         "saveFailed": "Không thể lưu cài đặt vụ việc",
         "wholeNumber": "Nhập một số nguyên",
-        "range": "Nhập giá trị từ 0 đến {max}",
         "quietAfterHours": "Hiển thị “Không có cảnh báo mới” sau",
         "quietAfterHoursHint": "Lần cuối thấy sẽ hiển thị “Không có cảnh báo mới · N d” khi vụ việc không có cảnh báo trong khoảng thời gian này. Trạng thái không thay đổi; cảnh báo tiếp theo sẽ xóa nó đi.",
         "autoCloseLowPriorityDays": "Đóng các vụ việc P3/P4 im lặng sau",
@@ -736,7 +729,6 @@
         "error": "Không thể chặn các cảnh báo tương tự",
         "noEntity": "Không thể chặn các mục tương tự: vụ việc này không nêu máy chủ, người dùng hay địa chỉ nào"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Đóng là vô hại và chặn",
       "moreActions": "Thao tác khác",
       "noEvidence": "Không tìm thấy sự kiện khớp với lần kích hoạt này.",
@@ -1111,7 +1103,6 @@
         "hours": "{n} giờ trước",
         "days": "{n} ngày trước"
       },
-      "firingsError": "Không thể tải lịch sử kích hoạt",
       "firingsErrorBanner": "Không thể lấy số lần kích hoạt: {reason}",
       "validation": {
         "positive": "Phải ít nhất 1 phút",
@@ -1616,8 +1607,7 @@
       "stat": {
         "critical": "Rủi ro nghiêm trọng",
         "high": "Rủi ro cao",
-        "medium": "Rủi ro trung bình",
-        "all": "Người dùng được phân tích"
+        "medium": "Rủi ro trung bình"
       },
       "signal": {
         "volume": "Lưu lượng tăng đột biến",
@@ -1673,7 +1663,6 @@
       "currentPartial": "Khoảng thời gian hiện tại trả về dữ liệu một phần; số đếm có thể thấp.",
       "limited": "{stream}: ~{rows} dòng trong {window} và đường cơ sở {baseline} của nó. Chỉ đọc {slice} gần nhất và {slice} trước khoảng thời gian, nên các tín hiệu lần đầu xuất hiện, IP mới và giờ bất thường không được đánh giá, cũng như tín hiệu khối lượng và tỷ lệ lỗi cho người dùng của nó.",
       "limitedMany": "{n} nguồn lớn chỉ được đọc trong {slice} gần nhất của {window} và {slice} trước đó, không phải toàn bộ đường cơ sở {baseline}, nên các tín hiệu lần đầu xuất hiện, IP mới và giờ bất thường không được đánh giá cho chúng, cũng như tín hiệu khối lượng và tỷ lệ lỗi cho người dùng của chúng: {streams}",
-      "provisional": "Vẫn đang đọc các nguồn: tín hiệu lần đầu xuất hiện, IP mới và giờ bất thường sẽ xuất hiện khi mọi nguồn đã phản hồi.",
       "limitedTag": "{slice} gần nhất",
       "limitedTagHint": "Một số sự kiện của người dùng này đến từ một nguồn quá lớn so với toàn bộ khoảng thời gian; chúng chỉ được đếm trong {slice} gần nhất.",
       "excluded": "Bị loại trừ (không thể đọc dữ liệu của chúng trong cả hai khoảng thời gian): {streams}.",
@@ -1860,7 +1849,6 @@
     },
     "sources": {
       "title": "Nguồn dữ liệu",
-      "comingSoon": "Quy trình thiết lập có hướng dẫn với các mẫu chuẩn hóa OCSF sắp ra mắt. Trong thời gian đó, hãy tiếp nhận nhật ký bảo mật như bất kỳ stream nào; trang Sự kiện sẽ tự động nhận diện và chuẩn hóa chúng.",
       "subtitle": "Đính kèm gói OCSF để chuẩn hóa stream khi tiếp nhận, hoặc đưa nó vào làm nguồn bảo mật nguyên trạng.",
       "colStream": "stream",
       "colSourceType": "Loại nguồn",

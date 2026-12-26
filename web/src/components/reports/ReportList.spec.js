@@ -255,10 +255,6 @@ describe("ReportList Component", () => {
     vi.clearAllMocks();
   });
 
-  it("renders the component", () => {
-    expect(wrapper.exists()).toBe(true);
-  });
-
   describe("Component Initialization", () => {
     it("fetches reports on mount", async () => {
       expect(reports.listByFolderId).toHaveBeenCalled();
