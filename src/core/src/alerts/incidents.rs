@@ -17971,4 +17971,11 @@ mod tests {
         let rows = [device_row("c1", "eth1"), device_row("c2", "eth1")];
         assert_eq!(other_rows_labels(&promql_alert(), &rows, &[], true), None);
     }
+
+    #[test]
+    fn a_negative_zero_label_correlates_as_zero() {
+        let row = serde_json::from_str(r#"{"shard":-0}"#).unwrap();
+        let row = config::utils::flatten::flatten(row).unwrap();
+        assert_eq!(labels_from_row(row.as_object().unwrap())["shard"], "0");
+    }
 }

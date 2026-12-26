@@ -1319,4 +1319,11 @@ mod tests {
         // field should be inserted
         assert!(val.get(TIMESTAMP_COL_NAME).is_some());
     }
+
+    #[test]
+    fn test_all_values_reads_negative_zero_as_zero() {
+        let record = serde_json::from_str(r#"{"code":-0,"tags":[-0],"text":"-0"}"#).unwrap();
+        let record = config::utils::flatten::flatten(record).unwrap();
+        assert_eq!(all_values_of(record.as_object().unwrap(), 0), "0 [0] -0");
+    }
 }

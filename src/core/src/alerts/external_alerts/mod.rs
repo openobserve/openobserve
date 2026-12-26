@@ -28,14 +28,15 @@ pub const CLOCK_SKEW_TOLERANCE_MICROS: i64 = 3_600_000_000; // 1h
 /// Dispatch to the per-format normalizer for `detected`.
 pub fn normalize(
     detected: DetectedSource,
-    body: &serde_json::Value,
+    mut body: serde_json::Value,
     now_micros: i64,
 ) -> Result<Vec<ExternalAlertEvent>, String> {
+    config::utils::json::drop_zero_sign(&mut body);
     match detected {
         DetectedSource::Grafana | DetectedSource::Alertmanager => {
-            grafana::normalize_am_format(body, now_micros)
+            grafana::normalize_am_format(&body, now_micros)
         }
-        DetectedSource::Generic => generic::normalize_generic(body, now_micros),
+        DetectedSource::Generic => generic::normalize_generic(&body, now_micros),
         DetectedSource::Unknown => Err("unrecognized payload format".to_string()),
     }
 }
@@ -128,7 +129,7 @@ mod tests {
 
     #[test]
     fn test_normalize_grafana_extracts_event_and_denies_job_label() {
-        let evs = normalize(DetectedSource::Grafana, &grafana_payload(), NOW).unwrap();
+        let evs = normalize(DetectedSource::Grafana, grafana_payload(), NOW).unwrap();
         assert_eq!(evs.len(), 1);
         let ev = &evs[0];
         assert_eq!(ev.dedup_key, "abcdef0123456789");
@@ -154,7 +155,7 @@ mod tests {
 
     #[test]
     fn test_normalize_alertmanager_resolved_uses_endsat() {
-        let evs = normalize(DetectedSource::Alertmanager, &alertmanager_payload(), NOW).unwrap();
+        let evs = normalize(DetectedSource::Alertmanager, alertmanager_payload(), NOW).unwrap();
         let ev = &evs[0];
         assert_eq!(
             ev.status,
@@ -171,14 +172,14 @@ mod tests {
     fn test_event_ts_clamped_to_now_when_source_clock_is_wild() {
         let mut p = grafana_payload();
         p["alerts"][0]["startsAt"] = serde_json::json!("1999-01-01T00:00:00Z");
-        let evs = normalize(DetectedSource::Grafana, &p, NOW).unwrap();
+        let evs = normalize(DetectedSource::Grafana, p, NOW).unwrap();
         assert_eq!(evs[0].event_ts, NOW - CLOCK_SKEW_TOLERANCE_MICROS);
     }
 
     #[test]
     fn test_normalize_generic_object_and_array() {
         let one = serde_json::json!({"status": "firing", "severity": "warning", "title": "db slow", "dedup_key": "k1", "labels": {"service": "db"}});
-        let evs = normalize(DetectedSource::Generic, &one, NOW).unwrap();
+        let evs = normalize(DetectedSource::Generic, one.clone(), NOW).unwrap();
         assert_eq!(evs.len(), 1);
         assert_eq!(
             evs[0].severity,
@@ -187,17 +188,17 @@ mod tests {
         assert_eq!(evs[0].event_ts, NOW); // no ts supplied → receipt time
 
         let arr = serde_json::json!([one.clone(), {"status": "resolved", "title": "x", "labels": {"service": "db"}}]);
-        let evs = normalize(DetectedSource::Generic, &arr, NOW).unwrap();
+        let evs = normalize(DetectedSource::Generic, arr.clone(), NOW).unwrap();
         assert_eq!(evs.len(), 2);
         // no dedup_key on second → hash of sorted labels, deterministic
-        let evs2 = normalize(DetectedSource::Generic, &arr, NOW).unwrap();
+        let evs2 = normalize(DetectedSource::Generic, arr, NOW).unwrap();
         assert_eq!(evs[1].dedup_key, evs2[1].dedup_key);
         assert!(!evs[1].dedup_key.is_empty());
     }
 
     #[test]
     fn test_unknown_format_errors() {
-        assert!(normalize(DetectedSource::Unknown, &serde_json::json!({"x": 1}), NOW).is_err());
+        assert!(normalize(DetectedSource::Unknown, serde_json::json!({"x": 1}), NOW).is_err());
     }
 
     fn event_with_label(source_label: Option<&str>) -> ExternalAlertEvent {
@@ -286,5 +287,23 @@ mod tests {
     #[test]
     fn test_resolve_display_name_empty_label_falls_back() {
         assert_eq!(resolve_display_name("grafana", Some("")), "grafana");
+    }
+
+    #[test]
+    fn test_negative_zero_label_keeps_the_fallback_dedup_key() {
+        let generic = r#"{"status":"firing","title":"t","labels":{"shard":N}}"#;
+        let grafana = r#"{"receiver":"o2","alerts":[{"status":"firing",
+            "labels":{"alertname":"a","shard":N},"startsAt":"2026-07-30T10:02:00Z"}]}"#;
+        for (source, body) in [
+            (DetectedSource::Generic, generic),
+            (DetectedSource::Grafana, grafana),
+        ] {
+            let [zero, negative] = ["0", "-0"].map(|n| {
+                let body = serde_json::from_str(&body.replace('N', n)).unwrap();
+                normalize(source, body, NOW).unwrap().remove(0)
+            });
+            assert_eq!(negative.labels["shard"], "0");
+            assert_eq!(zero.dedup_key, negative.dedup_key);
+        }
     }
 }

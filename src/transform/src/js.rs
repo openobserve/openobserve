@@ -35,7 +35,7 @@ thread_local! {
 /// Fallback when the configured limit is 0; every eval stays bounded (no unlimited option).
 const DEFAULT_JS_EXEC_TIMEOUT_SECS: u64 = 5;
 
-/// Contexts kept per thread, each with its own runtime; an idle one holds about 100 KiB.
+/// Contexts kept per thread, each with its own runtime; an idle one holds about 180 KiB.
 const JS_CONTEXT_CACHE_SIZE: usize = 64;
 
 const JS_MEMORY_LIMIT_BYTES: usize = 10 * 1024 * 1024;

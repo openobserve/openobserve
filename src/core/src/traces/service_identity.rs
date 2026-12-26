@@ -615,4 +615,21 @@ mod tests {
             ]
         );
     }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_negative_zero_version_stamps_as_zero() {
+        for number in ["-0", "0"] {
+            let body = format!(
+                r#"{{"service_name":"checkout","_timestamp":10,"service_service_version":{number}}}"#
+            );
+            let mut record = config::utils::flatten::flatten(json::from_str(&body).unwrap())
+                .unwrap()
+                .as_object()
+                .cloned()
+                .unwrap();
+            ServiceIdentityCollector::new(Arc::default()).stamp_json_record(&mut record);
+            assert_eq!(record[O2_SERVICE_VERSION], "0", "{number}");
+        }
+    }
 }

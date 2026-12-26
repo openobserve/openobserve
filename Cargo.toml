@@ -368,7 +368,7 @@ futures-util = "0.3.31"
 http-auth-basic = "0.3"
 jemalloc_pprof = { version = "0.8", features = ["symbolize", "flamegraph"] }
 jsonwebtoken = { version = "10.3", features = ["aws_lc_rs"] }
-maxminddb = "0.27"
+maxminddb = "0.34"
 mime = "0.3.17"
 mime_guess = "2.0"
 multer = "3.1"
@@ -412,7 +412,6 @@ async-nats = { version = "0.47", default-features = false, features = [
     "service",
     "aws-lc-rs",
     "jetstream",
-    "nkeys",
     "crypto",
     "object-store",
     "kv",
@@ -558,7 +557,7 @@ reqwest = { version = "0.13", default-features = false, features = [
     "form",
     "multipart",
 ] }
-rquickjs = { version = "0.11.0", features = ["array-buffer", "classes"] }
+rquickjs = { version = "0.15.0", features = ["array-buffer", "classes"] }
 rustls = { version = "0.23.46", default-features = false, features = [
     "std",
     "tls12",

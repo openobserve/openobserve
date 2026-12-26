@@ -17,6 +17,8 @@ use std::borrow::Cow;
 
 use serde_json::value::{Map, Value};
 
+use super::json::drop_zero_sign;
+
 const KEY_SEPARATOR: &str = "_";
 pub const TOKEN_NUMBER: &str = "$serde_json::private::Number";
 
@@ -34,7 +36,8 @@ pub fn flatten(to_flatten: Value) -> Result<Value, anyhow::Error> {
 /// # Errors
 /// Will return `Err` if `to_flatten` it's not an object, or if flattening the
 /// object would result in two or more keys colliding.
-pub fn flatten_with_level(to_flatten: Value, max_level: u32) -> Result<Value, anyhow::Error> {
+pub fn flatten_with_level(mut to_flatten: Value, max_level: u32) -> Result<Value, anyhow::Error> {
+    drop_zero_sign(&mut to_flatten);
     // quick check to see if we have an object`
     let to_flatten = match to_flatten {
         Value::Object(v) => {
@@ -721,5 +724,21 @@ mod tests {
         assert_eq!(format_label_name("test.key"), "test_key");
         assert_eq!(format_label_name("UPPER_CASE"), "upper_case");
         assert_eq!(format_label_name(""), "");
+    }
+
+    #[test]
+    fn negative_zero_flattens_as_zero_in_every_shape() {
+        for (body, max_level, flat) in [
+            (r#"{"a":-0}"#, 0, r#"{"a":0}"#),
+            (r#"{"A.b":-0}"#, 0, r#"{"a_b":0}"#),
+            (r#"{"a":{"b":-0}}"#, 0, r#"{"a_b":0}"#),
+            (r#"{"a":[-0]}"#, 0, r#"{"a":"[0]"}"#),
+            (r#"{"a":{"b":{"c":-0}}}"#, 1, r#"{"a":"{\"b\":{\"c\":0}}"}"#),
+            (r#"{"a":-0.0,"b":"-0"}"#, 0, r#"{"a":-0.0,"b":"-0"}"#),
+        ] {
+            let record = serde_json::from_str(body).unwrap();
+            let flattened = flatten_with_level(record, max_level).unwrap();
+            assert_eq!(flattened.to_string(), flat, "{body}");
+        }
     }
 }

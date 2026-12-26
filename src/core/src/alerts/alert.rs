@@ -11084,4 +11084,20 @@ mod rule_notification_tests {
             .await,
         );
     }
+
+    #[test]
+    fn negative_zero_renders_as_zero_in_a_template() {
+        let row = serde_json::from_str(r#"{"code":-0}"#).unwrap();
+        let Value::Object(row) = config::utils::flatten::flatten(row).unwrap() else {
+            unreachable!("flatten only returns an object")
+        };
+        let rendered = process_row_template(
+            "test_org",
+            "code {code}",
+            &Alert::default(),
+            RowTemplateType::String,
+            &[row],
+        );
+        assert_eq!(rendered, ["code 0"]);
+    }
 }
