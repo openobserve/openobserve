@@ -37,13 +37,10 @@ pub fn set_draining(draining: bool) {
     drain::set_draining(draining);
 }
 
-pub async fn get_drain_status(
-    is_ingester: bool,
-    now: Instant,
-) -> Result<DrainStatusResponse, anyhow::Error> {
+pub async fn get_drain_status(is_ingester: bool) -> Result<DrainStatusResponse, anyhow::Error> {
     let mut status = drain::get_drain_status(is_ingester).await?;
     if status.is_draining {
-        let remote = remote_rows_to_wait_for(now).await?;
+        let remote = remote_rows_to_wait_for().await?;
         status.pending_wal_files += remote;
         status.ready_for_shutdown &= remote == 0;
     }
@@ -52,11 +49,11 @@ pub async fn get_drain_status(
 
 /// Counts buffers and files with rows a remote destination does not have yet.
 /// It is 0 once the drain has run for [REMOTE_WAIT_LIMIT], with an error in the log.
-pub async fn remote_rows_to_wait_for(now: Instant) -> Result<usize, anyhow::Error> {
+pub async fn remote_rows_to_wait_for() -> Result<usize, anyhow::Error> {
     let pending = pending_remote_rows().await;
     let waited = DRAIN_START
         .lock()
-        .map_or(Duration::ZERO, |start| now.duration_since(start));
+        .map_or(Duration::ZERO, |start| start.elapsed());
     if waited < REMOTE_WAIT_LIMIT {
         return pending;
     }

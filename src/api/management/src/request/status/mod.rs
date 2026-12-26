@@ -2459,8 +2459,7 @@ pub async fn flush_node() -> Response {
 
 #[cfg(feature = "enterprise")]
 pub async fn drain_status() -> Response {
-    let is_ingester = LOCAL_NODE.is_ingester();
-    match openobserve_core::drain::get_drain_status(is_ingester, std::time::Instant::now()).await {
+    match openobserve_core::drain::get_drain_status(LOCAL_NODE.is_ingester()).await {
         Ok(status) => MetaHttpResponse::json(status),
         Err(e) => MetaHttpResponse::internal_error(e),
     }

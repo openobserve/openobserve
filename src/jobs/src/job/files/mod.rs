@@ -117,7 +117,7 @@ async fn wait_next_round() -> bool {
 /// Whether object storage and the remote pipeline destinations have every row of this node.
 async fn nothing_pending() -> Result<bool, anyhow::Error> {
     #[cfg(feature = "enterprise")]
-    if openobserve_core::drain::remote_rows_to_wait_for(std::time::Instant::now()).await? > 0 {
+    if openobserve_core::drain::remote_rows_to_wait_for().await? > 0 {
         return Ok(false);
     }
     Ok(ingester::pending_data().await?.is_empty())
