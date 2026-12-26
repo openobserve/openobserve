@@ -148,6 +148,7 @@
       "dashboard-17050-view-panel-point-menu.spec.js",
       "dashboard-17196-boxplot-capped-notice.spec.js",
       "dashboard-17515-flame-graph-panel.spec.js",
+      "dashboard-18472-annotation-source-check.spec.js",
       "dashboard-3803-alert-list-panel.spec.js",
       "dashboard-3294-bar-gauge-view-logs.spec.js",
       "dashboard-10458-tooltip-bucket-time.spec.js",
