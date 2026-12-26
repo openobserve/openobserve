@@ -15,4 +15,5 @@ tokio.workspace = true
 tower.workspace = true
 
 [build-dependencies]
-flate2.workspace = true
+# Not the workspace entry: its zlib feature makes the build machine compile C.
+flate2 = "1.0"
