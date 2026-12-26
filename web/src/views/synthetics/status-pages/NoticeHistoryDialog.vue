@@ -86,6 +86,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ t("statusPages.notices.falseAlarm.undo") }}
             </OButton>
             <OButton
+              v-if="canResolve(notice)"
+              variant="ghost"
+              size="xs"
+              :loading="busyId === notice.id"
+              :data-test="`status-page-notice-resolve-${notice.id}`"
+              @click="resolveNotice(notice)"
+            >
+              {{ t("statusPages.notices.resolve") }}
+            </OButton>
+            <OButton
               variant="ghost"
               size="icon-xs"
               icon-left="delete"
@@ -224,7 +234,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   "update:open": [value: boolean];
-  /** A notice was removed, or its false-alarm mark changed: the page health may have moved. */
+  /** A notice was removed or resolved, or its false-alarm mark changed: the page health may have moved. */
   deleted: [];
 }>();
 
@@ -337,6 +347,36 @@ async function undoFalseAlarm(notice: StatusPageNotice) {
       message: apiMessage(err) || t("statusPages.notices.falseAlarm.undoFailed"),
     });
     console.error("[status-pages] undo false alarm failed", err);
+  } finally {
+    busyId.value = null;
+  }
+}
+
+// The server refuses a state change on an incident that synthetics opened.
+function canResolve(notice: StatusPageNotice): boolean {
+  return notice.source === 1 && notice.state === 1;
+}
+
+async function resolveNotice(notice: StatusPageNotice) {
+  const ok = await confirm({
+    title: t("statusPages.notices.resolveTitle"),
+    messageKeypath: "statusPages.notices.resolveBody",
+    messageName: notice.title,
+    confirmLabel: t("statusPages.notices.resolve"),
+  });
+  if (!ok) return;
+  busyId.value = notice.id;
+  try {
+    await statusPagesService.updateNotice(props.orgIdentifier, notice.id, { state: 2 });
+    toast({ variant: "success", message: t("statusPages.notices.resolved") });
+    emit("deleted");
+    await load();
+  } catch (err: any) {
+    toast({
+      variant: "error",
+      message: apiMessage(err) || t("statusPages.notices.resolveFailed"),
+    });
+    console.error("[status-pages] resolve notice failed", err);
   } finally {
     busyId.value = null;
   }

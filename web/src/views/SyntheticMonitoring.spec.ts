@@ -724,6 +724,35 @@ describe("SyntheticMonitoring", () => {
       expect(mockServiceGetLocations.mock.calls.length).toBe(plainMountCalls + 1);
     });
 
+    it("opens the status page editor with the active folder, on edit and after create", async () => {
+      vi.mocked(getFoldersListByType).mockResolvedValue([
+        { folderId: "default", name: "Default" },
+        { folderId: "f-ops", name: "Ops" },
+      ]);
+      Object.assign(mockRoute.query, { section: "status-pages", folder: "f-ops" });
+      wrapper = mountPage();
+      await flushPromises();
+      const vm = wrapper.vm as any;
+      for (const open of [vm.openStatusPageEdit, vm.onStatusPageCreated]) {
+        mockRouterPush.mockClear();
+        await open({ id: "page-1", name: "Acme" });
+        expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith({
+          name: "synthetics-status-page-edit",
+          params: { id: "page-1" },
+          query: expect.objectContaining({ folder: "f-ops" }),
+        });
+      }
+    });
+
+    it("opens the status page editor with the URL's folder while folders still load", async () => {
+      vi.mocked(getFoldersListByType).mockReturnValue(new Promise(() => {}));
+      Object.assign(mockRoute.query, { section: "status-pages", folder: "f-ops" });
+      wrapper = mountPage();
+      await flushPromises();
+      (wrapper.vm as any).openStatusPageEdit({ id: "page-1", name: "Acme" });
+      expect(mockRouterPush.mock.calls.at(-1)?.[0].query).toMatchObject({ folder: "f-ops" });
+    });
+
     it("lazy-loads status pages when mounted with ?section=status-pages", async () => {
       mockRoute.query.section = "status-pages";
       wrapper = mountPage();

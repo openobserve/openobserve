@@ -23,116 +23,119 @@ import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
 
 const $t = (key: string) => key;
 
-const { mockFetchAll, mockFetchSteps, mockRun, mockSyntheticsServiceGetLocations } = vi.hoisted(
-  () => ({
+const { mockFetchAll, mockFetchSteps, mockRun, mockSyntheticsServiceGetLocations, results } =
+  vi.hoisted(() => ({
+    // The refs of the last mounted component, so a test can move them.
+    results: { refs: null as any },
     mockFetchAll: vi.fn().mockResolvedValue(undefined),
     mockFetchSteps: vi.fn().mockResolvedValue(undefined),
     mockRun: vi.fn().mockResolvedValue({}),
     mockSyntheticsServiceGetLocations: vi.fn().mockResolvedValue({ data: { locations: [] } }),
-  }),
-);
+  }));
 
 // ── Mock useSyntheticResults composable with full shape ─────────────────
 vi.mock("@/composables/useSyntheticResults", () => {
   const { ref } = require("vue");
   return {
-    default: () => ({
-      kpi: ref({
-        uptimePct: 99.65,
-        p95Ms: 2940,
-        passedRuns: 285,
-        warningRuns: 2,
-        failedRuns: 1,
-        errorRuns: 0,
-        totalRuns: 288,
-        retriedRuns: 2,
-        lastRunStatus: "passed",
-        lastRunAt: Date.now() - 120_000,
-      }),
-      bucketsByEnv: ref(new Map()),
-      buckets: ref([
-        {
-          tsMs: 1_700_000_000_000,
-          avgMs: 1500,
-          p95Ms: 2000,
-          uptimePct: 100,
-          warningRuns: 0,
-          failedRuns: 0,
-          errorRuns: 0,
-        },
-        {
-          tsMs: 1_700_003_600_000,
-          avgMs: 1600,
-          p95Ms: 2100,
-          uptimePct: 99,
-          warningRuns: 0,
+    default: () =>
+      (results.refs = {
+        kpi: ref({
+          uptimePct: 99.65,
+          p95Ms: 2940,
+          passedRuns: 285,
+          warningRuns: 2,
           failedRuns: 1,
           errorRuns: 0,
-        },
-      ]),
-      runs: ref([
-        {
-          runId: "run-001",
-          executionId: "exec-001",
-          timestamp: 1_700_000_000_000_000,
-          scheduledTs: 1_700_000_000_000,
-          status: "passed",
-          durationMs: 1240,
-          location: "us-east-1",
-          device: "laptop_large",
-          browserEngine: "chromium",
-          triggerType: "schedule",
-          error: "",
-        },
-        {
-          runId: "run-002",
-          executionId: "exec-002",
-          timestamp: 1_700_000_036_000_000,
-          scheduledTs: 1_700_003_600_000,
-          status: "failed",
-          durationMs: 29340,
-          location: "eu-west-1",
-          device: "laptop_large",
-          browserEngine: "chromium",
-          triggerType: "schedule",
-          error: "TimeoutError: page.waitForSelector timed out after 30000ms",
-        },
-      ]),
-      runDetail: ref(null),
-      protocolRunDetail: ref(null),
-      loading: ref(false),
-      error: ref(null),
-      hasLoadedOnce: ref(true),
+          totalRuns: 288,
+          retriedRuns: 2,
+          lastRunStatus: "passed",
+          lastRunAt: Date.now() - 120_000,
+        }),
+        bucketsByEnv: ref(new Map()),
+        buckets: ref([
+          {
+            tsMs: 1_700_000_000_000,
+            avgMs: 1500,
+            p95Ms: 2000,
+            uptimePct: 100,
+            warningRuns: 0,
+            failedRuns: 0,
+            errorRuns: 0,
+          },
+          {
+            tsMs: 1_700_003_600_000,
+            avgMs: 1600,
+            p95Ms: 2100,
+            uptimePct: 99,
+            warningRuns: 0,
+            failedRuns: 1,
+            errorRuns: 0,
+          },
+        ]),
+        runs: ref([
+          {
+            runId: "run-001",
+            executionId: "exec-001",
+            timestamp: 1_700_000_000_000_000,
+            scheduledTs: 1_700_000_000_000,
+            status: "passed",
+            durationMs: 1240,
+            location: "us-east-1",
+            device: "laptop_large",
+            browserEngine: "chromium",
+            triggerType: "schedule",
+            error: "",
+          },
+          {
+            runId: "run-002",
+            executionId: "exec-002",
+            timestamp: 1_700_000_036_000_000,
+            scheduledTs: 1_700_003_600_000,
+            status: "failed",
+            durationMs: 29340,
+            location: "eu-west-1",
+            device: "laptop_large",
+            browserEngine: "chromium",
+            triggerType: "schedule",
+            error: "TimeoutError: page.waitForSelector timed out after 30000ms",
+          },
+        ]),
+        runDetail: ref(null),
+        protocolRunDetail: ref(null),
+        loading: ref(false),
+        error: ref(null),
+        hasLoadedOnce: ref(true),
 
-      // Per-query loading signals
-      kpiLoading: ref(false),
-      histogramLoading: ref(false),
-      runsLoading: ref(false),
-      kpiHasLoadedOnce: ref(true),
-      histogramHasLoadedOnce: ref(true),
-      runsHasLoadedOnce: ref(true),
-      kpiError: ref(null),
-      histogramError: ref(null),
-      runsError: ref(null),
-      effectiveP95Ms: ref(2940),
+        // Per-query loading signals
+        kpiLoading: ref(false),
+        histogramLoading: ref(false),
+        runsLoading: ref(false),
+        kpiHasLoadedOnce: ref(true),
+        histogramHasLoadedOnce: ref(true),
+        runsHasLoadedOnce: ref(true),
+        kpiError: ref(null),
+        histogramError: ref(null),
+        runsError: ref(null),
+        streamMissing: ref(false),
+        effectiveP95Ms: ref(2940),
 
-      // Steps composable data
-      stepsLoading: ref(false),
-      stepsHasLoadedOnce: ref(true),
-      stepsError: ref(null),
-      stepStats: ref({
-        stepFailures: [],
-        stepDurations: [],
-        stepGroups: [],
-        flakySteps: [],
-        failureInstances: [],
-        trendBuckets: [],
+        // Steps composable data
+        stepsLoading: ref(false),
+        stepsHasLoadedOnce: ref(true),
+        stepsError: ref(null),
+        stepStats: ref({
+          stepFailures: [],
+          stepDurations: [],
+          stepGroups: [],
+          flakySteps: [],
+          failureInstances: [],
+          trendBuckets: [],
+        }),
+
+        fetchAll: mockFetchAll,
+        fetchSteps: mockFetchSteps,
+        cancelAll: vi.fn(),
       }),
-
-      fetchAll: mockFetchAll,
-      fetchSteps: mockFetchSteps,
-      cancelAll: vi.fn(),
-    }),
   };
 });
 
@@ -267,7 +270,8 @@ const baseStubs = {
   },
   OTable: {
     name: "OTable",
-    template: '<table data-test="monitor-runs-runs-table" />',
+    template:
+      '<div data-test="monitor-runs-runs-table"><slot v-if="!data.length" name="empty" /></div>',
     props: [
       "columns",
       "data",
@@ -329,6 +333,10 @@ const baseStubs = {
     template: "<div />",
     props: ["width", "height", "rounded", "customRadius"],
   },
+  QueryErrorState: {
+    template: '<div data-test="query-error-state">{{ errorMsg }}<slot name="actions" /></div>',
+    props: ["errorMsg", "title", "size"],
+  },
   Teleport: {
     template: "<div><slot /></div>",
   },
@@ -346,6 +354,7 @@ function mountRuns(
     checkType?: string;
     environments?: string[];
     environmentScope?: string;
+    lastTriggeredAt?: number;
   } = {
     monitorId: "mon-1",
     monitorName: "Test Monitor",
@@ -407,6 +416,103 @@ describe("MonitorRuns", () => {
       expect(saved.currentPage).toBe(2);
       expect(saved.sortBy).toBe("status");
       expect(saved.sortOrder).toBe("asc");
+    });
+  });
+
+  describe("failed, missing and empty results", () => {
+    const find = (name: string) => wrapper.find(`[data-test="${name}"]`);
+    const mountAt = async (lastTriggeredAt: number, state: Record<string, unknown>) => {
+      wrapper = mountRuns({ monitorId: "mon-1", monitorName: "Test Monitor", lastTriggeredAt });
+      const { kpi } = results.refs;
+      kpi.value = { ...kpi.value, totalRuns: 0, lastRunAt: null };
+      for (const [name, value] of Object.entries(state)) results.refs[name].value = value;
+      await flushPromises();
+    };
+    const allFailed = { kpiError: "boom", histogramError: "boom", runsError: "boom", runs: [] };
+
+    it("shows a full-page error with Retry when nothing could load", async () => {
+      await mountAt(5, allFailed);
+      expect(find("monitor-runs-page-empty").exists()).toBe(false);
+      expect(find("monitor-runs-tabs").exists()).toBe(false);
+      expect(find("query-error-state").text()).toContain("boom");
+
+      await find("monitor-runs-page-error-retry").trigger("click");
+      expect(wrapper.emitted("refresh")).toHaveLength(1);
+    });
+
+    it("keeps the tabs and shows an inline error with Retry when only the KPI failed", async () => {
+      await mountAt(5, { kpiError: "boom" });
+      expect(find("monitor-runs-page-empty").exists()).toBe(false);
+      expect(find("query-error-state").exists()).toBe(false);
+      expect(find("monitor-runs-tabs").exists()).toBe(true);
+      expect(find("monitor-runs-kpi-error").text()).toContain("boom");
+
+      await find("monitor-runs-kpi-retry-btn").trigger("click");
+      expect(wrapper.emitted("refresh")).toHaveLength(1);
+    });
+
+    it("keeps the counts beside the error when the histogram loaded", async () => {
+      await mountAt(5, { kpiError: "boom" });
+      expect(find("monitor-runs-kpi-failed-runs").exists()).toBe(false);
+      results.refs.kpi.value = { ...results.refs.kpi.value, totalRuns: 288, failedRuns: 4 };
+      await flushPromises();
+      expect(find("monitor-runs-kpi-error").exists()).toBe(true);
+      expect(find("monitor-runs-kpi-failed-runs").text()).toContain("4");
+    });
+
+    it("leaves the runs table without an empty message until the KPI answers", async () => {
+      await mountAt(0, { runs: [], kpiLoading: true });
+      expect(find("monitor-runs-runs-table").exists()).toBe(true);
+      expect(find("monitor-runs-empty").exists()).toBe(false);
+    });
+
+    it("blames the filter, not the time range, when a filter hides every loaded run", async () => {
+      await mountAt(5, { kpiError: "boom" });
+      (wrapper.vm as any).locationFilter = "nowhere";
+      await flushPromises();
+      const empty = wrapper.findComponent('[data-test="monitor-runs-empty"]') as any;
+      expect(empty.props("title")).toBe("emptyState.filtered.title");
+      expect(find("monitor-runs-empty-clear-filters").exists()).toBe(true);
+    });
+
+    it("shows neither the error nor the empty page while a retry loads", async () => {
+      await mountAt(5, {
+        kpiLoading: true,
+        histogramLoading: true,
+        runsLoading: true,
+      });
+      expect(find("monitor-runs-page-empty").exists()).toBe(false);
+      expect(find("query-error-state").exists()).toBe(false);
+      expect(find("monitor-runs-tabs").exists()).toBe(true);
+    });
+
+    it.each([0, 5])("says no results yet for a missing stream (triggered at %i)", async (at) => {
+      await mountAt(at, { streamMissing: true });
+      const empty = wrapper.findComponent('[data-test="monitor-runs-page-empty"]') as any;
+      expect(empty.props("title")).toBe("synthetics.results.noResultsYet");
+      expect(empty.props("description")).toBe("synthetics.results.noResultsYetDesc");
+      expect(find("monitor-runs-empty-jump-latest").exists()).toBe(false);
+      expect(find("monitor-runs-empty-trigger-run").exists()).toBe(true);
+    });
+
+    it.each([
+      [0, "synthetics.results.noRunsYet"],
+      [5, "synthetics.results.noRunsInWindow"],
+    ])("keeps the empty page for a loaded window (triggered at %i)", async (at, title) => {
+      await mountAt(at, {});
+      const empty = wrapper.findComponent('[data-test="monitor-runs-page-empty"]') as any;
+      expect(empty.props("title")).toBe(title);
+    });
+
+    it("does not call the runs table empty when its query failed", async () => {
+      wrapper = mountRuns();
+      results.refs.runsError.value = "boom";
+      results.refs.runs.value = [];
+      await flushPromises();
+      expect(find("monitor-runs-empty").exists()).toBe(false);
+      expect(find("query-error-state").text()).toContain("boom");
+      await find("monitor-runs-table-retry-btn").trigger("click");
+      expect(wrapper.emitted("refresh")).toHaveLength(1);
     });
   });
 
