@@ -2538,6 +2538,7 @@ onMounted(() => {
             :title="t('siem.cases.noDetections')"
           />
           <div v-else class="border-border-default rounded-surface overflow-hidden border">
+            <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- role and tabindex are bound only while the row opens a detection, with Enter and Space -->
             <div
               v-for="d in detections"
               :key="d.alertId || d.alertName"

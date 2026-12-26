@@ -19,6 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div
       v-if="visible"
       ref="menuRef"
+      role="menu"
       class="bg-dropdown-bg rounded-default shadow-overlay fixed z-9999 max-w-[calc(100vw-1rem)] min-w-40 border border-transparent p-1"
       :style="menuStyle"
       @click.stop
@@ -54,8 +55,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
       <template v-else-if="showAlert">
         <div
+          role="menuitem"
+          tabindex="0"
+          @keydown.enter.prevent="handleMenuItemClick('forecast')"
+          @keydown.space.prevent="handleMenuItemClick('forecast')"
           v-if="seriesRole === 'forecast'"
-          class="text-dropdown-item-text hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg rounded-default flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm [transition:background-color_0.2s]"
+          class="focus-visible:ring-focus-ring-accent text-dropdown-item-text hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg rounded-default flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm [transition:background-color_0.2s] focus-visible:ring-2 focus-visible:ring-inset"
           @click="handleMenuItemClick('forecast')"
           data-test="alert-context-menu-forecast"
         >
@@ -65,8 +70,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }}</span>
         </div>
         <div
+          role="menuitem"
+          tabindex="0"
+          @keydown.enter.prevent="handleMenuItemClick('above')"
+          @keydown.space.prevent="handleMenuItemClick('above')"
           v-if="seriesRole !== 'forecast'"
-          class="text-dropdown-item-text hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg rounded-default flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm [transition:background-color_0.2s]"
+          class="focus-visible:ring-focus-ring-accent text-dropdown-item-text hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg rounded-default flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm [transition:background-color_0.2s] focus-visible:ring-2 focus-visible:ring-inset"
           @click="handleMenuItemClick('above')"
           data-test="alert-context-menu-above"
         >
@@ -76,8 +85,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }}</span>
         </div>
         <div
+          role="menuitem"
+          tabindex="0"
+          @keydown.enter.prevent="handleMenuItemClick('below')"
+          @keydown.space.prevent="handleMenuItemClick('below')"
           v-if="seriesRole !== 'forecast'"
-          class="text-dropdown-item-text hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg rounded-default flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm [transition:background-color_0.2s]"
+          class="focus-visible:ring-focus-ring-accent text-dropdown-item-text hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg rounded-default flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm [transition:background-color_0.2s] focus-visible:ring-2 focus-visible:ring-inset"
           @click="handleMenuItemClick('below')"
           data-test="alert-context-menu-below"
         >

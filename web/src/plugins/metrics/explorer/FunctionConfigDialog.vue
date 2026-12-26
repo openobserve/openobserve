@@ -79,6 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="metrics-fn-variants"
       @update:model-value="select"
     >
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the card click is a mouse shortcut; the radio inside is the keyboard control -->
       <div
         v-for="variant in variants"
         :key="variant.id"

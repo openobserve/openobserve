@@ -487,4 +487,15 @@ describe("FullViewContainer.vue", () => {
       expect(wrapper.exists()).toBe(true);
     });
   });
+
+  it.each(["click", "keydown.enter", "keydown.space"])(
+    "toggles from the title on %s",
+    async (e) => {
+      wrapper = createWrapper();
+      const title = wrapper.get('[role="button"]');
+      expect(title.attributes("aria-expanded")).toBe("false");
+      await title.trigger(e);
+      expect(wrapper.emitted("update:isExpanded")).toEqual([[true]]);
+    },
+  );
 });

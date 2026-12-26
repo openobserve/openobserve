@@ -370,7 +370,7 @@ TERMS = {
         "ja-JP": "メトリクス",
         "ko-KR": "메트릭",
         "vi-VN": "chỉ số",
-        "th-TH": "เมทริกซ์",
+        "th-TH": "เมตริก",
     },
     "dashboard": {
         "sense": "a saved board of chart panels — never a control panel; a panel is "

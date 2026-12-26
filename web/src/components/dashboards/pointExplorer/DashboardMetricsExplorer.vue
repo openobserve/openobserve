@@ -291,6 +291,7 @@ const fmtTs = (ts: unknown): string => explorerTime(ts, store.state.timezone);
 </script>
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- arrow and Escape shortcuts for the open detail, bubbling from the controls inside; the detail has buttons for each -->
   <div
     class="flex h-full min-h-0 flex-col overflow-hidden"
     data-test="metrics-explorer"

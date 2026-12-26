@@ -598,9 +598,9 @@
       "actionDesc": "Запустить тот же запрос ещё раз"
     },
     "pageCancelled": {
-      "description": "Nothing was loaded. Refresh to load the page.",
+      "description": "Ничего не загружено. Обновите, чтобы загрузить страницу.",
       "action": "Refresh",
-      "actionDesc": "Load the page again"
+      "actionDesc": "Загрузить страницу снова"
     },
     "noOncallUnrouted": {
       "title": "Ничто не требует владельца",
@@ -1148,18 +1148,18 @@
       "restoreMessage": "У вас есть несохранённые изменения объекта «{entity}» от {date}.",
       "changedOnServer": "Объект «{entity}» был изменён после сохранения черновика. Сохранение черновика заменит эти изменения.",
       "credentialsNotSaved": "Пароли, токены и другие секреты не сохраняются в черновиках. Введите их повторно перед сохранением.",
-      "changesNotKept": "Your change to the {fields} was not kept. Re-enter it before saving. | Your changes to the {fields} were not kept. Re-enter them before saving.",
-      "reenterField": "Re-enter this value: your change was not kept in the draft.",
-      "reenterBeforeSave": "Re-enter the changes that were not kept in the draft before saving.",
+      "changesNotKept": "Ваше изменение не сохранено ({fields}). Введите его снова перед сохранением. | Ваши изменения не сохранены ({fields}). Введите их снова перед сохранением.",
+      "reenterField": "Введите это значение снова: ваше изменение не сохранено в черновике.",
+      "reenterBeforeSave": "Перед сохранением снова введите изменения, не сохранённые в черновике.",
       "headerField": "{name} header",
-      "extraParamField": "{name} extra parameter",
+      "extraParamField": "Дополнительный параметр {name}",
       "stay": "Stay",
       "discard": "Discard",
       "leaveMessageForced": "Ваш пароль изменён, поэтому вы выходите из системы, и сохранить {entity} невозможно. Внесённые изменения будут отброшены.",
       "leaveMessageForcedUnnamed": "Ваш пароль изменён, поэтому вы выходите из системы, и несохранённые изменения здесь нельзя сохранить. Они будут отброшены.",
-      "signOutDiscardsOthers": "Drafts are not kept when you sign out. | Signing out also discards {count} other unsaved draft in this browser. | Signing out also discards {count} other unsaved drafts in this browser.",
-      "changedOnServerInBrowser": "This {entity} was changed after your changes were kept in this browser. Saving them will replace those changes.",
-      "credentialsNotSavedInBrowser": "Passwords, tokens and other secrets are not kept in this browser. Re-enter them before saving.",
+      "signOutDiscardsOthers": "Черновики не сохраняются при выходе. | При выходе будут также удалены другие несохранённые черновики в этом браузере: {count}. | При выходе будут также удалены другие несохранённые черновики в этом браузере: {count}.",
+      "changedOnServerInBrowser": "Этот объект ({entity}) был изменён после того, как ваши изменения сохранились в этом браузере. При сохранении они заменят те изменения.",
+      "credentialsNotSavedInBrowser": "Пароли, токены и другие секреты не сохраняются в этом браузере. Введите их снова перед сохранением.",
       "urlField": "URL",
       "startingUrlField": "starting URL",
       "endpointUrlField": "endpoint URL",
@@ -1179,8 +1179,8 @@
       "keepDraft": "Оставить черновик",
       "keepFailed": "Не удалось сохранить черновик: хранилище браузера заполнено или недоступно. Сохраните объект «{entity}» или отмените изменения.",
       "keepFailedSignedOut": "Черновик не удалось сохранить, потому что вы вышли из системы в другой вкладке. Войдите снова, чтобы сохранить {entity}, или отбросьте изменения.",
-      "leaveMessageNoDraft": "Save the {entity} or discard your changes.",
-      "leaveMessageDiscardOnly": "This {entity} cannot be saved until you sign in again. Discard your changes to sign out, or stay on this page.",
+      "leaveMessageNoDraft": "Сохраните объект ({entity}) или отмените изменения.",
+      "leaveMessageDiscardOnly": "Этот объект ({entity}) нельзя сохранить, пока вы не войдёте снова. Отмените изменения, чтобы выйти, или останьтесь на этой странице.",
       "rowDot": "Несохранённый черновик · {date}",
       "newDot": "{label} · несохранённый черновик",
       "newDotDated": "{label} · несохранённый черновик · {date}",
@@ -1198,29 +1198,29 @@
         "prompt": "промпт",
         "experiment": "эксперимент",
         "dashboard_settings": "дашборд",
-        "cipher_key": "cipher key",
+        "cipher_key": "ключ шифрования",
         "ai_toolset": "@:{'brand.autobot'} toolset",
-        "announcement_banner": "announcement banner",
-        "status_page": "status page",
-        "rum_named_event": "named event",
+        "announcement_banner": "информационный баннер",
+        "status_page": "статусная страница",
+        "rum_named_event": "именованное событие",
         "iam_role": "role",
-        "oncall_policy": "escalation policy",
-        "oncall_schedule": "on-call schedule",
-        "regex_pattern": "regex pattern",
+        "oncall_policy": "политика эскалации",
+        "oncall_schedule": "расписание дежурств",
+        "regex_pattern": "шаблон regex",
         "model_pricing": "цена модели",
-        "remote_task": "remote task",
-        "eval_job": "evaluation job",
+        "remote_task": "удалённая задача",
+        "eval_job": "задача оценки",
         "eval_scorer": "scorer",
         "fleet_config": "конфигурация коллектора"
       },
-      "signOutTitle": "Sign out and discard drafts?",
-      "signOutMessage": "You have {count} unsaved draft in this browser. Signing out discards it. | You have {count} unsaved drafts in this browser. Signing out discards them.",
-      "signOutConfirm": "Sign out",
-      "continueEditing": "Continue editing",
-      "keepInBrowser": "Keep in this browser",
+      "signOutTitle": "Выйти и удалить черновики?",
+      "signOutMessage": "Несохранённых черновиков в этом браузере: {count}. При выходе они будут удалены. | Несохранённых черновиков в этом браузере: {count}. При выходе они будут удалены.",
+      "signOutConfirm": "Выйти",
+      "continueEditing": "Продолжить редактирование",
+      "keepInBrowser": "Сохранить в этом браузере",
       "leaveMessageInBrowser": "Сохранить {entity}, сохранить изменения в этом браузере или отбросить их.",
       "retentionInBrowser": "Изменения хранятся в этом браузере в течение {days} дн. или до выхода из системы. Хранится не более {max} новейших изменений каждого типа.",
-      "dotUndated": "Unsaved draft",
+      "dotUndated": "Несохранённый черновик",
       "changedOnServerRefused": "Объект «{entity}» был изменён после сохранения черновика, поэтому сохранение черновика будет отклонено. Выберите «Начать заново», чтобы изменить последнюю версию.",
       "changedOnServerRefusedInBrowser": "Объект «{entity}» был изменён после сохранения ваших изменений в этом браузере, поэтому их сохранение будет отклонено. Выберите «Начать заново», чтобы изменить последнюю версию."
     },
@@ -1816,7 +1816,7 @@
     "scannedSoFar": "Просканировано {size}",
     "quickModeHiddenFields": "Быстрый режим включён. В этой строке показано {shown} из {total} полей.",
     "turnOffQuickMode": "Выключить быстрый режим",
-    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
+    "quickModeColumnBlank": "Этот столбец будет пустым, потому что быстрый режим загружает только поля со звёздочкой. Выключите быстрый режим или отметьте поле звёздочкой, чтобы увидеть его значения.",
     "resultsProgressLabel": "Прогресс поиска",
     "histogramTitleError": "Ошибка при формировании заголовка гистограммы.",
     "selectLogStream": "Выбрать поток логов",
@@ -2086,7 +2086,7 @@
     "searchNoMatches": "Совпадений нет",
     "runQuery": "Выполнить запрос",
     "runOptions": "Параметры запуска",
-    "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
+    "runNeedsProfileType": "Выберите поток и тип профиля с данными за этот период",
     "timeSeriesTitle": "Значения профиля во времени",
     "breakdown": "Разбивка",
     "breakdownNone": "Нет",
@@ -4953,10 +4953,10 @@
     "roleAdmin": "Администратор",
     "modules": {
       "descriptions": {
-        "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
+        "ai": "Общение с @:{'brand.autobot'}, помощь ИИ с запросами и запуск анализа инцидентов.",
         "ai_chat_share": "Делитесь чатами внутри организации и открывайте чаты, которыми поделились другие. Пока право не предоставлено, доступно только администраторам.",
-        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
-        "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
+        "ai_memory": "Чтение памяти организации и наборов инструментов, которую использует @:{'brand.autobot'}. «Создать» предлагает правку на утверждение; «Обновить» применяет правки и утверждает предложения.",
+        "ai_toolsets": "Добавление и изменение инструментов, доступных для @:{'brand.autobot'}.",
         "autoobserve": "List и Get позволяют роли видеть AutoObserve. Create позволяет одобрять, отклонять, отменять изменения и приостанавливать работу.",
         "llmObservability": "Трассировка, оценка и промпты для ваших собственных LLM-приложений. Это не {product}.",
         "mcp": "Подключайте внешние ИИ-клиенты ({clients}) к этой организации через MCP."
@@ -8084,8 +8084,8 @@
       "variablesSkipped": "{count} переменная из черновика не добавлена, так как её имя уже используется | Не добавлено переменных из черновика, так как их имена уже используются: {count}",
       "leaveTitle": "Выйти с несохранёнными изменениями?",
       "leaveMessage": "Сохранить панель, сохранить изменения как черновик в этом браузере или отбросить их.",
-      "leaveMessageNoDraft": "Save the panel or discard your changes.",
-      "leaveMessageDiscardOnly": "This panel cannot be saved until you sign in again. Discard your changes to sign out, or stay on this page.",
+      "leaveMessageNoDraft": "Сохраните панель или отмените изменения.",
+      "leaveMessageDiscardOnly": "Эту панель нельзя сохранить, пока вы не войдёте снова. Отмените изменения, чтобы выйти, или останьтесь на этой странице.",
       "keepDraft": "Оставить черновик",
       "addPanelDot": "Добавить панель · несохранённый черновик",
       "panelDot": "Несохранённые изменения в этом браузере",
@@ -10800,7 +10800,7 @@
     "agent": {
       "askOff": {
         "budget": "Кредиты ИИ на этот месяц израсходованы, поэтому {product} не может ответить",
-        "oss": "@:{'brand.autobot'} is part of OpenObserve Enterprise. This Open Source build has no @:{'brand.autobot'} and no incidents.",
+        "oss": "@:{'brand.autobot'} входит в OpenObserve Enterprise. В этой сборке с открытым исходным кодом нет ни @:{'brand.autobot'}, ни инцидентов.",
         "not_entitled": "{product} не входит в этот план",
         "not_configured": "{product} ещё не настроен для этой организации",
         "off_for_org": "{product} отключён для этой организации",
@@ -13275,13 +13275,14 @@
         "stream_silence": "Перестал отправлять данные",
         "stream_drop": "Объём резко упал",
         "stream_rise": "Объём резко вырос",
+        "service_errors": "Частота ошибок резко выросла",
         "other": "Находка по потоку"
       },
       "findingDetailsHeader": "Детали находки",
       "findingWhatHappened": "Что произошло",
       "findingStarted": "Начало",
-      "findingNote": "AutoObserve открыл этот инцидент по находке в потоке, поэтому правило оповещения показать нельзя.",
-      "findingNoteNoFacts": "AutoObserve открыл этот инцидент по находке в потоке. Детали потока недоступны.",
+      "findingNote": "AutoObserve открыл этот инцидент на основе находки, поэтому правило оповещения отсутствует.",
+      "findingNoteNoFacts": "AutoObserve открыл этот инцидент на основе находки. Его подробности недоступны.",
       "clickOnTriggerToViewDetails": "Нажмите на срабатывание в таблице, чтобы просмотреть детали",
       "refreshCorrelatedData": "Обновить коррелированные данные",
       "showingCorrelatedTraces": "Отображаются коррелированные трейсы за время инцидента",
@@ -13649,6 +13650,8 @@
       "correlatedByFinding": "Находка AutoObserve",
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
+      "findingService": "Сервис",
+      "findingWindow": "Оценка за",
       "findingStreamType": "Тип потока",
       "findingStreamName": "Имя потока",
       "map": {
@@ -13912,7 +13915,7 @@
       "suppressRepeats": "Подавлять повторы",
       "keepFiringForInvalid": "Введите 0 или более секунд",
       "keepFiringForTooLong": "Введите не более 86400 секунд (24 часа)",
-      "targetRequiredNote": "Required. With no destination, this alert reaches no one.",
+      "targetRequiredNote": "Обязательно. Без адресата это оповещение никому не придёт.",
       "createsIncidentHelp": "Инцидент уведомляет людей; это оповещение перестаёт отправлять собственные сообщения.",
       "suppressRepeatsHelp": "Уведомляет только когда оповещение начинает срабатывать или меняет уровень; повторов, пока оно продолжает срабатывать, нет.",
       "suppressRepeatsHelpEach": "Для каждого значения {labels}: уведомляет, только когда одно из них начинает срабатывать или меняет уровень; без повторов.",
@@ -16933,7 +16936,7 @@
     "separator_placeholder": "Введите разделитель (например, {'|'}, \\n, \\t, пробел)",
     "separator_hint": "Строка-разделитель между записями (допускаются пробелы)",
     "templateDefaultOption": "По умолчанию ({name})",
-    "templateUnifiedDefaultOption": "Unified default ({name})",
+    "templateUnifiedDefaultOption": "Единый по умолчанию ({name})",
     "templateHelp": "Оставьте по умолчанию, чтобы использовать стандартный шаблон {type} ({name}), или выберите пользовательский.",
     "loadingData": "Загрузка данных получателя...",
     "loadFailed": "Не удалось прочитать сохранённого получателя.",
@@ -19604,7 +19607,8 @@
       "clickToExpand": "Нажмите, чтобы развернуть",
       "clickToCollapse": "Нажмите, чтобы свернуть",
       "errorSpan": "Спан с ошибкой",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} дочерний | {count} дочерних"
     },
     "sessionDetails": {
       "missingSessionInfo": "Отсутствует ID сессии или поток в URL",
@@ -19710,7 +19714,7 @@
     },
     "assistantSet": {
       "label": "Задано @:{'brand.autobot'}",
-      "name": "{field} was set by @:{'brand.autobot'}",
+      "name": "@:{'brand.autobot'} задаёт значение поля {field}",
       "field": {
         "query": "Запрос",
         "stream": "Поток",
@@ -19743,13 +19747,13 @@
     "headerKey": "Имя заголовка",
     "headerValue": "Значение заголовка",
     "addHeader": "Добавить заголовок",
-    "extraParams": "Extra parameters",
-    "extraParamKey": "Parameter name",
-    "extraParamValue": "Parameter value",
-    "addExtraParam": "Add extra parameter",
-    "extraParamsHelp": "Extra form fields sent to the token URL with each token request, for example audience or resource. Saved values are hidden. Re-enter them if you change the token URL or endpoint URL.",
-    "extraParamNameRequired": "Enter a parameter name",
-    "extraParamReserved": "The token request sets {name} itself. Remove this parameter.",
+    "extraParams": "Дополнительные параметры",
+    "extraParamKey": "Имя параметра",
+    "extraParamValue": "Значение параметра",
+    "addExtraParam": "Добавить дополнительный параметр",
+    "extraParamsHelp": "Дополнительные поля формы, отправляемые на URL токена с каждым запросом токена, например audience или resource. Сохранённые значения скрыты. Введите их снова, если измените URL токена или URL конечной точки.",
+    "extraParamNameRequired": "Введите имя параметра",
+    "extraParamReserved": "Запрос токена сам задаёт {name}. Удалите этот параметр.",
     "skillContentRequired": "Содержимое навыка обязательно",
     "skillContentLong": "Этот навык длинный ({chars} символов). Каждое сообщение в ИИ-чате включает весь навык, что делает каждое сообщение медленнее и дороже.",
     "chooseTools": "Выберите инструменты",
@@ -19790,8 +19794,8 @@
     "refreshNeedsUrl": "Укажите URL сервера, затем нажмите «Подключить».",
     "toolsListing": "Загрузка списка инструментов {server}…",
     "toolsAllOn": "Все инструменты включены, так как список инструментов не сохранён.",
-    "toolNameTooLong": "Its full name is over {max} characters, so @:{'brand.autobot'} can't call it.",
-    "toolsNoneOn": "No tools are on yet. Connect to choose which ones @:{'brand.autobot'} can use.",
+    "toolNameTooLong": "Полное имя длиннее допустимого (символов: {max}), поэтому @:{'brand.autobot'} не может его вызвать.",
+    "toolsNoneOn": "Пока ни один инструмент не включён. Подключитесь, чтобы выбрать, какие из них доступны для @:{'brand.autobot'}.",
     "viewAll": "Все",
     "viewOn": "Вкл.",
     "viewOff": "Выкл.",
@@ -19818,7 +19822,7 @@
     "setAll": "Задать для всех",
     "cannotUndo": "Нельзя отменить",
     "destructiveTitle": "Разрешить «{tool}» в чате?",
-    "destructiveBody": "@:{'brand.autobot'} can call it when you ask in chat. This cannot be undone.",
+    "destructiveBody": "@:{'brand.autobot'} может вызвать это по вашей просьбе в чате. Это действие нельзя отменить.",
     "keepOff": "Оставить отключённым",
     "allowInChat": "Разрешить в чате",
     "notOnServer": "Не предоставляется сервером",
@@ -25207,7 +25211,7 @@
         "restartConfig": "Перезапуск конфигурации — скопируйте команду настройки этого агента, чтобы повторно запустить установку / перезапуск docker (например, после ротации токена).",
         "noAgents": "Для этого местоположения еще не зарегистрировано ни одного агента.",
         "agentsUnavailable": "Агенты этой локации зарегистрированы в другом кластере и здесь не видны.",
-        "loadFailed": "Could not load this location. Check your connection and try again.",
+        "loadFailed": "Не удалось загрузить эту локацию. Проверьте подключение и повторите попытку.",
         "retry": "Retry",
         "checksTitle": "Проверки, выполняемые из этого местоположения",
         "checkName": "Имя",
@@ -27322,7 +27326,7 @@
       "reason": "Причина",
       "ends": "Завершится",
       "endsValue": "{time} · осталось {left}",
-      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "note": "Root работает во всех организациях. @:{'brand.autobot'} недоступен в этой сессии.",
       "ended": "Сессия поддержки завершена",
       "endedShort": "Завершена",
       "endedSub": "Войдите, чтобы продолжить работу",
@@ -30288,7 +30292,7 @@
     "l0OnlySentence": "агент расследует; этот приоритет вызывает оповещение только если так задано в ваших уровнях",
     "l0OffSentence": "@:{'brand.autoInvestigate'} не запускается; вызов ведёт себя точно так же, как без ИИ-триажа",
     "l0BudgetRange": "От 30 до 600 секунд — сервер отклоняет значения вне этого диапазона, а не ограничивает их",
-    "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
+    "l0BudgetInvalidNotSaved": "Лимит удержания должен быть от 30 до 600 секунд.",
     "l0AllowSuppress": "Подавить вызов",
     "savePolicyFailed": "Не удалось сохранить политику",
     "state_triggered": "Сработал",
@@ -30332,7 +30336,7 @@
     "channel_sms": "SMS",
     "channel_voice": "Голосовой вызов",
     "channel_webhook": "Чат / вебхук",
-    "channel_unknown": "Unknown channel",
+    "channel_unknown": "Неизвестный канал",
     "editOwnershipRule": "Редактировать правило",
     "saveRule": "Сохранить",
     "removeRule": "Удалить правило",
@@ -31185,7 +31189,7 @@
       "leads": {
         "coverage": "Что делает AutoObserve, когда у сервиса нет оповещения для сигнала, за которым нужно следить.",
         "alerts": "Что делает AutoObserve, когда из-за настроек оповещение становится шумным или молчит.",
-        "investigation": "Кого вызывают, когда наблюдаемый поток останавливается, и как анализируются инциденты.",
+        "investigation": "Кого вызывают, когда отслеживаемый поток останавливается или частота ошибок сервиса резко растёт, и как анализируются инциденты.",
         "channels": "Где AutoObserve сообщает о том, что нашёл."
       },
       "modes": {
@@ -31722,8 +31726,8 @@
       "logs": {
         "title": "Посмотреть строки потока {stream} в логах",
         "titleMany": "Посмотреть {stream} и ещё {count} потоков в логах",
-        "descOpen": "Открывает логи за час до начала инцидента и до текущего момента. Для коррелированных логов нужно оповещение, а AutoObserve открыл этот инцидент из самого потока.",
-        "descEnded": "Открывает логи за час до начала инцидента и до часа после его завершения. Для коррелированных логов нужно оповещение, а AutoObserve открыл этот инцидент из самого потока."
+        "descOpen": "Открывает Логи за час до начала инцидента и до текущего момента. Для связанных логов требуется оповещение, а AutoObserve открыл этот инцидент сам.",
+        "descEnded": "Открывает Логи за час до начала инцидента и до часа после его окончания. Для связанных логов требуется оповещение, а AutoObserve открыл этот инцидент сам."
       },
       "confidence": {
         "label": "Уверенность",
@@ -31810,7 +31814,7 @@
       "noCause": "Причина пока не найдена.",
       "noCauseOff": "Причины пока нет: ИИ-анализ не включён на этом сервере, поэтому её никто не искал.",
       "noCauseRunning": "Причины пока нет: анализ ещё выполняется.",
-      "triggersNote": "AutoObserve создал эти срабатывания на основе самих потоков, поэтому у них нет правила оповещения, которое можно открыть.",
+      "triggersNote": "AutoObserve сам создал эти срабатывания, поэтому у них нет правила оповещения, которое можно открыть.",
       "usual": {
         "line": "Обычный уровень",
         "band": "Обычный диапазон",
@@ -32147,7 +32151,7 @@
       },
       "empty": {
         "title": "Никого ещё не вызвали",
-        "desc": "Когда поток останавливается или его объём резко меняется, здесь появляются инцидент и анализ по этому потоку."
+        "desc": "Когда поток останавливается или частота ошибок сервиса резко растёт, здесь отображаются инцидент и анализ."
       },
       "emptyOff": {
         "title": "Вызов дежурных отключён",
@@ -32155,8 +32159,8 @@
       },
       "loading": "Загрузка найденных проблем с вызовами…",
       "loaded": "Найденные проблемы с вызовами загружены",
-      "subtitleWho": "Findings that opened an incident, who was paged, and its analysis.",
-      "routing": "Set up on-call routing"
+      "subtitleWho": "Находки, открывшие инцидент, кого вызвали и его анализ.",
+      "routing": "Настроить маршрутизацию дежурств"
     },
     "issues": {
       "searchPlaceholder": "Поиск по событию или потоку",
@@ -32215,17 +32219,17 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises show on the AutoObserve home as findings and never page.",
-      "routing": "On-call routing",
-      "unavailable": "Paging is turned off for this deployment.",
+      "label": "Вызывать дежурных, когда поток останавливается или частота ошибок сервиса резко растёт",
+      "description": "Вызовы направляются дежурной команде, которой принадлежит сервис, иначе — команде по умолчанию организации. Снижения и рост объёма потока отображаются на главной странице AutoObserve как находки и никогда не вызывают дежурных.",
+      "routing": "Маршрутизация дежурств",
+      "unavailable": "Вызов дежурных отключён в этом развертывании.",
       "denied": "{denied} {askAdmin}",
-      "loadFailed": "Couldn't load the paging setting. Refresh to try again.",
+      "loadFailed": "Не удалось загрузить настройку вызова дежурных. Обновите, чтобы повторить попытку.",
       "deniedTitle": "У вас нет разрешения на просмотр настройки вызовов дежурных",
       "deniedDesc": "Вызов дежурных настраивается один раз для всей организации. Запросите доступ у администратора организации.",
       "failedTitle": "Не удалось загрузить настройку вызовов дежурных",
       "failedDesc": "При загрузке произошла ошибка. Повторите попытку через некоторое время.",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "later": "Здесь можно будет задать, кого ещё уведомляет AutoObserve и насколько самостоятельно он действует, когда появятся эти настройки.",
       "sources": {
         "title": "Источники, которые никогда не вызывают дежурных",
         "helper": "AutoObserve по-прежнему фиксирует, когда эти источники останавливаются, падают или растут, но никогда не вызывает никого по ним, и они не отображаются как находки. Используйте это для тестовой телеметрии, стейджинга и телеметрии с ноутбуков.",
@@ -32263,12 +32267,12 @@
       }
     },
     "learning": {
-      "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",
-      "lineNoDate": "Learning {count} stream; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams; AutoObserve needs {days} days of history to judge a stream.",
-      "emptyTitle": "Learning your streams",
-      "emptyDesc": "AutoObserve needs {days} days of history to judge a stream. The stream is ready on {date}. | AutoObserve needs {days} days of history to judge a stream. The first of {count} streams is ready on {date}.",
-      "emptyDescNoDate": "AutoObserve needs {days} days of history to judge a stream. It is learning {count} stream now. | AutoObserve needs {days} days of history to judge a stream. It is learning {count} streams now.",
-      "until": "Learning until {date} · {streams}",
+      "line": "Изучается потоков: {count}. Готовность: {date}; чтобы оценивать поток, AutoObserve нужна история за {days} дн. | Изучается потоков: {count}. Первый будет готов: {date}; чтобы оценивать поток, AutoObserve нужна история за {days} дн.",
+      "lineNoDate": "Изучается потоков: {count}; чтобы оценивать поток, AutoObserve нужна история за {days} дн. | Изучается потоков: {count}; чтобы оценивать поток, AutoObserve нужна история за {days} дн.",
+      "emptyTitle": "Изучение ваших потоков",
+      "emptyDesc": "Чтобы оценивать поток, AutoObserve нужна история за {days} дн. Поток будет готов: {date}. | Чтобы оценивать поток, AutoObserve нужна история за {days} дн. Первый из потоков (всего: {count}) будет готов: {date}.",
+      "emptyDescNoDate": "Чтобы оценивать поток, AutoObserve нужна история за {days} дн. Сейчас изучается потоков: {count}. | Чтобы оценивать поток, AutoObserve нужна история за {days} дн. Сейчас изучается потоков: {count}.",
+      "until": "Обучение до {date} · {streams}",
       "streams": "Learning {count} stream | Learning {count} streams",
       "streamUntil": "until {date}"
     }
@@ -32372,10 +32376,10 @@
       "s1": "Я просматриваю данные, которые вы уже отправляете, и нахожу в них сервисы. Новый сервис появится после моей следующей проверки; добавлять его не нужно.",
       "s2Title": "Я узнаю, что считается нормой",
       "s2": "По 14 дням истории я узнаю, сколько данных обычно отправляет каждый поток. Пока у потока нет такой истории, я сообщаю, что ещё обучаюсь, и не оцениваю его.",
-      "s3Title": "Я вызываю, только когда поток останавливается",
-      "s3": "Когда поток перестаёт отправлять данные, я открываю инцидент и, если вызовы включены, вызываю дежурную команду, которая отвечает за сервис. Резкие падения и рост отображаются как находки и никогда не вызывают дежурных. Мелочи ждут ежедневной сводки.",
+      "s3Title": "Я вызываю дежурных только тогда, когда поток останавливается или частота ошибок сервиса резко растёт",
+      "s3": "Когда поток перестаёт отправлять данные или частота ошибок сервиса резко растёт, я открываю инцидент и, если вызов дежурных включён, вызываю дежурную команду, которой принадлежит сервис. Резкие падения и рост объёма потока отображаются как находки и никогда не вызывают дежурных. Более мелкие события ждут ежедневной сводки.",
       "s4Title": "Я сообщаю, что произошло",
-      "s4": "В каждом инциденте указано, что остановилось и с какого момента. Если включён ИИ-анализ, в нём также есть лучшая оценка причины.",
+      "s4": "В каждом инциденте указано, что остановилось или у какого сервиса выросло число ошибок и с какого времени. При включённом анализе ИИ он также содержит наиболее вероятное объяснение причины.",
       "s5Title": "Вы решаете, что изменить",
       "s5": "Я предлагаю оповещения для того, за чем ничто не следит, и исправления для оповещений, которые не могут сработать. Ничего не меняется, пока вы не проверите и не примените изменения, а применённое можно отменить."
     },
@@ -35210,15 +35214,15 @@
         "noEnd": "Скрыто: {title}.",
         "markedOne": "{title} отмечено как ожидаемый отчёт.",
         "marked": "{count} оповещение отмечено как ожидаемый отчёт. | {count} оповещений отмечены как ожидаемые отчёты.",
-        "applied": "Applied to {title}.",
-        "appliedEditor": "Saved and recorded for {title}.",
-        "notRecorded": "Saved. This change was not recorded, so it can't be undone from AutoObserve."
+        "applied": "Применено: {title}.",
+        "appliedEditor": "Сохранено и зафиксировано: {title}.",
+        "notRecorded": "Сохранено. Это изменение не зафиксировано, поэтому отменить его из AutoObserve нельзя."
       },
       "undone": {
         "one": "Отменено: {title} снова отображается.",
         "many": "Отменено: {count} элемент снова отображается. | Отменено: {count} элементов снова отображаются.",
-        "applyOne": "Undone: {title} is back to how it was.",
-        "applyMany": "Undone: {count} change is back to how it was. | Undone: {count} changes are back to how they were."
+        "applyOne": "Отменено: {title} в прежнем состоянии.",
+        "applyMany": "Отменено. Изменений возвращено в прежнее состояние: {count}. | Отменено. Изменений возвращено в прежнее состояние: {count}."
       },
       "error": {
         "changed": "Это изменилось с момента открытия. Обновите и повторите попытку.",
@@ -35278,25 +35282,25 @@
         "next": "Следующая страница"
       },
       "apply": {
-        "edit": "Edit in alert editor",
+        "edit": "Изменить в редакторе оповещений",
         "button": "Apply",
         "where": "Folder {folder} · notifies {destinations}",
         "whereTeam": "Folder {folder} · team {team} · notifies {destinations}",
         "whereNoOne": "Папка {folder} · никого не уведомляет",
         "whereTeamNoOne": "Папка {folder} · команда {team} · никого не уведомляет",
-        "acknowledged": "{count} of the {of} acknowledged firings would no longer alert. Check it before applying.",
+        "acknowledged": "Подтверждённых срабатываний, по которым оповещения больше не будет: {count} из {of}. Проверьте перед применением.",
         "acknowledgedFirst": "{count} из {of} подтверждённых срабатываний больше не будут оповещать; первое — {first}. Проверьте это перед применением.",
-        "note": "Only the settings above change; the rest of the alert stays as it is. You can undo it while nobody else has changed the alert.",
-        "changed": "This alert changed. Open it to review.",
+        "note": "Изменятся только настройки выше; остальное в оповещении останется как есть. Отменить можно, пока никто другой не изменил оповещение.",
+        "changed": "Это оповещение изменилось. Откройте его для проверки.",
         "offerChanged": "Предлагаемое изменение обновлено. Просмотрите его ещё раз.",
         "reviewAgain": "Просмотреть ещё раз",
-        "loadFailed": "Couldn't check what this changes, so it can't be applied here. Edit it in the alert editor instead.",
-        "offline": "Apply isn't available here yet. Edit it in the alert editor; nothing changes until you save.",
-        "cardNote": "Shows what changes before anything is saved.",
-        "gone": "This suggestion is no longer available. Open the alert to review it."
+        "loadFailed": "Не удалось проверить, что это изменит, поэтому применить здесь нельзя. Измените в редакторе оповещений.",
+        "offline": "Применение здесь пока недоступно. Измените в редакторе оповещений; до сохранения ничего не изменится.",
+        "cardNote": "Показывает, что изменится, прежде чем что-либо будет сохранено.",
+        "gone": "Это предложение больше недоступно. Откройте оповещение, чтобы проверить его."
       },
       "applied": {
-        "title": "Applied changes",
+        "title": "Применённые изменения",
         "by": "by {actor} at {when}",
         "undoneBy": "отменено: {actor}, {when}",
         "undone": "Undone",
@@ -35490,45 +35494,54 @@
       "paged": {
         "page": {
           "paged": "Paged {team}",
-          "pagedTeam": "Paged the on-call team",
-          "unrouted": "Nobody was paged: when it stopped, no on-call team owned this service and the org had no default team.",
-          "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
+          "pagedTeam": "Дежурная команда вызвана",
+          "unrouted": "Никого не вызвали: этот сервис не принадлежал ни одной дежурной команде, а в организации не было команды по умолчанию.",
+          "failed": "Не удалось вызвать дежурных: служба дежурств не приняла вызов. Откройте инцидент, чтобы вызвать кого-то вручную.",
           "pending": "Вызов дежурных: служба дежурных ещё не подтвердила вызов."
         },
-        "nextRouting": "Set up on-call routing so the next stop pages someone.",
+        "nextRouting": "Настройте маршрутизацию дежурств, чтобы при следующем инциденте вызывался дежурный.",
         "recoveredAt": "Восстановлено в {time}.",
         "stream_silence": {
-          "headline": "{count} streams stopped sending data",
-          "why": "No data has arrived on {stream} ({type}) since {time}.",
-          "whyMany": "{streams} have sent no data since {time}.",
-          "next": "Check the sender or collector that writes it. The incident resolves once data arrives again.",
-          "nextMany": "One cause is likely, such as a shared collector.",
+          "headline": "Потоков перестали отправлять данные: {count}",
+          "why": "В поток {stream} ({type}) не поступают данные с {time}.",
+          "whyMany": "{streams}: данные не поступают с {time}.",
+          "next": "Проверьте отправителя или коллектор, который пишет в него. Инцидент разрешится, когда данные снова начнут поступать.",
+          "nextStillOut": "Проверьте отправителя или коллектор, который его записывает.",
+          "nextMany": "Вероятна одна причина, например общий коллектор.",
           "whyOne": "{stream} не отправлял данные с {time}.",
           "recovered": "{stream} ({type}) снова отправляет данные. Данные перестали поступать в {time}.",
           "recoveredMany": "{streams} снова отправляют данные. Поступление данных остановилось в {time}.",
           "recoveredSome": "Снова отправляют данные: {streams}."
         },
         "stream_drop": {
-          "headline": "{count} streams dropped sharply",
-          "why": "{stream} ({type}) has received much less data than usual since {time}.",
-          "whyMany": "{streams} have received much less data than usual since {time}.",
-          "next": "Check whether a sender stopped or a filter changed.",
-          "nextMany": "One cause is likely, such as a shared collector or filter.",
+          "headline": "Потоков с резким спадом: {count}",
+          "why": "Поток {stream} ({type}) получает гораздо меньше данных, чем обычно, с {time}.",
+          "whyMany": "{streams}: с {time} данных гораздо меньше обычного.",
+          "next": "Проверьте, не остановился ли отправитель и не изменился ли фильтр.",
+          "nextMany": "Вероятна одна причина, например общий коллектор или фильтр.",
           "whyOne": "{stream} получает гораздо меньше данных, чем обычно, с {time}.",
           "recovered": "{stream} ({type}) вернулся к обычному объёму. Объём упал в {time}.",
           "recoveredMany": "{streams} вернулись к обычному объёму. Их объём упал в {time}.",
           "recoveredSome": "Снова в норме: {streams}."
         },
         "stream_rise": {
-          "headline": "{count} streams rose sharply",
-          "why": "{stream} ({type}) has received much more data than usual since {time}.",
-          "whyMany": "{streams} have received much more data than usual since {time}.",
-          "next": "Check for a retry loop or a new sender writing to it.",
-          "nextMany": "One cause is likely, such as a shared sender retrying.",
+          "headline": "Потоков с резким ростом: {count}",
+          "why": "Поток {stream} ({type}) получает гораздо больше данных, чем обычно, с {time}.",
+          "whyMany": "{streams}: с {time} данных гораздо больше обычного.",
+          "next": "Проверьте, нет ли цикла повторных попыток или нового отправителя, который пишет в него.",
+          "nextMany": "Вероятна одна причина, например общий отправитель, повторяющий попытки.",
           "whyOne": "{stream} получает гораздо больше данных, чем обычно, с {time}.",
           "recovered": "{stream} ({type}) вернулся к обычному объёму. Объём вырос в {time}.",
           "recoveredMany": "{streams} вернулись к обычному объёму. Их объём вырос в {time}.",
           "recoveredSome": "Снова в норме: {streams}."
+        },
+        "service_errors": {
+          "headline": "Сервисов с частотой ошибок намного выше обычной: {count}",
+          "why": "У {service} частота ошибок намного выше обычной с {time}.",
+          "next": "Проверьте недавние развёртывания сервиса и сервисов, которые он вызывает. Инцидент закроется, когда его частота ошибок вернётся к обычной.",
+          "nextStillOut": "Проверьте последние развёртывания сервиса и сервисов, которые он вызывает.",
+          "recovered": "{service} вернулся к обычной частоте ошибок. Рост начался в {time}.",
+          "nextResolved": "Сейчас ничего делать не нужно: частота ошибок вернулась к обычной."
         }
       }
     },
@@ -37239,13 +37252,13 @@
   "autoInvestigate": {
     "greeting": "Что нужно расследовать?",
     "greetingNamed": "Что нужно расследовать, {name}?",
-    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "tagline": "@:{'brand.autoInvestigate'} отслеживает причину оповещения, инцидента или всплеска ошибок по вашим логам, трейсам и метрикам.",
     "homeTagline": "Я — {product}. Я могу проследить причину оповещения, инцидента или всплеска ошибок по вашим логам, трейсам и метрикам.",
     "placeholder": "Опишите, что пошло не так, или вставьте ссылку на оповещение или инцидент",
     "cards": {
       "whyAlertFired": {
         "title": "Почему сработало моё оповещение?",
-        "description": "Pick an alert. @:{'brand.autobot'} checks the data behind it and explains the cause.",
+        "description": "Выберите оповещение. @:{'brand.autobot'} проверит данные, стоящие за ним, и объяснит причину.",
         "prompt": "Почему сработало моё последнее оповещение?"
       },
       "investigateIncident": {
@@ -37370,7 +37383,7 @@
         "forbidden": "Ваша роль не позволяет внести это изменение. Обратитесь к администратору за доступом.",
         "grantRevoked": "Это подтверждение больше не действительно, поэтому ничего не изменено.",
         "notAttempted": "Не выполнено: время на одобренный пакет истекло. Запросите оставшееся ещё раз.",
-        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "notConfigured": "Изменения, вносимые @:{'brand.autobot'}, не включены на этом сервере, поэтому ничего не изменено. Попросите администратора включить их.",
         "replayed": "Это изменение, возможно, уже было внесено; проверьте, прежде чем запрашивать снова.",
         "unknown": "Не удалось внести это изменение.",
         "unverified": "OpenObserve не удалось проверить ваше подтверждение, поэтому ничего не изменено."
@@ -37411,7 +37424,7 @@
         "failedItem": "Не удалось выполнить {name}: {reason}",
         "failedRows": "Ничего не изменено.",
         "itemsName": "Результат по каждому элементу",
-        "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
+        "narrowed": "@:{'brand.autobot'} снова предложит эти элементы ({count}) на ваше утверждение",
         "open": "Открыть {name} (откроется в новой вкладке)",
         "sending": "Отправляем ваше решение…",
         "stop": "Остановить",
@@ -37490,7 +37503,7 @@
       "recheckFailed": "Не удалось проверить изменения, поэтому ничего не записано",
       "more": "Другие действия",
       "revokeFailed": "Не удалось отозвать. Повторите попытку.",
-      "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
+      "grantNotStored": "Одобрено один раз. В следующий раз @:{'brand.autobot'} спросит снова.",
       "actionPhrase": {
         "create": "создание {entity}",
         "pause": "приостановка {entity}",
@@ -37513,7 +37526,7 @@
         "credits": "Не могли бы вы включить платное использование ИИ для {org}? Биллинг › Платное использование: {link}",
         "enable": "Не могли бы вы включить {product} для {org}?",
         "share_read": "Не могли бы вы предоставить мне доступ к общему использованию чатов ({whereToGrant}, Общий доступ к чатам) в {org}?",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "tool_policy": "@:{'brand.autobot'} не получил разрешения запустить {tool} в {org}. Не могли бы вы проверить разрешения @:{'brand.autobot'}?",
         "agent_access": "Не могли бы вы разрешить мне использовать {agent} в {product} для {org}?",
         "settings": "Не могли бы вы изменить настройки {product} для {org}?"
       },
@@ -37526,7 +37539,7 @@
         "share_read": "Доступ к общему использованию чатов для {org}",
         "tool_policy": "Разрешения {product} для {org}",
         "agent_access": "Доступ к {agent} для {org}",
-        "settings": "{product} settings for {org}"
+        "settings": "Настройки {product} для {org}"
       },
       "title": "Обратиться к администратору",
       "withPrompt": "{message} Мой вопрос начинается с: \"{prompt}\""
@@ -37552,7 +37565,7 @@
       },
       "managePaidUsage": "Управление платным использованием",
       "mode": {
-        "consentRequired": "Included credits are used up. Allow paid usage to keep using @:{'brand.autobot'}.",
+        "consentRequired": "Включённые кредиты израсходованы. Разрешите платное использование, чтобы продолжить пользоваться @:{'brand.autobot'}.",
         "exhaustedContract": "ИИ-кредиты израсходованы. Свяжитесь с вашим менеджером аккаунта.",
         "exhaustedContractMember": "ИИ-кредиты израсходованы. Попросите администратора организации связаться с вашим менеджером аккаунта.",
         "exhaustedSubscribe": "ИИ-кредиты израсходованы. Подпишитесь, чтобы продолжить.",
@@ -37653,7 +37666,7 @@
       "recalled": "Восстановлен запрос {n} из {count}",
       "noAccess": "Вы можете читать свои чаты. Чтобы начать или продолжить чат, нужен доступ к ИИ.",
       "replyHelper": "Ответить — значит отклонить запрос",
-      "replyPlaceholder": "Reply to @:{'brand.autobot'}",
+      "replyPlaceholder": "Ответить @:{'brand.autobot'}",
       "running": "Дождитесь завершения этого ответа или остановите его.",
       "sendEmpty": "Введите сообщение или добавьте контекст, чтобы отправить",
       "undo": "Отменить",
@@ -37673,7 +37686,7 @@
         "showRunning": "Показать активные чаты",
         "creditsOut": "Кредиты ИИ израсходованы",
         "managePaid": "Управлять платным использованием",
-        "orgBusy": "@:{'brand.autobot'} is busy for your organization",
+        "orgBusy": "@:{'brand.autobot'} занят запросами вашей организации",
         "retry": "Повторить",
         "micBlocked": "Микрофон заблокирован",
         "howToAllow": "Как разрешить",
@@ -37747,8 +37760,8 @@
         "vrl": "VRL · {count} строка | VRL · {count} строк"
       },
       "chipName": "{label}, {secondary}",
-      "disclosure": "Attached data is sent to @:{'brand.autobot'} and saved with this chat.",
-      "disclosureShared": "Attached data is sent to @:{'brand.autobot'}, saved with this chat and included in any share.",
+      "disclosure": "Прикреплённые данные отправляются в @:{'brand.autobot'} и сохраняются вместе с этим чатом.",
+      "disclosureShared": "Прикреплённые данные отправляются в @:{'brand.autobot'}, сохраняются вместе с этим чатом и включаются при любом общем доступе.",
       "field": {
         "alert": "Оповещение",
         "attachments": "Вложения",
@@ -37947,7 +37960,7 @@
       "explainSeries": "Объяснить эту серию",
       "explainService": "Объяснить этот сервис",
       "explainSpan": "Объяснить этот спан",
-      "fix": "@:{'brand.askAutobot'} how to fix this",
+      "fix": "@:{'brand.askAutobot'}: как это исправить",
       "inChat": "В чате",
       "inChatRemove": "В чате. Удалите его с помощью × в панели контекста.",
       "lockedName": "{label}, заблокировано: запросите у администратора доступ к ИИ",
@@ -37967,8 +37980,8 @@
       },
       "tooltip": {
         "add": "Добавить в чат",
-        "createRegex": "Write a regex pattern with @:{'brand.autobot'}",
-        "dockedAsk": "Open @:{'brand.autobot'} for this editor",
+        "createRegex": "Написать шаблон regex с помощью @:{'brand.autobot'}",
+        "dockedAsk": "Открыть @:{'brand.autobot'} для этого редактора",
         "emptyResult": "Спросить, почему нет совпадений",
         "explainAlert": "Объяснить это оповещение",
         "explainEdge": "Проверить эту зависимость",
@@ -37979,7 +37992,7 @@
         "explainSpan": "Объяснить этот спан",
         "ingestion": "Загрузить первые данные",
         "noStream": "Отправить первые данные",
-        "sidebarAsk": "Open @:{'brand.autobot'} with this function",
+        "sidebarAsk": "Открыть @:{'brand.autobot'} с этой функцией",
         "troubleshootAlert": "Спросить, почему сработало это оповещение",
         "troubleshootQuery": "Исправить этот запрос",
         "troubleshootSpan": "Спросить, почему этот спан завершился с ошибкой"
@@ -37996,12 +38009,12 @@
       },
       "admission_busy": {
         "action": "Повторить",
-        "title": "@:{'brand.autobot'} is busy starting another answer. Your message wasn't sent."
+        "title": "@:{'brand.autobot'} занят запуском другого ответа. Ваше сообщение не отправлено."
       },
       "agent_unavailable": {
         "action": "Повторить",
         "body": "Найденное на данный момент сохранено выше.",
-        "title": "@:{'brand.autobot'} didn't respond. Nothing was changed.",
+        "title": "@:{'brand.autobot'} не отвечает. Ничего не изменено.",
         "titleAfterChange": "@:{'brand.autobot'} didn't respond."
       },
       "already_submitted": {
@@ -38013,14 +38026,14 @@
       },
       "approval_delivery_failed": {
         "action": "Отправить ещё раз",
-        "title": "Your decision didn't reach @:{'brand.autobot'}. Nothing was changed."
+        "title": "Ваше решение не дошло до @:{'brand.autobot'}. Ничего не изменено."
       },
       "approval_elsewhere": {
         "title": "В другой вкладке этот чат ожидает вашего подтверждения. Ваше сообщение не отправлено."
       },
       "approval_expired": {
         "action": "Запросить снова",
-        "title": "No answer in time, so @:{'brand.autobot'} didn't run this action."
+        "title": "Ответ не поступил вовремя, поэтому @:{'brand.autobot'} не выполнил это действие."
       },
       "authorization_unavailable": {
         "action": "Повторить",
@@ -38090,7 +38103,7 @@
         "action": "Открыть роли в IAM",
         "actionAdmin": "Открыть роли в IAM",
         "actionMember": "Обратиться к администратору",
-        "body": "This chat stays readable. An admin can grant access in IAM › Roles › @:{'brand.autobot'}.",
+        "body": "Этот чат остаётся доступным для чтения. Администратор может выдать доступ в IAM › Роли › @:{'brand.autobot'}.",
         "title": "Ваша роль больше не может использовать {product}. Ваше сообщение не отправлено."
       },
       "permission_denied_tool": {
@@ -38098,7 +38111,7 @@
         "actionAdmin": "Открыть разрешения @:{'brand.autobot'}",
         "actionMember": "Обратиться к администратору",
         "body": "Политика @:{'brand.autobot'} вашей организации блокирует это.",
-        "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
+        "title": "@:{'brand.autobot'} не получил разрешения запустить {tool}."
       },
       "persistence_failed": {
         "action": "Повторить сохранение",
@@ -38143,14 +38156,14 @@
         "title": "Этот чат был сброшен на сервере. Перезагрузите, чтобы продолжить."
       },
       "resume_refused": {
-        "title": "This approval result was already sent to @:{'brand.autobot'}."
+        "title": "Этот результат утверждения уже отправлен в @:{'brand.autobot'}."
       },
       "service_account": {
-        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+        "title": "@:{'brand.autobot'} недоступен, пока вы действуете от имени сервисного аккаунта."
       },
       "caller_invalid": {
-        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
-        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "title": "@:{'brand.autobot'} не удалось подтвердить, кто отправил этот запрос.",
+        "body": "Администратор может найти причину в логах @:{'brand.autobot'}.",
         "action": "Обратитесь к администратору"
       },
       "session_expired": {
@@ -38192,7 +38205,7 @@
         "action": "Посмотреть планы",
         "actionAdmin": "Посмотреть планы",
         "actionMember": "Спросить администратора",
-        "body": "Subscribe to keep using @:{'brand.autobot'}.",
+        "body": "Оформите подписку, чтобы продолжить пользоваться @:{'brand.autobot'}.",
         "title": "Включённые кредиты ИИ для {org} закончились."
       },
       "turn_busy": {
@@ -38319,7 +38332,7 @@
       "divider": "Ваш чат начинается здесь",
       "failed": "Не удалось продолжить этот чат",
       "regionName": "Продолжение {title}",
-      "seedLost": "The shared chat is no longer available, so @:{'brand.autobot'} won't have its earlier messages.",
+      "seedLost": "Общий чат больше недоступен, поэтому у @:{'brand.autobot'} не будет его предыдущих сообщений.",
       "seedMissing": "Общая история чата недоступна на этом устройстве",
       "sendAnyway": "Всё равно отправить",
       "showTurns": "Показать {count} общую реплику | Показать {count} общих реплик",
@@ -38354,7 +38367,7 @@
         "title": "У вас нет доступа к общим чатам в этой организации"
       },
       "notConfigured": {
-        "body": "No agent target is configured for this deployment, so @:{'brand.autobot'} is off for everyone.",
+        "body": "Для этого развертывания не настроена цель агента, поэтому @:{'brand.autobot'} отключён для всех.",
         "setup": "Set up @:{'brand.autobot'}",
         "title": "{product} ещё не настроен"
       },
@@ -38373,7 +38386,7 @@
       },
       "tryAgain": "Повторить",
       "unhealthy": {
-        "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
+        "body": "Служба @:{'brand.autobot'} не отвечает. Повторите попытку через несколько минут.",
         "notice": "{product} не отвечает. На ваше последнее сообщение не ответили.",
         "title": "{product} сейчас недоступен",
         "tooltip": "{product} сейчас недоступен"
@@ -38381,7 +38394,7 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
+      "revoked": "Одобрение отозвано. В следующий раз @:{'brand.autobot'} спросит снова."
     },
     "header": {
       "announceFailed": "Не удалось получить ответ: {title}.",
@@ -38586,10 +38599,10 @@
       "askAgain": "Спросить снова",
       "edited": "Отредактировано после {product}",
       "provenance": "Об этом изменении",
-      "restoredAssistant": "Restored the version from @:{'brand.autobot'}.",
+      "restoredAssistant": "Восстановлена версия от @:{'brand.autobot'}.",
       "restoredOriginal": "Восстановлена ваша исходная версия.",
       "revert": "Откатить",
-      "revertAi": "Revert to the version from @:{'brand.autobot'}",
+      "revertAi": "Вернуться к версии от @:{'brand.autobot'}",
       "revertMine": "Вернуться к моей исходной версии",
       "revertName": "Откатить изменение @:{'brand.autobot'}",
       "short": "ИИ",
@@ -38731,11 +38744,11 @@
       "unlisted": "{count} элемент без названия также включён | {count} элементов без названия также включены"
     },
     "policy": {
-      "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
+      "autoDeclined": "Отклонено настройками безопасности @:{'brand.autobot'}",
       "denied": "Заблокировано политикой: {tool}. {detail}",
       "deniedAdmin": "Администратор может разрешить это.",
       "deniedPlain": "Заблокировано политикой: {tool}.",
-      "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
+      "unreviewed": "@:{'brand.autobot'} изменил объекты без этапа проверки ({entity}: {count}).",
       "unreviewedAction": "Посмотреть, что изменилось",
       "unreviewedActionName": "Посмотреть, что изменилось (откроется в новой вкладке)"
     },
@@ -38755,7 +38768,7 @@
       "openRange": "Открыть в {explorer} · {range}"
     },
     "record": {
-      "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
+      "compacted": "@:{'brand.autobot'} обобщил предыдущий контекст в {time}",
       "theModel": "модель"
     },
     "scroll": {
@@ -38769,7 +38782,7 @@
         "levelRaw": "Схема, агрегаты и сырые строки",
         "levelSchema": "Только схема"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
+      "offInDeployment": "@:{'brand.autobot'} отключён в этом развертывании."
     },
     "runs": {
       "agent": {
@@ -39117,7 +39130,7 @@
     "toolsets": {
       "add": "Новый набор инструментов",
       "clash": "Конфликт имён",
-      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
+      "clashTip": "конфликт имён наборов инструментов, переименуйте набор. Пока он не устранён, агент не может обновлять память @:{'brand.autobot'}",
       "columns": {
         "actions": "Действия",
         "kind": "Тип",
@@ -39129,15 +39142,15 @@
       "deleteMessage": "{product} и анализ инцидентов потеряют этот инструмент в следующем ответе.",
       "deleteTitle": "Удалить {name}?",
       "deleted": "{name} удалён",
-      "empty": "Add an MCP server or a skill @:{'brand.autobot'} can use.",
+      "empty": "Добавьте сервер MCP или навык, доступный для @:{'brand.autobot'}.",
       "emptyTitle": "Наборов инструментов пока нет",
       "enableFailed": "Не удалось обновить {name}.",
       "form": {
         "added": "Набор инструментов добавлен",
-        "agentName": "@:{'brand.autobot'} calls this {agent}",
+        "agentName": "@:{'brand.autobot'} вызывает это как {agent}",
         "back": "Назад к наборам инструментов",
         "descriptionHelp": "Опишите, что он делает и когда его использовать.",
-        "descriptionLabel": "What @:{'brand.autobot'} should use this tool for",
+        "descriptionLabel": "Для чего @:{'brand.autobot'} должен использовать этот инструмент",
         "editTitle": "Изменить набор инструментов",
         "enterAgain": "Введите значение ещё раз",
         "wholeNumber": "Введите целое число больше 0",
@@ -39147,8 +39160,8 @@
         "loadFailed": "Не удалось загрузить этот набор инструментов.",
         "maskValue": "*** — так отправляется сохранённый секрет. Введите реальное значение.",
         "mcpSection": "MCP-сервер",
-        "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
-        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
+        "nameClash": "Другой набор инструментов уже доступен для @:{'brand.autobot'} как {agent}",
+        "renameWarning": "Переименование переносит память @:{'brand.autobot'} этого набора инструментов на новое имя. Возможно, память нужно будет обновить, так как ссылки на старое имя могут перестать работать.",
         "newTitle": "Новый набор инструментов",
         "reenterDestination": "Введите все секреты заново перед сохранением изменённого URL.",
         "reenterRefused": "Сервер сбросил сохранённые секреты из-за этого изменения. Введите все секреты заново, затем сохраните.",
@@ -39172,7 +39185,7 @@
         "keep": "Оставить текущее",
         "keyLocked": "Замените значение, чтобы переименовать",
         "removeHeader": "Удалить заголовок {key}",
-        "removeExtraParam": "Remove parameter {key}",
+        "removeExtraParam": "Удалить параметр {key}",
         "replace": "Заменить",
         "show": "Показать значение",
         "unchanged": "Без изменений",
@@ -39380,7 +39393,7 @@
         }
       },
       "whatCanYouDo": "Что вы умеете?",
-      "capabilities": "What @:{'brand.autobot'} can help with",
+      "capabilities": "С чем может помочь @:{'brand.autobot'}",
       "tagline": "Я — {product}. Могу написать ваши {sql}, {vrl} и {promql}, а также провести вас по логам, трейсам, метрикам и инцидентам."
     },
     "rca": {
@@ -39395,7 +39408,7 @@
       }
     },
     "oncall": {
-      "continue": "Continue in @:{'brand.autobot'}"
+      "continue": "Продолжить в @:{'brand.autobot'}"
     },
     "autoobserve": {
       "askChip": "Запрос AutoObserve · {name}",
@@ -39588,7 +39601,7 @@
     "auto": "Авто",
     "off": "Выкл.",
     "empty": "Пока ничего не сохранено.",
-    "notesEmpty": "Notes are empty.",
+    "notesEmpty": "Заметки пусты.",
     "conflict": "Кто-то сохранил ревизию {rev}, пока вы редактировали. Текущий текст:",
     "reapply": "Оставить мой текст",
     "takeCurrent": "Использовать текущий текст",
@@ -39651,7 +39664,7 @@
     "sizeOutOfRange": "Введите размер от {min} до {max} КиБ",
     "sizeHint": "Использовано {size} из {max}",
     "placeholder": "Пока ничего не сохранено. Напишите заметки, которые ИИ должен читать в каждом чате.",
-    "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
+    "placeholderCleared": "Заметки пусты. Напишите заметки, которые ИИ должен читать в каждом чате.",
     "modeHint": {
       "default": "Использует настройку по умолчанию: ИИ предлагает изменения, а администратор их одобряет.",
       "inherit": "Использует настройку памяти организации.",
@@ -41009,7 +41022,11 @@
       "configExisting": "Правило уже объединяет {labels} этой метрики. Чтобы объединить другие метки, сначала уберите это правило из списка применённых.",
       "stepCopy": "Скопируйте YAML в конфигурацию коллектора. Замените каждый {placeholder} на имена, которые вы используете там.",
       "stepRestart": "Перезапустите коллектор.",
+      "stepAgents": "Если агенты отправляют эту метрику напрямую в OpenObserve, перенаправьте их на этот коллектор.",
       "stepConfirm": "Нажмите \"{button}\". Затем на вкладке «Применено» будет показано, работает ли объединение и что оно экономит.",
+      "gateway": "Этот черновик изменяет один коллектор, обычно ваш шлюз, и объединяет только то, что проходит через него. После развёртывания направьте агентов, которые отправляют эту метрику напрямую в OpenObserve, на шлюз.",
+      "example": "Пример конфигурации",
+      "draftSaved": "Сохранено как черновик Fleet и отслеживается в разделе «Применено». Опубликуйте и разверните в Fleet, затем направьте агентов на шлюз.",
       "checking": "Подготовка конфигурации…"
     },
     "subtitle": "Находите неиспользуемую, избыточную и чувствительную телеметрию и действуйте",

@@ -2276,14 +2276,17 @@ describe("ChartRenderer device pixel ratio", () => {
     display = fakeDevicePixelRatio(2);
     await mountAt();
     expect(initRatios()).toEqual([2]);
-    expect(wrapper.classes()).not.toContain("chart-canvas-pixelated");
+    expect(wrapper.find('[data-test="chart-renderer"]').classes()).not.toContain(
+      "chart-canvas-pixelated",
+    );
   });
 
   it("pixel-snaps its canvases only while the ratio is fractional", async () => {
     display = fakeDevicePixelRatio(1);
     await mountAt();
     attachPainter();
-    const pixelated = () => wrapper.classes().includes("chart-canvas-pixelated");
+    const pixelated = () =>
+      wrapper.find('[data-test="chart-renderer"]').classes().includes("chart-canvas-pixelated");
     expect(pixelated()).toBe(false);
 
     display.setRatio(1.25);
@@ -2342,7 +2345,9 @@ describe("ChartRenderer device pixel ratio", () => {
     display.setRatio(1.5);
     await flushPromises();
 
-    expect(wrapper.classes()).not.toContain("chart-canvas-pixelated");
+    expect(wrapper.find('[data-test="chart-renderer"]').classes()).not.toContain(
+      "chart-canvas-pixelated",
+    );
   });
 
   it("pixel-snaps once a re-init rasterizes at the fractional ratio a skipped change left behind", async () => {
@@ -2354,14 +2359,18 @@ describe("ChartRenderer device pixel ratio", () => {
     display.setRatio(1.5);
     await flushPromises();
     expect(painter.dpr).toBe(1);
-    expect(wrapper.classes()).not.toContain("chart-canvas-pixelated");
+    expect(wrapper.find('[data-test="chart-renderer"]').classes()).not.toContain(
+      "chart-canvas-pixelated",
+    );
 
     // A real init at the live ratio builds its painter at that ratio.
     painter.dpr = 1.5;
     store.state.theme = "dark";
     await flushPromises();
     expect(initRatios()).toEqual([1, 1.5]);
-    expect(wrapper.classes()).toContain("chart-canvas-pixelated");
+    expect(wrapper.find('[data-test="chart-renderer"]').classes()).toContain(
+      "chart-canvas-pixelated",
+    );
   });
 
   it("stops listening for ratio changes on unmount", async () => {

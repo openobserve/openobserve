@@ -68,7 +68,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="bg-info border-surface-base h-2 w-2 rounded-full border-2 shadow-sm"
           />
           <div
-            class="rounded-default bg-surface-base border-info flex min-h-7 max-w-45 min-w-20 cursor-pointer flex-col items-center justify-center border-2 p-[0.375rem_0.75rem] text-center shadow-sm transition-all duration-200 hover:[transform:translateY(-0.125rem)] hover:shadow-md"
+            role="button"
+            tabindex="0"
+            class="rounded-default bg-surface-base border-info focus-visible:ring-accent flex min-h-7 max-w-45 min-w-20 cursor-pointer flex-col items-center justify-center border-2 p-[0.375rem_0.75rem] text-center shadow-sm transition-all duration-200 hover:[transform:translateY(-0.125rem)] hover:shadow-md focus-visible:ring-2 focus-visible:outline-none"
             :class="[
               {
                 'border-status-negative! bg-status-error-bg!': data.span_status === 'ERROR',
@@ -77,6 +79,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               getObservationTypeClass(data.gen_ai_operation_name),
             ]"
             @click="handleNodeClick(data.span_id)"
+            @keydown.enter.self.prevent="handleNodeClick(data.span_id)"
+            @keydown.space.self.prevent="handleNodeClick(data.span_id)"
           >
             <OTruncatedText
               as="div"

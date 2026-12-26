@@ -25,6 +25,7 @@ defineOptions({ inheritAttrs: false });
 
 const props = defineProps<FormTagInputProps>();
 const labelId = useId();
+const inputId = useId();
 const helpId = useId();
 
 const form = inject(FORM_CONTEXT_KEY, null);
@@ -42,6 +43,7 @@ if (import.meta.env.DEV && !form) {
         <label
           v-if="props.label"
           :id="labelId"
+          :for="inputId"
           data-test="form-tag-input-label"
           class="text-compact text-input-label-text flex items-center gap-1 leading-tight font-medium"
           >{{ props.label
@@ -50,6 +52,7 @@ if (import.meta.env.DEV && !form) {
         <OTagInput
           v-bind="$attrs"
           :placeholder="props.placeholder"
+          :input-id="inputId"
           :aria-labelledby="props.label ? labelId : undefined"
           :aria-describedby="props.helpText ? helpId : undefined"
           :aria-required="props.required || undefined"

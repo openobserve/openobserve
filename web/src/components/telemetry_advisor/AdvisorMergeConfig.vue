@@ -96,15 +96,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             seconds: windowSecs,
           })
         }}</OText>
-        <OBanner
-          v-for="note in preview.collector.notes"
-          :key="note"
-          variant="warning"
-          dense
-          data-test="telemetry-advisor-merge-config-note"
-        >
-          {{ raw(note) }}
-        </OBanner>
         <AdvisorFleetPicker
           :key="previewQuery.dataUpdatedAt.value"
           v-model:ready="fleet"
@@ -113,54 +104,86 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :target="preview.target"
           :keys="{}"
         />
-        <OText v-if="fleet" variant="body" as="p">{{
-          t("telemetryAdvisor.rule.otherSenders")
-        }}</OText>
-        <ol
-          v-else
-          class="text-text-body flex list-decimal flex-col gap-1 ps-5 text-sm"
-          data-test="telemetry-advisor-merge-config-steps"
+        <OBanner
+          v-if="fleet"
+          variant="warning"
+          dense
+          data-test="telemetry-advisor-merge-config-gateway"
         >
-          <li>{{ t("telemetryAdvisor.merge.stepCopy", { placeholder: PLACEHOLDER }) }}</li>
-          <li>{{ t("telemetryAdvisor.merge.stepRestart") }}</li>
-          <li>
-            {{
-              t("telemetryAdvisor.merge.stepConfirm", {
-                button: t("telemetryAdvisor.rule.applied"),
-              })
-            }}
-          </li>
-        </ol>
-        <div class="flex items-center justify-between gap-2">
-          <OButton
-            variant="ghost"
-            size="sm"
-            :icon-left="yamlOpen ? 'expand-more' : 'chevron-right'"
-            :aria-expanded="yamlOpen"
-            data-test="telemetry-advisor-merge-config-yaml-toggle"
-            @click="yamlOpen = !yamlOpen"
+          {{ t("telemetryAdvisor.merge.gateway") }}
+          <a
+            :href="FLEET_GATEWAY_DOC_URL"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="text-text-link hover:text-text-link-hover underline"
+            >{{ t("telemetryAdvisor.merge.example") }}</a
           >
-            {{ t("telemetryAdvisor.merge.yaml") }}
-          </OButton>
-          <OButton
-            variant="outline"
-            size="sm"
-            icon-left="content-copy"
-            data-test="telemetry-advisor-merge-config-yaml-copy"
-            @click="copyToClipboard(yaml, t)"
+        </OBanner>
+        <template v-else>
+          <OBanner
+            v-for="note in preview.collector.notes"
+            :key="note"
+            variant="warning"
+            dense
+            data-test="telemetry-advisor-merge-config-note"
           >
-            {{ t("common.copy") }}
-          </OButton>
-        </div>
-        <OCodeBlock
-          v-if="yamlOpen"
-          :code="yaml"
-          lang="yaml"
-          padded
-          class="my-0!"
-          :toolbar="false"
-          data-test="telemetry-advisor-merge-config-snippet"
-        />
+            {{ raw(note) }}
+          </OBanner>
+          <ol
+            class="text-text-body flex list-decimal flex-col gap-1 ps-5 text-sm"
+            data-test="telemetry-advisor-merge-config-steps"
+          >
+            <li>{{ t("telemetryAdvisor.merge.stepCopy", { placeholder: PLACEHOLDER }) }}</li>
+            <li>{{ t("telemetryAdvisor.merge.stepRestart") }}</li>
+            <li>
+              {{ t("telemetryAdvisor.merge.stepAgents") }}
+              <a
+                :href="GATEWAY_DOC_URL"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="text-text-link hover:text-text-link-hover underline"
+                >{{ t("telemetryAdvisor.merge.example") }}</a
+              >
+            </li>
+            <li>
+              {{
+                t("telemetryAdvisor.merge.stepConfirm", {
+                  button: t("telemetryAdvisor.rule.applied"),
+                })
+              }}
+            </li>
+          </ol>
+          <div class="flex items-center justify-between gap-2">
+            <OButton
+              variant="ghost"
+              size="sm"
+              :icon-left="yamlOpen ? 'expand-more' : 'chevron-right'"
+              :aria-expanded="yamlOpen"
+              data-test="telemetry-advisor-merge-config-yaml-toggle"
+              @click="yamlOpen = !yamlOpen"
+            >
+              {{ t("telemetryAdvisor.merge.yaml") }}
+            </OButton>
+            <OButton
+              variant="outline"
+              size="sm"
+              icon-left="content-copy"
+              data-test="telemetry-advisor-merge-config-yaml-copy"
+              @click="copyToClipboard(yaml, t)"
+            >
+              {{ t("common.copy") }}
+            </OButton>
+          </div>
+          <OCodeBlock
+            v-if="yamlOpen"
+            :code="yaml"
+            lang="yaml"
+            padded
+            class="my-0!"
+            :toolbar="false"
+            data-test="telemetry-advisor-merge-config-snippet"
+          />
+        </template>
       </template>
     </template>
   </section>
@@ -186,6 +209,9 @@ import type { FleetReady, MergeStep } from "./useRuleSave";
 
 /** How the generated YAML marks what the user has to fill in. */
 const PLACEHOLDER = raw("<your …>");
+const CHARTS_URL = "https://github.com/openobserve/openobserve-helm-chart/blob/main/charts";
+const GATEWAY_DOC_URL = `${CHARTS_URL}/openobserve-collector/README.md#agent-metrics-through-the-gateway`;
+const FLEET_GATEWAY_DOC_URL = `${CHARTS_URL}/otel-fleet-collector/README.md#sending-agent-metrics-through-one-gateway`;
 
 const props = defineProps<{ stream: string; labels: string[] }>();
 /** What the drawer's footer offers. */

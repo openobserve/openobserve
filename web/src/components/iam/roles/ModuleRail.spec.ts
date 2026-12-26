@@ -346,7 +346,11 @@ describe("ModuleRail - collapsible groups", () => {
 
     await header(wrapper, "data").trigger("click");
     expect(item(wrapper, "logs").exists()).toBe(false);
-    expect(header(wrapper, "data").attributes("aria-expanded")).toBe("false");
+    expect(
+      wrapper
+        .find('[data-test="edit-role-module-rail-group-toggle-data"]')
+        .attributes("aria-expanded"),
+    ).toBe("false");
 
     await header(wrapper, "data").trigger("click");
     expect(item(wrapper, "logs").exists()).toBe(true);

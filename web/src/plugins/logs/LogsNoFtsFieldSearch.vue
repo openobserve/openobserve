@@ -97,6 +97,7 @@ onMounted(async () => {
 </script>
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only listens to keys bubbling from the controls inside, which hold the focus -->
   <div
     ref="container"
     class="border-border-default rounded-surface bg-surface-base mx-auto w-full max-w-168 border p-6 max-md:p-3"
