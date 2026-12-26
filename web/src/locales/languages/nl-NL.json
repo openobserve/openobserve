@@ -31604,8 +31604,8 @@
     "analysis": {
       "verdict": "Oordeel",
       "unconfirmed": "Nog niet bevestigd",
-      "lasted": "Duurde {count} min",
-      "soFar": "{count} min tot nu toe",
+      "lasted": "Duurde {duration}",
+      "soFar": "{duration} tot nu toe",
       "checked": "Wat ik heb gecontroleerd",
       "verdicts": {
         "confirmed": "Bevestigd",

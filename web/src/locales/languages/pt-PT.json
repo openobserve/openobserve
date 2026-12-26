@@ -31604,8 +31604,8 @@
     "analysis": {
       "verdict": "Veredito",
       "unconfirmed": "Ainda não confirmado",
-      "lasted": "Durou {count} min",
-      "soFar": "{count} min até agora",
+      "lasted": "Durou {duration}",
+      "soFar": "{duration} até agora",
       "checked": "O que verifiquei",
       "verdicts": {
         "confirmed": "Confirmado",

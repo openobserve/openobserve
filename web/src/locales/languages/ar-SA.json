@@ -31604,8 +31604,8 @@
     "analysis": {
       "verdict": "الحكم",
       "unconfirmed": "لم يتم التأكيد بعد",
-      "lasted": "استمر {count} د",
-      "soFar": "{count} د حتى الآن",
+      "lasted": "استمر {duration}",
+      "soFar": "{duration} حتى الآن",
       "checked": "ما تحققت منه",
       "verdicts": {
         "confirmed": "مؤكد",

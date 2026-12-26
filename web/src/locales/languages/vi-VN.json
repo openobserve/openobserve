@@ -31604,8 +31604,8 @@
     "analysis": {
       "verdict": "Kết luận",
       "unconfirmed": "Chưa được xác nhận",
-      "lasted": "Kéo dài {count} phút",
-      "soFar": "{count} phút cho đến nay",
+      "lasted": "Kéo dài {duration}",
+      "soFar": "{duration} cho đến nay",
       "checked": "Những gì tôi đã kiểm tra",
       "verdicts": {
         "confirmed": "Đã xác nhận",

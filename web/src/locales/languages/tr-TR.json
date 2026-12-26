@@ -31604,8 +31604,8 @@
     "analysis": {
       "verdict": "Karar",
       "unconfirmed": "Henüz doğrulanmadı",
-      "lasted": "{count} dk sürdü",
-      "soFar": "şu ana kadar {count} dk",
+      "lasted": "{duration} sürdü",
+      "soFar": "şu ana kadar {duration}",
       "checked": "Neleri kontrol ettim",
       "verdicts": {
         "confirmed": "Doğrulandı",

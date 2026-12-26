@@ -23,6 +23,7 @@ import autoobserve, {
   type AutoObserveIncidentItem,
   type AutoObserveIncidentList,
 } from "@/services/autoobserve";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import fixture from "./__fixtures__/autoobserveIncidents.json";
 import LiveIssues from "./LiveIssues.vue";
 
@@ -41,6 +42,7 @@ vi.mock("vue-router", async (importOriginal) => ({
 vi.mock("@/services/autoobserve", () => ({
   default: { coverage: vi.fn(), suggestions: vi.fn(), incidents: vi.fn() },
 }));
+vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: vi.fn() }));
 
 vi.stubGlobal(
   "ResizeObserver",
@@ -270,6 +272,78 @@ describe("LiveIssues", () => {
     await loaded();
     const drawer = w.findComponent({ name: "AutoObserveIssueDrawer" });
     expect(drawer.props("open")).toBe(true);
+  });
+
+  it("a link outside the range reads that one incident, and says so when it is gone or fails", async () => {
+    routeQuery.incident = "inc-old";
+    let broken = true;
+    api.mockImplementation(((_org: string, params: { incident_id?: string }) =>
+      params.incident_id?.startsWith("inc-down") && broken
+        ? Promise.reject(httpError(503))
+        : Promise.resolve(
+            params.incident_id === "inc-old" || params.incident_id?.startsWith("inc-down")
+              ? page([at(0, 900, params.incident_id)])
+              : page([at(4, 1)]),
+          )) as never);
+    const w = mountTable();
+    await loaded();
+    await flushPromises();
+    expect(api).toHaveBeenCalledWith("demo-org", { limit: 1, offset: 0, incident_id: "inc-old" });
+    expect(w.findComponent({ name: "AutoObserveIssueDrawer" }).props("open")).toBe(true);
+
+    routeQuery.incident = "inc-gone";
+    await flushPromises();
+    await flushPromises();
+    expect(routeQuery.incident).toBeUndefined();
+    expect(toast).toHaveBeenLastCalledWith({
+      message:
+        "That issue isn't available. It may have been deleted, or AutoObserve didn't open it.",
+    });
+
+    type FailedToast = {
+      message: string;
+      variant: string;
+      timeout: number;
+      action: { label: string; handler: () => void };
+      onDismiss: () => void;
+    };
+    const dismissed: string[] = [];
+    vi.mocked(toast).mockImplementation(
+      (o) => (() => dismissed.push(String((o as { message: string }).message))) as never,
+    );
+    const failedLink = async (id: string) => {
+      routeQuery.incident = id;
+      await flushPromises();
+      await flushPromises();
+      return (vi.mocked(toast).mock.lastCall as unknown as [FailedToast])[0];
+    };
+    const failed = await failedLink("inc-down");
+    expect(failed).toMatchObject({
+      message: "That issue couldn't be loaded.",
+      variant: "error",
+      timeout: 0,
+    });
+    expect(failed.action.label).toBe("Retry");
+    failed.action.handler();
+    await flushPromises();
+    const again = (vi.mocked(toast).mock.lastCall as unknown as [FailedToast])[0];
+    expect(again).not.toBe(failed);
+    expect(again).toMatchObject({ message: failed.message, timeout: 0 });
+    failed.onDismiss();
+    expect(routeQuery.incident).toBe("inc-down");
+    broken = false;
+    again.action.handler();
+    await flushPromises();
+    expect(w.findComponent({ name: "AutoObserveIssueDrawer" }).props("liveItem")?.incident.id).toBe(
+      "inc-down",
+    );
+    expect(dismissed).toEqual([failed.message, failed.message]);
+    again.onDismiss();
+    expect(routeQuery.incident).toBe("inc-down");
+
+    broken = true;
+    (await failedLink("inc-down-2")).onDismiss();
+    expect(routeQuery.incident).toBeUndefined();
   });
 
   it("the analysis badge of a run opens the drawer on its analysis tab", async () => {
@@ -571,6 +645,15 @@ describe("LiveIssues", () => {
       const w = mountTable();
       await flushPromises();
       expect(w.find(sel("priority-p1")).text()).toBe("P1");
+    });
+
+    it("an AutoObserve row carries no severity chip", async () => {
+      api.mockResolvedValue(page([at(4, 1)]));
+      const w = mountTable();
+      await loaded();
+      const tags = w.findAllComponents({ name: "OTag" });
+      expect(tags.length).toBeGreaterThan(0);
+      expect(tags.filter((tag) => tag.props("type") === "severity")).toHaveLength(0);
     });
 
     it("a failed load names the page's own noun", async () => {

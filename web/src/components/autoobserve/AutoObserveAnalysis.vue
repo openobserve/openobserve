@@ -521,7 +521,9 @@ const groupSame = (steps: TrailStep[]): TrailStep[] => {
     const shown = lanes.slice(0, TRAIL_NAMES);
     const more = lanes.length - shown.length;
     const names = new Intl.ListFormat(locale.value, { type: "conjunction" }).format(
-      more ? [...shown, String(t("autoobserve.issueLive.andMore", { count: more }, more))] : shown,
+      more
+        ? [...shown, String(t("autoobserveLive.suggestions.moreNames", { count: more }, more))]
+        : shown,
     );
     return { ...step, detail: raw(rest ? `${names} · ${rest}` : names) };
   });

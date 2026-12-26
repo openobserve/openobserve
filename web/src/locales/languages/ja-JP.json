@@ -31604,8 +31604,8 @@
     "analysis": {
       "verdict": "判定",
       "unconfirmed": "まだ確認されていません",
-      "lasted": "{count}分間継続",
-      "soFar": "これまで{count}分",
+      "lasted": "{duration}継続",
+      "soFar": "これまで{duration}",
       "checked": "確認した内容",
       "verdicts": {
         "confirmed": "確認済み",

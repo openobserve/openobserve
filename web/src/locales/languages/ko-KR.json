@@ -31604,8 +31604,8 @@
     "analysis": {
       "verdict": "판정",
       "unconfirmed": "아직 확인되지 않음",
-      "lasted": "{count}분 지속됨",
-      "soFar": "지금까지 {count}분",
+      "lasted": "{duration} 지속됨",
+      "soFar": "지금까지 {duration}",
       "checked": "확인한 항목",
       "verdicts": {
         "confirmed": "확인됨",

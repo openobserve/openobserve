@@ -1158,11 +1158,19 @@ describe("IncidentRCAAnalysis", () => {
     );
 
     it("a refused retry after failed analyses shows its reason and remedy", async () => {
+      const cause = "The AI provider didn't respond";
       await showPanel({
-        rca: rcaSummary({ state: "failed", current_run: rcaRun({ state: "failed" }) }),
+        rca: rcaSummary({
+          state: "failed",
+          current_run: rcaRun({ state: "failed" }),
+          summary: { failure: "provider_unavailable" },
+        }),
         incidentEvents: FAILED_EVENTS,
       });
-      expect(byTest(wrapper, "rca-failed-notice").exists()).toBe(true);
+      expect(byTest(wrapper, "rca-failed-notice").text()).toContain(cause);
+      await wrapper.setProps({ viewedRun: rcaRunItem({ state: "failed" }) });
+      expect(byTest(wrapper, "rca-failed-notice").text()).not.toContain(cause);
+      await wrapper.setProps({ viewedRun: null });
       await wrapper.setProps({
         refusal: {
           reason: "No AI credits remain.",
@@ -1214,7 +1222,7 @@ describe("IncidentRCAAnalysis", () => {
       expect(lines[0]).toContain("VPC rejected flows");
       expect(lines[1]).toMatch(/http\S+$/);
       expect(lines[2]).toMatch(/Run 1.*Root cause identified.*High confidence/);
-      expect(lines[3]).toContain("Page");
+      expect(lines[3]).toContain("page on-call");
       expect(lines[4]).toBe("Open finding (Likely): Admin ports exposed");
       expect(lines[5]).toContain("Feature-flag history");
       expect(lines[6]).toBe("Times in UTC");
@@ -1269,7 +1277,7 @@ describe("IncidentRCAAnalysis", () => {
       expect(byTest(wrapper, "rca-full-report-content").exists()).toBe(false);
       expect(byTest(wrapper, "rca-verdict-state").text()).toBe("Root cause identified");
       expect(byTest(wrapper, "rca-verdict-band").text()).toContain("High");
-      expect(byTest(wrapper, "rca-verdict-page").text()).toContain("Page");
+      expect(byTest(wrapper, "rca-verdict-page").text()).toContain("page on-call");
       expect(byTest(wrapper, "rca-fact-impact").get('[data-test="rca-fact-value"]').text()).toBe(
         "service=checkout-api",
       );

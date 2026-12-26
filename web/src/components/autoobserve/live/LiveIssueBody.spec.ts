@@ -419,6 +419,26 @@ describe("LiveIssueBody", () => {
       expect(w.find(sel("autoobserve-analysis-report")).exists()).toBe(false);
     });
 
+    it("a usual level still loading after 10 s stops holding the bars and says it is still coming", async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: NOW });
+      vol.streams.mockReturnValue(new Promise(() => {}));
+      const w = await mountBody(item(), "analysis");
+      for (const call of calls()) {
+        call[1].data(null, {
+          type: "search_response_hits",
+          content: { results: { hits: [{ t: iso(T0 - 900_000), n: 1200 }] } },
+        });
+        call[1].complete(null, {});
+      }
+      await flushPromises();
+      expect(w.find(sel("autoobserve-analysis-comparison-loading")).exists()).toBe(true);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(w.find(sel("autoobserve-analysis-comparison-loading")).exists()).toBe(false);
+      expect(w.get(sel("autoobserve-analysis-comparison-missing")).text()).toContain(
+        "Still reading",
+      );
+    });
+
     it("a 400 on the volumes is a red failure whose Retry asks again", async () => {
       const w = await mountBody(item(), "analysis");
       calls()[0][1].error(null, { content: { status: 400 } });

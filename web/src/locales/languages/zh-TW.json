@@ -31599,8 +31599,8 @@
     "analysis": {
       "verdict": "判定",
       "unconfirmed": "尚未確認",
-      "lasted": "持續 {count} 分鐘",
-      "soFar": "目前 {count} 分鐘",
+      "lasted": "持續 {duration}",
+      "soFar": "目前 {duration}",
       "checked": "我檢查了什麼",
       "verdicts": {
         "confirmed": "已確認",

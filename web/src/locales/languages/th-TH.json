@@ -31602,8 +31602,8 @@
     "analysis": {
       "verdict": "ข้อสรุป",
       "unconfirmed": "ยังไม่ยืนยัน",
-      "lasted": "กินเวลา {count} นาที",
-      "soFar": "{count} นาทีจนถึงขณะนี้",
+      "lasted": "กินเวลา {duration}",
+      "soFar": "{duration} จนถึงขณะนี้",
       "checked": "สิ่งที่ฉันตรวจสอบ",
       "verdicts": {
         "confirmed": "ยืนยันแล้ว",
