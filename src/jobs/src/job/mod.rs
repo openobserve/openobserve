@@ -55,7 +55,7 @@ mod db_monitoring;
 #[cfg(feature = "enterprise")]
 mod downtimes;
 mod file_list_dump;
-pub(crate) mod files;
+pub mod files;
 mod flatten_compactor;
 #[cfg(feature = "enterprise")]
 mod fleet_inventory;

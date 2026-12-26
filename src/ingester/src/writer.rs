@@ -277,6 +277,35 @@ pub async fn rotate_all() -> Result<()> {
     Ok(())
 }
 
+/// Like [rotate_all], but skips writers whose memtable has no rows.
+pub async fn rotate_non_empty() -> Result<()> {
+    for w in WRITERS.iter() {
+        let w = w.read().await;
+        for r in w.values() {
+            // the WAL lock comes first, so a concurrent rotation cannot freeze the same rows
+            let wal = r.wal.write().await;
+            if !r.memtable.read().await.is_empty() {
+                r.rotate_locked(wal).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Number of writers with accepted rows that are not frozen into an immutable yet.
+pub(crate) async fn writers_with_rows() -> usize {
+    let mut count = 0;
+    for w in WRITERS.iter() {
+        let w = w.read().await;
+        for r in w.values() {
+            if r.has_rows().await {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
 pub async fn flush_all() -> Result<()> {
     log::info!("[INGESTER:MEM] start flush all writers");
     for w in WRITERS.iter() {
@@ -404,6 +433,13 @@ impl Writer {
 
     pub fn is_channel_closed(&self) -> bool {
         self.write_queue.is_closed()
+    }
+
+    async fn has_rows(&self) -> bool {
+        // a row is in the queue, then in the WAL, then in the memtable
+        self.write_queue.capacity() < self.write_queue.max_capacity()
+            || self.wal.read().await.size().0 > wal::FILE_TYPE_IDENTIFIER_LEN
+            || !self.memtable.read().await.is_empty()
     }
 
     // check_ttl is used to check if the memtable has expired
@@ -834,6 +870,29 @@ mod tests {
             .await
             .write(schema, entry, batch)
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_rotate_non_empty_freezes_late_rows_and_keeps_the_writer() {
+        let (org, stream) = ("late_rows_org", "late_rows_stream");
+        let writer = get_writer(0, org, "logs", stream).await;
+        let empty_wal = writer.wal.read().await.path().clone();
+        assert!(!writer.has_rows().await);
+        rotate_non_empty().await.unwrap();
+        assert_eq!(*writer.wal.read().await.path(), empty_wal);
+
+        writer.wal.write().await.write(b"row").unwrap();
+        assert!(writer.has_rows().await, "a row only in the WAL is seen");
+        write_ts(&writer, org, stream, vec![100]).await;
+        rotate_non_empty().await.unwrap();
+        assert!(!writer.has_rows().await);
+        assert!(!writer.is_channel_closed());
+        assert!(IMMUTABLES.write().await.swap_remove(&empty_wal).is_some());
+
+        WRITERS[writer.idx].write().await.remove(&writer.key);
+        let new_wal = writer.wal.read().await.path().clone();
+        let _ = std::fs::remove_file(empty_wal);
+        let _ = std::fs::remove_file(new_wal);
     }
 
     #[tokio::test]

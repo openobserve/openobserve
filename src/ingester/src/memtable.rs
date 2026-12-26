@@ -60,6 +60,10 @@ impl MemTable {
         self.id
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.streams.is_empty()
+    }
+
     pub(crate) fn write(
         &mut self,
         schema: Arc<Schema>,

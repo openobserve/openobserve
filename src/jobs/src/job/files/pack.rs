@@ -25,7 +25,7 @@ use arrow_schema::Schema;
 use bytes::Bytes;
 use chrono::Duration;
 use config::{
-    FileFormat, cluster, get_config,
+    FileFormat, get_config,
     meta::stream::{FileMeta, StreamType},
     metrics,
     utils::{parquet::generate_filename_with_time_range, time::now_micros},
@@ -43,14 +43,11 @@ use infra::{
     },
     storage,
 };
-use ingester::{PackSegment, PendingStreamStats};
+use ingester::{PROCESSING_STREAMS, PackSegment, PendingStreamStats};
 use schema::generate_schema_for_defined_schema_fields;
 use search::merge::{self, MergeMode, MergeOutput, MergedFile};
 use tantivy_utils::index_builder::{TantivyIndexOptions, create_tantivy_index};
-use tokio::sync::{Mutex, RwLock};
-
-static PROCESSING_STREAMS: std::sync::LazyLock<RwLock<HashSet<String>>> =
-    std::sync::LazyLock::new(|| RwLock::new(HashSet::new()));
+use tokio::sync::Mutex;
 
 pub async fn run() -> Result<(), anyhow::Error> {
     let cfg = get_config();
@@ -81,27 +78,7 @@ pub async fn run() -> Result<(), anyhow::Error> {
         });
     }
 
-    #[cfg(feature = "enterprise")]
-    let mut drain_backoff_ms = 50u64; // Start with 50ms backoff
-    loop {
-        #[cfg(feature = "enterprise")]
-        let is_draining = o2_enterprise::enterprise::drain::is_draining();
-        #[cfg(not(feature = "enterprise"))]
-        let is_draining = false;
-
-        if !is_draining {
-            // Normal operation: sleep between snapshots
-            if cluster::is_offline() {
-                break;
-            }
-            tokio::time::sleep(tokio::time::Duration::from_secs(
-                get_config().limit.file_push_interval,
-            ))
-            .await;
-        } else {
-            log::info!("[INGESTER:PACK:JOB] Draining mode active, processing segments immediately");
-        }
-
+    while super::wait_next_round().await {
         // check if db is available, skip this iteration to avoid generating
         // orphaned files in object store when db is down
         if let Err(e) = infra::file_list::health_check().await {
@@ -111,6 +88,7 @@ pub async fn run() -> Result<(), anyhow::Error> {
             continue;
         }
 
+        let is_draining = super::is_draining();
         let pending = ingester::get_pending_stream_stats().await;
         let cfg = get_config();
         for ps in pending.into_iter() {
@@ -129,23 +107,6 @@ pub async fn run() -> Result<(), anyhow::Error> {
             if let Err(e) = tx.send(ps).await {
                 log::error!("[INGESTER:PACK:JOB] error sending stream to move: {e}");
             }
-        }
-
-        #[cfg(feature = "enterprise")]
-        if is_draining {
-            // If draining and no more segments to process, we can exit
-            let (pending_streams, _) = ingester::get_segment_index_stats().await;
-            let processing_count = PROCESSING_STREAMS.read().await.len();
-            if pending_streams == 0 && processing_count == 0 {
-                log::info!(
-                    "[INGESTER:PACK:JOB] Draining complete, all pack segments uploaded to S3"
-                );
-                break;
-            }
-            // Backoff to avoid tight loop while draining
-            tokio::time::sleep(tokio::time::Duration::from_millis(drain_backoff_ms)).await;
-            // Exponential backoff up to 1 second
-            drain_backoff_ms = (drain_backoff_ms * 2).min(1000);
         }
     }
     log::info!("[INGESTER:PACK:JOB] job::files::pack is stopped");

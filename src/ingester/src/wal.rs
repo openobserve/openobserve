@@ -15,8 +15,8 @@
 
 use std::{
     fs::{File, create_dir_all},
-    io::{BufRead, BufReader},
-    path::PathBuf,
+    io::{BufRead, BufReader, ErrorKind},
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -325,6 +325,46 @@ pub(crate) async fn wal_scan_files(
         .await)
 }
 
+/// Like [wal_scan_files], but a directory that cannot be read is an error instead of no files.
+pub(crate) async fn list_files(root_dir: PathBuf, ext: &str) -> Result<Vec<PathBuf>> {
+    let mut entries = WalkDir::new(&root_dir);
+    let mut files = Vec::new();
+    while let Some(entry) = entries.next().await {
+        match entry {
+            Ok(entry) => {
+                let path = entry.path();
+                // a partition directory can be named like `file=a.parquet`
+                if path.extension().is_some_and(|e| e == ext) && path.is_file() {
+                    files.push(path);
+                }
+            }
+            // uploads delete files and directories during the walk
+            Err(e) if e.io().is_some_and(|e| e.kind() == ErrorKind::NotFound) => {}
+            Err(e) => {
+                return Err(Error::ReadFileError {
+                    path: e.path().unwrap_or(&root_dir).to_path_buf(),
+                    source: e.into(),
+                });
+            }
+        }
+    }
+    Ok(files)
+}
+
+pub(crate) async fn count_wal_files_with_rows(wal_dir: PathBuf) -> Result<usize> {
+    let files = list_files(wal_dir, "wal").await?;
+    Ok(files.iter().filter(|f| wal_file_has_rows(f)).count())
+}
+
+/// Whether a WAL file holds an entry; one that cannot be read may hold rows and counts too.
+fn wal_file_has_rows(path: &Path) -> bool {
+    match wal::Reader::from_path(path).and_then(|mut r| r.read_entry()) {
+        Ok(entry) => entry.is_some(),
+        Err(wal::Error::FileOpen { source, .. }) => source.kind() != ErrorKind::NotFound,
+        Err(_) => true,
+    }
+}
+
 /// Oldest min_ts parsed from the `.parquet` file names under `dir`; the files are never opened.
 pub(crate) async fn parquet_files_min_ts(dir: PathBuf) -> Option<i64> {
     // a .par file stays in IMMUTABLES until its rename, so only a .parquet can be the sole copy
@@ -419,6 +459,51 @@ mod tests {
             parquet_files_min_ts(dir.path().to_path_buf()).await,
             Some(1760500000000000)
         );
+    }
+
+    #[tokio::test]
+    async fn test_list_files_counts_files_only_and_fails_on_an_unreadable_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("files");
+        assert!(
+            list_files(root.clone(), "parquet")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        let partition = root.join("default/logs/app/0/2026/12/26/08/hash/file=a.parquet");
+        std::fs::create_dir_all(&partition).unwrap();
+        for name in ["1.parquet", "2.parquet", "3.par"] {
+            std::fs::write(partition.join(name), b"data").unwrap();
+        }
+        let files = list_files(root.clone(), "parquet").await.unwrap();
+        assert_eq!(files.len(), 2);
+
+        let not_a_dir = partition.join("1.parquet");
+        assert!(list_files(not_a_dir, "parquet").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_count_wal_files_with_rows_skips_files_without_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let new_wal = |id: &str| {
+            let path = wal::build_file_path(dir.path(), "default", "logs", id.to_string());
+            wal::Writer::new(path, 1024, 1024, None).unwrap().0
+        };
+        let count = || count_wal_files_with_rows(dir.path().to_path_buf());
+
+        let _empty = new_wal("1");
+        assert_eq!(count().await.unwrap(), 0);
+
+        let mut with_rows = new_wal("2");
+        with_rows.write(b"row").unwrap();
+        with_rows.sync().unwrap();
+        assert_eq!(count().await.unwrap(), 1);
+
+        // a file that is no WAL cannot be proven empty
+        std::fs::write(dir.path().join("3.wal"), b"not a wal file, but data").unwrap();
+        assert_eq!(count().await.unwrap(), 2);
     }
 
     #[tokio::test]
