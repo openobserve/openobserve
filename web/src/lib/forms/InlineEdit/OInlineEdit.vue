@@ -63,6 +63,10 @@ const editRootEl = ref<HTMLElement | null>(null);
 
 const displayValue = computed(() => (props.modelValue ?? "").trim());
 const isEmpty = computed(() => displayValue.value === "");
+// The trigger shows the value, so its name must hold it for speech input to match (WCAG 2.5.3).
+const triggerLabel = computed(() =>
+  [props.ariaLabel, displayValue.value || props.placeholder].filter(Boolean).join(": "),
+);
 const isDisabled = useLockedDisabled(() => props.disabled);
 const canEdit = computed(() => !isDisabled.value && !props.readonly);
 
@@ -340,7 +344,7 @@ defineExpose({ focus: startEdit });
         ref="triggerRef"
         type="button"
         :disabled="isDisabled"
-        :aria-label="ariaLabel"
+        :aria-label="triggerLabel"
         :data-test="dataTest ? `${dataTest}-trigger` : undefined"
         data-inline-edit-trigger
         :class="[
