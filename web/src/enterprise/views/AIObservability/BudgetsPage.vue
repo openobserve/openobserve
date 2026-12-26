@@ -323,17 +323,21 @@ import {
   budgetMissingField,
   budgetNameTaken,
   budgetReading,
+  budgetReads,
   budgetSql,
   budgetSummarySql,
   formatBudgetUsd,
   isEach,
   isLegacyBudgetAlert,
   mergeLegacyBudgets,
+  sharedBudgetRows,
+  sharedBudgetSql,
   spendError,
   type BudgetDef,
   type BudgetReading,
   type BudgetRow,
   type BudgetScope,
+  type SpendError,
 } from "@/utils/alerts/aiBudgets";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 
@@ -538,27 +542,65 @@ async function folderId(create: boolean): Promise<string | null> {
 }
 
 let reloadSeq = 0;
+
+/** A failed read is an unknown spend, never $0 "under". */
+const readSpend = (
+  sql: string,
+  b: BudgetDef,
+  now: number,
+  opts: { rejectIncomplete?: boolean } = {},
+): Promise<BudgetRow[] | SpendError> =>
+  spendQuery
+    .executeQuery(sql, now - PERIOD_MINUTES[b.period] * 60_000_000, now, "traces", opts)
+    .then((hits) => hits as BudgetRow[], spendError);
+
+/** `live` is false once a newer load, Cancel or another organization replaced this one. */
+async function readSpends(defs: Def[], now: number, live: () => boolean) {
+  const spends = new Map<Def, BudgetRow[] | SpendError>();
+  const readAlone = async (b: Def) => {
+    spends.set(b, await readSpend(isEach(b.scope) ? budgetSummarySql(b) : budgetSql(b), b, now));
+  };
+  await Promise.all(
+    budgetReads(defs).map(async (group) => {
+      if (group.length === 1) return readAlone(group[0]);
+      const read = await readSpend(sharedBudgetSql(group), group[0], now, {
+        rejectIncomplete: true,
+      });
+      if (read === "forbidden") return group.forEach((b) => spends.set(b, read));
+      const shared = read === "failed" ? null : sharedBudgetRows(group, read);
+      if (shared) return group.forEach((b, i) => spends.set(b, [shared[i]]));
+      // One budget can fail them all (its column is missing, say), so each is then read alone.
+      if (live()) await Promise.all(group.map(readAlone));
+    }),
+  );
+  return spends;
+}
+
 async function reload() {
   const mine = ++reloadSeq;
+  const orgId = org();
+  const live = () => mine === reloadSeq && org() === orgId;
   await loadScope(timeRange.value.startTime, timeRange.value.endTime);
-  if (mine !== reloadSeq) return;
+  if (!live()) return;
   streamsLoaded.value = true;
   loading.value = true;
   forbidden.value = false;
   try {
     const id = await folderId(false);
+    if (!live()) return;
     budgetFolder.value = id;
     const list = id
-      ? ((await alertsService.listByFolderId(1, 500, "name", false, "", org(), id)).data?.list ??
+      ? ((await alertsService.listByFolderId(1, 500, "name", false, "", orgId, id)).data?.list ??
         [])
       : [];
+    if (!live()) return;
     const defs = mergeLegacyBudgets(
       (
         await Promise.all(
           list.map((a: { alert_id?: string; id?: string }) => {
             const alertId = String(a.alert_id ?? a.id);
             return alertsService
-              .get_by_alert_id(org(), alertId, id)
+              .get_by_alert_id(orgId, alertId, id)
               .then((r): Def | null => {
                 const def = budgetFromAlert(r.data);
                 return (
@@ -577,25 +619,17 @@ async function reload() {
         )
       ).filter((d): d is Def => !!d),
     );
+    if (!live()) return;
     const now = Date.now() * 1000;
-    // A failed read is an unknown spend, never $0 "under".
-    const read = await Promise.all(
-      defs.map(async (b) => {
-        const result = await spendQuery
-          .executeQuery(
-            isEach(b.scope) ? budgetSummarySql(b) : budgetSql(b),
-            now - PERIOD_MINUTES[b.period] * 60_000_000,
-            now,
-          )
-          .then((hits) => hits as BudgetRow[], spendError);
-        return { ...b, ...budgetReading(b, result) };
-      }),
-    );
-    if (mine !== reloadSeq) return;
-    rows.value = read;
-    await loadUnpriced(now, mine);
+    const unpriced = readUnpriced(now, live);
+    const spends = await readSpends(defs, now, live);
+    if (!live()) return;
+    rows.value = defs.map((b) => ({ ...b, ...budgetReading(b, spends.get(b) ?? "failed") }));
+    // Read beside the spend but shown after it, so the warning never precedes the budgets it is about.
+    const showUnpriced = await unpriced;
+    if (live()) showUnpriced?.();
   } catch (e) {
-    if (mine !== reloadSeq) return;
+    if (!live()) return;
     // Budgets live in an alert folder: without access to it there is nothing to list or create.
     const denied = forbiddenState(e);
     if (!denied) throw e;
@@ -617,19 +651,16 @@ function cancel() {
 }
 onBeforeUnmount(cancel);
 
-// Budgets count priced calls only: name what is missing this month. The last count stays until a new one lands.
-async function loadUnpriced(now: number, mine: number) {
-  if (!stream.value) {
+/** Budgets count priced calls only: names what is missing this month. Returns how to show it; the last count stays until then. */
+async function readUnpriced(now: number, live: () => boolean): Promise<(() => void) | null> {
+  const clear = () => {
     unpricedTraces.value = 0;
-    return;
-  }
+  };
+  if (!stream.value) return clear;
   const start = now - PERIOD_MINUTES.month * 60_000_000;
   const schema = await getStream(stream.value, "traces", true).catch(() => null);
-  if (mine !== reloadSeq) return;
-  if (!(schema?.schema ?? []).some((f: any) => f.name === "gen_ai_usage_cost_status")) {
-    unpricedTraces.value = 0;
-    return;
-  }
+  if (!live()) return null;
+  if (!(schema?.schema ?? []).some((f: any) => f.name === "gen_ai_usage_cost_status")) return clear;
   const hits = (await spendQuery
     .executeQuery(
       `SELECT COUNT(*) AS n FROM "${stream.value}" WHERE gen_ai_usage_cost_status = 'unpriced'`,
@@ -637,9 +668,10 @@ async function loadUnpriced(now: number, mine: number) {
       now,
     )
     .catch(() => [])) as any[];
-  if (mine !== reloadSeq) return;
-  unpricedWindow.value = { start, end: now };
-  unpricedTraces.value = Number(hits[0]?.n) || 0;
+  return () => {
+    unpricedWindow.value = { start, end: now };
+    unpricedTraces.value = Number(hits[0]?.n) || 0;
+  };
 }
 
 async function openNew() {

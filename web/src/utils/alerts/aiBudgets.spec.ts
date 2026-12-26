@@ -15,12 +15,14 @@
 
 import { describe, it, expect } from "vitest";
 import {
+  MAX_SHARED_BUDGETS,
   budgetAlertPayload,
   budgetAlertUpdate,
   budgetFromAlert,
   budgetMissingField,
   budgetNameTaken,
   budgetReading,
+  budgetReads,
   budgetSpend,
   budgetSql,
   budgetSummarySql,
@@ -28,6 +30,8 @@ import {
   budgetState,
   isLegacyBudgetAlert,
   mergeLegacyBudgets,
+  sharedBudgetRows,
+  sharedBudgetSql,
   spendError,
   warningValue,
   type BudgetDef,
@@ -303,5 +307,103 @@ describe("budgets", () => {
     );
     expect(monthly.trigger_condition.period).toBe(43200);
     expect(monthly.destinations).toEqual(["pager"]);
+  });
+});
+
+describe("shared budget reads", () => {
+  const b = (
+    scope: BudgetDef["scope"],
+    value: string,
+    over: Partial<BudgetDef> = {},
+  ): BudgetDef => ({
+    ...feature,
+    name: `${scope} ${value}`,
+    scope,
+    value,
+    ...over,
+  });
+
+  it("puts whole-trace budgets of one stream and window in one read, models in another", () => {
+    const agent = b("agent", "bot");
+    const model = b("model", "m1");
+    const user = b("oneUser", "u1");
+    const model2 = b("model", "m2");
+    expect(budgetReads([agent, model, feature, user, model2])).toEqual([
+      [agent, feature, user],
+      [model, model2],
+    ]);
+  });
+
+  it("never mixes streams or windows, and leaves per-key budgets alone", () => {
+    const list = [
+      b("agent", "bot"),
+      b("agent", "bot", { stream: "other" }),
+      b("agent", "bot", { period: "month" }),
+      b("user", ""),
+      b("user", ""),
+      b("session", "", { period: "hour" }),
+    ];
+    expect(budgetReads(list)).toEqual(list.map((x) => [x]));
+  });
+
+  it("splits a long list and loses no budget", () => {
+    const list = Array.from({ length: MAX_SHARED_BUDGETS + 2 }, (_, i) => b("agent", `a${i}`));
+    const reads = budgetReads(list);
+    expect(reads.map((r) => r.length)).toEqual([MAX_SHARED_BUDGETS, 2]);
+    expect(reads.flat()).toEqual(list);
+  });
+
+  it("sums each budget's own traces in one scan, with its own column and quoted value", () => {
+    const sql = sharedBudgetSql([b("agent", "o'k"), feature]);
+    expect(sql.match(/FROM "default"/g)).toHaveLength(1);
+    expect(sql).toContain("COALESCE(SUM(CASE WHEN in_0 THEN cost END), 0) AS spent_0");
+    expect(sql).toContain("BOOL_OR(gen_ai_agent_name = 'o''k') AS in_0");
+    expect(sql).toContain("BOOL_OR(feature_name = 'deep-research') AS in_1");
+    // The trace's cost and the skipped spans are budgetSql's.
+    expect(sql).toContain(`${traceUsageSum("gen_ai_usage_cost")} AS cost`);
+    expect(sql).toContain(
+      "WHERE (gen_ai_usage_cost IS NOT NULL OR gen_ai_agent_name = 'o''k' OR feature_name = 'deep-research') AND trace_id IS NOT NULL GROUP BY trace_id",
+    );
+  });
+
+  it("sums a model's LLM calls only, as its own query does", () => {
+    const sql = sharedBudgetSql([b("model", "m1"), b("model", "m2")]);
+    expect(sql).not.toContain("GROUP BY");
+    expect(sql).toContain("gen_ai_operation_name IN ('chat'");
+    expect(sql).toContain(
+      "THEN CASE WHEN gen_ai_response_model = 'm2' THEN gen_ai_usage_cost END ELSE 0 END), 0) AS spent_1",
+    );
+    expect(sql).toContain("WHERE gen_ai_response_model = 'm1' OR gen_ai_response_model = 'm2'");
+  });
+
+  it.each([
+    ["no row", []],
+    [
+      "two rows",
+      [
+        { spent_0: 1, spent_1: 2 },
+        { spent_0: 1, spent_1: 2 },
+      ],
+    ],
+    ["a missing column", [{ spent_0: 1 }]],
+    ["a null", [{ spent_0: 1, spent_1: null }]],
+    ["a null row", [null]],
+    ["a text", [{ spent_0: 1, spent_1: "2" }]],
+  ])("takes %s for no reading, not for a zero", (_, hits) => {
+    expect(sharedBudgetRows([feature, feature], hits)).toBeNull();
+  });
+
+  it("keeps the states at the thresholds of a shared row's amounts", () => {
+    const amounts = [0, 7.999999, 8, 9.999999, 10];
+    const group = amounts.map((_, i) => b("agent", `a${i}`, { limitUsd: 10 }));
+    const row = Object.fromEntries(amounts.map((spent, i) => [`spent_${i}`, spent]));
+    const rows = sharedBudgetRows(group, [row])!;
+    expect(rows.map((r, i) => budgetReading(group[i], [r]).state)).toEqual([
+      "under",
+      "under",
+      "warning",
+      "warning",
+      "over",
+    ]);
   });
 });
