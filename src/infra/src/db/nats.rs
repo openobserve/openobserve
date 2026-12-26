@@ -1445,10 +1445,10 @@ mod tests {
 
     #[tokio::test]
     async fn native_keys_listing_ends_when_the_remaining_entries_are_gone() {
-        if std::env::var("O2_TEST_NATS_URL").is_err() {
+        let Ok(url) = std::env::var("O2_TEST_NATS_URL") else {
             return;
-        }
-        let jetstream = jetstream::new(get_nats_client().await.clone());
+        };
+        let jetstream = jetstream::new(async_nats::connect(url).await.unwrap());
         let bucket = format!("o2_test_keys_{}", ider::generate());
         let kv = jetstream
             .create_key_value(jetstream::kv::Config {
@@ -1473,9 +1473,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(consumer.cached_info().num_pending, 2);
-        while has_entry_after(&kv, 0).await.unwrap() {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+        let expiry = async {
+            while kv.stream.get_info().await.unwrap().state.messages > 0 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(30), expiry)
+            .await
+            .expect("the entries never expire");
         let listing = read_keys(&kv, consumer, "/");
         let listed = tokio::time::timeout(Duration::from_secs(30), listing).await;
         jetstream.delete_key_value(&bucket).await.unwrap();
