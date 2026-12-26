@@ -129,11 +129,21 @@ watch(
 );
 onBeforeUnmount(() => expansionObserver?.disconnect());
 
+// `!bg-x` or `bg-x!`, behind any variants such as `hover:` or `dark:`.
+const IMPORTANT_BG = /^(?:\S+:)?(?:!bg-\S+|bg-\S+!)$/;
+
 const rowClass = computed(() => {
-  if (typeof props.rowClassFn === "function") {
-    return props.rowClassFn(props.row.original);
-  }
-  return props.rowClassFn ?? "";
+  const classes =
+    typeof props.rowClassFn === "function"
+      ? props.rowClassFn(props.row.original)
+      : props.rowClassFn;
+  if (!classes) return "";
+  if (!props.isRowSelected && !props.isActive) return classes;
+  // An important wash would outrank the selected background and hide the selection.
+  return classes
+    .split(/\s+/)
+    .filter((token) => !IMPORTANT_BG.test(token))
+    .join(" ");
 });
 
 const rowStyle = computed(() => {

@@ -16,10 +16,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
 
-vi.mock("vue-i18n", () => ({
-  useI18n: vi.fn(() => ({ t: (key: string) => key })),
+vi.mock("vuex", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vuex")>()),
+  useStore: () => ({ state: { selectedOrganization: { identifier: "acme" } } }),
 }));
 
+import i18n from "@/locales";
 import AgentSetupDrawer from "./AgentSetupDrawer.vue";
 
 // ── Stubs ───────────────────────────────────────────────────────────────────
@@ -47,7 +49,14 @@ const OButtonStub = {
 
 const OTagStub = { name: "OTag", template: "<span><slot /></span>" };
 
+const RouterLinkStub = {
+  name: "RouterLink",
+  props: ["to"],
+  template: "<a><slot /></a>",
+};
+
 const STUBS = {
+  RouterLink: RouterLinkStub,
   ODrawer: ODrawerStub,
   OInput: OInputStub,
   OButton: OButtonStub,
@@ -66,7 +75,7 @@ const BASE_PROPS = {
 function mountDrawer(props: Record<string, unknown> = {}) {
   return mount(AgentSetupDrawer, {
     props: { ...BASE_PROPS, ...props },
-    global: { stubs: STUBS },
+    global: { plugins: [i18n], stubs: STUBS },
   }) as VueWrapper;
 }
 
@@ -147,6 +156,85 @@ describe("AgentSetupDrawer", () => {
       await selectTab(wrapper, "synthetics-agent-setup-type-tabs", "browser");
       expect(command(wrapper)).toContain("--platform=docker");
       expect(command(wrapper)).not.toContain("--platform=linux");
+    });
+  });
+
+  describe("quoting", () => {
+    const NAME = `Bob's "$(id)" \u2019x\u2019`;
+
+    it("should single-quote the names for bash", () => {
+      wrapper = mountDrawer({ locationName: NAME, agentName: "a'b $HOME" });
+
+      expect(command(wrapper)).toContain(
+        `--location='Bob'\\''s "$(id)" \u2019x\u2019' \\\n  --agent-name='a'\\''b $HOME'`,
+      );
+    });
+
+    it("should single-quote the names for PowerShell, doubling straight and curly quotes", async () => {
+      wrapper = mountDrawer({ locationName: NAME, agentName: "a'b $HOME" });
+      await selectTab(wrapper, "synthetics-agent-setup-platform-tabs", "windows");
+
+      expect(command(wrapper)).toContain(
+        `-Location 'Bob''s "$(id)" \u2019\u2019x\u2019\u2019' \`\n  -AgentName 'a''b $HOME'`,
+      );
+    });
+
+    it("should keep readable quoted placeholders when the values are blank", async () => {
+      wrapper = mountDrawer({ locationName: "  ", token: null, org: null });
+      expect(command(wrapper)).toContain("--location='<location-name>'");
+      expect(command(wrapper)).toContain("--token='<o2syn-token>'");
+      expect(command(wrapper)).toContain("--org='<org>'");
+
+      await selectTab(wrapper, "synthetics-agent-setup-platform-tabs", "windows");
+      expect(command(wrapper)).toContain("-Location '<location-name>'");
+    });
+  });
+
+  describe("token hint", () => {
+    const HINT = '[data-test="synthetics-agent-setup-token-hint"]';
+    const LINK = '[data-test="synthetics-agent-setup-tokens-link"]';
+
+    const expectHint = () => {
+      expect(wrapper.findAll(HINT)).toHaveLength(1);
+      expect(wrapper.find(HINT).text()).toContain("<o2syn-token>");
+      expect(wrapper.find(LINK).text()).toBe("Synthetics Tokens");
+      expect(wrapper.findComponent(LINK).props("to")).toEqual({
+        name: "syntheticsTokens",
+        query: { org_identifier: "acme" },
+      });
+    };
+
+    it("should link the Synthetics Tokens page when no token is available", () => {
+      wrapper = mountDrawer({ token: null });
+
+      expectHint();
+    });
+
+    it("should show the same hint under a fallback command that holds the placeholder", () => {
+      wrapper = mountDrawer({
+        scriptUrl: null,
+        token: null,
+        install: "docker run -e AGENT_TOKEN=<o2syn-token> agent",
+      });
+
+      expect(command(wrapper)).toContain("docker run");
+      expectHint();
+    });
+
+    it("should not show the hint under a fallback command that holds a real token", () => {
+      wrapper = mountDrawer({
+        scriptUrl: null,
+        token: null,
+        install: "docker run -e AGENT_TOKEN=o2syn_test agent",
+      });
+
+      expect(wrapper.find(HINT).exists()).toBe(false);
+    });
+
+    it("should not show the hint when a token is present", () => {
+      wrapper = mountDrawer();
+
+      expect(wrapper.find(HINT).exists()).toBe(false);
     });
   });
 });

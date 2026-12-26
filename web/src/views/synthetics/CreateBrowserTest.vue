@@ -2050,7 +2050,7 @@ function onClearResults() {
       </template>
     </template>
     <!-- ── Gate phase: URL + name ── -->
-    <main v-if="phase === 'gate'" class="flex flex-1 flex-col items-center justify-center">
+    <div v-if="phase === 'gate'" class="flex flex-1 flex-col items-center justify-center">
       <div class="mx-auto w-full max-w-[48rem] px-4 py-4">
         <div class="mb-6 flex justify-center">
           <EmptyBrowserCheck :width="140" />
@@ -2131,10 +2131,10 @@ function onClearResults() {
           {{ t("synthetics.createBrowserTest.gateFooter") }}
         </small>
       </div>
-    </main>
+    </div>
 
     <!-- ── Extension setup phase (only when extension not yet installed) ── -->
-    <main
+    <div
       v-else-if="phase === 'extension-setup'"
       class="flex flex-1 flex-col items-center justify-center"
     >
@@ -2186,7 +2186,7 @@ function onClearResults() {
           </OButton>
         </div>
       </div>
-    </main>
+    </div>
 
     <!-- ── Editor phase ── -->
     <template v-else>

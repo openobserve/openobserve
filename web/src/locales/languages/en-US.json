@@ -32,6 +32,9 @@
       "floatingDocs": {
         "ariaLabel": "No items yet"
       },
+      "function": {
+        "ariaLabel": "Nothing created yet"
+      },
       "waveBars": {
         "ariaLabel": "Waiting for a signal"
       },
@@ -24011,12 +24014,12 @@
     "createBrowserTest": {
       "buildManually": "Build manually",
       "continue": "Continue",
-      "gateDescription": "Tell us where to start -- you'll record the journey next. Everything else (schedule, alerts, RUM) gets set up after.",
+      "gateDescription": "Tell us where to start — you'll record the journey next. Everything else (schedule, alerts, RUM) gets set up after.",
       "gateFooter": "This is all we need to start. After recording you can replay it here, then save to configure schedule, alerts and more.",
       "loadFailed": "Failed to load check configuration.",
       "loadFailedTitle": "Failed to load",
       "loading": "Loading check…",
-      "nameHint": "Auto-filled from the page -- edit if you like.",
+      "nameHint": "Auto-filled from the page — edit if you like.",
       "newBrowserCheck": "New browser check",
       "setupConnectAlt": "click {name} in the {icon} {menu} menu or",
       "setupConnectDescription": "One quick refresh lets the recorder attach to this page.",
@@ -24025,7 +24028,7 @@
       "setupConnectTitle": "Connect the recorder to this tab",
       "setupConnectWaiting": "Waiting for the recorder — this flips to {connected} by itself.",
       "setupCtaLocked": "{action} — finish the tasks above first",
-      "setupDescription": "We'll open {url} in a fresh incognito tab and capture your clicks and inputs -- no code.",
+      "setupDescription": "We'll open {url} in a fresh incognito tab and capture your clicks and inputs — no code.",
       "setupDetectedAuto": "Detected automatically",
       "setupHintConnect": "{action} unlocks once the recorder connects to this tab.",
       "setupHintIncognito": "Confirm {setting} (task 2) to keep going.",
@@ -24047,7 +24050,7 @@
       "setupOpenRecord": "Open & Record",
       "setupProgress": "{done} of {total} done",
       "setupRecorder": "Set up the recorder",
-      "setupSkip": "Skip -- I'll build the steps manually",
+      "setupSkip": "Skip — I'll build the steps manually",
       "setupSubtitleRecord": "3 things to do before your first recording — takes about a minute.",
       "setupSubtitleReplay": "3 things to do before your first replay — takes about a minute.",
       "setupUndo": "Undo",
@@ -25183,6 +25186,7 @@
         "step3Title": "Assign to checks",
         "step3Body": "Select this location when creating or editing any check. Checks will run from your own infrastructure.",
         "noToken": "Could not load the setup command — check your permissions and retry.",
+        "tokenHint": "Replace {placeholder} with a token from the {page} page in IAM.",
         "locationNameLabel": "Location name",
         "locationNamePlaceholder": "Corp HQ",
         "typeTitle": "What this agent runs",
