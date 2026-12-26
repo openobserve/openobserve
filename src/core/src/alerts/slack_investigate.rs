@@ -220,6 +220,9 @@ async fn rca_running(org_id: &str, alert_id: &str, firing_started_at: i64) -> bo
     if enterprise::alert_verdict_since(org_id, alert_id, firing_started_at)
         .await
         .is_some()
+        || enterprise::reuse_verdict_since(org_id, alert_id, firing_started_at)
+            .await
+            .is_some()
     {
         return true;
     }
@@ -396,6 +399,7 @@ mod enterprise {
             mode: RunMode::Fresh,
             context: rca_service::rca_context_json(&context),
             session_id: None,
+            reuse_key: None,
         };
         let prompt = RcaPrompt::Initial {
             trigger: RunTrigger::Manual,
@@ -444,6 +448,9 @@ mod enterprise {
             }
         }
         if let Some(verdict) = alert_verdict_since(org_id, alert_id, firing_started_at).await {
+            return Some(verdict);
+        }
+        if let Some(verdict) = reuse_verdict_since(org_id, alert_id, firing_started_at).await {
             return Some(verdict);
         }
         for response in crate::alerts::ack::open_responses(org_id, alert_id).await {
@@ -538,10 +545,25 @@ mod enterprise {
         alert_id: &str,
         firing_started_at: i64,
     ) -> Option<AlertRcaVerdict> {
-        let row = infra::table::rca_runs::newest_completed_for_alert(org_id, alert_id)
-            .await
-            .ok()
-            .flatten()?;
+        let row = infra::table::rca_runs::newest_completed_for_alert(org_id, alert_id).await;
+        verdict_since(row.ok().flatten()?, firing_started_at)
+    }
+
+    /// The verdict a re-check gave this firing; a report-only reuse leaves no completed paging
+    /// analysis, so without this the automatic gate would start a paid run.
+    pub(super) async fn reuse_verdict_since(
+        org_id: &str,
+        alert_id: &str,
+        firing_started_at: i64,
+    ) -> Option<AlertRcaVerdict> {
+        let row = infra::table::rca_runs::newest_recheck_for_alert(org_id, alert_id).await;
+        verdict_since(row.ok().flatten()?, firing_started_at)
+    }
+
+    fn verdict_since(
+        row: infra::table::rca_runs::Model,
+        firing_started_at: i64,
+    ) -> Option<AlertRcaVerdict> {
         let run = infra::table::rca_runs::to_run(row);
         if run.ended_at? < firing_started_at {
             return None;
@@ -1128,6 +1150,61 @@ mod tests {
                 running_rca_verdict(&org, "al_done", ended + 1)
                     .await
                     .is_none()
+            );
+        }
+
+        #[tokio::test]
+        async fn a_recheck_holds_the_automatic_gate_and_lends_its_verdict() {
+            let _db = db().await;
+            let org = org();
+            let full = started(&org, "al_re", RunTrigger::OncallPage).await;
+            let done = rca_runs::complete_run(&org, &full, REPORT, RunUpdate::default());
+            assert!(done.await.unwrap());
+            let recheck = StartRun {
+                org_id: org.clone(),
+                subject: RunSubject::Alert {
+                    alert_id: "al_re".to_string(),
+                    incident_id: None,
+                },
+                trigger: RunTrigger::OncallPage,
+                mode: RunMode::Recheck,
+                started_by: "system".to_string(),
+                guidance: None,
+                skip_cooldown: true,
+                oncall_subjects: None,
+                context_used: None,
+            };
+            let StartOutcome::Started { run_id } = rca_runs::start_run(recheck).await.unwrap()
+            else {
+                panic!("the re-check did not start");
+            };
+            let done = rca_runs::complete_run(&org, &run_id, REPORT, RunUpdate::default());
+            assert!(done.await.unwrap());
+            let full_ended = stored(&org, &full).await.ended_at.unwrap();
+            let recheck_ended = stored(&org, &run_id).await.ended_at.unwrap();
+            assert!(recheck_ended > full_ended);
+
+            assert!(
+                alert_verdict_since(&org, "al_re", recheck_ended - 1)
+                    .await
+                    .is_none(),
+                "only the re-check ended in this firing"
+            );
+            assert!(
+                alert_verdict_since(&org, "al_re", full_ended - 1)
+                    .await
+                    .is_some(),
+                "the full run before it still answers"
+            );
+            assert!(
+                rca_running(&org, "al_re", recheck_ended - 1).await,
+                "a re-check that answered this firing holds the automatic gate"
+            );
+            assert!(
+                running_rca_verdict(&org, "al_re", recheck_ended - 1)
+                    .await
+                    .is_some(),
+                "and lends the gate its verdict"
             );
         }
 

@@ -315,6 +315,8 @@ pub struct RcaTurnRun {
     pub context: Value,
     /// `None` for a run's first turn: [start_rca_turn] creates the session.
     pub session_id: Option<String>,
+    /// An on-call page run's key, kept in `context_used` when the first turn writes it.
+    pub reuse_key: Option<String>,
 }
 
 /// A spawned turn.
@@ -453,8 +455,12 @@ async fn start_turn(
             session_id
         }
         None => {
+            let mut used = context_used(&run.context, &mcps, &skills, &memory);
+            if let Some(key) = run.reuse_key.as_deref() {
+                used["reuse_key"] = Value::from(key);
+            }
             let mut patch = RunUpdate {
-                context_used: Some(context_used(&run.context, &mcps, &skills, &memory)),
+                context_used: Some(used),
                 ..Default::default()
             };
             let session_id = match fork {
@@ -2778,6 +2784,7 @@ pub async fn turn_run_of(run: &RunRow) -> anyhow::Result<RcaTurnRun> {
         mode: item.mode,
         context: rca_service::rca_context_json(&context),
         session_id: Some(session_id),
+        reuse_key: None,
     })
 }
 
@@ -3424,6 +3431,7 @@ mod tests {
             mode: RunMode::Fresh,
             context,
             session_id: Some("ses-old".to_string()),
+            reuse_key: None,
         };
         let mut run = turn_run(json!({"past_causes": ["c"], "previous_analysis": "p"}));
         let first = context_used(&run.context, &[], &[], &TurnMemory::default());
@@ -3460,6 +3468,7 @@ mod tests {
             mode: RunMode::Fresh,
             context: json!({"past_causes": ["c"], "previous_analysis": "p"}),
             session_id: None,
+            reuse_key: None,
         };
         assert!(block_case_history(&mut run).await.unwrap());
         assert_eq!(run.context["history_reads_allowed"], false);
@@ -5406,6 +5415,7 @@ mod tests {
             mode: RunMode::Fresh,
             context: json!({}),
             session_id: Some("0195a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b".to_string()),
+            reuse_key: None,
         }
     }
 
@@ -5477,6 +5487,59 @@ mod tests {
         assert_eq!(run.state, RunState::Failed);
         assert_eq!(run.error.unwrap().code, ERROR_INTERRUPTED);
         assert_eq!(run.continuations, 1);
+    }
+
+    /// The first turn replaces `context_used`; an on-call page run's key must survive it.
+    #[tokio::test]
+    async fn a_first_turn_keeps_the_reuse_key_beside_its_toolsets() {
+        let _db = db().await;
+        let org = format!("rca_{}", runs_table::new_run_id().to_lowercase());
+        let subject = || RunSubject::Alert {
+            alert_id: "al_1".to_string(),
+            incident_id: None,
+        };
+        let rca_runs::StartOutcome::Started { run_id } = rca_runs::start_run(rca_runs::StartRun {
+            org_id: org.clone(),
+            subject: subject(),
+            trigger: RunTrigger::OncallPage,
+            mode: RunMode::Fresh,
+            started_by: "system".to_string(),
+            guidance: None,
+            skip_cooldown: true,
+            oncall_subjects: None,
+            context_used: Some(json!({"reuse_key": "k1"})),
+        })
+        .await
+        .unwrap() else {
+            panic!("the alert run did not start");
+        };
+        let run = RcaTurnRun {
+            org_id: org.clone(),
+            run_id: run_id.clone(),
+            subject: subject(),
+            trigger: RunTrigger::OncallPage,
+            mode: RunMode::Fresh,
+            context: json!({}),
+            session_id: None,
+            reuse_key: Some("k1".to_string()),
+        };
+        let prompt = RcaPrompt::Initial {
+            trigger: RunTrigger::OncallPage,
+            subject: RcaPromptSubject::Alert {
+                name: "cpu_high".to_string(),
+                stream: "default".to_string(),
+            },
+            guidance: None,
+        };
+        // No agent here: the turn stops at its credentials, after its first write.
+        let started = tokio::time::timeout(Duration::from_secs(60), start_rca_turn(run, prompt))
+            .await
+            .expect("the start ends");
+        assert!(started.is_err());
+
+        let used = stored(&org, &run_id).await.context_used.unwrap();
+        assert_eq!(used["reuse_key"], "k1");
+        assert!(used.get("toolsets").is_some(), "{used}");
     }
 
     #[tokio::test]

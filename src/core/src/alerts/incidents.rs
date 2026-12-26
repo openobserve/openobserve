@@ -8206,6 +8206,7 @@ pub async fn trigger_rca_for_incident(
         mode,
         context,
         session_id: None,
+        reuse_key: None,
     };
     let prompt = RcaPrompt::Initial {
         trigger,
@@ -15252,6 +15253,7 @@ mod tests {
             mode,
             context: json!({}),
             session_id: None,
+            reuse_key: None,
         };
         let started = tokio::time::timeout(
             Duration::from_secs(60),

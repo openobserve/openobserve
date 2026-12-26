@@ -2845,6 +2845,19 @@ pub static RCA_RUNS_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
     )
     .expect("Metric created")
 });
+pub static RCA_ALERT_REUSE_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    IntCounterVec::new(
+        Opts::new(
+            "rca_alert_reuse_total",
+            "On-call page firings by RCA decision: reused from agreeing runs, a full run and \
+             why, or held back by a live run",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["organization", "decision"],
+    )
+    .expect("Metric created")
+});
 pub static RCA_RUN_DURATION_SECONDS: Lazy<HistogramVec> = Lazy::new(|| {
     HistogramVec::new(
         HistogramOpts::new(
@@ -4109,6 +4122,7 @@ pub(crate) fn register(registry: &Registry) {
         Box::new(AI_CHAT_RESTORE_BYTES.clone()),
         Box::new(AI_CHAT_REPLICA_PURGES_TOTAL.clone()),
         Box::new(RCA_RUNS_TOTAL.clone()),
+        Box::new(RCA_ALERT_REUSE_TOTAL.clone()),
         Box::new(RCA_RUN_DURATION_SECONDS.clone()),
         Box::new(RCA_FIRST_HYPOTHESIS_SECONDS.clone()),
         Box::new(RCA_RUN_STEPS.clone()),
