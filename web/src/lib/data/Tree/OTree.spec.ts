@@ -125,4 +125,17 @@ describe("OTree", () => {
     });
     expect(wrapper.attributes("data-test")).toBe("my-tree");
   });
+
+  it("expands with Right and collapses with Left on the row's checkbox", async () => {
+    const wrapper = mount(OTree, { props: { nodes: regionNodes } });
+    const node = wrapper.get("[role=treeitem]");
+    const checkbox = node.get('button[role="checkbox"]');
+    expect(checkbox.attributes("aria-label")).toBe("us-east-1");
+    await checkbox.trigger("keydown", { key: "ArrowLeft" });
+    expect(node.attributes("aria-expanded")).toBe("false");
+    await checkbox.trigger("keydown", { key: "ArrowRight" });
+    expect(node.attributes("aria-expanded")).toBe("true");
+    await checkbox.trigger("keydown", { key: "ArrowLeft" });
+    expect(node.attributes("aria-expanded")).toBe("false");
+  });
 });

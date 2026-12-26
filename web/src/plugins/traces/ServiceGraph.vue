@@ -16,6 +16,7 @@
         <OSelect
           :model-value="selectedStreamFilter"
           :options="availableStreams.map((s) => ({ label: raw(s), value: s }))"
+          :aria-label="t('search.selectStream')"
           labelKey="label"
           valueKey="value"
           class="rounded-default w-auto flex-shrink-0"

@@ -15,9 +15,9 @@ exports[`synthetic check form without an AutoObserve prefill > renders the confi
     <o-switch-stub label="synthetics.checkDetails.enabled" modelvalue="true" labelposition="right" size="md" disabled="false" required="false" offtone="brand" statetext="false" data-test="synthetics-check-details-enabled-switch"></o-switch-stub>
     <o-template-input-stub modelvalue="https://example.com/health" label="synthetics.checkDetails.startingUrl" errormessage="" placeholder="synthetics.checkDetails.startingUrlPlaceholder" type="text" error="false" clearable="false" disabled="false" required="true" autofocus="false" autogrow="false" fitcontent="false" data-test="synthetics-check-details-url-input"></o-template-input-stub>
     <o-input-stub modelvalue="Main endpoint health monitoring" label="synthetics.checkDetails.description" placeholder="synthetics.checkDetails.descriptionPlaceholder" type="textarea" error="false" clearable="false" revealable="false" disabled="false" required="false" autofocus="false" autogrow="false" rows="3" size="md" fitcontent="false" labelposition="outside" data-test="synthetics-check-details-description-textarea"></o-input-stub>
-    <div><label class="text-text-body mb-1 block text-sm font-medium">synthetics.checkDetails.tags</label>
+    <div><label for="v-0" class="text-text-body mb-1 block text-sm font-medium">synthetics.checkDetails.tags</label>
       <div class="mb-2 flex items-center gap-2">
-        <o-input-stub modelvalue="" placeholder="synthetics.checkDetails.tagPlaceholder" type="text" error="false" clearable="false" revealable="false" disabled="false" required="false" autofocus="false" autogrow="false" rows="3" size="md" fitcontent="false" labelposition="outside" data-test="synthetics-check-details-tag-input" class="flex-1"></o-input-stub>
+        <o-input-stub id="v-0" modelvalue="" placeholder="synthetics.checkDetails.tagPlaceholder" type="text" error="false" clearable="false" revealable="false" disabled="false" required="false" autofocus="false" autogrow="false" rows="3" size="md" fitcontent="false" labelposition="outside" data-test="synthetics-check-details-tag-input" class="flex-1"></o-input-stub>
         <o-button-stub variant="outline" size="sm" disabled="false" focusableunavailable="false" loading="false" spinner="true" active="false" type="button" block="false" aschild="false" as="button" data-test="synthetics-check-details-add-tag-btn"></o-button-stub>
       </div>
       <div class="flex flex-wrap gap-2">
@@ -88,8 +88,8 @@ exports[`synthetic check form without an AutoObserve prefill > renders the confi
   </div>
   <div class="flex flex-col gap-4 px-3 py-2">
     <div class="flex flex-wrap items-end gap-8">
-      <div><label class="text-text-body mb-1 block text-sm font-medium">synthetics.scheduleAlert.frequency</label>
-        <o-toggle-group-stub type="single" modelvalue="5min" disabled="false" orientation="horizontal" variant="default" labelposition="left" reorderable="false" reordergrip="always" mobiledropdown="false" deselectable="false" data-test="synthetics-check-schedule-frequency-toggle"></o-toggle-group-stub>
+      <div><span id="v-0" class="text-text-body mb-1 block text-sm font-medium">synthetics.scheduleAlert.frequency</span>
+        <o-toggle-group-stub type="single" modelvalue="5min" disabled="false" orientation="horizontal" variant="default" labelposition="left" reorderable="false" reordergrip="always" mobiledropdown="false" deselectable="false" aria-labelledby="v-0" data-test="synthetics-check-schedule-frequency-toggle"></o-toggle-group-stub>
       </div>
       <div class="flex items-center gap-2">
         <o-toggle-group-stub type="single" modelvalue="now" disabled="false" orientation="horizontal" variant="default" labelposition="left" reorderable="false" reordergrip="always" mobiledropdown="false" deselectable="false" data-test="synthetics-check-schedule-start-type-toggle"></o-toggle-group-stub>
@@ -105,18 +105,18 @@ exports[`synthetic check form without an AutoObserve prefill > renders the confi
   </div>
   <div class="flex flex-col gap-4 px-3 py-2">
     <alert-destinations-field-stub destinations="dest-1" destinationoptions="ops-webhook" label="synthetics.scheduleAlert.destinations" tooltip="" placeholder="alerts.summary.noDestination" notifiesnobody="false" showstatus="false" targetrequired="false" wrap="false" settingrow="false" disabled="false" data-test="synthetics-check-alerts-destinations"></alert-destinations-field-stub>
-    <div class="flex flex-wrap items-start gap-2" data-test="synthetics-check-alerts-template"><label class="text-text-heading flex h-9 w-47.5 items-center font-semibold">alerts.templateOverride.label</label>
+    <div class="flex flex-wrap items-start gap-2" data-test="synthetics-check-alerts-template"><span id="v-0" class="text-text-heading text-compact flex h-9 w-47.5 items-center font-semibold">alerts.templateOverride.label</span>
       <div class="min-w-0 flex-1 basis-60">
-        <template-override-picker-stub kind="synthetics" disabled="false" destinations="dest-1" helpoutside="false"></template-override-picker-stub>
+        <template-override-picker-stub kind="synthetics" disabled="false" destinations="dest-1" helpoutside="false" role="group" aria-labelledby="v-0"></template-override-picker-stub>
       </div>
     </div>
-    <div class="flex flex-nowrap items-center gap-2"><label class="text-text-heading flex h-7 w-47.5 items-center font-semibold whitespace-nowrap">synthetics.scheduleAlert.alertedIfFails</label>
-      <o-input-stub modelvalue="3" placeholder="1" type="number" error="false" clearable="false" revealable="false" disabled="false" required="false" autofocus="false" autogrow="false" rows="3" size="md" fitcontent="false" labelposition="outside" class="w-25!" data-test="synthetics-check-alerts-threshold-input"></o-input-stub><span class="text-text-body text-sm whitespace-nowrap">synthetics.scheduleAlert.alertedIfFailsSuffix</span>
+    <div class="flex flex-nowrap items-center gap-2"><label for="v-1" class="text-text-heading flex h-7 w-47.5 items-center font-semibold whitespace-nowrap">synthetics.scheduleAlert.alertedIfFails</label>
+      <o-input-stub id="v-1" modelvalue="3" placeholder="1" type="number" error="false" clearable="false" revealable="false" disabled="false" required="false" autofocus="false" autogrow="false" rows="3" size="md" fitcontent="false" labelposition="outside" class="w-25!" data-test="synthetics-check-alerts-threshold-input"></o-input-stub><span class="text-text-body text-sm whitespace-nowrap">synthetics.scheduleAlert.alertedIfFailsSuffix</span>
     </div>
-    <div class="flex items-center gap-2"><label class="text-text-heading flex h-7 w-47.5 items-center font-semibold">synthetics.scheduleAlert.cooldownPeriod</label>
+    <div class="flex items-center gap-2"><label for="v-2" class="text-text-heading flex h-7 w-47.5 items-center font-semibold">synthetics.scheduleAlert.cooldownPeriod</label>
       <div class="flex items-center">
         <div class="w-21.75">
-          <o-input-stub modelvalue="5" min="0" type="number" error="false" clearable="false" revealable="false" disabled="false" required="false" autofocus="false" autogrow="false" rows="3" size="md" fitcontent="false" labelposition="outside" data-test="synthetics-check-alerts-cooldown-input"></o-input-stub>
+          <o-input-stub id="v-2" modelvalue="5" min="0" type="number" error="false" clearable="false" revealable="false" disabled="false" required="false" autofocus="false" autogrow="false" rows="3" size="md" fitcontent="false" labelposition="outside" data-test="synthetics-check-alerts-cooldown-input"></o-input-stub>
         </div>
         <div class="text-text-body flex h-7 items-center justify-center ps-2 text-sm">synthetics.scheduleAlert.minutes</div>
       </div>

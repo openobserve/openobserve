@@ -598,9 +598,9 @@
       "actionDesc": "Relancer la même requête"
     },
     "pageCancelled": {
-      "description": "Nothing was loaded. Refresh to load the page.",
+      "description": "Rien n'a été chargé. Actualisez pour charger la page.",
       "action": "Refresh",
-      "actionDesc": "Load the page again"
+      "actionDesc": "Recharger la page"
     },
     "noOncallUnrouted": {
       "title": "Aucune alerte sans propriétaire",
@@ -1152,7 +1152,7 @@
       "reenterField": "Saisissez à nouveau cette valeur : votre modification n'a pas été conservée dans le brouillon.",
       "reenterBeforeSave": "Saisissez à nouveau les modifications qui n'ont pas été conservées dans le brouillon avant d'enregistrer.",
       "headerField": "en-tête {name}",
-      "extraParamField": "{name} extra parameter",
+      "extraParamField": "Paramètre supplémentaire {name}",
       "stay": "Rester",
       "discard": "Abandonner",
       "leaveMessageForced": "Votre mot de passe a changé, vous êtes donc déconnecté et cet élément ({entity}) ne peut pas être enregistré. Vos modifications seront perdues.",
@@ -1816,7 +1816,7 @@
     "scannedSoFar": "{size} analysés",
     "quickModeHiddenFields": "Le mode rapide est activé. Cette ligne affiche {shown} champs sur {total}.",
     "turnOffQuickMode": "Désactiver le mode rapide",
-    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
+    "quickModeColumnBlank": "Cette colonne restera vide, car le mode rapide ne récupère que les champs favoris. Désactivez le mode rapide ou ajoutez le champ aux favoris pour voir ses valeurs.",
     "resultsProgressLabel": "Progression de la recherche",
     "histogramTitleError": "Erreur lors de la génération du titre de l'histogramme.",
     "selectLogStream": "Sélectionnez le flux de logs",
@@ -4953,10 +4953,10 @@
     "roleAdmin": "Admin",
     "modules": {
       "descriptions": {
-        "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
+        "ai": "Discutez avec @:{'brand.autobot'}, utilisez l'aide IA aux requêtes et lancez des analyses d'incident.",
         "ai_chat_share": "Partagez des conversations au sein de l'organisation et ouvrez celles partagées par d'autres. Réservé aux administrateurs jusqu'à autorisation.",
-        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
-        "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
+        "ai_memory": "Lire la mémoire de l'organisation et des ensembles d'outils utilisée par @:{'brand.autobot'}. Create propose une modification à approuver ; Update applique les modifications et approuve les propositions.",
+        "ai_toolsets": "Ajouter et modifier les outils que @:{'brand.autobot'} peut utiliser.",
         "autoobserve": "List et Get permettent à un rôle de voir AutoObserve. Create lui permet d'approuver, de rejeter, d'annuler et de mettre en pause.",
         "llmObservability": "Traçage, évaluation et prompts pour vos propres applications LLM. Pas {product}.",
         "mcp": "Connectez des clients IA externes ({clients}) à cette organisation via MCP."
@@ -10800,7 +10800,7 @@
     "agent": {
       "askOff": {
         "budget": "Les crédits IA de ce mois sont épuisés, donc {product} ne peut pas répondre",
-        "oss": "@:{'brand.autobot'} is part of OpenObserve Enterprise. This Open Source build has no @:{'brand.autobot'} and no incidents.",
+        "oss": "@:{'brand.autobot'} fait partie d'OpenObserve Enterprise. Cette version Open Source n'a ni @:{'brand.autobot'} ni incidents.",
         "not_entitled": "{product} ne fait pas partie de ce plan",
         "not_configured": "{product} n'est pas encore configuré pour cette organisation",
         "off_for_org": "{product} est désactivé pour cette organisation",
@@ -13481,7 +13481,7 @@
           "deploy": "Déploiement",
           "commit": "Commit",
           "configChange": "Modification de configuration",
-          "featureFlag": "Feature flag",
+          "featureFlag": "Indicateur de fonctionnalité",
           "infra": "Modification d'infrastructure"
         },
         "whatHappened": "Ce qui s'est passé",
@@ -18445,17 +18445,17 @@
       "retireDomainConfirm": "Révoquer {method} pour {count} utilisateur | Révoquer {method} pour {count} utilisateurs",
       "retireOneTitle": "Révoquer {method} pour {name} ?",
       "retireOneBody": "{name} ne pourra plus se connecter à aucune organisation avec {method}.",
-      "retireOneBodyOthers": "{name} will no longer sign in with {method} to any organization, including {count} other organization they belong to. | {name} will no longer sign in with {method} to any organization, including {count} other organizations they belong to.",
-      "retireOneOnlyBound": "{method} is the only method {name} has, but they can still sign in with {bound}, which {domain} uses. {bound} is added at that sign-in.",
-      "retireOneOnlyNone": "{method} is the only method {name} has. They can't sign in until they add another one.",
+      "retireOneBodyOthers": "{name} ne se connectera plus à aucune organisation avec {method}, y compris {count} autre organisation dont cette personne est membre. | {name} ne se connectera plus à aucune organisation avec {method}, y compris {count} autres organisations dont cette personne est membre.",
+      "retireOneOnlyBound": "{method} est la seule méthode de {name}, mais cette personne peut toujours se connecter avec {bound}, utilisé par {domain}. {bound} est ajouté lors de cette connexion.",
+      "retireOneOnlyNone": "{method} est la seule méthode de {name}. Cette personne ne pourra pas se connecter tant qu'elle n'en aura pas ajouté une autre.",
       "retireAllTitle": "Révoquer toutes les méthodes de connexion de {name} ?",
-      "retireAllBody": "{name} can't sign in with {methods} anymore, in any organization. Only an admin can restore a method for them.",
-      "retireAllBodyNone": "{name} can't sign in anymore, in any organization. Only an admin can restore a method for them.",
-      "retireAllBodyOthers": "{name} will no longer sign in with {methods} to any organization, including {count} other organization they belong to. Only an admin can restore a method for them. | {name} will no longer sign in with {methods} to any organization, including {count} other organizations they belong to. Only an admin can restore a method for them.",
-      "retireAllBodyNoneOthers": "{name} will no longer sign in to any organization, including {count} other organization they belong to. Only an admin can restore a method for them. | {name} will no longer sign in to any organization, including {count} other organizations they belong to. Only an admin can restore a method for them.",
+      "retireAllBody": "{name} ne pourra plus se connecter à aucune organisation avec {methods}. Seul un administrateur peut lui rétablir une méthode.",
+      "retireAllBodyNone": "{name} ne pourra plus se connecter à aucune organisation. Seul un administrateur peut lui rétablir une méthode.",
+      "retireAllBodyOthers": "{name} ne se connectera plus à aucune organisation avec {methods}, y compris {count} autre organisation dont cette personne est membre. Seul un administrateur peut lui rétablir une méthode. | {name} ne se connectera plus à aucune organisation avec {methods}, y compris {count} autres organisations dont cette personne est membre. Seul un administrateur peut lui rétablir une méthode.",
+      "retireAllBodyNoneOthers": "{name} ne se connectera plus à aucune organisation, y compris {count} autre organisation dont cette personne est membre. Seul un administrateur peut lui rétablir une méthode. | {name} ne se connectera plus à aucune organisation, y compris {count} autres organisations dont cette personne est membre. Seul un administrateur peut lui rétablir une méthode.",
       "retireAllTitleSso": "Révoquer toutes les méthodes SSO de {name} ?",
-      "retireAllBodySso": "{name} can't sign in with SSO anymore, in any organization. Only an admin can restore a method for them.",
-      "retireAllBodySsoOthers": "{name} will no longer sign in with SSO to any organization, including {count} other organization they belong to. Only an admin can restore a method for them. | {name} will no longer sign in with SSO to any organization, including {count} other organizations they belong to. Only an admin can restore a method for them.",
+      "retireAllBodySso": "{name} ne pourra plus se connecter à aucune organisation avec SSO. Seul un administrateur peut lui rétablir une méthode.",
+      "retireAllBodySsoOthers": "{name} ne se connectera plus à aucune organisation avec SSO, y compris {count} autre organisation dont cette personne est membre. Seul un administrateur peut lui rétablir une méthode. | {name} ne se connectera plus à aucune organisation avec SSO, y compris {count} autres organisations dont cette personne est membre. Seul un administrateur peut lui rétablir une méthode.",
       "passwordKeepsWorking": "Son mot de passe continue de fonctionner.",
       "passwordsKeepWorking": "Le mot de passe de {names} continue de fonctionner. | Les mots de passe de {names} continuent de fonctionner.",
       "retireAllConfirm": "Révoquer toutes les méthodes | Révoquer {count} méthode | Révoquer {count} méthodes",
@@ -18472,14 +18472,14 @@
       "retireSelectedBody": "{names} ne pourront plus se connecter à aucune organisation avec {method}.",
       "retireSelectedBodyOthers": "Ces utilisateurs ne pourront plus se connecter à aucune organisation avec {method}, y compris les autres organisations auxquelles {count} d'entre eux appartient. | Ces utilisateurs ne pourront plus se connecter à aucune organisation avec {method}, y compris les autres organisations auxquelles {count} d'entre eux appartiennent.",
       "restoreTitle": "Rétablir {method} pour {name} ?",
-      "restoreBody": "{name} can sign in with {method} again, in every organization they belong to.",
+      "restoreBody": "{name} peut de nouveau se connecter avec {method}, dans toutes les organisations dont cette personne est membre.",
       "restoreNote": "{method} n'est pas la méthode de {domain}, qui utilise {bound}. Le rétablissement conserve {method} pour {name} uniquement, et {bound} continue de définir ses rôles.",
       "restorePickLabel": "Méthode à rétablir",
       "allowAgainTitle": "Autoriser {name} à se connecter de nouveau ?",
-      "allowAgainBody": "{name} can sign in with SSO again and add a sign-in method, in every organization they belong to.",
-      "allowAgainBodyBound": "{name} can sign in with {method} again, which {domain} uses, in every organization they belong to.",
+      "allowAgainBody": "{name} peut de nouveau se connecter avec SSO et ajouter une méthode de connexion, dans toutes les organisations dont cette personne est membre.",
+      "allowAgainBodyBound": "{name} peut de nouveau se connecter avec {method}, utilisé par {domain}, dans toutes les organisations dont cette personne est membre.",
       "allowTitle": "Autoriser {method} pour {name} ?",
-      "allowBody": "{name} ({email}) can sign in with {method}, in every organization they belong to.",
+      "allowBody": "{name} ({email}) peut se connecter avec {method}, dans toutes les organisations dont cette personne est membre.",
       "allowBodyEmail": "{email} peut se connecter avec {method}, dans chaque organisation à laquelle ce compte appartient.",
       "allowKeepsPassword": "Son mot de passe continue de fonctionner. {method} devient un second moyen de connexion.",
       "allowNote": "N'autorisez que si {name} vous l'a demandé. Toute personne contrôlant un compte {method} qui utilise {email} aurait pu faire cette tentative.",
@@ -19607,7 +19607,8 @@
       "clickToExpand": "Cliquer pour développer",
       "clickToCollapse": "Cliquer pour réduire",
       "errorSpan": "Span d'erreur",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} enfant | {count} enfants"
     },
     "sessionDetails": {
       "missingSessionInfo": "ID de session ou flux manquant dans l'URL",
@@ -19713,7 +19714,7 @@
     },
     "assistantSet": {
       "label": "Défini par @:{'brand.autobot'}",
-      "name": "{field} was set by @:{'brand.autobot'}",
+      "name": "{field} a été défini par @:{'brand.autobot'}",
       "field": {
         "query": "Requête",
         "stream": "Flux",
@@ -19746,13 +19747,13 @@
     "headerKey": "Nom de l'en-tête",
     "headerValue": "Valeur de l'en-tête",
     "addHeader": "Ajouter un en-tête",
-    "extraParams": "Extra parameters",
-    "extraParamKey": "Parameter name",
-    "extraParamValue": "Parameter value",
-    "addExtraParam": "Add extra parameter",
-    "extraParamsHelp": "Extra form fields sent to the token URL with each token request, for example audience or resource. Saved values are hidden. Re-enter them if you change the token URL or endpoint URL.",
-    "extraParamNameRequired": "Enter a parameter name",
-    "extraParamReserved": "The token request sets {name} itself. Remove this parameter.",
+    "extraParams": "Paramètres supplémentaires",
+    "extraParamKey": "Nom du paramètre",
+    "extraParamValue": "Valeur du paramètre",
+    "addExtraParam": "Ajouter un paramètre supplémentaire",
+    "extraParamsHelp": "Champs de formulaire supplémentaires envoyés à l'URL du jeton à chaque demande de jeton, par exemple audience ou resource. Les valeurs enregistrées sont masquées. Saisissez-les à nouveau si vous modifiez l'URL du jeton ou l'URL du point de terminaison.",
+    "extraParamNameRequired": "Saisissez un nom de paramètre",
+    "extraParamReserved": "La demande de jeton définit elle-même {name}. Supprimez ce paramètre.",
     "skillContentRequired": "Le contenu de la compétence est requis",
     "skillContentLong": "Cette compétence est longue ({chars} caractères). Chaque message du chat IA inclut toute la compétence, ce qui rend chaque message plus lent et plus coûteux.",
     "chooseTools": "Choisir les outils",
@@ -19793,8 +19794,8 @@
     "refreshNeedsUrl": "Saisissez l'URL du serveur, puis cliquez sur Connecter.",
     "toolsListing": "Liste des outils de {server}…",
     "toolsAllOn": "Tous les outils sont activés, car aucune liste d'outils n'est enregistrée.",
-    "toolNameTooLong": "Its full name is over {max} characters, so @:{'brand.autobot'} can't call it.",
-    "toolsNoneOn": "No tools are on yet. Connect to choose which ones @:{'brand.autobot'} can use.",
+    "toolNameTooLong": "Son nom complet dépasse {max} caractères, @:{'brand.autobot'} ne peut donc pas l'appeler.",
+    "toolsNoneOn": "Aucun outil n'est encore activé. Connectez-vous pour choisir ceux que @:{'brand.autobot'} peut utiliser.",
     "viewAll": "Tous",
     "viewOn": "Activés",
     "viewOff": "Désactivés",
@@ -19821,7 +19822,7 @@
     "setAll": "Tout configurer",
     "cannotUndo": "Impossible d'annuler",
     "destructiveTitle": "Autoriser « {tool} » dans le chat ?",
-    "destructiveBody": "@:{'brand.autobot'} can call it when you ask in chat. This cannot be undone.",
+    "destructiveBody": "@:{'brand.autobot'} peut l'appeler lorsque vous le demandez dans le chat. Cette action est irréversible.",
     "keepOff": "Laisser désactivé",
     "allowInChat": "Autoriser dans le chat",
     "notOnServer": "Non proposé par le serveur",
@@ -27325,7 +27326,7 @@
       "reason": "Motif",
       "ends": "Fin",
       "endsValue": "{time} · {left} restantes",
-      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "note": "Root fonctionne dans toutes les organisations. @:{'brand.autobot'} n'est pas disponible dans cette session.",
       "ended": "Session d'assistance terminée",
       "endedShort": "Terminée",
       "endedSub": "Connectez-vous pour continuer à travailler",
@@ -30335,7 +30336,7 @@
     "channel_sms": "SMS",
     "channel_voice": "Appel vocal",
     "channel_webhook": "Messagerie / webhook",
-    "channel_unknown": "Unknown channel",
+    "channel_unknown": "Canal inconnu",
     "editOwnershipRule": "Modifier la règle",
     "saveRule": "Enregistrer",
     "removeRule": "Supprimer la règle",
@@ -35505,6 +35506,7 @@
           "why": "Aucune donnée n'est arrivée sur {stream} ({type}) depuis {time}.",
           "whyMany": "{streams} n'ont envoyé aucune donnée depuis {time}.",
           "next": "Vérifiez l'émetteur ou le collecteur qui y écrit. L'incident se résout dès que des données arrivent de nouveau.",
+          "nextStillOut": "Vérifiez l'émetteur ou le collecteur qui l'écrit.",
           "nextMany": "Une cause unique est probable, par exemple un collecteur partagé.",
           "whyOne": "{stream} n'a envoyé aucune donnée depuis {time}.",
           "recovered": "{stream} ({type}) envoie à nouveau des données. L'envoi s'est arrêté à {time}.",
@@ -35537,6 +35539,7 @@
           "headline": "{count} services ont un taux d'erreur bien plus élevé que d'habitude",
           "why": "{service} a un taux d'erreur bien plus élevé que d'habitude depuis {time}.",
           "next": "Vérifiez les déploiements récents du service et des services qu'il appelle. L'incident se résout une fois que son taux d'erreur est revenu à la normale.",
+          "nextStillOut": "Vérifiez les déploiements récents du service et des services qu'il appelle.",
           "recovered": "{service} a retrouvé son taux d'erreur habituel. Celui-ci avait augmenté à {time}.",
           "nextResolved": "Rien à faire pour l'instant : le taux d'erreur est revenu à la normale."
         }
@@ -37249,13 +37252,13 @@
   "autoInvestigate": {
     "greeting": "Que devons-nous investiguer ?",
     "greetingNamed": "Que devons-nous investiguer, {name} ?",
-    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "tagline": "@:{'brand.autoInvestigate'} remonte d'une alerte, d'un incident ou d'un pic d'erreurs jusqu'à sa cause à travers vos logs, traces et métriques.",
     "homeTagline": "Je suis {product}. Je peux remonter un pic d'alertes, d'incidents ou d'erreurs jusqu'à sa cause dans vos logs, traces et métriques.",
     "placeholder": "Décrivez ce qui a mal tourné, ou collez un lien d'alerte ou d'incident",
     "cards": {
       "whyAlertFired": {
         "title": "Pourquoi mon alerte s'est-elle déclenchée ?",
-        "description": "Pick an alert. @:{'brand.autobot'} checks the data behind it and explains the cause.",
+        "description": "Choisissez une alerte. @:{'brand.autobot'} vérifie les données sous-jacentes et explique la cause.",
         "prompt": "Pourquoi ma dernière alerte s'est-elle déclenchée ?"
       },
       "investigateIncident": {
@@ -37380,7 +37383,7 @@
         "forbidden": "Votre rôle ne permet pas d'effectuer cette modification. Demandez à un administrateur de vous accorder l'accès.",
         "grantRevoked": "Cette approbation n'est plus valide, donc rien n'a été modifié.",
         "notAttempted": "Non tenté : le lot approuvé a dépassé le temps imparti. Redemandez le reste.",
-        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "notConfigured": "Les modifications par @:{'brand.autobot'} ne sont pas activées sur ce serveur, rien n'a donc été modifié. Demandez à un administrateur de les activer.",
         "replayed": "Cette modification a peut-être déjà été effectuée ; vérifiez avant de redemander.",
         "unknown": "Cette modification n'a pas pu être effectuée.",
         "unverified": "OpenObserve n'a pas pu vérifier votre approbation, donc rien n'a été modifié."
@@ -37421,7 +37424,7 @@
         "failedItem": "{name} a échoué : {reason}",
         "failedRows": "Rien n'a été modifié.",
         "itemsName": "Résultat de chaque élément",
-        "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
+        "narrowed": "@:{'brand.autobot'} vous proposera à nouveau ces {count} pour approbation",
         "open": "Ouvrir {name} (s'ouvre dans un nouvel onglet)",
         "sending": "Envoi de votre décision…",
         "stop": "Arrêter",
@@ -37500,7 +37503,7 @@
       "recheckFailed": "Impossible de vérifier les modifications, rien n'a été écrit",
       "more": "Plus d'actions",
       "revokeFailed": "Impossible de révoquer. Réessayez.",
-      "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
+      "grantNotStored": "Approuvé une fois. @:{'brand.autobot'} redemandera la prochaine fois.",
       "actionPhrase": {
         "create": "création de {entity}",
         "pause": "mise en pause de {entity}",
@@ -37523,7 +37526,7 @@
         "credits": "Pourriez-vous activer l'utilisation payante de l'IA pour {org} ? Facturation › Utilisation payante : {link}",
         "enable": "Pourriez-vous activer {product} pour {org} ?",
         "share_read": "Pourriez-vous m'accorder l'accès au partage de chat ({whereToGrant}, Partage de chat) dans {org} ?",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "tool_policy": "@:{'brand.autobot'} n'a pas été autorisé à exécuter {tool} dans {org}. Pourriez-vous vérifier les autorisations de @:{'brand.autobot'} ?",
         "agent_access": "Pourriez-vous m'autoriser à utiliser {agent} dans {product} pour {org} ?",
         "settings": "Pourriez-vous modifier les paramètres de {product} pour {org} ?"
       },
@@ -37536,7 +37539,7 @@
         "share_read": "Accès au partage de chat pour {org}",
         "tool_policy": "Autorisations de {product} pour {org}",
         "agent_access": "Accès à {agent} pour {org}",
-        "settings": "{product} settings for {org}"
+        "settings": "Paramètres {product} pour {org}"
       },
       "title": "Demander à un administrateur",
       "withPrompt": "{message} Ma question commence par : \"{prompt}\""
@@ -37562,7 +37565,7 @@
       },
       "managePaidUsage": "Gérer l’utilisation payante",
       "mode": {
-        "consentRequired": "Included credits are used up. Allow paid usage to keep using @:{'brand.autobot'}.",
+        "consentRequired": "Les crédits inclus sont épuisés. Autorisez l'utilisation payante pour continuer à utiliser @:{'brand.autobot'}.",
         "exhaustedContract": "Les crédits IA sont épuisés. Contactez votre gestionnaire de compte.",
         "exhaustedContractMember": "Les crédits IA sont épuisés. Demandez à un administrateur de l’organisation de contacter votre gestionnaire de compte.",
         "exhaustedSubscribe": "Les crédits IA sont épuisés. Abonnez-vous pour continuer.",
@@ -37663,7 +37666,7 @@
       "recalled": "Invite rappelée {n} sur {count}",
       "noAccess": "Vous pouvez lire vos conversations. En démarrer ou en poursuivre une nécessite un accès à l’IA.",
       "replyHelper": "Répondre décline la demande",
-      "replyPlaceholder": "Reply to @:{'brand.autobot'}",
+      "replyPlaceholder": "Répondre à @:{'brand.autobot'}",
       "running": "Attendez la fin de cette réponse ou arrêtez-la.",
       "sendEmpty": "Saisissez un message ou ajoutez du contexte pour envoyer",
       "undo": "Annuler",
@@ -37683,7 +37686,7 @@
         "showRunning": "Afficher les conversations en cours",
         "creditsOut": "Crédits IA épuisés",
         "managePaid": "Gérer l’usage payant",
-        "orgBusy": "@:{'brand.autobot'} is busy for your organization",
+        "orgBusy": "@:{'brand.autobot'} est occupé pour votre organisation",
         "retry": "Réessayer",
         "micBlocked": "Microphone bloqué",
         "howToAllow": "Comment l’autoriser",
@@ -37757,8 +37760,8 @@
         "vrl": "VRL · {count} ligne | VRL · {count} lignes"
       },
       "chipName": "{label}, {secondary}",
-      "disclosure": "Attached data is sent to @:{'brand.autobot'} and saved with this chat.",
-      "disclosureShared": "Attached data is sent to @:{'brand.autobot'}, saved with this chat and included in any share.",
+      "disclosure": "Les données jointes sont envoyées à @:{'brand.autobot'} et enregistrées avec ce chat.",
+      "disclosureShared": "Les données jointes sont envoyées à @:{'brand.autobot'}, enregistrées avec ce chat et incluses dans tout partage.",
       "field": {
         "alert": "Alerte",
         "attachments": "Pièces jointes",
@@ -37957,7 +37960,7 @@
       "explainSeries": "Expliquer cette série",
       "explainService": "Expliquer ce service",
       "explainSpan": "Expliquer ce span",
-      "fix": "@:{'brand.askAutobot'} how to fix this",
+      "fix": "@:{'brand.askAutobot'} comment corriger ceci",
       "inChat": "Dans le chat",
       "inChatRemove": "Dans le chat. Retirez-le avec son × dans la zone de contexte.",
       "lockedName": "{label}, verrouillé : demandez à un administrateur l'accès à l'IA",
@@ -37977,8 +37980,8 @@
       },
       "tooltip": {
         "add": "Ajouter au chat",
-        "createRegex": "Write a regex pattern with @:{'brand.autobot'}",
-        "dockedAsk": "Open @:{'brand.autobot'} for this editor",
+        "createRegex": "Écrire un motif regex avec @:{'brand.autobot'}",
+        "dockedAsk": "Ouvrir @:{'brand.autobot'} pour cet éditeur",
         "emptyResult": "Demander pourquoi rien ne correspond",
         "explainAlert": "Expliquer cette alerte",
         "explainEdge": "Vérifier cette dépendance",
@@ -37989,7 +37992,7 @@
         "explainSpan": "Expliquer ce span",
         "ingestion": "Obtenir les premières données",
         "noStream": "Envoyer les premières données",
-        "sidebarAsk": "Open @:{'brand.autobot'} with this function",
+        "sidebarAsk": "Ouvrir @:{'brand.autobot'} avec cette fonction",
         "troubleshootAlert": "Demander pourquoi cette alerte s'est déclenchée",
         "troubleshootQuery": "Corriger cette requête",
         "troubleshootSpan": "Demander pourquoi ce span a échoué"
@@ -38006,12 +38009,12 @@
       },
       "admission_busy": {
         "action": "Réessayer",
-        "title": "@:{'brand.autobot'} is busy starting another answer. Your message wasn't sent."
+        "title": "@:{'brand.autobot'} est en train de démarrer une autre réponse. Votre message n'a pas été envoyé."
       },
       "agent_unavailable": {
         "action": "Réessayer",
         "body": "Les constats obtenus jusqu'ici sont conservés ci-dessus.",
-        "title": "@:{'brand.autobot'} didn't respond. Nothing was changed.",
+        "title": "@:{'brand.autobot'} n'a pas répondu. Rien n'a été modifié.",
         "titleAfterChange": "@:{'brand.autobot'} didn't respond."
       },
       "already_submitted": {
@@ -38023,14 +38026,14 @@
       },
       "approval_delivery_failed": {
         "action": "Renvoyer",
-        "title": "Your decision didn't reach @:{'brand.autobot'}. Nothing was changed."
+        "title": "Votre décision n'est pas parvenue à @:{'brand.autobot'}. Rien n'a été modifié."
       },
       "approval_elsewhere": {
         "title": "Un autre onglet attend votre approbation pour cette conversation. Votre message n'a pas été envoyé."
       },
       "approval_expired": {
         "action": "Demander à nouveau",
-        "title": "No answer in time, so @:{'brand.autobot'} didn't run this action."
+        "title": "Aucune réponse à temps, @:{'brand.autobot'} n'a donc pas exécuté cette action."
       },
       "authorization_unavailable": {
         "action": "Réessayer",
@@ -38100,7 +38103,7 @@
         "action": "Ouvrir les rôles IAM",
         "actionAdmin": "Ouvrir les rôles IAM",
         "actionMember": "Demandez à un administrateur",
-        "body": "This chat stays readable. An admin can grant access in IAM › Roles › @:{'brand.autobot'}.",
+        "body": "Ce chat reste lisible. Un administrateur peut accorder l'accès dans IAM › Rôles › @:{'brand.autobot'}.",
         "title": "Votre rôle ne peut plus utiliser {product}. Votre message n'a pas été envoyé."
       },
       "permission_denied_tool": {
@@ -38108,7 +38111,7 @@
         "actionAdmin": "Ouvrir les autorisations @:{'brand.autobot'}",
         "actionMember": "Demandez à un administrateur",
         "body": "La politique @:{'brand.autobot'} de votre organisation le bloque.",
-        "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
+        "title": "@:{'brand.autobot'} n'a pas été autorisé à exécuter {tool}."
       },
       "persistence_failed": {
         "action": "Réessayer l'enregistrement",
@@ -38153,14 +38156,14 @@
         "title": "Cette conversation a été réinitialisée sur le serveur. Rechargez pour continuer."
       },
       "resume_refused": {
-        "title": "This approval result was already sent to @:{'brand.autobot'}."
+        "title": "Ce résultat d'approbation a déjà été envoyé à @:{'brand.autobot'}."
       },
       "service_account": {
-        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+        "title": "@:{'brand.autobot'} n'est pas disponible lorsque vous agissez en tant que compte de service."
       },
       "caller_invalid": {
-        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
-        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "title": "@:{'brand.autobot'} n'a pas pu confirmer l'auteur de cette demande.",
+        "body": "Un administrateur peut trouver la raison dans les logs de @:{'brand.autobot'}.",
         "action": "Demander à un administrateur"
       },
       "session_expired": {
@@ -38202,7 +38205,7 @@
         "action": "Voir les plans",
         "actionAdmin": "Voir les plans",
         "actionMember": "Demander à un administrateur",
-        "body": "Subscribe to keep using @:{'brand.autobot'}.",
+        "body": "Abonnez-vous pour continuer à utiliser @:{'brand.autobot'}.",
         "title": "Les crédits IA inclus sont épuisés pour {org}."
       },
       "turn_busy": {
@@ -38329,7 +38332,7 @@
       "divider": "Votre conversation commence ici",
       "failed": "Impossible de poursuivre cette conversation",
       "regionName": "Suite de {title}",
-      "seedLost": "The shared chat is no longer available, so @:{'brand.autobot'} won't have its earlier messages.",
+      "seedLost": "Le chat partagé n'est plus disponible, @:{'brand.autobot'} n'aura donc pas ses messages précédents.",
       "seedMissing": "Transcription partagée non disponible sur cet appareil",
       "sendAnyway": "Envoyer quand même",
       "showTurns": "Afficher {count} échange partagé | Afficher {count} échanges partagés",
@@ -38364,7 +38367,7 @@
         "title": "Vous n'avez pas accès aux conversations partagées dans cette organisation"
       },
       "notConfigured": {
-        "body": "No agent target is configured for this deployment, so @:{'brand.autobot'} is off for everyone.",
+        "body": "Aucune cible d'agent n'est configurée pour ce déploiement, @:{'brand.autobot'} est donc désactivé pour tout le monde.",
         "setup": "Set up @:{'brand.autobot'}",
         "title": "{product} n'est pas encore configuré"
       },
@@ -38383,7 +38386,7 @@
       },
       "tryAgain": "Réessayer",
       "unhealthy": {
-        "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
+        "body": "Le service @:{'brand.autobot'} ne répond pas. Réessayez dans quelques minutes.",
         "notice": "{product} ne répond pas. Votre dernier message n'a pas reçu de réponse.",
         "title": "{product} est indisponible pour le moment",
         "tooltip": "{product} est indisponible pour le moment"
@@ -38391,7 +38394,7 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
+      "revoked": "Approbation révoquée. @:{'brand.autobot'} redemandera la prochaine fois."
     },
     "header": {
       "announceFailed": "Échec de la réponse : {title}.",
@@ -38596,10 +38599,10 @@
       "askAgain": "Demander à nouveau",
       "edited": "Modifié après {product}",
       "provenance": "À propos de cette modification",
-      "restoredAssistant": "Restored the version from @:{'brand.autobot'}.",
+      "restoredAssistant": "Version de @:{'brand.autobot'} restaurée.",
       "restoredOriginal": "Votre version originale a été restaurée.",
       "revert": "Rétablir",
-      "revertAi": "Revert to the version from @:{'brand.autobot'}",
+      "revertAi": "Revenir à la version de @:{'brand.autobot'}",
       "revertMine": "Rétablir ma version originale",
       "revertName": "Rétablir la modification de @:{'brand.autobot'}",
       "short": "IA",
@@ -38741,11 +38744,11 @@
       "unlisted": "{count} autre élément n'a pas de nom et est inclus | {count} autres éléments n'ont pas de nom et sont inclus"
     },
     "policy": {
-      "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
+      "autoDeclined": "Refusé par les paramètres de sécurité de @:{'brand.autobot'}",
       "denied": "Bloqué par la stratégie : {tool}. {detail}",
       "deniedAdmin": "Un administrateur peut l'autoriser.",
       "deniedPlain": "Bloqué par la stratégie : {tool}.",
-      "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
+      "unreviewed": "@:{'brand.autobot'} a modifié {count} {entity} sans étape de vérification.",
       "unreviewedAction": "Voir ce qui a changé",
       "unreviewedActionName": "Voir ce qui a changé (s'ouvre dans un nouvel onglet)"
     },
@@ -38765,7 +38768,7 @@
       "openRange": "Ouvrir dans {explorer} · {range}"
     },
     "record": {
-      "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
+      "compacted": "Le contexte précédent a été résumé par @:{'brand.autobot'} à {time}",
       "theModel": "le modèle"
     },
     "scroll": {
@@ -38779,7 +38782,7 @@
         "levelRaw": "Schéma, agrégats et lignes brutes",
         "levelSchema": "Schéma uniquement"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
+      "offInDeployment": "@:{'brand.autobot'} est désactivé dans ce déploiement."
     },
     "runs": {
       "agent": {
@@ -39127,7 +39130,7 @@
     "toolsets": {
       "add": "Nouvel ensemble d'outils",
       "clash": "Collision de noms",
-      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
+      "clashTip": "Conflits de noms d'ensembles d'outils, renommez l'ensemble. La mémoire de @:{'brand.autobot'} ne peut pas être mise à jour par l'agent tant que ce n'est pas résolu",
       "columns": {
         "actions": "Actions",
         "kind": "Type",
@@ -39139,15 +39142,15 @@
       "deleteMessage": "{product} et l'analyse d'incidents perdent cet outil à partir de la prochaine réponse.",
       "deleteTitle": "Supprimer {name} ?",
       "deleted": "{name} supprimé",
-      "empty": "Add an MCP server or a skill @:{'brand.autobot'} can use.",
+      "empty": "Ajoutez un serveur MCP ou une compétence que @:{'brand.autobot'} peut utiliser.",
       "emptyTitle": "Aucun ensemble d'outils pour le moment",
       "enableFailed": "Impossible de mettre à jour {name}.",
       "form": {
         "added": "Ensemble d'outils ajouté",
-        "agentName": "@:{'brand.autobot'} calls this {agent}",
+        "agentName": "@:{'brand.autobot'} appelle ceci {agent}",
         "back": "Retour aux ensembles d'outils",
         "descriptionHelp": "Indiquez ce qu'il fait et quand l'utiliser.",
-        "descriptionLabel": "What @:{'brand.autobot'} should use this tool for",
+        "descriptionLabel": "Ce pour quoi @:{'brand.autobot'} doit utiliser cet outil",
         "editTitle": "Modifier l'ensemble d'outils",
         "enterAgain": "Saisissez à nouveau la valeur",
         "wholeNumber": "Saisissez un nombre entier supérieur à 0",
@@ -39157,8 +39160,8 @@
         "loadFailed": "Impossible de charger cet ensemble d'outils.",
         "maskValue": "Un secret conservé est envoyé sous la forme ***. Saisissez la valeur réelle.",
         "mcpSection": "Serveur MCP",
-        "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
-        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
+        "nameClash": "Un autre ensemble d'outils parvient déjà à @:{'brand.autobot'} sous le nom {agent}",
+        "renameWarning": "Le renommage déplace la mémoire @:{'brand.autobot'} de cet ensemble d'outils vers le nouveau nom. Il faudra peut-être mettre à jour les souvenirs, car les références à l'ancien nom risquent d'être rompues.",
         "newTitle": "Nouvel ensemble d'outils",
         "reenterDestination": "Saisissez à nouveau chaque secret avant d'enregistrer une URL modifiée.",
         "reenterRefused": "Le serveur a supprimé les secrets enregistrés pour cette modification. Saisissez à nouveau chaque secret, puis enregistrez.",
@@ -39182,7 +39185,7 @@
         "keep": "Conserver la valeur actuelle",
         "keyLocked": "Remplacez la valeur pour renommer",
         "removeHeader": "Supprimer l'en-tête {key}",
-        "removeExtraParam": "Remove parameter {key}",
+        "removeExtraParam": "Supprimer le paramètre {key}",
         "replace": "Remplacer",
         "show": "Afficher la valeur",
         "unchanged": "Inchangé",
@@ -39390,7 +39393,7 @@
         }
       },
       "whatCanYouDo": "Que pouvez-vous faire ?",
-      "capabilities": "What @:{'brand.autobot'} can help with",
+      "capabilities": "Ce que @:{'brand.autobot'} peut faire pour vous",
       "tagline": "Je suis {product}. Je peux écrire vos {sql}, {vrl} et {promql}, et vous guider dans vos logs, traces, métriques et incidents."
     },
     "rca": {
@@ -39405,7 +39408,7 @@
       }
     },
     "oncall": {
-      "continue": "Continue in @:{'brand.autobot'}"
+      "continue": "Continuer dans @:{'brand.autobot'}"
     },
     "autoobserve": {
       "askChip": "Demande AutoObserve · {name}",
@@ -39598,7 +39601,7 @@
     "auto": "Auto",
     "off": "Désactivé",
     "empty": "Rien n'a encore été enregistré.",
-    "notesEmpty": "Notes are empty.",
+    "notesEmpty": "Les notes sont vides.",
     "conflict": "Quelqu'un a enregistré la révision {rev} pendant que vous modifiiez. Texte actuel :",
     "reapply": "Conserver mon texte",
     "takeCurrent": "Utiliser le texte actuel",
@@ -39661,7 +39664,7 @@
     "sizeOutOfRange": "Saisissez une taille comprise entre {min} et {max} Kio",
     "sizeHint": "{size} sur {max} utilisés",
     "placeholder": "Rien n'est encore enregistré. Rédigez les notes que l'IA doit lire à chaque conversation.",
-    "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
+    "placeholderCleared": "Les notes sont vides. Rédigez des notes que l'IA doit lire dans chaque chat.",
     "modeHint": {
       "default": "Utilise la valeur par défaut : l'IA propose des modifications et un administrateur les approuve.",
       "inherit": "Utilise le paramètre de mémoire de l'organisation.",

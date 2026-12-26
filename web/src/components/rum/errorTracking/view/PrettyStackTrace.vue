@@ -132,10 +132,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }"
         >
           <!-- eslint-enable local/no-hardcoded-px -->
-          <!-- Frame header - clickable -->
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the role is bound: only a frame with source is a button -->
           <div
-            class="frame-header hover:bg-surface-subtle cursor-pointer !px-4 px-3 !py-3 py-2 transition-all duration-200 ease-in-out"
+            :role="stackTrace.stack[0].source_info ? 'button' : undefined"
+            :tabindex="stackTrace.stack[0].source_info ? 0 : undefined"
+            :aria-expanded="
+              stackTrace.stack[0].source_info ? isFrameExpanded(traceIndex, 0) : undefined
+            "
+            class="frame-header hover:bg-surface-subtle focus-visible:ring-accent cursor-pointer !px-4 px-3 !py-3 py-2 transition-all duration-200 ease-in-out focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
             @click="toggleFrame(traceIndex, 0)"
+            @keydown.enter.self.prevent="toggleFrame(traceIndex, 0)"
+            @keydown.space.self.prevent="toggleFrame(traceIndex, 0)"
           >
             <div class="frame-header-content flex items-center gap-2">
               <OIcon
@@ -210,9 +217,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <!-- eslint-disable local/no-hardcoded-px -- hairline: a 1-device-pixel top rule must not scale with text or it smears at fractional zoom -->
           <div
             v-if="!expandedTraces[traceIndex]"
-            class="show-more-button hover:bg-surface-subtle flex cursor-pointer items-center gap-1.5 !px-4 px-3 !py-2.5 py-2 text-xs font-medium transition-all duration-200 ease-in-out"
+            role="button"
+            tabindex="0"
+            class="show-more-button hover:bg-surface-subtle focus-visible:ring-accent flex cursor-pointer items-center gap-1.5 !px-4 px-3 !py-2.5 py-2 text-xs font-medium transition-all duration-200 ease-in-out focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
             :style="{ 'border-top': `1px solid ${borderColor}` }"
             @click="showFrames(traceIndex)"
+            @keydown.enter.self.prevent="showFrames(traceIndex)"
+            @keydown.space.self.prevent="showFrames(traceIndex)"
           >
             <!-- eslint-enable local/no-hardcoded-px -->
             <OIcon name="expand-more" size="xs" class="me-1" />
@@ -231,11 +242,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :style="{ 'border-top': `1px solid ${borderColor}` }"
             >
               <!-- eslint-enable local/no-hardcoded-px -->
-              <!-- Frame header - clickable -->
+              <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the role is bound: only a frame with source is a button -->
               <div
-                class="collapsed-frame-header hover:bg-surface-subtle cursor-pointer !px-4 px-3 !py-2.5 py-1 transition-all duration-200 ease-in-out"
+                :role="frame.source_info ? 'button' : undefined"
+                :tabindex="frame.source_info ? 0 : undefined"
+                :aria-expanded="
+                  frame.source_info ? isFrameExpanded(traceIndex, frameIndex + 1) : undefined
+                "
+                class="collapsed-frame-header hover:bg-surface-subtle focus-visible:ring-accent cursor-pointer !px-4 px-3 !py-2.5 py-1 transition-all duration-200 ease-in-out focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                 :style="{ 'background-color': backgroundColor }"
                 @click="toggleFrame(traceIndex, frameIndex + 1)"
+                @keydown.enter.self.prevent="toggleFrame(traceIndex, frameIndex + 1)"
+                @keydown.space.self.prevent="toggleFrame(traceIndex, frameIndex + 1)"
               >
                 <div class="collapsed-frame-content flex items-center gap-2">
                   <OIcon
@@ -397,7 +415,7 @@ const getFrameKey = (traceIndex: number, frameIndex: number) => {
 
 const toggleFrame = async (traceIndex: number, frameIndex: number) => {
   const key = getFrameKey(traceIndex, frameIndex);
-  expandedFrames.value[key] = !expandedFrames.value[key];
+  expandedFrames.value[key] = !isFrameExpanded(traceIndex, frameIndex);
 
   // If expanding, highlight the error line after the editor is mounted
   if (expandedFrames.value[key]) {

@@ -611,6 +611,15 @@ describe("PlayerEventsSidebar", () => {
       expect(emitted![0]).toEqual(["event-click", mockEvents[0]]);
     });
 
+    it.each(["Enter", " "])("opens the focused event row with the %j key", async (key) => {
+      const row = wrapper.find('[data-test^="player-event-row"]');
+      expect(row.attributes()).toMatchObject({ role: "button", tabindex: "0" });
+
+      await row.trigger("keydown", { key });
+
+      expect(wrapper.emitted("event-emitted")).toEqual([["event-click", mockEvents[0]]]);
+    });
+
     it("should emit event-emitted with correct second event data when second row is clicked", async () => {
       const eventRows = wrapper.findAll('[data-test^="player-event-row"]');
 

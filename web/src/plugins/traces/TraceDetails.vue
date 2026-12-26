@@ -851,13 +851,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     data-test="trace-details-tree-container"
                   >
                     <div class="position-relative">
+                      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- a focusable separator is a widget; its keydown handler resizes with the arrow keys -->
                       <div
                         data-test="trace-details-resizer"
                         :style="{
                           left: `${leftWidth}px`,
                           zIndex: 999,
                         }"
-                        class="bg-border-default hover:bg-accent rounded-default absolute top-0 h-full w-px cursor-col-resize resize transition-colors duration-200 after:absolute after:top-0 after:-right-2.5 after:bottom-0 after:-left-2.5 after:z-999 after:h-full after:content-['']"
+                        role="separator"
+                        tabindex="0"
+                        aria-orientation="vertical"
+                        :aria-label="
+                          t('common.splitterLabel', { orientation: t('common.vertical') })
+                        "
+                        :aria-valuemin="TREE_MIN_PX"
+                        :aria-valuemax="Math.round(treeMaxPx)"
+                        :aria-valuenow="Math.round(leftWidth)"
+                        @keydown="resizeTreeByKey"
+                        class="bg-border-default hover:bg-accent focus-visible:ring-accent focus-visible:bg-accent rounded-default absolute top-0 h-full w-px cursor-col-resize resize transition-colors duration-200 after:absolute after:top-0 after:-right-2.5 after:bottom-0 after:-left-2.5 after:z-999 after:h-full after:content-[''] focus-visible:ring-2 focus-visible:outline-none"
                         @mousedown="startResize"
                       />
                       <TraceTree
@@ -966,9 +977,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </div>
               <!-- Resizable divider -->
+              <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- a focusable separator is a widget; its keydown handler resizes with the arrow keys -->
               <div
                 v-if="isSidebarOpen && (selectedSpanId || showTraceDetails)"
-                class="dag-resizer group relative z-10 flex w-2 shrink-0 cursor-col-resize items-center justify-center"
+                role="separator"
+                tabindex="0"
+                aria-orientation="vertical"
+                :aria-label="t('common.splitterLabel', { orientation: t('common.vertical') })"
+                :aria-valuemin="DAG_MIN_PERCENT"
+                :aria-valuemax="Math.round(DAG_MAX_PERCENT)"
+                :aria-valuenow="Math.round(dagLeftWidth)"
+                @keydown="resizeDagByKey"
+                class="dag-resizer focus-visible:ring-accent group relative z-10 flex w-2 shrink-0 cursor-col-resize items-center justify-center focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                 @mousedown="startDagResize"
               >
                 <div
@@ -1308,6 +1328,7 @@ import {
 import { SPAN_KIND_MAP } from "@/utils/traces/constants";
 import { spanWindowUs, waterfallAxisSpans } from "@/utils/rum/traceWindow";
 import useResizer from "@/composables/useResizer";
+import { resizeByKey } from "./utils/resizeByKey";
 import useSmartBack from "@/composables/useSmartBack";
 import { useListBackNavigation } from "@/composables/useListBackNavigation";
 import { copyToClipboard } from "@/utils/clipboard";
@@ -1973,16 +1994,35 @@ export default defineComponent({
       throttleMs: 50,
     });
 
+    const TREE_MIN_PX = 200;
+    const treeMaxPx = window.innerWidth * 0.8;
+    const resizeTreeByKey = (event: KeyboardEvent) =>
+      resizeByKey(event, leftWidth, {
+        min: TREE_MIN_PX,
+        max: treeMaxPx,
+        step: 20,
+        keys: ["ArrowLeft", "ArrowRight"],
+      });
+
     // DAG panel resize state
+    const DAG_MIN_PERCENT = 20;
+    const DAG_MAX_PERCENT = 80;
     const { value: dagLeftWidth, onMouseDown: startDagResize } = useResizer({
       direction: "horizontal",
       initialValue: 50,
-      minValue: 20,
-      maxValue: 80,
+      minValue: DAG_MIN_PERCENT,
+      maxValue: DAG_MAX_PERCENT,
       unit: "%",
       containerRef: parentContainer,
       throttleMs: 16,
     });
+    const resizeDagByKey = (event: KeyboardEvent) =>
+      resizeByKey(event, dagLeftWidth, {
+        min: DAG_MIN_PERCENT,
+        max: DAG_MAX_PERCENT,
+        step: 5,
+        keys: ["ArrowLeft", "ArrowRight"],
+      });
 
     const spanList: any = computed(() => {
       return searchObj.data.traceDetails.spanList;
@@ -4036,6 +4076,12 @@ export default defineComponent({
       store,
       leftWidth,
       startResize,
+      TREE_MIN_PX,
+      treeMaxPx,
+      resizeTreeByKey,
+      DAG_MIN_PERCENT,
+      DAG_MAX_PERCENT,
+      resizeDagByKey,
       isTimelineExpanded,
       copyTraceId,
       sessionId,

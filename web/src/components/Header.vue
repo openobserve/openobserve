@@ -163,12 +163,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         size="xs"
         class="w-full max-w-60 justify-start ps-1.5! pe-0.75! max-md:w-auto max-md:px-3! @max-[10rem]/search:w-auto @max-[6rem]/search:px-3!"
         data-test="header-command-palette"
-        :aria-label="t('commandPalette.title')"
         @click="$emit('open-command-palette')"
       >
         <OIcon name="search" size="sm" />
+        <!-- Where there is no room for it, the text stays as the button's name. -->
         <OTruncatedText
-          class="text-text-secondary min-w-0 flex-1 text-start max-md:hidden @max-[10rem]/search:hidden"
+          class="text-text-secondary min-w-0 flex-1 text-start max-md:sr-only @max-[10rem]/search:sr-only"
           >{{ t("commandPalette.trigger") }}</OTruncatedText
         >
         <OShortcut id="commandPalette" class="max-md:hidden @max-[6rem]/search:hidden" />
@@ -434,6 +434,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <OIcon size="xs" name="chevron-right" />
                 </ODropdownItem>
 
+                <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only moves focus between the menu items inside, which are the keyboard targets -->
                 <div
                   v-if="showLanguageSubmenu"
                   ref="languageListRef"

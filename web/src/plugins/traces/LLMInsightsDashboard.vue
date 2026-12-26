@@ -390,6 +390,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <LLMInsightsSkeleton v-if="kpiLoading || !hasLoadedOnce" kpi-only class="mb-2.5" />
         <!-- KPI Cards Row -->
         <KpiCardRow v-else :columns="5" class="mt-2.5 mb-2.5">
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the stretched button inside is the keyboard control and its click bubbles here -->
           <div
             v-for="card in kpiCards"
             :key="card.id"

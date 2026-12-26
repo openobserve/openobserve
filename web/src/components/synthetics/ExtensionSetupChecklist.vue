@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, useId } from "vue";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -38,6 +38,8 @@ const installAck = defineModel<boolean>("installAck", { default: false });
 const incognitoDone = defineModel<boolean>("incognitoDone", { default: false });
 
 const { t } = useI18nTyped();
+const installAckId = useId();
+const incognitoAckId = useId();
 const store = useStore();
 
 // Sequential gating: each task unlocks the next; done tasks collapse to a
@@ -110,9 +112,11 @@ function refreshPage() {
           {{ t("synthetics.createBrowserTest.setupInstallCta") }}
         </OButton>
         <label
+          :for="installAckId"
           class="border-border-default rounded-default mt-3 flex w-full cursor-pointer items-start gap-2 border p-3"
         >
           <OCheckbox
+            :id="installAckId"
             :model-value="installAck"
             size="sm"
             data-test="synthetics-setup-install-ack"
@@ -210,9 +214,11 @@ function refreshPage() {
           </ol>
         </div>
         <label
+          :for="incognitoAckId"
           class="border-border-default rounded-default flex cursor-pointer items-start gap-2 border p-3"
         >
           <OCheckbox
+            :id="incognitoAckId"
             :model-value="incognitoDone"
             size="sm"
             data-test="synthetics-setup-incognito-ack"

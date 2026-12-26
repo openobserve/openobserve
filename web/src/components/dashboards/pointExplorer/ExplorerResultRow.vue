@@ -57,6 +57,7 @@ onBeforeUnmount(cancelPendingOpen);
 </script>
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- Enter opens the focused row; a button role cannot hold the buttons inside -->
   <div
     ref="rowRef"
     class="dld-result-row border-border-default hover:bg-surface-subtle flex cursor-pointer items-center gap-2 border-b px-2 py-1"

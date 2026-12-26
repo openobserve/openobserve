@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div v-bind="$attrs" :style="isSidebarOpen && { width: leftWidth + 'px' }">
+  <div ref="treeRef" v-bind="$attrs" :style="isSidebarOpen && { width: leftWidth + 'px' }">
     <!-- Virtualizer outer: sets the full scrollable height -->
     <div :style="{ position: 'relative', height: totalSize + 'px', width: '100%' }">
       <div
@@ -75,6 +75,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
 
         <!-- Span row -->
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/mouse-events-have-key-events -- hover highlight only; keyboard selection highlights the row through the select button -->
         <div
           :style="{
             position: 'relative',
@@ -106,26 +107,46 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               }"
               class="flex flex-col items-start justify-start truncate"
             >
+              <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/mouse-events-have-key-events -- mouse shortcut for the stretched select button inside, which is a Tab stop -->
               <div
-                class="relative-position operation-name-container bg-surface-base flex h-7.5 w-full cursor-pointer flex-nowrap items-center overflow-visible"
+                class="operation-name-container bg-surface-base relative flex h-7.5 w-full cursor-pointer flex-nowrap items-center overflow-visible"
                 :data-test="`trace-tree-span-operation-name-container-${(spans as any[])[virtualRow.index].spanId}`"
                 @click="selectSpan((spans as any[])[virtualRow.index].spanId)"
                 @mouseenter="onHoverSpan((spans as any[])[virtualRow.index].spanId)"
               >
+                <!-- Stretched over the row for the keyboard only; its click bubbles to the row's own handler. -->
+                <button
+                  type="button"
+                  class="rounded-default focus-visible:ring-accent pointer-events-none absolute inset-0 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+                  :aria-label="spanRowLabel((spans as any[])[virtualRow.index])"
+                  :aria-pressed="(spans as any[])[virtualRow.index].spanId === selectedSpanId"
+                  :data-select-span="(spans as any[])[virtualRow.index].spanId"
+                  :data-test="`trace-tree-span-select-key-${(spans as any[])[virtualRow.index].spanId}`"
+                />
                 <div
                   v-if="(spans as any[])[virtualRow.index].hasChildSpans"
-                  class="span-count-box text-2xs border-card-glass-border! hover:bg-interactive-hover-bg relative me-1 flex h-5 min-w-5 shrink-0 cursor-pointer items-center justify-center rounded-full border px-1 py-0 font-semibold transition-colors duration-200"
+                  role="button"
+                  tabindex="0"
+                  :aria-expanded="!!collapseMapping[(spans as any[])[virtualRow.index].spanId]"
+                  :aria-label="collapseLabel((spans as any[])[virtualRow.index])"
+                  class="span-count-box focus-visible:ring-accent text-2xs border-card-glass-border! hover:bg-interactive-hover-bg relative me-1 flex h-5 min-w-5 shrink-0 cursor-pointer items-center justify-center rounded-full border px-1 py-0 font-semibold transition-colors duration-200 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                   :style="{
                     color: (spans as any[])[virtualRow.index].style.color,
                   }"
                   @click.stop="toggleSpanCollapse((spans as any[])[virtualRow.index].spanId)"
+                  @keydown.enter.self.prevent="
+                    toggleSpanCollapse((spans as any[])[virtualRow.index].spanId)
+                  "
+                  @keydown.space.self.prevent="
+                    toggleSpanCollapse((spans as any[])[virtualRow.index].spanId)
+                  "
                   :data-test="`trace-tree-span-badge-collapse-btn-${(spans as any[])[virtualRow.index].spanId}`"
                 >
                   <OTooltip
                     :content="
                       collapseMapping[(spans as any[])[virtualRow.index].spanId]
-                        ? t('traces.traceTree.clickToExpand')
-                        : t('traces.traceTree.clickToCollapse')
+                        ? t('traces.traceTree.clickToCollapse')
+                        : t('traces.traceTree.clickToExpand')
                     "
                   />
                   {{ getChildCount((spans as any[])[virtualRow.index]) }}
@@ -626,6 +647,39 @@ export default defineComponent({
 
     const highlightedSpanId = computed(() => props.hoveredSpanId || props.selectedSpanId);
 
+    // ── Focus follows selection ──────────────────────────────────────────────
+    // J/K and the arrows move the selection, so a focused row must move too or Enter reselects the old one.
+    const treeRef = ref<HTMLElement | null>(null);
+    let pendingFocusSpanId: string | null = null;
+
+    const focusPendingRow = () => {
+      if (!pendingFocusSpanId) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && !treeRef.value?.contains(active)) {
+        pendingFocusSpanId = null;
+        return;
+      }
+      const buttons = treeRef.value?.querySelectorAll<HTMLElement>("[data-select-span]") ?? [];
+      const target = [...buttons].find((el) => el.dataset.selectSpan === pendingFocusSpanId);
+      if (!target) return;
+      pendingFocusSpanId = null;
+      target.focus({ preventScroll: true });
+    };
+
+    watch(
+      () => props.selectedSpanId,
+      (spanId) => {
+        const active = document.activeElement;
+        const onRow =
+          active?.matches("[data-select-span]") && Boolean(treeRef.value?.contains(active));
+        pendingFocusSpanId = spanId && (onRow || pendingFocusSpanId) ? spanId : null;
+        focusPendingRow();
+      },
+      { flush: "post" },
+    );
+    // The new row may be outside the rendered window until the scroll reaches it.
+    watch(virtualRows, focusPendingRow, { flush: "post" });
+
     onMounted(() => {
       if (props.selectedSpanId) {
         scrollToSpan(props.selectedSpanId as string, 300);
@@ -748,6 +802,23 @@ export default defineComponent({
       if (!span.spans || !Array.isArray(span.spans)) return 0;
       return span.spans.length;
     };
+
+    // aria-expanded carries the state, so the name only says what it opens.
+    const collapseLabel = (span: any) => {
+      const count = getChildCount(span);
+      return t("traces.traceTree.childCount", { count }, count);
+    };
+
+    const spanRowLabel = (span: any) =>
+      raw(
+        [
+          span.spanStatus === "ERROR" ? t("traces.traceTree.errorSpan") : "",
+          span.resolvedIdentity,
+          span.operationName,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
 
     // ── Search ───────────────────────────────────────────────────────────────
     const searchResults = ref<any[]>([]);
@@ -1033,6 +1104,9 @@ export default defineComponent({
       scrollToMatch,
       findMatches,
       getChildCount,
+      collapseLabel,
+      spanRowLabel,
+      treeRef,
       getEventSummary,
       getEventCountLabel,
       getEventErrorLabel,
@@ -1084,7 +1158,8 @@ export default defineComponent({
   background-color: transparent !important;
 }
 
-.span-row:hover .view-span-logs {
+.span-row:hover .view-span-logs,
+.span-row:has(:focus-visible) .view-span-logs {
   display: flex;
 }
 

@@ -196,6 +196,7 @@ const selectionLabel = computed(() => {
         >{{ selectionLabel }}</span
       >
       <span class="bg-border-default h-4 w-px shrink-0 max-md:hidden" aria-hidden="true" />
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only swallows input to the controls inside while they are inactive -->
       <div
         :class="[
           'flex min-w-0 flex-wrap items-center gap-2 transition-opacity',
@@ -258,6 +259,7 @@ const selectionLabel = computed(() => {
         v-if="pageSizeOptions.length > 0"
         data-test="o2-table-pagination-divider"
       />
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only swallows input to the controls inside while they are inactive -->
       <div
         v-if="pageSizeOptions.length > 0"
         :class="[

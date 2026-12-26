@@ -135,56 +135,53 @@ const setOpen = (id: string, open: boolean) => {
     </div>
 
     <div class="min-h-0 flex-1 overflow-y-auto px-1 pb-3">
-      <OTabs
-        :model-value="active"
-        orientation="vertical"
-        class="w-full"
-        @change="(view: string | number) => emit('select', view as View)"
+      <OCollapsible
+        v-for="group in visible"
+        :key="group.id"
+        variant="sidebar"
+        trigger-class="ps-0.5! gap-1!"
+        :model-value="isOpen(group.id)"
+        :data-test="`k8s2-tree-group-${group.id}`"
+        @update:model-value="(open: boolean) => setOpen(group.id, open)"
       >
-        <template v-for="group in visible" :key="group.id">
-          <OCollapsible
-            variant="sidebar"
-            trigger-class="ps-0.5! gap-1!"
-            :model-value="isOpen(group.id)"
-            :data-test="`k8s2-tree-group-${group.id}`"
-            @update:model-value="(open: boolean) => setOpen(group.id, open)"
-          >
-            <template #trigger>
-              <OText class="text-text-secondary text-xs font-semibold">{{ t(group.label) }}</OText>
-            </template>
-            <div class="flex flex-col ps-3">
-              <OTab
-                v-for="item in group.items"
-                :key="item.view"
-                :name="item.view"
-                class="w-full border-transparent!"
-                :data-test="`k8s2-rail-${item.view}`"
-              >
-                <span class="flex min-w-0 flex-1 items-center gap-2">
-                  <OIcon :name="item.icon" size="sm" aria-hidden="true" />
-                  <OTruncatedText class="min-w-0 flex-1 text-left">{{
-                    t(item.label)
-                  }}</OTruncatedText>
-                  <OBadge
-                    v-if="item.bad > 0"
-                    variant="error-soft"
-                    size="xs"
-                    class="tabular-nums"
-                    :data-test="`k8s2-tree-bad-${item.view}`"
-                    >{{ item.bad }}</OBadge
-                  >
-                  <span
-                    v-if="item.count != null"
-                    class="text-text-secondary text-xs tabular-nums"
-                    :data-test="`k8s2-tree-count-${item.view}`"
-                    >{{ item.count }}</span
-                  >
-                </span>
-              </OTab>
-            </div>
-          </OCollapsible>
+        <template #trigger>
+          <OText class="text-text-secondary text-xs font-semibold">{{ t(group.label) }}</OText>
         </template>
-      </OTabs>
+        <!-- One tab list per group: a tab list may own only tabs, not the group headers. -->
+        <OTabs
+          :model-value="active"
+          orientation="vertical"
+          class="w-full ps-3"
+          @change="(view: string | number) => emit('select', view as View)"
+        >
+          <OTab
+            v-for="item in group.items"
+            :key="item.view"
+            :name="item.view"
+            class="w-full border-transparent!"
+            :data-test="`k8s2-rail-${item.view}`"
+          >
+            <span class="flex min-w-0 flex-1 items-center gap-2">
+              <OIcon :name="item.icon" size="sm" aria-hidden="true" />
+              <OTruncatedText class="min-w-0 flex-1 text-left">{{ t(item.label) }}</OTruncatedText>
+              <OBadge
+                v-if="item.bad > 0"
+                variant="error-soft"
+                size="xs"
+                class="tabular-nums"
+                :data-test="`k8s2-tree-bad-${item.view}`"
+                >{{ item.bad }}</OBadge
+              >
+              <span
+                v-if="item.count != null"
+                class="text-text-secondary text-xs tabular-nums"
+                :data-test="`k8s2-tree-count-${item.view}`"
+                >{{ item.count }}</span
+              >
+            </span>
+          </OTab>
+        </OTabs>
+      </OCollapsible>
     </div>
 
     <div

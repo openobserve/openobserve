@@ -25,6 +25,7 @@
       </div>
 
       <!-- Ruler + chart: outer flex column, mousemove for cursor badge on ruler -->
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/mouse-events-have-key-events -- mouse-only time cursor; the ruler prints the times and J/K select spans -->
       <div
         data-test="flame-graph-view-chart-wrapper"
         class="relative flex min-h-0 flex-1 flex-col"
@@ -79,6 +80,7 @@
         </div>
 
         <!-- Scrollable chart area: grows to fit all rows, scrolls vertically -->
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drag to pan; the zoom buttons beside the chart are the keyboard route -->
         <div
           ref="chartScrollRef"
           data-test="flame-graph-view-chart-scroll"
@@ -113,6 +115,7 @@
           v-if="hasData"
           data-test-prefix="flame-graph"
           @mouseenter="cursorVisible = false"
+          @focusin="cursorVisible = false"
           @mousemove.stop
           @zoom-in="zoomIn"
           @zoom-out="zoomOut"
@@ -133,9 +136,18 @@
     </div>
 
     <!-- Resize handle -->
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- a focusable separator is a widget; its keydown handler resizes with the arrow keys -->
     <div
       v-if="sidebarVisible"
-      class="bg-border-default hover:bg-accent h-1 flex-shrink-0 cursor-row-resize transition-colors"
+      role="separator"
+      tabindex="0"
+      aria-orientation="horizontal"
+      :aria-label="t('common.splitterLabel', { orientation: t('common.horizontal') })"
+      :aria-valuemin="PANEL_MIN_PX"
+      :aria-valuemax="Math.round(PANEL_MAX_PX)"
+      :aria-valuenow="Math.round(bottomPanelHeight)"
+      @keydown="resizePanelByKey"
+      class="bg-border-default hover:bg-accent focus-visible:ring-accent focus-visible:bg-accent h-1 flex-shrink-0 cursor-row-resize transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
       style="min-height: 0.25rem"
       data-test="flame-graph-resizer"
       @mousedown="startResize"
@@ -177,6 +189,7 @@ import useResizer from "@/composables/useResizer";
 import { type EnrichedSpan } from "@/ts/interfaces/traces/span.types";
 import { formatDuration } from "@/composables/traces/useTraceProcessing";
 import { maxOf } from "@/plugins/traces/threadView.utils";
+import { resizeByKey } from "@/plugins/traces/utils/resizeByKey";
 import { getOrSetServiceColor } from "@/utils/traces/serviceColorRegistry";
 import { getContrastTextColor } from "@/utils/traces/traceColors";
 import { escapeHtml } from "@/utils/html";
@@ -257,15 +270,24 @@ const cursorX = ref(0);
 const cursorTimeLabel = ref("");
 const sidebarVisible = ref(false);
 const sidebarActiveTab = ref("attributes");
+const PANEL_MIN_PX = 200;
+const PANEL_MAX_PX = window.innerHeight * 0.7;
 const { value: bottomPanelHeight, onMouseDown: startResize } = useResizer({
   direction: "vertical",
   initialValue: 360,
-  minValue: 200,
-  maxValue: window.innerHeight * 0.7,
+  minValue: PANEL_MIN_PX,
+  maxValue: PANEL_MAX_PX,
   unit: "px",
   throttleMs: 50,
   invert: true,
 });
+const resizePanelByKey = (event: KeyboardEvent) =>
+  resizeByKey(event, bottomPanelHeight, {
+    min: PANEL_MIN_PX,
+    max: PANEL_MAX_PX,
+    step: 20,
+    keys: ["ArrowDown", "ArrowUp"],
+  });
 const chartScrollRef = ref<HTMLElement | null>(null);
 
 // Constants
@@ -644,7 +666,7 @@ const chartOptions = computed(() => {
   return {
     tooltip: {
       trigger: "item",
-      backgroundColor: "rgba(30, 41, 59, 0.95)",
+      backgroundColor: tokenColor("--color-flame-tooltip-bg"),
       borderColor: "transparent",
       textStyle: {
         color: "#ffffff",

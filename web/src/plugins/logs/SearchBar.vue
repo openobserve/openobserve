@@ -1311,6 +1311,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           separator-class="w-px! bg-card-glass-border"
         >
           <template #before>
+            <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only listens to keys bubbling from the controls inside, which hold the focus -->
             <div
               ref="queryEditorBoxRef"
               class="relative flex h-full flex-col overflow-hidden"

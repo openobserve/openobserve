@@ -694,11 +694,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <div class="flex flex-col gap-1">
-          <label
+          <div
             :id="distillTagsLabelId"
             class="text-compact text-input-label-text leading-tight font-medium"
-            >{{ t("aiObservability.datasets.create.tagsLabel") }}</label
           >
+            {{ t("aiObservability.datasets.create.tagsLabel") }}
+          </div>
           <OTagInput
             v-model="distillTags"
             :aria-labelledby="distillTagsLabelId"
