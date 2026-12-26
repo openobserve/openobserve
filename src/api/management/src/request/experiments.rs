@@ -32,6 +32,7 @@ use openobserve_core::{
             dispersion::{self, NormalizationSpans, RowDispersion},
             ingest::{self, IngestError},
             results::{self, ExperimentResultSlot, ExperimentSlotStatus},
+            runner::{self, ExperimentRowEvidence, RowOutputsError},
             summary,
         },
         remote_tasks,
@@ -832,7 +833,6 @@ pub async fn get_experiment(
         openobserve_core::llm_evaluations::experiments::runner::DEFAULT_RESULT_PAGE_SIZE,
     );
     if result_page == 0
-        || result_page_size == 0
         || result_page_size
             > openobserve_core::llm_evaluations::experiments::runner::MAX_RESULT_PAGE_SIZE
     {
@@ -1105,6 +1105,41 @@ pub async fn compare_experiments(
     MetaHttpResponse::json(response)
 }
 
+/// Fills in the outputs of the rows on one page, after sorting and filtering chose them.
+async fn load_row_outputs(
+    experiment: &Experiment,
+    evidence: &ExperimentRowEvidence,
+    page: &mut ExperimentResultRowPageResponseBody,
+) -> Result<(), RowOutputsError> {
+    let row_ids = page
+        .rows
+        .iter()
+        .map(|row| row.row_id.as_str())
+        .collect::<Vec<_>>();
+    // Older clients ask for up to 100 rows and must always get them.
+    let max_bytes = (page.pagination.page_size > runner::MAX_RESULT_PAGE_SIZE)
+        .then_some(runner::MAX_ROW_PAGE_OUTPUT_BYTES);
+    let mut outputs = evidence.outputs(experiment, &row_ids, max_bytes).await?;
+    for row in &mut page.rows {
+        if let Some(output) = outputs.remove(&row.row_id) {
+            row.output = Some(output);
+        }
+    }
+    Ok(())
+}
+
+/// The page reads "Invalid Experiment row pagination" as a request for smaller pages.
+fn row_outputs_error_response(experiment_id: &str, error: &RowOutputsError) -> Response {
+    if matches!(error, RowOutputsError::TooLarge) {
+        return MetaHttpResponse::bad_request(format!(
+            "Invalid Experiment row pagination: {error}; request at most {} rows",
+            runner::MAX_RESULT_PAGE_SIZE
+        ));
+    }
+    log::error!("[Experiment] failed to load row outputs for {experiment_id}: {error}");
+    MetaHttpResponse::internal_error("Failed to load Experiment rows")
+}
+
 /// List pinned Dataset cases with trial-level evidence reduced to row aggregates.
 #[utoipa::path(
     get,
@@ -1145,7 +1180,8 @@ pub async fn list_experiment_result_rows(
     );
     if page == 0
         || page_size == 0
-        || page_size > openobserve_core::llm_evaluations::experiments::runner::MAX_RESULT_PAGE_SIZE
+        || page_size
+            > openobserve_core::llm_evaluations::experiments::runner::MAX_RESULT_ROW_PAGE_SIZE
     {
         return MetaHttpResponse::bad_request("Invalid Experiment row pagination");
     }
@@ -1162,28 +1198,31 @@ pub async fn list_experiment_result_rows(
         log::error!("[Experiment] failed to initialize score stream for {experiment_id}: {error}");
         return MetaHttpResponse::internal_error("Failed to load Experiment rows");
     }
-    let slots = match experiments::slot_set_existing(&org_id, &experiment).await {
+    let (slots, evidence, score_configs, scorer_definitions) = tokio::join!(
+        experiments::slot_set_existing(&org_id, &experiment),
+        openobserve_core::llm_evaluations::experiments::runner::row_evidence(&experiment),
+        infra::table::score_configs::get_all_by_org(&org_id),
+        experiments::scorer_definitions(&org_id, &experiment),
+    );
+    let slots = match slots {
         Ok(slots) => slots,
         Err(error) => return experiment_error_response(error),
     };
-    let evidence =
-        match openobserve_core::llm_evaluations::experiments::runner::results(&experiment).await {
-            Ok(evidence) => evidence,
-            Err(error) => {
-                log::error!(
-                    "[Experiment] failed to load row evidence for {experiment_id}: {error}"
-                );
-                return MetaHttpResponse::internal_error("Failed to load Experiment rows");
-            }
-        };
-    let score_configs = match infra::table::score_configs::get_all_by_org(&org_id).await {
+    let evidence = match evidence {
+        Ok(evidence) => evidence,
+        Err(error) => {
+            log::error!("[Experiment] failed to load row evidence for {experiment_id}: {error}");
+            return MetaHttpResponse::internal_error("Failed to load Experiment rows");
+        }
+    };
+    let score_configs = match score_configs {
         Ok(configs) => configs,
         Err(error) => {
             log::error!("[Experiment] failed to load Score Configs for {experiment_id}: {error}");
             return MetaHttpResponse::internal_error("Failed to load Experiment rows");
         }
     };
-    let scorer_definitions = match experiments::scorer_definitions(&org_id, &experiment).await {
+    let scorer_definitions = match scorer_definitions {
         Ok(definitions) => definitions,
         Err(error) => {
             log::error!(
@@ -1195,12 +1234,16 @@ pub async fn list_experiment_result_rows(
     let scorers = experiment.scorers.clone();
     let dispersions = dispersion::row_dispersions(
         &experiments::row_keys(&slots),
-        &evidence.scores,
+        &evidence.results.scores,
         &scorers,
         &NormalizationSpans::from_configs(&score_configs),
     );
-    let result_slots =
-        results::result_slots(slots, &evidence.executions, &evidence.scores, &scorers);
+    let result_slots = results::result_slots(
+        slots,
+        &evidence.results.executions,
+        &evidence.results.scores,
+        &scorers,
+    );
     let rows = experiment_result_rows(
         result_slots,
         &scorers,
@@ -1208,13 +1251,16 @@ pub async fn list_experiment_result_rows(
         &scorer_definitions,
         &score_configs,
     );
-    let response = paginate_experiment_result_rows(
+    let mut response = paginate_experiment_result_rows(
         rows,
         page,
         page_size,
         query.sort.unwrap_or_default(),
         query.high_dispersion_only.unwrap_or(false),
     );
+    if let Err(error) = load_row_outputs(&experiment, &evidence, &mut response).await {
+        return row_outputs_error_response(&experiment_id, &error);
+    }
     MetaHttpResponse::json(response)
 }
 
@@ -1889,6 +1935,51 @@ mod tests {
             experiment_result_row_status(&rows[0]),
             ExperimentSlotStatus::TaskFailed
         ));
+    }
+
+    /// Callers still paging by 100 must see the same rows, in the same order, as one large page.
+    #[test]
+    fn small_row_pages_join_into_the_large_page() {
+        for total in [0, 1, 100, 101, 1_000] {
+            let rows = || {
+                (0..total)
+                    .map(|index| result_row(index, (index * 37 % 100) as f64 / 100.0, false))
+                    .collect::<Vec<_>>()
+            };
+            for sort in [
+                ExperimentResultRowSortBody::Dataset,
+                ExperimentResultRowSortBody::DispersionDesc,
+            ] {
+                let large = paginate_experiment_result_rows(rows(), 1, 1_000, sort, false);
+                assert_eq!(large.pagination.total_rows, total);
+                assert!(!large.pagination.has_more);
+
+                let mut joined = Vec::new();
+                for page in 1.. {
+                    let small = paginate_experiment_result_rows(rows(), page, 100, sort, false);
+                    assert_eq!(small.pagination.total_rows, total);
+                    joined.extend(small.rows.into_iter().map(|row| row.row_index));
+                    if !small.pagination.has_more {
+                        break;
+                    }
+                }
+                let large = large.rows.into_iter().map(|row| row.row_index);
+                assert_eq!(large.collect::<Vec<_>>(), joined);
+            }
+        }
+    }
+
+    /// The experiment page falls back to smaller pages on this status and message.
+    #[tokio::test]
+    async fn an_oversized_row_page_asks_for_smaller_pages() {
+        let refused = row_outputs_error_response("experiment-1", &RowOutputsError::TooLarge);
+        assert_eq!(refused.status(), axum::http::StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(refused.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("Invalid Experiment row pagination"), "{body}");
+        assert!(body.contains("at most 100 rows"), "{body}");
     }
 
     #[test]
