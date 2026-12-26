@@ -27113,7 +27113,10 @@
       "minutes": "{count} นาที | {count} นาที",
       "hours": "{count} ชั่วโมง | {count} ชั่วโมง",
       "days": "{count} วัน | {count} วัน"
-    }
+    },
+    "searchAllFoldersPlaceholder": "ค้นหา SLO หรือแท็กในทุกโฟลเดอร์",
+    "searchThisFolder": "โฟลเดอร์นี้",
+    "searchAllFolders": "โฟลเดอร์ทั้งหมด"
   },
   "solutionSwitcher": {
     "title": "โซลูชัน",

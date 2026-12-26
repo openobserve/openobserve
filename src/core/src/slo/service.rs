@@ -1032,18 +1032,28 @@ pub async fn get_with_status(
     Ok(Some((slo, status)))
 }
 
-/// Every SLO in an org, each with its rollup measurement.
+/// Every SLO in an org, each with its rollup measurement; `within` keeps only those folders.
 pub async fn list_with_status(
     org: &str,
     folder: Option<&str>,
+    within: Option<&[String]>,
 ) -> Result<Vec<(Slo, Option<config::meta::slo::SloStatusView>)>, anyhow::Error> {
     let db = get_orm_client_ro().await;
     let mut out = Vec::new();
-    for slo in slos_table::list(db, org, folder).await? {
+    let mut slos = slos_table::list(db, org, folder).await?;
+    keep_listable(&mut slos, within);
+    for slo in slos {
         let status = rollup_view(db, &slo).await?;
         out.push((slo, status));
     }
     Ok(out)
+}
+
+/// Drops SLOs outside `within`, the folders the user may list; `None` keeps every SLO.
+fn keep_listable(slos: &mut Vec<Slo>, within: Option<&[String]>) {
+    if let Some(folders) = within {
+        slos.retain(|slo| folders.contains(&slo.folder_id));
+    }
 }
 
 /// The per-group breakdown.
@@ -2982,6 +2992,34 @@ mod tests {
         async fn check(&self, _: &Slo) -> Result<(), axum::response::Response> {
             panic!("the write check must run only after every check of the save's own");
         }
+    }
+
+    #[test]
+    fn keep_listable_drops_slos_outside_the_permitted_folders() {
+        let all = || {
+            vec![
+                count_slo("default"),
+                count_slo("team"),
+                count_slo("private"),
+            ]
+        };
+
+        let mut slos = all();
+        keep_listable(&mut slos, Some(&["team".to_string()]));
+        assert_eq!(
+            slos.iter()
+                .map(|s| s.folder_id.as_str())
+                .collect::<Vec<_>>(),
+            ["team"]
+        );
+
+        let mut slos = all();
+        keep_listable(&mut slos, Some(&[]));
+        assert!(slos.is_empty());
+
+        let mut slos = all();
+        keep_listable(&mut slos, None);
+        assert_eq!(slos.len(), 3);
     }
 
     fn count_slo(folder_id: &str) -> Slo {
