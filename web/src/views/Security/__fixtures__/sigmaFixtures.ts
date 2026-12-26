@@ -170,13 +170,13 @@ const seedDetection = (seed: typeof RULE_STOP_LOGGING, id: string) => ({
 
 /** Coverage the server computes for the seed catalog and the two seed detections. */
 export const coverageFixture: MitreCoverage = {
-  attackVersion: "18.1",
+  attackVersion: "19.2",
   matrix: {
     columns: [
       { tactic: "initial_access", cells: ["T1078.004"] },
       { tactic: "persistence", cells: ["T1098.001"] },
       { tactic: "privilege_escalation", cells: ["T1078.004"] },
-      { tactic: "defense_evasion", cells: ["T1562.008"] },
+      { tactic: "defense_impairment", cells: ["T1562.008"] },
       { tactic: "credential_access", cells: ["T1003"] },
     ],
     unmapped: [],
@@ -200,8 +200,8 @@ export const coverageFixture: MitreCoverage = {
       }),
       cell({
         id: "T1562.008",
-        name: "Disable or Modify Cloud Logs",
-        tactics: ["defense_evasion"],
+        name: "Disable or Modify Cloud Log",
+        tactics: ["defense_impairment"],
         catalogRules: [RULE_STOP_LOGGING.id],
         detections: [seedDetection(RULE_STOP_LOGGING, "alert-stop-logging")],
         enabledCount: 1,
@@ -211,7 +211,7 @@ export const coverageFixture: MitreCoverage = {
   },
   summary: {
     tacticsCovered: 2,
-    tacticsTotal: 14,
+    tacticsTotal: 15,
     techniquesCovered: 2,
     techniquesTotal: 4,
     techniquesFiring: 0,

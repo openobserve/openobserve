@@ -555,7 +555,7 @@ function openDetections() {
         class="bg-card-glass-bg border-border-default rounded-surface overflow-x-auto border"
         data-test="security-mitre-matrix"
       >
-        <div class="grid grid-cols-[repeat(14,minmax(6.5rem,1fr))] gap-px">
+        <div class="grid grid-cols-[repeat(15,minmax(6.5rem,1fr))] gap-px">
           <div
             v-for="col in columns"
             :key="col.tactic"

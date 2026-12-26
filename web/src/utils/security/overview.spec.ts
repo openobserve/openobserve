@@ -36,7 +36,8 @@ describe("severity tones", () => {
 
 describe("ATT&CK", () => {
   it("normalises tactic spellings", () => {
-    expect(normalizeTactic("defense-evasion")).toBe("defense_evasion");
+    expect(normalizeTactic("defense-evasion")).toBe("stealth");
+    expect(normalizeTactic("privilege-escalation")).toBe("privilege_escalation");
     expect(normalizeTactic("Command And Control")).toBe("command_and_control");
     expect(normalizeTactic("t1078")).toBeNull();
   });

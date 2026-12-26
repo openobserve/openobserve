@@ -902,7 +902,7 @@ function nav(path: string, query: Record<string, string> = {}) {
           data-test="security-overview-mitre"
         >
           <div
-            class="grid grid-cols-2 gap-2 p-4 sm:grid-cols-4 lg:grid-cols-7 lg:@max-4xl/page:grid-cols-4"
+            class="grid grid-cols-2 gap-2 p-4 sm:grid-cols-3 lg:grid-cols-5 lg:@max-4xl/page:grid-cols-3"
           >
             <div
               v-for="entry in coverage"

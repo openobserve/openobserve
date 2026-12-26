@@ -15,7 +15,9 @@ describe("mitre helpers", () => {
   });
 
   it("normalises tactic spellings and links sub-techniques by path", () => {
-    expect(normalizeTactic("Defense-Evasion")).toBe("defense_evasion");
+    expect(normalizeTactic("Privilege-Escalation")).toBe("privilege_escalation");
+    expect(normalizeTactic("defense-impairment")).toBe("defense_impairment");
+    expect(normalizeTactic("Defense-Evasion")).toBe("stealth");
     expect(normalizeTactic("nonsense")).toBeNull();
     expect(techniqueUrl("T1078.004")).toBe("https://attack.mitre.org/techniques/T1078/004/");
   });
