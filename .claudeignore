@@ -3,7 +3,6 @@ data/
 web/node_modules/
 web/dist/
 web/coverage/
-web/cypress/
 web/stats.html
 web/sbom.json
 node_modules/
