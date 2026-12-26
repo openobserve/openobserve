@@ -139,6 +139,8 @@ fn get_udf_vrl(
 }
 
 pub fn apply_vrl_fn(runtime: &mut Runtime, program: vrl::compiler::Program) -> json::Value {
+    // `resolve` keeps the variables of the last run, and one runtime serves every row
+    runtime.clear();
     let obj_str = String::from("");
 
     let mut metadata = vrl::value::Value::from(BTreeMap::new());
@@ -331,6 +333,22 @@ mod tests {
         let compiled = compile_vrl_function(&source, "udf_panic_test").unwrap();
         let mut runtime = Runtime::new(vrl::prelude::state::RuntimeState::default());
         apply_vrl_fn(&mut runtime, compiled.program)
+    }
+
+    #[test]
+    fn a_variable_does_not_leak_into_the_next_row() {
+        let stored =
+            as_stored("if .row == \"x\" { m.a = .row; .out = m } else { m.b = .row; .out = m }");
+        let mut runtime = Runtime::new(vrl::prelude::state::RuntimeState::default());
+        let outs: Vec<_> = ["x", "y"]
+            .into_iter()
+            .map(|value| {
+                let source = as_udf_program(&stored, "row", value);
+                let compiled = compile_vrl_function(&source, "udf_leak_test").unwrap();
+                apply_vrl_fn(&mut runtime, compiled.program)["out"].clone()
+            })
+            .collect();
+        assert_eq!(outs, vec![json::json!({"a": "x"}), json::json!({"b": "y"})]);
     }
 
     #[test]
