@@ -63,7 +63,7 @@ axum.workspace = true
 axum-server.workspace = true
 axum-tracing-opentelemetry.workspace = true
 tower.workspace = true
-tower-http.workspace = true
+tower-http = { workspace = true, features = ["compression-zstd"] }
 http.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true

@@ -726,6 +726,7 @@ const SKIP_RESPONSE_HEADERS_STREAMING: &[&str] = &[
     "cache-control",
     "connection",
     "content-length",
+    "x-accel-buffering",
 ];
 
 /// Headers to skip when forwarding responses (non-streaming).
@@ -799,28 +800,37 @@ fn build_request_headers(headers: &HeaderMap, is_streaming: bool) -> reqwest::he
     req_headers
 }
 
-/// Streaming endpoint patterns.
-const STREAMING_ENDPOINTS: &[&str] = &[
+/// Search endpoints whose event stream ends with the search.
+const SEARCH_STREAM_ENDPOINTS: &[&str] = &[
     "/_search_stream",
     "/_values_stream",
     "/_search_multi_stream",
-    "/ai/chat_stream",
-    "/playground/run",
-    "/rca/live_stream",
     "/prometheus/api/v1/query_range",
 ];
 
-/// Streaming routes with path parameters; `{}` matches exactly one non-empty segment.
-const STREAMING_ROUTE_TEMPLATES: &[&str] = &[
+/// Search route with path parameters; `{}` matches exactly one non-empty segment.
+const TRACE_LIST_STREAM_TEMPLATE: &str = "/api/{}/{}/traces/latest_stream";
+
+/// Endpoints with an open-ended event stream.
+const LIVE_STREAM_ENDPOINTS: &[&str] = &["/ai/chat_stream", "/playground/run", "/rca/live_stream"];
+
+/// Open-ended streams with path parameters, as in [`TRACE_LIST_STREAM_TEMPLATE`].
+const LIVE_STREAM_TEMPLATES: &[&str] = &[
     "/api/{}/ai/chats/{}/turns/{}/stream",
     "/api/v2/{}/autoresolve/runs/{}/live_stream",
-    "/api/{}/{}/traces/latest_stream",
 ];
+
+/// Whether an event stream on this path is a search answer, not a live stream.
+pub(crate) fn is_search_stream(path: &str) -> bool {
+    SEARCH_STREAM_ENDPOINTS.iter().any(|&ep| path.ends_with(ep))
+        || matches_route_template(path, TRACE_LIST_STREAM_TEMPLATE)
+}
 
 /// Checks if the request path is for a streaming endpoint.
 fn is_streaming_endpoint(path: &str) -> bool {
-    STREAMING_ENDPOINTS.iter().any(|&ep| path.ends_with(ep))
-        || STREAMING_ROUTE_TEMPLATES
+    is_search_stream(path)
+        || LIVE_STREAM_ENDPOINTS.iter().any(|&ep| path.ends_with(ep))
+        || LIVE_STREAM_TEMPLATES
             .iter()
             .any(|template| matches_route_template(path, template))
 }
@@ -1031,6 +1041,35 @@ mod tests {
         ));
         assert!(!is_streaming_endpoint("/api/org/_search"));
         assert!(!is_streaming_endpoint("/api/org/logs"));
+    }
+
+    #[test]
+    fn only_streams_that_end_with_the_search_are_search_streams() {
+        for path in [
+            "/api/org/_search_stream",
+            "/base/api/org/_search_stream",
+            "/api/org/_values_stream",
+            "/api/org/_search_multi_stream",
+            "/api/org/prometheus/api/v1/query_range",
+            "/api/org/logs/traces/latest_stream",
+            "/base/api/org/logs/traces/latest_stream",
+        ] {
+            assert!(is_search_stream(path), "{path}");
+        }
+        for path in [
+            "/api/org/ai/chat_stream",
+            "/api/org/ai/chats/s1/turns/t1/stream",
+            "/api/org/ai/events",
+            "/api/org/playground/run",
+            "/api/org/mcp",
+            "/api/v2/org/alerts/incidents/i1/rca/live_stream",
+            "/api/v2/org/autoresolve/runs/r1/live_stream",
+            "/api/org/traces/latest_stream",
+            "/api/org/_search_stream/extra",
+            "/api/org/_search",
+        ] {
+            assert!(!is_search_stream(path), "{path}");
+        }
     }
 
     #[test]
@@ -1447,6 +1486,25 @@ mod tests {
         assert_eq!(frames[0].as_ref().unwrap(), ": connected\n\n");
         let event = frames[1].as_ref().unwrap();
         assert!(event.starts_with(b"data: {"), "{event:?}");
+    }
+
+    #[tokio::test]
+    async fn a_relayed_stream_carries_one_buffering_header() {
+        let resp: reqwest::Response = Response::builder()
+            .header("X-Accel-Buffering", "no")
+            .body("")
+            .unwrap()
+            .into();
+        let target = ProxyTarget {
+            path: "/api/default/_search_stream".to_string(),
+            full_url: "http://127.0.0.1:5080/api/default/_search_stream".to_string(),
+            node_addr: "127.0.0.1:5080".to_string(),
+        };
+
+        let response = build_response(resp, &target, true, std::time::Instant::now()).await;
+
+        let headers = response.headers().get_all("X-Accel-Buffering");
+        assert_eq!(headers.iter().collect::<Vec<_>>(), ["no"]);
     }
 
     /// An SSE upstream that holds its last event until the client has read the first one.
