@@ -4677,14 +4677,11 @@ export class LogsPage {
 
     async fillIndexFieldSearchInput(text) {
         const inputLocator = this.page.locator(this.logSearchIndexListFieldSearchInput);
-        if (!text) {
-            await inputLocator.fill('');
-        } else {
+        // The input can still hold text from an earlier call, and typing appends to it.
+        await inputLocator.fill('');
+        if (text) {
             // pressSequentially fires per-character input events that reliably
             // trigger the input's debounced update:model-value chain.
-            // force:true bypasses Monaco editor's <span class="highlight">code</span>
-            // overlay that can intercept pointer events on the splitter panel.
-            await inputLocator.click({ clickCount: 3, force: true });
             await inputLocator.pressSequentially(text, { delay: 30 });
         }
         // Wait deterministically for the input value to reflect the typed text —
