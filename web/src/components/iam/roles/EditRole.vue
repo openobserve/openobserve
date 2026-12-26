@@ -541,8 +541,10 @@ useRoleFocusLink({
 const resourceLabel = (key: string) =>
   permissionsState.resources.find((resource: any) => resource.key === key)?.display_name ?? key;
 
-const moduleLabel = (key: string) =>
-  MODULE_COPY[key] ? t(MODULE_COPY[key].labelKey, moduleCopyParams) : raw(resourceLabel(key));
+const moduleLabel = (key: string) => {
+  const labelKey = MODULE_COPY[key]?.labelKey;
+  return labelKey ? t(labelKey, moduleCopyParams) : raw(resourceLabel(key));
+};
 
 const railModules = computed<RailModule[]>(() =>
   roleModules.value.map((module) => {

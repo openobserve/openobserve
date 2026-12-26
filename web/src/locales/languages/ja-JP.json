@@ -598,9 +598,9 @@
       "actionDesc": "同じクエリをもう一度実行します"
     },
     "pageCancelled": {
-      "description": "Nothing was loaded. Refresh to load the page.",
+      "description": "何も読み込まれていません。ページを読み込むには更新してください。",
       "action": "Refresh",
-      "actionDesc": "Load the page again"
+      "actionDesc": "ページを再度読み込みます"
     },
     "noOncallUnrouted": {
       "title": "オーナーが必要なものはありません",
@@ -1148,18 +1148,18 @@
       "restoreMessage": "この{entity}には{date}からの未保存の変更があります。",
       "changedOnServer": "この{entity}は下書きの保存後に変更されました。下書きを保存すると、それらの変更は上書きされます。",
       "credentialsNotSaved": "パスワード、トークンなどのシークレットは下書きに保存されません。保存する前に再入力してください。",
-      "changesNotKept": "Your change to the {fields} was not kept. Re-enter it before saving. | Your changes to the {fields} were not kept. Re-enter them before saving.",
-      "reenterField": "Re-enter this value: your change was not kept in the draft.",
-      "reenterBeforeSave": "Re-enter the changes that were not kept in the draft before saving.",
+      "changesNotKept": "{fields}の変更は保持されませんでした。保存する前に再入力してください。 | {fields}の変更は保持されませんでした。保存する前に再入力してください。",
+      "reenterField": "この値を再入力してください。変更は下書きに保持されませんでした。",
+      "reenterBeforeSave": "下書きに保持されなかった変更を、保存する前に再入力してください。",
       "headerField": "{name} header",
-      "extraParamField": "{name} extra parameter",
+      "extraParamField": "{name} の追加パラメータ",
       "stay": "Stay",
       "discard": "Discard",
       "leaveMessageForced": "パスワードが変更されたため、サインアウトされます。この{entity}は保存できず、加えた変更は破棄されます。",
       "leaveMessageForcedUnnamed": "パスワードが変更されたため、サインアウトされます。ここでの未保存の変更は保存できず、破棄されます。",
-      "signOutDiscardsOthers": "Drafts are not kept when you sign out. | Signing out also discards {count} other unsaved draft in this browser. | Signing out also discards {count} other unsaved drafts in this browser.",
-      "changedOnServerInBrowser": "This {entity} was changed after your changes were kept in this browser. Saving them will replace those changes.",
-      "credentialsNotSavedInBrowser": "Passwords, tokens and other secrets are not kept in this browser. Re-enter them before saving.",
+      "signOutDiscardsOthers": "サインアウトすると下書きは保持されません。 | サインアウトすると、このブラウザー内の他の未保存の下書き {count} 件も破棄されます。 | サインアウトすると、このブラウザー内の他の未保存の下書き {count} 件も破棄されます。",
+      "changedOnServerInBrowser": "この{entity}は、変更内容がこのブラウザーに保持された後に変更されました。保存すると、それらの変更は置き換えられます。",
+      "credentialsNotSavedInBrowser": "パスワード、トークン、その他のシークレットはこのブラウザーに保持されません。保存する前に再入力してください。",
       "urlField": "URL",
       "startingUrlField": "starting URL",
       "endpointUrlField": "endpoint URL",
@@ -1179,8 +1179,8 @@
       "keepDraft": "下書きを保持",
       "keepFailed": "このブラウザのストレージがいっぱいか利用できないため、下書きを保持できませんでした。{entity}を保存するか、変更を破棄してください。",
       "keepFailedSignedOut": "別のタブでサインアウトしたため、下書きを保持できませんでした。再度サインインして{entity}を保存するか、変更を破棄してください。",
-      "leaveMessageNoDraft": "Save the {entity} or discard your changes.",
-      "leaveMessageDiscardOnly": "This {entity} cannot be saved until you sign in again. Discard your changes to sign out, or stay on this page.",
+      "leaveMessageNoDraft": "{entity}を保存するか、変更を破棄してください。",
+      "leaveMessageDiscardOnly": "この{entity}は、再度サインインするまで保存できません。サインアウトするには変更を破棄してください。または、このページに留まってください。",
       "rowDot": "未保存の下書き · {date}",
       "newDot": "{label} · 未保存の下書き",
       "newDotDated": "{label} · 未保存の下書き · {date}",
@@ -1198,29 +1198,29 @@
         "prompt": "プロンプト",
         "experiment": "実験",
         "dashboard_settings": "ダッシュボード",
-        "cipher_key": "cipher key",
+        "cipher_key": "暗号化キー",
         "ai_toolset": "@:{'brand.autobot'} toolset",
-        "announcement_banner": "announcement banner",
-        "status_page": "status page",
-        "rum_named_event": "named event",
+        "announcement_banner": "お知らせバナー",
+        "status_page": "ステータスページ",
+        "rum_named_event": "名前付きイベント",
         "iam_role": "role",
-        "oncall_policy": "escalation policy",
-        "oncall_schedule": "on-call schedule",
-        "regex_pattern": "regex pattern",
+        "oncall_policy": "エスカレーションポリシー",
+        "oncall_schedule": "オンコールスケジュール",
+        "regex_pattern": "正規表現パターン",
         "model_pricing": "モデル価格",
-        "remote_task": "remote task",
-        "eval_job": "evaluation job",
+        "remote_task": "リモートタスク",
+        "eval_job": "評価ジョブ",
         "eval_scorer": "scorer",
         "fleet_config": "コレクター設定"
       },
-      "signOutTitle": "Sign out and discard drafts?",
-      "signOutMessage": "You have {count} unsaved draft in this browser. Signing out discards it. | You have {count} unsaved drafts in this browser. Signing out discards them.",
-      "signOutConfirm": "Sign out",
-      "continueEditing": "Continue editing",
-      "keepInBrowser": "Keep in this browser",
+      "signOutTitle": "サインアウトして下書きを破棄しますか？",
+      "signOutMessage": "このブラウザーに未保存の下書きが {count} 件あります。サインアウトすると破棄されます。 | このブラウザーに未保存の下書きが {count} 件あります。サインアウトすると破棄されます。",
+      "signOutConfirm": "サインアウト",
+      "continueEditing": "編集を続ける",
+      "keepInBrowser": "このブラウザーに保持",
       "leaveMessageInBrowser": "{entity}を保存するか、変更をこのブラウザに保持するか、破棄してください。",
       "retentionInBrowser": "変更はこのブラウザに {days} 日間、またはサインアウトするまで保持されます。各種類につき最新の {max} 件のみが保持されます。",
-      "dotUndated": "Unsaved draft",
+      "dotUndated": "未保存の下書き",
       "changedOnServerRefused": "この{entity}は下書きの保存後に変更されたため、下書きの保存は拒否されます。最新バージョンを編集するには「新規に開始」を選択してください。",
       "changedOnServerRefusedInBrowser": "この{entity}は変更内容がこのブラウザーに保持された後に変更されたため、保存は拒否されます。最新バージョンを編集するには「新規に開始」を選択してください。"
     },
@@ -1816,7 +1816,7 @@
     "scannedSoFar": "{size} をスキャン済み",
     "quickModeHiddenFields": "クイックモードがオンです。この行には {total} 個中 {shown} 個のフィールドが表示されています。",
     "turnOffQuickMode": "クイックモードをオフにする",
-    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
+    "quickModeColumnBlank": "クイックモードはスター付きフィールドのみを取得するため、この列は空白になります。値を表示するには、クイックモードをオフにするか、フィールドにスターを付けてください。",
     "resultsProgressLabel": "検索の進捗",
     "histogramTitleError": "ヒストグラムタイトルの生成中にエラーが発生しました。",
     "selectLogStream": "ログストリームを選択",
@@ -2086,7 +2086,7 @@
     "searchNoMatches": "一致なし",
     "runQuery": "クエリを実行",
     "runOptions": "実行オプション",
-    "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
+    "runNeedsProfileType": "この時間範囲にデータがあるストリームとプロファイルタイプを選択してください",
     "timeSeriesTitle": "プロファイル値の推移",
     "breakdown": "内訳",
     "breakdownNone": "なし",
@@ -4953,10 +4953,11 @@
     "roleAdmin": "管理者",
     "modules": {
       "descriptions": {
-        "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
+        "ai": "@:{'brand.autobot'} とのチャット、AI クエリヘルプの利用、インシデント分析の実行を行います。",
         "ai_chat_share": "組織内でチャットを共有し、他のユーザーが共有したチャットを開きます。許可されるまでは管理者専用です。",
-        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
-        "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
+        "ai_memory": "@:{'brand.autobot'} が使用する組織とツールセットのメモリを読み取ります。作成は承認待ちの編集を提案し、更新は編集の適用と提案の承認を行います。",
+        "ai_toolsets": "@:{'brand.autobot'} が使用できるツールを追加、変更します。",
+        "autoobserve": "List と Get でロールは AutoObserve を閲覧できます。Create で承認、却下、元に戻す、一時停止ができます。",
         "llmObservability": "独自の LLM アプリケーション向けのトレース、評価、プロンプト。{product} ではありません。",
         "mcp": "MCP を介して外部 AI クライアント（{clients}）をこの組織に接続します。"
       },
@@ -7077,7 +7078,7 @@
       "envBody": "これらの環境変数を {product} に設定して再起動します。{product} {version} 以降が必要です。",
       "tokenBody": "API キーは組織の取り込みトークンである必要があり、{prefix} で始まります。この組織には有効な取り込みトークンがないため、セットアップスニペットは表示されません。取り込みトークンを作成してから、このページに戻ってください。",
       "tokenLink": "取り込みトークンを開く",
-      "featuresOffBody": "The lines after the URLs turn off Agent features that send to {vendor}'s own servers with the same key. {setting} also keeps {component} off, which newer Agent versions run and which does not keep the path in these URLs.",
+      "featuresOffBody": "URL の後の行は、同じキーで {vendor} 自身のサーバーに送信する Agent の機能をオフにします。{setting} は {component} もオフに保ちます。これは新しいバージョンの Agent が実行するもので、これらの URL のパスを保持しません。",
       "logsTitle": "ログ",
       "logsBody": "ログ収集は {product} ではデフォルトで無効です。{setting} を設定し、ログソースを構成してください。",
       "dualTitle": "現在の宛先を維持",
@@ -8083,8 +8084,8 @@
       "variablesSkipped": "名前が既に使われているため、下書きの {count} 個の変数は追加されませんでした | 名前が既に使われているため、下書きの {count} 個の変数は追加されませんでした",
       "leaveTitle": "未保存の変更を残して移動しますか？",
       "leaveMessage": "パネルを保存するか、変更をこのブラウザに下書きとして保持するか、破棄してください。",
-      "leaveMessageNoDraft": "Save the panel or discard your changes.",
-      "leaveMessageDiscardOnly": "This panel cannot be saved until you sign in again. Discard your changes to sign out, or stay on this page.",
+      "leaveMessageNoDraft": "パネルを保存するか、変更を破棄してください。",
+      "leaveMessageDiscardOnly": "このパネルは、再度サインインするまで保存できません。サインアウトするには変更を破棄してください。または、このページに留まってください。",
       "keepDraft": "下書きを残す",
       "addPanelDot": "パネルを追加 · 未保存の下書き",
       "panelDot": "このブラウザーに未保存の変更があります",
@@ -10799,7 +10800,7 @@
     "agent": {
       "askOff": {
         "budget": "今月の AI クレジットを使い切ったため、{product} は回答できません",
-        "oss": "@:{'brand.autobot'} is part of OpenObserve Enterprise. This Open Source build has no @:{'brand.autobot'} and no incidents.",
+        "oss": "@:{'brand.autobot'} は OpenObserve Enterprise の一部です。このオープンソースビルドには @:{'brand.autobot'} もインシデントもありません。",
         "not_entitled": "{product} はこのプランに含まれていません",
         "not_configured": "{product} はまだこの組織に設定されていません",
         "off_for_org": "{product} はこの組織では無効です",
@@ -13274,13 +13275,14 @@
         "stream_silence": "データ送信が停止",
         "stream_drop": "ボリュームが急減",
         "stream_rise": "ボリュームが急増",
+        "service_errors": "エラー率が急上昇",
         "other": "ストリームの検出結果"
       },
       "findingDetailsHeader": "検出結果の詳細",
       "findingWhatHappened": "何が起きたか",
       "findingStarted": "開始",
-      "findingNote": "AutoObserve はストリームの検出結果からこのインシデントをオープンしたため、表示できるアラートルールはありません。",
-      "findingNoteNoFacts": "AutoObserve はストリームの検出結果からこのインシデントをオープンしました。ストリームの詳細は利用できません。",
+      "findingNote": "AutoObserve が検出事項からこのインシデントを起票したため、表示できるアラートルールはありません。",
+      "findingNoteNoFacts": "AutoObserve が検出事項からこのインシデントを起票しました。詳細は利用できません。",
       "clickOnTriggerToViewDetails": "詳細を表示するには、テーブル内のトリガーをクリックしてください",
       "refreshCorrelatedData": "相関データを更新",
       "showingCorrelatedTraces": "インシデント期間の関連トレースを表示中",
@@ -13648,6 +13650,8 @@
       "correlatedByFinding": "AutoObserve の検出結果",
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
+      "findingService": "サービス",
+      "findingWindow": "判定期間",
       "findingStreamType": "ストリームタイプ",
       "findingStreamName": "ストリーム名",
       "map": {
@@ -13911,7 +13915,7 @@
       "suppressRepeats": "繰り返しを抑制",
       "keepFiringForInvalid": "0 以上の秒数を入力してください",
       "keepFiringForTooLong": "最大 86400 秒（24 時間）を入力してください",
-      "targetRequiredNote": "Required. With no destination, this alert reaches no one.",
+      "targetRequiredNote": "必須です。宛先がないと、このアラートは誰にも届きません。",
       "createsIncidentHelp": "インシデントが人に通知します。このアラートは独自のメッセージ送信を停止します。",
       "suppressRepeatsHelp": "発火を開始したとき、またはレベルが変わったときにのみ通知します。発火中の繰り返し通知はありません。",
       "suppressRepeatsHelpEach": "{labels} ごと: いずれかが発火を開始したとき、またはレベルが変わったときにのみ通知します。繰り返しはありません。",
@@ -14246,6 +14250,7 @@
       "servicenowPickSecret": "シークレットを選択",
       "servicenowSecretRequired": "シークレットを選択してください。",
       "servicenowUsernameColon": "ユーザー名にコロン（:）は使用できません。",
+      "servicenowSecretAlone": "シークレットを 1 つだけ、他のテキストなしで使用してください。",
       "usernameRequired": "ユーザー名は必須です",
       "passwordRequired": "パスワードは必須です",
       "emailRecipients": "受信者メールアドレス",
@@ -16221,7 +16226,7 @@
           },
           "alerts": {
             "template": "{alert_names}。すべてのホストで発火します。有効にするまでオフです。",
-            "fallback": "Fire for every host. Off until you turn them on."
+            "fallback": "すべてのホストに対して発火します。オンにするまではオフです。"
           }
         },
         "default": {
@@ -16931,7 +16936,7 @@
     "separator_placeholder": "セパレータを入力 (例: {'|'}, \\n, \\t, スペース)",
     "separator_hint": "レコード間に使用する区切り文字列 (スペース可)",
     "templateDefaultOption": "Default ({name})",
-    "templateUnifiedDefaultOption": "Unified default ({name})",
+    "templateUnifiedDefaultOption": "統合デフォルト（{name}）",
     "templateHelp": "デフォルトのままにすると標準の {type} テンプレート ({name}) が使用されます。カスタムテンプレートを選択することもできます。",
     "loadingData": "宛先データを読み込んでいます...",
     "loadFailed": "保存済みの宛先を読み込めませんでした。",
@@ -17881,6 +17886,63 @@
       "settingsUpdated": "組織設定が正常に更新されました",
       "settingsSaveError": "組織設定の保存中にエラーが発生しました"
     },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "この組織で AutoObserve が自律的に実行できる範囲です。すべての変更はプレビューされ、元に戻せます。",
+      "modeLabel": "AutoObserve モード",
+      "defaultTag": "デフォルト",
+      "modes": {
+        "advise": {
+          "label": "助言",
+          "sentence": "AutoObserve は見た内容と実行しようとしている内容を伝えます。一時的なアラートも含め、何も変更しません。"
+        },
+        "ask": {
+          "label": "確認",
+          "sentence": "AutoObserve はすべての手順を準備し、各変更の前に 1 タップで確認を求めます。"
+        },
+        "auto": {
+          "label": "自動",
+          "sentence": "AutoObserve はアラートの健全性を自律的に維持し、元に戻す (Undo) 付きで伝えます: 一時的なアラート、インシデントの切り替え、ノイズの多い呼び出しの保留、アラート配信の修正。データパス (パイプライン、コレクター) への変更には、確信度と人の承認が必要です。データを失う可能性があるものは常に確認を求めます。"
+        },
+        "full": {
+          "label": "フルオートパイロット",
+          "sentence": "AutoObserve は、確信がありシミュレーションがクリーンな場合、データパスも変更します。データを失う可能性があるものは引き続き確認を求めます。"
+        }
+      },
+      "setBy": "{date} に {name} が {mode} に設定しました。",
+      "changedElsewhere": "編集中に誰かがモードを {mode} に変更しました。上書きするにはもう一度保存するか、相手の設定を残すには破棄してください。",
+      "appliesOnResume": "変更の再開時に適用されます。",
+      "noPermissionMode": "組織設定を変更する権限が必要です。",
+      "noPermissionPause": "AutoObserve を一時停止する操作を行う権限が必要です。",
+      "pauseHelp": "すべての AutoObserve の変更を即座に停止します。未処理の確認は取り下げられ、既に行われた変更は元に戻せます。",
+      "pauseFromSlack": "{product} から {command} で一時停止することもできます。",
+      "pauseButton": "変更を一時停止",
+      "resumeButton": "変更を再開",
+      "pausedTitle": "AutoObserve の変更は一時停止中です",
+      "pausedFrom": "{date} {time} に {source} から {name} が一時停止しました。AutoObserve は引き続き監視し、見た内容を伝えますが、誰かが再開するまで何も変更しません。",
+      "pausedThroughApi": "{date} {time} に {name} が API 経由で一時停止しました。AutoObserve は引き続き監視し、見た内容を伝えますが、誰かが再開するまで何も変更しません。",
+      "pausedReason": "理由: {reason}",
+      "engineOff": "このデプロイメントでは AutoObserve が無効になっています。",
+      "spansRegions": "このデプロイメントが複数リージョンにまたがっている間、AutoObserve は変更を行いません。モードはすべてのリージョンに保存され、単一リージョンで動作すると適用されます。",
+      "loadFailed": "AutoObserve の設定を読み込めませんでした。",
+      "saveFailed": "AutoObserve の設定を保存できませんでした。もう一度お試しください。",
+      "pausedToast": "AutoObserve の変更を一時停止しました。",
+      "resumedToast": "AutoObserve の変更を再開しました。",
+      "pauseDialog": {
+        "title": "AutoObserve の変更を一時停止しますか？",
+        "body": "AutoObserve は監視と通知を続けますが、誰かが再開するまで何も変更しません。",
+        "openAsks": "未処理の確認はありません。 | 1 件の未処理の確認が取り下げられます。 | {count} 件の未処理の確認が取り下げられます。",
+        "applying": "進行中の {count} 件の変更は現在のターゲットの後で停止します。 | 進行中の {count} 件の変更は現在のターゲットの後で停止します。",
+        "countsUnknown": "未処理の確認は取り下げられ、進行中の変更は現在のターゲットの後で停止します。",
+        "reason": "理由 (任意)",
+        "confirm": "一時停止"
+      },
+      "resumeDialog": {
+        "title": "AutoObserve の変更を再開しますか？",
+        "body": "AutoObserve は {mode} に戻ります: {sentence}",
+        "confirm": "再開"
+      }
+    },
     "cipherKeysPage": {
       "subtitle": "機密フィールドの暗号化キー",
       "notEnabledTitle": "このインスタンスでは暗号化キーが有効になっていません",
@@ -18411,7 +18473,7 @@
       "retireSelectedBodyOthers": "これらのユーザーは、{count} 人が所属する他の組織を含め、どの組織でも {method} でサインインできなくなります。 | これらのユーザーは、{count} 人が所属する他の組織を含め、どの組織でも {method} でサインインできなくなります。",
       "restoreTitle": "{name} の {method} を復元しますか？",
       "restoreBody": "{name} は所属するすべての組織で再び {method} でサインインできます。",
-      "restoreNote": "{method} is not the method of {domain}, which uses {bound}. Restoring keeps {method} for {name} only, and {bound} still sets their roles.",
+      "restoreNote": "{method} は {domain} の方式ではなく、このドメインは {bound} を使用します。復元すると {name} に限り {method} が維持され、ロールは引き続き {bound} によって設定されます。",
       "restorePickLabel": "復元する方法",
       "allowAgainTitle": "{name} に再度サインインを許可しますか？",
       "allowAgainBody": "{name} は所属するすべての組織で、再び SSO でサインインし、サインイン方法を追加できます。",
@@ -18421,7 +18483,7 @@
       "allowBodyEmail": "{email} は所属するすべての組織で {method} でサインインできます。",
       "allowKeepsPassword": "パスワードは引き続き使用できます。{method} が 2 つ目のサインイン方法になります。",
       "allowNote": "{name} から依頼された場合のみ許可してください。{email} を使用する {method} アカウントを管理する誰でもこの試行を行えた可能性があります。",
-      "allowEmailedNote": "We emailed {name} a code {time}. Allow SSO only if it doesn't reach them.",
+      "allowEmailedNote": "{time}に {name} へコードをメールで送信しました。コードが届かない場合にのみ、SSO のみを許可してください。",
       "allowAudited": "これはあなたの名前とともに監査ログに記録されます。",
       "allowConfirm": "{method} を許可",
       "retiredDomain": "{domain} で {count} 人のユーザーの {method} を取り消しました | {domain} で {count} 人のユーザーの {method} を取り消しました",
@@ -19651,7 +19713,7 @@
     },
     "assistantSet": {
       "label": "@:{'brand.autobot'} による設定",
-      "name": "{field} was set by @:{'brand.autobot'}",
+      "name": "{field} は @:{'brand.autobot'} が設定しました",
       "field": {
         "query": "クエリ",
         "stream": "ストリーム",
@@ -19684,13 +19746,13 @@
     "headerKey": "ヘッダー名",
     "headerValue": "ヘッダー値",
     "addHeader": "ヘッダーを追加",
-    "extraParams": "Extra parameters",
-    "extraParamKey": "Parameter name",
-    "extraParamValue": "Parameter value",
-    "addExtraParam": "Add extra parameter",
-    "extraParamsHelp": "Extra form fields sent to the token URL with each token request, for example audience or resource. Saved values are hidden. Re-enter them if you change the token URL or endpoint URL.",
-    "extraParamNameRequired": "Enter a parameter name",
-    "extraParamReserved": "The token request sets {name} itself. Remove this parameter.",
+    "extraParams": "追加パラメータ",
+    "extraParamKey": "パラメータ名",
+    "extraParamValue": "パラメータ値",
+    "addExtraParam": "追加パラメータを追加",
+    "extraParamsHelp": "トークンリクエストのたびにトークン URL へ送信される追加のフォームフィールドです（audience や resource など）。保存した値は非表示になります。トークン URL またはエンドポイント URL を変更する場合は再入力してください。",
+    "extraParamNameRequired": "パラメータ名を入力してください",
+    "extraParamReserved": "{name} はトークンリクエスト自体が設定します。このパラメータを削除してください。",
     "skillContentRequired": "スキルの内容が必要です",
     "skillContentLong": "このスキルは長い（{chars} 文字）ため、AI チャットの各メッセージにスキル全体が含まれ、メッセージごとに遅く、コストが高くなります。",
     "chooseTools": "ツールを選択",
@@ -19731,8 +19793,8 @@
     "refreshNeedsUrl": "サーバーの URL を入力してから、「接続」をクリックしてください。",
     "toolsListing": "{server} のツールを一覧表示しています…",
     "toolsAllOn": "ツールリストが保存されていないため、すべてのツールが有効です。",
-    "toolNameTooLong": "Its full name is over {max} characters, so @:{'brand.autobot'} can't call it.",
-    "toolsNoneOn": "No tools are on yet. Connect to choose which ones @:{'brand.autobot'} can use.",
+    "toolNameTooLong": "完全な名前が {max} 文字を超えているため、@:{'brand.autobot'} は呼び出せません。",
+    "toolsNoneOn": "有効なツールはまだありません。接続して、@:{'brand.autobot'} が使用できるツールを選択してください。",
     "viewAll": "すべて",
     "viewOn": "オン",
     "viewOff": "オフ",
@@ -19759,7 +19821,7 @@
     "setAll": "すべて設定",
     "cannotUndo": "元に戻せません",
     "destructiveTitle": "チャットで「{tool}」を許可しますか？",
-    "destructiveBody": "@:{'brand.autobot'} can call it when you ask in chat. This cannot be undone.",
+    "destructiveBody": "チャットで依頼すると、@:{'brand.autobot'} はこれを呼び出せます。この操作は元に戻せません。",
     "keepOff": "オフのまま",
     "allowInChat": "チャットで許可",
     "notOnServer": "サーバーでは提供されていません",
@@ -25148,7 +25210,7 @@
         "restartConfig": "再起動設定 — このエージェントのセットアップコマンドをコピーして、インストール / Docker 再起動を再実行します (例: トークンローテーション後)",
         "noAgents": "このロケーションにまだエージェントが登録されていません。",
         "agentsUnavailable": "このロケーションのエージェントは別のクラスターに登録されているため、ここでは表示されません。",
-        "loadFailed": "Could not load this location. Check your connection and try again.",
+        "loadFailed": "このロケーションを読み込めませんでした。接続を確認して、もう一度お試しください。",
         "retry": "Retry",
         "checksTitle": "このロケーションから実行されるチェック",
         "checkName": "名前",
@@ -27263,7 +27325,7 @@
       "reason": "理由",
       "ends": "終了",
       "endsValue": "{time} · 残り{left}",
-      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "note": "root はすべての組織で操作できます。このセッションでは @:{'brand.autobot'} は利用できません。",
       "ended": "サポートセッションが終了しました",
       "endedShort": "終了",
       "endedSub": "作業を続けるにはサインインしてください",
@@ -30229,7 +30291,7 @@
     "l0OnlySentence": "エージェントが調査します。この優先度で呼び出しが行われるのは、レベル設定で指定されている場合のみです",
     "l0OffSentence": "@:{'brand.autoInvestigate'} は実行されません。呼び出しは AI トリアージなしの場合とまったく同じように動作します",
     "l0BudgetRange": "30〜600秒の範囲です。この範囲外の値は、クランプせずサーバーが拒否します。",
-    "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
+    "l0BudgetInvalidNotSaved": "保留時間の上限は 30 秒から 600 秒の間で指定してください。",
     "l0AllowSuppress": "呼び出しを抑制する",
     "savePolicyFailed": "ポリシーを保存できませんでした",
     "state_triggered": "トリガー済み",
@@ -30273,7 +30335,7 @@
     "channel_sms": "SMS",
     "channel_voice": "音声通話",
     "channel_webhook": "チャット / ウェブフック",
-    "channel_unknown": "Unknown channel",
+    "channel_unknown": "不明なチャネル",
     "editOwnershipRule": "ルールを編集",
     "saveRule": "保存",
     "removeRule": "ルールを削除",
@@ -30987,7 +31049,7 @@
     "removeMemberTitlePerson": "{name} を削除しますか？",
     "removeLastMemberDeletesTeam": "{email} を削除すると、チーム {team} が削除されます。",
     "removeLastMemberConfirm": "削除してチームを削除",
-    "removeLastMemberBlocked": "{email} is the only member of {team}, and {team} can't be deleted now, so they can't be removed.",
+    "removeLastMemberBlocked": "{email} は {team} の唯一のメンバーであり、{team} は現在削除できないため、このメンバーは削除できません。",
     "membersRequiredHint": "少なくとも1人追加してください",
     "teamDeletedWithLastMember": "最後のメンバーの削除に伴い、{team} が削除されました。",
     "leaveImpactDeletes": "他にメンバーがいないため削除されたオンコールチーム: {teams}。",
@@ -31126,7 +31188,7 @@
       "leads": {
         "coverage": "サービスに、監視すべきシグナルに対するアラートがない場合に AutoObserve が実行する内容。",
         "alerts": "アラートの設定により通知が多すぎる、またはまったく通知されない場合に AutoObserve が実行する内容。",
-        "investigation": "監視対象のストリームが停止したときに誰が呼び出されるか、およびインシデントがどのように分析されるか。",
+        "investigation": "監視対象のストリームが停止したとき、またはサービスのエラー率が急上昇したときに誰が呼び出されるか、およびインシデントがどのように分析されるか。",
         "channels": "AutoObserve が検出結果を通知する場所。"
       },
       "modes": {
@@ -31663,8 +31725,8 @@
       "logs": {
         "title": "{stream} の行をログで表示",
         "titleMany": "{stream} と他 {count} 件のストリームの行をログで表示",
-        "descOpen": "インシデント開始の1時間前から現在までのログを開きます。相関ログにはアラートが必要ですが、AutoObserve はストリーム自体からこのインシデントを起票しました。",
-        "descEnded": "インシデント開始の1時間前から終了の1時間後までのログを開きます。相関ログにはアラートが必要ですが、AutoObserve はストリーム自体からこのインシデントを起票しました。"
+        "descOpen": "インシデント開始の1時間前から現在までのログを開きます。相関ログにはアラートが必要ですが、このインシデントは AutoObserve 自身が起票したものです。",
+        "descEnded": "インシデント開始の1時間前から終了の1時間後までのログを開きます。相関ログにはアラートが必要ですが、このインシデントは AutoObserve 自身が起票したものです。"
       },
       "confidence": {
         "label": "信頼度",
@@ -31751,7 +31813,7 @@
       "noCause": "原因はまだ見つかっていません。",
       "noCauseOff": "原因はまだ不明です。このサーバーでは AI 分析が有効になっていないため、原因の探索は行われていません。",
       "noCauseRunning": "原因はまだ不明です。分析はまだ実行中です。",
-      "triggersNote": "AutoObserve はこれらの発火をストリーム自体から発生させたため、開くべきアラートルールはありません。",
+      "triggersNote": "これらの発火は AutoObserve 自身が発生させたため、開けるアラートルールはありません。",
       "usual": {
         "line": "通常の水準",
         "band": "通常の範囲",
@@ -32088,7 +32150,7 @@
       },
       "empty": {
         "title": "まだ誰も呼び出されていません",
-        "desc": "ストリームが停止したり、その量が急激に変化すると、そのインシデントと分析がここに表示されます。"
+        "desc": "ストリームが停止したとき、またはサービスのエラー率が急上昇したときに、そのインシデントと分析がここに表示されます。"
       },
       "emptyOff": {
         "title": "呼び出しがオフになっています",
@@ -32096,8 +32158,8 @@
       },
       "loading": "呼び出しが発生した検出事項を読み込み中…",
       "loaded": "呼び出しが発生した検出事項を読み込みました",
-      "subtitleWho": "Findings that opened an incident, who was paged, and its analysis.",
-      "routing": "Set up on-call routing"
+      "subtitleWho": "インシデントになった検出結果、呼び出された相手、およびその分析です。",
+      "routing": "オンコールルーティングを設定"
     },
     "issues": {
       "searchPlaceholder": "発生した事象またはストリームを検索",
@@ -32156,25 +32218,60 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises show on the AutoObserve home as findings and never page.",
-      "routing": "On-call routing",
-      "unavailable": "Paging is turned off for this deployment.",
+      "label": "ストリームが停止したとき、またはサービスのエラー率が急上昇したときにオンコールを呼び出す",
+      "description": "呼び出しは、サービスを所有するオンコールチームに送信され、ない場合は組織のデフォルトチームに送信されます。ストリームのボリュームの減少や増加は AutoObserve ホームに検出事項として表示され、呼び出しは行われません。",
+      "routing": "オンコールルーティング",
+      "unavailable": "このデプロイメントでは呼び出しがオフになっています。",
       "denied": "{denied} {askAdmin}",
-      "loadFailed": "Couldn't load the paging setting. Refresh to try again.",
+      "loadFailed": "呼び出し設定を読み込めませんでした。更新してもう一度お試しください。",
       "deniedTitle": "呼び出し設定を表示する権限がありません",
       "deniedDesc": "呼び出し設定は組織全体で一度だけ設定されます。アクセス権については組織の管理者に問い合わせてください。",
       "failedTitle": "呼び出し設定を読み込めませんでした",
       "failedDesc": "読み込み中に問題が発生しました。しばらくしてからもう一度お試しください。",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "AutoObserve が他に誰へ通知するか、また自律的にどこまで対応するかは、その設定項目が用意されたらここで設定します。",
+      "sources": {
+        "title": "呼び出しを行わないソース",
+        "helper": "AutoObserve はこれらのソースが停止、低下、上昇したことを引き続き記録しますが、それらについて誰かを呼び出すことはなく、検出結果としても表示されません。テスト、ステージング、ノート PC のテレメトリに使用してください。",
+        "empty": "ソースが登録されていません。AutoObserve はどのソースについても呼び出しを行えます。",
+        "add": "ソースを追加",
+        "matchBy": "照合方法",
+        "value": "値",
+        "confirm": "追加",
+        "cancel": "キャンセル",
+        "remove": "{type} {value} を削除",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "クラスター",
+          "namespace": "名前空間",
+          "workload": "ワークロードまたはサービス",
+          "stream_prefix": "ストリーム名の前方一致"
+        },
+        "placeholders": {
+          "cluster": "例: クラスター名",
+          "namespace": "例: 名前空間",
+          "workload": "例: デプロイメント名またはサービス名",
+          "stream_prefix": "例: ストリーム名の先頭部分"
+        },
+        "suggestion": "過去28日間に1回呼び出しが発生していた | 過去28日間に{count}回呼び出しが発生していた",
+        "loading": "最近のソースを読み込み中…",
+        "suggestionsFailed": "最近のソースを読み込めませんでした。値は手動で入力できます。",
+        "noSuggestions": "提案できる最近の検出結果はありません。値を入力してください。",
+        "errors": {
+          "empty": "値を入力してください。",
+          "long": "256文字以内で入力してください。",
+          "prefix": "3文字以上入力してください。そうしないと、ほとんどのストリームに一致してしまいます。",
+          "duplicate": "このソースはすでにリストにあります。"
+        },
+        "cap": "登録できるソースは最大100件です。追加するには1件削除してください。"
+      }
     },
     "learning": {
-      "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",
-      "lineNoDate": "Learning {count} stream; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams; AutoObserve needs {days} days of history to judge a stream.",
-      "emptyTitle": "Learning your streams",
-      "emptyDesc": "AutoObserve needs {days} days of history to judge a stream. The stream is ready on {date}. | AutoObserve needs {days} days of history to judge a stream. The first of {count} streams is ready on {date}.",
-      "emptyDescNoDate": "AutoObserve needs {days} days of history to judge a stream. It is learning {count} stream now. | AutoObserve needs {days} days of history to judge a stream. It is learning {count} streams now.",
-      "until": "Learning until {date} · {streams}",
+      "line": "{count} 件のストリームを学習中です。{date} に準備が整います。AutoObserve がストリームを判定するには {days} 日分の履歴が必要です。 | {count} 件のストリームを学習中です。最初のストリームは {date} に準備が整います。AutoObserve がストリームを判定するには {days} 日分の履歴が必要です。",
+      "lineNoDate": "{count} 件のストリームを学習中です。AutoObserve がストリームを判定するには {days} 日分の履歴が必要です。 | {count} 件のストリームを学習中です。AutoObserve がストリームを判定するには {days} 日分の履歴が必要です。",
+      "emptyTitle": "ストリームを学習中",
+      "emptyDesc": "AutoObserve がストリームを判定するには {days} 日分の履歴が必要です。ストリームは {date} に準備が整います。 | AutoObserve がストリームを判定するには {days} 日分の履歴が必要です。{count} 件のうち最初のストリームは {date} に準備が整います。",
+      "emptyDescNoDate": "AutoObserve がストリームを判定するには {days} 日分の履歴が必要です。現在 {count} 件のストリームを学習中です。 | AutoObserve がストリームを判定するには {days} 日分の履歴が必要です。現在 {count} 件のストリームを学習中です。",
+      "until": "{date} まで学習中 · {streams}",
       "streams": "Learning {count} stream | Learning {count} streams",
       "streamUntil": "until {date}"
     }
@@ -32278,10 +32375,10 @@
       "s1": "送信済みのデータを調べて、その中のサービスを見つけます。新しいサービスは次回のチェック後に表示されます。追加する必要はありません。",
       "s2Title": "正常な状態を学習します",
       "s2": "各ストリームが通常どれくらいのデータを送信するかを、14 日間の履歴から学習します。ストリームにその履歴がそろうまでは学習中と表示し、判定は行いません。",
-      "s3Title": "ストリームが停止したときだけ呼び出します",
-      "s3": "ストリームがデータの送信を停止すると、インシデントを作成し、ページングが有効な場合はサービスを担当するオンコールチームを呼び出します。急な減少や増加は検出結果として表示され、呼び出しは行いません。小さな事項は日次ダイジェストに回します。",
+      "s3Title": "ストリームが停止したとき、またはサービスのエラー率が急上昇したときにのみ呼び出します",
+      "s3": "ストリームがデータ送信を停止したとき、またはサービスのエラー率が急上昇したときに、私はインシデントを起票し、呼び出しがオンの場合はサービスを所有するオンコールチームを呼び出します。ストリームのボリュームの急な減少や増加は検出事項として表示され、呼び出しは行われません。より小さな事項は日次ダイジェストまで待ちます。",
       "s4Title": "何が起きたかをお伝えします",
-      "s4": "各インシデントには、何が停止したか、いつからかが記載されます。AI 分析が有効な場合は、原因についての推定も含まれます。",
+      "s4": "各インシデントには、何が停止したか、またはどのサービスのエラーが増加したか、そしていつからかが示されます。AI 分析がオンの場合、その原因についての最善の見立ても含まれます。",
       "s5Title": "何を変更するかはあなたが決めます",
       "s5": "監視されていない対象へのアラートと、発火できないアラートの修正を提案します。確認して適用するまで何も変更されず、適用した内容は元に戻せます。"
     },
@@ -35116,15 +35213,15 @@
         "noEnd": "無視しました: {title}。",
         "markedOne": "{title} をレポート目的としてマークしました。",
         "marked": "{count} 件のアラートをレポート目的としてマークしました。 | {count} 件のアラートをレポート目的としてマークしました。",
-        "applied": "Applied to {title}.",
-        "appliedEditor": "Saved and recorded for {title}.",
-        "notRecorded": "Saved. This change was not recorded, so it can't be undone from AutoObserve."
+        "applied": "{title} に適用しました。",
+        "appliedEditor": "{title} の変更を保存し、記録しました。",
+        "notRecorded": "保存しました。この変更は記録されていないため、AutoObserve から元に戻すことはできません。"
       },
       "undone": {
         "one": "元に戻しました: {title} が再び表示されます。",
         "many": "元に戻しました: {count} 件が再び表示されます。 | 元に戻しました: {count} 件が再び表示されます。",
-        "applyOne": "Undone: {title} is back to how it was.",
-        "applyMany": "Undone: {count} change is back to how it was. | Undone: {count} changes are back to how they were."
+        "applyOne": "元に戻しました: {title} は以前の状態になりました。",
+        "applyMany": "元に戻しました: {count} 件の変更が以前の状態になりました。 | 元に戻しました: {count} 件の変更が以前の状態になりました。"
       },
       "error": {
         "changed": "開いた後に変更されました。更新して再試行してください。",
@@ -35184,25 +35281,25 @@
         "next": "次のページ"
       },
       "apply": {
-        "edit": "Edit in alert editor",
+        "edit": "アラートエディターで編集",
         "button": "Apply",
         "where": "Folder {folder} · notifies {destinations}",
         "whereTeam": "Folder {folder} · team {team} · notifies {destinations}",
         "whereNoOne": "フォルダー {folder} · 通知先なし",
         "whereTeamNoOne": "フォルダー {folder} · チーム {team} · 通知先なし",
-        "acknowledged": "{count} of the {of} acknowledged firings would no longer alert. Check it before applying.",
+        "acknowledged": "確認済みの発火 {of} 件のうち {count} 件はアラートされなくなります。適用する前に確認してください。",
         "acknowledgedFirst": "{of} 件の確認済みの発火のうち {count} 件がアラートされなくなります（最初は {first}）。適用する前に確認してください。",
-        "note": "Only the settings above change; the rest of the alert stays as it is. You can undo it while nobody else has changed the alert.",
-        "changed": "This alert changed. Open it to review.",
+        "note": "変更されるのは上記の設定のみで、アラートのその他の部分はそのままです。他のユーザーがアラートを変更していない間は元に戻せます。",
+        "changed": "このアラートは変更されています。開いて確認してください。",
         "offerChanged": "提案された変更が更新されました。もう一度確認してください。",
         "reviewAgain": "再確認",
-        "loadFailed": "Couldn't check what this changes, so it can't be applied here. Edit it in the alert editor instead.",
-        "offline": "Apply isn't available here yet. Edit it in the alert editor; nothing changes until you save.",
-        "cardNote": "Shows what changes before anything is saved.",
-        "gone": "This suggestion is no longer available. Open the alert to review it."
+        "loadFailed": "これによる変更内容を確認できなかったため、ここでは適用できません。代わりにアラートエディターで編集してください。",
+        "offline": "ここではまだ適用を利用できません。アラートエディターで編集してください。保存するまで何も変更されません。",
+        "cardNote": "保存する前に、何が変わるかを表示します。",
+        "gone": "この提案は利用できなくなりました。アラートを開いて確認してください。"
       },
       "applied": {
-        "title": "Applied changes",
+        "title": "適用した変更",
         "by": "by {actor} at {when}",
         "undoneBy": "{when} に {actor} が元に戻しました",
         "undone": "Undone",
@@ -35396,45 +35493,52 @@
       "paged": {
         "page": {
           "paged": "Paged {team}",
-          "pagedTeam": "Paged the on-call team",
-          "unrouted": "Nobody was paged: when it stopped, no on-call team owned this service and the org had no default team.",
-          "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
+          "pagedTeam": "オンコールチームを呼び出しました",
+          "unrouted": "誰も呼び出されませんでした。このサービスを所有するオンコールチームがなく、組織にデフォルトチームもありませんでした。",
+          "failed": "呼び出しに失敗しました: オンコールサービスが呼び出しを受け付けませんでした。インシデントを開いて手動で呼び出してください。",
           "pending": "オンコールを呼び出し中: オンコールサービスがまだ呼び出しを確認していません。"
         },
-        "nextRouting": "Set up on-call routing so the next stop pages someone.",
+        "nextRouting": "次のインシデントで誰かが呼び出されるように、オンコールルーティングを設定してください。",
         "recoveredAt": "{time} に復旧しました。",
         "stream_silence": {
-          "headline": "{count} streams stopped sending data",
-          "why": "No data has arrived on {stream} ({type}) since {time}.",
-          "whyMany": "{streams} have sent no data since {time}.",
-          "next": "Check the sender or collector that writes it. The incident resolves once data arrives again.",
-          "nextMany": "One cause is likely, such as a shared collector.",
+          "headline": "{count} 件のストリームがデータ送信を停止しました",
+          "why": "{time} 以降、{stream}（{type}）にデータが届いていません。",
+          "whyMany": "{streams} は {time} 以降データを送信していません。",
+          "next": "書き込み元の送信元またはコレクターを確認してください。データが再び届くとインシデントは解決されます。",
+          "nextMany": "共有コレクターなど、原因は 1 つである可能性が高いです。",
           "whyOne": "{stream} は {time} 以降データを送信していません。",
           "recovered": "{stream}（{type}）が再びデータを送信しています。{time} に停止していました。",
           "recoveredMany": "{streams} が再びデータを送信しています。{time} に停止していました。",
           "recoveredSome": "送信再開: {streams}。"
         },
         "stream_drop": {
-          "headline": "{count} streams dropped sharply",
-          "why": "{stream} ({type}) has received much less data than usual since {time}.",
-          "whyMany": "{streams} have received much less data than usual since {time}.",
-          "next": "Check whether a sender stopped or a filter changed.",
-          "nextMany": "One cause is likely, such as a shared collector or filter.",
+          "headline": "{count} 件のストリームが急減しました",
+          "why": "{time} 以降、{stream}（{type}）の受信データが通常より大幅に少なくなっています。",
+          "whyMany": "{time} 以降、{streams} の受信データが通常より大幅に少なくなっています。",
+          "next": "送信元が停止していないか、フィルターが変更されていないかを確認してください。",
+          "nextMany": "共有コレクターや共有フィルターなど、原因は 1 つである可能性が高いです。",
           "whyOne": "{stream} は {time} 以降、通常よりはるかに少ないデータしか受信していません。",
           "recovered": "{stream}（{type}）が通常のボリュームに戻りました。{time} に減少していました。",
           "recoveredMany": "{streams} が通常のボリュームに戻りました。{time} に減少していました。",
           "recoveredSome": "通常に復帰: {streams}。"
         },
         "stream_rise": {
-          "headline": "{count} streams rose sharply",
-          "why": "{stream} ({type}) has received much more data than usual since {time}.",
-          "whyMany": "{streams} have received much more data than usual since {time}.",
-          "next": "Check for a retry loop or a new sender writing to it.",
-          "nextMany": "One cause is likely, such as a shared sender retrying.",
+          "headline": "{count} 件のストリームが急増しました",
+          "why": "{time} 以降、{stream}（{type}）の受信データが通常より大幅に多くなっています。",
+          "whyMany": "{time} 以降、{streams} の受信データが通常より大幅に多くなっています。",
+          "next": "再試行ループや、このストリームに書き込む新しい送信元がないかを確認してください。",
+          "nextMany": "共有の送信元の再試行など、原因は 1 つである可能性が高いです。",
           "whyOne": "{stream} は {time} 以降、通常よりはるかに多いデータを受信しています。",
           "recovered": "{stream}（{type}）が通常のボリュームに戻りました。{time} に増加していました。",
           "recoveredMany": "{streams} が通常のボリュームに戻りました。{time} に増加していました。",
           "recoveredSome": "通常に復帰: {streams}。"
+        },
+        "service_errors": {
+          "headline": "{count} 件のサービスでエラー率が通常より大幅に高くなっています",
+          "why": "{service} は {time} 以降、エラー率が通常より大幅に高くなっています。",
+          "next": "このサービスとその呼び出し先サービスの最近のデプロイを確認してください。エラー率が通常に戻ると、インシデントは解決します。",
+          "recovered": "{service} のエラー率は通常に戻りました。上昇は {time} に始まりました。",
+          "nextResolved": "今は何もする必要はありません。エラー率は通常に戻っています。"
         }
       }
     },
@@ -37145,13 +37249,13 @@
   "autoInvestigate": {
     "greeting": "何を調査しましょうか？",
     "greetingNamed": "{name} さん、何を調査しましょうか？",
-    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "tagline": "@:{'brand.autoInvestigate'} は、ログ、トレース、メトリクスを横断して、アラート、インシデント、エラー急増の原因を突き止めます。",
     "homeTagline": "{product}です。アラート、インシデント、エラーの急増を、ログ、トレース、メトリクスから原因までたどることができます。",
     "placeholder": "何が問題だったかを説明するか、アラートやインシデントのリンクを貼り付けてください",
     "cards": {
       "whyAlertFired": {
         "title": "なぜアラートが発火したのか？",
-        "description": "Pick an alert. @:{'brand.autobot'} checks the data behind it and explains the cause.",
+        "description": "アラートを選択してください。@:{'brand.autobot'} がその背後のデータを確認し、原因を説明します。",
         "prompt": "直近のアラートはなぜ発火したのか？"
       },
       "investigateIncident": {
@@ -37276,7 +37380,7 @@
         "forbidden": "お使いのロールではこの変更を行えません。管理者にアクセス権をリクエストしてください。",
         "grantRevoked": "この承認は無効になったため、変更は行われていません。",
         "notAttempted": "未実行: 承認されたバッチは時間切れになりました。残りを再度リクエストしてください。",
-        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "notConfigured": "このサーバーでは @:{'brand.autobot'} による変更が有効になっていないため、何も変更されませんでした。管理者に有効化を依頼してください。",
         "replayed": "この変更はすでに行われている可能性があります。再度リクエストする前に確認してください。",
         "unknown": "この変更を行えませんでした。",
         "unverified": "OpenObserve が承認を検証できなかったため、変更は行われていません。"
@@ -37317,7 +37421,7 @@
         "failedItem": "{name} が失敗しました: {reason}",
         "failedRows": "変更はありませんでした。",
         "itemsName": "各項目の結果",
-        "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
+        "narrowed": "@:{'brand.autobot'} はこれら {count} 件を承認のために再度提案します",
         "open": "{name} を開く（新しいタブで開きます）",
         "sending": "決定を送信しています…",
         "stop": "停止",
@@ -37396,7 +37500,7 @@
       "recheckFailed": "変更を確認できなかったため、何も書き込まれませんでした",
       "more": "その他のアクション",
       "revokeFailed": "取り消せませんでした。再試行してください。",
-      "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
+      "grantNotStored": "今回のみ承認しました。次回は @:{'brand.autobot'} が確認します。",
       "actionPhrase": {
         "create": "{entity} の作成",
         "pause": "{entity} の一時停止",
@@ -37419,7 +37523,7 @@
         "credits": "{org} の有料 AI 利用を有効にしていただけますか？請求 › 有料利用: {link}",
         "enable": "{org} で {product} を有効にしていただけますか？",
         "share_read": "チャット共有のアクセス権を私に付与していただけますか（{whereToGrant}、チャット共有、{org}）？",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "tool_policy": "@:{'brand.autobot'} は {org} で {tool} を実行することを許可されませんでした。@:{'brand.autobot'} の権限を確認していただけますか？",
         "agent_access": "{org} の {product} で {agent} を使用できるようにしていただけますか？",
         "settings": "{org} の {product} 設定を変更していただけますか？"
       },
@@ -37432,7 +37536,7 @@
         "share_read": "{org} のチャット共有アクセス",
         "tool_policy": "{product} 権限（{org} 用）",
         "agent_access": "{agent} アクセス（{org} 用）",
-        "settings": "{product} settings for {org}"
+        "settings": "{org} の {product} 設定"
       },
       "title": "管理者に依頼",
       "withPrompt": "{message} 質問の冒頭: \"{prompt}\""
@@ -37458,7 +37562,7 @@
       },
       "managePaidUsage": "有料利用を管理",
       "mode": {
-        "consentRequired": "Included credits are used up. Allow paid usage to keep using @:{'brand.autobot'}.",
+        "consentRequired": "付属クレジットを使い切りました。@:{'brand.autobot'} を引き続き使用するには、有料の利用を許可してください。",
         "exhaustedContract": "AI クレジットを使い切りました。アカウントマネージャーにお問い合わせください。",
         "exhaustedContractMember": "AI クレジットを使い切りました。組織の管理者にアカウントマネージャーへの連絡を依頼してください。",
         "exhaustedSubscribe": "AI クレジットを使い切りました。続けるにはサブスクリプションを登録してください。",
@@ -37559,7 +37663,7 @@
       "recalled": "{count} 件中 {n} 件目のプロンプトを呼び出しました",
       "noAccess": "チャットは閲覧できます。開始または継続には AI アクセスが必要です。",
       "replyHelper": "返信するとリクエストを辞退します",
-      "replyPlaceholder": "Reply to @:{'brand.autobot'}",
+      "replyPlaceholder": "@:{'brand.autobot'} に返信",
       "running": "この回答が完了するまで待つか、停止してください。",
       "sendEmpty": "メッセージを入力するかコンテキストを追加して送信",
       "undo": "元に戻す",
@@ -37579,7 +37683,7 @@
         "showRunning": "実行中のチャットを表示",
         "creditsOut": "AI クレジットを使い切りました",
         "managePaid": "有料利用を管理",
-        "orgBusy": "@:{'brand.autobot'} is busy for your organization",
+        "orgBusy": "@:{'brand.autobot'} はお客様の組織の処理で混み合っています",
         "retry": "再試行",
         "micBlocked": "マイクがブロックされています",
         "howToAllow": "許可する方法",
@@ -37653,8 +37757,8 @@
         "vrl": "VRL · {count} 行 | VRL · {count} 行"
       },
       "chipName": "{label}、{secondary}",
-      "disclosure": "Attached data is sent to @:{'brand.autobot'} and saved with this chat.",
-      "disclosureShared": "Attached data is sent to @:{'brand.autobot'}, saved with this chat and included in any share.",
+      "disclosure": "添付データは @:{'brand.autobot'} に送信され、このチャットとともに保存されます。",
+      "disclosureShared": "添付データは @:{'brand.autobot'} に送信され、このチャットとともに保存され、すべての共有に含まれます。",
       "field": {
         "alert": "アラート",
         "attachments": "添付ファイル",
@@ -37853,7 +37957,7 @@
       "explainSeries": "この系列を説明",
       "explainService": "このサービスを説明",
       "explainSpan": "このスパンを説明",
-      "fix": "@:{'brand.askAutobot'} how to fix this",
+      "fix": "これの修正方法を @:{'brand.askAutobot'}",
       "inChat": "チャット内",
       "inChatRemove": "チャット内です。コンテキストトレイの × で削除できます。",
       "lockedName": "{label}、ロック中: AI アクセスは管理者に依頼してください",
@@ -37873,8 +37977,8 @@
       },
       "tooltip": {
         "add": "チャットに追加",
-        "createRegex": "Write a regex pattern with @:{'brand.autobot'}",
-        "dockedAsk": "Open @:{'brand.autobot'} for this editor",
+        "createRegex": "@:{'brand.autobot'} で正規表現パターンを作成",
+        "dockedAsk": "このエディター用に @:{'brand.autobot'} を開く",
         "emptyResult": "一致しなかった理由を質問",
         "explainAlert": "このアラートを説明",
         "explainEdge": "この依存関係を確認",
@@ -37885,7 +37989,7 @@
         "explainSpan": "このスパンを説明",
         "ingestion": "最初のデータを取り込む",
         "noStream": "最初のデータを送信",
-        "sidebarAsk": "Open @:{'brand.autobot'} with this function",
+        "sidebarAsk": "この関数で @:{'brand.autobot'} を開く",
         "troubleshootAlert": "このアラートが発火した理由を質問",
         "troubleshootQuery": "このクエリを修正",
         "troubleshootSpan": "このスパンが失敗した理由を質問"
@@ -37902,12 +38006,12 @@
       },
       "admission_busy": {
         "action": "再試行",
-        "title": "@:{'brand.autobot'} is busy starting another answer. Your message wasn't sent."
+        "title": "@:{'brand.autobot'} は別の回答の開始で混み合っています。メッセージは送信されていません。"
       },
       "agent_unavailable": {
         "action": "再試行",
         "body": "これまでの検出結果は上に保持されています。",
-        "title": "@:{'brand.autobot'} didn't respond. Nothing was changed.",
+        "title": "@:{'brand.autobot'} が応答しませんでした。何も変更されていません。",
         "titleAfterChange": "@:{'brand.autobot'} didn't respond."
       },
       "already_submitted": {
@@ -37919,14 +38023,14 @@
       },
       "approval_delivery_failed": {
         "action": "再送信",
-        "title": "Your decision didn't reach @:{'brand.autobot'}. Nothing was changed."
+        "title": "判断が @:{'brand.autobot'} に届きませんでした。何も変更されていません。"
       },
       "approval_elsewhere": {
         "title": "別のタブでこのチャットの承認待ちです。メッセージは送信されませんでした。"
       },
       "approval_expired": {
         "action": "もう一度質問",
-        "title": "No answer in time, so @:{'brand.autobot'} didn't run this action."
+        "title": "時間内に回答がなかったため、@:{'brand.autobot'} はこの操作を実行しませんでした。"
       },
       "authorization_unavailable": {
         "action": "再試行",
@@ -37996,7 +38100,7 @@
         "action": "IAM ロールを開く",
         "actionAdmin": "IAM ロールを開く",
         "actionMember": "管理者に依頼",
-        "body": "This chat stays readable. An admin can grant access in IAM › Roles › @:{'brand.autobot'}.",
+        "body": "このチャットは引き続き閲覧できます。管理者は IAM › ロール › @:{'brand.autobot'} でアクセス権を付与できます。",
         "title": "あなたのロールでは {product} を利用できなくなりました。メッセージは送信されていません。"
       },
       "permission_denied_tool": {
@@ -38004,7 +38108,7 @@
         "actionAdmin": "@:{'brand.autobot'} の権限を開く",
         "actionMember": "管理者に依頼",
         "body": "組織の @:{'brand.autobot'} ポリシーによりブロックされています。",
-        "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
+        "title": "@:{'brand.autobot'} は {tool} の実行を許可されませんでした。"
       },
       "persistence_failed": {
         "action": "保存を再試行",
@@ -38049,14 +38153,14 @@
         "title": "このチャットはサーバーでリセットされました。続けるには再読み込みしてください。"
       },
       "resume_refused": {
-        "title": "This approval result was already sent to @:{'brand.autobot'}."
+        "title": "この承認結果はすでに @:{'brand.autobot'} に送信されています。"
       },
       "service_account": {
-        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+        "title": "サービスアカウントとして操作している間は、@:{'brand.autobot'} を利用できません。"
       },
       "caller_invalid": {
-        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
-        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "title": "@:{'brand.autobot'} はこのリクエストの送信者を確認できませんでした。",
+        "body": "管理者は @:{'brand.autobot'} のログで理由を確認できます。",
         "action": "管理者に問い合わせる"
       },
       "session_expired": {
@@ -38098,7 +38202,7 @@
         "action": "プランを表示",
         "actionAdmin": "プランを表示",
         "actionMember": "管理者に問い合わせる",
-        "body": "Subscribe to keep using @:{'brand.autobot'}.",
+        "body": "@:{'brand.autobot'} を引き続き使用するには、サブスクリプションに登録してください。",
         "title": "{org} の付属 AI クレジットを使い切りました。"
       },
       "turn_busy": {
@@ -38225,7 +38329,7 @@
       "divider": "ここからチャットが始まります",
       "failed": "このチャットを継続できませんでした",
       "regionName": "{title} から継続",
-      "seedLost": "The shared chat is no longer available, so @:{'brand.autobot'} won't have its earlier messages.",
+      "seedLost": "共有チャットは利用できなくなったため、@:{'brand.autobot'} には以前のメッセージが引き継がれません。",
       "seedMissing": "共有されたトランスクリプトはこのデバイスでは利用できません",
       "sendAnyway": "そのまま送信",
       "showTurns": "共有された {count} ターンを表示 | 共有された {count} ターンを表示",
@@ -38260,7 +38364,7 @@
         "title": "この組織の共有チャットへのアクセス権がありません"
       },
       "notConfigured": {
-        "body": "No agent target is configured for this deployment, so @:{'brand.autobot'} is off for everyone.",
+        "body": "このデプロイメントにはエージェントの接続先が設定されていないため、@:{'brand.autobot'} は全員に対してオフになっています。",
         "setup": "Set up @:{'brand.autobot'}",
         "title": "{product} はまだセットアップされていません"
       },
@@ -38279,7 +38383,7 @@
       },
       "tryAgain": "再試行",
       "unhealthy": {
-        "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
+        "body": "@:{'brand.autobot'} サービスが応答していません。数分後にもう一度お試しください。",
         "notice": "{product} が応答していません。最後のメッセージは回答されませんでした。",
         "title": "{product} は現在利用できません",
         "tooltip": "{product} は現在利用できません"
@@ -38287,7 +38391,7 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
+      "revoked": "承認を取り消しました。次回は @:{'brand.autobot'} が確認します。"
     },
     "header": {
       "announceFailed": "回答に失敗しました: {title}。",
@@ -38492,10 +38596,10 @@
       "askAgain": "もう一度質問",
       "edited": "{product} の後に編集",
       "provenance": "この変更について",
-      "restoredAssistant": "Restored the version from @:{'brand.autobot'}.",
+      "restoredAssistant": "@:{'brand.autobot'} のバージョンを復元しました。",
       "restoredOriginal": "元のバージョンを復元しました。",
       "revert": "元に戻す",
-      "revertAi": "Revert to the version from @:{'brand.autobot'}",
+      "revertAi": "@:{'brand.autobot'} のバージョンに戻す",
       "revertMine": "自分の元のバージョンに戻す",
       "revertName": "@:{'brand.autobot'} の変更を元に戻す",
       "short": "AI",
@@ -38637,11 +38741,11 @@
       "unlisted": "名前のない項目が他に {count} 件あり、含まれています | 名前のない項目が他に {count} 件あり、含まれています"
     },
     "policy": {
-      "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
+      "autoDeclined": "@:{'brand.autobot'} の安全設定により拒否されました",
       "denied": "ポリシーによりブロックされました: {tool}。{detail}",
       "deniedAdmin": "管理者が許可できます。",
       "deniedPlain": "ポリシーによりブロックされました: {tool}。",
-      "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
+      "unreviewed": "@:{'brand.autobot'} は確認ステップなしで {count} 件の{entity}を変更しました。",
       "unreviewedAction": "変更内容を確認",
       "unreviewedActionName": "変更内容を確認 (新しいタブで開きます)"
     },
@@ -38661,7 +38765,7 @@
       "openRange": "{explorer} で開く · {range}"
     },
     "record": {
-      "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
+      "compacted": "以前のコンテキストは {time} に @:{'brand.autobot'} によって要約されました",
       "theModel": "モデル"
     },
     "scroll": {
@@ -38675,7 +38779,7 @@
         "levelRaw": "スキーマ、集計値、生データ行",
         "levelSchema": "スキーマのみ"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
+      "offInDeployment": "このデプロイメントでは @:{'brand.autobot'} はオフになっています。"
     },
     "runs": {
       "agent": {
@@ -39023,7 +39127,7 @@
     "toolsets": {
       "add": "新しいツールセット",
       "clash": "名前の衝突",
-      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
+      "clashTip": "ツールセット名が衝突しています。ツールセット名を変更してください。解決するまで、エージェントから @:{'brand.autobot'} のメモリを更新できません",
       "columns": {
         "actions": "操作",
         "kind": "種類",
@@ -39035,15 +39139,15 @@
       "deleteMessage": "{product} とインシデント分析は次の回答からこのツールを失います。",
       "deleteTitle": "{name} を削除しますか？",
       "deleted": "{name} を削除しました",
-      "empty": "Add an MCP server or a skill @:{'brand.autobot'} can use.",
+      "empty": "@:{'brand.autobot'} が使用できる MCP サーバーまたはスキルを追加してください。",
       "emptyTitle": "ツールセットはまだありません",
       "enableFailed": "{name} を更新できませんでした。",
       "form": {
         "added": "ツールセットを追加しました",
-        "agentName": "@:{'brand.autobot'} calls this {agent}",
+        "agentName": "@:{'brand.autobot'} はこれを {agent} と呼びます",
         "back": "ツールセットに戻る",
         "descriptionHelp": "何をするか、いつ使うかを記述してください。",
-        "descriptionLabel": "What @:{'brand.autobot'} should use this tool for",
+        "descriptionLabel": "@:{'brand.autobot'} がこのツールを使う目的",
         "editTitle": "ツールセットを編集",
         "enterAgain": "値を再入力してください",
         "wholeNumber": "0 より大きい整数を入力してください",
@@ -39053,8 +39157,8 @@
         "loadFailed": "このツールセットを読み込めませんでした。",
         "maskValue": "*** は保持済みシークレットの送信時の表記です。実際の値を入力してください。",
         "mcpSection": "MCP サーバー",
-        "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
-        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
+        "nameClash": "別のツールセットがすでに {agent} として @:{'brand.autobot'} に接続されています",
+        "renameWarning": "名前を変更すると、このツールセットの @:{'brand.autobot'} メモリは新しい名前に移動します。古い名前への参照が機能しなくなる可能性があるため、メモリの更新が必要になる場合があります。",
         "newTitle": "新規ツールセット",
         "reenterDestination": "URL を変更して保存する前に、すべてのシークレットを再入力してください。",
         "reenterRefused": "サーバーがこの変更のために保存済みのシークレットを破棄しました。すべてのシークレットを再入力してから保存してください。",
@@ -39078,7 +39182,7 @@
         "keep": "現在の値を保持",
         "keyLocked": "名前を変更するには値を置き換えてください",
         "removeHeader": "ヘッダー {key} を削除",
-        "removeExtraParam": "Remove parameter {key}",
+        "removeExtraParam": "パラメータ {key} を削除",
         "replace": "置き換え",
         "show": "値を表示",
         "unchanged": "変更なし",
@@ -39286,7 +39390,7 @@
         }
       },
       "whatCanYouDo": "何ができますか？",
-      "capabilities": "What @:{'brand.autobot'} can help with",
+      "capabilities": "@:{'brand.autobot'} がお手伝いできること",
       "tagline": "私は {product} です。{sql}、{vrl}、{promql} の作成をお手伝いし、ログ、トレース、メトリクス、インシデントについてご案内します。"
     },
     "rca": {
@@ -39301,7 +39405,7 @@
       }
     },
     "oncall": {
-      "continue": "Continue in @:{'brand.autobot'}"
+      "continue": "@:{'brand.autobot'} で続行"
     },
     "autoobserve": {
       "askChip": "AutoObserve への質問 · {name}",
@@ -39494,7 +39598,7 @@
     "auto": "自動",
     "off": "オフ",
     "empty": "まだ何も保存されていません。",
-    "notesEmpty": "Notes are empty.",
+    "notesEmpty": "ノートは空です。",
     "conflict": "編集中に誰かがリビジョン {rev} を保存しました。現在のテキスト:",
     "reapply": "自分のテキストを保持",
     "takeCurrent": "現在のテキストを使用",
@@ -39557,7 +39661,7 @@
     "sizeOutOfRange": "{min}～{max} KiB のサイズを入力してください",
     "sizeHint": "{size} / {max} 使用中",
     "placeholder": "まだ何も保存されていません。AI が毎回のチャットで読むノートを記述してください。",
-    "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
+    "placeholderCleared": "ノートは空です。AI がすべてのチャットで読むべきノートを書いてください。",
     "modeHint": {
       "default": "デフォルトを使用します。AI が変更を提案し、管理者が承認します。",
       "inherit": "組織のメモリ設定を使用します。",
@@ -40915,7 +41019,11 @@
       "configExisting": "このメトリクスの {labels} をマージするルールがすでにあります。ほかのラベルをマージするには、先にそのルールを適用済みの一覧から外してください。",
       "stepCopy": "YAML をコレクターの設定にコピーしてください。各 {placeholder} を、そこで使用している名前に置き換えてください。",
       "stepRestart": "コレクターを再起動してください。",
+      "stepAgents": "エージェントがこのメトリクスを OpenObserve に直接送信している場合は、代わりにこのコレクターを指定してください。",
       "stepConfirm": "「{button}」をクリックしてください。その後、Applied タブにマージが機能するかどうかと、どれだけ削減されるかが表示されます。",
+      "gateway": "このドラフトは1つのコレクター（通常はゲートウェイ）を変更し、そこを通るものだけをマージします。展開後、このメトリクスを OpenObserve に直接送信しているエージェントをゲートウェイに向けてください。",
+      "example": "設定例",
+      "draftSaved": "Fleet のドラフトとして保存され、Applied で追跡されます。Fleet で公開して展開し、その後エージェントをゲートウェイに向けてください。",
       "checking": "設定を準備しています…"
     },
     "subtitle": "未使用、肥大化、機密のテレメトリを見つけて対処します",

@@ -4957,6 +4957,7 @@
         "ai_chat_share": "Share chats inside the organization and open chats others shared. Admin-only until granted.",
         "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
         "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
+        "autoobserve": "List and Get let a role see AutoObserve. Create lets it approve, dismiss, undo and pause.",
         "llmObservability": "Tracing, evaluation and prompts for your own LLM applications. Not {product}.",
         "mcp": "Connect external AI clients ({clients}) to this organization through MCP."
       },
@@ -13272,13 +13273,14 @@
         "stream_silence": "Stopped sending data",
         "stream_drop": "Volume dropped sharply",
         "stream_rise": "Volume rose sharply",
+        "service_errors": "Error rate rose sharply",
         "other": "Stream finding"
       },
       "findingDetailsHeader": "Finding details",
       "findingWhatHappened": "What happened",
       "findingStarted": "Started",
-      "findingNote": "AutoObserve opened this incident from a stream finding, so there is no alert rule to show.",
-      "findingNoteNoFacts": "AutoObserve opened this incident from a stream finding. Its stream details are not available.",
+      "findingNote": "AutoObserve opened this incident from a finding, so there is no alert rule to show.",
+      "findingNoteNoFacts": "AutoObserve opened this incident from a finding. Its details are not available.",
       "clickOnTriggerToViewDetails": "Click on a trigger in the table to view details",
       "refreshCorrelatedData": "Refresh correlated data",
       "showingCorrelatedTraces": "Showing correlated traces from incident timeframe",
@@ -13646,6 +13648,8 @@
       "correlatedByFinding": "AutoObserve finding",
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
+      "findingService": "Service",
+      "findingWindow": "Judged over",
       "findingStreamType": "Stream type",
       "findingStreamName": "Stream name",
       "map": {
@@ -17907,7 +17911,7 @@
       "changedElsewhere": "Someone changed the mode to {mode} while you were editing. Save again to replace it, or Discard to keep theirs.",
       "appliesOnResume": "Applies when changes resume.",
       "noPermissionMode": "You need permission to change organization settings.",
-      "noPermissionPause": "You need permission to edit alerts to pause AutoObserve.",
+      "noPermissionPause": "You need permission to act on AutoObserve to pause it.",
       "pauseHelp": "Stops every AutoObserve change at once. Open asks are withdrawn; changes already made keep their Undo.",
       "pauseFromSlack": "You can also pause from {product} with {command}.",
       "pauseButton": "Pause changes",
@@ -31182,7 +31186,7 @@
       "leads": {
         "coverage": "What AutoObserve does when a service has no alert for a signal it should watch.",
         "alerts": "What AutoObserve does when an alert's settings make it noisy or silent.",
-        "investigation": "Who is paged when a watched stream stops, and how incidents are analyzed.",
+        "investigation": "Who is paged when a watched stream stops or a service's error rate rises sharply, and how incidents are analyzed.",
         "channels": "Where AutoObserve tells you what it found."
       },
       "modes": {
@@ -31719,8 +31723,8 @@
       "logs": {
         "title": "See {stream}'s rows in Logs",
         "titleMany": "See {stream} and {count} more streams in Logs",
-        "descOpen": "Opens Logs from an hour before the incident started up to now. Correlated logs need an alert, and AutoObserve opened this incident from the stream itself.",
-        "descEnded": "Opens Logs from an hour before the incident started to an hour after it ended. Correlated logs need an alert, and AutoObserve opened this incident from the stream itself."
+        "descOpen": "Opens Logs from an hour before the incident started up to now. Correlated logs need an alert, and AutoObserve opened this incident itself.",
+        "descEnded": "Opens Logs from an hour before the incident started to an hour after it ended. Correlated logs need an alert, and AutoObserve opened this incident itself."
       },
       "confidence": {
         "label": "Confidence",
@@ -31807,7 +31811,7 @@
       "noCause": "No cause found yet.",
       "noCauseOff": "No cause yet: AI analysis isn't turned on for this server, so nothing looked for one.",
       "noCauseRunning": "No cause yet: the analysis is still running.",
-      "triggersNote": "AutoObserve raised these firings from the streams themselves, so they have no alert rule to open.",
+      "triggersNote": "AutoObserve raised these firings itself, so they have no alert rule to open.",
       "usual": {
         "line": "Usual level",
         "band": "Usual range",
@@ -32144,7 +32148,7 @@
       },
       "empty": {
         "title": "Nothing has paged anyone",
-        "desc": "When a stream stops or its volume changes sharply, its incident and analysis show here."
+        "desc": "When a stream stops or a service's error rate rises sharply, its incident and analysis show here."
       },
       "emptyOff": {
         "title": "Paging is off",
@@ -32212,8 +32216,8 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises show on the AutoObserve home as findings and never page.",
+      "label": "Page on-call when a stream stops or a service's error rate rises sharply",
+      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises in a stream's volume show on the AutoObserve home as findings and never page.",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32369,10 +32373,10 @@
       "s1": "I look through the data you already send and find the services in it. A new service shows up after my next check; you don't need to add it.",
       "s2Title": "I learn what normal looks like",
       "s2": "I learn how much data each stream normally sends from 14 days of its history. Until a stream has that history, I say it is still learning and don't judge it.",
-      "s3Title": "I page only when a stream stops",
-      "s3": "When a stream stops sending data, I open an incident and, if paging is on, page the on-call team that owns the service. Sharp drops and rises show as findings and never page. Smaller things wait for the daily digest.",
+      "s3Title": "I page only when a stream stops or a service's error rate rises sharply",
+      "s3": "When a stream stops sending data or a service's error rate rises sharply, I open an incident and, if paging is on, page the on-call team that owns the service. Sharp drops and rises in a stream's volume show as findings and never page. Smaller things wait for the daily digest.",
       "s4Title": "I say what happened",
-      "s4": "Every incident says what stopped and since when. With AI analysis on, it also carries a best read on why.",
+      "s4": "Every incident says what stopped or which service's errors rose, and since when. With AI analysis on, it also carries a best read on why.",
       "s5Title": "You decide what changes",
       "s5": "I suggest alerts for what nothing watches and fixes for alerts that can't fire. Nothing changes until you review and apply it, and you can undo what you applied."
     },
@@ -35488,11 +35492,11 @@
         "page": {
           "paged": "Paged {team}",
           "pagedTeam": "Paged the on-call team",
-          "unrouted": "Nobody was paged: when it stopped, no on-call team owned this service and the org had no default team.",
+          "unrouted": "Nobody was paged: no on-call team owned this service and the org had no default team.",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "Paging on-call: the on-call service hasn't confirmed the page yet."
         },
-        "nextRouting": "Set up on-call routing so the next stop pages someone.",
+        "nextRouting": "Set up on-call routing so the next incident pages someone.",
         "recoveredAt": "Back at {time}.",
         "stream_silence": {
           "headline": "{count} streams stopped sending data",
@@ -35526,6 +35530,13 @@
           "recovered": "{stream} ({type}) is back to its usual volume. It rose at {time}.",
           "recoveredMany": "{streams} are back to their usual volume. They rose at {time}.",
           "recoveredSome": "Back to usual: {streams}."
+        },
+        "service_errors": {
+          "headline": "{count} services have a much higher error rate than usual",
+          "why": "{service} has had a much higher error rate than usual since {time}.",
+          "next": "Check recent deploys of the service and the services it calls. The incident resolves once its error rate is back to usual.",
+          "recovered": "{service} is back to its usual error rate. It rose at {time}.",
+          "nextResolved": "Nothing to do now: the error rate is back to usual."
         }
       }
     },
@@ -41012,7 +41023,11 @@
       "configExisting": "A rule already merges {labels} of this metric. To merge other labels, take that rule off the Applied list first.",
       "stepCopy": "Copy the YAML into your collector's configuration. Replace each {placeholder} with the names you use there.",
       "stepRestart": "Restart the collector.",
+      "stepAgents": "If agents send this metric straight to OpenObserve, point them at this collector instead.",
       "stepConfirm": "Click \"{button}\". The Applied tab then shows whether the merge works and what it saves.",
+      "gateway": "This draft changes one collector, usually your gateway, and merges only what goes through it. After you roll it out, point the agents that send this metric straight to OpenObserve at the gateway.",
+      "example": "Example configuration",
+      "draftSaved": "Saved as a Fleet draft and tracked under Applied. Publish and roll it out in Fleet, then point your agents at the gateway.",
       "checking": "Preparing the configuration…"
     },
     "subtitle": "Find unused, oversized and sensitive telemetry, and act on it",

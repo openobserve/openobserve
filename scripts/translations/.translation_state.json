@@ -6284,16 +6284,19 @@
       "findingDimension": "59d032ea6dfc4496",
       "findingKind": {
         "other": "89049909ece33e08",
+        "service_errors": "3cdbb39025115cc6",
         "stream_drop": "78cde699a6de74d4",
         "stream_rise": "50428ba4c8aeb3ff",
         "stream_silence": "79977e03065bbaa1"
       },
-      "findingNote": "be59814cef07c832",
-      "findingNoteNoFacts": "3dd612d503040b77",
+      "findingNote": "72f2ed7f137b595c",
+      "findingNoteNoFacts": "df2b448225ac45a0",
+      "findingService": "d677190e0a9990e7",
       "findingStarted": "ecbc89cd37a03734",
       "findingStreamName": "3a8cdfe48af343f2",
       "findingStreamType": "74e61e305b5bd502",
       "findingWhatHappened": "483bd49023ae2bfb",
+      "findingWindow": "635943ad3c4f6ee2",
       "firedAt": "c784a8509657fd84",
       "firingsAlerts": "c5706d823a88160d",
       "frequency": "16b6668d9831a1b8",
@@ -7546,6 +7549,7 @@
       "servicenowPickSecret": "30140be59e08b98b",
       "servicenowResolutionCode": "ff2f6d0fefdb099b",
       "servicenowResolutionCodeHelp": "fa3a1f1bc072b9e1",
+      "servicenowSecretAlone": "508e9f86c1be6269",
       "servicenowSecretRequired": "b8a5fc8929f0a9a8",
       "servicenowSignIn": "2dc99f8b6ae4f636",
       "servicenowSignInApiKey": "16f0ee47f993d627",
@@ -11326,8 +11330,8 @@
       "eventsFailed": "ba39264f419dec7a",
       "grouped": "ad90eaf7c0ebf1b2",
       "logs": {
-        "descEnded": "785f87a20ed4e561",
-        "descOpen": "96e08561342a1298",
+        "descEnded": "99afb1b9e8819530",
+        "descOpen": "1c2f416fc032a701",
         "title": "87e68a5826faaf65",
         "titleMany": "4e48f89f81a6875d"
       },
@@ -11389,7 +11393,7 @@
       "triggersCount": "5807ef25634d08ff",
       "triggersFailed": "f5b987e4b6c1f0e7",
       "triggersGrouped": "cbd04a67c96cae98",
-      "triggersNote": "869477d95b0574b2",
+      "triggersNote": "f8e2eae8fe2ce265",
       "unfold": {
         "back": "e9589c4f3f147c0d",
         "hint": "13dff24598394ebf",
@@ -11476,7 +11480,7 @@
         "alerts": "351aa731df3c6014",
         "channels": "b919c80944319d12",
         "coverage": "f5e2f5d3358c5ad7",
-        "investigation": "82d969caaf45744e"
+        "investigation": "57b26c24059fdb41"
       },
       "modes": {
         "auto": "0286249762f7c943",
@@ -11616,9 +11620,9 @@
       "s1Title": "e6a7b0269c2eb302",
       "s2": "95e55b6b3ea352e8",
       "s2Title": "0b4dc6d3dccbcec3",
-      "s3": "555c9732c47607bc",
-      "s3Title": "d54d5486c01f8c62",
-      "s4": "1677c80645df9a99",
+      "s3": "299af58ae0e3b1c0",
+      "s3Title": "0baadd25ac41a84c",
+      "s4": "5e53eae034a82c4d",
       "s4Title": "662a5b6c1faca00e",
       "s5": "d992f4560d1b7e4d",
       "s5Title": "e6cfdf0ad37b9719",
@@ -11811,7 +11815,7 @@
         "offOther": "fa01589a92a67b88"
       },
       "empty": {
-        "desc": "b71803c120d4046e",
+        "desc": "6e19761013864b1b",
         "title": "f30f0a6d9a908fab"
       },
       "emptyOff": {
@@ -11969,13 +11973,48 @@
       "denied": "1fd155b254acfdbe",
       "deniedDesc": "b809782575b14ee3",
       "deniedTitle": "1567af924702e39b",
-      "description": "f3e75e39ab81efae",
+      "description": "c87a90f2a9e833f0",
       "failedDesc": "df52cdaae7a35715",
       "failedTitle": "5c22523f8b4efcaf",
-      "label": "5605f5c88152e16d",
+      "label": "667470b487e22ec3",
       "later": "78319efdb79ba98b",
       "loadFailed": "6b26c35f257d03da",
       "routing": "b98ca498acc40f67",
+      "sources": {
+        "add": "6ea6c9ec2a76b459",
+        "cancel": "19766ed6ccb2f4a3",
+        "cap": "11e55e8dd8119be4",
+        "confirm": "9fd728c66c9a256b",
+        "empty": "306ea499c549512f",
+        "errors": {
+          "duplicate": "b5e1de4f4f4d98f6",
+          "empty": "8b347a23ecbb7b44",
+          "long": "892a09deba3774fa",
+          "prefix": "2d1505af31937886"
+        },
+        "group": "25a3ac9446669a8c",
+        "helper": "18cd2ca2cf9c224d",
+        "loading": "864f3f1bb6129432",
+        "matchBy": "91d6f6c3980b699f",
+        "noSuggestions": "5753f0f7cf4e7071",
+        "placeholders": {
+          "cluster": "4619856ad6c40c14",
+          "namespace": "19b3f68e9ca50993",
+          "stream_prefix": "4650ce7743e43538",
+          "workload": "bc12591d313f356a"
+        },
+        "remove": "170ccc07420d3157",
+        "suggestion": "3cbcefbbda3ae3e6",
+        "suggestionsFailed": "c1ec73b56e705b72",
+        "title": "0e218156f5343619",
+        "types": {
+          "cluster": "c137a7f43e23f7ff",
+          "namespace": "c4e4e7abda206b07",
+          "stream_prefix": "b51bb2a1dae2689b",
+          "workload": "91406963a06541e3"
+        },
+        "value": "8e37953d23daca5f"
+      },
       "title": "a325388710d3167d",
       "unavailable": "44bd849cf537df82"
     },
@@ -21701,6 +21740,7 @@
         "ai_chat_share": "77edb3f5ae519c0e",
         "ai_memory": "22e660ea708c3753",
         "ai_toolsets": "02961a7073c1268f",
+        "autoobserve": "0930e52ffb6a3fdc",
         "llmObservability": "7d8d8c76f5b55208",
         "mcp": "f7ce82ee6ba8c2b3"
       },
@@ -24293,15 +24333,22 @@
         "why_weak": "60f15289994f6d74"
       },
       "paged": {
-        "nextRouting": "8cd08c75db5e283e",
+        "nextRouting": "bdd487e988536149",
         "page": {
           "failed": "80f7541a6b09634c",
           "paged": "487cab6fe361042a",
           "pagedTeam": "b62cf18b1412eac2",
           "pending": "772c47893377d1f6",
-          "unrouted": "fb75b2a7eb24cded"
+          "unrouted": "775dd51eebcf2c10"
         },
         "recoveredAt": "38a8a8fd6b1965a0",
+        "service_errors": {
+          "headline": "7c35710d764583e4",
+          "next": "5ba3ffae7cd3c393",
+          "nextResolved": "12659dc5cb2f32ea",
+          "recovered": "744e350d2fb67c7f",
+          "why": "ad0f5b6aed6629b8"
+        },
         "stream_drop": {
           "headline": "05172c41e917682f",
           "next": "cfa8cf0133d3e6d7",
@@ -34113,6 +34160,63 @@
     "aiToolsetsDesc": "242e02e20b553176",
     "allUsersAllowedMessage": "9d29adadbb726a7f",
     "allUsersBlockedMessage": "8eed6e8fc3423ab1",
+    "autoobserveMode": {
+      "appliesOnResume": "4107fe8bedef77bd",
+      "changedElsewhere": "87193aa0e31351d0",
+      "defaultTag": "21b111cbfe6e8fca",
+      "description": "42797e252cbd72bc",
+      "engineOff": "4bc8a717465ccc20",
+      "loadFailed": "62f60d335a33f73f",
+      "modeLabel": "aa7ab802977d1b1a",
+      "modes": {
+        "advise": {
+          "label": "9dbfd598763fc4f4",
+          "sentence": "e10753587b7330e1"
+        },
+        "ask": {
+          "label": "b8c209cdead61a09",
+          "sentence": "15aaf9321a3afac4"
+        },
+        "auto": {
+          "label": "0286249762f7c943",
+          "sentence": "91d011e43da891c9"
+        },
+        "full": {
+          "label": "1c1ca60ea5584c63",
+          "sentence": "6feb701e84c6e50a"
+        }
+      },
+      "noPermissionMode": "1ea8268d96b3464a",
+      "noPermissionPause": "0fa83ea116f6b614",
+      "pauseButton": "a7fb5fd7ff2ff6ab",
+      "pauseDialog": {
+        "applying": "dd2c94cbf2f08fc6",
+        "body": "0868a8d60777b1ef",
+        "confirm": "858e4ba7a29fd38b",
+        "countsUnknown": "ee285289ebda58ca",
+        "openAsks": "f415c1c0f5f0ffe1",
+        "reason": "0f7d4664a9bcd28a",
+        "title": "122c709c6fa670cc"
+      },
+      "pauseFromSlack": "88a116ca386ba185",
+      "pauseHelp": "a5b7eb361c216d73",
+      "pausedFrom": "5d9ab2591f6a2234",
+      "pausedReason": "ae08e67fc5e93752",
+      "pausedThroughApi": "8f6f509f76dc4832",
+      "pausedTitle": "04cd0a652a0b3f3a",
+      "pausedToast": "96649f87289df40c",
+      "resumeButton": "bcd7b9a066a46ca1",
+      "resumeDialog": {
+        "body": "0378067ab70da8b2",
+        "confirm": "d640c7421da06661",
+        "title": "095db4bb258f6e38"
+      },
+      "resumedToast": "5c8be2aa4dae5bef",
+      "saveFailed": "05c68261d6704dd8",
+      "setBy": "b77b4b1be7fcd8d6",
+      "spansRegions": "3c51f0a3f24be46b",
+      "title": "ad20fc33990fe784"
+    },
     "blockedEmailPlaceholder": "28a2e2ccf1fb122c",
     "blockedUsersHint": "4d93414269b63f28",
     "cipherKeys": "4f09c1c378d793c6",
@@ -41182,6 +41286,8 @@
       "config": "8cf9715e92b8bb8e",
       "configDoes": "8b91244e28a97d17",
       "configExisting": "aed8ae49ad351b3a",
+      "draftSaved": "241cf128d157ec13",
+      "example": "13aa2ab9a34e217f",
       "gap": {
         "estimateStopped": "cad1fbce86c38f46",
         "historyDays": "8fda779fcd67b9b1",
@@ -41195,6 +41301,7 @@
         "unparsedSearches": "09f9321e4787bc6e"
       },
       "gaps": "3f8418c6eb630c49",
+      "gateway": "daa5f2b5d5d6bbf4",
       "hiddenObjects": "0a49dcd43064da9c",
       "keepsAllLabels": "93af5376217c8892",
       "madeOf": "b710fa6b42af774a",
@@ -41215,6 +41322,7 @@
       "showFewerLabels": "6e1dc1b5c94581a4",
       "state": "bec90c3313357c57",
       "stays": "cd797aae8e52c1e2",
+      "stepAgents": "9bd17f051c24c6df",
       "stepConfirm": "2d6e9e10c5044433",
       "stepCopy": "61d6ef72c567ab26",
       "stepRestart": "36efeb932bb6222e",

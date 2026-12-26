@@ -598,9 +598,9 @@
       "actionDesc": "Dezelfde query opnieuw uitvoeren"
     },
     "pageCancelled": {
-      "description": "Nothing was loaded. Refresh to load the page.",
+      "description": "Er is niets geladen. Vernieuw om de pagina te laden.",
       "action": "Refresh",
-      "actionDesc": "Load the page again"
+      "actionDesc": "De pagina opnieuw laden"
     },
     "noOncallUnrouted": {
       "title": "Niets heeft een eigenaar nodig",
@@ -1148,18 +1148,18 @@
       "restoreMessage": "Je hebt niet-opgeslagen wijzigingen aan deze {entity} van {date}.",
       "changedOnServer": "Deze {entity} is gewijzigd nadat je concept is opgeslagen. Als je het concept opslaat, worden die wijzigingen overschreven.",
       "credentialsNotSaved": "Wachtwoorden, tokens en andere geheimen worden niet in concepten bewaard. Voer ze opnieuw in voordat je opslaat.",
-      "changesNotKept": "Your change to the {fields} was not kept. Re-enter it before saving. | Your changes to the {fields} were not kept. Re-enter them before saving.",
-      "reenterField": "Re-enter this value: your change was not kept in the draft.",
-      "reenterBeforeSave": "Re-enter the changes that were not kept in the draft before saving.",
+      "changesNotKept": "Je wijziging in {fields} is niet bewaard. Voer deze opnieuw in voordat je opslaat. | Je wijzigingen in {fields} zijn niet bewaard. Voer ze opnieuw in voordat je opslaat.",
+      "reenterField": "Voer deze waarde opnieuw in: je wijziging is niet in het concept bewaard.",
+      "reenterBeforeSave": "Voer de wijzigingen die niet in het concept zijn bewaard opnieuw in voordat je opslaat.",
       "headerField": "{name} header",
-      "extraParamField": "{name} extra parameter",
+      "extraParamField": "Extra parameter {name}",
       "stay": "Stay",
       "discard": "Discard",
       "leaveMessageForced": "Je wachtwoord is gewijzigd, dus je wordt uitgelogd en deze {entity} kan niet worden opgeslagen. Je wijzigingen eraan worden verworpen.",
       "leaveMessageForcedUnnamed": "Je wachtwoord is gewijzigd, dus je wordt uitgelogd en je niet-opgeslagen wijzigingen hier kunnen niet worden opgeslagen. Ze worden verworpen.",
-      "signOutDiscardsOthers": "Drafts are not kept when you sign out. | Signing out also discards {count} other unsaved draft in this browser. | Signing out also discards {count} other unsaved drafts in this browser.",
-      "changedOnServerInBrowser": "This {entity} was changed after your changes were kept in this browser. Saving them will replace those changes.",
-      "credentialsNotSavedInBrowser": "Passwords, tokens and other secrets are not kept in this browser. Re-enter them before saving.",
+      "signOutDiscardsOthers": "Concepten worden niet bewaard wanneer je uitlogt. | Bij uitloggen wordt ook {count} ander niet-opgeslagen concept in deze browser verworpen. | Bij uitloggen worden ook {count} andere niet-opgeslagen concepten in deze browser verworpen.",
+      "changedOnServerInBrowser": "Deze {entity} is gewijzigd nadat je wijzigingen in deze browser zijn bewaard. Als je ze opslaat, worden die wijzigingen overschreven.",
+      "credentialsNotSavedInBrowser": "Wachtwoorden, tokens en andere geheimen worden niet in deze browser bewaard. Voer ze opnieuw in voordat je opslaat.",
       "urlField": "URL",
       "startingUrlField": "starting URL",
       "endpointUrlField": "endpoint URL",
@@ -1179,8 +1179,8 @@
       "keepDraft": "Concept bewaren",
       "keepFailed": "Het concept kon niet worden bewaard omdat de opslag van deze browser vol of niet beschikbaar is. Sla de {entity} op of gooi je wijzigingen weg.",
       "keepFailedSignedOut": "Het concept kon niet worden bewaard omdat je in een ander tabblad bent uitgelogd. Log opnieuw in om de {entity} op te slaan, of verwerp je wijzigingen.",
-      "leaveMessageNoDraft": "Save the {entity} or discard your changes.",
-      "leaveMessageDiscardOnly": "This {entity} cannot be saved until you sign in again. Discard your changes to sign out, or stay on this page.",
+      "leaveMessageNoDraft": "Sla de {entity} op of verwerp je wijzigingen.",
+      "leaveMessageDiscardOnly": "Deze {entity} kan pas worden opgeslagen als je opnieuw inlogt. Verwerp je wijzigingen om uit te loggen, of blijf op deze pagina.",
       "rowDot": "Niet-opgeslagen concept · {date}",
       "newDot": "{label} · niet-opgeslagen concept",
       "newDotDated": "{label} · niet-opgeslagen concept · {date}",
@@ -1200,27 +1200,27 @@
         "dashboard_settings": "dashboard",
         "cipher_key": "cipher key",
         "ai_toolset": "@:{'brand.autobot'} toolset",
-        "announcement_banner": "announcement banner",
-        "status_page": "status page",
-        "rum_named_event": "named event",
+        "announcement_banner": "aankondigingsbanner",
+        "status_page": "statuspagina",
+        "rum_named_event": "benoemde gebeurtenis",
         "iam_role": "role",
-        "oncall_policy": "escalation policy",
-        "oncall_schedule": "on-call schedule",
-        "regex_pattern": "regex pattern",
+        "oncall_policy": "escalatiebeleid",
+        "oncall_schedule": "piketrooster",
+        "regex_pattern": "regex-patroon",
         "model_pricing": "modelprijs",
-        "remote_task": "remote task",
-        "eval_job": "evaluation job",
+        "remote_task": "externe taak",
+        "eval_job": "evaltaak",
         "eval_scorer": "scorer",
         "fleet_config": "collectorconfiguratie"
       },
-      "signOutTitle": "Sign out and discard drafts?",
-      "signOutMessage": "You have {count} unsaved draft in this browser. Signing out discards it. | You have {count} unsaved drafts in this browser. Signing out discards them.",
-      "signOutConfirm": "Sign out",
-      "continueEditing": "Continue editing",
-      "keepInBrowser": "Keep in this browser",
+      "signOutTitle": "Uitloggen en concepten verwerpen?",
+      "signOutMessage": "Je hebt {count} niet-opgeslagen concept in deze browser. Bij uitloggen wordt het verworpen. | Je hebt {count} niet-opgeslagen concepten in deze browser. Bij uitloggen worden ze verworpen.",
+      "signOutConfirm": "Uitloggen",
+      "continueEditing": "Doorgaan met bewerken",
+      "keepInBrowser": "In deze browser bewaren",
       "leaveMessageInBrowser": "Sla de {entity} op, bewaar je wijzigingen in deze browser, of verwerp ze.",
       "retentionInBrowser": "Wijzigingen worden {days} dagen in deze browser bewaard, of totdat je uitlogt. Alleen de {max} nieuwste van elke soort worden bewaard.",
-      "dotUndated": "Unsaved draft",
+      "dotUndated": "Niet-opgeslagen concept",
       "changedOnServerRefused": "Deze {entity} is gewijzigd nadat je concept is opgeslagen, dus het opslaan van het concept wordt geweigerd. Kies 'Opnieuw beginnen' om de nieuwste versie te bewerken.",
       "changedOnServerRefusedInBrowser": "Deze {entity} is gewijzigd nadat je wijzigingen in deze browser zijn bewaard, dus het opslaan ervan wordt geweigerd. Kies 'Opnieuw beginnen' om de nieuwste versie te bewerken."
     },
@@ -1816,7 +1816,7 @@
     "scannedSoFar": "Gescand: {size}",
     "quickModeHiddenFields": "Snelle modus staat aan. Deze rij toont {shown} van {total} velden.",
     "turnOffQuickMode": "Snelle modus uitzetten",
-    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
+    "quickModeColumnBlank": "Deze kolom blijft leeg omdat de snelle modus alleen velden met een ster ophaalt. Zet de snelle modus uit of geef het veld een ster om de waarden te zien.",
     "resultsProgressLabel": "Zoekvoortgang",
     "histogramTitleError": "Fout bij het genereren van de histogramtitel.",
     "selectLogStream": "Logstream selecteren",
@@ -2086,7 +2086,7 @@
     "searchNoMatches": "Geen overeenkomsten",
     "runQuery": "Query uitvoeren",
     "runOptions": "Uitvoeropties",
-    "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
+    "runNeedsProfileType": "Kies een stream en een profieltype met gegevens in dit tijdbereik",
     "timeSeriesTitle": "Profielwaarden in de tijd",
     "breakdown": "Uitsplitsing",
     "breakdownNone": "Geen",
@@ -4953,10 +4953,11 @@
     "roleAdmin": "Beheerder",
     "modules": {
       "descriptions": {
-        "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
+        "ai": "Chat met @:{'brand.autobot'}, gebruik AI-hulp bij query's en voer incidentanalyses uit.",
         "ai_chat_share": "Deel chats binnen de organisatie en open chats die anderen hebben gedeeld. Alleen voor beheerders totdat dit is toegekend.",
-        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
-        "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
+        "ai_memory": "Lees het geheugen van de organisatie en toolsets dat @:{'brand.autobot'} gebruikt. Create stelt een wijziging ter goedkeuring voor; Update voert wijzigingen door en keurt voorstellen goed.",
+        "ai_toolsets": "Voeg de tools toe die @:{'brand.autobot'} kan gebruiken en wijzig ze.",
+        "autoobserve": "List en Get laten een rol AutoObserve zien. Create laat die rol goedkeuren, negeren, ongedaan maken en pauzeren.",
         "llmObservability": "Tracing, evaluatie en prompts voor je eigen LLM-applicaties. Niet {product}.",
         "mcp": "Verbind externe AI-clients ({clients}) via MCP met deze organisatie."
       },
@@ -8083,8 +8084,8 @@
       "variablesSkipped": "{count} variabele uit je concept is niet toegevoegd omdat de naam al in gebruik is | {count} variabelen uit je concept zijn niet toegevoegd omdat de namen al in gebruik zijn",
       "leaveTitle": "Verlaten met niet-opgeslagen wijzigingen?",
       "leaveMessage": "Sla het paneel op, bewaar je wijzigingen als concept in deze browser, of verwerp ze.",
-      "leaveMessageNoDraft": "Save the panel or discard your changes.",
-      "leaveMessageDiscardOnly": "This panel cannot be saved until you sign in again. Discard your changes to sign out, or stay on this page.",
+      "leaveMessageNoDraft": "Sla het paneel op of verwerp je wijzigingen.",
+      "leaveMessageDiscardOnly": "Dit paneel kan pas worden opgeslagen als je opnieuw inlogt. Verwerp je wijzigingen om uit te loggen, of blijf op deze pagina.",
       "keepDraft": "Concept bewaren",
       "addPanelDot": "Paneel toevoegen · niet-opgeslagen concept",
       "panelDot": "Niet-opgeslagen wijzigingen in deze browser",
@@ -10799,7 +10800,7 @@
     "agent": {
       "askOff": {
         "budget": "De AI-credits voor deze maand zijn op, dus {product} kan niet antwoorden",
-        "oss": "@:{'brand.autobot'} is part of OpenObserve Enterprise. This Open Source build has no @:{'brand.autobot'} and no incidents.",
+        "oss": "@:{'brand.autobot'} maakt deel uit van OpenObserve Enterprise. Deze open source-build heeft geen @:{'brand.autobot'} en geen incidenten.",
         "not_entitled": "{product} maakt geen deel uit van dit plan",
         "not_configured": "{product} is nog niet ingesteld voor deze organisatie",
         "off_for_org": "{product} staat uit voor deze organisatie",
@@ -13274,13 +13275,14 @@
         "stream_silence": "Verzendt geen gegevens meer",
         "stream_drop": "Volume daalde sterk",
         "stream_rise": "Volume steeg sterk",
+        "service_errors": "Foutpercentage steeg sterk",
         "other": "Streambevinding"
       },
       "findingDetailsHeader": "Bevindingsdetails",
       "findingWhatHappened": "Wat is er gebeurd",
       "findingStarted": "Gestart",
-      "findingNote": "AutoObserve heeft dit incident geopend op basis van een streambevinding, dus er is geen alarmregel om te tonen.",
-      "findingNoteNoFacts": "AutoObserve heeft dit incident geopend op basis van een streambevinding. De streamdetails zijn niet beschikbaar.",
+      "findingNote": "AutoObserve heeft dit incident geopend op basis van een bevinding, dus er is geen alarmregel om te tonen.",
+      "findingNoteNoFacts": "AutoObserve heeft dit incident geopend op basis van een bevinding. De details zijn niet beschikbaar.",
       "clickOnTriggerToViewDetails": "Klik op een trigger in de tabel om details te bekijken",
       "refreshCorrelatedData": "Gecorreleerde gegevens vernieuwen",
       "showingCorrelatedTraces": "Gecorreleerde traces uit het tijdsbestek van het incident weergeven",
@@ -13648,6 +13650,8 @@
       "correlatedByFinding": "AutoObserve-bevinding",
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
+      "findingService": "Service",
+      "findingWindow": "Beoordeeld over",
       "findingStreamType": "Streamtype",
       "findingStreamName": "Streamnaam",
       "map": {
@@ -13911,7 +13915,7 @@
       "suppressRepeats": "Herhalingen onderdrukken",
       "keepFiringForInvalid": "Voer 0 of meer seconden in",
       "keepFiringForTooLong": "Voer maximaal 86400 seconden in (24 uur)",
-      "targetRequiredNote": "Required. With no destination, this alert reaches no one.",
+      "targetRequiredNote": "Verplicht. Zonder bestemming bereikt dit alarm niemand.",
       "createsIncidentHelp": "Het incident brengt mensen op de hoogte; dit alarm stopt met het verzenden van eigen berichten.",
       "suppressRepeatsHelp": "Meldt alleen wanneer het begint af te gaan of van niveau verandert; geen herhalingen zolang het blijft afgaan.",
       "suppressRepeatsHelpEach": "Per {labels}: meldt alleen wanneer er een begint af te gaan of van niveau verandert; geen herhalingen.",
@@ -14246,6 +14250,7 @@
       "servicenowPickSecret": "Kies een geheim",
       "servicenowSecretRequired": "Kies een geheim.",
       "servicenowUsernameColon": "De gebruikersnaam mag geen dubbele punt (:) bevatten.",
+      "servicenowSecretAlone": "Gebruik één geheim op zichzelf, zonder andere tekst.",
       "usernameRequired": "Gebruikersnaam is vereist",
       "passwordRequired": "Wachtwoord is vereist",
       "emailRecipients": "E-mailadressen van ontvangers",
@@ -16931,7 +16936,7 @@
     "separator_placeholder": "Voer scheidingsteken in (bijv. {'|'}, \\n, \\t, spatie)",
     "separator_hint": "Scheidingstekenreeks om tussen records te gebruiken (spaties toegestaan)",
     "templateDefaultOption": "Default ({name})",
-    "templateUnifiedDefaultOption": "Unified default ({name})",
+    "templateUnifiedDefaultOption": "Uniforme standaard ({name})",
     "templateHelp": "Laat op standaard staan om het standaard {type}-sjabloon ({name}) te gebruiken, of kies een aangepast sjabloon.",
     "loadingData": "Bestemmingsgegevens laden...",
     "loadFailed": "Kon de opgeslagen bestemming niet lezen.",
@@ -17881,6 +17886,63 @@
       "settingsUpdated": "Organisatie-instellingen succesvol bijgewerkt",
       "settingsSaveError": "Fout bij opslaan organisatie-instellingen"
     },
+    "autoobserveMode": {
+      "title": "AutoObserve",
+      "description": "Hoeveel AutoObserve zelfstandig mag doen in deze organisatie. Elke wijziging krijgt een voorvertoning en kan ongedaan worden gemaakt.",
+      "modeLabel": "AutoObserve-modus",
+      "defaultTag": "Standaard",
+      "modes": {
+        "advise": {
+          "label": "Adviseren",
+          "sentence": "AutoObserve vertelt je wat het ziet en wat het zou doen. Het verandert niets, zelfs geen tijdelijk alarm."
+        },
+        "ask": {
+          "label": "Vragen",
+          "sentence": "AutoObserve bereidt elke stap voor en vraagt vóór elke wijziging om bevestiging, met één tik."
+        },
+        "auto": {
+          "label": "Auto",
+          "sentence": "AutoObserve houdt je alarmering zelfstandig gezond en vertelt je, met Ongedaan maken: tijdelijke alarmen, incidenten in- en uitschakelen, lawaaiige oproepen tegenhouden en de bezorging van alarmen herstellen. Wijzigingen aan je gegevenspad (pipelines, collectors) vereisen dat AutoObserve er zeker van is en dat een persoon ja zegt. Alles wat gegevens kan verliezen, vraagt altijd om bevestiging."
+        },
+        "full": {
+          "label": "Volledige autopilot",
+          "sentence": "AutoObserve wijzigt ook je gegevenspad wanneer het er zeker van is en de simulatie schoon is. Alles wat gegevens kan verliezen, vraagt nog steeds om bevestiging."
+        }
+      },
+      "setBy": "Ingesteld op {mode} door {name} op {date}.",
+      "changedElsewhere": "Iemand heeft de modus naar {mode} gewijzigd terwijl je aan het bewerken was. Sla opnieuw op om die te vervangen, of kies Verwerpen om die van hen te behouden.",
+      "appliesOnResume": "Geldt wanneer wijzigingen worden hervat.",
+      "noPermissionMode": "Je hebt toestemming nodig om organisatie-instellingen te wijzigen.",
+      "noPermissionPause": "Je hebt toestemming nodig om AutoObserve te bedienen en te pauzeren.",
+      "pauseHelp": "Stopt elke wijziging van AutoObserve in één keer. Openstaande vragen worden ingetrokken; al gemaakte wijzigingen behouden hun Ongedaan maken.",
+      "pauseFromSlack": "Je kunt ook pauzeren vanuit {product} met {command}.",
+      "pauseButton": "Wijzigingen pauzeren",
+      "resumeButton": "Wijzigingen hervatten",
+      "pausedTitle": "Wijzigingen van AutoObserve zijn gepauzeerd",
+      "pausedFrom": "Gepauzeerd door {name} op {date}, {time}, via {source}. AutoObserve kijkt nog steeds mee en vertelt je wat het ziet; het verandert niets totdat iemand het hervat.",
+      "pausedThroughApi": "Gepauzeerd door {name} op {date}, {time}, via de API. AutoObserve kijkt nog steeds mee en vertelt je wat het ziet; het verandert niets totdat iemand het hervat.",
+      "pausedReason": "Reden: {reason}",
+      "engineOff": "AutoObserve is uitgeschakeld voor deze deployment.",
+      "spansRegions": "AutoObserve voert geen wijzigingen uit zolang deze deployment meerdere regio's omvat. De modus wordt voor elke regio opgeslagen en geldt zodra het in één regio draait.",
+      "loadFailed": "Kan de AutoObserve-instelling niet laden.",
+      "saveFailed": "Kan de AutoObserve-instelling niet opslaan. Probeer het opnieuw.",
+      "pausedToast": "Wijzigingen van AutoObserve gepauzeerd.",
+      "resumedToast": "Wijzigingen van AutoObserve hervat.",
+      "pauseDialog": {
+        "title": "Wijzigingen van AutoObserve pauzeren?",
+        "body": "AutoObserve blijft meekijken en je op de hoogte houden, maar verandert niets totdat iemand het hervat.",
+        "openAsks": "Geen open vragen. | 1 open vraag wordt ingetrokken. | {count} open vragen worden ingetrokken.",
+        "applying": "{count} lopende wijziging stopt na het huidige doel. | {count} lopende wijzigingen stoppen na hun huidige doel.",
+        "countsUnknown": "Open vragen worden ingetrokken; een lopende wijziging stopt na het huidige doel.",
+        "reason": "Reden (optioneel)",
+        "confirm": "Pauzeren"
+      },
+      "resumeDialog": {
+        "title": "Wijzigingen van AutoObserve hervatten?",
+        "body": "AutoObserve keert terug naar {mode}: {sentence}",
+        "confirm": "Hervatten"
+      }
+    },
     "cipherKeysPage": {
       "subtitle": "Versleutelingssleutels voor gevoelige velden",
       "notEnabledTitle": "Cipher keys zijn niet ingeschakeld op deze instantie",
@@ -18383,17 +18445,17 @@
       "retireDomainConfirm": "{method} intrekken voor {count} gebruiker | {method} intrekken voor {count} gebruikers",
       "retireOneTitle": "{method} intrekken voor {name}?",
       "retireOneBody": "{name} kan zich bij geen enkele organisatie meer met {method} aanmelden.",
-      "retireOneBodyOthers": "{name} will no longer sign in with {method} to any organization, including {count} other organization they belong to. | {name} will no longer sign in with {method} to any organization, including {count} other organizations they belong to.",
-      "retireOneOnlyBound": "{method} is the only method {name} has, but they can still sign in with {bound}, which {domain} uses. {bound} is added at that sign-in.",
-      "retireOneOnlyNone": "{method} is the only method {name} has. They can't sign in until they add another one.",
+      "retireOneBodyOthers": "{name} kan zich niet meer met {method} aanmelden bij welke organisatie dan ook, ook niet bij {count} andere organisatie waarvan die persoon lid is. | {name} kan zich niet meer met {method} aanmelden bij welke organisatie dan ook, ook niet bij {count} andere organisaties waarvan die persoon lid is.",
+      "retireOneOnlyBound": "{method} is de enige methode van {name}, maar die persoon kan zich nog steeds aanmelden met {bound}, dat {domain} gebruikt. {bound} wordt bij die aanmelding toegevoegd.",
+      "retireOneOnlyNone": "{method} is de enige methode van {name}. Die persoon kan zich pas aanmelden na het toevoegen van een andere.",
       "retireAllTitle": "Alle aanmeldmethoden van {name} intrekken?",
-      "retireAllBody": "{name} can't sign in with {methods} anymore, in any organization. Only an admin can restore a method for them.",
-      "retireAllBodyNone": "{name} can't sign in anymore, in any organization. Only an admin can restore a method for them.",
-      "retireAllBodyOthers": "{name} will no longer sign in with {methods} to any organization, including {count} other organization they belong to. Only an admin can restore a method for them. | {name} will no longer sign in with {methods} to any organization, including {count} other organizations they belong to. Only an admin can restore a method for them.",
-      "retireAllBodyNoneOthers": "{name} will no longer sign in to any organization, including {count} other organization they belong to. Only an admin can restore a method for them. | {name} will no longer sign in to any organization, including {count} other organizations they belong to. Only an admin can restore a method for them.",
+      "retireAllBody": "{name} kan zich bij geen enkele organisatie meer met {methods} aanmelden. Alleen een beheerder kan een methode voor die persoon herstellen.",
+      "retireAllBodyNone": "{name} kan zich bij geen enkele organisatie meer aanmelden. Alleen een beheerder kan een methode voor die persoon herstellen.",
+      "retireAllBodyOthers": "{name} kan zich niet meer met {methods} aanmelden bij welke organisatie dan ook, ook niet bij {count} andere organisatie waarvan die persoon lid is. Alleen een beheerder kan een methode voor die persoon herstellen. | {name} kan zich niet meer met {methods} aanmelden bij welke organisatie dan ook, ook niet bij {count} andere organisaties waarvan die persoon lid is. Alleen een beheerder kan een methode voor die persoon herstellen.",
+      "retireAllBodyNoneOthers": "{name} kan zich niet meer aanmelden bij welke organisatie dan ook, ook niet bij {count} andere organisatie waarvan die persoon lid is. Alleen een beheerder kan een methode voor die persoon herstellen. | {name} kan zich niet meer aanmelden bij welke organisatie dan ook, ook niet bij {count} andere organisaties waarvan die persoon lid is. Alleen een beheerder kan een methode voor die persoon herstellen.",
       "retireAllTitleSso": "Alle SSO-methoden van {name} intrekken?",
-      "retireAllBodySso": "{name} can't sign in with SSO anymore, in any organization. Only an admin can restore a method for them.",
-      "retireAllBodySsoOthers": "{name} will no longer sign in with SSO to any organization, including {count} other organization they belong to. Only an admin can restore a method for them. | {name} will no longer sign in with SSO to any organization, including {count} other organizations they belong to. Only an admin can restore a method for them.",
+      "retireAllBodySso": "{name} kan zich bij geen enkele organisatie meer met SSO aanmelden. Alleen een beheerder kan een methode voor die persoon herstellen.",
+      "retireAllBodySsoOthers": "{name} kan zich niet meer met SSO aanmelden bij welke organisatie dan ook, ook niet bij {count} andere organisatie waarvan die persoon lid is. Alleen een beheerder kan een methode voor die persoon herstellen. | {name} kan zich niet meer met SSO aanmelden bij welke organisatie dan ook, ook niet bij {count} andere organisaties waarvan die persoon lid is. Alleen een beheerder kan een methode voor die persoon herstellen.",
       "passwordKeepsWorking": "Het wachtwoord blijft werken.",
       "passwordsKeepWorking": "Het wachtwoord van {names} blijft werken. | De wachtwoorden van {names} blijven werken.",
       "retireAllConfirm": "Alle methoden intrekken | {count} methode intrekken | {count} methoden intrekken",
@@ -18410,18 +18472,18 @@
       "retireSelectedBody": "{names} kunnen zich bij geen enkele organisatie meer met {method} aanmelden.",
       "retireSelectedBodyOthers": "Deze gebruikers melden zich niet meer met {method} aan bij welke organisatie dan ook, inclusief andere organisaties waar {count} van hen lid van is. | Deze gebruikers melden zich niet meer met {method} aan bij welke organisatie dan ook, inclusief andere organisaties waar {count} van hen lid van zijn.",
       "restoreTitle": "{method} voor {name} herstellen?",
-      "restoreBody": "{name} can sign in with {method} again, in every organization they belong to.",
-      "restoreNote": "{method} is not the method of {domain}, which uses {bound}. Restoring keeps {method} for {name} only, and {bound} still sets their roles.",
+      "restoreBody": "{name} kan zich weer met {method} aanmelden, bij elke organisatie waarvan die persoon lid is.",
+      "restoreNote": "{method} is niet de methode van {domain}, dat {bound} gebruikt. Herstellen behoudt {method} alleen voor {name}, en {bound} bepaalt nog steeds de rollen van die persoon.",
       "restorePickLabel": "Te herstellen methode",
       "allowAgainTitle": "Toestaan dat {name} zich weer aanmeldt?",
-      "allowAgainBody": "{name} can sign in with SSO again and add a sign-in method, in every organization they belong to.",
-      "allowAgainBodyBound": "{name} can sign in with {method} again, which {domain} uses, in every organization they belong to.",
+      "allowAgainBody": "{name} kan zich weer met SSO aanmelden en een aanmeldmethode toevoegen, bij elke organisatie waarvan die persoon lid is.",
+      "allowAgainBodyBound": "{name} kan zich weer aanmelden met {method}, dat {domain} gebruikt, bij elke organisatie waarvan die persoon lid is.",
       "allowTitle": "{method} voor {name} toestaan?",
-      "allowBody": "{name} ({email}) can sign in with {method}, in every organization they belong to.",
+      "allowBody": "{name} ({email}) kan zich met {method} aanmelden, bij elke organisatie waarvan die persoon lid is.",
       "allowBodyEmail": "{email} kan zich met {method} aanmelden bij elke organisatie waar deze persoon lid van is.",
       "allowKeepsPassword": "Het wachtwoord blijft werken. {method} wordt een tweede manier om aan te melden.",
       "allowNote": "Sta dit alleen toe als {name} je daarom heeft gevraagd. Iedereen die een {method}-account beheert dat {email} gebruikt, kan deze poging hebben gedaan.",
-      "allowEmailedNote": "We emailed {name} a code {time}. Allow SSO only if it doesn't reach them.",
+      "allowEmailedNote": "We hebben {name} {time} een code gemaild. Sta SSO alleen toe als die niet aankomt.",
       "allowAudited": "Dit wordt met je naam in het auditlog vastgelegd.",
       "allowConfirm": "{method} toestaan",
       "retiredDomain": "{method} ingetrokken voor {count} gebruiker bij {domain} | {method} ingetrokken voor {count} gebruikers bij {domain}",
@@ -19651,7 +19713,7 @@
     },
     "assistantSet": {
       "label": "Ingesteld door @:{'brand.autobot'}",
-      "name": "{field} was set by @:{'brand.autobot'}",
+      "name": "{field} is ingesteld door @:{'brand.autobot'}",
       "field": {
         "query": "Query",
         "stream": "Stream",
@@ -19685,12 +19747,12 @@
     "headerValue": "Headerwaarde",
     "addHeader": "Koptekst toevoegen",
     "extraParams": "Extra parameters",
-    "extraParamKey": "Parameter name",
-    "extraParamValue": "Parameter value",
-    "addExtraParam": "Add extra parameter",
-    "extraParamsHelp": "Extra form fields sent to the token URL with each token request, for example audience or resource. Saved values are hidden. Re-enter them if you change the token URL or endpoint URL.",
-    "extraParamNameRequired": "Enter a parameter name",
-    "extraParamReserved": "The token request sets {name} itself. Remove this parameter.",
+    "extraParamKey": "Parameternaam",
+    "extraParamValue": "Parameterwaarde",
+    "addExtraParam": "Extra parameter toevoegen",
+    "extraParamsHelp": "Extra formuliervelden die bij elk tokenverzoek naar de token-URL worden gestuurd, bijvoorbeeld audience of resource. Opgeslagen waarden zijn verborgen. Voer ze opnieuw in als je de token-URL of endpoint-URL wijzigt.",
+    "extraParamNameRequired": "Voer een parameternaam in",
+    "extraParamReserved": "Het tokenverzoek stelt {name} zelf in. Verwijder deze parameter.",
     "skillContentRequired": "Vaardigheidsinhoud is vereist",
     "skillContentLong": "Deze skill is lang ({chars} tekens). Elk AI-chatbericht bevat de hele skill, waardoor elk bericht langzamer en duurder is.",
     "chooseTools": "Kies tools",
@@ -19731,8 +19793,8 @@
     "refreshNeedsUrl": "Voer de server-URL in en klik op Verbinden.",
     "toolsListing": "Tools van {server} worden opgehaald…",
     "toolsAllOn": "Elke tool staat aan, omdat er geen toollijst is opgeslagen.",
-    "toolNameTooLong": "Its full name is over {max} characters, so @:{'brand.autobot'} can't call it.",
-    "toolsNoneOn": "No tools are on yet. Connect to choose which ones @:{'brand.autobot'} can use.",
+    "toolNameTooLong": "De volledige naam is langer dan {max} tekens, dus @:{'brand.autobot'} kan deze niet aanroepen.",
+    "toolsNoneOn": "Er staan nog geen tools aan. Maak verbinding om te kiezen welke @:{'brand.autobot'} kan gebruiken.",
     "viewAll": "Alle",
     "viewOn": "Aan",
     "viewOff": "Uit",
@@ -19759,7 +19821,7 @@
     "setAll": "Alles instellen",
     "cannotUndo": "Kan niet ongedaan worden gemaakt",
     "destructiveTitle": "\"{tool}\" toestaan in chat?",
-    "destructiveBody": "@:{'brand.autobot'} can call it when you ask in chat. This cannot be undone.",
+    "destructiveBody": "@:{'brand.autobot'} kan dit aanroepen wanneer je erom vraagt in de chat. Dit kan niet ongedaan worden gemaakt.",
     "keepOff": "Uit laten",
     "allowInChat": "Toestaan in chat",
     "notOnServer": "Niet aangeboden door de server",
@@ -25148,7 +25210,7 @@
         "restartConfig": "Configuratie opnieuw starten — kopieer het installatiecommando van deze agent om de installatie opnieuw uit te voeren / docker opnieuw te starten (bijv. na een tokenrotatie)",
         "noAgents": "Er hebben zich nog geen agenten geregistreerd voor deze locatie.",
         "agentsUnavailable": "De agents van deze locatie zijn geregistreerd bij een ander cluster en zijn hier niet zichtbaar.",
-        "loadFailed": "Could not load this location. Check your connection and try again.",
+        "loadFailed": "Kon deze locatie niet laden. Controleer je verbinding en probeer het opnieuw.",
         "retry": "Retry",
         "checksTitle": "Controles die vanaf deze locatie worden uitgevoerd",
         "checkName": "Naam",
@@ -27263,7 +27325,7 @@
       "reason": "Reden",
       "ends": "Eindigt",
       "endsValue": "{time} · nog {left}",
-      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "note": "Root werkt in elke organisatie. @:{'brand.autobot'} is niet beschikbaar in deze sessie.",
       "ended": "Supportsessie beëindigd",
       "endedShort": "Beëindigd",
       "endedSub": "Log in om verder te werken",
@@ -30229,7 +30291,7 @@
     "l0OnlySentence": "de agent onderzoekt; deze prioriteit leidt alleen tot een piketoproep als je niveaus dat aangeven",
     "l0OffSentence": "@:{'brand.autoInvestigate'} draait niet; de piketoproep gedraagt zich precies zoals zonder AI-triage",
     "l0BudgetRange": "Tussen 30 en 600 seconden — de server weigert waarden buiten dit bereik in plaats van ze af te kappen.",
-    "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
+    "l0BudgetInvalidNotSaved": "Het wachtbudget moet tussen 30 en 600 seconden liggen.",
     "l0AllowSuppress": "De oproep onderdrukken",
     "savePolicyFailed": "Het beleid kon niet worden opgeslagen",
     "state_triggered": "Geactiveerd",
@@ -30273,7 +30335,7 @@
     "channel_sms": "SMS",
     "channel_voice": "Spraakoproep",
     "channel_webhook": "Chat / webhook",
-    "channel_unknown": "Unknown channel",
+    "channel_unknown": "Onbekend kanaal",
     "editOwnershipRule": "Regel bewerken",
     "saveRule": "Opslaan",
     "removeRule": "Regel verwijderen",
@@ -30987,7 +31049,7 @@
     "removeMemberTitlePerson": "{name} verwijderen?",
     "removeLastMemberDeletesTeam": "Als je {email} verwijdert, wordt het team {team} verwijderd.",
     "removeLastMemberConfirm": "Verwijderen en team verwijderen",
-    "removeLastMemberBlocked": "{email} is the only member of {team}, and {team} can't be deleted now, so they can't be removed.",
+    "removeLastMemberBlocked": "{email} is het enige lid van {team}, en {team} kan nu niet worden verwijderd, dus deze persoon kan niet worden verwijderd.",
     "membersRequiredHint": "Voeg minstens één persoon toe",
     "teamDeletedWithLastMember": "{team} is verwijderd samen met het laatste lid.",
     "leaveImpactDeletes": "Piketteams verwijderd, omdat er niemand anders in zit: {teams}.",
@@ -31126,7 +31188,7 @@
       "leads": {
         "coverage": "Wat AutoObserve doet wanneer een service geen alarm heeft voor een signaal dat deze zou moeten bewaken.",
         "alerts": "Wat AutoObserve doet wanneer de instellingen van een alarm het luidruchtig of juist stil maken.",
-        "investigation": "Wie wordt opgeroepen wanneer een bewaakte stream stopt, en hoe incidenten worden geanalyseerd.",
+        "investigation": "Wie een oproep krijgt wanneer een geobserveerde stream stopt of het foutpercentage van een service sterk stijgt, en hoe incidenten worden geanalyseerd.",
         "channels": "Waar AutoObserve je vertelt wat het heeft gevonden."
       },
       "modes": {
@@ -31663,8 +31725,8 @@
       "logs": {
         "title": "Bekijk de rijen van {stream} in Logs",
         "titleMany": "Bekijk {stream} en nog {count} streams in Logs",
-        "descOpen": "Opent Logs vanaf een uur voordat het incident begon tot nu. Gecorreleerde logs vereisen een alarm, en AutoObserve heeft dit incident vanuit de stream zelf geopend.",
-        "descEnded": "Opent Logs vanaf een uur voordat het incident begon tot een uur nadat het eindigde. Gecorreleerde logs vereisen een alarm, en AutoObserve heeft dit incident vanuit de stream zelf geopend."
+        "descOpen": "Opent logs vanaf een uur voordat het incident begon tot nu. Gecorreleerde logs vereisen een alarm, en AutoObserve heeft dit incident zelf geopend.",
+        "descEnded": "Opent logs vanaf een uur voordat het incident begon tot een uur nadat het eindigde. Gecorreleerde logs vereisen een alarm, en AutoObserve heeft dit incident zelf geopend."
       },
       "confidence": {
         "label": "Zekerheid",
@@ -31751,7 +31813,7 @@
       "noCause": "Nog geen oorzaak gevonden.",
       "noCauseOff": "Nog geen oorzaak: AI-analyse is niet ingeschakeld voor deze server, dus er is niet naar gezocht.",
       "noCauseRunning": "Nog geen oorzaak: de analyse loopt nog.",
-      "triggersNote": "AutoObserve heeft deze afgaande alarmen zelf uit de streams opgewekt, dus ze hebben geen alarmregel om te openen.",
+      "triggersNote": "AutoObserve heeft deze afgaande meldingen zelf opgewekt, dus er is geen alarmregel om te openen.",
       "usual": {
         "line": "Gebruikelijk niveau",
         "band": "Gebruikelijk bereik",
@@ -32088,7 +32150,7 @@
       },
       "empty": {
         "title": "Er is nog niemand opgeroepen",
-        "desc": "Als een stream stopt of het volume sterk verandert, verschijnen het bijbehorende incident en de analyse hier."
+        "desc": "Wanneer een stream stopt of het foutpercentage van een service sterk stijgt, verschijnen het incident en de analyse hier."
       },
       "emptyOff": {
         "title": "Oproepen is uitgeschakeld",
@@ -32096,8 +32158,8 @@
       },
       "loading": "Opgeroepen bevindingen laden…",
       "loaded": "Opgeroepen bevindingen geladen",
-      "subtitleWho": "Findings that opened an incident, who was paged, and its analysis.",
-      "routing": "Set up on-call routing"
+      "subtitleWho": "Bevindingen die een incident hebben geopend, wie is opgeroepen en de analyse ervan.",
+      "routing": "On-callroutering instellen"
     },
     "issues": {
       "searchPlaceholder": "Zoek wat er is gebeurd of een stream",
@@ -32156,25 +32218,60 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises show on the AutoObserve home as findings and never page.",
-      "routing": "On-call routing",
-      "unavailable": "Paging is turned off for this deployment.",
+      "label": "Piket oproepen wanneer een stream stopt of het foutpercentage van een service sterk stijgt",
+      "description": "Oproepen gaan naar het piketteam dat eigenaar is van de service, anders naar het standaardteam van de organisatie. Dalingen en stijgingen in het volume van een stream verschijnen op de AutoObserve-home als bevindingen en geven nooit een oproep.",
+      "routing": "On-callroutering",
+      "unavailable": "Oproepen zijn uitgeschakeld voor deze deployment.",
       "denied": "{denied} {askAdmin}",
-      "loadFailed": "Couldn't load the paging setting. Refresh to try again.",
+      "loadFailed": "Kon de oproepinstelling niet laden. Vernieuw om het opnieuw te proberen.",
       "deniedTitle": "Je hebt geen toestemming om de oproepinstelling te zien",
       "deniedDesc": "Oproepen worden één keer ingesteld voor de hele organisatie. Vraag een organisatiebeheerder om toegang.",
       "failedTitle": "Kon de oproepinstelling niet laden",
       "failedDesc": "Er ging iets mis bij het laden. Probeer het zo meteen opnieuw.",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist."
+      "later": "Wie AutoObserve nog meer op de hoogte stelt en hoe ver het zelfstandig handelt, stel je hier in zodra die opties bestaan.",
+      "sources": {
+        "title": "Bronnen die nooit oproepen",
+        "helper": "AutoObserve registreert nog steeds wanneer deze bronnen stoppen, dalen of stijgen, maar verstuurt voor hen nooit oproepen, en ze verschijnen niet als bevindingen. Gebruik dit voor test-, staging- en laptoptelemetrie.",
+        "empty": "Geen bronnen vermeld. AutoObserve kan voor elke bron oproepen versturen.",
+        "add": "Bron toevoegen",
+        "matchBy": "Matchen op",
+        "value": "Waarde",
+        "confirm": "Toevoegen",
+        "cancel": "Annuleren",
+        "remove": "{type} {value} verwijderen",
+        "group": "{type} ({count})",
+        "types": {
+          "cluster": "Cluster",
+          "namespace": "Namespace",
+          "workload": "Workload of service",
+          "stream_prefix": "Streamnaam begint met"
+        },
+        "placeholders": {
+          "cluster": "bijv. een clusternaam",
+          "namespace": "bijv. een namespace",
+          "workload": "bijv. een deployment- of servicenaam",
+          "stream_prefix": "bijv. het begin van een streamnaam"
+        },
+        "suggestion": "Zou in de afgelopen 28 dagen één keer opgeroepen hebben | Zou in de afgelopen 28 dagen {count} keer opgeroepen hebben",
+        "loading": "Recente bronnen laden…",
+        "suggestionsFailed": "Kon recente bronnen niet laden. Je kunt nog steeds een waarde invoeren.",
+        "noSuggestions": "Geen recente bevindingen om voor te stellen. Voer een waarde in.",
+        "errors": {
+          "empty": "Voer een waarde in.",
+          "long": "Gebruik maximaal 256 tekens.",
+          "prefix": "Gebruik minstens 3 tekens, zodat het voorvoegsel niet met de meeste van je streams overeenkomt.",
+          "duplicate": "Deze bron staat al in de lijst."
+        },
+        "cap": "Je kunt maximaal 100 bronnen opgeven. Verwijder er één om een andere toe te voegen."
+      }
     },
     "learning": {
-      "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",
-      "lineNoDate": "Learning {count} stream; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams; AutoObserve needs {days} days of history to judge a stream.",
-      "emptyTitle": "Learning your streams",
-      "emptyDesc": "AutoObserve needs {days} days of history to judge a stream. The stream is ready on {date}. | AutoObserve needs {days} days of history to judge a stream. The first of {count} streams is ready on {date}.",
-      "emptyDescNoDate": "AutoObserve needs {days} days of history to judge a stream. It is learning {count} stream now. | AutoObserve needs {days} days of history to judge a stream. It is learning {count} streams now.",
-      "until": "Learning until {date} · {streams}",
+      "line": "{count} stream wordt geleerd. Deze is klaar op {date}; AutoObserve heeft {days} dagen geschiedenis nodig om een stream te beoordelen. | {count} streams worden geleerd. De eerste is klaar op {date}; AutoObserve heeft {days} dagen geschiedenis nodig om een stream te beoordelen.",
+      "lineNoDate": "{count} stream wordt geleerd; AutoObserve heeft {days} dagen geschiedenis nodig om een stream te beoordelen. | {count} streams worden geleerd; AutoObserve heeft {days} dagen geschiedenis nodig om een stream te beoordelen.",
+      "emptyTitle": "Je streams worden geleerd",
+      "emptyDesc": "AutoObserve heeft {days} dagen geschiedenis nodig om een stream te beoordelen. De stream is klaar op {date}. | AutoObserve heeft {days} dagen geschiedenis nodig om een stream te beoordelen. De eerste van {count} streams is klaar op {date}.",
+      "emptyDescNoDate": "AutoObserve heeft {days} dagen geschiedenis nodig om een stream te beoordelen. Er wordt nu {count} stream geleerd. | AutoObserve heeft {days} dagen geschiedenis nodig om een stream te beoordelen. Er worden nu {count} streams geleerd.",
+      "until": "Leert tot {date} · {streams}",
       "streams": "Learning {count} stream | Learning {count} streams",
       "streamUntil": "until {date}"
     }
@@ -32278,10 +32375,10 @@
       "s1": "Ik doorzoek de gegevens die je al verstuurt en vind de services daarin. Een nieuwe service verschijnt na mijn volgende controle; je hoeft hem niet toe te voegen.",
       "s2Title": "Ik leer wat normaal is",
       "s2": "Ik leer uit 14 dagen geschiedenis hoeveel gegevens elke stream normaal verstuurt. Tot een stream die geschiedenis heeft, meld ik dat ik nog aan het leren ben en beoordeel ik hem niet.",
-      "s3Title": "Ik roep alleen op wanneer een stream stopt",
-      "s3": "Wanneer een stream geen gegevens meer verstuurt, open ik een incident en roep ik, als oproepen aan staat, het on-callteam op dat eigenaar is van de service. Scherpe dalingen en stijgingen verschijnen als bevindingen en leiden nooit tot een oproep. Kleinere zaken wachten op het dagelijkse overzicht.",
+      "s3Title": "Ik roep alleen op wanneer een stream stopt of het foutpercentage van een service sterk stijgt",
+      "s3": "Wanneer een stream stopt met het verzenden van gegevens of het foutpercentage van een service sterk stijgt, open ik een incident en, als oproepen is ingeschakeld, roep ik het piketteam op dat eigenaar is van de service. Sterke dalingen en stijgingen in het volume van een stream verschijnen als bevindingen en geven nooit een oproep. Kleinere zaken wachten op de dagelijkse samenvatting.",
       "s4Title": "Ik vertel wat er gebeurde",
-      "s4": "Elk incident vermeldt wat er stopte en sinds wanneer. Met AI-analyse aan bevat het ook een beste inschatting van de oorzaak.",
+      "s4": "Elk incident vermeldt wat is gestopt of welke service meer fouten kreeg, en sinds wanneer. Met AI-analyse aan bevat het ook een beste inschatting van waarom.",
       "s5Title": "Jij beslist wat er verandert",
       "s5": "Ik stel alerts voor voor wat door niets wordt bewaakt, en correcties voor alerts die niet kunnen afgaan. Er verandert niets totdat je het bekijkt en toepast, en je kunt ongedaan maken wat je hebt toegepast."
     },
@@ -35116,15 +35213,15 @@
         "noEnd": "Genegeerd: {title}.",
         "markedOne": "{title} gemarkeerd als bedoeld rapport.",
         "marked": "{count} alarm gemarkeerd als bedoeld rapport. | {count} alarmen gemarkeerd als bedoelde rapporten.",
-        "applied": "Applied to {title}.",
-        "appliedEditor": "Saved and recorded for {title}.",
-        "notRecorded": "Saved. This change was not recorded, so it can't be undone from AutoObserve."
+        "applied": "Toegepast op {title}.",
+        "appliedEditor": "Opgeslagen en vastgelegd voor {title}.",
+        "notRecorded": "Opgeslagen. Deze wijziging is niet vastgelegd en kan dus niet vanuit AutoObserve ongedaan worden gemaakt."
       },
       "undone": {
         "one": "Ongedaan gemaakt: {title} wordt weer getoond.",
         "many": "Ongedaan gemaakt: {count} item wordt weer getoond. | Ongedaan gemaakt: {count} items worden weer getoond.",
-        "applyOne": "Undone: {title} is back to how it was.",
-        "applyMany": "Undone: {count} change is back to how it was. | Undone: {count} changes are back to how they were."
+        "applyOne": "Ongedaan gemaakt: {title} is weer zoals het was.",
+        "applyMany": "Ongedaan gemaakt: {count} wijziging is teruggezet. | Ongedaan gemaakt: {count} wijzigingen zijn teruggezet."
       },
       "error": {
         "changed": "Dit is gewijzigd sinds je het hebt geopend. Vernieuw en probeer het opnieuw.",
@@ -35184,25 +35281,25 @@
         "next": "Volgende pagina"
       },
       "apply": {
-        "edit": "Edit in alert editor",
+        "edit": "Bewerken in alarmeditor",
         "button": "Apply",
         "where": "Folder {folder} · notifies {destinations}",
         "whereTeam": "Folder {folder} · team {team} · notifies {destinations}",
         "whereNoOne": "Map {folder} · waarschuwt niemand",
         "whereTeamNoOne": "Map {folder} · team {team} · waarschuwt niemand",
-        "acknowledged": "{count} of the {of} acknowledged firings would no longer alert. Check it before applying.",
+        "acknowledged": "{count} van de {of} bevestigde keren dat het alarm afging zouden geen melding meer geven. Controleer dit voordat je toepast.",
         "acknowledgedFirst": "{count} van de {of} bevestigde afgaande alarmen zouden niet meer waarschuwen, de eerste op {first}. Controleer dit voordat je het toepast.",
-        "note": "Only the settings above change; the rest of the alert stays as it is. You can undo it while nobody else has changed the alert.",
-        "changed": "This alert changed. Open it to review.",
+        "note": "Alleen de bovenstaande instellingen veranderen; de rest van het alarm blijft zoals het is. Je kunt dit ongedaan maken zolang niemand anders het alarm heeft gewijzigd.",
+        "changed": "Dit alarm is gewijzigd. Open het om het te controleren.",
         "offerChanged": "De voorgestelde wijziging is bijgewerkt. Beoordeel deze opnieuw.",
         "reviewAgain": "Opnieuw beoordelen",
-        "loadFailed": "Couldn't check what this changes, so it can't be applied here. Edit it in the alert editor instead.",
-        "offline": "Apply isn't available here yet. Edit it in the alert editor; nothing changes until you save.",
-        "cardNote": "Shows what changes before anything is saved.",
-        "gone": "This suggestion is no longer available. Open the alert to review it."
+        "loadFailed": "Kon niet controleren wat dit wijzigt, dus het kan hier niet worden toegepast. Bewerk het in plaats daarvan in de alarmeditor.",
+        "offline": "Toepassen is hier nog niet beschikbaar. Bewerk het in de alarmeditor; er verandert niets totdat je opslaat.",
+        "cardNote": "Toont wat er verandert voordat er iets wordt opgeslagen.",
+        "gone": "Deze suggestie is niet meer beschikbaar. Open het alarm om het te controleren."
       },
       "applied": {
-        "title": "Applied changes",
+        "title": "Toegepaste wijzigingen",
         "by": "by {actor} at {when}",
         "undoneBy": "ongedaan gemaakt door {actor} op {when}",
         "undone": "Undone",
@@ -35396,45 +35493,52 @@
       "paged": {
         "page": {
           "paged": "Paged {team}",
-          "pagedTeam": "Paged the on-call team",
-          "unrouted": "Nobody was paged: when it stopped, no on-call team owned this service and the org had no default team.",
-          "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
+          "pagedTeam": "On-callteam opgeroepen",
+          "unrouted": "Niemand werd opgeroepen: geen enkel piketteam was eigenaar van deze service en de organisatie had geen standaardteam.",
+          "failed": "Oproepen mislukt: de piketdienst heeft de oproep niet geaccepteerd. Open het incident om handmatig iemand op te roepen.",
           "pending": "Piket oproepen: de piketdienst heeft de oproep nog niet bevestigd."
         },
-        "nextRouting": "Set up on-call routing so the next stop pages someone.",
+        "nextRouting": "Stel piketroutering in zodat het volgende incident iemand oproept.",
         "recoveredAt": "Hersteld om {time}.",
         "stream_silence": {
-          "headline": "{count} streams stopped sending data",
-          "why": "No data has arrived on {stream} ({type}) since {time}.",
-          "whyMany": "{streams} have sent no data since {time}.",
-          "next": "Check the sender or collector that writes it. The incident resolves once data arrives again.",
-          "nextMany": "One cause is likely, such as a shared collector.",
+          "headline": "{count} streams verzenden geen gegevens meer",
+          "why": "Sinds {time} zijn er geen gegevens binnengekomen op {stream} ({type}).",
+          "whyMany": "{streams} hebben sinds {time} geen gegevens verzonden.",
+          "next": "Controleer de verzender of collector die ernaar schrijft. Het incident wordt opgelost zodra er weer gegevens binnenkomen.",
+          "nextMany": "Waarschijnlijk is er één oorzaak, zoals een gedeelde collector.",
           "whyOne": "{stream} heeft sinds {time} geen gegevens verzonden.",
           "recovered": "{stream} ({type}) verzendt weer gegevens. De stream stopte om {time}.",
           "recoveredMany": "{streams} verzenden weer gegevens. Ze stopten om {time}.",
           "recoveredSome": "Weer aan het verzenden: {streams}."
         },
         "stream_drop": {
-          "headline": "{count} streams dropped sharply",
-          "why": "{stream} ({type}) has received much less data than usual since {time}.",
-          "whyMany": "{streams} have received much less data than usual since {time}.",
-          "next": "Check whether a sender stopped or a filter changed.",
-          "nextMany": "One cause is likely, such as a shared collector or filter.",
+          "headline": "{count} streams zijn sterk gedaald",
+          "why": "{stream} ({type}) ontvangt sinds {time} veel minder gegevens dan gebruikelijk.",
+          "whyMany": "{streams} ontvangen sinds {time} veel minder gegevens dan gebruikelijk.",
+          "next": "Controleer of een verzender is gestopt of een filter is gewijzigd.",
+          "nextMany": "Waarschijnlijk is er één oorzaak, zoals een gedeelde collector of een gedeeld filter.",
           "whyOne": "{stream} heeft sinds {time} veel minder gegevens ontvangen dan gewoonlijk.",
           "recovered": "{stream} ({type}) heeft weer zijn gebruikelijke volume. Het volume daalde om {time}.",
           "recoveredMany": "{streams} hebben weer hun gebruikelijke volume. Ze daalden om {time}.",
           "recoveredSome": "Weer normaal: {streams}."
         },
         "stream_rise": {
-          "headline": "{count} streams rose sharply",
-          "why": "{stream} ({type}) has received much more data than usual since {time}.",
-          "whyMany": "{streams} have received much more data than usual since {time}.",
-          "next": "Check for a retry loop or a new sender writing to it.",
-          "nextMany": "One cause is likely, such as a shared sender retrying.",
+          "headline": "{count} streams zijn sterk gestegen",
+          "why": "{stream} ({type}) ontvangt sinds {time} veel meer gegevens dan gebruikelijk.",
+          "whyMany": "{streams} ontvangen sinds {time} veel meer gegevens dan gebruikelijk.",
+          "next": "Controleer op een retry-lus of een nieuwe verzender die ernaar schrijft.",
+          "nextMany": "Waarschijnlijk is er één oorzaak, zoals een gedeelde verzender die opnieuw blijft proberen.",
           "whyOne": "{stream} heeft sinds {time} veel meer gegevens ontvangen dan gewoonlijk.",
           "recovered": "{stream} ({type}) heeft weer zijn gebruikelijke volume. Het volume steeg om {time}.",
           "recoveredMany": "{streams} hebben weer hun gebruikelijke volume. Ze stegen om {time}.",
           "recoveredSome": "Weer normaal: {streams}."
+        },
+        "service_errors": {
+          "headline": "{count} services hebben een veel hoger foutpercentage dan gebruikelijk",
+          "why": "{service} heeft sinds {time} een veel hoger foutpercentage dan gebruikelijk.",
+          "next": "Controleer recente deploys van de service en de services die deze aanroept. Het incident wordt opgelost zodra het foutpercentage weer normaal is.",
+          "recovered": "{service} is weer terug op het gebruikelijke foutpercentage. Het steeg om {time}.",
+          "nextResolved": "Nu niets te doen: het foutpercentage is weer normaal."
         }
       }
     },
@@ -37145,13 +37249,13 @@
   "autoInvestigate": {
     "greeting": "Wat moeten we onderzoeken?",
     "greetingNamed": "Wat moeten we onderzoeken, {name}?",
-    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "tagline": "@:{'brand.autoInvestigate'} herleidt een alarm, incident of foutpiek tot de oorzaak in je logs, traces en metrics.",
     "homeTagline": "Ik ben {product}. Ik kan een alarm, incident of foutpiek herleiden tot de oorzaak in je logs, traces en metrieken.",
     "placeholder": "Beschrijf wat er misging, of plak een link naar een alarm of incident",
     "cards": {
       "whyAlertFired": {
         "title": "Waarom ging mijn alarm af?",
-        "description": "Pick an alert. @:{'brand.autobot'} checks the data behind it and explains the cause.",
+        "description": "Kies een alarm. @:{'brand.autobot'} controleert de onderliggende gegevens en legt de oorzaak uit.",
         "prompt": "Waarom ging mijn laatste alarm af?"
       },
       "investigateIncident": {
@@ -37276,7 +37380,7 @@
         "forbidden": "Je rol kan deze wijziging niet doorvoeren. Vraag een beheerder om toegang.",
         "grantRevoked": "Deze goedkeuring is niet meer geldig, dus er is niets gewijzigd.",
         "notAttempted": "Niet uitgevoerd: de tijd voor de goedgekeurde batch is verstreken. Vraag opnieuw voor de rest.",
-        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "notConfigured": "Wijzigingen door @:{'brand.autobot'} staan niet aan voor deze server, dus er is niets gewijzigd. Vraag een beheerder om ze aan te zetten.",
         "replayed": "Deze wijziging is mogelijk al doorgevoerd; controleer dit voordat je opnieuw vraagt.",
         "unknown": "Deze wijziging kon niet worden doorgevoerd.",
         "unverified": "OpenObserve kon je goedkeuring niet verifiëren, dus er is niets gewijzigd."
@@ -37317,7 +37421,7 @@
         "failedItem": "{name} is mislukt: {reason}",
         "failedRows": "Er is niets gewijzigd.",
         "itemsName": "Resultaat per item",
-        "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
+        "narrowed": "@:{'brand.autobot'} zal deze {count} opnieuw ter goedkeuring voorstellen",
         "open": "{name} openen (opent in een nieuw tabblad)",
         "sending": "Je beslissing wordt verzonden…",
         "stop": "Stoppen",
@@ -37396,7 +37500,7 @@
       "recheckFailed": "Kon niet controleren op wijzigingen, dus er is niets geschreven",
       "more": "Meer acties",
       "revokeFailed": "Kon niet intrekken. Probeer het opnieuw.",
-      "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
+      "grantNotStored": "Eenmalig goedgekeurd. @:{'brand.autobot'} vraagt het de volgende keer opnieuw.",
       "actionPhrase": {
         "create": "het aanmaken van {entity}",
         "pause": "het pauzeren van {entity}",
@@ -37419,7 +37523,7 @@
         "credits": "Kun je betaald AI-gebruik inschakelen voor {org}? Facturatie › Betaald gebruik: {link}",
         "enable": "Kun je {product} aanzetten voor {org}?",
         "share_read": "Kun je mij toegang geven tot chatdeling ({whereToGrant}, Chatdeling) in {org}?",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "tool_policy": "@:{'brand.autobot'} mocht {tool} niet uitvoeren in {org}. Kun je de rechten van @:{'brand.autobot'} controleren?",
         "agent_access": "Kun je mij {agent} laten gebruiken in {product} voor {org}?",
         "settings": "Kun je de {product}-instellingen voor {org} wijzigen?"
       },
@@ -37432,7 +37536,7 @@
         "share_read": "Toegang tot chatdeling voor {org}",
         "tool_policy": "{product}-machtigingen voor {org}",
         "agent_access": "Toegang tot {agent} voor {org}",
-        "settings": "{product} settings for {org}"
+        "settings": "{product}-instellingen voor {org}"
       },
       "title": "Vraag een beheerder",
       "withPrompt": "{message} Mijn vraag begint met: \"{prompt}\""
@@ -37458,7 +37562,7 @@
       },
       "managePaidUsage": "Betaald gebruik beheren",
       "mode": {
-        "consentRequired": "Included credits are used up. Allow paid usage to keep using @:{'brand.autobot'}.",
+        "consentRequired": "De inbegrepen credits zijn op. Sta betaald gebruik toe om @:{'brand.autobot'} te blijven gebruiken.",
         "exhaustedContract": "AI-credits zijn op. Neem contact op met je accountmanager.",
         "exhaustedContractMember": "AI-credits zijn op. Vraag een organisatiebeheerder om contact op te nemen met je accountmanager.",
         "exhaustedSubscribe": "AI-credits zijn op. Neem een abonnement om door te gaan.",
@@ -37559,7 +37663,7 @@
       "recalled": "Prompt {n} van {count} teruggehaald",
       "noAccess": "Je kunt je chats lezen. Om een chat te starten of voort te zetten heb je AI-toegang nodig.",
       "replyHelper": "Antwoorden wijst het verzoek af",
-      "replyPlaceholder": "Reply to @:{'brand.autobot'}",
+      "replyPlaceholder": "Antwoord aan @:{'brand.autobot'}",
       "running": "Wacht tot dit antwoord klaar is, of stop het.",
       "sendEmpty": "Typ een bericht of voeg context toe om te verzenden",
       "undo": "Ongedaan maken",
@@ -37579,7 +37683,7 @@
         "showRunning": "Lopende chats tonen",
         "creditsOut": "AI-credits opgebruikt",
         "managePaid": "Betaald gebruik beheren",
-        "orgBusy": "@:{'brand.autobot'} is busy for your organization",
+        "orgBusy": "@:{'brand.autobot'} is bezet voor je organisatie",
         "retry": "Opnieuw proberen",
         "micBlocked": "Microfoon geblokkeerd",
         "howToAllow": "Hoe toestaan",
@@ -37653,8 +37757,8 @@
         "vrl": "VRL · {count} regel | VRL · {count} regels"
       },
       "chipName": "{label}, {secondary}",
-      "disclosure": "Attached data is sent to @:{'brand.autobot'} and saved with this chat.",
-      "disclosureShared": "Attached data is sent to @:{'brand.autobot'}, saved with this chat and included in any share.",
+      "disclosure": "Bijgevoegde gegevens worden naar @:{'brand.autobot'} gestuurd en bij deze chat opgeslagen.",
+      "disclosureShared": "Bijgevoegde gegevens worden naar @:{'brand.autobot'} gestuurd, bij deze chat opgeslagen en meegedeeld bij delen.",
       "field": {
         "alert": "Alarm",
         "attachments": "Bijlagen",
@@ -37853,7 +37957,7 @@
       "explainSeries": "Leg deze reeks uit",
       "explainService": "Leg deze service uit",
       "explainSpan": "Leg deze span uit",
-      "fix": "@:{'brand.askAutobot'} how to fix this",
+      "fix": "@:{'brand.askAutobot'} hoe je dit oplost",
       "inChat": "In chat",
       "inChatRemove": "In chat. Verwijder het met de × in de contextbalk.",
       "lockedName": "{label}, vergrendeld: vraag een beheerder om AI-toegang",
@@ -37873,8 +37977,8 @@
       },
       "tooltip": {
         "add": "Toevoegen aan chat",
-        "createRegex": "Write a regex pattern with @:{'brand.autobot'}",
-        "dockedAsk": "Open @:{'brand.autobot'} for this editor",
+        "createRegex": "Een regex-patroon schrijven met @:{'brand.autobot'}",
+        "dockedAsk": "@:{'brand.autobot'} openen voor deze editor",
         "emptyResult": "Vraag waarom niets overeenkwam",
         "explainAlert": "Leg dit alarm uit",
         "explainEdge": "Controleer deze afhankelijkheid",
@@ -37885,7 +37989,7 @@
         "explainSpan": "Leg deze span uit",
         "ingestion": "Haal de eerste gegevens binnen",
         "noStream": "Verstuur de eerste gegevens",
-        "sidebarAsk": "Open @:{'brand.autobot'} with this function",
+        "sidebarAsk": "@:{'brand.autobot'} openen met deze functie",
         "troubleshootAlert": "Vraag waarom dit alarm afging",
         "troubleshootQuery": "Los deze query op",
         "troubleshootSpan": "Vraag waarom deze span mislukte"
@@ -37902,12 +38006,12 @@
       },
       "admission_busy": {
         "action": "Opnieuw proberen",
-        "title": "@:{'brand.autobot'} is busy starting another answer. Your message wasn't sent."
+        "title": "@:{'brand.autobot'} is bezig met het starten van een ander antwoord. Je bericht is niet verzonden."
       },
       "agent_unavailable": {
         "action": "Opnieuw proberen",
         "body": "Bevindingen tot nu toe staan hierboven.",
-        "title": "@:{'brand.autobot'} didn't respond. Nothing was changed.",
+        "title": "@:{'brand.autobot'} heeft niet gereageerd. Er is niets gewijzigd.",
         "titleAfterChange": "@:{'brand.autobot'} didn't respond."
       },
       "already_submitted": {
@@ -37919,14 +38023,14 @@
       },
       "approval_delivery_failed": {
         "action": "Opnieuw verzenden",
-        "title": "Your decision didn't reach @:{'brand.autobot'}. Nothing was changed."
+        "title": "Je beslissing heeft @:{'brand.autobot'} niet bereikt. Er is niets gewijzigd."
       },
       "approval_elsewhere": {
         "title": "Een ander tabblad wacht op je goedkeuring voor deze chat. Je bericht is niet verzonden."
       },
       "approval_expired": {
         "action": "Opnieuw vragen",
-        "title": "No answer in time, so @:{'brand.autobot'} didn't run this action."
+        "title": "Niet op tijd geantwoord, dus @:{'brand.autobot'} heeft deze actie niet uitgevoerd."
       },
       "authorization_unavailable": {
         "action": "Opnieuw proberen",
@@ -37996,7 +38100,7 @@
         "action": "IAM-rollen openen",
         "actionAdmin": "IAM-rollen openen",
         "actionMember": "Vraag een beheerder",
-        "body": "This chat stays readable. An admin can grant access in IAM › Roles › @:{'brand.autobot'}.",
+        "body": "Deze chat blijft leesbaar. Een beheerder kan toegang verlenen in IAM › Rollen › @:{'brand.autobot'}.",
         "title": "Je rol kan {product} niet meer gebruiken. Je bericht is niet verzonden."
       },
       "permission_denied_tool": {
@@ -38004,7 +38108,7 @@
         "actionAdmin": "@:{'brand.autobot'}-machtigingen openen",
         "actionMember": "Vraag een beheerder",
         "body": "Het @:{'brand.autobot'}-beleid van je organisatie blokkeert dit.",
-        "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
+        "title": "@:{'brand.autobot'} mocht {tool} niet uitvoeren."
       },
       "persistence_failed": {
         "action": "Opslaan opnieuw proberen",
@@ -38049,14 +38153,14 @@
         "title": "Deze chat is op de server gereset. Herlaad om door te gaan."
       },
       "resume_refused": {
-        "title": "This approval result was already sent to @:{'brand.autobot'}."
+        "title": "Dit goedkeuringsresultaat is al naar @:{'brand.autobot'} gestuurd."
       },
       "service_account": {
-        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+        "title": "@:{'brand.autobot'} is niet beschikbaar terwijl je als serviceaccount handelt."
       },
       "caller_invalid": {
-        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
-        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "title": "@:{'brand.autobot'} kon niet bevestigen wie dit verzoek heeft verzonden.",
+        "body": "Een beheerder kan de reden vinden in de logs van @:{'brand.autobot'}.",
         "action": "Vraag een beheerder"
       },
       "session_expired": {
@@ -38098,7 +38202,7 @@
         "action": "Bekijk plannen",
         "actionAdmin": "Bekijk plannen",
         "actionMember": "Vraag een beheerder",
-        "body": "Subscribe to keep using @:{'brand.autobot'}.",
+        "body": "Neem een abonnement om @:{'brand.autobot'} te blijven gebruiken.",
         "title": "De inbegrepen AI-credits zijn opgebruikt voor {org}."
       },
       "turn_busy": {
@@ -38225,7 +38329,7 @@
       "divider": "Je chat begint hier",
       "failed": "Kon deze chat niet voortzetten",
       "regionName": "Voortgezet vanuit {title}",
-      "seedLost": "The shared chat is no longer available, so @:{'brand.autobot'} won't have its earlier messages.",
+      "seedLost": "De gedeelde chat is niet meer beschikbaar, dus @:{'brand.autobot'} heeft de eerdere berichten niet.",
       "seedMissing": "Gedeeld transcript niet beschikbaar op dit apparaat",
       "sendAnyway": "Toch verzenden",
       "showTurns": "Toon {count} gedeelde beurt | Toon {count} gedeelde beurten",
@@ -38260,7 +38364,7 @@
         "title": "Je hebt geen toegang tot gedeelde chats in deze organisatie"
       },
       "notConfigured": {
-        "body": "No agent target is configured for this deployment, so @:{'brand.autobot'} is off for everyone.",
+        "body": "Er is geen agentdoel geconfigureerd voor deze deployment, dus @:{'brand.autobot'} staat voor iedereen uit.",
         "setup": "Set up @:{'brand.autobot'}",
         "title": "{product} is nog niet ingesteld"
       },
@@ -38279,7 +38383,7 @@
       },
       "tryAgain": "Opnieuw proberen",
       "unhealthy": {
-        "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
+        "body": "De @:{'brand.autobot'}-service reageert niet. Probeer het over een paar minuten opnieuw.",
         "notice": "{product} reageert niet. Je laatste bericht is niet beantwoord.",
         "title": "{product} is momenteel niet beschikbaar",
         "tooltip": "{product} is momenteel niet beschikbaar"
@@ -38287,7 +38391,7 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
+      "revoked": "Goedkeuring ingetrokken. @:{'brand.autobot'} vraagt het de volgende keer opnieuw."
     },
     "header": {
       "announceFailed": "Antwoord mislukt: {title}.",
@@ -38492,10 +38596,10 @@
       "askAgain": "Opnieuw vragen",
       "edited": "Bewerkt na {product}",
       "provenance": "Over deze wijziging",
-      "restoredAssistant": "Restored the version from @:{'brand.autobot'}.",
+      "restoredAssistant": "De versie van @:{'brand.autobot'} is hersteld.",
       "restoredOriginal": "Je oorspronkelijke versie is hersteld.",
       "revert": "Terugdraaien",
-      "revertAi": "Revert to the version from @:{'brand.autobot'}",
+      "revertAi": "Terugzetten naar de versie van @:{'brand.autobot'}",
       "revertMine": "Terugdraaien naar mijn oorspronkelijke versie",
       "revertName": "Wijziging van @:{'brand.autobot'} terugdraaien",
       "short": "AI",
@@ -38637,11 +38741,11 @@
       "unlisted": "{count} extra item heeft geen naam en wordt meegenomen | {count} extra items hebben geen naam en worden meegenomen"
     },
     "policy": {
-      "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
+      "autoDeclined": "Geweigerd door de veiligheidsinstellingen van @:{'brand.autobot'}",
       "denied": "Geblokkeerd door beleid: {tool}. {detail}",
       "deniedAdmin": "Een beheerder kan dit toestaan.",
       "deniedPlain": "Geblokkeerd door beleid: {tool}.",
-      "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
+      "unreviewed": "@:{'brand.autobot'} heeft {count} {entity} gewijzigd zonder controlestap.",
       "unreviewedAction": "Bekijk wat er is gewijzigd",
       "unreviewedActionName": "Bekijk wat er is gewijzigd (opent in een nieuw tabblad)"
     },
@@ -38661,7 +38765,7 @@
       "openRange": "Openen in {explorer} · {range}"
     },
     "record": {
-      "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
+      "compacted": "Eerdere context is om {time} samengevat door @:{'brand.autobot'}",
       "theModel": "het model"
     },
     "scroll": {
@@ -38675,7 +38779,7 @@
         "levelRaw": "Schema, aggregaties en ruwe rijen",
         "levelSchema": "Alleen schema"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
+      "offInDeployment": "@:{'brand.autobot'} staat uit in deze deployment."
     },
     "runs": {
       "agent": {
@@ -39023,7 +39127,7 @@
     "toolsets": {
       "add": "Nieuwe toolset",
       "clash": "Naamconflict",
-      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
+      "clashTip": "Naamconflicten tussen toolsets, hernoem de toolset. Het geheugen van @:{'brand.autobot'} kan niet door de agent worden bijgewerkt totdat dit is opgelost",
       "columns": {
         "actions": "Acties",
         "kind": "Soort",
@@ -39035,15 +39139,15 @@
       "deleteMessage": "{product} en incidentanalyse verliezen deze tool vanaf het volgende antwoord.",
       "deleteTitle": "{name} verwijderen?",
       "deleted": "{name} verwijderd",
-      "empty": "Add an MCP server or a skill @:{'brand.autobot'} can use.",
+      "empty": "Voeg een MCP-server of een skill toe die @:{'brand.autobot'} kan gebruiken.",
       "emptyTitle": "Nog geen toolsets",
       "enableFailed": "{name} kon niet worden bijgewerkt.",
       "form": {
         "added": "Toolset toegevoegd",
-        "agentName": "@:{'brand.autobot'} calls this {agent}",
+        "agentName": "@:{'brand.autobot'} noemt dit {agent}",
         "back": "Terug naar toolsets",
         "descriptionHelp": "Beschrijf wat het doet en wanneer je het gebruikt.",
-        "descriptionLabel": "What @:{'brand.autobot'} should use this tool for",
+        "descriptionLabel": "Waarvoor @:{'brand.autobot'} deze tool moet gebruiken",
         "editTitle": "Toolset bewerken",
         "enterAgain": "Voer de waarde opnieuw in",
         "wholeNumber": "Voer een geheel getal groter dan 0 in",
@@ -39053,8 +39157,8 @@
         "loadFailed": "Deze toolset kon niet worden geladen.",
         "maskValue": "*** is hoe een bewaard geheim wordt verzonden. Voer de werkelijke waarde in.",
         "mcpSection": "MCP-server",
-        "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
-        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
+        "nameClash": "Een andere toolset bereikt @:{'brand.autobot'} al als {agent}",
+        "renameWarning": "Bij hernoemen verhuist het @:{'brand.autobot'}-geheugen van deze toolset naar de nieuwe naam. Mogelijk moeten herinneringen worden bijgewerkt, omdat verwijzingen naar de oude naam kunnen breken.",
         "newTitle": "Nieuwe toolset",
         "reenterDestination": "Voer elk geheim opnieuw in voordat u een gewijzigde URL opslaat.",
         "reenterRefused": "De server heeft de opgeslagen geheimen voor deze wijziging verwijderd. Voer elk geheim opnieuw in en sla daarna op.",
@@ -39078,7 +39182,7 @@
         "keep": "Huidige behouden",
         "keyLocked": "Vervang de waarde om de naam te wijzigen",
         "removeHeader": "Header {key} verwijderen",
-        "removeExtraParam": "Remove parameter {key}",
+        "removeExtraParam": "Parameter {key} verwijderen",
         "replace": "Vervangen",
         "show": "Waarde tonen",
         "unchanged": "Ongewijzigd",
@@ -39286,7 +39390,7 @@
         }
       },
       "whatCanYouDo": "Wat kun je doen?",
-      "capabilities": "What @:{'brand.autobot'} can help with",
+      "capabilities": "Waarmee @:{'brand.autobot'} kan helpen",
       "tagline": "Ik ben {product}. Ik kan je {sql}, {vrl} en {promql} schrijven en je door je logs, traces, metrieken en incidenten leiden."
     },
     "rca": {
@@ -39301,7 +39405,7 @@
       }
     },
     "oncall": {
-      "continue": "Continue in @:{'brand.autobot'}"
+      "continue": "Doorgaan in @:{'brand.autobot'}"
     },
     "autoobserve": {
       "askChip": "AutoObserve-vraag · {name}",
@@ -39494,7 +39598,7 @@
     "auto": "Automatisch",
     "off": "Uit",
     "empty": "Nog niets opgeslagen.",
-    "notesEmpty": "Notes are empty.",
+    "notesEmpty": "De notities zijn leeg.",
     "conflict": "Iemand heeft revisie {rev} opgeslagen terwijl je aan het bewerken was. Huidige tekst:",
     "reapply": "Mijn tekst behouden",
     "takeCurrent": "Huidige tekst gebruiken",
@@ -39557,7 +39661,7 @@
     "sizeOutOfRange": "Voer een grootte in van {min} tot {max} KiB",
     "sizeHint": "{size} van {max} gebruikt",
     "placeholder": "Nog niets opgeslagen. Schrijf notities die de AI in elke chat moet lezen.",
-    "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
+    "placeholderCleared": "De notities zijn leeg. Schrijf notities die de AI in elke chat moet lezen.",
     "modeHint": {
       "default": "Gebruikt de standaard: de AI stelt wijzigingen voor en een beheerder keurt ze goed.",
       "inherit": "Gebruikt de geheugeninstelling van de organisatie.",
@@ -40915,7 +41019,11 @@
       "configExisting": "Een regel voegt {labels} van deze metriek al samen. Haal die regel eerst uit de lijst met toegepaste regels om andere labels samen te voegen.",
       "stepCopy": "Kopieer de YAML naar de configuratie van je collector. Vervang elke {placeholder} door de namen die je daar gebruikt.",
       "stepRestart": "Start de collector opnieuw.",
+      "stepAgents": "Als agents deze metriek rechtstreeks naar OpenObserve sturen, wijs ze dan in plaats daarvan naar deze collector.",
       "stepConfirm": "Klik op \"{button}\". Het tabblad Toegepast toont daarna of de samenvoeging werkt en wat deze bespaart.",
+      "gateway": "Dit concept wijzigt één collector, meestal je gateway, en voegt alleen samen wat erdoorheen gaat. Nadat je het hebt uitgerold, wijs je de agents die deze metriek rechtstreeks naar OpenObserve sturen naar de gateway.",
+      "example": "Voorbeeldconfiguratie",
+      "draftSaved": "Opgeslagen als Fleet-concept en gevolgd onder Toegepast. Publiceer en rol het uit in Fleet en wijs daarna je agents naar de gateway.",
       "checking": "Configuratie voorbereiden…"
     },
     "subtitle": "Vind ongebruikte, te grote en gevoelige telemetrie en onderneem actie",

@@ -32,7 +32,7 @@ import type {
   UnfoldOutcome,
 } from "../aoTypes";
 import type { InsightZone } from "../insight/insightCopy";
-import { pagedFindingCopy } from "../insight/kindCopy";
+import { SERVICE_ERRORS_KIND, pagedFindingCopy } from "../insight/kindCopy";
 import type { AoSparkMarker, AoSparkPoint } from "./aoSparkline";
 import { usualBetween, type IssueBaseline } from "./issueBaseline";
 import { findingSentence } from "./incidentsCopy";
@@ -70,6 +70,7 @@ const FINDING_TITLE: Record<string, I18nKey> = {
   stream_silence: "alerts.incidents.findingKind.stream_silence",
   stream_drop: "alerts.incidents.findingKind.stream_drop",
   stream_rise: "alerts.incidents.findingKind.stream_rise",
+  [SERVICE_ERRORS_KIND]: "alerts.incidents.findingKind.service_errors",
 };
 
 const CARD_KIND: Record<string, UnfoldKind> = { logs: "log", traces: "trace", metrics: "metric" };
@@ -158,10 +159,18 @@ export const issueKindLabel = (t: TranslateFn, kind: string | null): I18nText =>
 
 /** When every stream is back, the last one's return; null while any is out or none was recorded. */
 export const issueEndUs = (item: AutoObserveIncidentItem): number | null => {
-  const streams = issueStreams(item);
-  if (!streams.length || streams.some((s) => s.recoveredUs == null)) return null;
-  return Math.max(...streams.map((s) => s.recoveredUs as number));
+  // A service finding names its shared trace stream, so only each member's own return counts.
+  const backs =
+    item.finding.kind === SERVICE_ERRORS_KIND
+      ? (item.members ?? []).map((m) => m.recovered_at)
+      : issueStreams(item).map((s) => s.recoveredUs);
+  if (!backs.length || backs.some((b) => b == null)) return null;
+  return Math.max(...(backs as number[]));
 };
+
+/** The stream a row charts; none for a service finding, whose trace stream's rows are not its signal. */
+export const issueChartStream = (item: AutoObserveIncidentItem): IssueStreamInfo | null =>
+  item.finding.kind === SERVICE_ERRORS_KIND ? null : (issueStreams(item)[0] ?? null);
 
 /** The chart window every view of one incident shares, so they share one query per stream. */
 export const issueItemWindow = (item: AutoObserveIncidentItem, nowMs: number): IssueWindow =>
@@ -219,7 +228,12 @@ export const issueNext = (
   item: AutoObserveIncidentItem,
   nowMs: number,
 ): I18nText =>
-  pagedFindingCopy(t, zone, item, nowMs).next ?? t("autoobserve.issueLive.nextResolved");
+  pagedFindingCopy(t, zone, item, nowMs).next ??
+  t(
+    item.finding.kind === SERVICE_ERRORS_KIND
+      ? "insight.kind.paged.service_errors.nextResolved"
+      : "autoobserve.issueLive.nextResolved",
+  );
 
 // Before detection, buckets ahead of the first stored row are a gap: nothing says the stream was quiet then.
 export const issueSparkPoints = (series: IssueSeries): AoSparkPoint[] => {

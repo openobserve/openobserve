@@ -25,6 +25,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ facts.what }}
         </span>
       </div>
+      <div v-if="facts.service" class="grid grid-cols-2 gap-2">
+        <div class="flex min-w-0 flex-col gap-0.5">
+          <span class="text-text-secondary text-3xs">
+            {{ t("alerts.incidents.findingService") }}
+          </span>
+          <OTruncatedText
+            class="text-text-body text-sm font-medium"
+            data-test="incident-finding-service"
+          >
+            {{ facts.service }}
+          </OTruncatedText>
+        </div>
+        <div v-if="facts.windowMinutes" class="flex flex-col gap-0.5">
+          <span class="text-text-secondary text-3xs">
+            {{ t("alerts.incidents.findingWindow") }}
+          </span>
+          <span class="text-text-body text-sm font-medium" data-test="incident-finding-window">
+            {{ t("common.minShort", { count: facts.windowMinutes }) }}
+          </span>
+        </div>
+      </div>
       <div class="grid grid-cols-2 gap-2">
         <div class="flex flex-col gap-0.5">
           <span class="text-text-secondary text-3xs">{{ t("alerts.streamType") }}</span>
