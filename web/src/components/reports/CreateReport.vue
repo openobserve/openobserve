@@ -266,9 +266,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         data-test="add-report-custom-dimensions-section"
                       >
                         <div
-                          class="flex cursor-pointer items-center"
+                          class="focus-visible:ring-focus-ring-accent flex cursor-pointer items-center focus-visible:ring-2 focus-visible:ring-inset"
                           style="font-size: var(--text-sm); color: inherit"
                           @click="showCustomDimensions = !showCustomDimensions"
+                          role="button"
+                          tabindex="0"
+                          :aria-expanded="showCustomDimensions"
+                          @keydown.enter.prevent="showCustomDimensions = !showCustomDimensions"
+                          @keydown.space.prevent="showCustomDimensions = !showCustomDimensions"
                         >
                           <OIcon
                             :name="showCustomDimensions ? 'expand-less' : 'expand-more'"

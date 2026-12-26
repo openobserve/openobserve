@@ -19,6 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   A row click opens the form prefilled; ticked rows go to the host's bulk add.
 -->
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only records that the user has interacted; the controls inside do the work -->
   <div
     class="flex min-h-0 flex-col gap-2"
     data-test="alert-starter-library-pane"

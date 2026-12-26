@@ -16,13 +16,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
+    ref="root"
     class="bg-surface-panel relative flex h-full min-h-0 flex-col"
     :class="isOpen ? 'w-75 max-md:w-full' : 'w-12.5'"
     data-test="panel-sidebar-root"
   >
     <div
+      role="button"
+      tabindex="0"
+      aria-expanded="false"
+      @keydown.enter.prevent="toggleSidebar"
+      @keydown.space.prevent="toggleSidebar"
       v-if="!isOpen"
-      class="flex h-full w-12.5 cursor-pointer flex-col items-center justify-start overflow-y-auto"
+      data-sidebar-toggle
+      class="focus-visible:ring-focus-ring-accent flex h-full w-12.5 cursor-pointer flex-col items-center justify-start overflow-y-auto focus-visible:ring-2 focus-visible:ring-inset"
       data-test="panel-sidebar-header-collapsed"
       @click="toggleSidebar"
     >
@@ -54,6 +61,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         size="icon-xs-sq"
         class="rotate-90"
         @click="toggleSidebar"
+        data-sidebar-toggle
         data-test="dashboard-sidebar-collapse-btn"
         icon-left="unfold-less"
       >
@@ -73,7 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import { useI18nTyped, type I18nText } from "@/types/i18n";
-import { defineComponent, ref, watch, provide, type PropType } from "vue";
+import { defineComponent, nextTick, ref, watch, provide, type PropType } from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
@@ -94,12 +102,15 @@ export default defineComponent({
   setup(props, { emit }) {
     const { t } = useI18nTyped();
     const isOpen = ref(props.modelValue);
+    const root = ref<HTMLElement>();
     const sidebarScrollTick = ref(0);
     provide("sidebarScrollTick", sidebarScrollTick);
 
     const toggleSidebar = () => {
       isOpen.value = !isOpen.value;
       emit("update:modelValue", isOpen.value);
+      // The control that had focus is gone after the toggle, so its counterpart takes over.
+      nextTick(() => root.value?.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus());
     };
 
     const onSidebarScroll = () => {
@@ -116,6 +127,7 @@ export default defineComponent({
     return {
       t,
       isOpen,
+      root,
       toggleSidebar,
       onSidebarScroll,
     };

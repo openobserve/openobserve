@@ -15,6 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- hover tracking for the pointer-placed popups; the panel's Data view shows the values from the keyboard -->
   <div
     class="h-full w-full"
     @mouseleave="hidePopupsAndOverlays"
@@ -126,6 +127,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @error="onCustomChartError"
           @rendered="onCustomChartRendered"
         />
+        <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events -- chart engine events, not DOM ones; the panel's Data view shows the values from the keyboard -->
         <ChartRenderer
           v-else
           ref="chartRendererRef"
@@ -190,23 +192,33 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="pointer-events-none absolute inset-0 z-8"
         data-test="dashboard-metric-copy-overlay"
       >
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- focusable where the value drills down; a button role cannot hold the copy button inside -->
         <div
-          class="pointer-events-auto absolute"
+          role="group"
+          :aria-label="m.text"
+          :tabindex="metricDrilldownEnabled ? 0 : undefined"
+          class="focus-visible:ring-focus-ring-accent pointer-events-auto absolute focus-visible:ring-2 focus-visible:ring-inset"
           v-for="m in metricItems"
           :key="m.idx"
           :style="metricZoneStyle(m)"
           data-test="dashboard-metric-zone"
           @mouseenter="hoveredMetricIdx = m.idx"
           @mouseleave="hoveredMetricIdx = null"
+          @focusin="hoveredMetricIdx = m.idx"
+          @focusout="hoveredMetricIdx = null"
           @click="onMetricZoneClick(m, $event)"
+          @keydown.enter.self.prevent="onMetricZoneEnter(m, $event)"
           @contextmenu="onMetricZoneContextMenu(m, $event)"
         >
           <OTooltip v-if="m.fullLabel" :content="m.fullLabel" />
           <OButton
             v-if="m.iconStyle"
             :aria-label="t('common.copyToClipboard')"
-            class="absolute"
-            v-show="hoveredMetricIdx === m.idx || metricCopiedIdx === m.idx"
+            class="absolute focus-visible:opacity-100"
+            :class="{
+              'pointer-events-none opacity-0':
+                hoveredMetricIdx !== m.idx && metricCopiedIdx !== m.idx,
+            }"
             variant="ghost"
             size="icon-xs-sq"
             :style="m.iconStyle"
@@ -273,10 +285,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </div>
 
+      <!-- Page-level Escape handlers stand down while any role="menu" is in the page, so a closed one has none. -->
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the role is bound: it is a menu while open -->
       <div
         class="rounded-default bg-dropdown-bg shadow-overlay absolute top-0 left-0 z-9999999 hidden min-w-50 border border-transparent px-0 py-1 whitespace-nowrap"
         data-test="drilldown-menu"
         ref="drilldownPopUpRef"
+        :role="drilldownMenuOpen ? 'menu' : undefined"
+        tabindex="-1"
+        @focusout="onDrilldownMenuFocusOut"
+        @keydown.escape.stop="closeDrilldownMenuByKey"
         @mouseleave="hidePopupsAndOverlays"
       >
         <template v-for="(drilldown, index) in drilldownArray" :key="JSON.stringify(drilldown)">
@@ -291,6 +309,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="drilldownLockedReason(drilldown)"
             class="text-dropdown-item-disabled flex cursor-not-allowed items-center px-4 py-2 text-sm"
             aria-disabled="true"
+            role="menuitem"
             tabindex="0"
             :data-test="`drilldown-menu-item-${drilldown.name}`"
           >
@@ -310,8 +329,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </span>
           </div>
           <div
+            role="menuitem"
+            tabindex="0"
+            @keydown.enter.prevent="openDrilldownByKey(index)"
+            @keydown.space.prevent="openDrilldownByKey(index)"
             v-else
-            class="text-dropdown-item-text hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg flex cursor-pointer items-center px-4 py-2 text-sm transition-colors duration-200"
+            class="focus-visible:ring-focus-ring-accent text-dropdown-item-text hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg flex cursor-pointer items-center px-4 py-2 text-sm transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-inset"
             :data-test="`drilldown-menu-item-${drilldown.name}`"
             @click="openDrilldown(index)"
           >
@@ -398,8 +421,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
             <div
               v-else
-              class="text-dropdown-item-text hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg rounded-default flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm transition-colors duration-200"
+              class="focus-visible:ring-focus-ring-accent text-dropdown-item-text hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg rounded-default flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-inset"
               role="menuitem"
+              tabindex="0"
+              @keydown.enter.prevent="item.open"
+              @keydown.space.prevent="item.open"
               :data-test="`point-menu-item-${item.id}`"
               @click="item.open"
             >
@@ -2728,6 +2754,7 @@ export default defineComponent({
     const { findRelatedTelemetry, semanticGroups } = useServiceCorrelation();
     const {
       drilldownArray,
+      drilldownMenuOpen,
       pointExplore,
       explorePoint,
       metricPointHasRows,
@@ -2864,21 +2891,50 @@ export default defineComponent({
       emit("chart-click", args[0]);
       return allowDrilldown.value && !store.state.kioskMode ? onChartClick(...args) : undefined;
     };
+    let drilldownMenuOpener: HTMLElement | null = null;
     // The copy hover zone covers its value, so a click there stands in for a click on that cell's series.
     const onMetricZoneClick = (
       m: { idx: number; layout?: { left?: number; top?: number } },
-      event: MouseEvent,
+      event: MouseEvent | KeyboardEvent,
     ) => {
       if ((event.target as HTMLElement | null)?.closest("button")) return;
-      onPanelClick({
+      drilldownMenuOpener = null;
+      return onPanelClick({
         componentType: "series",
         seriesType: "custom",
         seriesIndex: m.idx,
         event: {
-          offsetX: (m.layout?.left ?? 0) + event.offsetX,
-          offsetY: (m.layout?.top ?? 0) + event.offsetY,
+          offsetX: (m.layout?.left ?? 0) + (event instanceof MouseEvent ? event.offsetX : 0),
+          offsetY: (m.layout?.top ?? 0) + (event instanceof MouseEvent ? event.offsetY : 0),
         },
       });
+    };
+    const onMetricZoneEnter = async (m: { idx: number }, event: KeyboardEvent) => {
+      const zone = event.currentTarget as HTMLElement;
+      await onMetricZoneClick(m, event);
+      const menu: HTMLElement | null = drilldownPopUpRef.value;
+      if (!menu || menu.style.display !== "block") return;
+      drilldownMenuOpener = zone;
+      menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    };
+    const closeDrilldownMenuByKey = () => {
+      hidePopupsAndOverlays();
+      drilldownMenuOpener?.focus();
+    };
+    const openDrilldownByKey = (index: number | string) => {
+      const opened = openDrilldown(index);
+      drilldownMenuOpener?.focus();
+      return opened;
+    };
+    const metricDrilldownEnabled = computed(
+      () =>
+        allowDrilldown.value &&
+        !store.state.kioskMode &&
+        !!panelSchema.value?.config?.drilldown?.length,
+    );
+    const onDrilldownMenuFocusOut = (event: FocusEvent) => {
+      const menu = event.currentTarget as HTMLElement;
+      if (!menu.contains(event.relatedTarget as Node | null)) hidePopupsAndOverlays();
     };
     // The zone covers the value too, so its right-click opens the point menu for that cell.
     const onMetricZoneContextMenu = (m: { idx: number }, event: MouseEvent) => {
@@ -3312,6 +3368,7 @@ export default defineComponent({
       tableRowKeyFields,
       drilldownAllColumns,
       drilldownArray,
+      drilldownMenuOpen,
       pointExplore,
       pointExploreItems,
       cellDrawerTitle,
@@ -3325,6 +3382,8 @@ export default defineComponent({
       drilldownPopUpRef,
       annotationPopupRef,
       hidePopupsAndOverlays,
+      metricDrilldownEnabled,
+      onDrilldownMenuFocusOut,
       chartPanelClass,
       chartPanelHeight,
       validatePanelData,
@@ -3344,6 +3403,9 @@ export default defineComponent({
       metricCopiedIdx,
       copyMetricItem,
       onMetricZoneClick,
+      onMetricZoneEnter,
+      closeDrilldownMenuByKey,
+      openDrilldownByKey,
       onMetricZoneContextMenu,
       downloadDataAsCSV,
       downloadDataAsJSON,

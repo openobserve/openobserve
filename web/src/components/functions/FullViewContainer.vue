@@ -14,11 +14,21 @@
           :class="expanded ? 'rotate-180 transform' : ''"
           size="md"
         />
+        <!-- .stop, as on the icon: a host that toggles on its header would undo this toggle. -->
         <div
-          @click="showExpandIcon ? (expanded = !expanded) : null"
-          class="text-text-secondary text-sm font-bold"
+          v-if="showExpandIcon"
+          role="button"
+          tabindex="0"
+          :aria-expanded="expanded"
+          class="text-text-secondary rounded-default focus-visible:ring-focus-ring-accent text-sm font-bold focus-visible:ring-2 focus-visible:outline-none"
           :class="labelClass"
+          @click.stop="expanded = !expanded"
+          @keydown.enter.prevent="expanded = !expanded"
+          @keydown.space.prevent="expanded = !expanded"
         >
+          {{ label }}
+        </div>
+        <div v-else class="text-text-secondary text-sm font-bold" :class="labelClass">
           {{ label }}
         </div>
         <slot name="left" />

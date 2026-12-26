@@ -862,7 +862,9 @@ describe("CustomChartRenderer", () => {
         renderer: "canvas",
         devicePixelRatio: 2,
       });
-      expect(wrapper.classes()).not.toContain("chart-canvas-pixelated");
+      expect(wrapper.find('[data-test="chart-renderer"]').classes()).not.toContain(
+        "chart-canvas-pixelated",
+      );
     });
 
     it("pixel-snaps its canvases only while the ratio is fractional", async () => {
@@ -871,7 +873,8 @@ describe("CustomChartRenderer", () => {
       mockChart.getZr.mockImplementation(() => ({ painter }));
       wrapper = createWrapper();
       await waitForChartInit(wrapper);
-      const pixelated = () => wrapper.classes().includes("chart-canvas-pixelated");
+      const pixelated = () =>
+        wrapper.find('[data-test="chart-renderer"]').classes().includes("chart-canvas-pixelated");
       expect(pixelated()).toBe(true);
 
       display.setRatio(2);
@@ -897,7 +900,9 @@ describe("CustomChartRenderer", () => {
       await flushPromises();
 
       expect(painter.dpr).toBe(1);
-      expect(wrapper.classes()).not.toContain("chart-canvas-pixelated");
+      expect(wrapper.find('[data-test="chart-renderer"]').classes()).not.toContain(
+        "chart-canvas-pixelated",
+      );
     });
 
     it("re-rasterizes the instance in place when the window changes display", async () => {

@@ -598,9 +598,9 @@
       "actionDesc": "再次运行同一查询"
     },
     "pageCancelled": {
-      "description": "Nothing was loaded. Refresh to load the page.",
+      "description": "未加载任何内容。请刷新以加载页面。",
       "action": "Refresh",
-      "actionDesc": "Load the page again"
+      "actionDesc": "重新加载页面"
     },
     "noOncallUnrouted": {
       "title": "无需归属人",
@@ -1148,18 +1148,18 @@
       "restoreMessage": "您对此{entity}有来自 {date} 的未保存更改。",
       "changedOnServer": "此{entity}在您的草稿保存之后被更改。保存草稿将替换这些更改。",
       "credentialsNotSaved": "密码、令牌和其他密钥不会保存在草稿中。保存前请重新输入。",
-      "changesNotKept": "Your change to the {fields} was not kept. Re-enter it before saving. | Your changes to the {fields} were not kept. Re-enter them before saving.",
-      "reenterField": "Re-enter this value: your change was not kept in the draft.",
-      "reenterBeforeSave": "Re-enter the changes that were not kept in the draft before saving.",
+      "changesNotKept": "您对{fields}的更改未保留。请在保存前重新输入。 | 您对{fields}的更改未保留。请在保存前重新输入。",
+      "reenterField": "请重新输入此值：您的更改未保留在草稿中。",
+      "reenterBeforeSave": "请在保存前重新输入未保留在草稿中的更改。",
       "headerField": "{name} header",
-      "extraParamField": "{name} extra parameter",
+      "extraParamField": "{name} 额外参数",
       "stay": "Stay",
       "discard": "Discard",
       "leaveMessageForced": "您的密码已更改，因此您将被退出登录，且此 {entity} 无法保存。您对其所做的更改将被丢弃。",
       "leaveMessageForcedUnnamed": "您的密码已更改，因此您将被退出登录，您在此处未保存的更改将无法保存。它们将被丢弃。",
-      "signOutDiscardsOthers": "Drafts are not kept when you sign out. | Signing out also discards {count} other unsaved draft in this browser. | Signing out also discards {count} other unsaved drafts in this browser.",
-      "changedOnServerInBrowser": "This {entity} was changed after your changes were kept in this browser. Saving them will replace those changes.",
-      "credentialsNotSavedInBrowser": "Passwords, tokens and other secrets are not kept in this browser. Re-enter them before saving.",
+      "signOutDiscardsOthers": "退出登录后草稿不会保留。 | 退出登录还会丢弃此浏览器中另外 {count} 个未保存的草稿。 | 退出登录还会丢弃此浏览器中另外 {count} 个未保存的草稿。",
+      "changedOnServerInBrowser": "此{entity}在您的更改保存在此浏览器之后被更改。保存您的更改将替换那些更改。",
+      "credentialsNotSavedInBrowser": "密码、令牌和其他密钥不会保留在此浏览器中。请在保存前重新输入。",
       "urlField": "URL",
       "startingUrlField": "starting URL",
       "endpointUrlField": "endpoint URL",
@@ -1179,8 +1179,8 @@
       "keepDraft": "保留草稿",
       "keepFailed": "由于此浏览器的存储已满或不可用，无法保留草稿。请保存{entity}或丢弃您的更改。",
       "keepFailedSignedOut": "由于您在另一个标签页中退出登录，草稿无法保留。请再次登录以保存 {entity}，或丢弃更改。",
-      "leaveMessageNoDraft": "Save the {entity} or discard your changes.",
-      "leaveMessageDiscardOnly": "This {entity} cannot be saved until you sign in again. Discard your changes to sign out, or stay on this page.",
+      "leaveMessageNoDraft": "请保存{entity}或丢弃更改。",
+      "leaveMessageDiscardOnly": "在您重新登录之前，无法保存此{entity}。丢弃更改以退出登录，或留在此页面。",
       "rowDot": "未保存的草稿 · {date}",
       "newDot": "{label} · 未保存的草稿",
       "newDotDated": "{label} · 未保存的草稿 · {date}",
@@ -1198,29 +1198,29 @@
         "prompt": "提示词",
         "experiment": "实验",
         "dashboard_settings": "仪表盘",
-        "cipher_key": "cipher key",
+        "cipher_key": "加密密钥",
         "ai_toolset": "@:{'brand.autobot'} toolset",
-        "announcement_banner": "announcement banner",
-        "status_page": "status page",
-        "rum_named_event": "named event",
+        "announcement_banner": "公告横幅",
+        "status_page": "状态页",
+        "rum_named_event": "命名事件",
         "iam_role": "role",
-        "oncall_policy": "escalation policy",
-        "oncall_schedule": "on-call schedule",
-        "regex_pattern": "regex pattern",
+        "oncall_policy": "升级策略",
+        "oncall_schedule": "值班排班",
+        "regex_pattern": "正则表达式模式",
         "model_pricing": "模型价格",
-        "remote_task": "remote task",
-        "eval_job": "evaluation job",
+        "remote_task": "远程任务",
+        "eval_job": "评估任务",
         "eval_scorer": "scorer",
         "fleet_config": "采集器配置"
       },
-      "signOutTitle": "Sign out and discard drafts?",
-      "signOutMessage": "You have {count} unsaved draft in this browser. Signing out discards it. | You have {count} unsaved drafts in this browser. Signing out discards them.",
-      "signOutConfirm": "Sign out",
-      "continueEditing": "Continue editing",
-      "keepInBrowser": "Keep in this browser",
+      "signOutTitle": "退出登录并丢弃草稿？",
+      "signOutMessage": "此浏览器中有 {count} 个未保存的草稿。退出登录将丢弃它们。 | 此浏览器中有 {count} 个未保存的草稿。退出登录将丢弃它们。",
+      "signOutConfirm": "退出",
+      "continueEditing": "继续编辑",
+      "keepInBrowser": "保留在此浏览器中",
       "leaveMessageInBrowser": "保存 {entity}，将更改保留在此浏览器中，或丢弃更改。",
       "retentionInBrowser": "更改会在此浏览器中保留 {days} 天，或保留到您退出登录。每种类型仅保留最新的 {max} 个。",
-      "dotUndated": "Unsaved draft",
+      "dotUndated": "未保存的草稿",
       "changedOnServerRefused": "此{entity}在您的草稿保存之后被更改，因此保存草稿将被拒绝。选择“重新开始”以编辑最新版本。",
       "changedOnServerRefusedInBrowser": "此{entity}在您的更改保存在此浏览器之后被更改，因此保存将被拒绝。选择“重新开始”以编辑最新版本。"
     },
@@ -1816,7 +1816,7 @@
     "scannedSoFar": "已扫描 {size}",
     "quickModeHiddenFields": "快速模式已开启。此行显示 {total} 个字段中的 {shown} 个。",
     "turnOffQuickMode": "关闭快速模式",
-    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
+    "quickModeColumnBlank": "此列将为空，因为快速模式仅获取加星标的字段。关闭快速模式或为该字段加星标即可查看其值。",
     "resultsProgressLabel": "搜索进度",
     "histogramTitleError": "生成直方图标题时出错。",
     "selectLogStream": "选择日志流",
@@ -2086,7 +2086,7 @@
     "searchNoMatches": "无匹配项",
     "runQuery": "运行查询",
     "runOptions": "运行选项",
-    "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
+    "runNeedsProfileType": "请选择在此时间范围内有数据的数据流和性能剖析类型",
     "timeSeriesTitle": "性能值时间序列",
     "breakdown": "细分",
     "breakdownNone": "无",
@@ -4953,10 +4953,10 @@
     "roleAdmin": "管理员",
     "modules": {
       "descriptions": {
-        "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
+        "ai": "与 @:{'brand.autobot'} 聊天、使用 AI 查询帮助以及运行事件分析。",
         "ai_chat_share": "在组织内共享对话，并打开他人共享的对话。未授权前仅限管理员使用。",
-        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
-        "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
+        "ai_memory": "读取 @:{'brand.autobot'} 使用的组织和工具集记忆。“创建”提交待批准的编辑建议；“更新”应用编辑并批准建议。",
+        "ai_toolsets": "添加和更改 @:{'brand.autobot'} 可以使用的工具。",
         "autoobserve": "List 和 Get 权限允许角色查看 AutoObserve。Create 权限允许其批准、忽略、撤销和暂停。",
         "llmObservability": "针对您自己的 LLM 应用的追踪、评估和提示词。并非 {product}。",
         "mcp": "通过 MCP 将外部 AI 客户端（{clients}）连接到此组织。"
@@ -7078,7 +7078,7 @@
       "envBody": "在 {product} 上设置这些环境变量并重启。需要 {product} {version} 或更高版本。",
       "tokenBody": "API 密钥必须是组织数据摄取令牌，以 {prefix} 开头。此组织没有已启用的数据摄取令牌，因此不显示设置片段。请创建数据摄取令牌，然后返回此页面。",
       "tokenLink": "打开数据摄取令牌",
-      "featuresOffBody": "The lines after the URLs turn off Agent features that send to {vendor}'s own servers with the same key. {setting} also keeps {component} off, which newer Agent versions run and which does not keep the path in these URLs.",
+      "featuresOffBody": "URL 之后的几行会关闭那些使用同一密钥向 {vendor} 自有服务器发送数据的 Agent 功能。{setting} 还会让 {component} 保持关闭，较新版本的 Agent 会运行它，而它不会保留这些 URL 中的路径。",
       "logsTitle": "日志",
       "logsBody": "在 {product} 中，日志收集默认关闭。请设置 {setting} 并配置日志源。",
       "dualTitle": "保留当前目标",
@@ -8084,8 +8084,8 @@
       "variablesSkipped": "草稿中的 {count} 个变量因名称已被使用而未添加 | 草稿中的 {count} 个变量因名称已被使用而未添加",
       "leaveTitle": "有未保存的更改，确定离开？",
       "leaveMessage": "保存面板，将更改作为草稿保留在此浏览器中，或丢弃更改。",
-      "leaveMessageNoDraft": "Save the panel or discard your changes.",
-      "leaveMessageDiscardOnly": "This panel cannot be saved until you sign in again. Discard your changes to sign out, or stay on this page.",
+      "leaveMessageNoDraft": "请保存面板或丢弃更改。",
+      "leaveMessageDiscardOnly": "在您重新登录之前，无法保存此面板。丢弃更改以退出登录，或留在此页面。",
       "keepDraft": "保留草稿",
       "addPanelDot": "添加面板 · 未保存的草稿",
       "panelDot": "此浏览器中有未保存的更改",
@@ -10800,7 +10800,7 @@
     "agent": {
       "askOff": {
         "budget": "本月 AI 额度已用完，{product} 无法回答",
-        "oss": "@:{'brand.autobot'} is part of OpenObserve Enterprise. This Open Source build has no @:{'brand.autobot'} and no incidents.",
+        "oss": "@:{'brand.autobot'} 是 OpenObserve Enterprise 的一部分。此开源版本没有 @:{'brand.autobot'}，也没有事件功能。",
         "not_entitled": "{product} 不在此计划中",
         "not_configured": "此组织尚未设置 {product}",
         "off_for_org": "此组织的 {product} 已关闭",
@@ -13275,13 +13275,14 @@
         "stream_silence": "停止发送数据",
         "stream_drop": "数据量急剧下降",
         "stream_rise": "数据量急剧上升",
+        "service_errors": "错误率急剧上升",
         "other": "数据流发现项"
       },
       "findingDetailsHeader": "发现详情",
       "findingWhatHappened": "发生了什么",
       "findingStarted": "开始时间",
-      "findingNote": "AutoObserve 基于数据流发现项创建了此事件，因此没有可显示的告警规则。",
-      "findingNoteNoFacts": "AutoObserve 基于数据流发现项创建了此事件，其数据流详情不可用。",
+      "findingNote": "AutoObserve 根据一项发现打开了此事件，因此没有可显示的告警规则。",
+      "findingNoteNoFacts": "AutoObserve 根据一项发现打开了此事件。其详细信息不可用。",
       "clickOnTriggerToViewDetails": "点击表格中的触发项以查看详情",
       "refreshCorrelatedData": "刷新关联数据",
       "showingCorrelatedTraces": "显示事件时间范围内的关联追踪",
@@ -13649,6 +13650,8 @@
       "correlatedByFinding": "AutoObserve 发现",
       "triggerLabel": "{key}：{value}",
       "triggerLabelKey": "{key}：",
+      "findingService": "服务",
+      "findingWindow": "评估时段",
       "findingStreamType": "数据流类型",
       "findingStreamName": "数据流名称",
       "map": {
@@ -13912,7 +13915,7 @@
       "suppressRepeats": "抑制重复",
       "keepFiringForInvalid": "请输入 0 或更大的秒数",
       "keepFiringForTooLong": "最多输入 86400 秒（24 小时）",
-      "targetRequiredNote": "Required. With no destination, this alert reaches no one.",
+      "targetRequiredNote": "必填。没有目标，此告警不会送达任何人。",
       "createsIncidentHelp": "事件会通知相关人员；此告警将停止发送自己的消息。",
       "suppressRepeatsHelp": "仅在开始触发或级别变化时通知；持续触发期间不重复通知。",
       "suppressRepeatsHelpEach": "按 {labels}：仅在其中一项开始触发或级别变化时通知；不重复通知。",
@@ -16933,7 +16936,7 @@
     "separator_placeholder": "输入分隔符 (例如 {'|'}, \\n, \\t, 空格)",
     "separator_hint": "在记录之间使用的分隔字符串（允许空格）",
     "templateDefaultOption": "Default ({name})",
-    "templateUnifiedDefaultOption": "Unified default ({name})",
+    "templateUnifiedDefaultOption": "统一默认（{name}）",
     "templateHelp": "Leave as default to use the standard {type} template ({name}), or pick a custom one.",
     "loadingData": "正在加载目标数据...",
     "loadFailed": "无法读取已保存的目标。",
@@ -18470,7 +18473,7 @@
       "retireSelectedBodyOthers": "这些用户将无法再使用 {method} 登录任何组织，包括其中 {count} 名用户所属的其他组织。 | 这些用户将无法再使用 {method} 登录任何组织，包括其中 {count} 名用户所属的其他组织。",
       "restoreTitle": "为 {name} 恢复 {method}？",
       "restoreBody": "{name} 可以在其所属的每个组织中再次使用 {method} 登录。",
-      "restoreNote": "{method} is not the method of {domain}, which uses {bound}. Restoring keeps {method} for {name} only, and {bound} still sets their roles.",
+      "restoreNote": "{method} 不是 {domain} 的登录方式，该域使用 {bound}。恢复后仅为 {name} 保留 {method}，其角色仍由 {bound} 设置。",
       "restorePickLabel": "要恢复的登录方式",
       "allowAgainTitle": "允许 {name} 再次登录？",
       "allowAgainBody": "{name} 可以在其所属的每个组织中再次使用 SSO 登录，并添加登录方式。",
@@ -19604,7 +19607,8 @@
       "clickToExpand": "点击展开",
       "clickToCollapse": "点击折叠",
       "errorSpan": "错误 Span",
-      "httpStatus": "HTTP {status}"
+      "httpStatus": "HTTP {status}",
+      "childCount": "{count} 个子节点 | {count} 个子节点"
     },
     "sessionDetails": {
       "missingSessionInfo": "URL中缺少会话ID或流",
@@ -19710,7 +19714,7 @@
     },
     "assistantSet": {
       "label": "由 @:{'brand.autobot'} 设置",
-      "name": "{field} was set by @:{'brand.autobot'}",
+      "name": "{field} 由 @:{'brand.autobot'} 设置",
       "field": {
         "query": "查询",
         "stream": "数据流",
@@ -19743,13 +19747,13 @@
     "headerKey": "标题名称",
     "headerValue": "标题值",
     "addHeader": "添加标题",
-    "extraParams": "Extra parameters",
-    "extraParamKey": "Parameter name",
-    "extraParamValue": "Parameter value",
-    "addExtraParam": "Add extra parameter",
-    "extraParamsHelp": "Extra form fields sent to the token URL with each token request, for example audience or resource. Saved values are hidden. Re-enter them if you change the token URL or endpoint URL.",
-    "extraParamNameRequired": "Enter a parameter name",
-    "extraParamReserved": "The token request sets {name} itself. Remove this parameter.",
+    "extraParams": "额外参数",
+    "extraParamKey": "参数名称",
+    "extraParamValue": "参数值",
+    "addExtraParam": "添加额外参数",
+    "extraParamsHelp": "每次请求令牌时随令牌 URL 发送的额外表单字段，例如 audience 或 resource。已保存的值会被隐藏。如果更改令牌 URL 或端点 URL，请重新输入。",
+    "extraParamNameRequired": "请输入参数名称",
+    "extraParamReserved": "令牌请求会自行设置 {name}。请移除此参数。",
     "skillContentRequired": "技能内容为必填内容",
     "skillContentLong": "此技能较长（{chars} 个字符）。每条 AI 聊天消息都会包含整个技能，这会使每条消息更慢且成本更高。",
     "chooseTools": "选择工具",
@@ -19790,8 +19794,8 @@
     "refreshNeedsUrl": "输入服务器 URL，然后点击“连接”。",
     "toolsListing": "正在列出 {server} 的工具…",
     "toolsAllOn": "由于未保存工具列表，所有工具均已启用。",
-    "toolNameTooLong": "Its full name is over {max} characters, so @:{'brand.autobot'} can't call it.",
-    "toolsNoneOn": "No tools are on yet. Connect to choose which ones @:{'brand.autobot'} can use.",
+    "toolNameTooLong": "其完整名称超过 {max} 个字符，因此 @:{'brand.autobot'} 无法调用它。",
+    "toolsNoneOn": "尚未启用任何工具。请连接后选择 @:{'brand.autobot'} 可以使用哪些工具。",
     "viewAll": "全部",
     "viewOn": "开",
     "viewOff": "关",
@@ -19818,7 +19822,7 @@
     "setAll": "全部设置",
     "cannotUndo": "无法撤销",
     "destructiveTitle": "允许在聊天中使用“{tool}”？",
-    "destructiveBody": "@:{'brand.autobot'} can call it when you ask in chat. This cannot be undone.",
+    "destructiveBody": "当您在聊天中提出请求时，@:{'brand.autobot'} 可以调用它。此操作无法撤销。",
     "keepOff": "保持关闭",
     "allowInChat": "允许在聊天中使用",
     "notOnServer": "服务器未提供",
@@ -25207,7 +25211,7 @@
         "restartConfig": "重启配置 — 复制此代理的设置命令以重新运行安装 / docker 重启（例如在令牌轮换后）",
         "noAgents": "尚无代理为此位置注册。",
         "agentsUnavailable": "此位置的代理已注册到另一个集群，因此在此处不可见。",
-        "loadFailed": "Could not load this location. Check your connection and try again.",
+        "loadFailed": "无法加载此位置。请检查您的连接后重试。",
         "retry": "Retry",
         "checksTitle": "从此位置运行的检查",
         "checkName": "名称",
@@ -27322,7 +27326,7 @@
       "reason": "原因",
       "ends": "结束时间",
       "endsValue": "{time} · 剩余 {left}",
-      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "note": "root 可在所有组织中操作。此会话中无法使用 @:{'brand.autobot'}。",
       "ended": "支持会话已结束",
       "endedShort": "已结束",
       "endedSub": "登录以继续工作",
@@ -30288,7 +30292,7 @@
     "l0OnlySentence": "由代理进行调查；仅当您的级别设置如此规定时，该优先级才会发起寻呼",
     "l0OffSentence": "不运行 @:{'brand.autoInvestigate'}；寻呼行为与未启用 AI 分诊时完全一致",
     "l0BudgetRange": "介于 30 到 600 秒之间 — 服务器会拒绝此范围之外的值，而不是将其截断。",
-    "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
+    "l0BudgetInvalidNotSaved": "保持时间预算必须介于 30 到 600 秒之间。",
     "l0AllowSuppress": "抑制该通知",
     "savePolicyFailed": "无法保存策略",
     "state_triggered": "已触发",
@@ -30332,7 +30336,7 @@
     "channel_sms": "短信",
     "channel_voice": "语音通话",
     "channel_webhook": "聊天 / Webhook",
-    "channel_unknown": "Unknown channel",
+    "channel_unknown": "未知渠道",
     "editOwnershipRule": "编辑规则",
     "saveRule": "保存",
     "removeRule": "删除规则",
@@ -31185,7 +31189,7 @@
       "leads": {
         "coverage": "当服务缺少应监控信号的告警时，AutoObserve 会做什么。",
         "alerts": "当告警设置导致其频繁告警或不发出通知时，AutoObserve 会做什么。",
-        "investigation": "受监控数据流停止时呼叫谁，以及如何分析事件。",
+        "investigation": "当受监视的数据流停止或服务的错误率急剧上升时，向谁发送值班通知，以及如何分析事件。",
         "channels": "AutoObserve 通过哪些渠道告知你其发现。"
       },
       "modes": {
@@ -31722,8 +31726,8 @@
       "logs": {
         "title": "在日志中查看 {stream} 的数据行",
         "titleMany": "在日志中查看 {stream} 及另外 {count} 个数据流",
-        "descOpen": "打开日志，范围为事件开始前一小时至今。关联日志需要告警，而 AutoObserve 是从数据流本身发现此事件的。",
-        "descEnded": "打开日志，范围为事件开始前一小时至结束后一小时。关联日志需要告警，而 AutoObserve 是从数据流本身发现此事件的。"
+        "descOpen": "打开日志，时间范围从事件开始前一小时至今。关联日志需要告警，而此事件由 AutoObserve 自行创建。",
+        "descEnded": "打开日志，时间范围从事件开始前一小时到事件结束后一小时。关联日志需要告警，而此事件由 AutoObserve 自行创建。"
       },
       "confidence": {
         "label": "置信度",
@@ -31810,7 +31814,7 @@
       "noCause": "尚未找到原因。",
       "noCauseOff": "暂无原因：此服务器未开启 AI 分析，因此没有进行任何查找。",
       "noCauseRunning": "暂无原因：分析仍在运行中。",
-      "triggersNote": "AutoObserve 从数据流本身产生了这些触发，因此它们没有可打开的告警规则。",
+      "triggersNote": "这些触发由 AutoObserve 自行产生，因此没有可打开的告警规则。",
       "usual": {
         "line": "常规水平",
         "band": "常规范围",
@@ -32147,7 +32151,7 @@
       },
       "empty": {
         "title": "尚未通知任何人值班",
-        "desc": "当数据流停止或其数据量剧烈变化时，其事件和分析会显示在此处。"
+        "desc": "当数据流停止或服务的错误率急剧上升时，其事件和分析会显示在这里。"
       },
       "emptyOff": {
         "title": "值班通知已关闭",
@@ -32155,8 +32159,8 @@
       },
       "loading": "正在加载值班通知发现项…",
       "loaded": "值班通知发现项已加载",
-      "subtitleWho": "Findings that opened an incident, who was paged, and its analysis.",
-      "routing": "Set up on-call routing"
+      "subtitleWho": "引发事件的发现项、被呼叫的人员及其分析。",
+      "routing": "设置值班路由"
     },
     "issues": {
       "searchPlaceholder": "搜索发生了什么或数据流",
@@ -32215,17 +32219,17 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises show on the AutoObserve home as findings and never page.",
-      "routing": "On-call routing",
-      "unavailable": "Paging is turned off for this deployment.",
+      "label": "当数据流停止或服务的错误率急剧上升时呼叫值班人员",
+      "description": "值班通知会发送给负责该服务的值班团队，否则发送给组织的默认团队。数据流量的下降和上升会作为发现显示在 AutoObserve 主页上，绝不会发送值班通知。",
+      "routing": "值班路由",
+      "unavailable": "此部署已关闭呼叫功能。",
       "denied": "{denied} {askAdmin}",
-      "loadFailed": "Couldn't load the paging setting. Refresh to try again.",
+      "loadFailed": "无法加载呼叫设置。请刷新后重试。",
       "deniedTitle": "您没有权限查看呼叫设置",
       "deniedDesc": "呼叫设置对整个组织统一配置。请联系组织管理员获取访问权限。",
       "failedTitle": "无法加载呼叫设置",
       "failedDesc": "加载时出现问题。请稍后重试。",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "later": "AutoObserve 还会通知谁、可自主执行到什么程度，将在相应控件推出后在此设置。",
       "sources": {
         "title": "从不触发呼叫的来源",
         "helper": "这些来源停止、下降或上升时，AutoObserve 仍会记录，但绝不会为此呼叫任何人，它们也不会显示为发现项。适用于测试、预发布和笔记本电脑遥测。",
@@ -32263,12 +32267,12 @@
       }
     },
     "learning": {
-      "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",
-      "lineNoDate": "Learning {count} stream; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams; AutoObserve needs {days} days of history to judge a stream.",
-      "emptyTitle": "Learning your streams",
-      "emptyDesc": "AutoObserve needs {days} days of history to judge a stream. The stream is ready on {date}. | AutoObserve needs {days} days of history to judge a stream. The first of {count} streams is ready on {date}.",
-      "emptyDescNoDate": "AutoObserve needs {days} days of history to judge a stream. It is learning {count} stream now. | AutoObserve needs {days} days of history to judge a stream. It is learning {count} streams now.",
-      "until": "Learning until {date} · {streams}",
+      "line": "正在学习 {count} 个数据流。将于 {date} 就绪；AutoObserve 需要 {days} 天的历史数据才能判断一个数据流。 | 正在学习 {count} 个数据流。第一个将于 {date} 就绪；AutoObserve 需要 {days} 天的历史数据才能判断一个数据流。",
+      "lineNoDate": "正在学习 {count} 个数据流；AutoObserve 需要 {days} 天的历史数据才能判断一个数据流。 | 正在学习 {count} 个数据流；AutoObserve 需要 {days} 天的历史数据才能判断一个数据流。",
+      "emptyTitle": "正在学习您的数据流",
+      "emptyDesc": "AutoObserve 需要 {days} 天的历史数据才能判断一个数据流。该数据流将于 {date} 就绪。 | AutoObserve 需要 {days} 天的历史数据才能判断一个数据流。{count} 个数据流中的第一个将于 {date} 就绪。",
+      "emptyDescNoDate": "AutoObserve 需要 {days} 天的历史数据才能判断一个数据流。目前正在学习 {count} 个数据流。 | AutoObserve 需要 {days} 天的历史数据才能判断一个数据流。目前正在学习 {count} 个数据流。",
+      "until": "学习中，至 {date} · {streams}",
       "streams": "Learning {count} stream | Learning {count} streams",
       "streamUntil": "until {date}"
     }
@@ -32372,10 +32376,10 @@
       "s1": "我会检查您已经发送的数据，并从中发现服务。新服务会在我的下一次检查后出现；您无需手动添加。",
       "s2Title": "我会学习正常状态是什么样的",
       "s2": "我会根据每个数据流过去 14 天的历史，学习它通常发送多少数据。在数据流积累到这段历史之前，我会将其标记为仍在学习中，不会对其做出判断。",
-      "s3Title": "仅在数据流停止时呼叫",
-      "s3": "当数据流停止发送数据时，我会创建一个事件；如果已开启呼叫，则呼叫负责该服务的值班团队。急剧下降和上升会显示为发现项，绝不会触发呼叫。较小的问题则等待每日摘要。",
+      "s3Title": "我只在数据流停止或服务的错误率急剧上升时发送值班通知",
+      "s3": "当数据流停止发送数据或服务的错误率急剧上升时，我会创建一个事件，并且如果已开启值班通知，则通知负责该服务的值班团队。数据流量的急剧下降和上升会作为发现显示，绝不会发送值班通知。较小的事项会等待每日摘要。",
       "s4Title": "我会说明发生了什么",
-      "s4": "每个事件都会说明什么停止了以及从何时开始。开启 AI 分析后，还会附带对原因的最佳解读。",
+      "s4": "每个事件都会说明什么停止了或哪个服务的错误率上升，以及从何时开始。开启 AI 分析后，它还会附带对原因的最佳判断。",
       "s5Title": "由您决定要更改什么",
       "s5": "我会为无人监控的对象建议告警，并为无法触发的告警建议修复。在您审阅并应用之前，不会发生任何更改；您也可以撤销已应用的内容。"
     },
@@ -35210,15 +35214,15 @@
         "noEnd": "已忽略：{title}。",
         "markedOne": "{title} 已标记为预期报表。",
         "marked": "{count} 个告警已标记为预期报表。 | {count} 个告警已标记为预期报表。",
-        "applied": "Applied to {title}.",
-        "appliedEditor": "Saved and recorded for {title}.",
-        "notRecorded": "Saved. This change was not recorded, so it can't be undone from AutoObserve."
+        "applied": "已应用到 {title}。",
+        "appliedEditor": "已为 {title} 保存并记录。",
+        "notRecorded": "已保存。此更改未被记录，因此无法从 AutoObserve 撤销。"
       },
       "undone": {
         "one": "已撤销：{title} 重新显示。",
         "many": "已撤销：{count} 项重新显示。 | 已撤销：{count} 项重新显示。",
-        "applyOne": "Undone: {title} is back to how it was.",
-        "applyMany": "Undone: {count} change is back to how it was. | Undone: {count} changes are back to how they were."
+        "applyOne": "已撤销：{title} 已恢复原状。",
+        "applyMany": "已撤销：{count} 项更改已恢复原状。 | 已撤销：{count} 项更改已恢复原状。"
       },
       "error": {
         "changed": "自你打开后此项已更改。请刷新后重试。",
@@ -35278,25 +35282,25 @@
         "next": "下一页"
       },
       "apply": {
-        "edit": "Edit in alert editor",
+        "edit": "在告警编辑器中编辑",
         "button": "Apply",
         "where": "Folder {folder} · notifies {destinations}",
         "whereTeam": "Folder {folder} · team {team} · notifies {destinations}",
         "whereNoOne": "文件夹 {folder} · 不通知任何人",
         "whereTeamNoOne": "文件夹 {folder} · 团队 {team} · 不通知任何人",
-        "acknowledged": "{count} of the {of} acknowledged firings would no longer alert. Check it before applying.",
+        "acknowledged": "在 {of} 次已确认的触发中，有 {count} 次将不再告警。请在应用前检查。",
         "acknowledgedFirst": "{of} 个已确认的触发中有 {count} 个将不再告警，最早的一个在 {first}。应用前请检查。",
-        "note": "Only the settings above change; the rest of the alert stays as it is. You can undo it while nobody else has changed the alert.",
-        "changed": "This alert changed. Open it to review.",
+        "note": "仅更改上述设置；告警的其余部分保持不变。只要没有其他人更改过该告警，您就可以撤销。",
+        "changed": "此告警已更改。请打开查看。",
         "offerChanged": "建议的更改已更新。请重新审核。",
         "reviewAgain": "重新审核",
-        "loadFailed": "Couldn't check what this changes, so it can't be applied here. Edit it in the alert editor instead.",
-        "offline": "Apply isn't available here yet. Edit it in the alert editor; nothing changes until you save.",
-        "cardNote": "Shows what changes before anything is saved.",
-        "gone": "This suggestion is no longer available. Open the alert to review it."
+        "loadFailed": "无法检查此操作会更改什么，因此不能在此应用。请改用告警编辑器进行编辑。",
+        "offline": "此处尚无法使用“应用”。请在告警编辑器中编辑；保存之前不会有任何更改。",
+        "cardNote": "在保存任何内容之前显示将发生的更改。",
+        "gone": "此建议已不可用。请打开告警进行查看。"
       },
       "applied": {
-        "title": "Applied changes",
+        "title": "已应用的更改",
         "by": "by {actor} at {when}",
         "undoneBy": "由 {actor} 于 {when} 撤销",
         "undone": "Undone",
@@ -35490,45 +35494,52 @@
       "paged": {
         "page": {
           "paged": "Paged {team}",
-          "pagedTeam": "Paged the on-call team",
-          "unrouted": "Nobody was paged: when it stopped, no on-call team owned this service and the org had no default team.",
-          "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
+          "pagedTeam": "已呼叫值班团队",
+          "unrouted": "没有人收到值班通知：没有值班团队负责此服务，且组织没有默认团队。",
+          "failed": "呼叫失败：值班服务未接受该呼叫。请打开事件手动呼叫人员。",
           "pending": "正在呼叫值班人员：值班服务尚未确认该寻呼。"
         },
-        "nextRouting": "Set up on-call routing so the next stop pages someone.",
+        "nextRouting": "设置值班路由，以便下一个事件能通知到人。",
         "recoveredAt": "已于 {time} 恢复。",
         "stream_silence": {
-          "headline": "{count} streams stopped sending data",
-          "why": "No data has arrived on {stream} ({type}) since {time}.",
-          "whyMany": "{streams} have sent no data since {time}.",
-          "next": "Check the sender or collector that writes it. The incident resolves once data arrives again.",
-          "nextMany": "One cause is likely, such as a shared collector.",
+          "headline": "{count} 个数据流停止发送数据",
+          "why": "自 {time} 起，{stream}（{type}）未收到任何数据。",
+          "whyMany": "{streams} 自 {time} 起未发送任何数据。",
+          "next": "检查写入它的发送端或采集器。数据恢复到达后，事件将自动解决。",
+          "nextMany": "很可能是同一个原因，例如共享的采集器。",
           "whyOne": "{stream} 自 {time} 起未发送任何数据。",
           "recovered": "{stream}（{type}）已恢复发送数据。它于 {time} 停止发送。",
           "recoveredMany": "{streams} 已恢复发送数据。它们于 {time} 停止发送。",
           "recoveredSome": "已恢复发送：{streams}。"
         },
         "stream_drop": {
-          "headline": "{count} streams dropped sharply",
-          "why": "{stream} ({type}) has received much less data than usual since {time}.",
-          "whyMany": "{streams} have received much less data than usual since {time}.",
-          "next": "Check whether a sender stopped or a filter changed.",
-          "nextMany": "One cause is likely, such as a shared collector or filter.",
+          "headline": "{count} 个数据流数据量急剧下降",
+          "why": "自 {time} 起，{stream}（{type}）收到的数据远少于平时。",
+          "whyMany": "自 {time} 起，{streams} 收到的数据远少于平时。",
+          "next": "检查是否有发送端停止，或过滤器是否发生变化。",
+          "nextMany": "很可能是同一个原因，例如共享的采集器或过滤器。",
           "whyOne": "{stream} 自 {time} 起接收到的数据比平时少得多。",
           "recovered": "{stream}（{type}）已恢复至平常的数据量。它在 {time} 出现下降。",
           "recoveredMany": "{streams} 已恢复至平常的数据量。它们在 {time} 出现下降。",
           "recoveredSome": "已恢复正常：{streams}。"
         },
         "stream_rise": {
-          "headline": "{count} streams rose sharply",
-          "why": "{stream} ({type}) has received much more data than usual since {time}.",
-          "whyMany": "{streams} have received much more data than usual since {time}.",
-          "next": "Check for a retry loop or a new sender writing to it.",
-          "nextMany": "One cause is likely, such as a shared sender retrying.",
+          "headline": "{count} 个数据流数据量急剧上升",
+          "why": "自 {time} 起，{stream}（{type}）收到的数据远多于平时。",
+          "whyMany": "自 {time} 起，{streams} 收到的数据远多于平时。",
+          "next": "检查是否存在重试循环，或有新的发送端在写入。",
+          "nextMany": "很可能是同一个原因，例如共享的发送端在重试。",
           "whyOne": "{stream} 自 {time} 起接收到的数据比平时多得多。",
           "recovered": "{stream}（{type}）已恢复至平常的数据量。它在 {time} 出现上升。",
           "recoveredMany": "{streams} 已恢复至平常的数据量。它们在 {time} 出现上升。",
           "recoveredSome": "已恢复正常：{streams}。"
+        },
+        "service_errors": {
+          "headline": "{count} 个服务的错误率远高于平时",
+          "why": "{service} 自 {time} 起错误率一直远高于平时。",
+          "next": "检查该服务及其调用服务最近的部署。一旦错误率恢复到平时水平，该事件即告解决。",
+          "recovered": "{service} 的错误率已恢复到平时水平。它于 {time} 开始上升。",
+          "nextResolved": "现在无需操作：错误率已恢复到平时水平。"
         }
       }
     },
@@ -37239,13 +37250,13 @@
   "autoInvestigate": {
     "greeting": "我们要调查什么？",
     "greetingNamed": "我们要调查什么，{name}？",
-    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "tagline": "@:{'brand.autoInvestigate'} 可跨日志、追踪和指标，将告警、事件或错误激增追溯到其根本原因。",
     "homeTagline": "我是 {product}。我可以将告警、事件或错误激增追溯到其在日志、追踪和指标中的根因。",
     "placeholder": "描述出了什么问题，或粘贴告警或事件链接",
     "cards": {
       "whyAlertFired": {
         "title": "我的告警为什么触发？",
-        "description": "Pick an alert. @:{'brand.autobot'} checks the data behind it and explains the cause.",
+        "description": "选择一个告警。@:{'brand.autobot'} 会检查其背后的数据并解释原因。",
         "prompt": "我的上一条告警为什么触发？"
       },
       "investigateIncident": {
@@ -37370,7 +37381,7 @@
         "forbidden": "你的角色无权进行此更改。请联系管理员获取权限。",
         "grantRevoked": "此审批已失效，因此未做任何更改。",
         "notAttempted": "未尝试执行：已批准的批次超时。请再次请求剩余部分。",
-        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "notConfigured": "此服务器未开启由 @:{'brand.autobot'} 进行的更改，因此未做任何更改。请让管理员开启。",
         "replayed": "此更改可能已经完成；请先检查再重新请求。",
         "unknown": "无法进行此更改。",
         "unverified": "OpenObserve 无法验证你的审批，因此未做任何更改。"
@@ -37411,7 +37422,7 @@
         "failedItem": "{name} 失败：{reason}",
         "failedRows": "未做任何更改。",
         "itemsName": "各项结果",
-        "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
+        "narrowed": "@:{'brand.autobot'} 将再次提交这 {count} 项供您批准",
         "open": "打开 {name}（将在新标签页中打开）",
         "sending": "正在发送您的决定…",
         "stop": "停止",
@@ -37490,7 +37501,7 @@
       "recheckFailed": "无法检查变更，因此未写入任何内容",
       "more": "更多操作",
       "revokeFailed": "无法撤销。请重试。",
-      "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
+      "grantNotStored": "仅批准本次。下次 @:{'brand.autobot'} 会再次询问。",
       "actionPhrase": {
         "create": "创建 {entity}",
         "pause": "暂停 {entity}",
@@ -37513,7 +37524,7 @@
         "credits": "能否为 {org} 启用付费 AI 用量？账单 › 付费使用：{link}",
         "enable": "能否为 {org} 开启 {product}？",
         "share_read": "能否在 {org} 中授予我聊天共享访问权限（{whereToGrant}，聊天共享）？",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "tool_policy": "@:{'brand.autobot'} 未获准在 {org} 中运行 {tool}。能否帮忙检查 @:{'brand.autobot'} 的权限？",
         "agent_access": "能否允许我在 {org} 的 {product} 中使用 {agent}？",
         "settings": "能否修改 {org} 的 {product} 设置？"
       },
@@ -37526,7 +37537,7 @@
         "share_read": "{org} 的聊天共享访问权限",
         "tool_policy": "{org} 的 {product} 权限",
         "agent_access": "{org} 的 {agent} 访问权限",
-        "settings": "{product} settings for {org}"
+        "settings": "{org} 的 {product} 设置"
       },
       "title": "询问管理员",
       "withPrompt": "{message} 我的问题开头是：\"{prompt}\""
@@ -37552,7 +37563,7 @@
       },
       "managePaidUsage": "管理付费使用",
       "mode": {
-        "consentRequired": "Included credits are used up. Allow paid usage to keep using @:{'brand.autobot'}.",
+        "consentRequired": "内含额度已用完。允许付费使用后即可继续使用 @:{'brand.autobot'}。",
         "exhaustedContract": "AI 额度已用完。请联系您的客户经理。",
         "exhaustedContractMember": "AI 额度已用完。请让组织管理员联系您的客户经理。",
         "exhaustedSubscribe": "AI 额度已用完。订阅后继续使用。",
@@ -37653,7 +37664,7 @@
       "recalled": "已调出第 {n} 个提示词，共 {count} 个",
       "noAccess": "你可以阅读自己的聊天记录。开始或继续聊天需要 AI 使用权限。",
       "replyHelper": "回复即拒绝该请求",
-      "replyPlaceholder": "Reply to @:{'brand.autobot'}",
+      "replyPlaceholder": "回复 @:{'brand.autobot'}",
       "running": "等待此回答完成，或将其停止。",
       "sendEmpty": "输入消息或添加上下文后发送",
       "undo": "撤销",
@@ -37673,7 +37684,7 @@
         "showRunning": "显示正在运行的聊天",
         "creditsOut": "AI 额度已用完",
         "managePaid": "管理付费用量",
-        "orgBusy": "@:{'brand.autobot'} is busy for your organization",
+        "orgBusy": "@:{'brand.autobot'} 正忙于处理您组织的请求",
         "retry": "重试",
         "micBlocked": "麦克风已被阻止",
         "howToAllow": "如何允许",
@@ -37747,8 +37758,8 @@
         "vrl": "VRL · {count} 行 | VRL · {count} 行"
       },
       "chipName": "{label}，{secondary}",
-      "disclosure": "Attached data is sent to @:{'brand.autobot'} and saved with this chat.",
-      "disclosureShared": "Attached data is sent to @:{'brand.autobot'}, saved with this chat and included in any share.",
+      "disclosure": "附加的数据将发送给 @:{'brand.autobot'} 并随此聊天一起保存。",
+      "disclosureShared": "附加的数据将发送给 @:{'brand.autobot'}，随此聊天一起保存，并包含在任何分享中。",
       "field": {
         "alert": "告警",
         "attachments": "附件",
@@ -37947,7 +37958,7 @@
       "explainSeries": "解释此序列",
       "explainService": "解释此服务",
       "explainSpan": "解释此 Span",
-      "fix": "@:{'brand.askAutobot'} how to fix this",
+      "fix": "@:{'brand.askAutobot'}：如何修复此问题",
       "inChat": "已在对话中",
       "inChatRemove": "已在对话中。可在上下文栏中用 × 移除。",
       "lockedName": "{label}，已锁定：请向管理员申请 AI 访问权限",
@@ -37967,8 +37978,8 @@
       },
       "tooltip": {
         "add": "添加到对话",
-        "createRegex": "Write a regex pattern with @:{'brand.autobot'}",
-        "dockedAsk": "Open @:{'brand.autobot'} for this editor",
+        "createRegex": "使用 @:{'brand.autobot'} 编写正则表达式模式",
+        "dockedAsk": "为此编辑器打开 @:{'brand.autobot'}",
         "emptyResult": "询问为何没有匹配结果",
         "explainAlert": "解释此告警",
         "explainEdge": "检查此依赖",
@@ -37979,7 +37990,7 @@
         "explainSpan": "解释此 Span",
         "ingestion": "接入首批数据",
         "noStream": "发送首批数据",
-        "sidebarAsk": "Open @:{'brand.autobot'} with this function",
+        "sidebarAsk": "使用此函数打开 @:{'brand.autobot'}",
         "troubleshootAlert": "询问此告警为何触发",
         "troubleshootQuery": "修复此查询",
         "troubleshootSpan": "询问此 Span 为何失败"
@@ -37996,12 +38007,12 @@
       },
       "admission_busy": {
         "action": "重试",
-        "title": "@:{'brand.autobot'} is busy starting another answer. Your message wasn't sent."
+        "title": "@:{'brand.autobot'} 正忙于启动另一个回答。您的消息未发送。"
       },
       "agent_unavailable": {
         "action": "重试",
         "body": "此前的发现项保留在上方。",
-        "title": "@:{'brand.autobot'} didn't respond. Nothing was changed.",
+        "title": "@:{'brand.autobot'} 未响应。未做任何更改。",
         "titleAfterChange": "@:{'brand.autobot'} didn't respond."
       },
       "already_submitted": {
@@ -38013,14 +38024,14 @@
       },
       "approval_delivery_failed": {
         "action": "再次发送",
-        "title": "Your decision didn't reach @:{'brand.autobot'}. Nothing was changed."
+        "title": "您的决定未送达 @:{'brand.autobot'}。未做任何更改。"
       },
       "approval_elsewhere": {
         "title": "另一个标签页正在等待您批准此聊天。您的消息未发送。"
       },
       "approval_expired": {
         "action": "再次询问",
-        "title": "No answer in time, so @:{'brand.autobot'} didn't run this action."
+        "title": "未及时回应，因此 @:{'brand.autobot'} 未执行此操作。"
       },
       "authorization_unavailable": {
         "action": "重试",
@@ -38090,7 +38101,7 @@
         "action": "打开 IAM 角色",
         "actionAdmin": "打开 IAM 角色",
         "actionMember": "联系管理员",
-        "body": "This chat stays readable. An admin can grant access in IAM › Roles › @:{'brand.autobot'}.",
+        "body": "此聊天仍可阅读。管理员可在 IAM › 角色 › @:{'brand.autobot'} 中授予访问权限。",
         "title": "你的角色已无法再使用 {product}。你的消息未发送。"
       },
       "permission_denied_tool": {
@@ -38098,7 +38109,7 @@
         "actionAdmin": "打开 @:{'brand.autobot'} 权限",
         "actionMember": "联系管理员",
         "body": "你所在组织的 @:{'brand.autobot'} 策略已阻止此操作。",
-        "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
+        "title": "@:{'brand.autobot'} 未获准运行 {tool}。"
       },
       "persistence_failed": {
         "action": "重试保存",
@@ -38143,14 +38154,14 @@
         "title": "此对话已在服务器上重置。请重新加载以继续。"
       },
       "resume_refused": {
-        "title": "This approval result was already sent to @:{'brand.autobot'}."
+        "title": "此审批结果已发送给 @:{'brand.autobot'}。"
       },
       "service_account": {
-        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+        "title": "以服务账户身份操作时，无法使用 @:{'brand.autobot'}。"
       },
       "caller_invalid": {
-        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
-        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "title": "@:{'brand.autobot'} 无法确认此请求的发送者。",
+        "body": "管理员可以在 @:{'brand.autobot'} 日志中查找原因。",
         "action": "联系管理员"
       },
       "session_expired": {
@@ -38192,7 +38203,7 @@
         "action": "查看计划",
         "actionAdmin": "查看计划",
         "actionMember": "联系管理员",
-        "body": "Subscribe to keep using @:{'brand.autobot'}.",
+        "body": "订阅后即可继续使用 @:{'brand.autobot'}。",
         "title": "{org} 套餐包含的 AI 额度已用完。"
       },
       "turn_busy": {
@@ -38319,7 +38330,7 @@
       "divider": "您的对话从这里开始",
       "failed": "无法继续此对话",
       "regionName": "继续自 {title}",
-      "seedLost": "The shared chat is no longer available, so @:{'brand.autobot'} won't have its earlier messages.",
+      "seedLost": "分享的聊天已不可用，因此 @:{'brand.autobot'} 不会有其之前的消息。",
       "seedMissing": "此设备上无法获取共享记录",
       "sendAnyway": "仍然发送",
       "showTurns": "显示 {count} 轮共享对话 | 显示 {count} 轮共享对话",
@@ -38354,7 +38365,7 @@
         "title": "您无权访问此组织中的共享对话"
       },
       "notConfigured": {
-        "body": "No agent target is configured for this deployment, so @:{'brand.autobot'} is off for everyone.",
+        "body": "此部署未配置代理目标，因此 @:{'brand.autobot'} 对所有人关闭。",
         "setup": "Set up @:{'brand.autobot'}",
         "title": "{product} 尚未设置"
       },
@@ -38373,7 +38384,7 @@
       },
       "tryAgain": "重试",
       "unhealthy": {
-        "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
+        "body": "@:{'brand.autobot'} 服务无响应。请几分钟后重试。",
         "notice": "{product} 无响应。您上一条消息未收到回复。",
         "title": "{product} 当前不可用",
         "tooltip": "{product} 当前不可用"
@@ -38381,7 +38392,7 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
+      "revoked": "已撤销批准。下次 @:{'brand.autobot'} 会再次询问。"
     },
     "header": {
       "announceFailed": "回答失败：{title}。",
@@ -38586,10 +38597,10 @@
       "askAgain": "再次询问",
       "edited": "在 {product} 之后编辑",
       "provenance": "关于此更改",
-      "restoredAssistant": "Restored the version from @:{'brand.autobot'}.",
+      "restoredAssistant": "已还原 @:{'brand.autobot'} 提供的版本。",
       "restoredOriginal": "已恢复您的原始版本。",
       "revert": "还原",
-      "revertAi": "Revert to the version from @:{'brand.autobot'}",
+      "revertAi": "恢复到 @:{'brand.autobot'} 提供的版本",
       "revertMine": "还原为我的原始版本",
       "revertName": "还原 @:{'brand.autobot'} 的更改",
       "short": "AI",
@@ -38731,11 +38742,11 @@
       "unlisted": "另有 {count} 个项目没有名称，已包含在内 | 另有 {count} 个项目没有名称，已包含在内"
     },
     "policy": {
-      "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
+      "autoDeclined": "已被 @:{'brand.autobot'} 安全设置拒绝",
       "denied": "被策略阻止：{tool}。{detail}",
       "deniedAdmin": "管理员可以允许此操作。",
       "deniedPlain": "被策略阻止：{tool}。",
-      "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
+      "unreviewed": "@:{'brand.autobot'} 在未经审核步骤的情况下更改了 {count} 个{entity}。",
       "unreviewedAction": "查看更改内容",
       "unreviewedActionName": "查看更改内容（在新标签页中打开）"
     },
@@ -38755,7 +38766,7 @@
       "openRange": "在 {explorer} 中打开 · {range}"
     },
     "record": {
-      "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
+      "compacted": "较早的上下文已于 {time} 由 @:{'brand.autobot'} 汇总",
       "theModel": "该模型"
     },
     "scroll": {
@@ -38769,7 +38780,7 @@
         "levelRaw": "Schema、聚合数据和原始行",
         "levelSchema": "仅 Schema"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
+      "offInDeployment": "此部署中 @:{'brand.autobot'} 已关闭。"
     },
     "runs": {
       "agent": {
@@ -39117,7 +39128,7 @@
     "toolsets": {
       "add": "新建工具集",
       "clash": "名称冲突",
-      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
+      "clashTip": "工具集名称冲突，请重命名工具集。解决之前，代理无法更新 @:{'brand.autobot'} 记忆",
       "columns": {
         "actions": "操作",
         "kind": "类型",
@@ -39129,15 +39140,15 @@
       "deleteMessage": "{product} 和事件分析将在下一次回答中不再使用此工具。",
       "deleteTitle": "删除 {name}？",
       "deleted": "{name} 已删除",
-      "empty": "Add an MCP server or a skill @:{'brand.autobot'} can use.",
+      "empty": "添加 @:{'brand.autobot'} 可以使用的 MCP 服务器或技能。",
       "emptyTitle": "暂无工具集",
       "enableFailed": "无法更新 {name}。",
       "form": {
         "added": "工具集已添加",
-        "agentName": "@:{'brand.autobot'} calls this {agent}",
+        "agentName": "@:{'brand.autobot'} 将其称为 {agent}",
         "back": "返回工具集",
         "descriptionHelp": "说明它的用途以及何时使用。",
-        "descriptionLabel": "What @:{'brand.autobot'} should use this tool for",
+        "descriptionLabel": "@:{'brand.autobot'} 应将此工具用于什么",
         "editTitle": "编辑工具集",
         "enterAgain": "请再次输入该值",
         "wholeNumber": "请输入大于 0 的整数",
@@ -39147,8 +39158,8 @@
         "loadFailed": "无法加载此工具集。",
         "maskValue": "保留的密钥会以 *** 发送。请输入真实值。",
         "mcpSection": "MCP 服务器",
-        "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
-        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
+        "nameClash": "另一个工具集已以 {agent} 的名称接入 @:{'brand.autobot'}",
+        "renameWarning": "重命名会将此工具集的 @:{'brand.autobot'} 记忆移至新名称下。由于对旧名称的引用可能会失效，记忆可能需要更新。",
         "newTitle": "新建工具集",
         "reenterDestination": "保存更改后的 URL 前，请重新输入所有密钥。",
         "reenterRefused": "服务器因本次更改丢弃了已存储的密钥。请重新输入所有密钥，然后保存。",
@@ -39172,7 +39183,7 @@
         "keep": "保留当前值",
         "keyLocked": "替换值以重命名",
         "removeHeader": "移除请求头 {key}",
-        "removeExtraParam": "Remove parameter {key}",
+        "removeExtraParam": "移除参数 {key}",
         "replace": "替换",
         "show": "显示值",
         "unchanged": "未更改",
@@ -39380,7 +39391,7 @@
         }
       },
       "whatCanYouDo": "你能做什么？",
-      "capabilities": "What @:{'brand.autobot'} can help with",
+      "capabilities": "@:{'brand.autobot'} 可以提供哪些帮助",
       "tagline": "我是 {product}。我可以帮你编写 {sql}、{vrl} 和 {promql}，并带你了解你的日志、追踪、指标和事件。"
     },
     "rca": {
@@ -39395,7 +39406,7 @@
       }
     },
     "oncall": {
-      "continue": "Continue in @:{'brand.autobot'}"
+      "continue": "在 @:{'brand.autobot'} 中继续"
     },
     "autoobserve": {
       "askChip": "AutoObserve 提问 · {name}",
@@ -39588,7 +39599,7 @@
     "auto": "自动",
     "off": "关闭",
     "empty": "尚未保存任何内容。",
-    "notesEmpty": "Notes are empty.",
+    "notesEmpty": "备注为空。",
     "conflict": "在您编辑期间，有人保存了修订 {rev}。当前文本：",
     "reapply": "保留我的文本",
     "takeCurrent": "使用当前文本",
@@ -39651,7 +39662,7 @@
     "sizeOutOfRange": "请输入 {min} 到 {max} KiB 之间的大小",
     "sizeHint": "已使用 {size}，共 {max}",
     "placeholder": "尚未保存任何内容。请写下 AI 在每次聊天中应读取的笔记。",
-    "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
+    "placeholderCleared": "备注为空。请写下 AI 在每次聊天中都应阅读的备注。",
     "modeHint": {
       "default": "使用默认设置：AI 提出更改，由管理员审批。",
       "inherit": "使用组织记忆设置。",
@@ -41009,7 +41020,11 @@
       "configExisting": "已有规则合并了该指标的 {labels}。要合并其他标签，请先将该规则从“已应用”列表中移除。",
       "stepCopy": "将 YAML 复制到您的采集器配置中。将每个 {placeholder} 替换为您在那里使用的名称。",
       "stepRestart": "重启采集器。",
+      "stepAgents": "如果代理将此指标直接发送到 OpenObserve，请改为将它们指向此收集器。",
       "stepConfirm": "点击 \"{button}\"。随后“已应用”选项卡会显示合并是否生效以及节省了什么。",
+      "gateway": "此草稿会更改一个收集器（通常是您的网关），并仅合并经过它的内容。推出后，请将直接向 OpenObserve 发送此指标的代理指向网关。",
+      "example": "示例配置",
+      "draftSaved": "已保存为 Fleet 草稿，并在“已应用”下跟踪。在 Fleet 中发布并推出，然后将您的代理指向网关。",
       "checking": "正在准备配置…"
     },
     "subtitle": "发现未使用、过大和敏感的遥测数据，并采取行动",

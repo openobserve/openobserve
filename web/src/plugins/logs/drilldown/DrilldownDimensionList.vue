@@ -57,6 +57,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OButton>
     </div>
     <div class="min-h-0 flex-1 overflow-y-auto px-1.5">
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- arrow keys rove over the checkboxes inside, which hold the focus -->
       <ul
         v-if="shownItems.length > 0"
         ref="listRef"
@@ -65,6 +66,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @keydown="onListKeydown"
         @focusin="onListFocus"
       >
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the row click is a mouse shortcut; the checkbox inside is the keyboard control -->
         <li
           v-for="item in shownItems"
           :key="item.field"

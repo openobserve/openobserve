@@ -301,6 +301,7 @@ const detailTitle = computed(() =>
 </script>
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- arrow and Escape shortcuts for the open detail, bubbling from the controls inside; the detail has buttons for each -->
   <div
     class="flex h-full min-h-0 flex-col overflow-hidden"
     data-test="trace-explorer"

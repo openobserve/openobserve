@@ -16,6 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
+    role="menu"
     class="context-menu bg-surface-overlay border-border-default rounded-default fixed z-9999 min-w-50 overflow-hidden border py-1 shadow-md"
     :style="{ top: `${y}px`, left: `${x}px` }"
     @click.stop
@@ -30,7 +31,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template v-if="isAlertNameContext">
       <div class="menu-section px-0 py-1">
         <div
-          class="menu-item hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg flex cursor-pointer items-center px-4 py-2 text-sm [transition:background-color_0.2s]"
+          role="menuitem"
+          tabindex="0"
+          @keydown.enter.prevent="editAlert"
+          @keydown.space.prevent="editAlert"
+          class="focus-visible:ring-focus-ring-accent menu-item hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg flex cursor-pointer items-center px-4 py-2 text-sm [transition:background-color_0.2s] focus-visible:ring-2 focus-visible:ring-inset"
           @click="editAlert"
           data-test="context-menu-edit-alert"
         >
@@ -38,7 +43,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <span>{{ t("alerts.insights.actions.editAlert") }}</span>
         </div>
         <div
-          class="menu-item hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg flex cursor-pointer items-center px-4 py-2 text-sm [transition:background-color_0.2s]"
+          role="menuitem"
+          tabindex="0"
+          @keydown.enter.prevent="viewAlertHistory"
+          @keydown.space.prevent="viewAlertHistory"
+          class="focus-visible:ring-focus-ring-accent menu-item hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg flex cursor-pointer items-center px-4 py-2 text-sm [transition:background-color_0.2s] focus-visible:ring-2 focus-visible:ring-inset"
           @click="viewAlertHistory"
           data-test="context-menu-view-history"
         >
@@ -49,7 +58,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OSeparator />
       <div class="menu-section px-0 py-1">
         <div
-          class="menu-item hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg flex cursor-pointer items-center px-4 py-2 text-sm [transition:background-color_0.2s]"
+          role="menuitem"
+          tabindex="0"
+          @keydown.enter.prevent="$emit('close')"
+          @keydown.space.prevent="$emit('close')"
+          class="focus-visible:ring-focus-ring-accent menu-item hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg flex cursor-pointer items-center px-4 py-2 text-sm [transition:background-color_0.2s] focus-visible:ring-2 focus-visible:ring-inset"
           @click="$emit('close')"
           data-test="context-menu-cancel"
         >

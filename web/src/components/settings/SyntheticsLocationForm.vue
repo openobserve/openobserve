@@ -74,9 +74,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="synthetics-location-label-input"
         />
         <div class="flex flex-col gap-1">
-          <label class="text-text-secondary text-sm font-medium">
+          <span class="text-text-secondary text-sm font-medium">
             {{ t("synthetics.locations.locationId") }}
-          </label>
+          </span>
           <div
             class="text-text-secondary rounded-default border-border-default bg-surface-subtle border px-3 py-2 text-sm"
             data-test="synthetics-location-id-preview"
