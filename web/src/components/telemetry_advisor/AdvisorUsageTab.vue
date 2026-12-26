@@ -88,6 +88,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :data="usage.objects"
           :columns="columns"
           row-key="object_id"
+          class="shrink-0"
           :fill-height="false"
           pagination="none"
           :show-global-filter="false"

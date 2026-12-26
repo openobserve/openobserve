@@ -35,16 +35,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :data-test="`dbm-metric-panel-${panelKey}`"
   >
     <div class="flex min-w-0 items-center gap-1.5 p-3 pb-1">
-      <h4
-        class="text-text-heading text-compact min-w-0 truncate font-medium"
+      <OTruncatedText
+        as="h4"
+        class="text-text-heading text-compact font-medium"
         :class="identifier ? 'font-mono' : ''"
       >
         {{ title }}
-      </h4>
+      </OTruncatedText>
       <!-- OSelect fills its box, so the wrapper sets the width. -->
-      <div class="w-40 shrink-0">
+      <div v-if="byOptions?.length" class="w-40 shrink-0 max-md:w-28 @max-4xl/page:w-28">
         <OSelect
-          v-if="byOptions?.length"
           :model-value="by"
           :options="byOptions"
           size="sm"
@@ -174,6 +174,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import type { SelectOption } from "@/lib/forms/Select/OSelect.types";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useLicenseLock } from "@/composables/useFeatureLock";

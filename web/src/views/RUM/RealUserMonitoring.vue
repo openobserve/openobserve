@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="flex h-full flex-col overflow-hidden">
+  <div class="@container/page flex h-full flex-col overflow-hidden">
     <template v-if="isLoading.length">
       <div class="flex h-[calc(100vh-11.875rem)] items-center justify-center pt-1 pb-4 text-center">
         <div>

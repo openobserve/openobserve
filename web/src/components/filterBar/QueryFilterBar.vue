@@ -581,8 +581,11 @@ const draftOperator = computed(() => {
           />
         </template>
       </FilterBarNodes>
-      <div v-if="vertical" class="flex w-full min-w-0 items-center gap-1.5">
-        <span class="w-10 shrink-0" aria-hidden="true" />
+      <div
+        v-if="vertical"
+        class="flex w-full min-w-0 items-center gap-1.5 max-md:flex-wrap max-md:gap-y-0"
+      >
+        <span class="w-10 shrink-0 max-md:hidden" aria-hidden="true" />
         <template v-if="!disabled">
           <span class="inline-flex">
             <OButton

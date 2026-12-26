@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- Filters Section -->
     <div class="px-page-edge bg-surface-base py-3">
       <!-- Below lg the filters and actions share one wrapping row (filters two-up on phones) instead of running off the edge. -->
-      <div class="flex items-end justify-between max-lg:flex-wrap max-lg:gap-2">
+      <div class="flex flex-wrap items-end justify-between gap-2">
         <div class="flex items-end gap-4 max-lg:contents">
           <!-- Version Filter -->
           <OSelect
@@ -64,7 +64,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <!-- Columns + Refresh + Upload Buttons -->
-        <div class="flex items-center gap-2 max-lg:ms-auto">
+        <div class="ms-auto flex items-center gap-2">
           <OTableColumnToggle
             :columns="columns"
             :column-visibility="columnVisibility"

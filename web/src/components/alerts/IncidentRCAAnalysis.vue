@@ -202,7 +202,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :data-layout="layout"
     class="flex min-h-0 flex-1 flex-col overflow-auto"
     :class="
-      layout === 'page' ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_25rem] lg:overflow-hidden' : 'gap-4'
+      layout === 'page'
+        ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_25rem] lg:overflow-hidden lg:@max-2xl/page:flex lg:@max-2xl/page:overflow-auto'
+        : 'gap-4'
     "
   >
     <div

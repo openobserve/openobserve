@@ -104,6 +104,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OButton
                 variant="outline"
                 size="sm-action"
+                class="max-md:min-w-0! max-md:px-3!"
                 :class="{ 'border-e-button-group-divider': !isMobile }"
                 data-test="dashboard-panel-save"
                 type="submit"
@@ -136,6 +137,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 v-if="config.isEnterprise === 'false'"
                 :variant="applyVariant"
                 size="sm-action"
+                class="max-md:min-w-0! max-md:px-3!"
                 :class="{
                   'border-e-button-group-divider': showApplyMenu && applyVariant !== 'pending',
                 }"
@@ -154,6 +156,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 "
                 :variant="applyVariant"
                 size="sm-action"
+                class="max-md:min-w-0! max-md:px-3!"
                 :class="{ 'border-e-button-group-divider': applyVariant !== 'pending' }"
                 :aria-description="applyVariant === 'pending' ? applyTooltip : undefined"
                 @click="onApplyBtnClick"
@@ -308,7 +311,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @click.self="handleCloseAddVariable"
     >
       <div
-        class="add-variable-drawer-panel border-border-default bg-surface-base h-screen w-180 overflow-hidden rounded-none! border-s ps-2 pt-2 shadow-sm"
+        class="add-variable-drawer-panel border-border-default bg-surface-base h-screen w-180 max-w-full overflow-hidden rounded-none! border-s ps-2 pt-2 shadow-sm"
       >
         <AddSettingVariable
           @save="handleSaveVariable"

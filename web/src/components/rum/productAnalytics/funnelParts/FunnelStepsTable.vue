@@ -15,11 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div
-    class="flex flex-col"
-    :class="compare ? (hideTime ? 'md:min-w-[60rem]' : 'md:min-w-[69rem]') : ''"
-    data-test="rum-analytics-funnel-steps-table"
-  >
+  <div class="flex flex-col" :class="minWidthClass" data-test="rum-analytics-funnel-steps-table">
     <!-- Two rows in both states, so turning compare on or off never moves the table. -->
     <div
       class="text-text-secondary bg-surface-subtle flex flex-col gap-1 px-2 py-2 text-xs max-md:hidden"
@@ -411,6 +407,11 @@ const GRID = {
 const gridClass = computed(() => {
   if (props.compare) return props.hideTime ? GRID.compare : GRID.compareTime;
   return props.hideTime ? GRID.plain : GRID.plainTime;
+});
+
+const minWidthClass = computed(() => {
+  if (props.compare) return props.hideTime ? "md:min-w-[60rem]" : "md:min-w-[69rem]";
+  return props.hideTime ? "md:min-w-[49.5rem]" : "md:min-w-[58.5rem]";
 });
 
 const numberCols = computed(() => (props.hideTime ? 4 : 5) + (props.compare ? 2 : 0));

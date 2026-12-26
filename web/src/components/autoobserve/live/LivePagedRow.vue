@@ -32,7 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <button
         ref="titleEl"
         type="button"
-        class="text-text-heading focus-visible:ring-focus-ring-accent rounded-default self-start text-start text-base leading-snug font-semibold text-pretty focus-visible:ring-2 focus-visible:outline-none"
+        class="text-text-heading focus-visible:ring-focus-ring-accent rounded-default self-start text-start text-base leading-snug font-semibold text-pretty wrap-anywhere focus-visible:ring-2 focus-visible:outline-none"
         data-test="autoobserve2-paged-sentence"
         @click.stop="open"
       >
@@ -102,14 +102,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </p>
       <p
         v-if="row.copy.why"
-        class="text-text-secondary max-w-[70ch] text-sm leading-relaxed text-pretty"
+        class="text-text-secondary max-w-[70ch] text-sm leading-relaxed text-pretty wrap-anywhere"
         data-test="autoobserve2-paged-why"
       >
         {{ row.copy.why }}
       </p>
       <p
         v-if="row.copy.next"
-        class="text-text-secondary text-xs leading-5"
+        class="text-text-secondary text-xs leading-5 wrap-anywhere"
         data-test="autoobserve2-paged-next"
       >
         {{ row.copy.next }}
@@ -139,7 +139,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OIcon
       name="chevron-right"
       size="sm"
-      class="text-text-muted group-hover:text-text-secondary shrink-0 self-center transition-transform group-hover:translate-x-0.5"
+      class="text-text-muted group-hover:text-text-secondary shrink-0 self-center transition-transform group-hover:translate-x-0.5 max-sm:hidden"
     />
   </article>
 </template>

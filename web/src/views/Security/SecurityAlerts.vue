@@ -1155,7 +1155,7 @@ onUnmounted(() => {
         </template>
         <template #toolbar>
           <div class="contents">
-            <div class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48">
+            <div class="min-w-0 flex-1 max-md:min-w-32 md:min-w-48">
               <OSearchInput
                 v-model="search"
                 :placeholder="t('siem.alerts.search')"
@@ -1167,6 +1167,7 @@ onUnmounted(() => {
               v-model="showEvaluations"
               :label="t('siem.alerts.showEvaluations')"
               size="sm"
+              class="max-md:order-1"
               data-test="security-alerts-evaluations"
             />
             <OStatStrip
@@ -1181,7 +1182,10 @@ onUnmounted(() => {
               data-test="security-alerts-stats"
               @update:selected-keys="facets = $event as Facet[]"
             />
-            <span class="text-text-secondary text-xs" data-test="security-alerts-count">
+            <span
+              class="text-text-secondary text-xs max-md:order-1"
+              data-test="security-alerts-count"
+            >
               {{
                 t("siem.alerts.count", { n: formatEventCount(filtered.length) }, filtered.length)
               }}

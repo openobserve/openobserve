@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <!-- Source Event Banner -->
   <div
     v-if="sourceEvent && (sourceEvent.timestamp || sourceEvent.message)"
-    class="border-card-glass-border bg-card-glass-bg flex items-start gap-3 border-b border-solid py-2"
+    class="border-card-glass-border bg-card-glass-bg @container flex flex-wrap items-start gap-x-3 gap-y-1 border-b border-solid py-2"
     :class="edgePadding"
   >
     <OTag
@@ -30,11 +30,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <span class="text-typography-meta shrink-0 font-mono text-xs">
       {{ formatEventTimestamp(sourceEvent.timestamp) }}
     </span>
-    <OSeparator v-if="sourceEvent.message" vertical class="mx-0" />
+    <OSeparator v-if="sourceEvent.message" vertical class="mx-0 @max-xl:hidden" />
     <OTruncatedText
       v-if="sourceEvent.message"
       :lines="2"
-      class="text-typography-meta flex-1 font-mono text-xs leading-[1.4] wrap-break-word whitespace-normal"
+      class="text-typography-meta flex-1 font-mono text-xs leading-[1.4] wrap-break-word whitespace-normal @max-xl:basis-full"
     >
       {{ sourceEvent.message }}
     </OTruncatedText>
@@ -100,8 +100,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <template v-if="hiddenChipCount !== contextChips?.length">+</template
               >{{ hiddenChipCount
-              }}<template v-if="hiddenChipCount === contextChips?.length">
-                {{ t("correlation.fieldsLabel") }}</template
+              }}<template v-if="hiddenChipCount === contextChips?.length"
+                >&nbsp;{{ t("correlation.fieldsLabel") }}</template
               >
             </OTag>
             <OTooltip side="top" :disabled="hiddenChipCount === 0">

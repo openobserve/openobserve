@@ -46,7 +46,7 @@
       </OButton>
     </template>
 
-    <div class="flex w-96 flex-col gap-2 p-2">
+    <div class="flex w-96 max-w-full flex-col gap-2 p-2">
       <p v-if="!varNames.length" class="text-text-secondary m-0 text-xs leading-relaxed">
         {{ t("aiObservability.playground.noVariables", { token: variableToken }) }}
       </p>

@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <OPageLayout
-    class="h-[calc(100vh-var(--navbar-height))]! overflow-hidden"
+    class="overflow-hidden"
     :title="t('dashboard.importDashboard')"
     :back="{ label: t('dashboard.header'), onClick: goBack }"
     bleed

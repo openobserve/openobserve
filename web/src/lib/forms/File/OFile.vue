@@ -275,7 +275,7 @@ const zoneClasses = computed(() => [
 <template>
   <div
     v-bind="rootAttrs"
-    class="flex w-full min-w-0 flex-col gap-1"
+    class="relative flex w-full min-w-0 flex-col gap-1"
     :data-dragging="isDragging || undefined"
   >
     <label

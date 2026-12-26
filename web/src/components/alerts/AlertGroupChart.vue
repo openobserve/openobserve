@@ -57,7 +57,7 @@
       </OToggleGroup>
     </div>
 
-    <div :class="compact ? 'h-52' : 'h-62.5'" class="relative w-full">
+    <div :class="compact ? 'h-52' : 'h-62.5'" class="relative w-full max-md:h-44">
       <!-- The renderer's own line only starts once a schema exists, so this one covers the alert GET and generate_sql. -->
       <LoadingProgress :loading="pending" :loading-progress-percentage="0" />
       <PanelSchemaRenderer

@@ -48,7 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OSearchInput
               data-test="org-management-search-input"
               v-model="filterQuery"
-              class="no-border o2-search-input min-w-0 flex-1 max-md:min-w-40"
+              class="no-border o2-search-input min-w-0 flex-1 max-md:min-w-32"
               :placeholder="t('settings.searchOrgs')"
             />
           </template>

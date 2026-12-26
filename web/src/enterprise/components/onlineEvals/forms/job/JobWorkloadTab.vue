@@ -46,7 +46,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OBanner>
     </div>
 
-    <section class="grid grid-cols-2 gap-2.5 px-5 max-[68.75rem]:grid-cols-1">
+    <section
+      class="grid grid-cols-2 gap-2.5 px-5 max-[68.75rem]:grid-cols-1 @max-4xl/page:grid-cols-1"
+    >
       <OCard
         v-for="chart in charts"
         :key="chart.id"

@@ -78,7 +78,10 @@ const baseClasses = computed<string>(() =>
     // can fade in on tab hover without colliding with consumer `group` usage.
     "group/otab",
     "relative items-center",
-    isVertical.value ? "flex justify-start gap-2" : "inline-flex justify-center gap-1.5",
+    // A shrinking tab would lose its label instead of overflowing into the strip's scroll arrows.
+    isVertical.value
+      ? "flex justify-start gap-2"
+      : "inline-flex max-w-full shrink-0 justify-center gap-1.5",
     // The rail's px-1 plus this px-2 puts a vertical tab's icon on the 12px page-edge grid line.
     // Reorderable tabs keep a fixed 0.75rem gutter for the grip, so hovering or editing never shifts the label.
     isReorderable.value
@@ -152,7 +155,7 @@ const heightClasses = computed<string>(() => {
     on the button itself never renders. The span wrapper intercepts hover and
     shows the cursor and tooltip even when the inner button is disabled.
   -->
-  <span :class="isDisabled ? 'cursor-not-allowed' : 'contents'">
+  <span :class="isDisabled ? 'max-w-full shrink-0 cursor-not-allowed' : 'contents'">
     <!--
       TabsTrigger handles: role="tab", aria-selected, tabindex (via RovingFocusItem),
       disabled, data-state, click/keyboard activation, and aria-controls linkage.

@@ -22,8 +22,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="support-sessions-request"
   >
     <OForm :form="form" class="flex flex-col gap-3">
-      <div class="flex items-start gap-4 max-md:flex-col">
-        <div class="flex w-85 shrink-0 flex-col gap-1 max-md:w-full">
+      <div class="flex items-start gap-4 @max-2xl/page:flex-col">
+        <div class="flex w-85 shrink-0 flex-col gap-1 @max-2xl/page:w-full">
           <OFormSelect
             name="org"
             :label="t('supportSessions.request.org')"
@@ -56,7 +56,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OButton>
           </span>
         </div>
-        <div class="min-w-0 flex-1 max-md:w-full">
+        <div class="min-w-0 flex-1 @max-2xl/page:w-full">
           <OFormTextarea
             name="reason"
             :label="t('supportSessions.request.reason')"

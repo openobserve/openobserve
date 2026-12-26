@@ -28,7 +28,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <OForm :id="formId" :form="form">
       <div class="flex flex-col gap-4">
-        <OText variant="body" as="p" data-test="telemetry-advisor-ignore-target">
+        <OText
+          variant="body"
+          as="p"
+          class="wrap-anywhere"
+          data-test="telemetry-advisor-ignore-target"
+        >
           {{ targetLine }}
         </OText>
         <OFormTextarea

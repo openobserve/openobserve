@@ -98,7 +98,7 @@
     <template #actions>
       <span
         v-if="isMobile"
-        class="text-text-secondary text-xs"
+        class="text-text-secondary text-xs max-[25rem]:hidden"
         data-test="ai-playground-window-count"
       >
         {{

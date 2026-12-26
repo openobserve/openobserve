@@ -35,7 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :row-actions="rowActions"
     >
       <template #toolbar>
-        <div class="min-w-0 flex-1 max-md:min-w-40">
+        <div class="min-w-0 flex-1 max-md:min-w-32">
           <OSearchInput
             v-if="showRows"
             v-model="search"

@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
-    class="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-auto"
+    class="flex min-h-0 min-w-0 flex-1 max-lg:flex-col max-lg:overflow-auto"
     data-autoobserve-coverage
     data-test="autoobserve-coverage"
   >
@@ -242,6 +242,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-else
           :model-value="filter"
           :aria-label="t('autoobserve.coverage.filterLabel')"
+          mobile-dropdown="narrow"
           data-test="autoobserve-coverage-filter"
           @update:model-value="(v) => v && chooseFilter(v as CoverageFilter)"
         >
@@ -273,7 +274,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           v-else
           class="px-page-edge min-h-0 flex-1 overflow-auto py-4 max-lg:h-[60vh] max-lg:flex-none"
-          :class="selectedRow ? 'xl:pe-160' : ''"
+          :class="selectedRow ? 'xl:pe-160 xl:@max-4xl/page:pe-64' : ''"
           data-test="autoobserve-coverage-map-scroller"
         >
           <CoverageHexMap

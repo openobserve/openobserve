@@ -17,16 +17,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div
     ref="catalogContainerRef"
-    class="services-catalog bg-card-glass-bg relative flex h-full! flex-col overflow-hidden px-2.5"
+    class="services-catalog bg-card-glass-bg @container/catalog relative flex h-full! flex-col overflow-hidden px-2.5"
   >
     <!-- Toolbar: stream selector (width-matched to the rail below) + search
          (width-matched to the table below) + status pills. The stream selector
          sits exactly above the 230px left rail; the search + pills group starts
          exactly at the table's left edge (no gap between the two columns), so
          the toolbar columns line up with the body columns. -->
-    <div class="flex items-center py-2.5 max-xl:items-start">
+    <div
+      class="flex items-center py-2.5 max-md:flex-wrap max-md:gap-y-2 @max-[72rem]/catalog:items-start"
+    >
       <!-- Stream selector — same 230px width as the left rail below it. -->
-      <div data-test="services-catalog-stream-selector" class="w-rail flex-shrink-0">
+      <div
+        data-test="services-catalog-stream-selector"
+        class="w-rail flex-shrink-0 max-md:w-auto max-md:min-w-0 max-md:flex-1"
+      >
         <OSelect
           :model-value="streamFilter"
           :options="availableStreams.map((s) => ({ label: raw(s), value: s }))"
@@ -46,7 +51,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- Search + pills group — occupies the table's column (everything right
            of the rail). A left pad adds breathing room after the stream
            selector while the column's outer edge still aligns to the table. -->
-      <div class="flex min-w-0 flex-1 items-center gap-2 ps-2 max-xl:flex-wrap">
+      <div
+        class="flex min-w-0 flex-1 items-center gap-2 ps-2 max-md:order-last max-md:basis-full max-md:ps-0 @max-[72rem]/catalog:flex-wrap"
+      >
         <CatalogVersionControls
           v-if="versionsEnabled"
           :data="registry.data.value"
@@ -73,7 +80,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
         <!-- Search input — grows to fill, aligning to the table below. -->
         <div
-          class="min-w-48 flex-[1_1_14rem] max-xl:order-last max-xl:min-w-40 max-xl:basis-full"
+          class="min-w-48 flex-[1_1_14rem] @max-[72rem]/catalog:order-last @max-[72rem]/catalog:min-w-40 @max-[72rem]/catalog:basis-full"
           data-test="services-catalog-filter-slot"
         >
           <OSearchInput
@@ -90,7 +97,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           ref="chipGroup"
           :class="
             versionsEnabled
-              ? 'relative flex w-lg min-w-16 shrink items-center justify-end gap-2 max-xl:min-w-0 max-xl:flex-1'
+              ? 'relative flex w-lg min-w-16 shrink items-center justify-end gap-2 @max-[72rem]/catalog:min-w-0 @max-[72rem]/catalog:flex-1'
               : 'contents'
           "
           data-test="services-catalog-chip-group"
@@ -162,7 +169,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <div
         v-if="redInsightsEnabled"
-        class="ms-2 flex h-8 w-28 shrink-0 items-center max-xl:w-12"
+        class="ms-2 flex h-8 w-28 shrink-0 items-center @max-[72rem]/catalog:w-12"
         data-test="services-catalog-insights-slot"
       >
         <span v-if="insights.length > 0" class="bg-status-warning-bg rounded-default inline-flex">
@@ -179,14 +186,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :aria-label="insightsHint"
                 data-test="services-catalog-insights"
               >
-                <span class="max-xl:hidden" data-test="services-catalog-insights-label">{{
-                  t(
-                    "traces.servicesCatalog.insights.count",
-                    { count: insights.length },
-                    insights.length,
-                  )
-                }}</span
-                ><span class="tabular-nums xl:hidden">{{ insights.length }}</span>
+                <span
+                  class="@max-[72rem]/catalog:hidden"
+                  data-test="services-catalog-insights-label"
+                  >{{
+                    t(
+                      "traces.servicesCatalog.insights.count",
+                      { count: insights.length },
+                      insights.length,
+                    )
+                  }}</span
+                ><span class="tabular-nums @min-[72rem]/catalog:hidden">{{ insights.length }}</span>
                 <OTooltip :content="insightsHint" />
               </OButton>
             </template>

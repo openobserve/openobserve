@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
-    class="border-card-glass-border bg-card-glass-bg flex w-full justify-between border-t px-1 py-px"
+    class="border-card-glass-border bg-card-glass-bg flex w-full flex-wrap justify-between border-t px-1 py-px"
   >
     <!-- Schema Toggle Buttons -->
     <div v-if="showSchemaToggle">

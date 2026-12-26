@@ -24,7 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :class="
       variant === 'inline'
         ? 'flex-none'
-        : 'border-border-default bg-surface-panel min-h-0 flex-none border-t max-lg:h-144 lg:h-full lg:border-s lg:border-t-0'
+        : 'border-border-default bg-surface-panel min-h-0 flex-none border-t max-lg:h-144 lg:h-full lg:border-s lg:border-t-0 lg:@max-2xl/page:h-144 lg:@max-2xl/page:border-s-0 lg:@max-2xl/page:border-t'
     "
     :aria-label="t('alerts.incidents.rcaThread.title')"
   >

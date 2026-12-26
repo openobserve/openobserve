@@ -17,14 +17,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <ODrawer
     :open="open"
-    :width="85"
+    :width="isMobile ? 100 : 85"
     :title="liveTitle"
     :sub-title="liveSubTitle"
     bleed
     data-test="autoobserve-issue-drawer"
     @update:open="(v) => emit('update:open', v)"
   >
-    <template v-if="liveItem" #header-left>
+    <template v-if="liveItem && lgUp" #header-left>
       <OButton
         variant="ghost-primary"
         size="xs"
@@ -38,13 +38,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
     <template v-if="liveItem" #header-right>
       <OButton
+        v-if="!lgUp"
+        variant="ghost-primary"
+        size="icon-sm"
+        :aria-label="t('alerts.incidents.overview.copyId')"
+        data-test="autoobserve-issue-copy-id"
+        @click="copyToClipboard(liveItem.incident.id, t)"
+      >
+        <OIcon name="content-copy" size="sm" />
+      </OButton>
+      <OButton
         variant="outline"
         size="sm"
         icon-left="open-in-new"
+        class="max-md:min-w-0"
         data-test="autoobserve-issue-open-incident"
         @click="openIncidentPage"
       >
-        {{ t("autoobserve.issueLive.openIncident") }}
+        <span class="max-md:sr-only">{{ t("autoobserve.issueLive.openIncident") }}</span>
       </OButton>
     </template>
     <LiveIssueBody v-if="liveItem" :item="liveItem" :initial-tab="liveTab" />
@@ -58,8 +69,10 @@ import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { AutoObserveIncidentItem } from "@/services/autoobserve";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { copyToClipboard } from "@/utils/clipboard";
 import LiveIssueBody from "./live/LiveIssueBody.vue";
 import { findingSentence, incidentLink } from "./live/incidentsCopy";
@@ -82,6 +95,7 @@ const { t } = useI18nTyped();
 const router = useRouter();
 const store = useStore();
 const zone = useLiveZone();
+const { isMobile, lgUp } = useBreakpoint();
 
 const liveTitle = computed(() => (props.liveItem ? findingSentence(t, props.liveItem) : undefined));
 const liveSubTitle = computed(() => {

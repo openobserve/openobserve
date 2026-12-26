@@ -855,7 +855,11 @@ function fireConfetti() {
           {{ t("ingestion.setupCard.machinePickerLabel") }}
         </p>
         <div class="variant-tabs mb-0">
-          <OToggleGroup :model-value="machine" @update:model-value="selectMachine">
+          <OToggleGroup
+            :model-value="machine"
+            class="max-w-full flex-wrap"
+            @update:model-value="selectMachine"
+          >
             <OToggleGroupItem
               v-for="m in tabMachines"
               :key="m.id"

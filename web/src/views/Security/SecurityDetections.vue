@@ -958,7 +958,7 @@ watch(orgId, () => void refresh());
       >
         <template #toolbar>
           <div class="contents">
-            <div class="w-40 shrink-0">
+            <div class="w-40 shrink-0 max-md:w-28">
               <OSelect
                 :aria-label="t('siem.aria.severityFilter')"
                 :model-value="severity"

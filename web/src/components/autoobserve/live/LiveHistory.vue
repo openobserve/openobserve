@@ -87,7 +87,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </span>
               <span class="flex min-w-0 flex-col gap-1">
                 <span class="text-text-secondary text-xs tabular-nums">{{ row.time }}</span>
-                <p class="text-text-body text-sm leading-relaxed text-pretty">
+                <p class="text-text-body text-sm leading-relaxed text-pretty wrap-anywhere">
                   {{ row.text }}
                   <OTag
                     v-if="row.status"
@@ -100,7 +100,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </p>
                 <span
                   v-if="row.reason || row.undone"
-                  class="text-text-secondary text-xs"
+                  class="text-text-secondary text-xs wrap-anywhere"
                   :data-test="`autoobserve-live-history-meta-${row.id}`"
                   >{{ [row.reason, row.undone].filter(Boolean).join(" · ") }}</span
                 >

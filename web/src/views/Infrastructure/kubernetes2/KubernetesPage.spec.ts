@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createStore } from "vuex";
 import { createMemoryHistory, createRouter } from "vue-router";
-import { defineComponent, h } from "vue";
+import { computed, defineComponent, h, ref } from "vue";
 import i18n from "@/locales";
 import analytics from "@/services/product_analytics";
 import { b64DecodeUnicode } from "@/utils/formatters";
@@ -40,6 +40,13 @@ vi.mock("@/lib/vue-shortcut-manager", async (importOriginal) => ({
     shortcuts.defs = defs;
   },
 }));
+const mobile = ref(false);
+vi.mock("@/composables/useBreakpoint", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/useBreakpoint")>();
+  return {
+    default: () => ({ ...actual.default(), isMobile: computed(() => mobile.value) }),
+  };
+});
 vi.mock("@/services/search", () => ({ default: { metrics_query: vi.fn() } }));
 vi.mock("@/composables/useStreamingSearch", async () => {
   const { streamSearchApi } = await import("./__fixtures__/streamSearchMock");
@@ -131,6 +138,7 @@ const layoutStub = defineComponent({
     return () =>
       h("div", {}, [
         h("div", { "data-test": "layout-actions" }, slots.actions?.()),
+        h("div", { "data-test": "layout-subnav" }, slots.subnav?.()),
         h("div", { "data-test": "layout-sidebar" }, slots.sidebar?.()),
         slots.default?.(),
       ]);
@@ -242,6 +250,7 @@ describe("KubernetesPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     queryClient.clear();
+    mobile.value = false;
     fixture = {
       CL1N: [{ metric: { k8s_cluster: "beta" }, value: 1 }],
       CL1P: [{ metric: { k8s_cluster: "alpha" }, value: 1 }],
@@ -622,6 +631,7 @@ describe("KubernetesPage", () => {
 
   describe("cluster", () => {
     it("lists CL1 ∪ CL2 clusters on the Events view and defaults to the first alphabetically", async () => {
+      mobile.value = true;
       await mountPage({ view: "events" });
       const select = wrapper.find('[data-test="k8s2-cluster-select"]');
       expect(select.exists()).toBe(true);
@@ -636,6 +646,7 @@ describe("KubernetesPage", () => {
     });
 
     it("clears details on a cluster change", async () => {
+      mobile.value = true;
       await mountPage({ view: "pods", cluster: "alpha", details: "pod/alpha/a/x" });
       wrapper
         .findComponent('[data-test="k8s2-cluster-select"]')
@@ -656,6 +667,7 @@ describe("KubernetesPage", () => {
     });
 
     it("shows a disabled selector while the first clusters load", async () => {
+      mobile.value = true;
       metricsQuery.mockImplementation((() => new Promise(() => {})) as any);
       await mountPage({ view: "events" });
       const select = wrapper.findComponent('[data-test="k8s2-cluster-select"]');
@@ -672,6 +684,7 @@ describe("KubernetesPage", () => {
     });
 
     it("hides the selector when no cluster can be listed", async () => {
+      mobile.value = true;
       fixture = {};
       await mountPage({ view: "events" }, { metrics: [], eventFields: [] });
       expect(wrapper.find('[data-test="k8s2-cluster-select"]').exists()).toBe(false);
@@ -719,6 +732,7 @@ describe("KubernetesPage", () => {
     });
 
     it("shows totals in the view select options", async () => {
+      mobile.value = true;
       await mountPage();
       const options = wrapper
         .findComponent('[data-test="k8s2-view-select"]')
@@ -1140,10 +1154,10 @@ describe("KubernetesPage", () => {
   });
 
   it("renders the view select and routes the choice to the URL", async () => {
+    mobile.value = true;
     await mountPage();
     const select = wrapper.findComponent('[data-test="k8s2-view-select"]');
     expect(select.exists()).toBe(true);
-    expect(select.classes()).toContain("md:hidden");
     const values = (select.props("options") as { value?: string }[])
       .map((option) => option.value)
       .filter(Boolean);
@@ -1151,5 +1165,10 @@ describe("KubernetesPage", () => {
     select.vm.$emit("update:modelValue", "pods");
     await flushPromises();
     expect(query().view).toBe("pods");
+  });
+
+  it("leaves the view and cluster pickers to the sidebar above phone width", async () => {
+    await mountPage();
+    expect(wrapper.find('[data-test="k8s2-phone-pickers"]').exists()).toBe(false);
   });
 });

@@ -128,7 +128,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
             </div>
           </ODescriptionItem>
-          <ODescriptionItem :label="t('autoresolve.saved.field.startsFrom')">
+          <ODescriptionItem :label="t('autoresolve.saved.field.startsFrom')" :stacked="isMobile">
             <AutoResolveSavedStartsFrom :key="saved.id" :saved="saved" :add-hint="addAlertHint" />
           </ODescriptionItem>
           <ODescriptionItem
@@ -218,6 +218,7 @@ import AutoResolveSavedCorrections from "@/components/autoresolve/AutoResolveSav
 import AutoResolveSavedForm from "@/components/autoresolve/AutoResolveSavedForm.vue";
 import AutoResolveSavedStartsFrom from "@/components/autoresolve/AutoResolveSavedStartsFrom.vue";
 import AutoResolveStandingBanner from "@/components/autoresolve/AutoResolveStandingBanner.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { useOrgId } from "@/composables/query/useOrgId";
 import {
   autoresolveErrorMessage,
@@ -249,6 +250,7 @@ const SLACK = raw("Slack");
 const DATE_TIME = "MMM d, HH:mm";
 
 const { t } = useI18nTyped();
+const { isMobile } = useBreakpoint();
 const route = useRoute();
 const router = useRouter();
 const orgId = useOrgId();

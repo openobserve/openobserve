@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div class="bg-surface-chrome-deeper flex h-10 w-full shrink-0 flex-nowrap items-center">
     <!-- LEFT SIDE: Logo -->
     <div
-      class="flex shrink-0 items-center justify-start gap-1 ps-3 max-xl:min-w-0 max-xl:shrink max-md:ps-1.5 xl:flex-1 xl:basis-0"
+      class="flex shrink-0 items-center justify-start gap-1 ps-3 max-xl:min-w-0 max-xl:shrink max-md:ps-1.5 md:max-xl:max-w-[45%] md:max-xl:shrink-0 xl:flex-1 xl:basis-0"
     >
       <OButton
         v-if="!focusMode"
@@ -115,13 +115,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <img
               data-test="header-openobserve-logo"
               class="openobserve-logo block h-8 max-w-37.5 cursor-pointer transition-opacity duration-200 hover:opacity-80 max-md:h-6"
-              :src="
-                getImageURL(
-                  isDark
-                    ? 'images/common/openobserve_latest_dark_2.svg'
-                    : 'images/common/openobserve_latest_light_2.svg',
-                )
-              "
+              :src="logoSrc"
               :alt="raw('OpenObserve')"
             />
           </a>
@@ -134,13 +128,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <img
             data-test="header-openobserve-logo"
             class="openobserve-logo block h-8 max-w-37.5 cursor-pointer transition-opacity duration-200 hover:opacity-80 max-md:h-6"
-            :src="
-              getImageURL(
-                isDark
-                  ? 'images/common/openobserve_latest_dark_2.svg'
-                  : 'images/common/openobserve_latest_light_2.svg',
-              )
-            "
+            :src="logoSrc"
             :alt="raw('OpenObserve')"
           />
         </a>
@@ -156,12 +144,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <!-- A crowded header (wide custom logo, solution switcher) sheds the label, then the keycap, never the button. -->
     <div
-      class="@container/search flex min-w-14 flex-1 justify-center px-3 max-md:px-1 xl:w-66 xl:flex-none"
+      class="@container/search flex min-w-14 flex-1 justify-center px-3 max-md:min-w-9 max-md:px-0 xl:w-66 xl:flex-initial"
     >
       <OButton
         variant="field"
         size="xs"
-        class="w-full max-w-60 justify-start ps-1.5! pe-0.75! max-md:w-auto max-md:px-3! @max-[10rem]/search:w-auto @max-[6rem]/search:px-3!"
+        class="w-full max-w-60 justify-start ps-1.5! pe-0.75! max-md:w-auto max-md:px-2! @max-[10rem]/search:w-auto md:@max-[6rem]/search:px-3!"
         data-test="header-command-palette"
         @click="$emit('open-command-palette')"
       >
@@ -182,7 +170,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :class="
         inSupportSession
           ? 'min-w-0 shrink'
-          : 'shrink-0 max-xl:min-w-0 max-xl:shrink xl:flex-1 xl:basis-0'
+          : 'shrink-0 max-xl:min-w-0 max-xl:shrink md:max-xl:shrink-12 xl:flex-1 xl:basis-0'
       "
     >
       <!-- A root session puts its strip in the slot of Starter packs and the edition badge. -->
@@ -192,7 +180,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-else-if="packsWanted"
         :org="store.state.selectedOrganization.identifier"
       >
-        <StarterPackHeaderChip :key="store.state.selectedOrganization.identifier" class="me-1" />
+        <StarterPackHeaderChip
+          :key="store.state.selectedOrganization.identifier"
+          class="me-1 max-md:me-0"
+        />
       </StarterPackCatalogGate>
       <!-- SAMPLE DATA: stays visible while the org holds sample data -->
       <SampleDataHeaderChip class="me-2" />
@@ -265,7 +256,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="sm"
             />
           </template>
-          <span class="md:max-xl:truncate">{{ enterpriseButtonText }}</span>
+          <span
+            class="md:max-xl:truncate"
+            :class="securityAccess.canOpen.value ? 'md:max-lg:sr-only' : ''"
+            >{{ enterpriseButtonText }}</span
+          >
           <OTooltip :content="enterpriseButtonText" />
         </OButton>
 
@@ -747,7 +742,18 @@ export default defineComponent({
 
     const showLanguageSubmenu = ref(false);
     const languageListRef = ref<HTMLElement | null>(null);
-    const { lgUp } = useBreakpoint();
+    const { lgUp, isMobile } = useBreakpoint();
+    const logoSrc = computed(() =>
+      getImageURL(
+        isMobile.value
+          ? isDark.value
+            ? "openobserve_favicon_dark.ico"
+            : "images/common/openobserve_favicon.png"
+          : isDark.value
+            ? "images/common/openobserve_latest_dark_2.svg"
+            : "images/common/openobserve_latest_light_2.svg",
+      ),
+    );
 
     const languageItems = (): HTMLElement[] =>
       Array.from(
@@ -966,6 +972,7 @@ export default defineComponent({
       inSupportSession,
       securityAccess,
       isDark,
+      logoSrc,
       t,
       raw,
       getImageURL,

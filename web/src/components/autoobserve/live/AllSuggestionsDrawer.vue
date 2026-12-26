@@ -103,11 +103,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @pagination-change="(p) => (page = p.page)"
       >
         <template #cell-headline="{ row }">
-          <div class="py-1.5" :data-test="`autoobserve2-suggestions-row-${row.id}`">
-            <span class="text-text-heading block text-pretty">{{ row.headline }}</span>
+          <div class="py-1.5 max-md:min-w-46" :data-test="`autoobserve2-suggestions-row-${row.id}`">
+            <span class="text-text-heading block text-pretty wrap-anywhere">{{
+              row.headline
+            }}</span>
             <span
               v-if="row.note"
-              class="text-text-secondary mt-0.5 block text-xs leading-snug text-pretty"
+              class="text-text-secondary mt-0.5 block text-xs leading-snug text-pretty wrap-anywhere"
               :data-test="`autoobserve2-suggestions-note-${row.id}`"
               >{{ row.note }}</span
             >

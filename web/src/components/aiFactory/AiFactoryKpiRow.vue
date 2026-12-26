@@ -21,7 +21,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <div
-    class="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6"
+    class="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6 xl:@max-4xl/page:grid-cols-3"
     :aria-busy="loading"
     data-test="ai-factory-kpis"
   >

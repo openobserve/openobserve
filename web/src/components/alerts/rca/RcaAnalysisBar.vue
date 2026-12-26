@@ -15,8 +15,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <!-- One row at any width: the subtitle truncates first, then Ask and Re-analyze drop to icons,
-       then the run label truncates. -->
+  <!-- One row, except the report on phones, where the subtitle wraps below. When space runs out the
+       subtitle truncates first, then the side actions drop to icons, then the run label truncates. -->
   <div
     data-test="rca-analysis-bar"
     class="@container flex flex-nowrap items-center gap-2.5"
@@ -54,6 +54,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <span
       data-test="rca-analysis-subtitle"
       class="text-text-secondary min-w-0 flex-1 truncate text-xs"
+      :class="variant === 'report' ? 'max-md:order-last max-md:basis-full' : ''"
     >
       {{ subtitle }}
     </span>
@@ -70,7 +71,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :disabled="!hasReport"
           @click="$emit('copy-report')"
         >
-          {{ t("alerts.incidents.rcaCopy") }}
+          <span class="sr-only @2xl:not-sr-only">{{ t("alerts.incidents.rcaCopy") }}</span>
         </OButton>
         <OPopover
           :open="!!copyPreview"
@@ -116,7 +117,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :disabled="!hasReport"
           @click="$emit('download-report')"
         >
-          {{ t("alerts.incidents.rcaDownload") }}
+          <span class="sr-only @2xl:not-sr-only">{{ t("alerts.incidents.rcaDownload") }}</span>
         </OButton>
       </template>
       <OButton

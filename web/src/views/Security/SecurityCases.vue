@@ -2069,7 +2069,7 @@ onMounted(() => {
         </template>
         <template #toolbar>
           <div class="contents">
-            <div class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48">
+            <div class="min-w-0 flex-1 max-md:min-w-32 md:min-w-48">
               <OSearchInput
                 v-model="search"
                 class="w-full"
@@ -2078,7 +2078,7 @@ onMounted(() => {
                 data-test="security-cases-search"
               />
             </div>
-            <div class="w-40 shrink-0 max-md:w-full">
+            <div class="w-40 shrink-0 max-md:order-1 max-md:w-[calc(50%-0.25rem)]">
               <OSelect
                 :aria-label="t('siem.cases.filter.priority')"
                 :model-value="priorityFilter"
@@ -2093,7 +2093,7 @@ onMounted(() => {
                 "
               />
             </div>
-            <div class="w-56 shrink-0 max-md:w-full">
+            <div class="w-56 shrink-0 max-md:order-1 max-md:w-[calc(50%-0.25rem)]">
               <OSelect
                 :aria-label="t('siem.cases.filter.detection')"
                 :model-value="detectionFilter"
@@ -2109,7 +2109,7 @@ onMounted(() => {
                 "
               />
             </div>
-            <div class="w-48 shrink-0 max-md:w-full">
+            <div class="w-48 shrink-0 max-md:order-1 max-md:w-[calc(50%-0.25rem)]">
               <OSelect
                 :aria-label="t('siem.cases.filter.assignee')"
                 :model-value="assigneeFilter"
@@ -2126,11 +2126,11 @@ onMounted(() => {
               :model-value="showingClosed"
               :label="t('siem.cases.filter.showClosed')"
               size="sm"
-              class="shrink-0"
+              class="shrink-0 max-md:order-2"
               data-test="security-cases-show-closed"
               @update:model-value="toggleClosed"
             />
-            <div class="w-48 shrink-0 max-md:w-full">
+            <div class="w-48 shrink-0 max-md:order-1 max-md:w-[calc(50%-0.25rem)]">
               <OSearchInput
                 v-model="entityFilter"
                 class="w-full"
@@ -2139,7 +2139,9 @@ onMounted(() => {
                 data-test="security-cases-filter-entity"
               />
             </div>
-            <div class="flex items-center gap-2 max-md:order-last">
+            <div
+              class="flex min-w-0 items-center gap-2 max-lg:max-w-full max-lg:flex-wrap max-md:contents"
+            >
               <OStatStrip
                 compact-values
                 :items="stats"
@@ -2157,7 +2159,7 @@ onMounted(() => {
                 :loading="responseTotal.isPending.value"
                 selectable
                 :row="false"
-                class="border-border-default border-s ps-2"
+                class="border-border-default border-s ps-2 max-md:order-2! max-md:basis-auto! max-md:border-s-0 max-md:ps-0"
                 :selected-key="responseFilter"
                 data-test="security-cases-response-stats"
                 @select="onResponseTile"

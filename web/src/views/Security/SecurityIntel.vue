@@ -43,6 +43,7 @@ import SecurityIntelAddDialog from "@/components/security/SecurityIntelAddDialog
 import SecurityIntelImportDialog from "@/components/security/SecurityIntelImportDialog.vue";
 import SecurityNotices, { type SecurityNotice } from "@/components/security/SecurityNotices.vue";
 import SecurityAccessLock from "@/components/security/SecurityAccessLock.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { failedRequests, viewDenial } from "@/composables/useAccessStore";
 import threatIntel, {
   INTEL_READ_LIMIT,
@@ -916,6 +917,7 @@ watch(indicators, (list) => {
   if (found) openIndicator(found);
 });
 
+const { isMobile } = useBreakpoint();
 const showAdd = ref(false);
 const importMode = ref<"file" | "url" | null>(null);
 async function onSaved() {
@@ -943,6 +945,7 @@ async function onSaved() {
           </OToggleGroupItem>
         </OToggleGroup>
         <OButton
+          v-if="!isMobile"
           variant="outline"
           size="sm"
           icon-left="radar"
@@ -953,7 +956,7 @@ async function onSaved() {
         >
           {{ t("siem.intel.runSweep") }}
         </OButton>
-        <ODropdown>
+        <ODropdown v-if="!isMobile">
           <template #trigger>
             <OButton
               variant="outline"
@@ -996,6 +999,39 @@ async function onSaved() {
           <OTooltip v-else-if="!inventoryReady" :content="t('siem.intel.listsNotLoaded')" />
         </OButton>
       </div>
+    </template>
+    <template v-if="isMobile" #actions-overflow>
+      <OButton
+        variant="outline"
+        size="sm"
+        icon-left="radar"
+        :loading="sweep.running.value"
+        :disabled="!liveIndicators.length"
+        data-test="security-intel-run-sweep"
+        @click="runSweep"
+      >
+        {{ t("siem.intel.runSweep") }}
+      </OButton>
+      <OButton
+        variant="outline"
+        size="sm"
+        icon-left="file-import"
+        :disabled="!canAuthor || !inventoryReady"
+        data-test="security-intel-import-file-item"
+        @click="importMode = 'file'"
+      >
+        {{ t("siem.intel.importFile") }}
+      </OButton>
+      <OButton
+        variant="outline"
+        size="sm"
+        icon-left="link"
+        :disabled="!canAuthor || !inventoryReady"
+        data-test="security-intel-import-url-item"
+        @click="importMode = 'url'"
+      >
+        {{ t("siem.intel.importFeed") }}
+      </OButton>
     </template>
 
     <SecurityAccessLock
@@ -1109,14 +1145,14 @@ async function onSaved() {
         @row-click="(r: MatchRow) => openIndicator(r.match.indicator)"
       >
         <template #toolbar>
-          <div class="flex flex-1 items-center gap-2">
+          <div class="flex flex-1 flex-wrap items-center gap-2 max-md:contents">
             <OSearchInput
               v-model="search"
               :placeholder="t('siem.intel.search')"
-              class="max-w-80 flex-1"
+              class="max-w-80 min-w-32 flex-1"
               data-test="security-intel-search"
             />
-            <div class="w-44 shrink-0">
+            <div class="w-44 shrink-0 max-md:w-28">
               <OSelect
                 :aria-label="t('siem.aria.indicatorType')"
                 v-model="typeFilter"
@@ -1124,7 +1160,7 @@ async function onSaved() {
                 data-test="security-intel-type-filter"
               />
             </div>
-            <span v-if="sweep.lastRunAt.value" class="text-text-secondary text-xs">
+            <span v-if="sweep.lastRunAt.value" class="text-text-secondary text-xs max-md:order-1">
               {{
                 t(
                   "siem.intel.sweptAcross",
@@ -1258,14 +1294,14 @@ async function onSaved() {
         @row-click="(r: IndicatorRow) => openIndicator(r.indicator)"
       >
         <template #toolbar>
-          <div class="flex flex-1 items-center gap-2">
+          <div class="flex flex-1 flex-wrap items-center gap-2 max-md:contents">
             <OSearchInput
               v-model="search"
               :placeholder="t('siem.intel.search')"
-              class="max-w-80 flex-1"
+              class="max-w-80 min-w-32 flex-1"
               data-test="security-intel-indicator-search"
             />
-            <div class="w-44 shrink-0">
+            <div class="w-44 shrink-0 max-md:w-28">
               <OSelect
                 :aria-label="t('siem.aria.indicatorType')"
                 v-model="typeFilter"
@@ -1277,6 +1313,7 @@ async function onSaved() {
               :variant="expiryFilter ? 'outline-primary' : 'outline'"
               size="sm"
               icon-left="schedule"
+              class="max-md:order-1"
               data-test="security-intel-expiring-filter"
               @click="expiryFilter = !expiryFilter"
             >

@@ -45,6 +45,7 @@ defineProps<{
     <OEmptyState
       v-else
       size="block"
+      class="wrap-anywhere"
       :illustration="illustration"
       :variant="variant ?? 'neutral'"
       :title="title"

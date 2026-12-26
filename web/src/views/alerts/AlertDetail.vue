@@ -33,10 +33,14 @@
     :subtitle="unavailable ? raw('') : subtitle"
     :back="backTarget"
     title-data-test="alerts-alertdetail-title"
+    trail-below
     bleed
   >
     <template #title-trail>
-      <div v-if="!unavailable" class="flex items-center gap-2">
+      <div
+        v-if="!unavailable"
+        class="flex items-center gap-2 max-lg:flex-wrap @max-4xl/page:flex-wrap"
+      >
         <OTag
           v-if="isMultiAlert"
           variant="purple-soft"
@@ -128,8 +132,8 @@
         :title="t('alerts.runbook')"
         data-test="alerts-alertdetail-runbook"
       >
-        <!-- Icons only on a phone, so the header's actions stay on one row. -->
-        <span class="max-sm:hidden">{{ t("alerts.runbook") }}</span>
+        <!-- Icons only on a narrow page, so the header's actions leave the alert's name its room. -->
+        <span class="max-lg:sr-only @max-4xl/page:sr-only">{{ t("alerts.runbook") }}</span>
       </OButton>
       <OTooltip
         v-if="!unavailable && autoResolve.shown"
@@ -143,10 +147,13 @@
             icon-left="build"
             :disabled="!!triageBlocked"
             :aria-label="t('alerts.autoresolve.triage')"
+            class="max-lg:min-w-0! max-lg:px-3! @max-4xl/page:min-w-0! @max-4xl/page:px-3!"
             data-test="alerts-alertdetail-autoresolve-triage"
             @click="autoResolve.open(autoResolveRow, 'triage')"
           >
-            <span class="max-sm:hidden">{{ t("alerts.autoresolve.triage") }}</span>
+            <span class="max-lg:sr-only @max-4xl/page:sr-only">{{
+              t("alerts.autoresolve.triage")
+            }}</span>
           </OButton>
         </span>
       </OTooltip>
@@ -216,7 +223,7 @@
       />
     </OContent>
 
-    <div v-else class="flex h-full min-h-0 flex-col">
+    <div v-else class="flex h-full min-h-0 flex-col max-md:overflow-y-auto">
       <template v-if="isCompositeAlert">
         <OContent class="min-h-0 flex-1 overflow-y-auto py-4">
           <CompositeAlertDetail v-if="alert" :alert="alert" />
@@ -359,7 +366,11 @@
         </OContent>
 
         <!-- Every panel waits for the alert, so an empty box placed early would only be pushed down by the banner. -->
-        <OTabPanels v-if="alert" v-model="activeTab" class="min-h-0 flex-1">
+        <OTabPanels
+          v-if="alert"
+          v-model="activeTab"
+          class="min-h-0 flex-1 max-md:min-h-80 max-md:shrink-0"
+        >
           <OTabPanel v-if="isMultiAlert" name="groups" stretch>
             <AlertGroupsTable
               :groups="groupData?.list || []"

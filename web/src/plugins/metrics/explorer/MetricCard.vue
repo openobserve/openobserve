@@ -50,7 +50,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @click="$emit('open-detail', card)"
         >
           <!-- Cut in the middle: similar names differ at their end (_count, _sum, _total). -->
-          <span class="text-compact text-text-heading flex min-w-0 font-medium tracking-[0.02em]">
+          <span
+            class="text-compact text-text-heading flex min-w-0 overflow-hidden font-medium tracking-[0.02em]"
+          >
             <OTruncatedText v-if="!titleParts.tail" class="min-w-0">{{
               titleParts.head
             }}</OTruncatedText>
@@ -83,7 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div ref="headerCluster" class="flex shrink-0 flex-nowrap items-center">
         <span
           v-if="restInfo"
-          class="text-2xs text-text-secondary whitespace-nowrap"
+          class="text-2xs text-text-secondary whitespace-nowrap max-md:hidden"
           :title="restInfo"
           :data-test="`metrics-explorer-card-rest-info-${card.name}`"
           >{{ restInfo }}</span

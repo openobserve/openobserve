@@ -113,7 +113,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="mx-auto flex h-full max-w-[100rem] flex-col gap-5 px-4 pt-6 pb-6 @min-[60rem]:px-6"
         data-test="autoobserve2-coverage-page"
       >
-        <header class="flex flex-col gap-3">
+        <header
+          class="flex flex-col gap-3"
+          :class="{ 'max-lg:hidden @max-4xl/page:hidden': coverageHeadEmpty }"
+        >
           <div
             class="flex flex-col gap-4 @min-[60rem]:flex-row @min-[60rem]:items-end @min-[60rem]:justify-between @min-[60rem]:gap-8"
           >
@@ -135,7 +138,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <OTruncatedText
                   v-else
                   as="p"
-                  :lines="SENTENCE_BARS.length"
+                  :lines="isMobile ? 8 : SENTENCE_BARS.length"
                   class="text-text-body text-sm leading-relaxed text-pretty"
                 >
                   <template v-if="verdict">
@@ -166,7 +169,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   >
                   <OTruncatedText
                     v-if="ctaNote"
-                    :lines="2"
+                    :lines="isMobile ? 4 : 2"
                     class="text-text-secondary text-xs"
                     data-test="autoobserve2-coverage-cta-note"
                     >{{ ctaNote }}</OTruncatedText
@@ -198,8 +201,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
           </div>
         </header>
+        <!-- Must stay above the tab's own minimum height, or the page gets a second scroll box. -->
         <div
-          class="bg-surface-base border-border-subtle rounded-surface flex min-h-0 flex-1 overflow-hidden border shadow-xs"
+          class="bg-surface-base border-border-subtle rounded-surface flex min-h-0 flex-1 overflow-hidden border shadow-xs max-lg:min-h-152"
         >
           <AutoObserveCoverageTab
             :key="coverageKey"
@@ -271,6 +275,7 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import TopBar from "@/components/autoobserve/v2/TopBar.vue";
 import TopBarStatus from "@/components/autoobserve/v2/TopBarStatus.vue";
 import PageFooter from "@/components/autoobserve/v2/PageFooter.vue";
@@ -320,6 +325,7 @@ const { t, locale } = useI18nTyped();
 const store = useStore();
 const route = useRoute();
 const router = useRouter();
+const { isMobile } = useBreakpoint();
 const liveData = useLiveAutoObserve({ active: () => route.query.page !== "activity" });
 const pagedSettled = ref(false);
 
@@ -381,6 +387,9 @@ const coverageSentence = computed(() => {
   ];
   return raw(parts.filter(Boolean).join(" "));
 });
+const coverageHeadEmpty = computed(
+  () => !liveData.coverageSkeleton.value && !verdict.value && !coverageSentence.value,
+);
 
 // A full page lives in the URL, so reload and browser Back/Forward land on it.
 const PAGES = ["coverage", "activity", "issues"] as const;

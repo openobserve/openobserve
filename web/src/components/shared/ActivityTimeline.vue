@@ -240,7 +240,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="rounded-default bg-surface-base border-border-default overflow-hidden border transition-shadow hover:shadow-md"
                     >
                       <div
-                        class="bg-surface-subtle border-b-border-default flex items-center gap-2 border-b px-3 py-1.5"
+                        class="bg-surface-subtle border-b-border-default flex flex-wrap items-center gap-x-2 border-b px-3 py-1.5"
                       >
                         <span class="text-sm font-semibold" :class="'text-text-body'">
                           {{ getUserId(row.event) }}

@@ -172,7 +172,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <div
-          class="hidden basis-full"
+          class="hidden basis-full max-md:hidden!"
           :class="spanControlsShown ? '@max-[64rem]/results:block' : '@max-[58rem]/results:block'"
           aria-hidden="true"
           data-test="traces-search-result-header-break"
@@ -191,7 +191,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <div
-          class="me-1 flex min-w-0 items-center justify-end"
+          class="me-1 flex min-w-0 items-center justify-end max-md:min-w-20"
           :class="
             spanControlsShown
               ? '@max-[64rem]/results:flex-1 @min-[64rem]/results:min-w-33'

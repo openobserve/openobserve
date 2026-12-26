@@ -1,6 +1,6 @@
 <template>
   <aside
-    class="eval-form-page__side eval-form-page__side--test border-border-default max-[68.75rem]:border-border-default border-s p-0 max-[68.75rem]:border-s-0 max-[68.75rem]:border-t"
+    class="eval-form-page__side eval-form-page__side--test border-border-default max-[68.75rem]:border-border-default @max-4xl/page:border-border-default border-s p-0 max-[68.75rem]:border-s-0 max-[68.75rem]:border-t @max-4xl/page:border-s-0 @max-4xl/page:border-t"
   >
     <section class="eval-test-panel p-page-edge min-h-full">
       <OFormSection

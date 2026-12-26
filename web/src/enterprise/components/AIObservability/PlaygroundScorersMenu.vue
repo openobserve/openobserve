@@ -28,7 +28,7 @@
       </OButton>
     </template>
 
-    <div class="flex w-100 flex-col gap-2 p-2" data-test="ai-playground-scorers-menu">
+    <div class="flex w-100 max-w-full flex-col gap-2 p-2" data-test="ai-playground-scorers-menu">
       <span class="text-text-secondary text-2xs font-semibold uppercase">
         {{ t("aiObservability.playground.scorersLatest") }}
       </span>

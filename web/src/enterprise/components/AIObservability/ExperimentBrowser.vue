@@ -4,8 +4,8 @@
   <section class="space-y-4" data-test="ai-experiment-browser">
     <div v-if="!compact" class="flex flex-wrap items-center gap-2">
       <!-- Filters share one wrapping cluster whose search absorbs the slack, so the selects never strand on a row of their own. -->
-      <div class="flex min-w-0 flex-1 basis-96 flex-wrap items-center gap-2">
-        <div class="w-44 shrink-0">
+      <div class="flex min-w-0 flex-1 basis-96 flex-wrap items-center gap-2 max-md:basis-full">
+        <div class="w-44 shrink-0 max-md:min-w-35 max-md:flex-1">
           <OSelect
             v-model="datasetFilter"
             :aria-label="t('aiObservability.experiments.datasetFilter')"
@@ -15,7 +15,7 @@
             data-test="ai-experiment-dataset-filter"
           />
         </div>
-        <div class="w-44 shrink-0">
+        <div class="w-44 shrink-0 max-md:min-w-35 max-md:flex-1">
           <OSelect
             :model-value="groupBy"
             :label="t('experimentsAtScale.groupBy')"
@@ -25,7 +25,7 @@
             @update:model-value="(value: unknown) => (groupBy = parseGroupBy(value))"
           />
         </div>
-        <div class="w-44 shrink-0">
+        <div class="w-44 shrink-0 max-md:min-w-35 max-md:flex-1">
           <OSelect
             :model-value="groupSort"
             :label="t('experimentsAtScale.sort')"
@@ -37,7 +37,7 @@
         </div>
         <OInput
           v-model="nameSearch"
-          class="min-w-40 flex-1 basis-48"
+          class="min-w-40 flex-1 basis-48 max-md:basis-full"
           clearable
           :aria-label="t('aiObservability.experiments.nameSearch')"
           :placeholder="t('aiObservability.experiments.nameSearchPlaceholder')"

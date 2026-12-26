@@ -66,20 +66,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-else
         v-model="splitPct"
         :limits="[40, 70]"
-        separator-class="field-list-separator"
-        class="h-full"
+        separator-class="field-list-separator max-md:hidden"
+        before-class="max-md:w-full! max-md:h-auto!"
+        after-class="max-md:w-full! max-md:h-auto! max-md:flex-none"
+        class="h-full max-md:flex-col max-md:overflow-y-auto"
       >
         <template #before>
-          <div ref="configPaneRef" class="flex h-full min-h-0 flex-col overflow-y-auto px-6 py-5">
+          <div
+            ref="configPaneRef"
+            class="flex h-full min-h-0 flex-col overflow-y-auto px-6 py-5 max-md:h-auto max-md:overflow-visible max-md:px-3 max-md:py-3"
+          >
             <!-- Public URL -->
             <div class="rounded-surface bg-surface-subtle mb-6 flex flex-col gap-2 p-3">
               <span class="text-text-label text-xs font-medium">{{
                 t("statusPages.publicUrl")
               }}</span>
-              <div class="flex items-center gap-2">
-                <OTruncatedText class="text-text-body flex-1 font-mono text-xs">{{
-                  publicUrl
-                }}</OTruncatedText>
+              <div class="flex items-center gap-2 @max-4xl/page:flex-wrap">
+                <OTruncatedText
+                  class="text-text-body flex-1 font-mono text-xs @max-4xl/page:basis-full"
+                  >{{ publicUrl }}</OTruncatedText
+                >
                 <OButton
                   variant="outline"
                   size="sm"
@@ -117,7 +123,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                   <!-- Logo, favicon and accent colour are one branding decision, so they share a grid. -->
                   <div
-                    class="grid grid-cols-1 items-start gap-x-6 gap-y-5 sm:grid-cols-2"
+                    class="grid grid-cols-1 items-start gap-x-6 gap-y-5 @4xl/page:grid-cols-2"
                     data-test="status-page-branding-row"
                   >
                     <StatusPageImageField
@@ -207,7 +213,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
               <!-- Display toggles -->
               <OFormSection :title="t('statusPages.sections.display')">
-                <div class="grid grid-cols-2 items-start gap-x-6 gap-y-5">
+                <div class="grid grid-cols-1 items-start gap-x-6 gap-y-5 @4xl/page:grid-cols-2">
                   <OFormSwitch
                     name="show_uptime_percent"
                     :label="t('statusPages.fields.showUptimePercent')"
@@ -314,7 +320,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
 
         <template #after>
-          <div class="bg-surface-subtle h-full min-h-0 overflow-hidden p-5">
+          <div
+            class="bg-surface-subtle h-full min-h-0 overflow-hidden p-5 max-md:h-auto max-md:p-3"
+          >
             <StatusPagePreview
               :name="previewValues.name"
               :brand-name="previewValues.brand_name"

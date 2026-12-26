@@ -249,7 +249,7 @@ const columns = computed<OTableColumnDef<McpAdminRow>[]>(() => [
           :debounce="300"
           clearable
           :placeholder="t('mcpOAuth.admin.search')"
-          class="min-w-0 flex-1 max-md:min-w-40"
+          class="min-w-0 flex-1 max-md:min-w-32"
           data-test="mcp-admin-search"
         >
           <template #icon-left>

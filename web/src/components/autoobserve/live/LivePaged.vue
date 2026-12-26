@@ -57,6 +57,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OToggleGroup
         :model-value="priority"
         :aria-label="t('autoobserve2.recent.priorityLabel')"
+        mobile-dropdown
         data-test="autoobserve2-paged-priority"
         @update:model-value="(v) => v && selectPriority(v as HomePriority)"
       >
@@ -280,8 +281,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="text-text-secondary border-border-subtle flex flex-wrap items-center gap-x-2 gap-y-1 border-t px-5 py-3 text-sm sm:px-6"
         data-test="autoobserve2-paged-cantsee"
       >
-        <OIcon name="visibility-off" size="sm" class="shrink-0" />
-        <span class="min-w-0">{{ cantSee }}</span>
+        <span class="flex min-w-0 items-start gap-2">
+          <OIcon name="visibility-off" size="sm" class="mt-0.5 shrink-0" />
+          <span class="min-w-0 wrap-anywhere">{{ cantSee }}</span>
+        </span>
         <OButton
           variant="ghost-primary"
           size="xs"

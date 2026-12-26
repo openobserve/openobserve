@@ -85,6 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :loading="patternsQuery.isPending.value"
           :error="patternsQuery.isError.value ? t('telemetryAdvisor.patterns.loadFailed') : null"
           :selected-ids="selectedKey ? [selectedKey] : []"
+          :row-actions="isMobile ? rowActions : undefined"
           data-test="telemetry-advisor-patterns-table"
           @row-click="(row: PatternView) => open(row)"
           @update:expanded-ids="onExpand"
@@ -106,7 +107,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </span>
           </template>
           <template #cell-estimate="{ row }">{{ estimate(row) }}</template>
-          <template #cell-actions="{ row }">
+          <template v-if="!isMobile" #cell-actions="{ row }">
             <OButton
               variant="ghost"
               size="icon-sm"
@@ -130,7 +131,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
           <template #expansion="{ row }">
             <section
-              class="flex flex-col gap-2 px-4 py-3"
+              class="flex flex-col gap-2 px-4 py-3 @max-4xl/page:sticky @max-4xl/page:start-0 @max-4xl/page:w-[calc(100cqw-1.625rem)]"
               data-test="telemetry-advisor-patterns-detail"
             >
               <OText
@@ -212,7 +213,7 @@ import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useQuery } from "@tanstack/vue-query";
 import OTable from "@/lib/core/Table/OTable.vue";
-import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
+import type { OTableColumnDef, OTableRowAction } from "@/lib/core/Table/OTable.types";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -221,6 +222,7 @@ import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { formatCount, formatOrgTime } from "@/utils/formatters";
@@ -241,6 +243,7 @@ const props = defineProps<{ stream: string }>();
 const { t } = useI18nTyped();
 const router = useRouter();
 const orgId = useOrgId();
+const { isMobile } = useBreakpoint();
 const patternsQuery = useQuery(() =>
   Object.assign(advisorPatternsQuery(orgId.value, props.stream), { enabled: !!orgId.value }),
 );
@@ -348,6 +351,23 @@ const refresh = () => {
 
 const openLogs = (row: PatternView) =>
   router.push(logsLocation(orgId.value, props.stream, row.logs_filter, PATTERN_DAYS));
+
+const rowActions = computed<OTableRowAction<PatternView>[]>(() => [
+  {
+    id: "drop",
+    label: t("telemetryAdvisor.actions.drop"),
+    icon: "block",
+    dataTest: (row) => `telemetry-advisor-patterns-drop-${row.pattern_key}`,
+    onSelect: (row) => openDrop(row.target, row.template),
+  },
+  {
+    id: "logs",
+    label: t("telemetryAdvisor.values.viewRecords"),
+    icon: "search",
+    dataTest: (row) => `telemetry-advisor-patterns-logs-${row.pattern_key}`,
+    onSelect: (row) => openLogs(row),
+  },
+]);
 
 const columns = computed<OTableColumnDef<PatternView>[]>(() => [
   { id: "template", header: t("telemetryAdvisor.columns.template"), size: 480 },

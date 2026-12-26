@@ -47,8 +47,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         table-id="model-pricing-unpriced"
       >
         <template #toolbar>
-          <div class="flex flex-1 flex-wrap items-center gap-2">
-            <div class="w-64" data-test="model-pricing-unpriced-stream-select">
+          <div class="flex flex-1 flex-wrap items-center gap-2 max-md:contents">
+            <div
+              class="w-64 max-md:w-auto max-md:min-w-32 max-md:flex-1"
+              data-test="model-pricing-unpriced-stream-select"
+            >
               <OSelect
                 :model-value="stream"
                 :label="t('modelPricing.unpriced.streamLabel')"
@@ -68,7 +71,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OBadge>
             <OSearchInput
               v-model="search"
-              class="min-w-48 flex-1"
+              class="min-w-48 flex-1 max-md:min-w-32"
               :placeholder="t('modelPricing.searchPlaceholder')"
               data-test="model-pricing-unpriced-search-input"
             />

@@ -38,6 +38,12 @@ vi.mock("@/services/llm-queues.service", () => ({
   },
 }));
 
+const mobile = vi.hoisted(() => ({ value: false }));
+vi.mock("@/composables/useBreakpoint", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/useBreakpoint")>();
+  return { default: () => ({ ...actual.default(), isMobile: mobile }) };
+});
+
 vi.mock("@/services/llm-datasets.service", () => ({ default: { list: vi.fn() } }));
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: vi.fn() }));
 
@@ -129,6 +135,32 @@ beforeEach(() => {
 });
 
 describe("QueueWorkbenchPage item navigator", () => {
+  it("starts closed on a phone, where it would cover the item under review", async () => {
+    mockListItems.mockResolvedValue([item({ id: "a", refId: "trace-a" })]);
+    mobile.value = true;
+    const phone = await mountPage();
+    mobile.value = false;
+    expect(phone.find('[data-test="ai-queue-workbench-nav-item-0"]').exists()).toBe(false);
+    const desktop = await mountPage();
+    expect(desktop.find('[data-test="ai-queue-workbench-nav-item-0"]').exists()).toBe(true);
+  });
+
+  it("closes on a phone once an item is picked, and stays open on a desktop", async () => {
+    mockListItems.mockResolvedValue([item({ id: "a" }), item({ id: "b" })]);
+    const pickSecond = async (phone: boolean) => {
+      mobile.value = phone;
+      const wrapper = await mountPage();
+      (wrapper.vm as any).$.setupState.navCollapsed = false;
+      await flushPromises();
+      await wrapper.find('[data-test="ai-queue-workbench-nav-item-1"]').trigger("click");
+      await flushPromises();
+      mobile.value = false;
+      return wrapper.find('[data-test="ai-queue-workbench-nav-item-1"]').exists();
+    };
+    expect(await pickSecond(true)).toBe(false);
+    expect(await pickSecond(false)).toBe(true);
+  });
+
   it("leads with the input preview and demotes the target id", async () => {
     mockListItems.mockResolvedValue([
       item({ id: "a", refId: "trace-a", inputPreview: "How do I rotate keys?" }),

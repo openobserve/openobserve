@@ -35,7 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @row-click="(row: RuleView) => openEffect(row)"
     >
       <template #toolbar>
-        <div class="min-w-0 flex-1 max-md:min-w-40">
+        <div class="min-w-0 flex-1 max-md:min-w-32">
           <OSearchInput
             v-if="showRows"
             v-model="search"
@@ -60,7 +60,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ t(`telemetryAdvisor.applied.kind.${row.kind}`) }}
       </template>
       <template #cell-stream="{ row }">
-        <span class="inline-flex min-w-0 items-center gap-1.5">
+        <span class="inline-flex max-w-full min-w-0 items-center gap-1.5">
           <span class="text-text-body truncate">{{ row.stream_name }}</span>
           <OTag
             v-if="row.stream_deleted"

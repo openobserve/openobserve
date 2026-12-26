@@ -18,13 +18,13 @@
         <span class="ms-0.5 me-0.5 flex items-center">:</span>
         <div
           data-test="promql-builder-options-axis-container"
-          class="mx-1.25 my-0.5 flex flex-wrap items-center gap-2"
+          class="mx-1.25 my-0.5 flex min-w-0 flex-1 flex-wrap items-center gap-2"
         >
           <!-- Legend -->
           <div
             v-if="!queryTypeOnly"
             data-test="promql-builder-options-field-wrapper"
-            class="ms-2.5 flex flex-row items-center gap-2 max-md:ms-0 max-md:w-full"
+            class="ms-2.5 flex max-w-full min-w-0 flex-row items-center gap-2 max-md:ms-0 max-md:w-full"
           >
             <span
               data-test="promql-builder-options-field-label"
@@ -33,7 +33,7 @@
             >
             <div
               data-test="promql-builder-options-field-input-wrapper"
-              class="relative inline-block max-md:min-w-0 max-md:flex-1"
+              class="relative w-65 min-w-0 max-md:flex-1"
             >
               <OCombobox
                 v-model="
@@ -45,8 +45,6 @@
                 search-regex="(?:{([^}]*)(?:{.*})*$|([a-zA-Z-_]+)$)"
                 data-test="dashboard-promql-builder-legend"
                 :value-replace-fn="selectPromQlNameOption"
-                class="max-md:w-full!"
-                style="width: 16.25rem"
               />
               <OIcon
                 name="info"
@@ -71,7 +69,7 @@
           <div
             v-if="!queryTypeOnly"
             data-test="promql-builder-options-field-wrapper"
-            class="ms-2.5 flex flex-row items-center gap-2 max-md:ms-0"
+            class="ms-2.5 flex max-w-full min-w-0 flex-row items-center gap-2 max-md:ms-0"
           >
             <span
               data-test="promql-builder-options-field-label"
@@ -79,6 +77,7 @@
               >{{ t("dashboard.stepValue") }}</span
             >
             <OInput
+              class="min-w-0 shrink"
               v-model="
                 dashboardPanelDataModel.data.queries[
                   dashboardPanelDataModel.layout.currentQueryIndex

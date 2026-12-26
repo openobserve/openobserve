@@ -237,11 +237,13 @@
             :key="score.key"
             class="border-border-default rounded-default border p-3"
           >
-            <div class="flex items-center justify-between gap-3">
+            <div class="flex items-center justify-between gap-3 max-md:flex-wrap max-md:gap-y-2">
               <OTruncatedText as="div" class="text-text-heading text-xs font-semibold">
                 {{ raw(score.dimension) }}
               </OTruncatedText>
-              <div class="flex shrink-0 items-center gap-2">
+              <div
+                class="flex shrink-0 items-center gap-2 max-md:ms-auto max-md:max-w-full max-md:flex-wrap max-md:justify-end"
+              >
                 <OTag variant="default-soft" shape="rounded" class="tabular-nums">
                   {{ raw(score.value) }}
                 </OTag>

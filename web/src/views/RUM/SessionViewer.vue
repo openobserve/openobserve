@@ -40,62 +40,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
       </span>
     </template>
-    <template v-if="!sessionNotFound" #subtitle>
-      <div
-        class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
-        data-test="session-viewer-subtitle"
-      >
-        <div class="flex min-w-0 items-center gap-1.5 text-xs">
-          <OIcon name="language" size="sm" />
-          <OTruncatedText>{{ sessionDetails.ip }}</OTruncatedText>
-        </div>
-        <div class="flex min-w-0 items-center gap-1.5 text-xs">
-          <OIcon name="calendar-month" size="sm" />
-          <OTruncatedText>{{ sessionDetails.date }}</OTruncatedText>
-        </div>
-        <div
-          v-if="sessionDetails.duration"
-          class="flex min-w-0 items-center gap-1.5 text-xs"
-          data-test="session-viewer-duration"
-        >
-          <OIcon name="access-time" size="sm" />
-          <OTruncatedText>{{ sessionDetails.duration }}</OTruncatedText>
-        </div>
-        <div class="flex min-w-0 items-center gap-1.5 text-xs">
-          <OIcon name="person" size="sm" />
-          <OTruncatedText>{{
-            sessionDetails.user_label || t("common.unknownUser")
-          }}</OTruncatedText>
-        </div>
-        <div class="flex min-w-0 items-center gap-1.5 text-xs">
-          <OIcon name="location-on" size="sm" />
-          <OTruncatedText>{{ sessionDetails.city }}, {{ sessionDetails.country }}</OTruncatedText>
-        </div>
-        <div class="flex min-w-0 items-center gap-1.5 text-xs">
-          <OIcon name="settings" size="sm" />
-          <OTruncatedText data-test="session-viewer-browser-os">{{ browserOs }}</OTruncatedText>
-        </div>
-        <div
-          v-if="frustrationCount > 0"
-          class="flex items-center truncate text-xs"
-          :title="
-            t('rum.frustrationSignalsDetected', { count: frustrationCount }, frustrationCount)
-          "
-          data-test="session-viewer-frustration-summary"
-        >
-          <OIcon
-            name="sentiment-very-dissatisfied"
-            size="sm"
-            class="text-severity-warning-color pe-1"
-            data-test="frustration-summary-icon"
-          />
-          <span
-            class="text-severity-warning-color font-semibold"
-            data-test="frustration-summary-text"
-            >{{ t("rum.frustration", { count: frustrationCount }, frustrationCount) }}</span
-          >
-        </div>
-      </div>
+    <template v-if="!sessionNotFound && !factsBelowHeader" #subtitle>
+      <SessionFacts
+        class="w-full"
+        :details="sessionDetails"
+        :browser-os="browserOs"
+        :frustration-count="frustrationCount"
+      />
     </template>
     <template v-if="!sessionNotFound" #actions>
       <SessionCrossLinks
@@ -111,7 +62,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="session-viewer-view-heatmap-btn"
         @click="openSessionHeatmap(String(getSessionId), viewerStartUs)"
       >
-        {{ t("rum.heatmap.viewHeatmap") }}
+        <span class="max-md:sr-only">{{ t("rum.heatmap.viewHeatmap") }}</span>
         <OTooltip :content="t('rum.heatmap.viewHeatmapTip')" side="bottom" />
       </OButton>
       <ShareButton
@@ -121,6 +72,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         size="icon-toolbar"
       />
     </template>
+    <SessionFacts
+      v-if="!sessionNotFound && factsBelowHeader"
+      class="px-page-edge border-border-default flex-wrap border-b py-1.5"
+      :details="sessionDetails"
+      :browser-os="browserOs"
+      :frustration-count="frustrationCount"
+    />
     <OBanner
       v-if="analyticsContext && !sessionNotFound"
       variant="info"
@@ -182,12 +140,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
     <div
       v-else
+      ref="viewerRef"
       class="bg-card-glass-bg flex h-[calc(100%-3.125)]! min-h-0 w-full flex-1 overflow-hidden"
     >
       <OSplitter
-        v-model="splitterSize"
-        :limits="SPLITTER_LIMITS"
-        unit="px"
+        :model-value="isMobile ? STACKED_PLAYER_PERCENT : Math.min(splitterSize, splitterLimits[1])"
+        :limits="splitterLimits"
+        :unit="isMobile ? '%' : 'px'"
+        :horizontal="isMobile"
+        :disable="isMobile"
+        @update:model-value="splitterSize = $event"
         class="h-full w-full"
         separatorClass="bg-card-glass-border w-px! hover:bg-theme-accent"
       >
@@ -254,6 +216,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :watermark="replayWatermark"
               :anchor-moved-for-tabs="anchorMovedForTabs"
               :view-ends="replayViewEnds"
+              :fill-height="isMobile"
               class="min-h-0 flex-1"
               @ready="handlePlayerReady"
               @seek-request="requestSeek"
@@ -308,16 +271,18 @@ import EventDetailDrawer from "@/components/rum/EventDetailDrawer.vue";
 import { cloneDeep } from "lodash-es";
 import { computed, onBeforeMount, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
-import { watchDebounced } from "@vueuse/core";
+import { useElementSize, watchDebounced } from "@vueuse/core";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import searchService from "@/services/search";
+import useBreakpoint from "@/composables/useBreakpoint";
+import { useMainWidth } from "@/composables/useMainWidth";
+import useNarrowPage from "@/composables/useNarrowPage";
 import useQuery from "@/composables/useQuery";
 import useSessionsReplay, {
   createEmptySessionReplaySelection,
 } from "@/composables/useSessionReplay";
 import usePerformance from "@/composables/rum/usePerformance";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -332,6 +297,7 @@ import { sessionEventsProbeSql, type StepKind } from "@/utils/rum/productAnalyti
 import { MAX_KEY_LENGTH } from "@/utils/rum/productAnalyticsModel";
 import ShareButton from "@/components/common/ShareButton.vue";
 import SessionCrossLinks from "@/components/rum/SessionCrossLinks.vue";
+import SessionFacts from "@/components/rum/SessionFacts.vue";
 import useRum from "@/composables/rum/useRum";
 import useSessionHeatmap from "@/composables/rum/useSessionHeatmap";
 import analytics from "@/services/product_analytics";
@@ -583,6 +549,11 @@ const mobilePlayerRef = ref<any>(null);
 const SPLITTER_STORAGE_KEY = "o2.rum.sessionReplay.splitterWidth";
 const SPLITTER_LIMITS: [number, number] = [200, 1400];
 const SPLITTER_DEFAULT = 600;
+// Room the event list keeps beside the player: its tabs and filters on a narrow page, a grip elsewhere.
+const EVENTS_MIN_NARROW_PX = 320;
+const EVENTS_MIN_PX = 200;
+const STACKED_PLAYER_PERCENT = 50;
+const FACTS_IN_HEADER_MIN_PX = 1100;
 
 // Storage can throw (private mode); the default width is a fine fallback.
 function readSplitterWidth(): number {
@@ -596,6 +567,20 @@ function readSplitterWidth(): number {
 }
 
 const splitterSize = ref(readSplitterWidth());
+const { isMobile } = useBreakpoint();
+const narrowPage = useNarrowPage();
+const mainWidth = useMainWidth();
+const viewerRef = ref<HTMLElement | null>(null);
+const { width: viewerWidth } = useElementSize(viewerRef);
+// A width saved on a wide screen must not push the event list off a smaller one.
+const splitterLimits = computed<[number, number]>(() => {
+  if (isMobile.value || !viewerWidth.value) return SPLITTER_LIMITS;
+  const room = viewerWidth.value - (narrowPage.value ? EVENTS_MIN_NARROW_PX : EVENTS_MIN_PX);
+  return [SPLITTER_LIMITS[0], Math.min(SPLITTER_LIMITS[1], Math.max(SPLITTER_LIMITS[0], room))];
+});
+const factsBelowHeader = computed(
+  () => isMobile.value || (mainWidth.value > 0 && mainWidth.value < FACTS_IN_HEADER_MIN_PX),
+);
 
 // OSplitter emits on every drag frame and has no drag-end event, so writes are debounced.
 watchDebounced(

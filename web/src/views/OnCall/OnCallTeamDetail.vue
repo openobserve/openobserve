@@ -5,6 +5,7 @@
     :subtitle="subtitle"
     icon="group-work"
     title-overflow="visible"
+    trail-below
     tabs-below
     :back="{
       label: t('oncall.backToTeams'),

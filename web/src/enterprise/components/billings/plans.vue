@@ -100,7 +100,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         v-else
         id="billing-plans"
-        class="grid grid-cols-2 gap-x-3 max-lg:grid-cols-1 max-lg:gap-y-3"
+        class="grid grid-cols-2 gap-x-3 max-lg:grid-cols-1 max-lg:gap-y-3 @max-4xl/page:grid-cols-1"
       >
         <ProPlan
           :planType="planType"

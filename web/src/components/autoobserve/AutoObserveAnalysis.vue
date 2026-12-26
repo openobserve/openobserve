@@ -33,7 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :label="t('autoobserve.analysis.unconfirmed')"
           />
         </template>
-        <p class="text-text-heading text-lg leading-snug font-semibold">
+        <p class="text-text-heading text-lg leading-snug font-semibold wrap-anywhere">
           {{ issue.analysis.verdict }}
         </p>
         <AoConfidenceMeter
@@ -65,8 +65,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             variant="default-soft"
             shape="rounded"
             size="sm"
-            :label="raw(svc)"
-          />
+            class="max-w-full"
+          >
+            <OTruncatedText>{{ raw(svc) }}</OTruncatedText>
+          </OTag>
         </div>
         <slot name="verdict-actions" />
       </DrawerSection>
@@ -103,12 +105,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </span>
               <div class="flex min-w-0 flex-1 flex-col gap-0.5">
                 <div class="flex flex-wrap items-baseline gap-x-2">
-                  <span class="text-text-heading text-sm font-medium">{{ h.name }}</span>
+                  <span class="text-text-heading min-w-0 text-sm font-medium wrap-anywhere">{{
+                    h.name
+                  }}</span>
                   <span class="text-xs font-medium" :class="VERDICT[h.verdict].ink">{{
                     t(`autoobserve.analysis.verdicts.${h.verdict}`)
                   }}</span>
                 </div>
-                <p class="text-xs" :class="VERDICT[h.verdict].reason">{{ h.reason }}</p>
+                <p class="text-xs wrap-anywhere" :class="VERDICT[h.verdict].reason">
+                  {{ h.reason }}
+                </p>
               </div>
             </li>
           </ul>
@@ -260,7 +266,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div class="flex min-w-0 flex-1 flex-col gap-0.5">
                 <div class="flex min-h-6 items-center gap-2">
                   <OIcon :name="KIND_ICON[step.kind]" size="xs" class="text-text-secondary" />
-                  <span class="text-text-heading text-sm font-medium">{{ step.title }}</span>
+                  <span class="text-text-heading min-w-0 text-sm font-medium wrap-anywhere">{{
+                    step.title
+                  }}</span>
                   <span v-if="step.at" class="text-text-secondary text-xs tabular-nums">{{
                     step.at
                   }}</span>
@@ -309,7 +317,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OButton>
           </div>
         </template>
-        <p class="text-text-heading text-sm">{{ issue.nextStep }}</p>
+        <p class="text-text-heading text-sm wrap-anywhere">{{ issue.nextStep }}</p>
       </DrawerSection>
     </section>
 
@@ -338,6 +346,7 @@ import { computed, ref, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";

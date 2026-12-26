@@ -33,6 +33,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import type { SelectModelValue, SelectOption } from "@/lib/forms/Select/OSelect.types";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
+import useNarrowPage from "@/composables/useNarrowPage";
 import {
   previewOrgAccessMutation,
   putOrgAccessMutation,
@@ -64,6 +65,7 @@ const props = defineProps<{ installation: InstallationView }>();
 
 const { t } = useI18nTyped();
 const store = useStore();
+const isNarrow = useNarrowPage();
 // This card renders only in the meta org, which is always served.
 const org = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
 const team = computed(() => props.installation.team_name);
@@ -166,7 +168,12 @@ const rows = computed<AccessRow[]>(() => {
 });
 
 const columns = computed<OTableColumnDef<AccessRow>[]>(() => [
-  { id: "org", header: t("slackApp.orgAccess.columnOrg"), accessorKey: "org_name", size: 90 },
+  {
+    id: "org",
+    header: t("slackApp.orgAccess.columnOrg"),
+    accessorKey: "org_name",
+    size: isNarrow.value ? 150 : 90,
+  },
   { id: "added", header: t("slackApp.orgAccess.columnAdded"), meta: { flex: true } },
   {
     id: "channel_defaults",
@@ -294,7 +301,7 @@ const otherAppOrgs = (orgIds: readonly string[]): string => orgIds.join(", ");
 
       <div
         v-else
-        class="grid grid-cols-[minmax(0,9fr)_minmax(0,11fr)] items-start gap-6 max-lg:grid-cols-1"
+        class="grid grid-cols-[minmax(0,9fr)_minmax(0,11fr)] items-start gap-6 @max-5xl/page:grid-cols-1"
       >
         <OSelect
           :model-value="picked"

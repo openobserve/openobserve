@@ -21,7 +21,7 @@
         <span data-test="scorer-form-title">{{ titleText }}</span>
       </template>
       <div
-        class="grid min-h-0 flex-1 grid-cols-[minmax(0,1.6fr)_minmax(20rem,0.9fr)] gap-0 overflow-hidden max-[68.75rem]:grid-cols-1"
+        class="grid min-h-0 flex-1 grid-cols-[minmax(0,1.6fr)_minmax(20rem,0.9fr)] gap-0 overflow-hidden max-[68.75rem]:auto-rows-max max-[68.75rem]:grid-cols-1 max-[68.75rem]:overflow-y-auto @max-4xl/page:auto-rows-max @max-4xl/page:grid-cols-1 @max-4xl/page:overflow-y-auto max-[68.75rem]:[&>*]:overflow-visible @max-4xl/page:[&>*]:overflow-visible"
       >
         <!-- Plain scroll column, no card chrome: the sections inside are the
            cards now, so a bordered wrapper would frame them twice. Matches

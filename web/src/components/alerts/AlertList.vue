@@ -161,34 +161,42 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <template #toolbar>
                 <!-- Children of the toolbar row, so the chips can wrap below them; label queries read the table column. -->
                 <div class="contents">
-                  <OToggleGroup
-                    mobile-dropdown
-                    :model-value="activeTab"
-                    data-test="alert-list-tabs"
-                    @update:model-value="(v) => onAlertTabChange(v as string)"
+                  <div
+                    class="flex shrink-0 md:contents"
+                    :class="availableTags.length ? 'max-md:order-1' : ''"
                   >
-                    <template v-for="tab in alertTabs" :key="tab.value">
-                      <OToggleGroupItem
-                        :value="tab.value"
-                        size="sm"
-                        :icon-left="tab.icon"
-                        :icon-right="tab.locked ? 'lock' : undefined"
-                        :tooltip="tab.locked ? anomalyLockedReason : undefined"
-                        :title="lgUp || tab.locked ? undefined : tab.label"
-                        :aria-label="tab.label"
-                        :data-test="`alert-list-tab-${tab.value}`"
-                      >
-                        <span
-                          :class="
-                            tab.value === activeTab ? '' : '@max-[52rem]/alert-toolbar:hidden'
-                          "
-                          >{{ tab.label }}</span
+                    <OToggleGroup
+                      mobile-dropdown
+                      :model-value="activeTab"
+                      data-test="alert-list-tabs"
+                      @update:model-value="(v) => onAlertTabChange(v as string)"
+                    >
+                      <template v-for="tab in alertTabs" :key="tab.value">
+                        <OToggleGroupItem
+                          :value="tab.value"
+                          size="sm"
+                          :icon-left="tab.icon"
+                          :icon-right="tab.locked ? 'lock' : undefined"
+                          :tooltip="tab.locked ? anomalyLockedReason : undefined"
+                          :title="lgUp || tab.locked ? undefined : tab.label"
+                          :aria-label="tab.label"
+                          :data-test="`alert-list-tab-${tab.value}`"
                         >
-                      </OToggleGroupItem>
-                    </template>
-                  </OToggleGroup>
+                          <span
+                            :class="
+                              tab.value === activeTab ? '' : '@max-[52rem]/alert-toolbar:hidden'
+                            "
+                            >{{ tab.label }}</span
+                          >
+                        </OToggleGroupItem>
+                      </template>
+                    </OToggleGroup>
+                  </div>
                   <!-- flex-1 is basis-0, so below lg the full-width basis is what wraps the input before its scope chips spill. -->
-                  <div class="min-w-0 flex-1 md:min-w-48 md:max-lg:basis-full">
+                  <div
+                    class="min-w-0 flex-1 md:min-w-72 md:max-lg:basis-full"
+                    :class="availableTags.length ? 'max-md:basis-[calc(100%-5.5rem)]' : ''"
+                  >
                     <OInput
                       v-model="dynamicQueryModel"
                       :placeholder="
@@ -241,7 +249,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :options="availableTags"
                     :placeholder="t('alerts.tagFilter')"
                     data-test="alert-list-tag-filter"
-                    class="min-w-0 md:w-52"
+                    class="min-w-0 max-md:order-1 max-md:flex-1 md:w-52"
                   />
                   <OStatStrip
                     :items="summaryStats"

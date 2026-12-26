@@ -60,7 +60,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <strong class="font-semibold">{{ request.email }}</strong>
         </template>
       </i18n-t>
-      <dl class="grid grid-cols-[7.5rem_1fr] gap-x-3.5 gap-y-2">
+      <dl
+        class="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-3.5 gap-y-2 max-md:grid-cols-[auto_minmax(0,1fr)]"
+      >
         <dt class="text-text-secondary">{{ t("supportSessions.column.organization") }}</dt>
         <dd class="text-text-heading break-words">{{ orgName }}</dd>
         <dt class="text-text-secondary">{{ t("supportSessions.column.reason") }}</dt>

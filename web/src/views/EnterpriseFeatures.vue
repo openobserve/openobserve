@@ -25,6 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :title="t('enterpriseFeature.featuresPageTitle')"
     icon="workspace-premium"
     data-test="enterprise-features-page"
+    scroll
   >
     <div class="flex flex-col gap-8 pt-6 pb-4">
       <div
@@ -96,7 +97,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <div
         data-test="enterprise-features-columns"
-        class="grid grid-cols-1 gap-x-6 gap-y-8 md:grid-cols-2 xl:grid-cols-4"
+        class="grid grid-cols-1 gap-x-6 gap-y-8 md:grid-cols-2 xl:grid-cols-4 xl:@max-4xl/page:grid-cols-2"
       >
         <section v-for="column in columns" :key="column.category" class="flex flex-col gap-2">
           <div

@@ -322,7 +322,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <template #footer>
-      <div class="flex flex-wrap items-center justify-between gap-3">
+      <div
+        class="flex flex-wrap items-center justify-between gap-3 max-md:flex-col max-md:items-stretch"
+      >
         <p
           v-if="unreachable.length && !done"
           :id="FOOTER_ID"
@@ -369,7 +371,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("insight.bulk.footerOrigin") }}
           </template>
         </p>
-        <div class="flex shrink-0 items-center gap-2">
+        <div class="flex shrink-0 items-center justify-end gap-2">
           <OButton
             variant="outline"
             size="sm-action"

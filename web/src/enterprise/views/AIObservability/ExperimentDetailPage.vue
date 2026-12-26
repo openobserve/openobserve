@@ -36,6 +36,8 @@
       >
         {{ t("aiObservability.experiments.detail.retryFailed") }}
       </OButton>
+    </template>
+    <template #actions-overflow>
       <OButton
         v-if="detail?.experiment.task.type === 'inline_prompt'"
         size="sm"
@@ -91,7 +93,7 @@
           </OTruncatedText>
         </div>
 
-        <OSeparator vertical class="h-4" />
+        <OSeparator vertical class="h-4 max-md:hidden" />
 
         <div class="flex min-w-0 items-center gap-1.5">
           <span class="text-2xs text-text-secondary font-semibold">
@@ -103,7 +105,7 @@
         </div>
 
         <template v-if="taskModel">
-          <OSeparator vertical class="h-4" />
+          <OSeparator vertical class="h-4 max-md:hidden" />
           <div class="flex min-w-0 items-center gap-1.5">
             <span class="text-2xs text-text-secondary font-semibold">
               {{ t("aiObservability.experiments.detail.metaLabels.model") }}
@@ -114,7 +116,7 @@
           </div>
         </template>
 
-        <OSeparator vertical class="h-4" />
+        <OSeparator vertical class="h-4 max-md:hidden" />
 
         <div class="flex min-w-0 items-center gap-1.5">
           <span class="text-2xs text-text-secondary font-semibold">
@@ -125,7 +127,7 @@
       </div>
     </template>
 
-    <div class="flex h-full min-h-0 flex-col">
+    <div class="flex h-full min-h-0 flex-col max-md:overflow-y-auto">
       <OBanner
         v-if="failureBanner"
         variant="error-soft"
@@ -204,7 +206,7 @@
         </KpiCard>
       </KpiCardRow>
 
-      <div class="min-h-0 flex-1 overflow-hidden">
+      <div class="min-h-0 flex-1 overflow-hidden max-md:min-h-104 max-md:shrink-0">
         <OTable
           :data="visibleRows"
           :columns="columns"
@@ -249,7 +251,7 @@
               </OButton>
               <OInput
                 v-model="rowSearch"
-                class="min-w-0 flex-1"
+                class="min-w-0 flex-1 max-md:min-w-40"
                 :placeholder="
                   t(
                     isMultiTrial

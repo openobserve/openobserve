@@ -28,7 +28,7 @@
       </template>
 
       <div
-        class="grid min-h-0 flex-1 grid-cols-[minmax(0,1.6fr)_minmax(20rem,0.9fr)] gap-0 overflow-hidden max-[68.75rem]:grid-cols-1"
+        class="grid min-h-0 flex-1 grid-cols-[minmax(0,1.6fr)_minmax(20rem,0.9fr)] gap-0 overflow-hidden max-[68.75rem]:auto-rows-max max-[68.75rem]:grid-cols-1 max-[68.75rem]:overflow-y-auto @max-4xl/page:auto-rows-max @max-4xl/page:grid-cols-1 @max-4xl/page:overflow-y-auto max-[68.75rem]:[&>*]:overflow-visible @max-4xl/page:[&>*]:overflow-visible"
         :inert="isLoadingTask || undefined"
         :aria-busy="isLoadingTask ? 'true' : undefined"
         data-test="ai-remote-task-form-body"
@@ -79,7 +79,7 @@
             <!-- Width lives on the wrapper, never on the field: OInput and OSelect
                  set `w-full` on their own root, and that utility is emitted after
                  `w-32` in the stylesheet, so a width passed through loses. -->
-            <div class="flex items-start gap-3 px-4 py-3.5">
+            <div class="flex items-start gap-3 px-4 py-3.5 max-md:flex-wrap">
               <div class="w-32 shrink-0">
                 <OFormSelect
                   name="httpMethod"
@@ -89,7 +89,7 @@
                   data-test="ai-remote-task-form-method-select"
                 />
               </div>
-              <div class="min-w-0 flex-1">
+              <div class="min-w-0 flex-1 max-md:basis-full">
                 <OFormInput
                   name="endpoint"
                   :label="t('aiObservability.remoteTasks.form.endpointLabel')"
@@ -198,7 +198,11 @@
                 <!-- Index key, never a stable id: OForm resolves a field name once
                      at creation, so reordering on delete would leave each surviving
                      input bound to its old index. -->
-                <div v-for="(header, index) in headers" :key="index" class="flex items-start gap-2">
+                <div
+                  v-for="(header, index) in headers"
+                  :key="index"
+                  class="flex items-start gap-2 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:pb-2"
+                >
                   <div class="min-w-0 flex-1">
                     <OFormInput
                       :name="`headers[${index}].key`"
@@ -226,6 +230,7 @@
                     size="icon-sm"
                     icon-left="delete"
                     :aria-label="t('aiObservability.remoteTasks.form.removeHeader')"
+                    class="max-md:col-start-2 max-md:row-start-1"
                     :disabled="Boolean(header.usesSecret)"
                     :data-test="`ai-remote-task-form-header-remove-${index}`"
                     @click="removeHeader(index)"
@@ -303,7 +308,7 @@
               </span>
             </div>
             <div class="flex flex-wrap items-start gap-3 px-4 py-3.5">
-              <div class="min-w-0 flex-1">
+              <div class="min-w-0 flex-1 max-md:basis-32">
                 <OFormInput
                   name="timeoutSeconds"
                   type="number"
@@ -314,7 +319,7 @@
                   data-test="ai-remote-task-form-timeout-input"
                 />
               </div>
-              <div class="min-w-0 flex-1">
+              <div class="min-w-0 flex-1 max-md:basis-32">
                 <OFormInput
                   name="maxAttempts"
                   type="number"
@@ -325,7 +330,7 @@
                   data-test="ai-remote-task-form-attempts-input"
                 />
               </div>
-              <div class="min-w-0 flex-1">
+              <div class="min-w-0 flex-1 max-md:basis-32">
                 <OFormInput
                   name="maxConcurrency"
                   type="number"

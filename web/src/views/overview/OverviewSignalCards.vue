@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div
     v-if="view === 'ok' || view === 'loading'"
-    class="grid grid-cols-3 gap-3 max-lg:grid-cols-1"
+    class="grid grid-cols-3 gap-3 max-lg:grid-cols-1 @max-4xl/page:grid-cols-1"
     data-test="overview-signal-cards"
   >
     <template v-if="view === 'loading'">

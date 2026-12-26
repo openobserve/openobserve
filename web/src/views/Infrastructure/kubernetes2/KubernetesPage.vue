@@ -38,6 +38,7 @@ import K8sDetailsDrawer from "./K8sDetailsDrawer.vue";
 import K8sCommandPalette from "./K8sCommandPalette.vue";
 import K8sDock from "./K8sDock.vue";
 import { eventsLogsRoute, metricsRoute, pickTracesStream, tracesRoute } from "./k8sNavigation";
+import useBreakpoint from "@/composables/useBreakpoint";
 import useStreams from "@/composables/useStreams";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useLicenseLocks } from "@/composables/useFeatureLock";
@@ -99,6 +100,7 @@ const route = useRoute();
 const router = useRouter();
 const { t } = useI18nTyped();
 const { isLocked } = useLicenseLocks();
+const { isMobile } = useBreakpoint();
 
 const state = computed(() => parseUrlState(route.query));
 const orgId = computed(() => store.state.selectedOrganization?.identifier ?? "");
@@ -562,9 +564,23 @@ k8s.loadStreams();
         >
           <OIcon name="search" size="sm" />
         </OButton>
+        <DateTime
+          ref="dateTimePickerRef"
+          apply-presets
+          menu-align="end"
+          default-type="relative"
+          :default-relative-time="DEFAULT_RELATIVE_PERIOD"
+          data-test-name="k8s2-date-time"
+          @on:date-change="onDateChange"
+        />
+      </div>
+    </template>
+
+    <template v-if="isMobile && detection === 'detected'" #subnav>
+      <div class="px-page-edge flex items-center gap-2 py-2" data-test="k8s2-phone-pickers">
         <OSelect
           v-if="ready"
-          class="w-40 md:hidden"
+          class="min-w-0 flex-1"
           size="sm"
           :model-value="state.view"
           :options="viewOptions"
@@ -573,8 +589,8 @@ k8s.loadStreams();
           @update:model-value="(view: unknown) => onView(view as View)"
         />
         <OSelect
-          v-if="detection === 'detected' && (clusterOptions.length || clustersLoading)"
-          class="w-48 max-md:w-32 md:hidden"
+          v-if="clusterOptions.length || clustersLoading"
+          class="min-w-0 flex-1"
           size="sm"
           searchable
           :model-value="clusterOptions.length ? k8s.effectiveCluster.value : null"
@@ -585,15 +601,6 @@ k8s.loadStreams();
           :placeholder="t('infra.k8s2.clusterPickerLoading')"
           data-test="k8s2-cluster-select"
           @update:model-value="onCluster"
-        />
-        <DateTime
-          ref="dateTimePickerRef"
-          apply-presets
-          menu-align="end"
-          default-type="relative"
-          :default-relative-time="DEFAULT_RELATIVE_PERIOD"
-          data-test-name="k8s2-date-time"
-          @on:date-change="onDateChange"
         />
       </div>
     </template>

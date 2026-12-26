@@ -383,7 +383,10 @@ function onAlertsTile() {
     <OEmptyState v-if="forbidden" preset="no-access" data-test="k8s2-overview-forbidden" />
 
     <template v-else>
-      <div class="grid grid-cols-2 gap-3 lg:grid-cols-4" data-test="k8s2-overview-kpis">
+      <div
+        class="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:@max-4xl/page:grid-cols-2"
+        data-test="k8s2-overview-kpis"
+      >
         <OStatCard
           clickable
           icon="dns"
@@ -450,7 +453,7 @@ function onAlertsTile() {
         </OStatCard>
       </div>
 
-      <div class="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
+      <div class="grid grid-cols-1 items-start gap-3 lg:grid-cols-2 lg:@max-4xl/page:grid-cols-1">
         <div class="flex min-w-0 flex-col gap-3">
           <section
             class="bg-surface-panel border-border-default rounded-surface flex min-w-0 flex-col gap-2 border p-3"

@@ -162,7 +162,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            is actually used. Rail carries counts + one-click access to every area. -->
       <!-- < lg the region must scroll, or the fixed-height grid compresses its auto rows and cards overlap. -->
       <div
-        class="grid min-h-0 flex-1 grid-cols-1 gap-3 max-lg:auto-rows-min max-lg:overflow-y-auto lg:grid-cols-[16rem_minmax(0,1fr)_minmax(0,1fr)]"
+        class="grid min-h-0 flex-1 grid-cols-1 gap-3 max-lg:auto-rows-min max-lg:overflow-y-auto lg:grid-cols-[16rem_minmax(0,1fr)_minmax(0,1fr)] lg:@max-2xl/page:auto-rows-min lg:@max-2xl/page:grid-cols-1 lg:@max-2xl/page:overflow-y-auto"
       >
         <!-- Resources rail -->
         <aside
@@ -502,6 +502,7 @@ import { summaryHasUserData } from "@/utils/internalStreams";
 import { ALERT_LIST_ALL_FOLDERS, ALERT_LIST_ALL_STATES } from "@/utils/alerts/alertListLink";
 import { chartColor } from "@/utils/chartTheme";
 import { featureState } from "@/utils/featureGate";
+import useNarrowPage from "@/composables/useNarrowPage";
 import CustomChartRenderer from "@/components/dashboards/panels/CustomChartRenderer.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
@@ -749,6 +750,9 @@ const showUsageReportBanner = computed(() => {
   return elapsedMs > 60 * 60 * 1000;
 });
 
+// Beside the pie the legend needs a wide card; on a narrow page it goes below.
+const narrowPage = useNarrowPage();
+
 const alertsPanelData = computed(() => {
   void themeVersion.value; // reactive dependency — re-runs when theme changes
   const healthyAlerts = summary.value.healthy_alerts || 0;
@@ -775,8 +779,7 @@ const alertsPanelData = computed(() => {
     chartType: "custom_chart",
     title: {
       text: t("billing.last15Minutes"),
-      left: "65%",
-      top: "50%",
+      ...(narrowPage.value ? { left: "center", bottom: 46 } : { left: "65%", top: "50%" }),
       textStyle: {
         fontSize: 16,
         fontWeight: "normal",
@@ -787,9 +790,9 @@ const alertsPanelData = computed(() => {
       trigger: "item",
     },
     legend: {
-      top: "65%",
-      orient: "vertical",
-      left: "65%",
+      ...(narrowPage.value
+        ? { bottom: 0, orient: "horizontal", left: "center" }
+        : { top: "65%", orient: "vertical", left: "65%" }),
       textStyle: {
         color: chartColor("--color-text-heading"),
       },
@@ -798,8 +801,8 @@ const alertsPanelData = computed(() => {
       {
         name: t("billing.alertStatus"),
         type: "pie",
-        radius: ["35%", "55%"],
-        center: ["35%", "50%"],
+        radius: narrowPage.value ? ["26%", "42%"] : ["35%", "55%"],
+        center: narrowPage.value ? ["50%", "29%"] : ["35%", "50%"],
         startAngle: 0,
         endAngle: 360,
         label: {
@@ -810,8 +813,8 @@ const alertsPanelData = computed(() => {
         },
         labelLine: {
           show: true,
-          length: 15,
-          length2: 8,
+          length: narrowPage.value ? 6 : 15,
+          length2: narrowPage.value ? 4 : 8,
           lineStyle: {
             width: 2,
           },

@@ -21,7 +21,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     size="lg"
     seamless
     :modal="false"
-    :anchor="anchor"
+    :anchor="isMobile ? undefined : anchor"
     :title="raw(row.service)"
     data-test="autoobserve-coverage-drawer"
     @update:open="(open: boolean) => !open && emit('close')"
@@ -52,6 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OButton
               variant="outline"
               size="sm-action"
+              class="max-md:min-w-0"
               :icon-left="tracesLock.locked.value ? 'lock' : 'timeline'"
               :disabled="tracesLock.locked.value"
               :aria-label="t('autoobserve.coverage.openTraces')"
@@ -67,6 +68,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-else
           variant="outline"
           size="sm-action"
+          class="max-md:min-w-0"
           icon-left="search"
           :aria-label="t('autoobserve.coverage.openLogs')"
           data-test="autoobserve-coverage-drawer-logs"
@@ -82,6 +84,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OButton
               variant="outline"
               size="sm-action"
+              class="max-md:min-w-0"
               :icon-left="tracesLock.locked.value ? 'lock' : 'hub'"
               :disabled="tracesLock.locked.value"
               :aria-label="t('autoobserve.coverage.openCatalog')"
@@ -327,6 +330,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
@@ -393,6 +397,7 @@ const emit = defineEmits<{
 }>();
 
 const { t, locale } = useI18nTyped();
+const { isMobile } = useBreakpoint();
 const router = useRouter();
 const tracesLock = useLicenseLock("traces");
 const store = useStore();

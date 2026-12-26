@@ -50,7 +50,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          Score Config versions and where accepted goldens land. -->
     <template #subnav>
       <div class="px-page-edge py-2" data-test="ai-queue-detail-meta">
-        <ODescriptionList :columns="2" dense label-width="narrow">
+        <ODescriptionList :columns="2" dense label-width="narrow" class="@max-4xl/page:grid-cols-1">
           <ODescriptionItem
             :label="
               t('aiObservability.queues.detail.scoreConfigs', {
@@ -64,8 +64,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :key="cfg.scoreConfigId"
                 :variant="isStale(cfg) ? 'orange-soft' : 'default-soft'"
                 shape="rounded"
+                class="max-w-full"
               >
-                {{ raw(`${cfg.name} v${cfg.version}`) }}
+                <OTruncatedText>{{ raw(`${cfg.name} v${cfg.version}`) }}</OTruncatedText>
               </OTag>
             </span>
           </ODescriptionItem>
@@ -75,10 +76,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               variant="ghost-primary"
               size="sm"
               icon-right="arrow-forward"
+              class="max-w-full"
               data-test="ai-queue-detail-dataset"
               @click="openDataset"
             >
-              {{ raw(queue.targetDatasetName) || t("aiObservability.queues.detail.targetDataset") }}
+              <span class="truncate">{{
+                raw(queue.targetDatasetName) || t("aiObservability.queues.detail.targetDataset")
+              }}</span>
             </OButton>
           </ODescriptionItem>
         </ODescriptionList>

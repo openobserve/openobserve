@@ -19,7 +19,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     class="bg-surface-panel rounded-default flex flex-col gap-4 p-4"
     :data-test="`autoobserve2-change-${change.id}-details`"
   >
-    <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
+    <dl
+      class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm max-md:grid-cols-1 max-md:gap-y-1 max-md:[&>dd]:mb-2"
+    >
       <dt class="text-text-secondary">{{ t("autoobserve2.activityPage.details.name") }}</dt>
       <dd class="text-text-heading min-w-0 break-words">{{ settings }}</dd>
       <dt class="text-text-secondary">{{ t("autoobserve2.activityPage.details.target") }}</dt>

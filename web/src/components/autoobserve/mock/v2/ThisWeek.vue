@@ -52,6 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template v-if="ranged.length" #actions>
       <OToggleGroup
         :model-value="priority"
+        mobile-dropdown
         :aria-label="t('autoobserve2.recent.priorityLabel')"
         data-test="autoobserve2-priority-filter"
         @update:model-value="(v) => v && select(v as PriorityFilter)"

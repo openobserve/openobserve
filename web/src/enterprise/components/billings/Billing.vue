@@ -30,60 +30,42 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
       </div>
     </template>
+    <template v-if="narrowPage" #subnav>
+      <OTabs v-model="billingtab">
+        <ORouteTab
+          v-for="tab in billingTabs"
+          :key="tab.name"
+          exact
+          :name="tab.name"
+          :data-test="tab.dataTest"
+          :to="tab.to"
+          :icon="tab.icon"
+          :label="tab.label"
+        />
+      </OTabs>
+    </template>
     <OSplitter
-      v-model="splitterModel"
+      :model-value="narrowPage ? 0 : splitterModel"
       unit="px"
       :horizontal="false"
-      before-class="border-e border-border-default"
+      :separator="!narrowPage"
+      :before-class="narrowPage ? '' : 'border-e border-border-default'"
+      @update:model-value="splitterModel = $event"
       class="min-h-0 flex-1"
     >
       <template v-slot:before>
-        <div class="h-full w-full ps-2.5 pt-2 pb-2.5">
+        <div v-if="!narrowPage" class="h-full w-full ps-2.5 pt-2 pb-2.5">
           <div class="h-full overflow-y-auto">
             <OTabs v-model="billingtab" orientation="vertical" class="px-1">
               <ORouteTab
+                v-for="tab in billingTabs"
+                :key="tab.name"
                 exact
-                name="plans"
-                data-test="billing-tab-plans"
-                :to="
-                  '/billings/plans?org_identifier=' + store.state.selectedOrganization.identifier
-                "
-                :icon="'img:' + getImageURL('images/common/plan_icon.svg')"
-                :label="t('billing.plansLabel')"
-              />
-              <ORouteTab
-                exact
-                name="usage"
-                data-test="billing-tab-usage"
-                :to="
-                  '/billings/usage?org_identifier=' + store.state.selectedOrganization.identifier
-                "
-                :icon="'img:' + getImageURL('images/common/usage_icon.svg')"
-                :label="t('billing.usageLabel')"
-              />
-              <ORouteTab
-                v-if="showInvoiceTab"
-                exact
-                name="invoice_history"
-                data-test="billing-tab-invoices"
-                :to="
-                  '/billings/invoice_history?org_identifier=' +
-                  store.state.selectedOrganization.identifier
-                "
-                :icon="'img:' + getImageURL('images/common/invoice_icon.svg')"
-                :label="t('billing.invoiceHistoryLabel')"
-              />
-              <ORouteTab
-                v-if="config.isCloud == 'true'"
-                exact
-                name="billing_group"
-                data-test="billing-tab-group"
-                :to="
-                  '/billings/billing_group?org_identifier=' +
-                  store.state.selectedOrganization.identifier
-                "
-                icon="groups"
-                :label="t('billing.billingGroup.tabLabel')"
+                :name="tab.name"
+                :data-test="tab.dataTest"
+                :to="tab.to"
+                :icon="tab.icon"
+                :label="tab.label"
               />
             </OTabs>
           </div>
@@ -117,8 +99,8 @@ import ORouteTab from "@/lib/navigation/Tabs/ORouteTab.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 // @ts-ignore
-import { defineComponent, ref, computed, onMounted, provide, reactive, watch } from "vue";
-import useBreakpoint from "@/composables/useBreakpoint";
+import { defineComponent, ref, computed, onMounted, provide, reactive } from "vue";
+import useNarrowPage from "@/composables/useNarrowPage";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
@@ -151,8 +133,6 @@ export default defineComponent({
     const billingtab = ref(
       resolveTab("billings", router.currentRoute.value.name as string, "plans"),
     );
-    const showSidebar = ref(true);
-    const lastSplitterPosition = ref(200);
     const splitterModel = ref(220);
     const billingProvider = ref(""); // empty until loaded
     const isPaidUser = ref(false);
@@ -188,24 +168,41 @@ export default defineComponent({
     const showInvoiceTab = computed(() => {
       return billingInfoLoaded.value && billingProvider.value === "stripe";
     });
-    const collapseSidebar = () => {
-      showSidebar.value = !showSidebar.value;
-      if (showSidebar.value) {
-        splitterModel.value = lastSplitterPosition.value;
-      } else {
-        lastSplitterPosition.value = splitterModel.value;
-        splitterModel.value = 0;
-      }
-    };
-
-    const { isMobile } = useBreakpoint();
-    watch(
-      isMobile,
-      (mobile) => {
-        if (mobile && showSidebar.value) collapseSidebar();
-      },
-      { immediate: true },
-    );
+    const narrowPage = useNarrowPage();
+    const billingTabs = computed(() => {
+      const tab = (name: string, dataTest: string, icon: string, label: ReturnType<typeof t>) => ({
+        name,
+        dataTest,
+        icon,
+        label,
+        to: `/billings/${name}?org_identifier=${store.state.selectedOrganization.identifier}`,
+      });
+      const image = (file: string) => "img:" + getImageURL(`images/common/${file}`);
+      return [
+        tab("plans", "billing-tab-plans", image("plan_icon.svg"), t("billing.plansLabel")),
+        tab("usage", "billing-tab-usage", image("usage_icon.svg"), t("billing.usageLabel")),
+        ...(showInvoiceTab.value
+          ? [
+              tab(
+                "invoice_history",
+                "billing-tab-invoices",
+                image("invoice_icon.svg"),
+                t("billing.invoiceHistoryLabel"),
+              ),
+            ]
+          : []),
+        ...(config.isCloud == "true"
+          ? [
+              tab(
+                "billing_group",
+                "billing-tab-group",
+                "groups",
+                t("billing.billingGroup.tabLabel"),
+              ),
+            ]
+          : []),
+      ];
+    });
 
     onMounted(async () => {
       // Fetch billing info to determine provider type
@@ -261,7 +258,8 @@ export default defineComponent({
       router,
       config,
       billingtab,
-      getImageURL,
+      narrowPage,
+      billingTabs,
       splitterModel,
       headerBasedOnRoute,
       isUsageRoute,

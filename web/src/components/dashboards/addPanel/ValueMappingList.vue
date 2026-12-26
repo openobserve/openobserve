@@ -110,7 +110,7 @@
             class="o-input-label text-compact text-input-label-text w-24 shrink-0 leading-tight font-medium"
             >{{ t("dashboard.valueMappingDisplayValue") }}</span
           >
-          <div class="w-98 shrink-0">
+          <div class="w-98 max-w-full shrink-0">
             <OInput
               :model-value="mapping.text"
               :placeholder="t('dashboard.valueMappingDisplayPlaceholder')"

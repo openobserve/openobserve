@@ -69,6 +69,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import SectionRail from "@/components/common/SectionRail.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
+import useNarrowPage from "@/composables/useNarrowPage";
 import type { SectionHubGroup, SectionHubItem } from "@/components/common/SectionHub.vue";
 import { navSection } from "./navSection";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
@@ -127,13 +128,15 @@ watch(railCollapsed, (value) => {
   }
 });
 
-// A tablet keeps the page wide with the rail folded, as Alerts gives up its folders; the toggle still opens it for the visit.
-const { isTablet } = useBreakpoint();
-const tabletRailOpen = ref(false);
+// A narrow page (a tablet, or a laptop beside the open assistant) starts with the rail folded; the toggle still opens it for the visit.
+const { isMobile } = useBreakpoint();
+const narrow = useNarrowPage();
+const narrowPage = computed(() => narrow.value && !isMobile.value);
+const narrowRailOpen = ref(false);
 const railFolded = computed({
-  get: () => (isTablet.value ? !tabletRailOpen.value : railCollapsed.value),
+  get: () => (narrowPage.value ? !narrowRailOpen.value : railCollapsed.value),
   set: (folded: boolean) => {
-    if (isTablet.value) tabletRailOpen.value = !folded;
+    if (narrowPage.value) narrowRailOpen.value = !folded;
     else railCollapsed.value = folded;
   },
 });

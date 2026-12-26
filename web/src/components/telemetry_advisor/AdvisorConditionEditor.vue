@@ -46,7 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @update:model-value="update(index, { operator: $event as RuleOperator })"
         />
       </div>
-      <div class="min-w-0 flex-1 max-md:basis-full">
+      <div class="min-w-0 flex-1 max-md:basis-[calc(100%-2.75rem)]">
         <OInput
           v-if="takesValue(term.operator)"
           :model-value="term.value"

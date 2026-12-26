@@ -16,14 +16,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
-    class="bg-surface-subtle rounded-surface flex h-32 flex-col gap-1.5 overflow-hidden p-3"
+    class="bg-surface-subtle rounded-surface flex h-32 flex-col gap-1.5 overflow-hidden p-3 @max-lg:h-auto @max-lg:min-h-32"
     data-test="autoobserve-live-issue-check-slot"
   >
     <span class="text-text-body text-xs font-medium">{{ title }}</span>
     <OTruncatedText
       as="p"
       :lines="2"
-      class="text-text-heading text-sm"
+      class="text-text-heading text-sm wrap-anywhere @max-lg:line-clamp-4"
       data-test="autoobserve-live-issue-likely"
     >
       {{ text }}

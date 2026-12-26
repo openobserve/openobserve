@@ -53,7 +53,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <OTooltip :content="t('common.filters')" />
           </OButton>
-          <div class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48">
+          <div class="min-w-0 flex-1 max-md:min-w-32 md:min-w-48">
             <OSearchInput
               v-model="search"
               class="w-full"

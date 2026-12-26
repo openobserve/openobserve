@@ -31,7 +31,7 @@ if (import.meta.env.DEV && !form) {
 <template>
   <component v-if="form" :is="form.Field" :name="props.name">
     <template #default="{ field }">
-      <div class="flex flex-col gap-1">
+      <div class="flex max-w-full min-w-0 flex-col gap-1">
         <OToggleGroup
           v-bind="$attrs"
           :type="props.type"

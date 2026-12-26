@@ -50,11 +50,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :row="false"
           default-key="all"
           :selected-key="kind"
-          class="max-md:order-last"
+          class="@max-5xl/page:order-none! @max-5xl/page:grow! @max-5xl/page:basis-0!"
           data-test="telemetry-advisor-overview-kind"
           @select="onKind"
         />
-        <div class="flex-1 max-md:hidden" aria-hidden="true" />
+        <div class="flex-1 @max-5xl/page:hidden" aria-hidden="true" />
       </template>
       <template #toolbar-trailing>
         <ORefreshButton
@@ -67,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </template>
       <template #cell-stream="{ row }">
-        <span class="inline-flex min-w-0 items-center gap-1.5">
+        <span class="inline-flex max-w-full min-w-0 items-center gap-1.5">
           <span class="inline-flex shrink-0">
             <OIcon
               :name="TYPE_ICONS[row.stream_type]"
@@ -351,6 +351,7 @@ const columns = computed<OTableColumnDef<StreamRow>[]>(() => [
     id: "evidence",
     header: t("telemetryAdvisor.columns.evidence"),
     size: 420,
+    minSize: 200,
     hideable: true,
     meta: { autoWidth: true, cellOverflowTooltip: false },
   },

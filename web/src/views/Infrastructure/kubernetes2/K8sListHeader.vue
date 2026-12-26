@@ -202,7 +202,7 @@ const onNamespaces = (value: unknown) =>
       </OButton>
       <OSearchInput
         v-if="searchable"
-        class="min-w-0 flex-1 max-md:min-w-40 md:w-56 md:flex-none"
+        class="min-w-0 flex-1 max-md:min-w-32 md:w-56 md:flex-none"
         size="sm"
         :model-value="search"
         :debounce="300"

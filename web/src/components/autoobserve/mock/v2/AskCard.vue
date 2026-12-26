@@ -139,11 +139,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </span>
       </div>
       <!-- Live findings have no decision route yet, so a click would only change local state. -->
-      <div
-        v-if="!request.copy"
-        class="flex items-center gap-2 pt-1"
-        :class="inline ? 'flex-wrap' : ''"
-      >
+      <div v-if="!request.copy" class="flex flex-wrap items-center gap-2 pt-1">
         <OButton
           variant="primary"
           size="sm"
