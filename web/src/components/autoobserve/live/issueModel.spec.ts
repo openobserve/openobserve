@@ -100,7 +100,10 @@ describe("issueStreams", () => {
 
 describe("issueMeta", () => {
   it("an open incident runs to now with its duration so far", () => {
-    expect(issueMeta(gt, zone, item(), T0 + 25 * 60_000)).toEqual(["4:45 PM → now", "25 minutes"]);
+    expect(issueMeta(gt, zone, item(), T0 + 25 * 60_000)).toEqual([
+      "4:45 PM UTC → now",
+      "25 minutes",
+    ]);
   });
 
   it("a group whose streams are all back ends at the last return and counts its streams", () => {
@@ -110,7 +113,7 @@ describe("issueMeta", () => {
     });
     expect(issueEndUs(grouped)).toBe(us + 40 * MIN_US);
     expect(issueMeta(gt, zone, grouped, T0 + 86_400_000)).toEqual([
-      "4:45 PM → 5:25 PM",
+      "4:45 PM UTC → 5:25 PM UTC",
       "40 minutes",
       "2 streams → 1 incident",
     ]);
@@ -145,7 +148,7 @@ describe("issueMeta", () => {
 
   it("a resolved incident with no recorded return shows only its start", () => {
     const done = item({ incident: { ...item().incident, status: "resolved" } });
-    expect(issueMeta(gt, zone, done, T0 + 86_400_000)).toEqual(["4:45 PM"]);
+    expect(issueMeta(gt, zone, done, T0 + 86_400_000)).toEqual(["4:45 PM UTC"]);
   });
 });
 
@@ -163,9 +166,9 @@ describe("issueTimeline", () => {
       event("Comment", 12, "bo"),
     ]);
     expect(view.entries.map((e) => `${e.at} ${e.title}`)).toEqual([
-      "4:45 PM AutoObserve noticed it",
-      "4:46 PM Incident opened",
-      "4:55 PM Acknowledged",
+      "4:45 PM UTC AutoObserve noticed it",
+      "4:46 PM UTC Incident opened",
+      "4:55 PM UTC Acknowledged",
       "Now Still open",
     ]);
     expect(view.entries[2].detail).toBe("by ana");
@@ -194,12 +197,16 @@ describe("issueTimeline", () => {
   });
 
   it.each([
-    [[5], "4:50 PM Analysis finished", ""],
-    [[5, 20, 30], "5:15 PM Analysis finished · 3 runs", "4:50 PM, 5:05 PM, and 5:15 PM"],
+    [[5], "4:50 PM UTC Analysis finished", ""],
+    [
+      [5, 20, 30],
+      "5:15 PM UTC Analysis finished · 3 runs",
+      "4:50 PM UTC, 5:05 PM UTC, and 5:15 PM UTC",
+    ],
     [
       [5, 10, 15, 20, 30],
-      "5:15 PM Analysis finished · 5 runs",
-      "first at 4:50 PM, last at 5:15 PM",
+      "5:15 PM UTC Analysis finished · 5 runs",
+      "first at 4:50 PM UTC, last at 5:15 PM UTC",
     ],
   ])("folds %j finished analyses into one row at the latest run", (mins, row, detail) => {
     const events = mins.map((m) => event("ai_analysis_complete", m));
@@ -334,8 +341,8 @@ describe("chart and comparison", () => {
     const marks = (s: typeof series) =>
       issueSparkMarkers(gt, zone, s, lead, true).map((m) => [m.kind, m.label]);
     expect(marks(series)).toEqual([
-      ["detected", "Detected at 4:45 PM"],
-      ["recovered", "Sending again at 5:05 PM"],
+      ["detected", "Detected at 4:45 PM UTC"],
+      ["recovered", "Sending again at 5:05 PM UTC"],
       ["live", "Still open"],
     ]);
     expect(marks({ ...series, endsNow: false }).map(([kind]) => kind)).toEqual([

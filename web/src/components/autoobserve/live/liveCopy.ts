@@ -356,6 +356,44 @@ export const durationText = (locale: string, minutes: number): I18nText => {
   );
 };
 
+// The one span format for how long something lasted: "3 days 19 hr", "5 hours 12 min", "45 minutes".
+export const spanText = (locale: string, minutes: number): I18nText => {
+  const whole = Math.max(0, Math.floor(minutes));
+  const index = DURATION_UNITS.findIndex(([, s]) => whole >= s);
+  const [unit, size] = DURATION_UNITS[index === -1 ? 2 : index];
+  const lead = new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "long" }).format(
+    Math.floor(whole / size),
+  );
+  const next = DURATION_UNITS[index + 1];
+  const rest = next && index !== -1 ? Math.floor((whole % size) / next[1]) : 0;
+  if (!next || !rest) return raw(lead);
+  const tail = new Intl.NumberFormat(locale, {
+    style: "unit",
+    unit: next[0],
+    unitDisplay: "short",
+  }).format(rest);
+  return raw(`${lead} ${tail}`);
+};
+
+// The drawer names the zone; Intl refuses timeZoneName beside dateStyle or timeStyle.
+export const formatWhenZoned = (
+  ms: number,
+  locale: string,
+  timeZone: string,
+  now = Date.now(),
+): I18nText =>
+  raw(
+    new Intl.DateTimeFormat(locale, {
+      ...(dayKey(ms, timeZone) === dayKey(now, timeZone)
+        ? {}
+        : { month: "short", day: "numeric", year: "numeric" }),
+      hour: "numeric",
+      minute: "2-digit",
+      timeZoneName: "short",
+      timeZone,
+    }).format(new Date(ms)),
+  );
+
 export const agoText = (t: TranslateFn, locale: string, minutes: number): I18nText =>
   minutes < 1
     ? t("autoobserveLive.time.justNow")
@@ -532,6 +570,10 @@ const CHECK_NAME: Record<LiveCheck, I18nKey> = {
 export const detectorCountText = (t: TranslateFn, count: number): I18nText =>
   t("autoobserve.coverage.detectorCount", { count }, count);
 
+/** The header counts alerts on any covered check, so it never reads as services fully watched. */
+export const coveringAlertsText = (t: TranslateFn, count: number): I18nText =>
+  t("autoobserve.coverage.coveringAlerts", { count }, count);
+
 export const liveCheckName = (t: TranslateFn, check: LiveCheck): I18nText => t(CHECK_NAME[check]);
 
 export const liveCheckText = (
@@ -540,10 +582,14 @@ export const liveCheckText = (
   state: AutoObserveCellState,
   added = false,
   learning = false,
+  alertsOff = false,
 ): I18nText =>
   t("autoobserve.coverage.chipAria", {
     signal: liveCheckName(t, check),
-    state: liveCellWord(t, state, added, learning),
+    state:
+      alertsOff && !added
+        ? t("insight.kind.chip.alertsOff")
+        : liveCellWord(t, state, added, learning),
   });
 
 // The same words as the coverage gap card's Why, so the drawer and the card never disagree.
@@ -561,7 +607,9 @@ export const liveGapLines = (
   added: ReadonlySet<LiveCheck> = new Set(),
 ): I18nText[] => {
   const stateOf = (check: LiveCheck) => checks[check].engine?.stateKey ?? "none";
-  const open = LIVE_CHECKS.filter((c) => stateOf(c) !== "covered" && !added.has(c));
+  const open = LIVE_CHECKS.filter(
+    (c) => stateOf(c) !== "covered" && checks[c].state !== "na" && !added.has(c),
+  );
   const lines = open
     .filter((c) => stateOf(c) !== "none")
     .map((c) => checks[c].reason ?? liveCellWord(t, stateOf(c)));

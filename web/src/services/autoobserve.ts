@@ -34,12 +34,16 @@ export type AutoObserveSuggestionKind =
   | "alert_no_destination"
   | "alert_notify_failed";
 
+export type AutoObserveQuietReason = "alerting_off" | "no_destination" | "undeliverable";
+
 export interface AutoObserveEvidence {
   monitor_kind: string;
   monitor_id: string;
   monitor_name: string;
   predicate: string;
   last_data_at: number | null;
+  /** Why a silent monitor reaches no one; absent on an older server. */
+  quiet_reason?: AutoObserveQuietReason;
 }
 
 export interface AutoObserveStatedEvidence extends AutoObserveEvidence {
@@ -295,7 +299,7 @@ export type AutoObserveFindingKind = "stream_silence" | "stream_drop" | "stream_
 // A traced service's finding; the stream-worded list copy falls back to the server's title for it.
 export type AutoObserveServiceFindingKind = "service_errors";
 
-export type AutoObservePageOutcome = "paged" | "unrouted" | "failed" | "pending";
+export type AutoObservePageOutcome = "paged" | "unrouted" | "failed" | "pending" | "budgeted";
 
 // Who a stopped stream paged; absent on a server that does not record it.
 export interface AutoObservePage {

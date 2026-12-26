@@ -65,7 +65,7 @@ describe("RcaVerdictSummary", () => {
     });
 
     it.each([
-      ["page", "Page", "warn"],
+      ["page", "page on-call", "warn"],
       ["downgrade", "Downgrade", "neutral"],
     ] as const)("the agent's %s advice is a chip with its reason", (action, label, tone) => {
       const wrapper = mountSummary({
@@ -76,7 +76,7 @@ describe("RcaVerdictSummary", () => {
         },
       });
       const chip = byTest(wrapper, "rca-verdict-page");
-      expect(chip.text()).toContain("Agent suggests");
+      expect(chip.text()).toContain("Analysis recommends:");
       expect(chip.find('[data-test="rca-verdict-page-action"]').text()).toBe(label);
       expect(chip.find('[data-test="rca-verdict-page-action"]').attributes("data-tone")).toBe(tone);
       expect(byTest(wrapper, "rca-verdict-page-why").text()).toContain("Exposure needs review.");

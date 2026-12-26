@@ -253,6 +253,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :inert="!!refusal"
           :failed="failedAnalyses"
           :timezone="timezone"
+          :failure="shownFailure"
           :retrying="triggering"
           :start-locked-reason="startLockedReason"
           @retry="$emit('trigger-rca', { buildOnPrevious: false })"
@@ -280,6 +281,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :failed-mode="viewedRun?.mode ?? currentRun?.mode ?? null"
         :has-earlier-report="hasEarlierReport"
         :error="cardError"
+        :failure="shownFailure"
         :verdict-details="ownVerdict"
         :report-text="ownReport"
         :firing-scope="firingScope"
@@ -850,6 +852,12 @@ const cardError = computed<RcaRunError | null>(() => {
   return { code: "", reason: viewed.error_reason ?? "", details: null, trigger_type: null };
 });
 
+// Only the latest run carries a failure class; an older picked run gets the generic reason.
+const shownFailure = computed(() =>
+  props.viewedRun && props.viewedRun.run_id !== props.rca?.run_id
+    ? null
+    : (props.rca?.summary.failure ?? null),
+);
 const cardRunId = computed(() => props.viewedRun?.run_id ?? props.rca?.run_id ?? "");
 
 /** The loaded report belongs to the shown run; an earlier run's report never shows for it. */

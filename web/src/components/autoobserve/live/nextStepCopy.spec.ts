@@ -100,6 +100,11 @@ describe("nextStepLine", () => {
       { link: { to: LOGS, label: "Open logs", primary: false } },
     ],
     [
+      "engine step on a metrics stream: no Logs button, the step stays",
+      step({}, [], { path: "logs", query: { stream: "cpu", stream_type: "metrics" } }),
+      { link: null },
+    ],
+    [
       "working: the AI note, still the engine text",
       step({ state: working(60_000) }),
       { note: "working", notHelpful: null },

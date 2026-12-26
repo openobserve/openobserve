@@ -47,6 +47,9 @@ describe("RcaFailedNotice", () => {
     expect(wrapper.text()).not.toMatch(/service call failed|spawn|trigger failed/i);
     await wrapper.get('[data-test="rca-failed-retry"]').trigger("click");
     expect(wrapper.emitted("retry")).toHaveLength(1);
+    expect(mountNotice({ failure: "provider_unavailable" }).text()).toContain(
+      "The AI provider didn't respond, so the analysis stopped. Run it again in a few minutes. No report was written",
+    );
   });
 
   it("lists every reason in plain words with how often, on demand", async () => {
@@ -69,6 +72,7 @@ describe("RcaFailedNotice", () => {
     });
     expect(wrapper.get('[data-test="rca-failed-title"]').text()).toMatch(/1 time\b.*20:43/);
     expect(wrapper.get('[data-test="rca-failed-title"]').text()).not.toContain("1 times");
+    expect(wrapper.find('[data-test="rca-failed-reasons-toggle"]').exists()).toBe(false);
   });
 
   it("the Report tab's short form points to Incident Analysis instead of retrying", async () => {
