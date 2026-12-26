@@ -5,10 +5,12 @@ import { describe, expect, it } from "vitest";
 import {
   BACKFILL_ATTRIBUTE,
   GROUP_BY_ATTRIBUTE,
+  HUNT_ATTRIBUTE,
   LEARN_ATTRIBUTE,
   SIEM_MARKER,
   TIMESPAN_ATTRIBUTE,
   buildDetectionAlert,
+  buildSqlDetectionAlert,
   detectionMetaOf,
   detectionAlertName,
   detectionName,
@@ -422,5 +424,36 @@ describe("sigmaMetadata", () => {
       description: "",
       falsepositives: [],
     });
+  });
+});
+
+describe("buildSqlDetectionAlert", () => {
+  it("marks a hunt's SQL as a SIEM detection with no Sigma rule and the hunt as its source", () => {
+    const sql = `SELECT * FROM "sysmon_process" WHERE image LIKE '%certutil%'`;
+    const alert = buildSqlDetectionAlert({
+      sql,
+      stream: "sysmon_process",
+      title: "LOLBins",
+      huntId: "hunt-1",
+      techniques: ["T1218", "T1105"],
+      destinations: ["soc"],
+      period: 60,
+      frequency: 60,
+    });
+    expect(alert.query_condition.sql).toBe(sql);
+    expect(alert.stream_name).toBe("sysmon_process");
+    expect(alert.name).toBe(detectionAlertName("LOLBins", "sysmon_process"));
+    expect(alert.trigger_condition).toMatchObject({ period: 60, frequency: 60, threshold: 1 });
+    expect(alert.context_attributes).toMatchObject({
+      [SIEM_MARKER]: "true",
+      sigma_id: "",
+      sigma_yaml: "",
+      sigma_title: "LOLBins",
+      sigma_level: "medium",
+      mitre_techniques: "T1218,T1105",
+      source_type: "",
+      [HUNT_ATTRIBUTE]: "hunt-1",
+    });
+    expect(detectionMetaOf(alert)).toMatchObject({ isSiem: true, sigmaId: "", title: "LOLBins" });
   });
 });

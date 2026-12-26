@@ -17,8 +17,10 @@ use config::get_config;
 
 mod calibration;
 pub mod handlers;
+pub mod security_hunt;
 #[cfg(feature = "enterprise")]
 mod siem;
+pub mod source_silence;
 mod telemetry_advisor;
 mod threat_intel_feed;
 pub mod worker;

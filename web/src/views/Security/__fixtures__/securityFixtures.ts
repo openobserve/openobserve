@@ -323,6 +323,7 @@ export const historySummaryResponse = (alertId = "alert-stop-logging", firings =
 const SECURITY_PAGES = [
   "overview",
   "events",
+  "hunts",
   "detections",
   "alerts",
   "cases",

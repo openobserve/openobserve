@@ -231,7 +231,9 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 214: eval_job_states scheduler facts (cursor, skipped range, error); drop shared eval watermarks.
 // 215: create security_entity_risk, each entity's decayed detection risk.
 // 216: create the threat-intel feeds table and its indicator store.
-pub const DB_SCHEMA_VERSION: u64 = 216;
+// 217: create security_hunts and security_hunt_bookmarks.
+// 218: add the security case SLA due times, team and handoff time to alert_incidents.
+pub const DB_SCHEMA_VERSION: u64 = 218;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

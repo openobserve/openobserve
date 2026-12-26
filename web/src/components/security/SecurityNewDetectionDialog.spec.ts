@@ -452,3 +452,31 @@ describe("SecurityNewDetectionDialog unseen columns", () => {
     expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
   });
 });
+
+describe("SecurityNewDetectionDialog SQL preset", () => {
+  it("saves a hunt's SQL as written, as a SIEM detection that names the hunt", async () => {
+    authorOnly();
+    vi.mocked(streamService.schema).mockResolvedValue(okResponse({ schema: [] }) as never);
+    vi.mocked(alertsService.create_by_alert_id).mockResolvedValue(okResponse({}) as never);
+    const sql = `SELECT * FROM "sysmon_process" WHERE image LIKE '%certutil%'`;
+    const w = await mountDialog({
+      sql,
+      stream: "sysmon_process",
+      huntId: "hunt-1",
+      title: "LOLBins",
+    });
+    expect(w.find('[data-test="security-detections-new-mode"]').exists()).toBe(false);
+    expect(w.find('[data-test="security-detections-new-sql-hint"]').exists()).toBe(true);
+    expect(w.find('[data-test="security-detections-new-preview"]').exists()).toBe(false);
+    await submit(w);
+    const alert = vi.mocked(alertsService.create_by_alert_id).mock.calls[0][1] as any;
+    expect(alert.query_condition.sql).toBe(sql);
+    expect(alert.stream_name).toBe("sysmon_process");
+    expect(alert.context_attributes).toMatchObject({
+      siem: "true",
+      sigma_id: "",
+      sigma_title: "LOLBins",
+      hunt_id: "hunt-1",
+    });
+  });
+});

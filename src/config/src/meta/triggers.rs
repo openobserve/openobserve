@@ -70,6 +70,10 @@ pub enum TriggerModule {
     EvalJob = 15,
     /// Threat-intel feed sync: one job per feed, keyed by the feed id; region-local.
     ThreatIntelFeed = 16,
+    /// Security source-silence check: one job per org, only in the region running the scheduler.
+    SourceSilence = 17,
+    /// Scheduled saved hunt: one job per scheduled hunt, keyed by its id; region-local.
+    SecurityHunt = 18,
 }
 
 impl TriggerModule {
@@ -83,7 +87,9 @@ impl TriggerModule {
             | Self::AutoObserve
             | Self::TelemetryAdvisor
             | Self::EvalJob
-            | Self::ThreatIntelFeed => true,
+            | Self::ThreatIntelFeed
+            | Self::SourceSilence
+            | Self::SecurityHunt => true,
             Self::Report
             | Self::Alert
             | Self::DerivedStream
@@ -99,9 +105,12 @@ impl TriggerModule {
     /// Exhaustive; a hidden module's rows are stored realtime, which every older shared pull skips.
     pub fn hidden_from_older_pullers(&self) -> bool {
         match self {
-            Self::AutoObserve | Self::TelemetryAdvisor | Self::EvalJob | Self::ThreatIntelFeed => {
-                true
-            }
+            Self::AutoObserve
+            | Self::TelemetryAdvisor
+            | Self::EvalJob
+            | Self::ThreatIntelFeed
+            | Self::SourceSilence
+            | Self::SecurityHunt => true,
             Self::Report
             | Self::Alert
             | Self::DerivedStream
@@ -139,6 +148,8 @@ impl std::fmt::Display for TriggerModule {
             Self::TelemetryAdvisor => write!(f, "telemetry_advisor"),
             Self::EvalJob => write!(f, "eval_job"),
             Self::ThreatIntelFeed => write!(f, "threat_intel_feed"),
+            Self::SourceSilence => write!(f, "source_silence"),
+            Self::SecurityHunt => write!(f, "security_hunt"),
         }
     }
 }
@@ -520,6 +531,8 @@ mod tests {
             TriggerModule::TelemetryAdvisor,
             TriggerModule::EvalJob,
             TriggerModule::ThreatIntelFeed,
+            TriggerModule::SourceSilence,
+            TriggerModule::SecurityHunt,
         ]
         .map(|m| m as i32);
         let distinct: std::collections::HashSet<_> = taken.iter().collect();
@@ -557,6 +570,34 @@ mod tests {
         let module = TriggerModule::ThreatIntelFeed;
         assert_eq!(module.clone() as i32, 16);
         assert_eq!(module.to_string(), "threat_intel_feed");
+        let encoded = serde_json::to_string(&module).unwrap();
+        assert_eq!(
+            serde_json::from_str::<TriggerModule>(&encoded).unwrap(),
+            module
+        );
+        assert!(module.hidden_from_older_pullers());
+        assert!(module.completes_by_claim());
+    }
+
+    #[test]
+    fn source_silence_keeps_slot_17_and_is_pulled_only_by_its_own_lane() {
+        let module = TriggerModule::SourceSilence;
+        assert_eq!(module.clone() as i32, 17);
+        assert_eq!(module.to_string(), "source_silence");
+        let encoded = serde_json::to_string(&module).unwrap();
+        assert_eq!(
+            serde_json::from_str::<TriggerModule>(&encoded).unwrap(),
+            module
+        );
+        assert!(module.hidden_from_older_pullers());
+        assert!(module.completes_by_claim());
+    }
+
+    #[test]
+    fn security_hunt_keeps_slot_18_and_is_pulled_only_by_its_own_lane() {
+        let module = TriggerModule::SecurityHunt;
+        assert_eq!(module.clone() as i32, 18);
+        assert_eq!(module.to_string(), "security_hunt");
         let encoded = serde_json::to_string(&module).unwrap();
         assert_eq!(
             serde_json::from_str::<TriggerModule>(&encoded).unwrap(),

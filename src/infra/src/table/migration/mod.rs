@@ -351,6 +351,8 @@ mod m20261231_000028_add_scheduler_facts_to_eval_job_states;
 mod m20261231_000029_delete_eval_watermark_kv;
 mod m20261231_000030_add_security_entity_risk;
 mod m20261231_000031_add_threat_intel_feeds;
+mod m20261231_000032_add_security_hunts;
+mod m20261231_000033_add_case_sla_and_team;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -571,6 +573,15 @@ pub(crate) async fn create_alert_calibration_configs_for_test(
     db: &sea_orm::DatabaseConnection,
 ) -> Result<(), DbErr> {
     m20261012_000001_create_alert_calibration_configs::Migration
+        .up(&SchemaManager::new(db))
+        .await
+}
+
+#[cfg(test)]
+pub(crate) async fn create_security_hunts_for_test(
+    db: &sea_orm::DatabaseConnection,
+) -> Result<(), DbErr> {
+    m20261231_000032_add_security_hunts::Migration
         .up(&SchemaManager::new(db))
         .await
 }
@@ -1172,6 +1183,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000029_delete_eval_watermark_kv::Migration),
             Box::new(m20261231_000030_add_security_entity_risk::Migration),
             Box::new(m20261231_000031_add_threat_intel_feeds::Migration),
+            Box::new(m20261231_000032_add_security_hunts::Migration),
+            Box::new(m20261231_000033_add_case_sla_and_team::Migration),
         ]
     }
 }
@@ -1392,6 +1405,8 @@ mod tests {
         (214, "m20261231_000029_delete_eval_watermark_kv"),
         (215, "m20261231_000030_add_security_entity_risk"),
         (216, "m20261231_000031_add_threat_intel_feeds"),
+        (217, "m20261231_000032_add_security_hunts"),
+        (218, "m20261231_000033_add_case_sla_and_team"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1853,6 +1868,10 @@ mod tests {
             (
                 "m20251128_000001_create_kv_store_table",
                 "m20261231_000029_delete_eval_watermark_kv",
+            ),
+            (
+                "m20261231_000027_add_soc_metrics_to_alert_incidents",
+                "m20261231_000033_add_case_sla_and_team",
             ),
         ] {
             assert!(

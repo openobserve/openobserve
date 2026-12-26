@@ -18,6 +18,12 @@ export const securityNavLinks = (t: TranslateFn): NavItem[] => [
     name: "securityEvents",
   },
   {
+    title: t("siem.hunts.title"),
+    icon: "saved-search",
+    link: "/security/hunts",
+    name: "securityHunts",
+  },
+  {
     title: t("siem.nav.detections"),
     icon: "shield-alert-outline",
     link: "/security/detections",
