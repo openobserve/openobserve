@@ -599,7 +599,7 @@ describe("AddDestination - stored copy and ETag", () => {
       destination_type: "slack",
     });
     await flushPromises();
-    expect(hoisted.mockUpdatePrebuilt.mock.calls.at(-1)?.at(-1)).toBe('"r1"');
+    expect(hoisted.mockUpdatePrebuilt.mock.calls.at(-1)?.[8]).toBe('"r1"');
     expect(vi.mocked(toast).mock.calls.map((c) => c[0].message)).toContain(staleCopy);
     expect(destinationService.getWithRevision).toHaveBeenCalledTimes(2);
   });
@@ -1061,8 +1061,51 @@ describe("AddDestination - prebuilt (single form, no nested <form>)", () => {
         slack_channel_id: "B000",
       },
       '"r0"', // the ETag the stored copy was read with
+      {
+        prebuilt_type: "slack",
+        credential_channel: "#ops",
+        setup_method: "oauth",
+        slack_team_id: "T000",
+        slack_team_name: "Acme",
+        slack_channel_id: "B000",
+      },
     );
     expect(hoisted.mockCreatePrebuilt).not.toHaveBeenCalled();
+  });
+
+  it("EDIT mode: passes the stored copy's metadata to the prebuilt update", async () => {
+    const metadata = {
+      prebuilt_type: "slack",
+      credential_channel: "#ops",
+      render_format: "stored-copy",
+      source: "custom-source",
+    };
+    const stored = {
+      name: "old-slack",
+      url: VALID_SLACK,
+      type: "http",
+      method: "post",
+      destination_type_name: "slack",
+      template: "prebuilt_slack",
+      skip_tls_verify: false,
+      headers: {},
+      metadata,
+    };
+    vi.spyOn(destinationService, "getWithRevision").mockResolvedValue({
+      destination: stored,
+      revision: '"r2"',
+    });
+    wrapper = mountComp({
+      isAlerts: true,
+      destination: { ...stored, metadata: { ...metadata, render_format: "list-copy" } },
+    });
+    await flushPromises();
+
+    await getForm(wrapper).handleSubmit();
+    await flushPromises();
+
+    expect(hoisted.mockUpdatePrebuilt).toHaveBeenCalledTimes(1);
+    expect(hoisted.mockUpdatePrebuilt.mock.calls[0][9]).toEqual(metadata);
   });
 
   it("preview: a picked prebuilt_default renders its own body, the channel default keeps the mockup", async () => {
@@ -1614,6 +1657,7 @@ describe("AddDestination - Slack setup flow", () => {
       "prebuilt_slack",
       { setup_method: "webhook" },
       '"r0"', // the ETag the stored copy was read with
+      { prebuilt_type: "slack" },
     );
   });
 
@@ -1682,6 +1726,11 @@ describe("AddDestination - Slack setup flow", () => {
         slack_app_name: "Operations Alerts",
       },
       '"r0"', // the ETag the stored copy was read with
+      {
+        prebuilt_type: "slack",
+        setup_method: "manifest",
+        slack_app_name: "Operations Alerts",
+      },
     );
   });
 
@@ -1723,6 +1772,14 @@ describe("AddDestination - Slack setup flow", () => {
       "prebuilt_slack",
       { setup_method: "webhook" },
       '"r0"', // the ETag the stored copy was read with
+      {
+        prebuilt_type: "slack",
+        credential_channel: "#ops",
+        setup_method: "oauth",
+        slack_team_id: "T000",
+        slack_team_name: "Acme",
+        slack_channel_id: "B000",
+      },
     );
   });
 
@@ -1761,6 +1818,11 @@ describe("AddDestination - Slack setup flow", () => {
       "prebuilt_slack",
       { setup_method: "webhook" },
       '"r0"', // the ETag the stored copy was read with
+      {
+        prebuilt_type: "slack",
+        setup_method: "manifest",
+        slack_app_name: "Operations Alerts",
+      },
     );
   });
 

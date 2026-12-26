@@ -1020,6 +1020,105 @@ describe("usePrebuiltDestinations", () => {
       expect(data.metadata).not.toHaveProperty("credential_webhookUrl");
       expect(JSON.stringify(data.metadata)).not.toContain(secret);
     });
+
+    it("keeps saved keys the form does not own, including empty values", async () => {
+      mockDestUpdate.mockResolvedValue({ data: {} });
+      const { updateDestination } = usePrebuiltDestinations();
+
+      await updateDestination(
+        "msteams",
+        "teams",
+        "teams",
+        { webhookUrl: "https://example.logic.azure.com/workflows/1/triggers/manual/paths/invoke" },
+        {},
+        false,
+        undefined,
+        undefined,
+        '"r1"',
+        {
+          prebuilt_type: "msteams",
+          credential_webhookUrl: "https://redacted.example.com",
+          setup_method: "webhook",
+          slack_channel_id: "C1",
+          render_format: "teams_adaptivecard",
+          payload_format: "rendered",
+          team: "",
+        },
+      );
+
+      const call = mockDestUpdate.mock.calls[0][0];
+      expect(call.revision).toBe('"r1"');
+      expect(call.data.metadata).toEqual({
+        prebuilt_type: "msteams",
+        render_format: "teams_adaptivecard",
+        payload_format: "rendered",
+        team: "",
+      });
+    });
+
+    it("keeps source and severity on non-PagerDuty destinations", async () => {
+      mockDestUpdate.mockResolvedValue({ data: {} });
+      const { updateDestination } = usePrebuiltDestinations();
+
+      await updateDestination(
+        "slack",
+        "slack",
+        "slack",
+        { webhookUrl: "https://hooks.slack.com/services/T000/B000/xxxx" },
+        {},
+        false,
+        undefined,
+        undefined,
+        undefined,
+        {
+          prebuilt_type: "slack",
+          source: "custom-source",
+          severity: "info",
+          routing_key: "custom-key",
+          render_format: "slack",
+        },
+      );
+
+      expect(mockDestUpdate.mock.calls[0][0].data.metadata).toEqual({
+        prebuilt_type: "slack",
+        source: "custom-source",
+        severity: "info",
+        routing_key: "custom-key",
+        render_format: "slack",
+      });
+    });
+
+    it("lets PagerDuty form fields replace saved source, severity and routing_key", async () => {
+      mockDestUpdate.mockResolvedValue({ data: {} });
+      const { updateDestination } = usePrebuiltDestinations();
+      const integrationKey = "n".repeat(32);
+
+      await updateDestination(
+        "pagerduty",
+        "pagerduty",
+        "pagerduty",
+        { integrationKey },
+        {},
+        false,
+        undefined,
+        undefined,
+        undefined,
+        JSON.stringify({
+          prebuilt_type: "pagerduty",
+          source: "old-source",
+          severity: "warning",
+          routing_key: "old-key",
+          render_format: "pagerduty",
+        }),
+      );
+
+      expect(mockDestUpdate.mock.calls[0][0].data.metadata).toEqual({
+        prebuilt_type: "pagerduty",
+        routing_key: integrationKey,
+        source: "openobserve",
+        render_format: "pagerduty",
+      });
+    });
   });
 
   describe("jira", () => {

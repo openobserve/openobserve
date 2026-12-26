@@ -1628,6 +1628,7 @@ async function handlePrebuiltSave(value: AddDestinationForm) {
         templateOverride,
         slackSetupMetadataFor(value),
         revisionToSend(),
+        savedCopy()?.metadata,
       );
     } else {
       // Create new prebuilt destination

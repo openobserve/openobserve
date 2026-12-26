@@ -58,7 +58,7 @@ import type {
   TestResult,
   PrebuiltTypeId,
 } from "@/utils/prebuilt-templates/types";
-import type { Destination, Template } from "@/ts/interfaces/alert";
+import type { Destination, DestinationPayload, Template } from "@/ts/interfaces/alert";
 
 // Store
 import { useStore } from "vuex";
@@ -149,6 +149,43 @@ const buildDestinationMetadata = (
   ...generatePrebuiltMetadata(type, credentials),
   ...slackSetupMetadata(type, setup),
 });
+
+// Keep in sync with buildDestinationMetadata: form-owned keys must drop stale saved values.
+const PREBUILT_FORM_METADATA = /^(prebuilt_type|setup_method|credential_.*|slack_.*|jira_.*)$/;
+// Generic PagerDuty keys are only form-owned for PagerDuty destinations.
+const PAGERDUTY_FORM_METADATA = /^(routing_key|severity|source)$/;
+
+const savedMetadataValues = (saved: DestinationPayload["metadata"]): Record<string, string> => {
+  let parsed: unknown = saved;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed || "{}");
+    } catch {
+      return {};
+    }
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  const metadata: Record<string, string> = {};
+  for (const [key, value] of Object.entries(parsed)) {
+    if (typeof value === "string") metadata[key] = value;
+  }
+  return metadata;
+};
+
+const mergeDestinationMetadata = (
+  type: string,
+  saved: DestinationPayload["metadata"],
+  formMetadata: Record<string, string>,
+): Record<string, string> => {
+  const metadata: Record<string, string> = {};
+  for (const [key, value] of Object.entries(savedMetadataValues(saved))) {
+    const owned =
+      PREBUILT_FORM_METADATA.test(key) ||
+      (type === "pagerduty" && PAGERDUTY_FORM_METADATA.test(key));
+    if (!owned) metadata[key] = value;
+  }
+  return { ...metadata, ...formMetadata };
+};
 
 export const requestErrorMessage = (error: unknown, fallback: I18nText): I18nText => {
   if (!error || typeof error !== "object") return fallback;
@@ -841,6 +878,7 @@ export function usePrebuiltDestinations() {
     templateOverride?: string,
     setup?: SlackSetupMetadata,
     revision?: string,
+    savedMetadata?: DestinationPayload["metadata"],
   ): Promise<void> {
     try {
       isLoading.value = true;
@@ -861,7 +899,12 @@ export function usePrebuiltDestinations() {
       const destinationHeaders = generateDestinationHeaders(type, credentials);
       const templateName = templateOverride?.trim() || config.templateName;
 
-      // Build update payload (same structure as create)
+      // PUT replaces metadata; keep saved keys this form does not own.
+      const metadata = mergeDestinationMetadata(
+        type,
+        savedMetadata,
+        buildDestinationMetadata(type, credentials, setup),
+      );
       let destinationData: any;
 
       if (type === "email") {
@@ -873,7 +916,7 @@ export function usePrebuiltDestinations() {
           output_format: "json",
           destination_type_name: type,
           emails: parseEmailRecipients(credentials.recipients),
-          metadata: buildDestinationMetadata(type, credentials, setup),
+          metadata,
         };
       } else {
         destinationData = {
@@ -886,7 +929,7 @@ export function usePrebuiltDestinations() {
           headers: { ...destinationHeaders, ...headers },
           output_format: "json",
           destination_type_name: type,
-          metadata: buildDestinationMetadata(type, credentials, setup),
+          metadata,
         };
 
         if (type === "servicenow") {
