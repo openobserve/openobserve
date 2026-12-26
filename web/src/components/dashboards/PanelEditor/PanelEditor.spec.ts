@@ -81,6 +81,11 @@ const mockDashboardPanelData = reactive({
   },
 });
 
+const { mockNarrowPage } = await vi.hoisted(async () => ({
+  mockNarrowPage: (await import("vue")).ref(false),
+}));
+vi.mock("@/composables/useNarrowPage", () => ({ default: () => mockNarrowPage }));
+
 const mockMakeAutoSQLQuery = vi.fn(async () => undefined);
 const mockRegenerateOtherBuilderQueries = vi.fn();
 
@@ -1244,6 +1249,51 @@ describe("PanelEditor.vue", () => {
 
       renderer.vm.$emit("error", { message: "", code: "" });
       expect(wrapper.emitted("renderer-error")?.[1]).toEqual([{ message: "", code: "" }]);
+    });
+  });
+
+  describe("field list width", () => {
+    const layout = mockDashboardPanelData.layout;
+
+    beforeEach(() => {
+      layout.showFieldList = true;
+      layout.splitter = 20;
+      mockNarrowPage.value = false;
+      wrapper = shallowMount(PanelEditor, {
+        props: { pageType: "dashboard" },
+        global: mountGlobal,
+      });
+    });
+
+    afterEach(() => {
+      mockNarrowPage.value = false;
+      layout.splitter = 20;
+    });
+
+    it("widens on a narrow page and goes back on a wide one", async () => {
+      mockNarrowPage.value = true;
+      await nextTick();
+      expect(layout.splitter).toBe(33);
+      mockNarrowPage.value = false;
+      await nextTick();
+      expect(layout.splitter).toBe(20);
+    });
+
+    it("keeps a third that the user dragged to", async () => {
+      layout.splitter = 33;
+      await nextTick();
+      expect(layout.splitter).toBe(33);
+
+      layout.splitter = 20;
+      mockNarrowPage.value = true;
+      await nextTick();
+      layout.splitter = 40;
+      await nextTick();
+      layout.splitter = 33;
+      await nextTick();
+      mockNarrowPage.value = false;
+      await nextTick();
+      expect(layout.splitter).toBe(33);
     });
   });
 });

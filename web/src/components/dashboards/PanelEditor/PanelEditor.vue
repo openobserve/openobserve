@@ -1142,13 +1142,20 @@ watch(
 const narrowPage = useNarrowPage();
 const FIELD_SPLITTER = 20;
 const NARROW_FIELD_SPLITTER = 33;
+// Only a width set here goes back to 20%: a user can drag the list to a third on a wide page.
+let widenedForNarrowPage = false;
 watch(
   [narrowPage, () => dashboardPanelData.layout.splitter],
   ([narrow, splitter]) => {
     if (isMobile.value) return;
     if (narrow && splitter === FIELD_SPLITTER) {
+      widenedForNarrowPage = true;
       dashboardPanelData.layout.splitter = NARROW_FIELD_SPLITTER;
-    } else if (!narrow && splitter === NARROW_FIELD_SPLITTER) {
+      return;
+    }
+    if (splitter !== NARROW_FIELD_SPLITTER) widenedForNarrowPage = false;
+    if (!narrow && widenedForNarrowPage) {
+      widenedForNarrowPage = false;
       dashboardPanelData.layout.splitter = FIELD_SPLITTER;
     }
   },
