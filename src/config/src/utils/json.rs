@@ -347,16 +347,20 @@ fn normalize_otlp_any_value(any_value: &mut Value) -> bool {
 }
 
 fn json_string_bytes(s: &str) -> usize {
-    let (quote_count, slash_count) =
-        s.bytes()
-            .fold((0usize, 0usize), |(quote_count, slash_count), b| {
-                (
-                    quote_count + usize::from(b == b'"'),
-                    slash_count + usize::from(b == b'\\'),
-                )
-            });
+    // at most 128 bytes per chunk keep the `u8` count from overflowing, and a `u8` count vectorizes
+    let escapes: usize = s
+        .as_bytes()
+        .chunks(128)
+        .map(|chunk| {
+            let count: u8 = chunk
+                .iter()
+                .map(|&b| u8::from(b == b'"' || b == b'\\'))
+                .sum();
+            usize::from(count)
+        })
+        .sum();
     // "?"=>2
-    s.len() + 2 + quote_count + slash_count
+    s.len() + 2 + escapes
 }
 
 #[cfg(test)]
@@ -846,6 +850,21 @@ mod tests {
                 strict.map_err(|e| e.to_string()),
                 lenient.map_err(|e| e.to_string())
             );
+        }
+    }
+
+    #[test]
+    fn test_json_string_bytes_counts_each_escape_across_chunks() {
+        let reference = |s: &str| s.len() + 2 + s.matches(['"', '\\']).count();
+        for len in (0..=600).chain([4096]) {
+            for s in [
+                "a".repeat(len),
+                "\"".repeat(len),
+                "\"\\\n\0z".chars().cycle().take(len).collect::<String>(),
+                "é\"🚀\\".chars().cycle().take(len).collect(),
+            ] {
+                assert_eq!(json_string_bytes(&s), reference(&s), "{len}: {s:?}");
+            }
         }
     }
 }
