@@ -1888,6 +1888,11 @@ mod tests {
             ),
             ("agent_error", Some(busy), RunFailure::ProviderUnavailable),
             ("agent_unavailable", None, RunFailure::ProviderUnavailable),
+            (
+                "agent_error",
+                Some("turn: agent_unavailable: o2 ai refused the turn"),
+                RunFailure::ProviderUnavailable,
+            ),
             ("timeout", Some(busy), RunFailure::TimedOut),
             ("interrupted", Some(credit), RunFailure::Interrupted),
             ("no_report", Some(busy), RunFailure::Other),
