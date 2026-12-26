@@ -115,6 +115,7 @@ function mountCheckDetails(
     targetPlaceholder: string;
     targetHint: string;
     variableSuggestions: VariableSuggestion[];
+    knownVariables: ReadonlySet<string>;
   }> = {},
 ) {
   return mount(CheckDetails, {
@@ -149,6 +150,12 @@ describe("CheckDetails", () => {
       );
       expect(nameInput.exists()).toBe(true);
       expect(nameInput.element.value).toBe(mockMonitorHttp.name);
+    });
+
+    // The same card serves every check type, so the example names none.
+    it("should offer a name example that fits every check type", () => {
+      const nameInput = wrapper.find('[data-test="synthetics-check-details-name-input"] input');
+      expect(nameInput.attributes("placeholder")).toBe("My check");
     });
 
     it("should render the URL input with check url value", () => {
@@ -482,6 +489,25 @@ describe("CheckDetails", () => {
       const urlWrapper = wrapper.find('[data-test="synthetics-check-details-url-input"]');
       expect(urlWrapper.find(".o-input-help").exists()).toBe(true);
       expect(urlWrapper.find(".o-input-help").text()).toBe(HINT);
+    });
+
+    it("warns about the target's undefined variables without marking the field invalid", () => {
+      const WARNING = '[data-test="synthetics-check-details-url-unbound-warning"]';
+      const check = { ...mockMonitorHttp, url: "https://{{HOST}}/{{PATH}}" };
+      wrapper = mountCheckDetails({ check, knownVariables: new Set(["HOST"]) });
+      expect(wrapper.find(WARNING).text()).toContain("PATH is not defined in this check");
+      expect(wrapper.find('[data-test="synthetics-check-details-url-input-error"]').exists()).toBe(
+        false,
+      );
+      wrapper.unmount();
+
+      wrapper = mountCheckDetails({ check, knownVariables: new Set(["HOST", "PATH"]) });
+      expect(wrapper.find(WARNING).exists()).toBe(false);
+      wrapper.unmount();
+
+      // Absent until the variables are known, so nothing is called undefined too early.
+      wrapper = mountCheckDetails({ check });
+      expect(wrapper.find(WARNING).exists()).toBe(false);
     });
 
     it("should show no hint when the host passes none", () => {

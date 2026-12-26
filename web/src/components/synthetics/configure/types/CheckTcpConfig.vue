@@ -16,11 +16,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 import type { ProtocolCheck, TcpCheckConfig } from "@/types/synthetics";
 import OInput from "@/lib/forms/Input/OInput.vue";
 
-const props = defineProps<{ check: ProtocolCheck }>();
+const props = defineProps<{ check: ProtocolCheck; validationErrors?: Record<string, string> }>();
 const emit = defineEmits<{ "update:check": [value: ProtocolCheck] }>();
 
 const { t } = useI18nTyped();
@@ -55,13 +55,15 @@ const responseContains = computed({
       </h3>
     </div>
     <div class="flex flex-col gap-4 px-3 py-2">
-      <div class="flex items-end gap-2">
+      <div class="flex items-start gap-2">
         <OInput
           v-model.number="port"
           type="number"
           required
           :label="t('synthetics.protocolConfig.port')"
           width="xs"
+          :error="!!validationErrors?.['tcp.port']"
+          :error-message="raw(validationErrors?.['tcp.port'])"
           data-test="synthetics-check-tcp-port-input"
         />
         <OInput
@@ -69,6 +71,8 @@ const responseContains = computed({
           type="number"
           :label="t('synthetics.protocolConfig.timeoutMs')"
           width="sm"
+          :error="!!validationErrors?.['tcp.timeout_ms']"
+          :error-message="raw(validationErrors?.['tcp.timeout_ms'])"
           data-test="synthetics-check-tcp-timeout-input"
         />
       </div>

@@ -32,6 +32,9 @@ export class SyntheticsCreatePage {
   _initializeLocators() {
     return {
       nameField: '[data-test="synthetics-check-details-name-input-field"]',
+      nameError: '[data-test="synthetics-check-details-name-input-error"]',
+      targetError: '[data-test="synthetics-check-details-url-input-error"]',
+      locationsError: '[data-test="synthetics-check-locations-error"]',
       enabledSwitch: '[data-test="synthetics-check-details-enabled-switch-btn"]',
       targetField: '[data-test="synthetics-check-details-url-input-field"]',
       descriptionField: '[data-test="synthetics-check-details-description-textarea-field"]',
@@ -436,6 +439,29 @@ export class SyntheticsCreatePage {
     const error = this.page.locator(this.locators.cronError);
     if (visible) await expect(error).toBeVisible({ timeout: 10000 });
     else await expect(error).toHaveCount(0);
+  }
+
+  // Saves and checks that exactly these of name, target and locations are marked.
+  async expectSaveBlockedBy(fields) {
+    const errorOf = (field) => this.page.locator(this.locators[`${field}Error`]);
+    // An error left by an earlier save would pass for this one's.
+    for (const field of fields) await expect(errorOf(field)).toHaveCount(0);
+    const created = [];
+    const onRequest = (r) => {
+      if (r.method() === 'POST' && /\/api\/[^/]+\/synthetics$/.test(new URL(r.url()).pathname)) created.push(r.url());
+    };
+    this.page.on('request', onRequest);
+    try {
+      await this.save();
+      await this.expectToast('Fix the highlighted fields before saving');
+      for (const field of ['name', 'target', 'locations']) {
+        if (fields.includes(field)) await expect(errorOf(field)).toBeVisible({ timeout: 10000 });
+        else await expect(errorOf(field)).toHaveCount(0);
+      }
+      expect(created, 'a blocked save must not send a create request').toEqual([]);
+    } finally {
+      this.page.off('request', onRequest);
+    }
   }
 
   async expectNameValue(value) {

@@ -130,7 +130,7 @@ exports[`synthetic check form without an AutoObserve prefill > renders the creat
 "<div data-test="page" data-title="synthetics.newCheck.pageTitle {&quot;label&quot;:&quot;synthetics.newCheck.http&quot;}">
   <div class="min-h-0 flex-1 overflow-y-auto">
     <div data-test="synthetics-check-configure" loading-locations="false" folders-loading="false" validation-errors="[object Object]" allow-private-locations="true" class="w-full!">
-      <div validationerrors="[object Object]"></div>
+      <div validation-errors="[object Object]"></div>
     </div>
   </div>
   <div class="border-border-default bg-surface-base flex shrink-0 items-center gap-2 border-t px-3 py-2.5"><span class="flex-1" aria-hidden="true"></span><button variant="ghost" size="sm" data-test="synthetics-create-cancel-btn">common.cancel</button><button variant="primary" size="sm" loading="false" data-test="synthetics-create-save-btn">synthetics.newCheck.saveAndExit</button></div>

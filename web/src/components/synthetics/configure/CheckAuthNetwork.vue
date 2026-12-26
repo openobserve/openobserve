@@ -156,6 +156,8 @@ function removeCookie(index: number) {
             v-model="authUsername"
             :label="t('synthetics.authNetwork.username')"
             :placeholder="t('synthetics.authNetwork.usernamePlaceholder')"
+            :error="!!validationErrors?.['auth.username']"
+            :error-message="raw(validationErrors?.['auth.username'])"
             data-test="synthetics-check-auth-network-username-input"
           />
           <div>

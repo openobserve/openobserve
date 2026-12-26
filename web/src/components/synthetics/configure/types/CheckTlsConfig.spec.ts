@@ -154,6 +154,14 @@ describe("CheckTlsConfig", () => {
       const lastEmit = emitted![emitted!.length - 1][0] as any;
       expect(lastEmit.tls.port).toBe(8443);
     });
+
+    it("keeps a typed 0 so it can be refused, and returns an emptied field to the default", async () => {
+      const portInput = wrapper.find('[data-test="synthetics-check-tls-port-input"]');
+      await portInput.setValue("0");
+      await portInput.setValue("");
+      const ports = wrapper.emitted("update:check")!.map(([c]) => (c as any).tls.port);
+      expect(ports).toEqual([0, 443]);
+    });
   });
 
   describe("timeout change", () => {

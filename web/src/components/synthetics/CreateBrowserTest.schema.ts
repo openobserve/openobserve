@@ -25,7 +25,7 @@ import type { AssertionKind } from "@/types/synthetics";
  * the step it is about — "Selector is required" on a twenty-step journey is a
  * scavenger hunt.
  */
-type Translate = (_key: string, _params?: Record<string, unknown>) => string;
+export type Translate = (_key: string, _params?: Record<string, unknown>) => string;
 
 /** The locator bundle, as it sits on an editor step. */
 const compositePartSchema = z.object({ value: z.string(), relation: z.string().optional() });
@@ -52,13 +52,42 @@ const isPlainHttpUrl = (value: string): boolean => {
   }
 };
 
-/** The Navigate-step rule: a plain http(s) URL, or a template the server's `check_http_url` accepts. */
-const httpUrlOrTemplate = (t: Translate) =>
+/** A plain http(s) URL or, once it holds `{{`, a template: `new URL` alone would pass a malformed one. */
+export const httpUrlOrTemplate = (
+  t: Translate,
+  requiredMessage = t("synthetics.validation.urlRequired"),
+) =>
   z
     .string()
-    .min(1, t("synthetics.validation.urlRequired"))
-    .refine((v) => isPlainHttpUrl(v) || (v.includes("{{") && isHttpUrlTemplate(v)), {
+    .min(1, requiredMessage)
+    .refine((v) => (v.includes("{{") ? isHttpUrlTemplate(v) : isPlainHttpUrl(v)), {
       message: t("synthetics.validation.urlInvalid"),
+    });
+
+/** Why a cron cannot be saved, or "". Blank or too short only; the server judges the rest. */
+export function cronSaveError(t: Translate, cron = ""): string {
+  const written = cron.trim();
+  if (!written) return t("reports.validation.invalidCron");
+  if (written.startsWith("@") || written.split(/\s+/).length >= 6) return "";
+  return t("reports.validation.cronSixFields");
+}
+
+/** Each schedule type is checked on its own field only; an unset interval saves as the default. */
+export const checkSchedule = (t: Translate) =>
+  z
+    .object({
+      type: z.string(),
+      cron: z.string().optional(),
+      intervalValue: z.number().optional(),
+    })
+    .superRefine(({ type, cron, intervalValue = 1 }, ctx) => {
+      if (type === "cron") {
+        const message = cronSaveError(t, cron);
+        if (message) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["cron"], message });
+      } else if (!Number.isInteger(intervalValue) || intervalValue < 1) {
+        const message = t("synthetics.validation.wholeNumberMin", { min: 1 });
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+      }
     });
 
 export const makeBrowserCheckGateSchema = (t: Translate) =>
@@ -73,6 +102,7 @@ export const makeBrowserCheckSaveSchema = (t: Translate) =>
       name: z.string().min(1, t("synthetics.validation.nameRequired")).trim(),
       url: httpUrlOrTemplate(t),
       locations: z.array(z.string()).min(1, t("synthetics.validation.locationsRequired")),
+      schedule: checkSchedule(t).optional(),
       journey: z
         .array(
           z.object({
