@@ -47,21 +47,24 @@ export function ruleCountBatches(
   maxRules = RULE_COUNT_BATCH_RULES,
 ): [number, number][] {
   const batches: [number, number][] = [];
+  const encoder = new TextEncoder();
   let start = 0;
   let bytes = 0;
   wheres.forEach((where, i) => {
-    if (i > start && (bytes + where.length > maxBytes || i - start >= maxRules)) {
+    // The server's budget is UTF-8 bytes, which a JS string length undercounts outside ASCII.
+    const size = encoder.encode(where).length;
+    if (i > start && (bytes + size > maxBytes || i - start >= maxRules)) {
       batches.push([start, i]);
       start = i;
       bytes = 0;
     }
-    bytes += where.length;
+    bytes += size;
   });
   if (start < wheres.length) batches.push([start, wheres.length]);
   return batches;
 }
 
-/** Matching rows per predicate, in order; `filter` narrows every batch, and any failed batch fails the count. */
+/** Matching rows per predicate, in order; `filter` narrows every batch, and any failed or partial batch fails the count. */
 export async function countRuleHits(
   orgId: string,
   stream: string,
@@ -76,13 +79,15 @@ export async function countRuleHits(
     while (next < batches.length) {
       const [start, end] = batches[next++];
       const sql = buildRuleCountSql(stream, wheres.slice(start, end));
-      const { hits } = await runSql(
+      const { hits, partial, functionError } = await runSql(
         orgId,
         filter ? `${sql} WHERE ${filter}` : sql,
         range.start,
         range.end,
         1,
       );
+      // A batch that read part of the data would report a possible match as zero.
+      if (partial || functionError) throw new Error(functionError);
       const row = hits[0] ?? {};
       for (let i = start; i < end; i++) {
         const value = Number(row[`r${i - start}`] ?? 0);
@@ -149,7 +154,7 @@ export function useSigmaRules() {
       }));
     } catch (e: any) {
       // A failed count must not hide the rules themselves, which are still worth showing.
-      error.value = e?.response?.data?.error ?? e?.message ?? "Could not evaluate rules";
+      error.value = e?.response?.data?.error || e?.message || "Could not evaluate rules";
     } finally {
       counting.value = false;
     }

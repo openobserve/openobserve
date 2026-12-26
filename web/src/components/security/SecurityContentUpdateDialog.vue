@@ -38,20 +38,31 @@ const content = ref<DetectionContent | null>(null);
 const loadError = ref<I18nText | null>(null);
 const loading = ref(false);
 const saving = ref(false);
+/** The detection `content` previews; an update may only act on that one. */
+const contentFor = ref<string | null>(null);
+/** Bumped by every load, so a preview that answers after the target changed is dropped. */
+let loadSeq = 0;
 
 watch(
-  () => [props.open, props.target?.alertId] as const,
-  async ([open, alertId]) => {
+  () => [props.open, props.target?.alertId, props.orgId] as const,
+  async ([open, alertId, orgId]) => {
+    const seq = ++loadSeq;
     content.value = null;
+    contentFor.value = null;
     loadError.value = null;
+    loading.value = false;
     if (!open || !alertId) return;
     loading.value = true;
     try {
-      content.value = (await securitySigma.detectionContent(props.orgId, alertId)).data;
+      const { data } = await securitySigma.detectionContent(orgId, alertId);
+      if (seq !== loadSeq) return;
+      content.value = data;
+      contentFor.value = alertId;
     } catch (e: any) {
+      if (seq !== loadSeq) return;
       loadError.value = raw(e?.response?.data?.message) || t("siem.content.version.loadError");
     } finally {
-      loading.value = false;
+      if (seq === loadSeq) loading.value = false;
     }
   },
   { immediate: true },
@@ -85,7 +96,7 @@ function close() {
 
 async function primary() {
   const target = props.target;
-  if (!target || !content.value) return;
+  if (!target || !content.value || contentFor.value !== target.alertId) return;
   if (canFork.value) {
     emit("fork", target, latest.value);
     close();

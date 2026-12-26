@@ -519,7 +519,8 @@
         "primary_match": "依主要維度關聯",
         "secondary_match": "依次要維度關聯",
         "alert_id": "相同偵測",
-        "entity": "相同主機、使用者或位址"
+        "entity": "相同主機、使用者或位址",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "為團隊新增備註",
       "postComment": "發布備註",
@@ -2004,6 +2005,8 @@
       "match": {
         "title": "威脅情報",
         "none": "沒有清單或來源包含這些值。",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
         "error": "無法讀取威脅情報。",
         "truncated": "由於記憶體上限，{n} 個指標未參與比對。",
         "list": "清單",

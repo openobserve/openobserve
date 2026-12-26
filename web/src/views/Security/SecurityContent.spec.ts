@@ -500,6 +500,24 @@ describe("SecurityContent at catalog scale", () => {
   const sourceRuleRows = (w: VueWrapper) =>
     w.findAll('[data-test^="security-content-source-rule-"]');
 
+  it("offers a deprecated installed rule's detection but never installing it again", async () => {
+    const sigma = (await import("@/services/securitySigma")).default;
+    const { sigmaCatalogFixture } = await import("@/views/Security/__fixtures__/sigmaFixtures");
+    vi.spyOn(sigma, "catalog").mockResolvedValue({
+      data: {
+        ...sigmaCatalogFixture,
+        rules: sigmaCatalogFixture.rules.filter((r) => r.id !== stopLoggingRule.id),
+        deprecated: [{ ...stopLoggingRule, deprecated: true }],
+      },
+    } as never);
+    const w = await mountView();
+    await search(w, "Logging Disabled");
+    await ruleRow(w, RULE_STOP_LOGGING.title)!.trigger("click");
+    await flushPromises();
+    expect(w.find('[data-test="security-content-rule-view-detection"]').exists()).toBe(true);
+    expect(w.find('[data-test="security-content-rule-install"]').exists()).toBe(false);
+  });
+
   it("asks the server for each stream's pack as a summary, without its SQL", async () => {
     const sigma = (await import("@/services/securitySigma")).default;
     const compile = vi.spyOn(sigma, "compile");

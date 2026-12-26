@@ -1402,6 +1402,7 @@ impl IncidentEventType {
         "AlertsAttached",
         "EventAttached",
         "DetectionJoined",
+        "RiskNotable",
         "Comment",
         "ai_analysis_begin",
         "ai_analysis_complete",
@@ -2625,7 +2626,20 @@ mod tests {
                 allowlist: None,
                 change_started: None,
             },
+            IncidentEventType::RiskNotable(super::super::risk::RiskNotable {
+                entity_kind: "host".into(),
+                entity: "h".into(),
+                score: 1.0,
+                rules: Vec::new(),
+                contributions: Vec::new(),
+            }),
         ];
+        assert!(
+            IncidentEventType::is_known_tag(
+                &serde_json::json!({"type": "RiskNotable", "score": "x"})
+            ),
+            "a malformed notable is a schema bug, not a newer node's event"
+        );
 
         let mut actual: Vec<String> = variants
             .iter()

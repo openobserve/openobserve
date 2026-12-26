@@ -24,7 +24,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use config::{
-    meta::triggers::{Trigger, TriggerModule, TriggerStatus},
+    meta::triggers::{Trigger, TriggerModule},
     utils::time::now_micros,
 };
 use infra::{
@@ -222,7 +222,9 @@ pub async fn update_feed(
         feed.cursor = None;
         feed.last_full_sync_at = None;
     }
-    let arm = if enabling || !same_source {
+    let arm = if !same_source {
+        Save::NewSource
+    } else if enabling {
         Save::UpdateAndArm
     } else {
         Save::Update
@@ -289,20 +291,16 @@ pub async fn sync_feed(
         Ok(None) => return not_found(&feed_id),
         Err(e) => return read_failed(&org_id, e),
     }
-    if let Ok(job) = infra::scheduler::get(&org_id, TriggerModule::ThreatIntelFeed, &feed_id).await
-        && job.status == TriggerStatus::Processing
-    {
-        return MetaHttpResponse::conflict("A sync of this feed is running");
-    }
     let now = now_micros();
-    let arm =
-        infra::scheduler::arm_with(get_orm_client_rw().await, &job(&org_id, &feed_id, now)).await;
+    let job = job(&org_id, &feed_id, now);
+    let arm = infra::scheduler::arm_unless_running_with(get_orm_client_rw().await, &job).await;
     match arm {
-        Ok(()) => (
+        Ok(true) => (
             StatusCode::ACCEPTED,
             Json(SyncResponse { next_run_at: now }),
         )
             .into_response(),
+        Ok(false) => MetaHttpResponse::conflict("A sync of this feed is running"),
         Err(e) => {
             log::error!("[SECURITY] arming intel feed {feed_id} of {org_id}: {e}");
             MetaHttpResponse::internal_error("Failed to start the sync")
@@ -315,6 +313,8 @@ enum Save {
     Create,
     Update,
     UpdateAndArm,
+    /// The source changed: the sync state starts over and the job runs now.
+    NewSource,
 }
 
 async fn allowed(org_id: &str, user_id: &str, method: &str, refusal: &str) -> Result<(), Response> {
@@ -349,7 +349,8 @@ async fn save(org_id: &str, user: &str, feed: &Feed, how: Save) -> Result<(), Re
         .map_err(|e| secret_refused(&e))?;
     let written = match how {
         Save::Create => feeds::insert_on(&txn, feed.clone()).await.map(|()| true),
-        Save::Update | Save::UpdateAndArm => feeds::update_settings_on(&txn, feed).await,
+        Save::Update | Save::UpdateAndArm => feeds::update_settings_on(&txn, feed, false).await,
+        Save::NewSource => feeds::update_settings_on(&txn, feed, true).await,
     };
     match written {
         Ok(true) => {}

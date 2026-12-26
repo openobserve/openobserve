@@ -15,6 +15,8 @@
 
 //! Each entity's detection risk; writes compare versions, so no node loses another's points.
 
+use std::sync::atomic::{AtomicI64, Ordering};
+
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set, TransactionTrait,
@@ -32,6 +34,9 @@ use crate::{
 const PRUNE_PAGE: u64 = 1000;
 /// Pages one prune step reads at most, so an hourly run stays light.
 const PRUNE_PAGES: usize = 10;
+
+/// The last first version this process gave a row.
+static LAST_FIRST_VERSION: AtomicI64 = AtomicI64::new(0);
 
 /// One row to store, with the version it was computed from; `None` when the row was new.
 #[derive(Debug, Clone)]
@@ -145,14 +150,7 @@ pub async fn prune<C: ConnectionTrait>(
         let full = page.len() as u64 == PRUNE_PAGE;
         let doomed: Vec<&Model> = page.iter().filter(|row| cold(row)).collect();
         for row in &doomed {
-            removed += Entity::delete_many()
-                .filter(Column::OrgId.eq(&row.org_id))
-                .filter(Column::EntityKind.eq(&row.entity_kind))
-                .filter(Column::Identity.eq(&row.identity))
-                .filter(Column::Version.eq(row.version))
-                .exec(db)
-                .await?
-                .rows_affected;
+            removed += delete_if_unchanged(db, row).await?;
         }
         // A page that kept a warm row would be read again unchanged.
         if !full || doomed.len() < page.len() {
@@ -170,6 +168,31 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
     Ok(())
 }
 
+/// Deletes `row` unless another writer changed, or deleted and recreated, it since it was read.
+async fn delete_if_unchanged<C: ConnectionTrait>(
+    db: &C,
+    row: &Model,
+) -> Result<u64, errors::Error> {
+    Ok(Entity::delete_many()
+        .filter(Column::OrgId.eq(&row.org_id))
+        .filter(Column::EntityKind.eq(&row.entity_kind))
+        .filter(Column::Identity.eq(&row.identity))
+        .filter(Column::Version.eq(row.version))
+        .exec(db)
+        .await?
+        .rows_affected)
+}
+
+/// A new row's version: its creation time in µs, so a recreated row never reuses an old version.
+fn first_version() -> i64 {
+    let now = config::utils::time::now_micros();
+    let next = |last: i64| now.max(last + 1);
+    let last = LAST_FIRST_VERSION
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |last| Some(next(last)))
+        .unwrap_or_else(|last| last);
+    next(last)
+}
+
 async fn insert_new<C: ConnectionTrait>(db: &C, row: &Model) -> Result<bool, errors::Error> {
     let active = ActiveModel {
         org_id: Set(row.org_id.clone()),
@@ -182,7 +205,7 @@ async fn insert_new<C: ConnectionTrait>(db: &C, row: &Model) -> Result<bool, err
         contributions: Set(row.contributions.clone()),
         last_contribution_at: Set(row.last_contribution_at),
         last_notable_at: Set(row.last_notable_at),
-        version: Set(1),
+        version: Set(first_version()),
     };
     let keys = [Column::OrgId, Column::EntityKind, Column::Identity];
     let inserted = Entity::insert(active)
@@ -272,22 +295,29 @@ mod tests {
         let read = get_many_with(&db, "o1", "host", &["win-fin-07".to_string()])
             .await
             .unwrap();
-        assert_eq!((read.len(), read[0].version, read[0].score), (1, 1, 30.0));
+        assert_eq!((read.len(), read[0].score), (1, 30.0));
+        let first = read[0].version;
         let update = |score: f64, version: i64| RiskWrite {
             row: row("o1", "win-fin-07", score, 30),
             read_version: Some(version),
         };
         assert!(
-            write_batch(&db, &[update(80.0, 1)])
+            write_batch(&db, &[update(80.0, first)])
                 .await
                 .unwrap()
                 .is_empty()
         );
-        assert_eq!(write_batch(&db, &[update(99.0, 1)]).await.unwrap().len(), 1);
+        assert_eq!(
+            write_batch(&db, &[update(99.0, first)])
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
         let read = get_many_with(&db, "o1", "host", &["win-fin-07".to_string()])
             .await
             .unwrap();
-        assert_eq!((read[0].version, read[0].score), (2, 80.0));
+        assert_eq!((read[0].version, read[0].score), (first + 1, 80.0));
         assert!(
             get_many_with(&db, "o2", "host", &["win-fin-07".to_string()])
                 .await
@@ -307,6 +337,10 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(write_batch(&db, &writes).await.unwrap().is_empty());
         let read = get_many_with(&db, "o1", "host", &identities).await.unwrap();
+        let first: std::collections::HashMap<String, i64> = read
+            .iter()
+            .map(|r| (r.identity.clone(), r.version))
+            .collect();
         let updates: Vec<RiskWrite> = read
             .into_iter()
             .map(|mut stored| {
@@ -327,7 +361,11 @@ mod tests {
         );
         let listed = list_with(&db, "o1", "host", 10).await.unwrap();
         assert_eq!(listed.len(), 10);
-        assert!(listed.iter().all(|r| r.score == 60.0 && r.version == 2));
+        assert!(
+            listed
+                .iter()
+                .all(|r| r.score == 60.0 && r.version == first[&r.identity] + 1)
+        );
     }
 
     #[tokio::test]
@@ -341,11 +379,41 @@ mod tests {
             !clear(11).await.unwrap(),
             "a later notable is not the failed one"
         );
+        let first = get_many_with(&db, "o1", "host", &["h".to_string()])
+            .await
+            .unwrap()[0]
+            .version;
         assert!(clear(10).await.unwrap());
         let read = get_many_with(&db, "o1", "host", &["h".to_string()])
             .await
             .unwrap();
-        assert_eq!((read[0].last_notable_at, read[0].version), (None, 2));
+        assert_eq!(
+            (read[0].last_notable_at, read[0].version),
+            (None, first + 1)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stale_delete_or_update_never_touches_a_recreated_row() {
+        let db = store().await;
+        let ids = ["h".to_string()];
+        write_batch(&db, &[new(row("o1", "h", 0.5, 10))])
+            .await
+            .unwrap();
+        let stale = get_many_with(&db, "o1", "host", &ids).await.unwrap()[0].clone();
+        assert_eq!(prune(&db, 100, |_| true).await.unwrap(), 1);
+        write_batch(&db, &[new(row("o1", "h", 40.0, 500))])
+            .await
+            .unwrap();
+        assert_eq!(delete_if_unchanged(&db, &stale).await.unwrap(), 0);
+        let stale_update = RiskWrite {
+            row: row("o1", "h", 0.0, 600),
+            read_version: Some(stale.version),
+        };
+        assert_eq!(write_batch(&db, &[stale_update]).await.unwrap().len(), 1);
+        let read = get_many_with(&db, "o1", "host", &ids).await.unwrap();
+        assert_eq!((read.len(), read[0].score), (1, 40.0));
+        assert!(read[0].version > stale.version);
     }
 
     #[tokio::test]

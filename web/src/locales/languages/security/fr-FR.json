@@ -519,7 +519,8 @@
         "primary_match": "Corrélé sur les dimensions primaires",
         "secondary_match": "Corrélé sur les dimensions secondaires",
         "alert_id": "Même détection",
-        "entity": "Même hôte, utilisateur ou adresse"
+        "entity": "Même hôte, utilisateur ou adresse",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "Ajouter une note pour l'équipe",
       "postComment": "Publier la note",
@@ -2004,6 +2005,8 @@
       "match": {
         "title": "Renseignement sur les menaces",
         "none": "Aucune liste ni aucun flux ne contient ces valeurs.",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
         "error": "Impossible de lire le renseignement sur les menaces.",
         "truncated": "{n} indicateurs ont été exclus de la correspondance par le budget mémoire.",
         "list": "Liste",

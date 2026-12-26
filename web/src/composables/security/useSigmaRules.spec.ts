@@ -80,6 +80,22 @@ describe("rule count batches", () => {
     expect(sqls.every((sql) => sql.endsWith(" WHERE x = 1"))).toBe(true);
   });
 
+  it("bounds a batch by the UTF-8 bytes of non-ASCII predicates", () => {
+    const wide = "日".repeat(12_000);
+    expect(ruleCountBatches([wide, wide])).toEqual([
+      [0, 1],
+      [1, 2],
+    ]);
+  });
+
+  it("fails the count rather than read zero when a batch answered with part of the data", async () => {
+    const wheres = Array.from({ length: 101 }, (_, i) => `a = ${i}`);
+    vi.mocked(runSql)
+      .mockResolvedValueOnce({ hits: [{ r0: 1 }], partial: false, functionError: "" })
+      .mockResolvedValueOnce({ hits: [], partial: true, functionError: "" });
+    await expect(countRuleHits("default", "s", wheres, { start: 1, end: 2 })).rejects.toThrow();
+  });
+
   it("fails the whole count when one batch fails", async () => {
     vi.mocked(runSql).mockRejectedValueOnce(new Error("boom"));
     await expect(countRuleHits("default", "s", ["a = 1"], { start: 1, end: 2 })).rejects.toThrow(

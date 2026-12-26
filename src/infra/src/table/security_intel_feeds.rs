@@ -100,10 +100,11 @@ pub async fn insert_on<C: ConnectionTrait>(conn: &C, feed: Model) -> Result<(), 
     Ok(())
 }
 
-/// Writes the settings a user edits; the sync state and health stay as the last sync left them.
+/// Writes the settings a user edits; a `new_source` also clears the sync state, else it stays.
 pub async fn update_settings_on<C: ConnectionTrait>(
     conn: &C,
     feed: &Model,
+    new_source: bool,
 ) -> Result<bool, errors::Error> {
     let row = ActiveModel {
         id: Set(feed.id.clone()),
@@ -120,13 +121,16 @@ pub async fn update_settings_on<C: ConnectionTrait>(
         confidence: Set(feed.confidence),
         severity: Set(feed.severity.clone()),
         tlp: Set(feed.tlp.clone()),
-        cursor: Set(feed.cursor.clone()),
-        last_full_sync_at: Set(feed.last_full_sync_at),
         updated_at: Set(feed.updated_at),
         ..Default::default()
     };
-    let updated = Entity::update_many()
-        .set(row)
+    let mut update = Entity::update_many().set(row);
+    if new_source {
+        update = update
+            .col_expr(Column::Cursor, Expr::value(Option::<String>::None))
+            .col_expr(Column::LastFullSyncAt, Expr::value(Option::<i64>::None));
+    }
+    let updated = update
         .filter(Column::OrgId.eq(&feed.org_id))
         .filter(Column::Id.eq(&feed.id))
         .exec(conn)
@@ -134,20 +138,41 @@ pub async fn update_settings_on<C: ConnectionTrait>(
     Ok(updated.rows_affected == 1)
 }
 
-/// Records a sync's result; false when the feed was deleted meanwhile.
-pub async fn record_sync(org_id: &str, id: &str, sync: SyncRecord) -> Result<bool, errors::Error> {
-    let mut update = Entity::update_many()
+/// Records a sync's result on `read`, the feed as the sync read it; false once it was deleted.
+pub async fn record_sync(read: &Model, sync: SyncRecord) -> Result<bool, errors::Error> {
+    record_sync_on(get_orm_client_rw().await, read, sync).await
+}
+
+pub async fn record_sync_on<C: ConnectionTrait>(
+    conn: &C,
+    read: &Model,
+    sync: SyncRecord,
+) -> Result<bool, errors::Error> {
+    // A cursor is a position in the source it was read from; an edit to another source reset it.
+    let collection = match &read.collection {
+        Some(collection) => Column::Collection.eq(collection),
+        None => Column::Collection.is_null(),
+    };
+    Entity::update_many()
         .col_expr(Column::Cursor, Expr::value(sync.cursor))
         .col_expr(Column::LastFullSyncAt, Expr::value(sync.last_full_sync_at))
+        .filter(Column::OrgId.eq(&read.org_id))
+        .filter(Column::Id.eq(&read.id))
+        .filter(Column::Kind.eq(&read.kind))
+        .filter(Column::Url.eq(&read.url))
+        .filter(collection)
+        .exec(conn)
+        .await?;
+    let mut update = Entity::update_many()
         .col_expr(Column::Health, Expr::value(Some(sync.health)))
         .col_expr(Column::Failures, Expr::value(sync.failures));
     if let Some(at) = sync.content_changed_at {
         update = update.col_expr(Column::ContentChangedAt, Expr::value(Some(at)));
     }
     let updated = update
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::Id.eq(id))
-        .exec(get_orm_client_rw().await)
+        .filter(Column::OrgId.eq(&read.org_id))
+        .filter(Column::Id.eq(&read.id))
+        .exec(conn)
         .await?;
     Ok(updated.rows_affected == 1)
 }
@@ -244,7 +269,7 @@ mod tests {
         );
         let mut edited = feed("o1", "f1", "URLhaus recent");
         edited.cadence_minutes = 30;
-        assert!(update_settings_on(&db, &edited).await.unwrap());
+        assert!(update_settings_on(&db, &edited, false).await.unwrap());
         let stored = get_on(&db, "o1", "f1").await.unwrap().unwrap();
         assert_eq!(
             (stored.name.as_str(), stored.cadence_minutes),
@@ -252,5 +277,56 @@ mod tests {
         );
         assert!(get_on(&db, "o2", "f1").await.unwrap().is_none());
         assert_eq!(delete_by_org(&db, "o1").await.unwrap(), 1);
+    }
+
+    async fn state(db: &DatabaseConnection) -> (String, Option<String>, Option<i64>) {
+        let stored = get_on(db, "o1", "f1").await.unwrap().unwrap();
+        (stored.url, stored.cursor, stored.last_full_sync_at)
+    }
+
+    fn synced(cursor: &str, at: i64) -> SyncRecord {
+        SyncRecord {
+            cursor: Some(cursor.to_string()),
+            last_full_sync_at: Some(at),
+            health: "{}".to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sync_and_an_edit_racing_never_write_back_each_others_cursor() {
+        let db = db().await;
+        let mut first = feed("o1", "f1", "URLhaus");
+        first.cursor = Some("initial".to_string());
+        first.last_full_sync_at = Some(100);
+        insert_on(&db, first.clone()).await.unwrap();
+
+        let mut renamed = first.clone();
+        renamed.name = "URLhaus recent".to_string();
+        assert!(
+            record_sync_on(&db, &first, synced("advanced", 200))
+                .await
+                .unwrap()
+        );
+        assert!(update_settings_on(&db, &renamed, false).await.unwrap());
+        assert_eq!(
+            state(&db).await,
+            (first.url.clone(), Some("advanced".to_string()), Some(200)),
+            "an edit read before the sync keeps the sync's cursor"
+        );
+
+        let mut moved = renamed.clone();
+        moved.url = "https://threatfox.abuse.ch/export/csv/recent/".to_string();
+        assert!(update_settings_on(&db, &moved, true).await.unwrap());
+        assert!(
+            record_sync_on(&db, &first, synced("old_source_end", 300))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            state(&db).await,
+            (moved.url.clone(), None, None),
+            "a sync of the old source leaves the new one to start over"
+        );
     }
 }

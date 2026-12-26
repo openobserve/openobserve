@@ -110,8 +110,33 @@ describe("SecurityIntelMatchPanel", () => {
       "win-fin-07",
       "dave@corp.example",
     ]);
-    expect(w.find('[data-test="security-intel-match-none"]').exists()).toBe(true);
+    expect(w.find('[data-test="security-intel-match-none"]').text()).toContain(
+      "the lookup was incomplete",
+    );
     expect(w.find('[data-test="security-intel-match-truncated"]').text()).toContain("400000");
+  });
+
+  it("says which values it never checked instead of claiming none matched", async () => {
+    vi.mocked(securityIntelMatch.lookup).mockResolvedValue(
+      okResponse({ matches: [], snapshot: snapshot() }) as never,
+    );
+    const values = Array.from({ length: 101 }, (_, i) => `10.0.${Math.floor(i / 256)}.${i % 256}`);
+    const w = await mountPanel({ values });
+    expect(vi.mocked(securityIntelMatch.lookup).mock.calls[0][1]).toHaveLength(100);
+    expect(w.find('[data-test="security-intel-match-left-out"]').text()).toContain("1 more value");
+    expect(w.find('[data-test="security-intel-match-none"]').text()).toContain(
+      "the lookup was incomplete",
+    );
+  });
+
+  it("claims no match only for a complete lookup", async () => {
+    vi.mocked(securityIntelMatch.lookup).mockResolvedValue(
+      okResponse({ matches: [], snapshot: snapshot() }) as never,
+    );
+    const w = await mountPanel({ values: ["win-fin-07"] });
+    expect(w.find('[data-test="security-intel-match-none"]').text()).toBe(
+      "No list or feed holds these values.",
+    );
   });
 
   it("stays out of the way when the row holds nothing to look up", async () => {

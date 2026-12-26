@@ -519,7 +519,8 @@
         "primary_match": "Correlacionado com base em dimensões primárias",
         "secondary_match": "Correlacionado com base em dimensões secundárias",
         "alert_id": "Mesma deteção",
-        "entity": "Mesmo host, utilizador ou endereço"
+        "entity": "Mesmo host, utilizador ou endereço",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "Adicionar uma nota para a equipa",
       "postComment": "Publicar nota",
@@ -2004,6 +2005,8 @@
       "match": {
         "title": "Informações sobre ameaças",
         "none": "Nenhuma lista ou feed contém estes valores.",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
         "error": "Não foi possível ler as informações sobre ameaças.",
         "truncated": "{n} indicadores ficaram fora da correspondência devido ao limite de memória.",
         "list": "Lista",

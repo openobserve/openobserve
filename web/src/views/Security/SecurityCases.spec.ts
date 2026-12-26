@@ -1531,6 +1531,11 @@ describe("SecurityCases", () => {
       triggers: [{ ...STOP_LOGGING, alert_fired_at: fired }],
     };
     expect(await spanOf(attached)).toBeUndefined();
+    const risk = {
+      ...scheduled,
+      triggers: [{ ...STOP_LOGGING, correlation_reason: "risk" }],
+    };
+    expect(await spanOf(risk), "a risk firing's events may predate the case").toBeUndefined();
   });
 
   it("shows each security firing's evidence rows in the drawer's Alerts tab", async () => {

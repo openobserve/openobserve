@@ -519,7 +519,8 @@
         "primary_match": "เชื่อมโยงจากมิติหลัก",
         "secondary_match": "เชื่อมโยงจากมิติรอง",
         "alert_id": "การตรวจจับเดียวกัน",
-        "entity": "โฮสต์ ผู้ใช้ หรือที่อยู่เดียวกัน"
+        "entity": "โฮสต์ ผู้ใช้ หรือที่อยู่เดียวกัน",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "เพิ่มบันทึกสำหรับทีม",
       "postComment": "โพสต์บันทึก",
@@ -2004,6 +2005,8 @@
       "match": {
         "title": "ข่าวกรองภัยคุกคาม",
         "none": "ไม่มีรายการหรือฟีดใดที่มีค่าเหล่านี้",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
         "error": "ไม่สามารถอ่านข่าวกรองภัยคุกคามได้",
         "truncated": "ตัวบ่งชี้ {n} รายการไม่ได้ถูกนำมาจับคู่เนื่องจากขีดจำกัดหน่วยความจำ",
         "list": "รายการ",

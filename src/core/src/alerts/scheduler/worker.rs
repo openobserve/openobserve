@@ -807,6 +807,14 @@ fn always_on_module_configs(
     lanes
 }
 
+/// The modules of [`region_local_module_configs`].
+pub(super) fn region_local_modules(base: &SchedulerConfig) -> Vec<TriggerModule> {
+    region_local_module_configs(base)
+        .into_iter()
+        .map(|lane| lane.module)
+        .collect()
+}
+
 /// AutoObserve and threat-intel feeds are per region, so a region passed over still runs them.
 fn region_local_module_configs(base: &SchedulerConfig) -> Vec<ModuleSchedulerConfig> {
     let mut lanes = Vec::new();
@@ -1644,6 +1652,20 @@ mod tests {
             lanes,
             (!own.is_empty()).then_some(own.len()),
             "no shared lane"
+        );
+    }
+
+    #[test]
+    fn test_a_region_outside_the_job_election_runs_feeds_without_autoobserve() {
+        let modules = region_local_modules(&make_config());
+        assert_eq!(
+            modules.contains(&TriggerModule::ThreatIntelFeed),
+            super::super::threat_intel_feed::lane_wanted(),
+            "feeds are region-local whether or not AutoObserve is on: {modules:?}"
+        );
+        assert_eq!(
+            modules.contains(&TriggerModule::AutoObserve),
+            autoobserve_lane_wanted()
         );
     }
 

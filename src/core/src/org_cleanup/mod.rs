@@ -1586,6 +1586,12 @@ async fn delete_org_intel_feeds(org_id: &str) -> Result<(), anyhow::Error> {
     security_intel_feeds::delete_by_org(conn, org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/security_intel_feeds: {e}"))?;
+    #[cfg(feature = "enterprise")]
+    {
+        // Other nodes rebuild the org's snapshot on the change, which now finds nothing to hold.
+        crate::threat_intel::forget(org_id);
+        crate::threat_intel::publish_change(org_id).await;
+    }
     Ok(())
 }
 

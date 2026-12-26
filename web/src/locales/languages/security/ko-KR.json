@@ -519,7 +519,8 @@
         "primary_match": "기본 차원 기준으로 상관됨",
         "secondary_match": "보조 차원 기준으로 상관됨",
         "alert_id": "동일 탐지",
-        "entity": "동일한 호스트, 사용자 또는 주소"
+        "entity": "동일한 호스트, 사용자 또는 주소",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "팀에 메모 추가",
       "postComment": "메모 게시",
@@ -2004,6 +2005,8 @@
       "match": {
         "title": "위협 인텔리전스",
         "none": "이 값을 포함하는 목록이나 피드가 없습니다.",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
         "error": "위협 인텔리전스를 읽을 수 없습니다.",
         "truncated": "메모리 한도로 인해 지표 {n}개가 매칭에서 제외되었습니다.",
         "list": "목록",

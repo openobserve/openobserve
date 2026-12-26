@@ -519,7 +519,8 @@
         "primary_match": "Birincil boyutlar üzerinden korelasyon kuruldu",
         "secondary_match": "İkincil boyutlar üzerinden korelasyon kuruldu",
         "alert_id": "Aynı tespit",
-        "entity": "Aynı ana bilgisayar, kullanıcı veya adres"
+        "entity": "Aynı ana bilgisayar, kullanıcı veya adres",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "Ekibe bir not ekleyin",
       "postComment": "Not gönder",
@@ -2004,6 +2005,8 @@
       "match": {
         "title": "Tehdit istihbaratı",
         "none": "Bu değerleri içeren liste veya akış yok.",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
         "error": "Tehdit istihbaratı okunamadı.",
         "truncated": "Bellek sınırı nedeniyle {n} gösterge eşleştirmeye alınmadı.",
         "list": "Liste",

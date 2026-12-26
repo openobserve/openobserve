@@ -25,7 +25,7 @@ use o2_enterprise::enterprise::security::intel::{
     lists::{
         AddIndicatorsRequest, LIST_COLUMNS, ListWriteError, ListWriteResponse,
         RemoveIndicatorsRequest, Row, check_add, check_remove, data_columns, fingerprints,
-        plan_add, plan_remove, stored_rows,
+        list_indicator, plan_add, plan_remove, stored_rows,
     },
 };
 use openobserve_api_common::extractors::Headers;
@@ -79,6 +79,8 @@ pub(crate) trait ListStore: Send + Sync + 'static {
     ) -> impl Future<Output = Response> + Send;
     /// Records the table as a Security list, so uploads to it keep the list rules.
     fn mark(&self, org_id: &str, table: &str) -> impl Future<Output = anyhow::Result<()>> + Send;
+    /// Starts the retro-hunt of the rows an append just stored, as `user_id`.
+    fn hunt(&self, org_id: &str, table: &str, user_id: &str, rows: &[Row]);
 }
 
 /// The enrichment-table storage the upload endpoint writes through.
@@ -170,6 +172,15 @@ impl ListStore for StoredTables {
     async fn mark(&self, org_id: &str, table: &str) -> anyhow::Result<()> {
         enrichment_data::enrichment_table::list_marker::mark(org_id, table).await
     }
+
+    fn hunt(&self, org_id: &str, table: &str, user_id: &str, rows: &[Row]) {
+        let now = config::utils::time::now_micros();
+        let added = rows
+            .iter()
+            .filter_map(|row| list_indicator(|name| cell_text(row.get(name)), now))
+            .collect();
+        openobserve_core::threat_intel::retro::list_added(org_id, table, user_id, added);
+    }
 }
 
 /// One list write, owned so it can finish after the request that asked for it goes away.
@@ -199,26 +210,13 @@ pub async fn add_indicators(
         return refusal(e);
     }
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let now_us = config::utils::time::now_micros();
-    let added: Vec<_> = req
-        .indicators
-        .iter()
-        .filter_map(|item| {
-            o2_enterprise::enterprise::security::intel::lists::new_indicator(item, now_us)
-        })
-        .collect();
-    let (org, list, user) = (org_id.clone(), table.clone(), user_email.user_id.clone());
     let job = Job {
         org_id,
         user_id: user_email.user_id,
         table,
         edit: Edit::Add(req, now),
     };
-    let res = write_list(Arc::new(StoredTables), job).await;
-    if res.status().is_success() {
-        openobserve_core::threat_intel::retro::list_added(&org, &list, &user, added);
-    }
-    res
+    write_list(Arc::new(StoredTables), job).await
 }
 
 /// Removes every row holding one of the indicators; the list's other rows and columns stay.
@@ -355,6 +353,8 @@ async fn locked<S: ListStore>(store: &S, lock: &TableWriteLock, job: &Job) -> Re
             *expected.entry(row.clone()).or_default() += n;
         }
     }
+    // The hunt takes the rows as the list's columns store them, never the duplicates skipped.
+    let hunted = append.then(|| planned_rows.clone());
     let written = store.write(lock, org_id, table, planned_rows, append).await;
     // The rows stored are compared cell by cell, so a masked or dropped indicator is not success.
     let after = store
@@ -362,13 +362,18 @@ async fn locked<S: ListStore>(store: &S, lock: &TableWriteLock, job: &Job) -> Re
         .await
         .map(|now| fingerprints(&now));
     match (written, after) {
-        (Ok(()), Ok(now)) if now == expected => match store.mark(org_id, table).await {
-            Ok(()) => MetaHttpResponse::json::<ListWriteResponse>(res),
-            Err(e) => MetaHttpResponse::service_unavailable(format!(
-                "Threat-intel list {table} was saved but not recorded as a Security list; send \
-                 it again: {e}"
-            )),
-        },
+        (Ok(()), Ok(now)) if now == expected => {
+            if let Some(rows) = hunted {
+                store.hunt(org_id, table, &job.user_id, &rows);
+            }
+            match store.mark(org_id, table).await {
+                Ok(()) => MetaHttpResponse::json::<ListWriteResponse>(res),
+                Err(e) => MetaHttpResponse::service_unavailable(format!(
+                    "Threat-intel list {table} was saved but not recorded as a Security list; \
+                     send it again: {e}"
+                )),
+            }
+        }
         (Err(refused), Ok(now)) if now == before => refused,
         (written, after) => {
             let why = match (written, after) {
@@ -415,6 +420,15 @@ async fn restore<S: ListStore>(
             fail("the list was restored unchanged")
         }
         _ => fail("restoring it could not be confirmed; check the list and re-import it"),
+    }
+}
+
+/// A stored cell as list rules read it.
+fn cell_text(value: Option<&serde_json::Value>) -> String {
+    match value {
+        None | Some(serde_json::Value::Null) => String::new(),
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
     }
 }
 
@@ -479,6 +493,7 @@ mod tests {
         write_delay_ms: AtomicUsize,
         reconciles: AtomicUsize,
         marked: Mutex<Vec<String>>,
+        hunted: Mutex<Vec<Row>>,
     }
 
     impl Memory {
@@ -606,6 +621,10 @@ mod tests {
             self.marked.lock().unwrap().push(table.to_string());
             Ok(())
         }
+
+        fn hunt(&self, _org: &str, _table: &str, _user: &str, rows: &[Row]) {
+            self.hunted.lock().unwrap().extend_from_slice(rows);
+        }
     }
 
     fn add(values: &[&str]) -> AddIndicatorsRequest {
@@ -692,6 +711,12 @@ mod tests {
             ["ioc_list"],
             "a Security list now"
         );
+        let hunted = store.hunted.lock().unwrap().clone();
+        assert_eq!(
+            indicators(&hunted),
+            ["9.9.9.9"],
+            "only the new indicator is hunted"
+        );
     }
 
     #[tokio::test]
@@ -705,6 +730,10 @@ mod tests {
             "no row was written"
         );
         assert_eq!(store.reconciles.load(Ordering::SeqCst), 1);
+        assert!(
+            store.hunted.lock().unwrap().is_empty(),
+            "a duplicate-only add starts no retro-hunt"
+        );
     }
 
     #[tokio::test]

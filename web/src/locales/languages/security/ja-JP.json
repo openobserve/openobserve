@@ -519,7 +519,8 @@
         "primary_match": "プライマリディメンションで相関",
         "secondary_match": "セカンダリディメンションで相関",
         "alert_id": "同一の検出",
-        "entity": "同じホスト、ユーザー、またはアドレス"
+        "entity": "同じホスト、ユーザー、またはアドレス",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "チームへのメモを追加",
       "postComment": "メモを投稿",
@@ -2004,6 +2005,8 @@
       "match": {
         "title": "脅威インテリジェンス",
         "none": "これらの値を含むリストやフィードはありません。",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
         "error": "脅威インテリジェンスを読み込めませんでした。",
         "truncated": "メモリ上限のため {n} 件のインジケーターが照合から除外されました。",
         "list": "リスト",

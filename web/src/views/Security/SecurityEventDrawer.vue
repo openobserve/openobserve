@@ -101,6 +101,12 @@ interface Entity {
   mono?: boolean;
 }
 
+// A source's own column names (CloudTrail `sourceipaddress`) are read through the normalized view.
+const intelValues = computed(() => {
+  const n = props.normalized;
+  return [n.srcIp, n.dstIp, n.host, n.actor].filter(Boolean);
+});
+
 const entities = computed<Entity[]>(() => {
   const n = props.normalized;
   const source = props.detected?.source ?? null;
@@ -203,7 +209,7 @@ async function evaluateRules() {
     matched.value = rules.filter((_, i) => counts[i] > 0);
   } catch (e: any) {
     if (eventKey(props.event) !== key) return;
-    matchError.value = e?.response?.data?.error ?? e?.message ?? t("siem.drawer.matchError");
+    matchError.value = e?.response?.data?.error || e?.message || t("siem.drawer.matchError");
   } finally {
     if (eventKey(props.event) === key) matching.value = false;
   }
@@ -463,7 +469,7 @@ function copy(text: string) {
         :title="t('siem.drawer.noEntities')"
         :description="t('siem.drawer.noEntitiesHint')"
       />
-      <SecurityIntelMatchPanel :org="orgId" :row="event" />
+      <SecurityIntelMatchPanel :org="orgId" :row="event" :values="intelValues" />
 
       <div v-if="detected" class="bg-surface-subtle rounded-surface flex flex-col gap-1.5 p-3">
         <span class="text-text-secondary text-xs font-medium">{{

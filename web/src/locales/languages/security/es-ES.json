@@ -519,7 +519,8 @@
         "primary_match": "Correlacionado por dimensiones principales",
         "secondary_match": "Correlacionado por dimensiones secundarias",
         "alert_id": "Misma detección",
-        "entity": "Mismo host, usuario o dirección"
+        "entity": "Mismo host, usuario o dirección",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "Añade una nota para el equipo",
       "postComment": "Publicar nota",
@@ -2004,6 +2005,8 @@
       "match": {
         "title": "Inteligencia de amenazas",
         "none": "Ninguna lista ni fuente contiene estos valores.",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
         "error": "No se pudo leer la inteligencia de amenazas.",
         "truncated": "{n} indicadores quedaron fuera de la comparación por el límite de memoria.",
         "list": "Lista",

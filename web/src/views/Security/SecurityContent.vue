@@ -1712,7 +1712,9 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
         >
           {{ t("siem.content.viewDetection") }}
         </OButton>
+        <!-- A deprecated rule is only in the deprecated catalog, which install cannot find. -->
         <OButton
+          v-if="!openRule.rule.deprecated"
           variant="primary"
           size="sm-action"
           icon-left="add"

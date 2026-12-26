@@ -31,7 +31,7 @@ use infra::table::{kv_store, security_intel_feeds::Model as Feed, security_intel
 use o2_enterprise::enterprise::security::{
     intel::{
         IndicatorType, IntelSeverity,
-        matcher::Indicator,
+        matcher::{Indicator, SourceKind},
         plan::{SWEEP_CONCURRENCY, SweepTask, capped, mapped_columns, plan_sweep},
         sweep::{
             IndicatorMatch, SweepIndicator, SweepRows, fold_matches, sweep_columns,
@@ -92,18 +92,27 @@ pub async fn feed_synced(feed: &Feed, started_at: i64) {
                 row.last_seen,
             )
         });
-        sweep_added(&org_id, &feed_name, &creator, added.collect()).await;
+        let key = case_key(SourceKind::Feed, &feed_id);
+        sweep_added(&org_id, (&key, &feed_name), &creator, added.collect()).await;
     });
 }
 
 /// After the Security add route stored indicators on a list; the sweep runs as `user_id`.
 pub fn list_added(org_id: &str, table: &str, user_id: &str, added: Vec<Indicator>) {
     let (org_id, table, user_id) = (org_id.to_string(), table.to_string(), user_id.to_string());
-    tokio::spawn(async move { sweep_added(&org_id, &table, &user_id, added).await });
+    tokio::spawn(async move {
+        let key = case_key(SourceKind::List, &table);
+        sweep_added(&org_id, (&key, &table), &user_id, added).await
+    });
 }
 
-/// Sweeps the Security sources `actor` may read for `added`; sightings go to one case.
-pub async fn sweep_added(org_id: &str, source: &str, actor: &str, added: Vec<Indicator>) {
+/// Sweeps the Security sources `actor` may read for `added`; sightings go to the case `key` names.
+pub async fn sweep_added(
+    org_id: &str,
+    (key, source): (&str, &str),
+    actor: &str,
+    added: Vec<Indicator>,
+) {
     if !crate::security::security_licensed() {
         return;
     }
@@ -155,7 +164,7 @@ pub async fn sweep_added(org_id: &str, source: &str, actor: &str, added: Vec<Ind
     if matches.is_empty() {
         return;
     }
-    if let Err(e) = file_case(org_id, source, &matches, was_capped).await {
+    if let Err(e) = file_case(org_id, (key, source), &matches, was_capped).await {
         log::error!("[THREAT_INTEL] filing the retro-hunt case of {source} in {org_id}: {e}");
     }
 }
@@ -247,7 +256,7 @@ async fn readable_sources(
         .collect())
 }
 
-/// One sweep query under `user_id`'s own grants, as the interactive sweep runs it.
+/// One sweep query under `user_id`'s own grants, led by a querier: this runs on ingesters too.
 async fn search(
     org_id: &str,
     user_id: &str,
@@ -262,7 +271,10 @@ async fn search(
     let trace_id = config::ider::generate_trace_id();
     let input =
         SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
-    match search_service::search(input).await {
+    let found = search_service::grpc_search::grpc_search(input)
+        .await
+        .and_then(|output| output.into_response());
+    match found {
         Ok(res) => Some(SweepRows {
             stream: task.stream,
             rows: res.hits,
@@ -280,11 +292,11 @@ async fn search(
 /// Adds to the source's last retro-hunt case while it is open, else opens one.
 async fn file_case(
     org_id: &str,
-    source: &str,
+    (key, source): (&str, &str),
     matches: &[IndicatorMatch],
     capped: bool,
 ) -> Result<(), anyhow::Error> {
-    let key = format!("{CASE_KEY_PREFIX}{source}");
+    let key = format!("{CASE_KEY_PREFIX}{key}");
     let previous = kv_store::get(org_id, &key)
         .await?
         .and_then(|row| String::from_utf8(row.value).ok());
@@ -318,6 +330,14 @@ async fn file_case(
     .await?;
     kv_store::set(org_id, &key, case.id.as_bytes()).await?;
     Ok(())
+}
+
+/// A source's retro-hunt case key: its kind and id, since names repeat and feeds are renamed.
+fn case_key(kind: SourceKind, id: &str) -> String {
+    match kind {
+        SourceKind::List => format!("list/{id}"),
+        SourceKind::Feed => format!("feed/{id}"),
+    }
 }
 
 fn case_fields(source: &str, found: &IndicatorMatch) -> Map<String, Value> {
@@ -385,6 +405,15 @@ mod tests {
             valid_until: None,
             seen: 0,
         }
+    }
+
+    #[test]
+    fn test_a_retro_case_is_keyed_by_the_source_not_its_name() {
+        assert_ne!(
+            case_key(SourceKind::List, "ioc_c2"),
+            case_key(SourceKind::Feed, "ioc_c2")
+        );
+        assert_eq!(case_key(SourceKind::Feed, "f1"), "feed/f1");
     }
 
     #[test]

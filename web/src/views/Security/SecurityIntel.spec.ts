@@ -432,6 +432,13 @@ describe("SecurityIntel load lifecycle", () => {
     expect(w.findComponent({ name: "SecurityIntelAddDialog" }).vm.$attrs.ready).toBe(false);
   });
 
+  it("keeps the tabs, Feeds among them, for an org with no indicator list", async () => {
+    vi.mocked(threatIntel.listTables).mockResolvedValue([]);
+    const w = await mountView();
+    expect(w.find('[data-test="security-intel-empty"]').exists()).toBe(true);
+    expect(w.find('[data-test="security-intel-tab-feeds"]').exists()).toBe(true);
+  });
+
   it("turns Add and Import on once the lists load", async () => {
     const w = await mountView();
     expect(writeButtons(w)).toEqual([false, false]);

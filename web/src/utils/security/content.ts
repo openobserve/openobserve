@@ -9,7 +9,7 @@ import type {
   ContentState,
 } from "@/services/securitySigma";
 import type { SourceType } from "@/services/securitySources";
-import { detectionAlertName } from "@/utils/security/detection";
+import { detectionName } from "@/utils/security/detection";
 
 /** Sigma ids already running as a SIEM detection, with the detections using each. */
 export function installedBySigmaId(rows: DetectionRow[]): Map<string, DetectionRow[]> {
@@ -220,7 +220,9 @@ export function needsReview(
 
 /** The fork keeps the edited detection, so the new one needs a name of its own. */
 export function forkDetectionName(title: string, version: number, stream: string): string {
-  return detectionAlertName(`${title} v${version}`, stream);
+  // The version is kept whole: truncating it away would give back the original's name.
+  const tail = `_v${version}__${detectionName(stream)}`;
+  return `${detectionName(title).slice(0, Math.max(0, 100 - tail.length))}${tail}`;
 }
 
 export interface DiffLine {

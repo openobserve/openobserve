@@ -30,12 +30,17 @@ pub async fn run() -> Result<(), anyhow::Error> {
     worker::Scheduler::new(scheduler_config()).run().await
 }
 
-/// A region the job election passed over claims only its own AutoObserve row.
+/// A region the job election passed over claims only its own region-local rows.
 pub async fn run_region_local() -> Result<(), anyhow::Error> {
     match worker::Scheduler::region_local(scheduler_config()) {
         Some(scheduler) => scheduler.run().await,
         None => Ok(()),
     }
+}
+
+/// The modules a region outside the job election runs, and so recovers the leases of.
+pub fn region_local_modules() -> Vec<config::meta::triggers::TriggerModule> {
+    worker::region_local_modules(&scheduler_config())
 }
 
 fn scheduler_config() -> worker::SchedulerConfig {

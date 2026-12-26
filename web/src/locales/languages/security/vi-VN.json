@@ -519,7 +519,8 @@
         "primary_match": "Tương quan theo chiều chính",
         "secondary_match": "Tương quan theo chiều phụ",
         "alert_id": "Cùng một phát hiện",
-        "entity": "Cùng host, người dùng hoặc địa chỉ"
+        "entity": "Cùng host, người dùng hoặc địa chỉ",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "Thêm ghi chú cho nhóm",
       "postComment": "Đăng ghi chú",
@@ -2004,6 +2005,8 @@
       "match": {
         "title": "Thông tin mối đe dọa",
         "none": "Không có danh sách hoặc nguồn cấp nào chứa các giá trị này.",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
         "error": "Không thể đọc thông tin mối đe dọa.",
         "truncated": "{n} chỉ báo bị loại khỏi việc đối chiếu do giới hạn bộ nhớ.",
         "list": "Danh sách",

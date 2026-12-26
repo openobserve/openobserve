@@ -26,7 +26,10 @@ use config::{
 };
 use o2_enterprise::enterprise::security::{
     audit,
-    investigate::{EntityKind, identity::IdentityResolver},
+    investigate::{
+        EntityKind,
+        identity::{IdentityResolver, identity_of, short_identity},
+    },
     risk::{
         score::{self, EntityRisk},
         settings::RiskSettings,
@@ -163,6 +166,10 @@ pub async fn get_entity_risk(
     let settings = risk_settings(&org_id).await;
     let now = config::utils::time::now_micros();
     let stored = match stored_risk(&org_id, kind, &settings, now).await {
+        Ok(stored) => with_exact_rows(&org_id, kind, value, &settings, now, stored).await,
+        Err(e) => Err(e),
+    };
+    let stored = match stored {
         Ok(stored) => stored,
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
@@ -220,6 +227,30 @@ pub async fn stored_risk(
         .collect())
 }
 
+/// `stored` plus the rows spelled as `value` in full or short, which a capped read may leave out.
+async fn with_exact_rows(
+    org_id: &str,
+    kind: EntityKind,
+    value: &str,
+    settings: &RiskSettings,
+    now: i64,
+    mut stored: Vec<(String, EntityRisk)>,
+) -> Result<Vec<(String, EntityRisk)>, infra::errors::Error> {
+    let full = identity_of(kind, value);
+    let mut wanted = vec![short_identity(kind, &full).to_string(), full];
+    wanted.dedup();
+    wanted.retain(|id| !stored.iter().any(|(s, _)| s == id));
+    let db = infra::db::get_orm_client_ro().await;
+    let rows =
+        infra::table::security_entity_risk::get_many_with(db, org_id, kind.as_str(), &wanted)
+            .await?;
+    stored.extend(rows.iter().map(|row| {
+        let state = openobserve_core::alerts::entity_risk::state_of(row);
+        (row.identity.clone(), state.summary(now, settings))
+    }));
+    Ok(stored)
+}
+
 /// `value`'s identity and the stored identities the resolver makes the same entity.
 fn resolve(
     kind: EntityKind,
@@ -249,15 +280,20 @@ async fn history(
     identities: &[String],
     (start, end): (i64, i64),
 ) -> (Vec<Value>, bool) {
-    if infra::schema::get(
+    let schema = infra::schema::get(
         org_id,
         SIEM_RISK_STREAM,
         config::meta::stream::StreamType::Logs,
     )
-    .await
-    .is_err()
-    {
-        return (Vec::new(), false);
+    .await;
+    match schema {
+        // No stream yet: no firing ever added risk, so the empty history is complete.
+        Ok(schema) if schema.fields().is_empty() => return (Vec::new(), false),
+        Ok(_) => {}
+        Err(e) => {
+            log::warn!("[SECURITY] risk history of {org_id} unreadable: {e}");
+            return (Vec::new(), true);
+        }
     }
     let names: Vec<String> = identities.iter().map(|id| quote_sql_string(id)).collect();
     let sql = format!(
@@ -265,20 +301,16 @@ async fn history(
         quote_sql_string(kind.as_str()),
         names.join(", ")
     );
-    match super::sigma::search_rows(
+    super::sigma::search_rows_partial(
         org_id,
         user_id,
         SIEM_RISK_STREAM,
         sql,
-        start,
-        end + 1,
+        (start, end + 1),
         HISTORY_LIMIT,
     )
     .await
-    {
-        Some(rows) => (rows, false),
-        None => (Vec::new(), true),
-    }
+    .unwrap_or((Vec::new(), true))
 }
 
 #[cfg(test)]
@@ -396,5 +428,47 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["identity"], "h1");
         assert!(body["risk"].is_null() && body["history"] == serde_json::json!([]));
+    }
+
+    #[tokio::test]
+    async fn test_an_exact_entity_is_found_past_the_newest_identities_read() {
+        use infra::table::security_entity_risk::{Model, RiskWrite, write_batch};
+        super::super::tests::meta_store().await;
+        let org = "risk_exact_org";
+        let reader = "reader@exact.io";
+        grant(reader, &["GET"]);
+        let row = |identity: String, at: i64| RiskWrite {
+            row: Model {
+                org_id: org.to_string(),
+                entity_kind: "ip".to_string(),
+                identity,
+                score: 40.0,
+                score_at: at,
+                tactics: "{}".to_string(),
+                sources: "{}".to_string(),
+                contributions: "[]".to_string(),
+                last_contribution_at: at,
+                last_notable_at: None,
+                version: 0,
+            },
+            read_version: None,
+        };
+        let now = config::utils::time::now_micros();
+        let mut writes = vec![row("10.9.9.9".to_string(), now - 3_600_000_000)];
+        writes.extend(
+            (0..STORED_READ_LIMIT).map(|i| row(format!("10.0.{}.{}", i / 256, i % 256), now)),
+        );
+        let db = infra::db::get_orm_client_rw().await;
+        assert!(write_batch(db, &writes).await.unwrap().is_empty());
+        let res = get_entity_risk(
+            Path((org.to_string(), "ip".to_string(), "10.9.9.9".to_string())),
+            Query(RiskHistoryQuery { days: None }),
+            caller(reader),
+        )
+        .await;
+        let (status, body) = status_and_body(res).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["identity"], "10.9.9.9");
+        assert!(body["risk"]["score"].as_f64().unwrap() > 0.0, "{body}");
     }
 }

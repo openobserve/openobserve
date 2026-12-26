@@ -51,8 +51,12 @@ pub async fn lookup(
     if let Err(message) = check_lookup(&req) {
         return MetaHttpResponse::bad_request(message);
     }
-    let Some(intel) = held_or_built(&org_id).await else {
-        return MetaHttpResponse::internal_error("Threat intel could not be read; try again");
+    let intel = match threat_intel::fresh(&org_id).await {
+        Ok(intel) => intel,
+        Err(e) => {
+            log::error!("[SECURITY] building the intel snapshot of {org_id}: {e}");
+            return MetaHttpResponse::internal_error("Threat intel could not be read; try again");
+        }
     };
     let mut matches = lookup_hits(&intel.snapshot, &req.values, now_micros());
     for hit in &mut matches {
@@ -113,23 +117,6 @@ pub async fn update_settings(
 
 async fn allowed(org_id: &str, user_id: &str, method: &str, refusal: &str) -> Result<(), Response> {
     require_permission(try_security_allowed(org_id, user_id, method).await, refusal)
-}
-
-/// The node's snapshot, built here when this node has none yet.
-async fn held_or_built(org_id: &str) -> Option<std::sync::Arc<threat_intel::OrgIntel>> {
-    if let Some(intel) = threat_intel::current(org_id) {
-        return Some(intel);
-    }
-    match threat_intel::build(org_id, threat_intel::max_indicators()).await {
-        Ok(intel) => {
-            threat_intel::install(org_id, intel);
-            threat_intel::current(org_id)
-        }
-        Err(e) => {
-            log::error!("[SECURITY] building the intel snapshot of {org_id}: {e}");
-            None
-        }
-    }
 }
 
 /// First and last seen as the source reported them: a feed row's sync times, a list's `added_at`.

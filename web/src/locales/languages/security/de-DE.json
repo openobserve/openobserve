@@ -519,7 +519,8 @@
         "primary_match": "Anhand primärer Dimensionen korreliert",
         "secondary_match": "Anhand sekundärer Dimensionen korreliert",
         "alert_id": "Gleiche Detektion",
-        "entity": "Gleicher Host, Benutzer oder gleiche Adresse"
+        "entity": "Gleicher Host, Benutzer oder gleiche Adresse",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "Notiz für das Team hinzufügen",
       "postComment": "Notiz posten",
@@ -2004,6 +2005,8 @@
       "match": {
         "title": "Threat Intelligence",
         "none": "Keine Liste und kein Feed enthält diese Werte.",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
         "error": "Threat Intelligence konnte nicht gelesen werden.",
         "truncated": "{n} Indikatoren wurden wegen des Speicherbudgets nicht abgeglichen.",
         "list": "Liste",

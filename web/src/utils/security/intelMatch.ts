@@ -79,6 +79,18 @@ function addValue(out: string[], value: unknown) {
 
 /** A row's values worth a lookup, plus `extra` ones, deduplicated and capped. */
 export function intelObservables(row: object | null | undefined, extra: string[] = []): string[] {
+  return everyObservable(row, extra).slice(0, MAX_INTEL_VALUES);
+}
+
+/** How many of the values a lookup would hold are past its cap, so it never checks them. */
+export function intelObservablesLeftOut(
+  row: object | null | undefined,
+  extra: string[] = [],
+): number {
+  return Math.max(0, everyObservable(row, extra).length - MAX_INTEL_VALUES);
+}
+
+function everyObservable(row: object | null | undefined, extra: string[]): string[] {
   const out: string[] = [];
   extra.forEach((v) => addValue(out, v));
   if (row) {
@@ -93,5 +105,5 @@ export function intelObservables(row: object | null | undefined, extra: string[]
         .forEach((v) => addValue(out, v));
     }
   }
-  return out.slice(0, MAX_INTEL_VALUES);
+  return out;
 }

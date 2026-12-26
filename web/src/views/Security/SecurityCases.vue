@@ -2810,6 +2810,7 @@ onMounted(() => {
                 <OTimeCell :value="a.alert_fired_at" unit="us" class="shrink-0 text-xs" />
               </div>
             </template>
+            <!-- A risk firing's events may predate the case it joined, so the case span cuts nothing. -->
             <SecurityCaseFiringEvidence
               v-if="a.alert_kind !== 'external' && byId.get(String(a.alert_id))"
               :org="orgId"
@@ -2818,7 +2819,7 @@ onMounted(() => {
               :period-minutes="byId.get(String(a.alert_id))?.alert.trigger_condition?.period"
               :source-type="byId.get(String(a.alert_id))?.meta.sourceType"
               :entities="shownEntities"
-              :case-span="caseSpan"
+              :case-span="String(a.correlation_reason) === 'risk' ? undefined : caseSpan"
               :data-test="`security-cases-drawer-evidence-${i}`"
             />
           </OCollapsible>

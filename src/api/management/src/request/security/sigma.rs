@@ -553,6 +553,22 @@ pub(super) async fn search_rows(
         .flatten()
 }
 
+/// [`search_rows`] with whether the search covered less than the whole window.
+pub(super) async fn search_rows_partial(
+    org_id: &str,
+    user_id: &str,
+    stream: &str,
+    sql: String,
+    (start_time, end_time): (i64, i64),
+    size: i64,
+) -> Option<(Vec<Value>, bool)> {
+    let res = try_search(org_id, user_id, stream, sql, (start_time, end_time), size)
+        .await
+        .ok()
+        .flatten()?;
+    Some((res.hits, res.is_partial))
+}
+
 /// [`search_rows`], except a permission-service outage is an error rather than no rows.
 async fn try_search_rows(
     org_id: &str,
@@ -563,6 +579,18 @@ async fn try_search_rows(
     end_time: i64,
     size: i64,
 ) -> Result<Option<Vec<Value>>, AuthzUnavailable> {
+    let res = try_search(org_id, user_id, stream, sql, (start_time, end_time), size).await?;
+    Ok(res.map(|res| res.hits))
+}
+
+async fn try_search(
+    org_id: &str,
+    user_id: &str,
+    stream: &str,
+    sql: String,
+    (start_time, end_time): (i64, i64),
+    size: i64,
+) -> Result<Option<config::meta::search::Response>, AuthzUnavailable> {
     if search_service::gate::check_search_allowed(org_id, Some((stream, StreamType::Logs))).is_err()
     {
         return Ok(None);
@@ -571,7 +599,7 @@ async fn try_search_rows(
     let trace_id = config::ider::generate_trace_id();
     let input =
         SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
-    rows_or_outage(search_service::search(input).await.map(|res| res.hits))
+    rows_or_outage(search_service::search(input).await)
 }
 
 /// The firing trigger row claimed nearest `firing_time`, with its stored groups and window.
@@ -644,9 +672,9 @@ fn stored_groups(row: &Value) -> Option<Vec<FiredGroup>> {
 }
 
 /// No rows for a failed search, except an outage, which must not read as an empty answer.
-fn rows_or_outage(
-    result: Result<Vec<Value>, infra::errors::Error>,
-) -> Result<Option<Vec<Value>>, AuthzUnavailable> {
+fn rows_or_outage<T>(
+    result: Result<T, infra::errors::Error>,
+) -> Result<Option<T>, AuthzUnavailable> {
     match result {
         Ok(rows) => Ok(Some(rows)),
         Err(e) => search_unavailable(&e).map_or(Ok(None), Err),
@@ -945,10 +973,10 @@ mod tests {
     fn test_evidence_keeps_an_outage_and_reads_other_failures_as_no_rows() {
         use infra::errors::{Error, ErrorCodes};
         let outage = Error::ErrorCode(ErrorCodes::AuthzUnavailable("timeout".into()));
-        assert!(rows_or_outage(Err(outage)).is_err());
+        assert!(rows_or_outage::<Vec<Value>>(Err(outage)).is_err());
         let other = Error::Message("boom".into());
-        assert_eq!(rows_or_outage(Err(other)), Ok(None));
-        assert_eq!(rows_or_outage(Ok(vec![])), Ok(Some(vec![])));
+        assert_eq!(rows_or_outage::<Vec<Value>>(Err(other)), Ok(None));
+        assert_eq!(rows_or_outage(Ok(Vec::<Value>::new())), Ok(Some(vec![])));
     }
 
     #[test]

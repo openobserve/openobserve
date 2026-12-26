@@ -139,20 +139,21 @@ async fn run_schedule_jobs() -> Result<(), anyhow::Error> {
     service::alerts::scheduler::run().await
 }
 
-/// The elected region runs every global lane; this one still claims its own AutoObserve row.
+/// The elected region runs every global lane; this one still claims its region-local rows.
 #[cfg(feature = "enterprise")]
 fn run_region_local() {
-    if !o2_enterprise::enterprise::autoobserve::is_enabled() {
+    if service::alerts::scheduler::region_local_modules().is_empty() {
         return;
     }
     tokio::task::spawn(service::alerts::scheduler::run_region_local());
     spawn_pausable_job!(
-        "scheduler_watch_timeout_autoobserve",
+        "scheduler_watch_timeout_region_local",
         get_config().limit.scheduler_watch_interval,
         {
-            let module = config::meta::triggers::TriggerModule::AutoObserve;
-            if let Err(e) = infra::scheduler::watch_timeout_module(module).await {
-                log::error!("[SCHEDULER] watch AutoObserve timeout jobs error: {e}");
+            for module in service::alerts::scheduler::region_local_modules() {
+                if let Err(e) = infra::scheduler::watch_timeout_module(module.clone()).await {
+                    log::error!("[SCHEDULER] watch {module} timeout jobs error: {e}");
+                }
             }
         }
     );

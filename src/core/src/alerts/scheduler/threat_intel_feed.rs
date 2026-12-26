@@ -63,7 +63,8 @@ impl Pass {
                 secs: DAY_SECS,
                 reason: "the feed is disabled".to_string(),
             },
-            Ok(Some(_)) if retries >= max_retries => Self::Abandoned,
+            // A first claim is never abandoned, even when the scheduler allows no retry.
+            Ok(Some(_)) if retries >= max_retries.max(1) => Self::Abandoned,
             Ok(Some(_)) => Self::Due,
         }
     }
@@ -185,7 +186,7 @@ async fn run(
         failures,
         content_changed_at: outcome.changed.then_some(now),
     };
-    if let Err(e) = feeds::record_sync(&feed.org_id, &feed.id, record).await {
+    if let Err(e) = feeds::record_sync(&feed, record).await {
         log::error!(
             "[threat_intel_feed] recording the sync of feed {} of {}: {e}",
             feed.id,
@@ -252,6 +253,16 @@ fn claim_deadline(claimed_at: Option<i64>) -> tokio::time::Instant {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_first_sync_runs_when_the_scheduler_allows_no_retry() {
+        let on = |enabled: &bool| *enabled;
+        assert_eq!(Pass::decide(&Ok(Some(true)), on, true, 0, 0), Pass::Due);
+        assert_eq!(
+            Pass::decide(&Ok(Some(true)), on, true, 1, 0),
+            Pass::Abandoned
+        );
+    }
 
     #[test]
     fn a_run_syncs_only_a_readable_licensed_enabled_feed_within_its_retries() {

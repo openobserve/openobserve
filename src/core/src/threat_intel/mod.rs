@@ -64,6 +64,8 @@ pub struct OrgIntel {
     pub settings: MatchSettings,
     signature: Signature,
     checked_at: AtomicI64,
+    /// False for the stand-in a failed build leaves, which only keeps ingest from rebuilding.
+    built: bool,
 }
 
 /// What a snapshot was built from; a node rebuilds when it moves.
@@ -77,6 +79,24 @@ struct Signature {
 /// The node's snapshot for the org, if one is built.
 pub fn current(org_id: &str) -> Option<Arc<OrgIntel>> {
     SNAPSHOTS.get(org_id).map(|entry| entry.value().clone())
+}
+
+/// The snapshot an interactive read may trust: built here when none was, or a list it read changed.
+pub async fn fresh(org_id: &str) -> Result<Arc<OrgIntel>, anyhow::Error> {
+    if let Some(intel) = current(org_id)
+        && servable(&intel, &list_signature(org_id))
+    {
+        recheck_when_due(org_id, &intel);
+        return Ok(intel);
+    }
+    let intel = Arc::new(build(org_id, max_indicators()).await?);
+    SNAPSHOTS.insert(org_id.to_string(), intel.clone());
+    Ok(intel)
+}
+
+/// Drops the node's snapshot of a deleted org.
+pub fn forget(org_id: &str) {
+    SNAPSHOTS.remove(org_id);
 }
 
 /// Whether ingest tags this stream's rows: a Security source on a Security-licensed node.
@@ -249,6 +269,7 @@ pub async fn build(org_id: &str, budget: usize) -> Result<OrgIntel, anyhow::Erro
             settings: Some(settings),
         },
         checked_at: AtomicI64::new(now),
+        built: true,
     })
 }
 
@@ -259,6 +280,7 @@ pub fn build_empty() -> OrgIntel {
         settings: MatchSettings::default(),
         signature: Signature::default(),
         checked_at: AtomicI64::new(now_micros()),
+        built: true,
     }
 }
 
@@ -297,6 +319,12 @@ fn ready(org_id: &str) -> Option<Arc<OrgIntel>> {
         request_rebuild(org_id);
         return None;
     };
+    recheck_when_due(org_id, &intel);
+    Some(intel)
+}
+
+/// Starts one background recheck of `intel` once its last one is older than the interval.
+fn recheck_when_due(org_id: &str, intel: &Arc<OrgIntel>) {
     let now = now_micros();
     let checked = intel.checked_at.load(Ordering::Relaxed);
     if now - checked > RECHECK_MICROS
@@ -309,7 +337,11 @@ fn ready(org_id: &str) -> Option<Arc<OrgIntel>> {
         let held = intel.clone();
         tokio::spawn(async move { recheck(&org_id, &held).await });
     }
-    Some(intel)
+}
+
+/// A built snapshot whose lists are the ones the node holds now.
+fn servable(intel: &OrgIntel, lists: &[(String, usize, usize)]) -> bool {
+    intel.built && intel.signature.lists == lists
 }
 
 async fn recheck(org_id: &str, held: &OrgIntel) {
@@ -326,7 +358,7 @@ async fn recheck(org_id: &str, held: &OrgIntel) {
         lists: list_signature(org_id),
         settings,
     };
-    if now != held.signature {
+    if !held.built || now != held.signature {
         request_rebuild(org_id);
     }
 }
@@ -347,7 +379,13 @@ async fn rebuild(org_id: &str) {
             // A held snapshot keeps serving; without one an empty one stops a build per batch.
             match current(org_id) {
                 Some(held) => held.checked_at.store(now_micros(), Ordering::Relaxed),
-                None => install(org_id, build_empty()),
+                None => install(
+                    org_id,
+                    OrgIntel {
+                        built: false,
+                        ..build_empty()
+                    },
+                ),
             }
         }
     }
@@ -462,6 +500,7 @@ mod tests {
             settings: MatchSettings::default(),
             signature: Signature::default(),
             checked_at: AtomicI64::new(now_micros()),
+            built: true,
         }
     }
 
@@ -551,5 +590,53 @@ mod tests {
         for name in ["ioc_c2", "geoip"] {
             ENRICHMENT_TABLES.remove(&format!("{org}/enrichment_tables/{name}"));
         }
+    }
+
+    #[test]
+    fn test_a_failed_build_or_a_deleted_list_is_never_served_to_a_reader() {
+        let org = "ti_servable_org";
+        let failed = OrgIntel {
+            built: false,
+            ..build_empty()
+        };
+        assert!(
+            !servable(&failed, &[]),
+            "a failed build is not an empty one"
+        );
+        assert!(servable(&build_empty(), &[]));
+        let mut indicator = vrl::value::ObjectMap::new();
+        indicator.insert("indicator".into(), vrl::value::Value::from("203.0.113.9"));
+        let key = format!("{org}/enrichment_tables/ioc_gone");
+        ENRICHMENT_TABLES.insert(
+            key.clone(),
+            StreamTable {
+                org_id: org.to_string(),
+                stream_name: "ioc_gone".to_string(),
+                data: Arc::new(vec![vrl::value::Value::Object(indicator)]),
+            },
+        );
+        let mut builder = SnapshotBuilder::new(100, now_micros());
+        let held = OrgIntel {
+            signature: Signature {
+                lists: add_lists(org, &mut builder, now_micros()),
+                ..Default::default()
+            },
+            snapshot: builder.build(),
+            ..build_empty()
+        };
+        assert!(servable(&held, &list_signature(org)));
+        ENRICHMENT_TABLES.remove(&key);
+        assert!(
+            !servable(&held, &list_signature(org)),
+            "the list was deleted"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_a_deleted_org_leaves_no_snapshot_behind() {
+        let org = "ti_forget_org";
+        install(org, intel_of(&["10.1.1.1"]));
+        forget(org);
+        assert!(current(org).is_none());
     }
 }

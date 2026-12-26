@@ -1098,24 +1098,6 @@ async function onSaved() {
       size="hero"
       data-test="security-intel-access-lock"
     />
-    <div
-      v-else-if="!loading && !tables.length && !loadError && tab !== 'feeds'"
-      class="flex min-h-0 flex-1 items-center justify-center"
-    >
-      <OEmptyState
-        size="hero"
-        icon="radar"
-        :title="t('siem.intel.empty.title')"
-        :description="t('siem.intel.empty.description')"
-        :action-label="canAuthor ? t('siem.intel.add') : undefined"
-        action-icon="add"
-        :secondary-action-label="canAuthor ? t('siem.intel.importCsv') : undefined"
-        data-test="security-intel-empty"
-        @action="showAdd = true"
-        @secondary-action="importMode = 'file'"
-      />
-    </div>
-
     <div v-else class="flex min-h-0 flex-1 flex-col">
       <OContent class="border-border-default flex shrink-0 flex-col gap-2 border-b py-3">
         <OStatStrip
@@ -1187,8 +1169,26 @@ async function onSaved() {
         </OTab>
       </OTabs>
 
+      <!-- The tabs stay up without lists, so Feeds is still reachable. -->
+      <div
+        v-if="!loading && !tables.length && !loadError && tab !== 'feeds'"
+        class="flex min-h-0 flex-1 items-center justify-center"
+      >
+        <OEmptyState
+          size="hero"
+          icon="radar"
+          :title="t('siem.intel.empty.title')"
+          :description="t('siem.intel.empty.description')"
+          :action-label="canAuthor ? t('siem.intel.add') : undefined"
+          action-icon="add"
+          :secondary-action-label="canAuthor ? t('siem.intel.importCsv') : undefined"
+          data-test="security-intel-empty"
+          @action="showAdd = true"
+          @secondary-action="importMode = 'file'"
+        />
+      </div>
       <OTable
-        v-if="tab === 'matches'"
+        v-else-if="tab === 'matches'"
         ref="matchTable"
         :data="matchRows"
         :columns="matchColumns"

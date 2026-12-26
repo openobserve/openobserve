@@ -27,6 +27,7 @@ import {
   yamlLineDiff,
 } from "./content";
 import type { CatalogRule } from "@/services/securitySigma";
+import { detectionAlertName } from "@/utils/security/detection";
 import { SOURCE_TYPE_BY_ID } from "@/views/Security/__fixtures__/securitySourceTypes";
 
 const meta = (over: Record<string, unknown>) =>
@@ -292,6 +293,15 @@ describe("contentBadge", () => {
     expect(forkDetectionName("AWS Root Login", 2, "cloudtrail")).not.toBe(
       forkDetectionName("AWS Root Login", 1, "cloudtrail"),
     );
+  });
+
+  it("keeps a long title's fork version, so the name differs from the installed detection's", () => {
+    const title = "AWS CloudTrail Logging Disabled By A Principal Outside The Organization";
+    const stream = "aws_cloudtrail_production_us_east_1";
+    const fork = forkDetectionName(title, 2, stream);
+    expect(fork).not.toBe(detectionAlertName(title, stream));
+    expect(fork.endsWith(`_v2__${stream}`)).toBe(true);
+    expect(fork.length).toBeLessThanOrEqual(100);
   });
 });
 

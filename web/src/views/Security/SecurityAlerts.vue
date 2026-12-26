@@ -768,6 +768,8 @@ const evidence = ref<ReturnType<typeof normalizeEvents>>([]);
 const evidenceGroups = ref<ShownGroup[]>([]);
 const evidenceGroupSql = ref("");
 const evidenceCount = ref<number | null>(null);
+/** The rule author's credit the server sent with the evidence; DRL 1.1 asks for it beside matches. */
+const evidenceAttribution = ref<I18nText | "">("");
 const evidenceLoading = ref(false);
 const evidenceError = ref("");
 const evidenceDenials = ref<AccessDenial[]>([]);
@@ -810,7 +812,17 @@ async function loadFiredGroups(f: NonNullable<typeof selected.value>): Promise<b
       }),
     )
     .catch(() => null);
-  if (!evidenceResult || evidenceResult.error || !evidenceResult.groups.length) return false;
+  if (!evidenceResult || evidenceResult.error) return false;
+  const credit = evidenceResult.attribution;
+  evidenceAttribution.value = !credit?.author
+    ? ""
+    : credit.license
+      ? t("siem.content.version.attributionLicensed", {
+          author: credit.author,
+          license: credit.license,
+        })
+      : t("siem.content.version.attribution", { author: credit.author });
+  if (!evidenceResult.groups.length) return false;
   const first = evidenceResult.groups.find((g) => g.rows.length)?.rows[0];
   const source = await evidenceSource(f, first);
   const fmt = (us: number) => securityTime(us / 1000);
@@ -836,6 +848,7 @@ async function loadEvidence() {
   evidenceGroups.value = [];
   evidenceGroupSql.value = "";
   evidenceCount.value = null;
+  evidenceAttribution.value = "";
   evidenceError.value = "";
   evidenceDenials.value = [];
   evidenceLoading.value = false;
@@ -1596,6 +1609,12 @@ onUnmounted(() => {
           >
             {{ isFiringStatus ? t("siem.alerts.evidenceAgedOut") : t("siem.alerts.evidenceNone") }}
           </span>
+          <span
+            v-if="evidenceAttribution && (evidenceGroups.length || evidence.length)"
+            class="text-text-secondary text-xs"
+            data-test="security-alerts-drawer-evidence-attribution"
+            >{{ evidenceAttribution }}</span
+          >
           <section class="flex flex-col gap-1.5">
             <h3 class="text-text-secondary text-xs font-semibold tracking-wide uppercase">
               {{ t("siem.alerts.query") }}

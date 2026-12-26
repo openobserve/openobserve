@@ -27,8 +27,10 @@ const promoteEvent = vi.hoisted(() => vi.fn());
 const listCases = vi.hoisted(() => vi.fn());
 const searchCases = vi.hoisted(() => vi.fn());
 const access = vi.hoisted(() => ({ triage: true }));
+const intelLookup = vi.hoisted(() => vi.fn());
 
 vi.mock("@/services/search", () => ({ default: { search } }));
+vi.mock("@/services/securityIntelMatch", () => ({ default: { lookup: intelLookup } }));
 vi.mock("@/composables/security/useSecurityStreamPlans", async (importOriginal) => {
   const f = await import("./__fixtures__/securityFixtures");
   return {
@@ -131,6 +133,12 @@ beforeEach(() => {
   listCases.mockResolvedValue(okResponse({ incidents: [], total: 0 }));
   searchCases.mockResolvedValue(okResponse({ incidents: [], total: 0, capped: false }));
   promoteEvent.mockResolvedValue(okResponse({ id: "case-1", title: "Event from aws_cloudtrail" }));
+  intelLookup.mockResolvedValue(
+    okResponse({
+      matches: [],
+      snapshot: { ready: true, indicators: 0, truncated: 0, built_at: 0, min_confidence: 50 },
+    }),
+  );
 });
 
 afterEach(() => {
@@ -152,6 +160,12 @@ describe("SecurityEventDrawer", () => {
       ATTACKER_IP,
     );
     expect(w.text()).toContain("1 detection matched");
+  });
+
+  it("looks up the source IP it shows, though the source names its column its own way", async () => {
+    await mountDrawer();
+    expect(intelLookup).toHaveBeenCalledTimes(1);
+    expect(intelLookup.mock.calls[0][1]).toContain(ATTACKER_IP);
   });
 
   it("evaluates the runnable rules against exactly this row", async () => {

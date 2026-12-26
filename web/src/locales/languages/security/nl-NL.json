@@ -519,7 +519,8 @@
         "primary_match": "Gecorreleerd op primaire dimensies",
         "secondary_match": "Gecorreleerd op secundaire dimensies",
         "alert_id": "Dezelfde detectie",
-        "entity": "Zelfde host, gebruiker of adres"
+        "entity": "Zelfde host, gebruiker of adres",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "Voeg een notitie toe voor het team",
       "postComment": "Notitie plaatsen",
@@ -2004,6 +2005,8 @@
       "match": {
         "title": "Dreigingsinformatie",
         "none": "Geen lijst of feed bevat deze waarden.",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
         "error": "Dreigingsinformatie kon niet worden gelezen.",
         "truncated": "{n} indicatoren zijn door het geheugenbudget buiten de matching gelaten.",
         "list": "Lijst",

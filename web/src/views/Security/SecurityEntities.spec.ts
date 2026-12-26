@@ -313,11 +313,20 @@ describe("SecurityEntities", () => {
     const w = await mountView();
     expect(w.find('[data-test="security-entities-risk-alice"]').text()).toBe("120");
     expect(w.find('[data-test="security-entities-risk-dave"]').exists()).toBe(false);
-    const table = w.findComponent({ name: "OTable" });
-    const risk = (table.props("columns") as { id: string }[]).find((c) => c.id === "risk");
-    expect(risk).toMatchObject({ sortable: true });
-    const values = (w.vm as any).filteredRows.map((r: ScoredEntity) => (risk as any).accessorFn(r));
-    expect(values).toEqual([0, 120.4]);
+    const order = () =>
+      w
+        .findAll('[data-test="security-entities-table"] tbody tr')
+        .map((tr) =>
+          tr.text().includes("alice") ? "alice" : tr.text().includes("dave") ? "dave" : "",
+        )
+        .filter(Boolean);
+    expect(order()).toEqual(["dave", "alice"]);
+    const header = w
+      .findAll('[data-test="security-entities-table"] [data-test="o2-table-th-sort-trigger"]')
+      .find((h) => h.text().includes("Risk"))!;
+    await header.trigger("click");
+    await flushPromises();
+    expect(order()).toEqual(["alice", "dave"]);
   });
 
   it("opens the entity's risk history in the drawer", async () => {

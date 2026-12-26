@@ -38,6 +38,7 @@ use self::client::Fetch;
 /// Rows per fenced write.
 const WRITE_BATCH: usize = 1_000;
 const FENCED_OUT: &str = "the feed was synced by a newer run; this run wrote nothing more";
+const FEED_DELETED: &str = "the feed was deleted; this run wrote nothing";
 
 /// What a sync leaves on its feed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +61,7 @@ struct Writer<'a> {
     fence: &'a FeedFence,
     feed_id: &'a str,
     started_at: i64,
+    cap: u64,
     seen: HashSet<String>,
     pending: Vec<IndicatorWrite>,
     kept: u64,
@@ -72,12 +74,15 @@ impl Writer<'_> {
             Ok(row) => row,
             Err(reason) => return health.skipped.add(reason),
         };
-        if !self.seen.insert(value_key(&row.kind, &row.value)) {
+        let key = value_key(&row.kind, &row.value);
+        if self.seen.contains(&key) {
             return health.skipped.add(SkipReason::Duplicate);
         }
-        if self.kept >= MAX_FEED_INDICATORS {
+        // Past the cap a key is not kept, so the set stays as small as the rows written.
+        if self.kept >= self.cap {
             return health.skipped.add(SkipReason::OverCap);
         }
+        self.seen.insert(key);
         self.kept += 1;
         self.pending.push(row);
     }
@@ -138,7 +143,7 @@ pub async fn sync<F: Fetch>(
         last_full_sync_at: feed.last_full_sync_at,
         changed: false,
     };
-    let read = match FeedFence::claim(&feed.org_id, &feed.id).await {
+    let read = match claim(feed).await {
         Ok(fence) => {
             run(
                 fetcher,
@@ -152,7 +157,7 @@ pub async fn sync<F: Fetch>(
             )
             .await
         }
-        Err(e) => Err(format!("the feed's write fence could not be taken: {e}")),
+        Err(e) => Err(e),
     };
     let finished_at = now_micros();
     health.last_sync_at = Some(finished_at);
@@ -169,6 +174,18 @@ pub async fn sync<F: Fetch>(
     }
     outcome.health = health;
     outcome
+}
+
+/// The feed's write fence, taken only while the feed still exists: a delete bumps it first.
+async fn claim(feed: &Feed) -> Result<FeedFence, String> {
+    let fence = FeedFence::claim(&feed.org_id, &feed.id)
+        .await
+        .map_err(|e| format!("the feed's write fence could not be taken: {e}"))?;
+    match infra::table::security_intel_feeds::get_primary(&feed.org_id, &feed.id).await {
+        Ok(Some(_)) => Ok(fence),
+        Ok(None) => Err(FEED_DELETED.to_string()),
+        Err(e) => Err(format!("the feed could not be read again: {e}")),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -189,6 +206,7 @@ async fn run<F: Fetch>(
         fence,
         feed_id: &feed.id,
         started_at,
+        cap: MAX_FEED_INDICATORS,
         seen: HashSet::new(),
         pending: Vec::new(),
         kept: 0,
@@ -222,6 +240,7 @@ async fn run<F: Fetch>(
         withdraw_unseen_before: withdraw,
         purge_before: now - EXPIRED_RETENTION_MICROS,
     };
+    let mut expired_ok = Ok(());
     if !matches!(&written, Err(e) if e == FENCED_OUT) {
         match store::expire(fence, &feed.id, expiry).await {
             Ok(Some(expired)) => {
@@ -230,24 +249,32 @@ async fn run<F: Fetch>(
                 outcome.changed |= expired.expired + expired.withdrawn + expired.purged > 0;
             }
             Ok(None) => return Err(FENCED_OUT.to_string()),
-            Err(e) => log::warn!(
-                "[threat_intel_feed] expiring feed {} of {}: {e}",
-                feed.id,
-                feed.org_id
-            ),
+            Err(e) => expired_ok = Err(format!("expiring the feed's indicators failed: {e}")),
         }
     }
     health.active = store::count_active(&feed.org_id, &feed.id)
         .await
         .unwrap_or_default();
-    read?;
-    written?;
-    if empty {
-        return Err("the source returned no valid indicator, so nothing was withdrawn".to_string());
-    }
+    verdict(read, written, expired_ok, empty)?;
     outcome.cursor = connector.cursor().map(str::to_string);
     if full {
         outcome.last_full_sync_at = Some(started_at);
+    }
+    Ok(())
+}
+
+/// A sync succeeds only when its read, its writes and its expiry pass all did, and it found rows.
+fn verdict(
+    read: Result<(), String>,
+    written: Result<(), String>,
+    expired: Result<(), String>,
+    empty: bool,
+) -> Result<(), String> {
+    read?;
+    written?;
+    expired?;
+    if empty {
+        return Err("the source returned no valid indicator, so nothing was withdrawn".to_string());
     }
     Ok(())
 }
@@ -328,7 +355,19 @@ mod tests {
 
     const FEODO: &str = "https://feodotracker.abuse.ch/downloads/ipblocklist.csv";
 
-    fn feed(id: &str, kind: &str, url: &str) -> Feed {
+    /// The feed, stored, since a sync writes only while its feed exists.
+    async fn feed(id: &str, kind: &str, url: &str) -> Feed {
+        let feed = unstored(id, kind, url);
+        infra::table::security_intel_feeds::insert_on(
+            infra::db::get_orm_client_rw().await,
+            feed.clone(),
+        )
+        .await
+        .unwrap();
+        feed
+    }
+
+    fn unstored(id: &str, kind: &str, url: &str) -> Feed {
         Feed {
             id: id.to_string(),
             org_id: "feeds_org".to_string(),
@@ -367,7 +406,7 @@ mod tests {
     async fn a_full_sync_adds_then_withdraws_what_the_source_dropped() {
         crate::meta_store().await;
         let id = unique("feodo");
-        let mut feodo = feed(&id, "feodo", FEODO);
+        let mut feodo = feed(&id, "feodo", FEODO).await;
         let first =
             Recorded::default().answer(FEODO, "# ip\n1.2.3.4\n5.6.7.8\nnot-an-ip\n1.2.3.4\n");
         let done = sync(&first, &feodo, later()).await;
@@ -400,7 +439,7 @@ mod tests {
     async fn an_empty_or_broken_full_read_withdraws_nothing() {
         crate::meta_store().await;
         let id = unique("feodo_empty");
-        let feodo = feed(&id, "feodo", FEODO);
+        let feodo = feed(&id, "feodo", FEODO).await;
         sync(
             &Recorded::default().answer(FEODO, "1.2.3.4\n"),
             &feodo,
@@ -436,7 +475,7 @@ mod tests {
         );
         let page2 = format!("{base}/api/v1/pulses/subscribed?limit=50&page=2");
         let id = unique("otx");
-        let mut otx = feed(&id, "otx", base);
+        let mut otx = feed(&id, "otx", base).await;
         otx.cursor = Some("2024-05-01T00:00:00".to_string());
         otx.last_full_sync_at = Some(now_micros());
         let body = format!(
@@ -455,6 +494,62 @@ mod tests {
             "the cursor waits for a complete read"
         );
         assert_eq!(source.asked.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_deleted_feed_writes_nothing_even_with_a_newer_fence() {
+        crate::meta_store().await;
+        let id = unique("feodo_deleted");
+        let gone = unstored(&id, "feodo", FEODO);
+        let source = Recorded::default().answer(FEODO, "1.2.3.4\n");
+        let done = sync(&source, &gone, later()).await;
+        assert!(done.failed());
+        assert!(done.health.error.unwrap().contains("deleted"));
+        assert!(!done.changed && source.asked.lock().unwrap().is_empty());
+        assert_eq!(store::count_active("feeds_org", &id).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_seen_set_stops_growing_at_the_cap() {
+        crate::meta_store().await;
+        let fence = FeedFence::claim("feeds_org", &unique("capped"))
+            .await
+            .unwrap();
+        let mut writer = Writer {
+            fence: &fence,
+            feed_id: "capped",
+            started_at: 0,
+            cap: 2,
+            seen: HashSet::new(),
+            pending: Vec::new(),
+            kept: 0,
+            counts: BatchCounts::default(),
+        };
+        let mut health = FeedHealth::default();
+        for i in 0..100 {
+            let row = IndicatorWrite {
+                kind: "ip".to_string(),
+                value: format!("10.0.0.{i}"),
+                valid_until: None,
+                revoked: false,
+                confidence: 50,
+                severity: "low".to_string(),
+                tlp: "clear".to_string(),
+                tags: "[]".to_string(),
+                source_ref: None,
+            };
+            writer.take(&mut health, Ok(row));
+        }
+        assert_eq!((writer.kept, writer.seen.len()), (2, 2));
+        assert_eq!(health.skipped.over_cap, 98);
+    }
+
+    #[test]
+    fn a_failed_expiry_pass_fails_the_sync_so_its_cursor_stays() {
+        let failed = Err("expiring the feed's indicators failed: locked".to_string());
+        assert_eq!(verdict(Ok(()), Ok(()), failed.clone(), false), failed);
+        assert_eq!(verdict(Ok(()), Ok(()), Ok(()), false), Ok(()));
+        assert!(verdict(Ok(()), Ok(()), Ok(()), true).is_err());
     }
 
     #[tokio::test]

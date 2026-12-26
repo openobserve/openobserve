@@ -2156,7 +2156,7 @@ async fn raise_notable_in_turn(
     let priority = score::notable_priority(notable);
     let case = match cases::pick_entity_case(open, entity, span, window, true) {
         Some(case) => case,
-        None => open_notable_case(org_id, entity, priority, span).await?,
+        None => open_notable_case(org_id, entity, priority, span, notable).await?,
     };
     attach_notable_firings(org_id, &case.id, notable).await?;
     if let Some((from, to)) = escalated_severity(&case.severity, Some(priority), None) {
@@ -2197,30 +2197,55 @@ async fn raise_notable_in_turn(
     Ok(case.id)
 }
 
-/// A case for a notable on an entity without an open case, keyed apart from every rule's cases.
+/// A notable's case, keyed apart from rules' cases and opened with its first firing atomically.
 async fn open_notable_case(
     org_id: &str,
     entity: &o2_enterprise::enterprise::security::cases::Entity,
     priority: config::meta::alerts::incidents::IncidentSeverity,
     (first, last): (i64, i64),
+    notable: &config::meta::alerts::risk::RiskNotable,
 ) -> Result<infra::table::entity::alert_incidents::Model, anyhow::Error> {
+    use infra::table::alert_incidents::{CaseActivity, CaseOpening, FirstAlert, NewCase};
     use o2_enterprise::enterprise::security::risk::score;
 
+    let opening = notable
+        .contributions
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("a notable without a contribution opens no case"))?;
     let key_type = config::meta::alerts::incidents::KeyType::Primary.to_string();
     let title = score::notable_case_title(entity);
     let group = serde_json::to_value(entity.detection_group_values(score::RISK_DETECTION_KEY))?;
-    let case = infra::table::alert_incidents::create_security_case(
+    let severity = priority.to_string();
+    let alert = FirstAlert {
+        alert_id: &opening.alert_id,
+        alert_name: &opening.alert_name,
+        alert_kind: AlertKind::Internal.as_str(),
+        correlation_reason: "risk",
+        labels: None,
+        row_labels: None,
+        severity: None,
+    };
+    let case = infra::table::alert_incidents::open_security_case(
         org_id,
-        &priority.to_string(),
-        group,
-        &key_type,
-        infra::table::alert_incidents::CaseActivity {
-            first_event_at: first,
-            last_event_at: last,
-            historical: false,
+        NewCase {
+            severity: &severity,
+            group_values: group,
+            key_type: &key_type,
+            activity: CaseActivity {
+                first_event_at: first,
+                last_event_at: last,
+                historical: false,
+            },
+            title: Some(title.clone()),
+            muted_by_downtime_id: None,
         },
-        Some(title.clone()),
-        None,
+        CaseOpening {
+            alert: &alert,
+            fired_at: opening.at,
+            activity: None,
+            listing: None,
+            links: Vec::new(),
+        },
     )
     .await?;
     if let Err(e) = infra::table::incident_events::init(org_id, &case.id).await {
@@ -2231,6 +2256,16 @@ async fn open_notable_case(
     }
     if let Err(e) = publish_case_create(org_id, &key_type, priority, first, &title).await {
         log::error!("[SUPER_CLUSTER] Failed to publish case create: org_id: {org_id}, error: {e}");
+    }
+    let firing = o2_enterprise::enterprise::security::cases::AttachedFiring {
+        alert_id: opening.alert_id.clone(),
+        alert_name: opening.alert_name.clone(),
+        fired_at: opening.at,
+    };
+    if let Err(e) = publish_case_add_alert(org_id, &case.id, &firing).await {
+        log::error!(
+            "[SUPER_CLUSTER] Failed to publish case add_alert: org_id: {org_id}, error: {e}"
+        );
     }
     Ok(case)
 }

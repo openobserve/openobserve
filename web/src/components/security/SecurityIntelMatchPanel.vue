@@ -14,7 +14,7 @@ import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { intelMatchQuery } from "@/services/securityIntelMatch.queries";
 import type { IntelTlp } from "@/services/securityIntelMatch";
-import { intelObservables } from "@/utils/security/intelMatch";
+import { intelObservables, intelObservablesLeftOut } from "@/utils/security/intelMatch";
 
 const props = defineProps<{
   org: string;
@@ -27,6 +27,7 @@ const props = defineProps<{
 const { t } = useI18nTyped();
 
 const observables = computed(() => intelObservables(props.row, props.values ?? []));
+const leftOut = computed(() => intelObservablesLeftOut(props.row, props.values ?? []));
 const query = useQuery(() => ({
   ...intelMatchQuery(props.org, observables.value),
   enabled: !!props.org && observables.value.length > 0,
@@ -36,6 +37,8 @@ const failure = computed(() => {
   const e = query.error.value as any;
   return e ? raw(e?.response?.data?.message) || t("siem.intel.match.error") : "";
 });
+/** A lookup that skipped values or indicators can only say nothing matched what it checked. */
+const incomplete = computed(() => leftOut.value > 0 || !!answer.value?.snapshot.truncated);
 const hits = computed(() =>
   [...(answer.value?.matches ?? [])].sort(
     (a, b) => b.confidence - a.confidence || a.indicator.localeCompare(b.indicator),
@@ -81,12 +84,20 @@ const confidenceVariant = (n: number) =>
         data-test="security-intel-match-truncated"
         >{{ t("siem.intel.match.truncated", { n: answer.snapshot.truncated }) }}</OBanner
       >
+      <OBanner
+        v-if="leftOut"
+        variant="warning"
+        icon="warning-amber"
+        dense
+        data-test="security-intel-match-left-out"
+        >{{ t("siem.intel.match.leftOut", { n: leftOut }, leftOut) }}</OBanner
+      >
       <p
         v-if="!hits.length"
         class="text-text-secondary text-sm"
         data-test="security-intel-match-none"
       >
-        {{ t("siem.intel.match.none") }}
+        {{ incomplete ? t("siem.intel.match.noneChecked") : t("siem.intel.match.none") }}
       </p>
       <div
         v-else

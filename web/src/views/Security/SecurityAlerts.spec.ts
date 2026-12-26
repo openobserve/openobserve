@@ -228,6 +228,37 @@ describe("SecurityAlerts", () => {
     );
   });
 
+  it("shows the author sent with the matched event rows", async () => {
+    vi.mocked(securitySigma.evidence).mockResolvedValue(
+      okResponse({
+        stream: "aws_cloudtrail",
+        correlation: false,
+        stored: true,
+        attribution: { author: "Sigma Test Author" },
+        groups: [
+          {
+            values: {},
+            first_seen: 1_700_000_000_000_000,
+            last_seen: 1_700_000_060_000_000,
+            event_count: 1,
+            sql: "SELECT * FROM t",
+            rows: [cloudtrailEvent({ eventname: "StopLogging" })],
+          },
+        ],
+      }) as never,
+    );
+    const w = await mountView();
+    await rowOf(w, RULE_STOP_LOGGING.title)!.trigger("click");
+    await flushPromises();
+    await w.find('[data-test="security-alerts-drawer-tab-evidence"]').trigger("mousedown", {
+      button: 0,
+    });
+    await flushPromises();
+    expect(w.find('[data-test="security-alerts-drawer-evidence-attribution"]').text()).toContain(
+      "Sigma Test Author",
+    );
+  });
+
   it("investigates a firing in Events with the detection's own SQL and window", async () => {
     const w = await mountView();
     await rowOf(w, RULE_STOP_LOGGING.title)!.trigger("click");

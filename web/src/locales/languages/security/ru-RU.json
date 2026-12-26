@@ -519,7 +519,8 @@
         "primary_match": "Корреляция по первичным измерениям",
         "secondary_match": "Корреляция по вторичным измерениям",
         "alert_id": "Та же детекция",
-        "entity": "Тот же хост, пользователь или адрес"
+        "entity": "Тот же хост, пользователь или адрес",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "Добавьте заметку для команды",
       "postComment": "Опубликовать заметку",
@@ -2004,6 +2005,8 @@
       "match": {
         "title": "Данные об угрозах",
         "none": "Ни один список или канал не содержит этих значений.",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
         "error": "Не удалось прочитать данные об угрозах.",
         "truncated": "Индикаторов, исключённых из сопоставления из-за лимита памяти: {n}.",
         "list": "Список",

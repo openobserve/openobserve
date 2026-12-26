@@ -85,6 +85,41 @@ struct Stored {
     notable: Option<RiskNotable>,
 }
 
+/// Where [`store_with`] reads and writes risk rows.
+trait RiskRows {
+    async fn read(
+        &mut self,
+        pending: &[Pending],
+    ) -> Result<BTreeMap<(&'static str, String), Model>, infra::errors::Error>;
+
+    async fn write(
+        &mut self,
+        writes: &[RiskWrite],
+    ) -> Result<Vec<(String, String)>, infra::errors::Error>;
+}
+
+/// The org's rows in the meta store.
+struct MetaRows<'a> {
+    db: &'a sea_orm::DatabaseConnection,
+    org_id: &'a str,
+}
+
+impl RiskRows for MetaRows<'_> {
+    async fn read(
+        &mut self,
+        pending: &[Pending],
+    ) -> Result<BTreeMap<(&'static str, String), Model>, infra::errors::Error> {
+        read_rows(self.db, self.org_id, pending).await
+    }
+
+    async fn write(
+        &mut self,
+        writes: &[RiskWrite],
+    ) -> Result<Vec<(String, String)>, infra::errors::Error> {
+        security_entity_risk::write_batch(self.db, writes).await
+    }
+}
+
 /// Adds the firing's points to each entity it names; failures are logged, never the firing's.
 pub async fn record_firing(firing: RiskFiring<'_>) -> (Vec<RaisedNotable>, RiskSettings) {
     let org_id = firing.alert.org_id.as_str();
@@ -98,16 +133,13 @@ pub async fn record_firing(firing: RiskFiring<'_>) -> (Vec<RaisedNotable>, RiskS
     if pending.is_empty() {
         return (Vec::new(), settings);
     }
-    let stored = match store(org_id, pending, &settings).await {
-        Ok(stored) => stored,
-        Err(e) => {
-            log::error!(
-                "[SECURITY] entity risk of {org_id}/{} not stored: {e}",
-                firing.rule
-            );
-            return (Vec::new(), settings);
-        }
-    };
+    let (stored, failed) = store(org_id, pending, &settings).await;
+    if let Some(e) = failed {
+        log::error!(
+            "[SECURITY] entity risk of {org_id}/{} not stored for every entity: {e}",
+            firing.rule
+        );
+    }
     let rows: Vec<Value> = stored.iter().map(|s| stream_row(s, &settings)).collect();
     if !rows.is_empty() {
         let stream = StreamParams::new(org_id, SIEM_RISK_STREAM, StreamType::Logs);
@@ -237,21 +269,37 @@ fn contributions(firing: &RiskFiring<'_>) -> Vec<Pending> {
 /// Applies and writes every contribution in one transaction, rereading a row another node beat.
 async fn store(
     org_id: &str,
+    pending: Vec<Pending>,
+    settings: &RiskSettings,
+) -> (Vec<Stored>, Option<infra::errors::Error>) {
+    let rows = MetaRows {
+        // The primary: a replica's older version would lose every write.
+        db: infra::db::get_orm_client_rw().await,
+        org_id,
+    };
+    store_with(rows, org_id, pending, settings).await
+}
+
+/// [`store`] over `rows`; what committed before an error is still returned with it.
+async fn store_with(
+    mut rows: impl RiskRows,
+    org_id: &str,
     mut pending: Vec<Pending>,
     settings: &RiskSettings,
-) -> Result<Vec<Stored>, infra::errors::Error> {
-    // The primary: a replica's older version would lose every write.
-    let db = infra::db::get_orm_client_rw().await;
+) -> (Vec<Stored>, Option<infra::errors::Error>) {
     let mut done = Vec::new();
     for _ in 0..WRITE_ATTEMPTS {
         if pending.is_empty() {
             break;
         }
-        let rows = read_rows(db, org_id, &pending).await?;
+        let rows_read = match rows.read(&pending).await {
+            Ok(rows) => rows,
+            Err(e) => return (done, Some(e)),
+        };
         let mut writes = Vec::new();
         let mut applied = Vec::new();
         for p in pending {
-            let stored = rows.get(&(p.kind.as_str(), p.identity.clone()));
+            let stored = rows_read.get(&(p.kind.as_str(), p.identity.clone()));
             let mut state = stored.map(state_of).unwrap_or_default();
             let Applied::Counted { notable } = state.apply(&p.contribution, settings) else {
                 continue;
@@ -268,7 +316,10 @@ async fn store(
                 notable,
             });
         }
-        let lost = security_entity_risk::write_batch(db, &writes).await?;
+        let lost = match rows.write(&writes).await {
+            Ok(lost) => lost,
+            Err(e) => return (done, Some(e)),
+        };
         let mut retry = Vec::new();
         for stored in applied {
             let key = (
@@ -289,7 +340,7 @@ async fn store(
             p.identity
         );
     }
-    Ok(done)
+    (done, None)
 }
 
 /// The stored rows of `pending`, one read per kind.
@@ -423,6 +474,50 @@ mod tests {
             (c.detection.as_str(), c.source.as_str(), c.tactics.clone()),
             ("sigma:mimi", "edr", vec!["credential_access".to_string()])
         );
+    }
+
+    /// Reads once, loses b's write, then fails every read.
+    struct DownAfterOneRead(usize);
+
+    impl RiskRows for DownAfterOneRead {
+        async fn read(
+            &mut self,
+            _: &[Pending],
+        ) -> Result<BTreeMap<(&'static str, String), Model>, infra::errors::Error> {
+            self.0 += 1;
+            if self.0 == 1 {
+                Ok(BTreeMap::new())
+            } else {
+                Err(infra::errors::Error::Message("the primary is down".into()))
+            }
+        }
+
+        async fn write(
+            &mut self,
+            _: &[RiskWrite],
+        ) -> Result<Vec<(String, String)>, infra::errors::Error> {
+            Ok(vec![("host".to_string(), "b".to_string())])
+        }
+    }
+
+    #[tokio::test]
+    async fn test_a_failed_reread_keeps_the_entities_already_committed() {
+        let settings = RiskSettings::default();
+        let alert = detection("critical", "execution");
+        let tuning = TuningSettings::default();
+        let firing = RiskFiring {
+            alert: &alert,
+            rule: "r".to_string(),
+            fired_at: 5_000,
+            entities: vec![named("host", "a"), named("host", "b")],
+            evidence: Vec::new(),
+            tuning: &tuning,
+        };
+        let (done, failed) =
+            store_with(DownAfterOneRead(0), "o", contributions(&firing), &settings).await;
+        assert!(failed.is_some());
+        let kept: Vec<&str> = done.iter().map(|s| s.pending.identity.as_str()).collect();
+        assert_eq!(kept, ["a"], "a committed; only b's reread failed");
     }
 
     #[test]
