@@ -34,6 +34,7 @@ pub enum MemoryConsumer {
     DataFusionPool,
     FileMemoryCache,
     DataFusionFileStat,
+    DataFusionFileMeta,
     MetricsBlocksCache,
     IndexFooterCache,
     LabelCache,
@@ -56,11 +57,12 @@ pub enum MemoryConsumer {
 
 impl MemoryConsumer {
     /// In declaration order, so `consumer as usize` indexes it.
-    pub const ALL: [MemoryConsumer; 12 + 5 * cfg!(feature = "enterprise") as usize] = [
+    pub const ALL: [MemoryConsumer; 13 + 5 * cfg!(feature = "enterprise") as usize] = [
         MemoryConsumer::MemTable,
         MemoryConsumer::DataFusionPool,
         MemoryConsumer::FileMemoryCache,
         MemoryConsumer::DataFusionFileStat,
+        MemoryConsumer::DataFusionFileMeta,
         MemoryConsumer::MetricsBlocksCache,
         MemoryConsumer::IndexFooterCache,
         MemoryConsumer::LabelCache,
@@ -122,6 +124,11 @@ impl MemoryConsumer {
             MemoryConsumer::DataFusionFileStat => ConsumerSpec {
                 name: "datafusion_file_stat",
                 ratio_env: "ZO_MEMORY_RATIO_DATAFUSION_FILE_STAT",
+                ..spec
+            },
+            MemoryConsumer::DataFusionFileMeta => ConsumerSpec {
+                name: "datafusion_file_meta",
+                ratio_env: "ZO_MEMORY_RATIO_DATAFUSION_FILE_META",
                 ..spec
             },
             MemoryConsumer::MetricsBlocksCache => ConsumerSpec {
@@ -857,9 +864,9 @@ mod tests {
         let budget = 16 * GB as u128 * 80 / 100;
         let share = |ratio: u128, sum: u128| (budget * ratio / sum) as usize;
         let querier = allocate(&inputs("querier", 16 * GB)).unwrap();
-        assert_eq!(quota(&querier, DataFusionPool), share(80, 102 + SR + MCP));
-        assert_eq!(quota(&querier, LabelCache), share(5, 102 + SR + MCP));
-        assert_eq!(quota(&querier, BloomFooterCache), share(1, 102 + SR + MCP));
+        assert_eq!(quota(&querier, DataFusionPool), share(80, 104 + SR + MCP));
+        assert_eq!(quota(&querier, LabelCache), share(5, 104 + SR + MCP));
+        assert_eq!(quota(&querier, BloomFooterCache), share(1, 104 + SR + MCP));
         assert_eq!(quota(&querier, MemTable), 0);
 
         let ingester = allocate(&inputs("ingester", 16 * GB)).unwrap();
@@ -915,6 +922,7 @@ mod tests {
         let querier = vec![
             DataFusionPool,
             DataFusionFileStat,
+            DataFusionFileMeta,
             MetricsBlocksCache,
             IndexFooterCache,
             LabelCache,
@@ -1096,7 +1104,7 @@ mod tests {
         assert_eq!((label.ratio, label.source), (17, RatioSource::RatioEnv));
         assert_eq!(
             quota(&set, LabelCache),
-            (set.budget() as u128 * 17 / (114 + SR + MCP)) as usize
+            (set.budget() as u128 * 17 / (116 + SR + MCP)) as usize
         );
 
         let off = allocate(&with(base, LabelCache, "0", 0)).unwrap();
@@ -1104,7 +1112,7 @@ mod tests {
         assert_eq!(quota(&off, LabelCache), 0);
         assert_eq!(
             quota(&off, DataFusionPool),
-            (off.budget() as u128 * 80 / (97 + SR + MCP)) as usize
+            (off.budget() as u128 * 80 / (99 + SR + MCP)) as usize
         );
     }
 
@@ -1270,6 +1278,7 @@ mod tests {
             ),
             (FileMemoryCache, 0, 0, Scope::Process, false, ""),
             (DataFusionFileStat, 0, 0, Scope::Process, false, ""),
+            (DataFusionFileMeta, 0, 0, Scope::Process, false, ""),
             (MetricsBlocksCache, 0, 0, Scope::Process, false, ""),
             (IndexFooterCache, 0, 0, Scope::Process, false, ""),
             (LabelCache, 0, 0, Scope::Process, false, ""),
