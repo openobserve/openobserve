@@ -677,8 +677,8 @@ async fn plain_response(
     MetaHttpResponse::json(graph_with_neighbourhood(live, meta, built))
 }
 
-/// The response of a request for incidents: the reads, one after another, between the pure
-/// stages of `incident_map::stages`.
+/// The response of a request for incidents: the reads between the pure stages of
+/// `incident_map::stages`, the graph read beside the anchors' when it is known to be needed.
 #[cfg(feature = "enterprise")]
 async fn incident_response(
     viewer: &incidents::Viewer<'_>,
@@ -696,28 +696,25 @@ async fn incident_response(
     let may_get = incident_get(org_id, viewer.user_id).await;
     let subject = query.subject.as_deref();
     let reads = incidents::Reads::of(viewer).await;
-    let anchored = incidents::read_live(
-        viewer,
-        (&listed, subject, may_get),
-        (streams, window),
-        &reads,
-    )
-    .await;
     let asked = Asked {
         subject: query.subject.clone(),
         around: query.around_services().unwrap_or_default(),
         around_incidents: query.around_incidents == Some(true),
     };
+    let early = !no_traces && asked.needs_graph(&listed);
+    let anchors = incidents::read_live(
+        viewer,
+        (&listed, subject, may_get),
+        (streams, window),
+        &reads,
+    );
+    let topology = || super::v4::read::fetch_topology(org_id, filter, window.0, window.1);
+    let (anchored, early_read) = anchors_with_graph(early, anchors, topology()).await;
     let mut ctx = Context::new((listed, anchored), asked, may_get);
     apply_past_services(&mut ctx, (window.1, now));
-    let (data, settled, around) = if no_traces || ctx.nothing_to_read() {
-        (
-            empty_graph(),
-            settle_without_graph(&ctx),
-            AroundFacts::default(),
-        )
-    } else {
-        let fetched = super::v4::read::fetch_topology(org_id, filter, window.0, window.1).await;
+    let skip = no_traces || ctx.nothing_to_read();
+    let read = graph_to_build(skip, early_read, topology()).await;
+    let (data, settled, around) = if let Some(fetched) = read {
         let Fetched {
             value: (input, meta, source),
             warnings,
@@ -749,6 +746,12 @@ async fn incident_response(
         )
         .await;
         (data, settled, around)
+    } else {
+        (
+            empty_graph(),
+            settle_without_graph(&ctx),
+            AroundFacts::default(),
+        )
     };
     let placed = place_on(&ctx, &data, settled, &around);
     let stored = match alert_incident_links::among(org_id, &placed.incident_ids()).await {
@@ -765,6 +768,36 @@ async fn incident_response(
             visible(links, (readable, metrics.as_deref()), may_get),
         ),
     ))
+}
+
+/// The anchors, and the graph read beside them when `early`; a started graph read is awaited, since
+/// a dropped search leaks its task and its search-server registration.
+#[cfg(any(feature = "enterprise", test))]
+async fn anchors_with_graph<A: Future, G: Future>(
+    early: bool,
+    anchors: A,
+    graph: G,
+) -> (A::Output, Option<G::Output>) {
+    if !early {
+        return (anchors.await, None);
+    }
+    let (anchored, graph) = tokio::join!(anchors, graph);
+    (anchored, Some(graph))
+}
+
+/// The graph read to build from, none when there is nothing to draw: an early read and its error
+/// are then ignored.
+#[cfg(any(feature = "enterprise", test))]
+async fn graph_to_build<R>(
+    skip: bool,
+    early: Option<R>,
+    late: impl Future<Output = R>,
+) -> Option<R> {
+    match (skip, early) {
+        (true, _) => None,
+        (false, Some(read)) => Some(read),
+        (false, None) => Some(late.await),
+    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -2215,6 +2248,42 @@ mod tests {
         let axum::extract::Query(query) =
             axum::extract::Query::<ServiceGraphQuery>::try_from_uri(&uri).unwrap();
         assert_eq!(query.around_services(), None);
+    }
+
+    #[tokio::test]
+    async fn an_early_graph_read_that_outlasts_the_anchors_runs_to_its_end() {
+        let finished = AtomicBool::new(false);
+        let graph = async {
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            finished.store(true, Ordering::SeqCst);
+            "graph"
+        };
+        let read = anchors_with_graph(true, async { "anchors" }, graph).await;
+        assert_eq!(read, ("anchors", Some("graph")));
+        assert!(finished.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_graph_read_not_known_to_be_needed_waits_for_the_anchors() {
+        let started = AtomicBool::new(false);
+        let graph = async { started.store(true, Ordering::SeqCst) };
+        let read = anchors_with_graph(false, async { "anchors" }, graph).await;
+        assert_eq!(read, ("anchors", None));
+        assert!(!started.load(Ordering::SeqCst));
+        let late = graph_to_build(false, None, async { Ok::<_, &str>("late") }).await;
+        assert_eq!(late, Some(Ok("late")));
+    }
+
+    #[tokio::test]
+    async fn with_nothing_to_draw_an_early_graph_read_and_its_error_are_ignored() {
+        let late = || async { panic!("nothing to draw reads no graph") };
+        let failed: Option<Result<(), &str>> = Some(Err("timed out"));
+        assert_eq!(graph_to_build(true, failed, late()).await, None);
+        assert_eq!(graph_to_build(true, Some(Ok(())), late()).await, None);
+        let early = graph_to_build(false, Some(Err("timed out")), late()).await;
+        assert_eq!(early, Some(Err::<(), _>("timed out")));
     }
 
     #[cfg(feature = "enterprise")]
