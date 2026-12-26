@@ -207,22 +207,24 @@ impl RunFailure {
             "billing",
             "out of credit",
         ];
-        const UNAVAILABLE: [&str; 6] = ["unavailable", "overloaded", "502", "503", "504", "529"];
+        const UNAVAILABLE: [&str; 2] = ["unavailable", "overloaded"];
+        const STATUS: [&str; 4] = ["502", "503", "504", "529"];
         // Codes are core's `rca_runs::ERROR_*` values; config cannot import core. Only the agent
         // codes blame the provider, so a timeout keeping a stale turn error stays a timeout.
-        let details = details.unwrap_or_default().to_ascii_lowercase();
+        let provider = details
+            .and_then(|d| d.split_once("provider_error:"))
+            .map_or(String::new(), |(_, text)| text.to_ascii_lowercase());
+        let credit = OUT_OF_CREDIT.iter().any(|p| provider.contains(p));
+        let busy = UNAVAILABLE.iter().any(|p| provider.contains(p))
+            || provider
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|token| STATUS.contains(&token));
         match code {
             "timeout" => Self::TimedOut,
             "interrupted" => Self::Interrupted,
-            "agent_error" | "agent_unavailable"
-                if OUT_OF_CREDIT.iter().any(|p| details.contains(p)) =>
-            {
-                Self::ProviderOutOfCredit
-            }
+            "agent_error" | "agent_unavailable" if credit => Self::ProviderOutOfCredit,
             "agent_unavailable" => Self::ProviderUnavailable,
-            "agent_error" if UNAVAILABLE.iter().any(|p| details.contains(p)) => {
-                Self::ProviderUnavailable
-            }
+            "agent_error" if busy => Self::ProviderUnavailable,
             _ => Self::Other,
         }
     }
