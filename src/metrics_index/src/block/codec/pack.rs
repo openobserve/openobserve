@@ -21,6 +21,11 @@ use crate::block::compact::{get_u64, take};
 
 const CHUNK: usize = 64;
 const SPARSE: u8 = 0x80;
+/// Bytes [`read_bits`] loads for one value.
+const WINDOW: usize = 16;
+
+/// One chunk of the widest values plus the window after its last byte.
+type Scratch = [u8; CHUNK * 8 + WINDOW];
 
 /// LSB-first bit sink that flushes whole bytes into a byte vector.
 pub(super) struct BitWriter<'a> {
@@ -108,10 +113,11 @@ pub(super) fn get_sparse(
     out: &mut Vec<u64>,
 ) -> Result<()> {
     out.clear();
+    let mut scratch = [0u8; CHUNK * 8 + WINDOW];
     let mut left = len;
     while left > 0 {
         let chunk = left.min(CHUNK);
-        get_chunk(body, pos, chunk, out)?;
+        get_chunk(body, pos, chunk, &mut scratch, out)?;
         left -= chunk;
     }
     Ok(())
@@ -145,17 +151,23 @@ fn put_bits(values: impl Iterator<Item = u64>, width: u32, out: &mut Vec<u8>) {
     writer.finish();
 }
 
-fn get_chunk(body: &[u8], pos: &mut usize, len: usize, out: &mut Vec<u64>) -> Result<()> {
+fn get_chunk(
+    body: &[u8],
+    pos: &mut usize,
+    len: usize,
+    scratch: &mut Scratch,
+    out: &mut Vec<u64>,
+) -> Result<()> {
     let head = *body.get(*pos).context("truncated packed chunk")?;
     *pos += 1;
     let width = usize::from(head & !SPARSE);
     if head & SPARSE == 0 {
         ensure!(width <= 64, "invalid packed width");
-        let data = take(body, pos, (len * width).div_ceil(8))?;
+        let data = take_window(body, pos, (len * width).div_ceil(8), scratch)?;
         if width == 0 {
             out.resize(out.len() + len, 0);
         } else {
-            out.extend((0..len).map(|i| read_bits(data, i * width, width)));
+            out.extend((0..len).map(|i| read_window(data, i * width, width)));
         }
         return Ok(());
     }
@@ -165,17 +177,50 @@ fn get_chunk(body: &[u8], pos: &mut usize, len: usize, out: &mut Vec<u64>) -> Re
         len == CHUNK || mask >> len == 0,
         "sparse bitmap outside chunk"
     );
-    let data = take(body, pos, (mask.count_ones() as usize * width).div_ceil(8))?;
+    let data = take_window(
+        body,
+        pos,
+        (mask.count_ones() as usize * width).div_ceil(8),
+        scratch,
+    )?;
     let start = out.len();
     out.resize(start + len, 0);
     let mut rest = mask;
     let mut j = 0;
     while rest != 0 {
-        out[start + rest.trailing_zeros() as usize] = read_bits(data, j * width, width);
+        out[start + rest.trailing_zeros() as usize] = read_window(data, j * width, width);
         rest &= rest - 1;
         j += 1;
     }
     Ok(())
+}
+
+/// Takes `len` packed bytes, returned with at least [`WINDOW`] readable bytes after them.
+/// What those bytes hold does not matter, since every read masks its own value.
+fn take_window<'a>(
+    body: &'a [u8],
+    pos: &mut usize,
+    len: usize,
+    scratch: &'a mut Scratch,
+) -> Result<&'a [u8]> {
+    let start = *pos;
+    let data = take(body, pos, len)?;
+    if let Some(window) = body.get(start..*pos + WINDOW) {
+        return Ok(window);
+    }
+    scratch[..len].copy_from_slice(data);
+    Ok(scratch)
+}
+
+/// [`read_bits`] over the bytes of [`take_window`], where one 8-byte load holds most widths.
+#[inline]
+fn read_window(data: &[u8], bit: usize, width: usize) -> u64 {
+    if width > 57 {
+        return read_bits(data, bit, width);
+    }
+    let byte = bit >> 3;
+    let window = data[byte..byte + 8].try_into().expect("8-byte window");
+    (u64::from_le_bytes(window) >> (bit & 7)) & ((1u64 << width) - 1)
 }
 
 /// Callers guarantee `bit + width <= data.len() * 8` and `1 <= width <= 64`.
@@ -199,7 +244,35 @@ fn read_bits(data: &[u8], bit: usize, width: usize) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::random, *};
+
+    #[test]
+    fn sparse_pack_round_trips_every_width_and_length() {
+        let mut decoded = Vec::new();
+        for width in 0..=64u32 {
+            let top = |v: u64| v.checked_shr(64 - width).unwrap_or(0);
+            for len in [1, 2, 7, 8, 9, 63, 64, 65, 130] {
+                for keep in [1, 9] {
+                    let values: Vec<u64> = random(u64::from(width))
+                        .take(len)
+                        .enumerate()
+                        .map(|(i, v)| if i % keep == 0 { top(v | 1 << 63) } else { 0 })
+                        .collect();
+                    let mut out = Vec::new();
+                    put_sparse(values.iter().copied(), &mut out);
+                    let used = out.len();
+                    // bytes after the chunk must not leak into its last values
+                    for trailing in [0, 1, 15, 16] {
+                        out.resize(used + trailing, 0xff);
+                        let mut pos = 0;
+                        get_sparse(&out, &mut pos, len, &mut decoded).unwrap();
+                        assert_eq!((&decoded, pos), (&values, used), "width {width} len {len}");
+                    }
+                    assert!(get_sparse(&out[..used - 1], &mut 0, len, &mut decoded).is_err());
+                }
+            }
+        }
+    }
 
     #[test]
     fn sparse_pack_widths_boundaries_and_bitmap_bounds() {
