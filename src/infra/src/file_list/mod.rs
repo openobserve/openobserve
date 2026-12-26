@@ -744,17 +744,19 @@ pub async fn get_stream_stats(
         .await
 }
 
-/// `(stream, oldest data time, original size)` of the files dated since yesterday 00:00 UTC, across
-/// orgs, as of the last stats scan.
+/// `(stream, oldest data time, original size)` of the recent stats that reach `since`, across orgs.
+/// An idle installation gets no stats scan, so its old rows stay marked as recent.
 pub async fn recent_sizes(
     db: &sea_orm::DatabaseConnection,
+    since: i64,
 ) -> std::result::Result<Vec<(String, i64, i64)>, sea_orm::DbErr> {
     use sea_orm::ConnectionTrait;
     let rows = db
-        .query_all(sea_orm::Statement::from_string(
+        .query_all(sea_orm::Statement::from_sql_and_values(
             db.get_database_backend(),
             "SELECT stream, min_ts, original_size FROM stream_stats \
-             WHERE is_recent = true AND original_size > 0",
+             WHERE is_recent = true AND original_size > 0 AND max_ts >= $1",
+            [since.into()],
         ))
         .await?;
     rows.iter()

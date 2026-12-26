@@ -261,11 +261,15 @@ async fn count_enterprise(usage: &mut FeatureUsage, db: &DatabaseConnection, sin
     o2_enterprise::enterprise::feature_usage::count(usage, db, since).await;
 }
 
+/// Yesterday 00:00 UTC, where the recent rows of `stream_stats` start.
+fn start_of_yesterday(now: i64) -> i64 {
+    now - now % DAY_MICROS - DAY_MICROS
+}
+
 /// A stream's recent `bytes` as a daily average; `oldest` is the oldest data time among them.
 fn daily_bytes(bytes: i64, oldest: i64, now: i64) -> i64 {
-    let yesterday = now - now % DAY_MICROS - DAY_MICROS;
     // Until the first stats scan after midnight UTC, the recent files start a day earlier.
-    let days = (now - oldest.min(yesterday)) as f64 / DAY_MICROS as f64;
+    let days = (now - oldest.min(start_of_yesterday(now))) as f64 / DAY_MICROS as f64;
     (bytes as f64 / days).ceil() as i64
 }
 
@@ -285,7 +289,7 @@ fn is_sent_by_users(key: &str) -> bool {
 /// Data dated since yesterday 00:00 UTC, as an average per day.
 async fn sum_ingested(db: &DatabaseConnection, now: i64) -> Result<Ingested, DbErr> {
     let mut ingested = Ingested::default();
-    for (stream, oldest, bytes) in file_list::recent_sizes(db).await? {
+    for (stream, oldest, bytes) in file_list::recent_sizes(db, start_of_yesterday(now)).await? {
         if is_sent_by_users(&stream) {
             ingested.add(&stream, daily_bytes(bytes, oldest, now));
         }
@@ -417,7 +421,7 @@ mod tests {
         assert!(sum_ingested(&db, DAY_MICROS).await.is_err());
         db.execute_unprepared(
             "CREATE TABLE stream_stats \
-             (stream TEXT, min_ts BIGINT, original_size BIGINT, is_recent BOOLEAN)",
+             (stream TEXT, min_ts BIGINT, max_ts BIGINT, original_size BIGINT, is_recent BOOLEAN)",
         )
         .await
         .unwrap();
@@ -426,11 +430,17 @@ mod tests {
             Ingested::default()
         );
         let yesterday = 9 * DAY_MICROS;
+        let (before, two_days_ago) = (yesterday - 1, yesterday - DAY_MICROS);
+        // The stats job leaves the rows of an idle installation as they were.
         db.execute_unprepared(&format!(
             "INSERT INTO stream_stats VALUES \
-             ('acme/logs/app', {yesterday}, 10, true), ('other/logs/app', {yesterday}, 20, true), \
-             ('acme/logs/app', 1, 1000, false), ('acme/logs/idle', 0, 0, true), \
-             ('acme/metrics/up', {yesterday}, 5, true), ('_meta/logs/usage', {yesterday}, 99, true)"
+             ('acme/logs/app', {yesterday}, {yesterday}, 10, true), \
+             ('other/logs/app', {yesterday}, {yesterday}, 20, true), \
+             ('acme/logs/app', 1, {yesterday}, 1000, false), ('acme/logs/idle', 0, 0, 0, true), \
+             ('acme/metrics/up', {yesterday}, {yesterday}, 5, true), \
+             ('_meta/logs/usage', {yesterday}, {yesterday}, 99, true), \
+             ('acme/traces/stopped', {two_days_ago}, {before}, 1000, true), \
+             ('acme/traces/default', {two_days_ago}, {yesterday}, 14, true)"
         ))
         .await
         .unwrap();
@@ -439,7 +449,7 @@ mod tests {
             Ingested {
                 logs: 30,
                 metrics: 5,
-                traces: 0,
+                traces: 7,
             }
         );
     }
