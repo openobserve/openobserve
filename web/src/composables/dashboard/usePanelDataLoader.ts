@@ -243,14 +243,19 @@ export const usePanelDataLoader = (
     { flush: "sync" },
   );
 
+  // The shown rows are a run's whole answer. isPartialData cannot tell: the next load resets it while they still show.
+  let isShownResultWhole = false;
+
   const writeStateToCache = async (cacheTimeRange: { start_time: number; end_time: number }) => {
-    // Restore rejects an incomplete state, so writing one would only delete the last complete entry.
-    if (state.loading || state.isPartialData) return;
+    if (!isShownResultWhole) return;
     await savePanelCache(getCacheKey(), { ...toRaw(state) }, cacheTimeRange);
   };
 
   const saveCurrentStateToCache = async () => {
     refreshAfterRestore.markIfComplete();
+    // Restore rejects an incomplete state, so writing one would only delete the last complete entry.
+    if (state.loading || state.isPartialData || state.errorDetail?.message) return;
+    isShownResultWhole = true;
     await writeStateToCache({
       start_time: selectedTimeObj?.value?.start_time?.getTime(),
       end_time: selectedTimeObj?.value?.end_time?.getTime(),
@@ -260,6 +265,8 @@ export const usePanelDataLoader = (
   // The window the displayed data was produced with — the executed range on a
   // live run, the entry's range on a cache restore. Can differ from the picker.
   let renderedTimeRange: { start: number; end: number } | null = null;
+  // That of the restored rows, while the refresh queued behind them runs.
+  let heldTimeRange: { start: number; end: number } | null = null;
 
   // Refetch annotations alone (after an annotation save/delete) — the panel's
   // query result is untouched, so re-running loadData would be wasted work.
@@ -268,6 +275,8 @@ export const usePanelDataLoader = (
     if (!shouldFetchAnnotations() || !window) return;
     try {
       const annotationList = await refreshAnnotations(window.start, window.end);
+      // Another run's rows are on screen by now, and saving them would stamp them with this window.
+      if (renderedTimeRange !== window) return;
       state.annotations = annotationList || [];
       // Write through, or the cached panel entry restores the stale list. Keep
       // the entry's cacheTimeRange as the data's window — the picker may have
@@ -387,6 +396,12 @@ export const usePanelDataLoader = (
     // Before the restore below, which may put the cached result back over the streamed rows.
     flushHitsBuffer();
     const keptRestoredResult = refreshAfterRestore.release(true);
+    if (keptRestoredResult) {
+      // What still arrives of the run, such as its annotations, belongs to no rows on screen.
+      invalidateRun();
+      renderedTimeRange = heldTimeRange;
+      isShownResultWhole = !state.errorDetail?.message;
+    }
     // Only set isPartialData to true if the panel was still loading
     if (state.loading && !keptRestoredResult) {
       state.isPartialData = true; // Set to true when cancelled
@@ -411,8 +426,7 @@ export const usePanelDataLoader = (
     if (abortController) {
       abortController?.abort();
     }
-    // The restored entry is still the last complete result; re-saving would stamp it with the new window.
-    if (!keptRestoredResult) saveCurrentStateToCache();
+    // Nothing to save: a whole result was saved when its run ended, and saving it now would stamp it with the new window.
   };
 
   // Aborting the controller only stops the client; the superseded searches keep running server-side until cancelled.
@@ -573,15 +587,16 @@ export const usePanelDataLoader = (
         endISOTimestamp = tableRange.to;
       }
 
+      if (refreshAfterRestore.holdIfQueued()) heldTimeRange = renderedTimeRange;
       renderedTimeRange = { start: startISOTimestamp, end: endISOTimestamp };
 
       log("loadData: panelcache: no cache restored, continue firing, runCount ", runCount);
 
       runCount++;
 
-      refreshAfterRestore.holdIfQueued();
       failedRefreshHold.loadStarted();
       fetched = true;
+      isShownResultWhole = false;
       state.loading = true;
       state.isCachedDataDifferWithCurrentTimeRange = false;
 
@@ -980,6 +995,7 @@ export const usePanelDataLoader = (
 
       // set that the cache is restored
       isRestoredFromCache = true;
+      isShownResultWhole = !state.errorDetail?.message;
       // Same tick as the restored data, so the renderer's first flush already converts it.
       isFirstLoadSettled.value = true;
 
