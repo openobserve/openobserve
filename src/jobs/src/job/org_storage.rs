@@ -13,43 +13,45 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{sync::LazyLock, time::Duration};
+use std::time::Duration;
 
 use config::meta::self_reporting::error::{ErrorData, ErrorSource, OrgStorageError};
-use tokio::sync::watch;
 
 const CHECK_JOB_INTERVAL_MIN: u64 = 30;
 const RECOVER_INTERVAL_SECS: u64 = 60;
 
-static LOADED: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::channel(false).0);
-
 pub async fn run() -> Result<(), anyhow::Error> {
     log::info!("setting up org level storages");
-    load_until_done(load_providers, Duration::from_secs(RECOVER_INTERVAL_SECS)).await;
-    LOADED.send_replace(true);
+    load_until_done(
+        load_providers,
+        Duration::from_secs(RECOVER_INTERVAL_SECS),
+        || {
+            tokio::task::spawn(super::files::run());
+        },
+    )
+    .await;
     tokio::task::spawn(test_storage_validity());
     tokio::task::spawn(recover_unavailable_storage());
     log::info!("successfully spawned storage config test job");
     Ok(())
 }
 
-/// Resolves once the startup load has installed every org's own storage.
-pub async fn loaded() {
-    let _ = LOADED.subscribe().wait_for(|loaded| *loaded).await;
-}
-
 /// Retries the startup load, so a DB outage at boot does not leave the orgs' own storage unloaded.
-async fn load_until_done<L, LF>(load: L, every: Duration)
+async fn load_until_done<L, LF>(load: L, every: Duration, start_files: impl FnOnce())
 where
     L: Fn() -> LF,
     LF: Future<Output = Result<(), anyhow::Error>>,
 {
-    while let Err(e) = load().await {
+    // Give healthy BYOB routes the first upload without blocking all WAL flushes on a DB outage.
+    let mut result = load().await;
+    start_files();
+    while let Err(e) = result {
         log::error!(
             "[org_storage] loading the org storage providers failed, retrying in {}s: {e}",
             every.as_secs()
         );
         tokio::time::sleep(every).await;
+        result = load().await;
     }
 }
 
@@ -100,8 +102,9 @@ async fn test_storage_validity() {
                 "checking storage provider validity for org {}",
                 provider.org_id
             );
-            if let Err(e) = openobserve_org_storage::validate_provider(&provider).await {
-                // The org keeps routing to its own storage: its data never lands in node storage.
+            let result = openobserve_org_storage::validate_provider(&provider).await;
+            openobserve_org_storage::set_provider_validity(&provider, result.is_ok()).await;
+            if let Err(e) = result {
                 log::error!(
                     "error when validating provider for org {}: {e}",
                     provider.org_id
@@ -127,40 +130,34 @@ async fn test_storage_validity() {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::cell::Cell;
 
     use super::*;
 
     #[tokio::test]
-    async fn a_failed_startup_load_is_retried_until_it_succeeds() {
-        let attempts = AtomicUsize::new(0);
-        let load = || {
-            let attempt = attempts.fetch_add(1, Ordering::SeqCst);
-            async move {
-                if attempt < 2 {
+    async fn files_start_once_after_the_first_attempt_even_if_storage_needs_retries() {
+        for failures in [0, 2] {
+            let attempts = Cell::new(0);
+            let started = Cell::new(false);
+            let load = || async {
+                let attempt = attempts.get();
+                assert_eq!(started.get(), attempt > 0);
+                attempts.set(attempt + 1);
+                if attempt < failures {
                     Err(anyhow::anyhow!("meta store down"))
                 } else {
                     Ok(())
                 }
-            }
-        };
+            };
 
-        load_until_done(load, Duration::from_millis(1)).await;
+            load_until_done(load, Duration::from_millis(1), || {
+                assert_eq!(attempts.get(), 1);
+                assert!(!started.replace(true));
+            })
+            .await;
 
-        assert_eq!(attempts.load(Ordering::SeqCst), 3);
-    }
-
-    #[tokio::test]
-    async fn the_files_job_waits_until_the_startup_load_is_done() {
-        let waiting = tokio::spawn(loaded());
-        tokio::task::yield_now().await;
-        assert!(!waiting.is_finished());
-
-        LOADED.send_replace(true);
-
-        tokio::time::timeout(Duration::from_secs(5), waiting)
-            .await
-            .expect("the wait ends once the load is done")
-            .unwrap();
+            assert!(started.get());
+            assert_eq!(attempts.get(), failures + 1);
+        }
     }
 }

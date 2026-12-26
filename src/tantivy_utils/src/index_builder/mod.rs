@@ -35,7 +35,7 @@ use crate::puffin_directory::{PROP_ROW_GROUP_SIZE, writer::PuffinDirWriter};
 #[derive(Debug, Clone, Copy)]
 pub struct TantivyIndexOptions<'a> {
     pub caller: &'a str,
-    pub org_id: &'a str,
+    pub account: &'a str,
     pub data_file_name: &'a str,
     pub storage_tier: StorageTier,
 }
@@ -85,8 +85,7 @@ pub async fn create_tantivy_index(
     }
 
     // the index file is stored in the same account and tier as the data file
-    let account = storage::get_account(options.org_id, options.data_file_name).unwrap_or_default();
-    match storage::put_with_tier(&account, &idx_file_name, buf, options.storage_tier).await {
+    match storage::put_with_tier(options.account, &idx_file_name, buf, options.storage_tier).await {
         Ok(_) => {
             log::info!(
                 "{caller} generated tantivy index file: {idx_file_name}, size {index_size}, took: {} ms",
@@ -439,7 +438,7 @@ pub(super) mod tests {
         let result = create_tantivy_index(
             TantivyIndexOptions {
                 caller: "test_caller",
-                org_id: "default",
+                account: "default",
                 data_file_name: "test_file.parquet",
                 storage_tier: StorageTier::Default,
             },
@@ -463,7 +462,7 @@ pub(super) mod tests {
         let result = create_tantivy_index(
             TantivyIndexOptions {
                 caller: "test_caller",
-                org_id: "default",
+                account: "default",
                 data_file_name: "test_file.parquet",
                 storage_tier: StorageTier::Default,
             },
@@ -487,7 +486,7 @@ pub(super) mod tests {
         let result = create_tantivy_index(
             TantivyIndexOptions {
                 caller: "test_caller",
-                org_id: "default",
+                account: "default",
                 data_file_name: "invalid_filename", // won't convert to a Tantivy name
                 storage_tier: StorageTier::Default,
             },

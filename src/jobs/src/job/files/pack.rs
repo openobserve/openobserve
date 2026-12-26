@@ -521,7 +521,7 @@ async fn upload_chunk(
             let index_size = create_tantivy_index(
                 TantivyIndexOptions {
                     caller: "INGESTER:PACK",
-                    org_id,
+                    account: &account,
                     data_file_name: &new_file_key,
                     storage_tier: storage::StorageTier::Default,
                 },

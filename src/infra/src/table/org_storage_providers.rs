@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::sync::{LazyLock as Lazy, RwLock};
+use std::sync::{LazyLock as Lazy, OnceLock, RwLock};
 
 use futures::StreamExt;
 use hashbrown::HashMap;
@@ -40,8 +40,10 @@ const DECRYPT_CONCURRENCY: usize = 16;
 // we cannot use service level cache in infra, and we have a 'if-storage-set' check on a hot path
 // which means we cannot hit the db for non-existing orgs.
 // hence we must also set up a cache here and take care of properly invalidating it in service layer
+// A present entry with no active provider keeps the org's bloom location during fallback.
 static CACHE: Lazy<RwLock<HashMap<String, Option<OrgStorageProvider>>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
+static ROUTES_LOADED: OnceLock<()> = OnceLock::new();
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
 pub enum ProviderType {
@@ -185,10 +187,7 @@ impl From<Model> for OrgStorageProvider {
 }
 
 pub async fn add(entry: OrgStorageProvider) -> Result<(), errors::Error> {
-    add_on(get_orm_client_rw().await, &entry).await?;
-    let mut cache = CACHE.write().unwrap();
-    cache.insert(entry.org_id.clone(), Some(entry));
-    Ok(())
+    add_on(get_orm_client_rw().await, &entry).await
 }
 
 /// [`add`] on the caller's connection; the cache is the caller's to update after commit.
@@ -241,38 +240,12 @@ pub async fn get_for_update_on<C: ConnectionTrait>(
 }
 
 pub async fn get_for_org(org_id: &str) -> Result<Option<OrgStorageProvider>, errors::Error> {
-    {
-        let cache = CACHE.read().unwrap();
-        if let Some(v) = cache.get(org_id) {
-            return Ok(v.clone());
-        }
+    if let Some(provider) = get_for_org_from_cache(org_id) {
+        return Ok(Some(provider));
     }
 
-    let client = get_orm_client_rw().await;
-
-    let res = Entity::find()
-        .filter(Column::OrgId.eq(org_id))
-        .one(client)
-        .await?;
-
-    let ret = match res {
-        Some(row) => {
-            let mut provider = OrgStorageProvider::from(row);
-            provider.data = cipher::decrypt_for_org(&provider.org_id, &provider.data).await?;
-            Some(provider)
-        }
-        None => None,
-    };
-
-    // we always cache even when it is None, cause the check is on a hot path,
-    // so better to return No quickly from cache and bear pain of invalidation
-    // than to hit db every time we check for an org for which it is not set
-    {
-        let mut cache = CACHE.write().unwrap();
-        cache.insert(org_id.to_string(), ret.clone());
-    }
-
-    Ok(ret)
+    // A config read must not restore a route disabled by a failed build or validation.
+    get_on(get_orm_client_rw().await, org_id).await
 }
 
 /// Whether the org has a provider row, read from the database and never from the cache.
@@ -290,7 +263,28 @@ pub async fn exists_for_org(org_id: &str) -> Result<bool, errors::Error> {
 
 pub fn get_for_org_from_cache(org_id: &str) -> Option<OrgStorageProvider> {
     let cache = CACHE.read().unwrap();
-    cache.get(org_id).and_then(|v| v.clone())
+    cache.get(org_id).cloned().flatten()
+}
+
+pub fn mark_routes_loaded() {
+    let _ = ROUTES_LOADED.set(());
+}
+
+pub fn routes_loaded() -> bool {
+    ROUTES_LOADED.get().is_some()
+}
+
+pub(crate) fn routes_to_org(org_id: &str, path: &str) -> bool {
+    // Bloom versions carry no account. Their reads and deletes must follow the original placement.
+    CACHE
+        .read()
+        .unwrap()
+        .get(org_id)
+        .is_some_and(|provider| provider.is_some() || path.ends_with(".bf"))
+}
+
+pub fn use_node_storage(org_id: &str) {
+    CACHE.write().unwrap().insert(org_id.to_string(), None);
 }
 
 pub fn update_cache(org_id: &str, provider_info: OrgStorageProvider) {
@@ -298,8 +292,7 @@ pub fn update_cache(org_id: &str, provider_info: OrgStorageProvider) {
     cache.insert(org_id.to_string(), Some(provider_info));
 }
 
-// be careful when using this fn. Ideally this should only be used when completely
-// removing the org level storage for an org.
+/// Deletion also removes the location used for bloom files.
 pub fn remove_from_cache(org_id: &str) {
     let mut cache = CACHE.write().unwrap();
     cache.remove(org_id);
@@ -312,10 +305,9 @@ pub async fn list_all() -> Result<Vec<OrgStorageProvider>, errors::Error> {
     Ok(rows)
 }
 
-/// Every org's provider row; one that cannot be decrypted has empty `data`, so its org still
-/// routes to its own (failing) account and never to node storage.
+/// Keep unreadable rows with empty data so the recovery job can retry them.
 pub async fn list_all_rows() -> Result<Vec<OrgStorageProvider>, errors::Error> {
-    // The primary, never a lagging replica: the startup load gates readiness on these rows.
+    // The primary, never a lagging replica: the startup load uses these rows.
     let client = get_orm_client_rw().await;
 
     let rows = Entity::find().all(client).await?;
@@ -327,7 +319,7 @@ pub async fn list_all_rows() -> Result<Vec<OrgStorageProvider>, errors::Error> {
                 Ok(decrypted) => t.data = decrypted,
                 Err(e) => {
                     log::error!(
-                        "[org_storage] org={}: its provider row cannot be decrypted, so its storage fails: {e}",
+                        "[org_storage] org={}: its provider row cannot be decrypted, using node storage at startup: {e}",
                         t.org_id
                     );
                     t.data = String::new();
@@ -341,16 +333,12 @@ pub async fn list_all_rows() -> Result<Vec<OrgStorageProvider>, errors::Error> {
 }
 
 pub async fn prime_cache() -> Result<(), anyhow::Error> {
-    prime_cache_with(&list_all_rows().await?);
-    Ok(())
-}
-
-/// Fills the cache from rows already read by [`list_all_rows`], so startup reads them once.
-pub fn prime_cache_with(rows: &[OrgStorageProvider]) {
+    let rows = list_all().await?;
     let mut cache = CACHE.write().unwrap();
     for row in rows {
-        cache.insert(row.org_id.clone(), Some(row.clone()));
+        cache.insert(row.org_id.clone(), Some(row));
     }
+    Ok(())
 }
 
 /// Deletes the storage provider entry for the given org.
@@ -507,6 +495,7 @@ mod tests {
         let missing = get_for_org(&none).await;
         let minted = has_dek(&none).await;
         let found = get_for_org(&some).await;
+        assert!(get_for_org_from_cache(&some).is_none());
         for org in [&none, &some] {
             delete_by_org(org).await.unwrap();
             remove_from_cache(org);
@@ -562,7 +551,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unreadable_row_still_routes_its_org_to_its_own_storage() {
+    async fn startup_listing_keeps_unreadable_rows_with_empty_data() {
         if !meta_store().await {
             return;
         }
@@ -571,28 +560,16 @@ mod tests {
         cipher::delete_by_org(&org).await.unwrap();
         remove_from_cache(&org);
 
-        let primed = prime_cache().await;
-        let routed = get_for_org_from_cache(&org);
-        let node = config::S3 {
-            accounts: "default".to_string(),
-            provider: "aws".to_string(),
-            bucket_name: "node".to_string(),
-            ..Default::default()
-        };
-        let factory = crate::storage::accounts::StorageClientFactory::new_with_config(&node, false);
-        let account =
-            factory.get_name_by_path(&org, &object_store::path::Path::from("files/x.parquet"));
+        let rows = list_all_rows().await;
         delete_by_org(&org).await.unwrap();
         remove_from_cache(&org);
         cipher::delete_by_org(&org).await.unwrap();
 
-        primed.unwrap();
-        let routed = routed.expect("an unreadable row let its org fall back to node storage");
-        assert!(routed.data.is_empty(), "no stale or partial config is kept");
-        assert_eq!(
-            account,
-            Some(format!("{org}:default")),
-            "routed to node storage"
-        );
+        let row = rows
+            .unwrap()
+            .into_iter()
+            .find(|row| row.org_id == org)
+            .unwrap();
+        assert!(row.data.is_empty());
     }
 }

@@ -69,9 +69,15 @@ pub async fn remove_cached_entry(org_id: &str) {
 }
 
 pub async fn update_cached_entry(entry: OrgStorageProvider) {
-    let org_id = entry.org_id.clone();
-    infra::table::org_storage_providers::update_cache(&org_id, entry.clone());
-    CACHE.write().await.insert(org_id, Some(entry));
+    infra::table::org_storage_providers::update_cache(&entry.org_id, entry.clone());
+    cache_config(entry).await;
+}
+
+pub async fn cache_config(entry: OrgStorageProvider) {
+    CACHE
+        .write()
+        .await
+        .insert(entry.org_id.clone(), Some(entry));
 }
 
 async fn add_with<S, SF, A, AF>(
