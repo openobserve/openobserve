@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
+    collections::BTreeMap,
     ops::Bound,
     sync::{Arc, LazyLock as Lazy},
     time::Duration,
@@ -35,6 +36,7 @@ use hashbrown::{HashMap, HashSet};
 use crate::{
     db::{Event, get_coordinator},
     errors::*,
+    file_list::FileId,
 };
 
 pub mod ai_sessions;
@@ -43,6 +45,8 @@ mod scheduler;
 pub use scheduler::select_best_node;
 
 const CONSISTENT_HASH_PRIME: u32 = 16777619;
+/// A membership change waits for the ring lock, so a bulk lookup releases it after this many files.
+const FILES_PER_RING_LOCK: usize = 256;
 
 pub const NODES_KEY: &str = "/nodes/";
 static CERT_HINT: std::sync::Once = std::sync::Once::new();
@@ -104,28 +108,8 @@ pub async fn get_node_from_consistent_hash(
     role: &Role,
     group: Option<RoleGroup>,
 ) -> Option<String> {
-    let hash = config::utils::hash::gxhash::new().sum64(key);
-    let nodes = match role {
-        Role::Querier => match group {
-            Some(RoleGroup::Interactive) => QUERIER_INTERACTIVE_CONSISTENT_HASH.read().await,
-            Some(RoleGroup::Background) => QUERIER_BACKGROUND_CONSISTENT_HASH.read().await,
-            _ => QUERIER_INTERACTIVE_CONSISTENT_HASH.read().await,
-        },
-        Role::Compactor => COMPACTOR_CONSISTENT_HASH.read().await,
-        Role::FlattenCompactor => FLATTEN_COMPACTOR_CONSISTENT_HASH.read().await,
-        _ => return None,
-    };
-    if nodes.is_empty() {
-        return None;
-    }
-    let mut iter = nodes.lower_bound(Bound::Included(&hash));
-    if let Some((_, name)) = iter.next() {
-        return Some(name.clone());
-    }
-    if let Some((_, name)) = nodes.first_key_value() {
-        return Some(name.clone());
-    }
-    None
+    let ring = consistent_hash_ring(role, group)?.read().await;
+    walk_ring(&ring, key, |name| Some(name.clone()))
 }
 
 /// Like [`get_node_from_consistent_hash`] but restricts the ring walk to nodes
@@ -142,35 +126,33 @@ pub async fn get_node_from_consistent_hash_within(
     group: Option<RoleGroup>,
     allowed: &HashSet<String>,
 ) -> Option<String> {
-    let hash = config::utils::hash::gxhash::new().sum64(key);
-    let nodes = match role {
-        Role::Querier => match group {
-            Some(RoleGroup::Interactive) => QUERIER_INTERACTIVE_CONSISTENT_HASH.read().await,
-            Some(RoleGroup::Background) => QUERIER_BACKGROUND_CONSISTENT_HASH.read().await,
-            _ => QUERIER_INTERACTIVE_CONSISTENT_HASH.read().await,
-        },
-        Role::Compactor => COMPACTOR_CONSISTENT_HASH.read().await,
-        Role::FlattenCompactor => FLATTEN_COMPACTOR_CONSISTENT_HASH.read().await,
-        _ => return None,
-    };
-    if nodes.is_empty() {
-        return None;
-    }
+    let ring = consistent_hash_ring(role, group)?.read().await;
+    walk_ring(&ring, key, |name| {
+        allowed.contains(name).then(|| name.clone())
+    })
+}
 
-    // Walk clockwise from the hash position, stop at the first node in `allowed`.
-    let mut iter = nodes.lower_bound(Bound::Included(&hash));
-    while let Some((_, name)) = iter.next() {
-        if allowed.contains(name) {
-            return Some(name.clone());
-        }
+/// Bulk form of [`get_node_from_consistent_hash_within`]: one entry per file, in order.
+/// `allowed` maps each node name to the value returned for the files it owns.
+pub async fn get_file_owners_from_consistent_hash(
+    files: &[FileId],
+    role: &Role,
+    group: Option<RoleGroup>,
+    allowed: &HashMap<&str, usize>,
+) -> Vec<Option<usize>> {
+    let Some(ring) = consistent_hash_ring(role, group) else {
+        return vec![None; files.len()];
+    };
+    let mut owners = Vec::with_capacity(files.len());
+    for chunk in files.chunks(FILES_PER_RING_LOCK) {
+        let ring = ring.read().await;
+        owners.extend(chunk.iter().map(|file| {
+            walk_ring(&ring, &file.id.to_string(), |name| {
+                allowed.get(name.as_str()).copied()
+            })
+        }));
     }
-    // Wrap around to the beginning of the ring.
-    for name in nodes.values() {
-        if allowed.contains(name) {
-            return Some(name.clone());
-        }
-    }
-    None
+    owners
 }
 
 /// Returns up to `n` distinct node names starting from the position of `key`
@@ -685,6 +667,33 @@ async fn remove_previous_incarnations(node: &Node) {
         log::info!("[CLUSTER] remove previous incarnation {old:?}");
         remove_node_from_consistent_hashes(&old).await;
     }
+}
+
+fn consistent_hash_ring(
+    role: &Role,
+    group: Option<RoleGroup>,
+) -> Option<&'static RwBTreeMap<u64, String>> {
+    match (role, group) {
+        (Role::Querier, Some(RoleGroup::Background)) => Some(&QUERIER_BACKGROUND_CONSISTENT_HASH),
+        (Role::Querier, _) => Some(&QUERIER_INTERACTIVE_CONSISTENT_HASH),
+        (Role::Compactor, _) => Some(&COMPACTOR_CONSISTENT_HASH),
+        (Role::FlattenCompactor, _) => Some(&FLATTEN_COMPACTOR_CONSISTENT_HASH),
+        _ => None,
+    }
+}
+
+/// Walks clockwise from the key's hash and wraps around to the beginning of the ring.
+/// Shared by every owner lookup, so query partitioning and file broadcast pick the same node.
+fn walk_ring<T>(
+    ring: &BTreeMap<u64, String>,
+    key: &str,
+    pick: impl Fn(&String) -> Option<T>,
+) -> Option<T> {
+    let hash = config::utils::hash::gxhash::new().sum64(key);
+    let owner = |(_, name)| pick(name);
+    ring.range(hash..)
+        .find_map(owner)
+        .or_else(|| ring.range(..hash).find_map(owner))
 }
 
 #[cfg(test)]
