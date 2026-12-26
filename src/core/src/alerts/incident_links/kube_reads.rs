@@ -29,8 +29,7 @@ use o2_enterprise::enterprise::alerts::incident_map::{
         parse_unhealthy_nodes, parse_unhealthy_pods, q_unhealthy_nodes, q_unhealthy_pods,
     },
     kube_facts::{
-        KubeFacts, KubeFound, KubeReads, OwnerAsk, PodAsk, flow_ends, kin_workloads,
-        unread_unhealthy,
+        KubeFacts, KubeFound, KubeReads, OwnerAsk, PodAsk, flow_ends, kin_workloads, unread_details,
     },
     layer::AroundFacts,
     pods::{
@@ -213,6 +212,12 @@ where
     } = checked;
     let backings = match (backings, more) {
         (Ok(mut found), Ok(more)) => {
+            // A pod that only shared an IP with a sibling has just that IP's Services in `more`.
+            let sibling = |p: &PodKey| details.as_ref().is_ok_and(|d| d.pods.contains_key(p));
+            let more = more.into_iter();
+            let more: Vec<_> = more
+                .filter(|(pod, _)| sibling(pod) || !found.contains_key(pod))
+                .collect();
             found.extend(more);
             Ok(found)
         }
@@ -288,8 +293,8 @@ where
         .cloned()
         .collect();
     let mut ask = PodAsk::named_health(kube, &[&first.members, &first.on_nodes, &siblings]);
-    ask.cut |= kin.as_ref().is_ok_and(|k| !k.complete);
-    let health = read_health_with(scope, run, &ask).await;
+    ask.cut |= kin.as_ref().map_or(true, |k| !k.complete);
+    let mut health = read_health_with(scope, run, &ask).await;
     let sick = (siblings.iter())
         .filter(|p| health.as_ref().is_ok_and(|h| h.pods.contains_key(*p)))
         .map(|p| (p.namespace.clone(), p.name.clone()));
@@ -298,6 +303,15 @@ where
         cut: false,
     };
     let details = read_asked(scope, run, &sick).await;
+    if let (Err(_), Ok(health)) = (&details, &mut health) {
+        health.complete = false;
+    }
+    for e in [kin.as_ref().err(), details.as_ref().err()]
+        .into_iter()
+        .flatten()
+    {
+        log::warn!("[IncidentMap] other pods of a named pod's workload not read: {e}");
+    }
     Checked {
         owners,
         kin,
@@ -307,7 +321,8 @@ where
     }
 }
 
-/// What stage 2's I3 found; the kin enter only with an unhealthy pod, as their details do.
+/// What stage 2's I3 found; the kin enter only with an unhealthy pod, as their details do, and a
+/// failed read of them leaves the named pods as found.
 fn found_of(
     first: First,
     (owners, kin, details): (
@@ -318,14 +333,17 @@ fn found_of(
     health: &Result<UnhealthyPods, String>,
     backings: Result<HashMap<PodKey, Vec<Backing>>, String>,
 ) -> Result<KubeFound, String> {
-    let (mut owners, kin, details) = (owners?, kin?, details?);
+    let mut owners = owners?;
+    let (kin, details) = (kin.unwrap_or_default(), details.ok());
     let sick = |pod: &PodKey| health.as_ref().is_ok_and(|h| h.pods.contains_key(pod));
     let kin = kin.by_pod.into_iter().filter(|(pod, _)| sick(pod));
     owners.by_pod.extend(kin.collect::<Vec<_>>());
     owners.complete &= first.by_workload.complete;
     owners.by_pod.extend(first.by_workload.by_pod);
     let mut pods = first.pods;
-    pods.merge(details);
+    if let Some(details) = details {
+        pods.merge(details);
+    }
     Ok(KubeFound {
         pods,
         owners,
@@ -385,7 +403,7 @@ async fn check_around_with<I, Fut>(
     let ask = PodAsk::around_health(before, &facts.kube, (&peers, &facts.reached));
     settle_health(read_health_with(scope, run, &ask).await, facts);
     let unhealthy = &facts.kube.unhealthy_pods;
-    let (info, unowned) = unread_unhealthy(unhealthy, (before, &facts.kube), &peers);
+    let (info, unowned) = unread_details(unhealthy, (before, &facts.kube), &peers);
     let (pods, owned) = tokio::join!(
         read_asked(scope, run, &info),
         read_owner_rows(scope, run, &unowned)
@@ -407,12 +425,29 @@ where
     I: Fn(String) -> Fut,
     Fut: Future<Output = Result<Vec<InstantValue>, String>>,
 {
-    if ask.pairs.is_empty() {
-        return Ok(UnhealthyPods {
-            complete: !ask.cut,
-            ..Default::default()
-        });
+    let parts = ask.parts();
+    let reads = parts.iter().map(|part| read_health_part(scope, run, part));
+    let mut health = UnhealthyPods {
+        complete: !ask.cut,
+        ..Default::default()
+    };
+    for part in futures::future::join_all(reads).await {
+        let part = part?;
+        health.complete &= part.complete;
+        health.pods.extend(part.pods);
     }
+    Ok(health)
+}
+
+async fn read_health_part<I, Fut>(
+    scope: &ReadScope<'_>,
+    run: &I,
+    ask: &PodAsk,
+) -> Result<UnhealthyPods, String>
+where
+    I: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Vec<InstantValue>, String>>,
+{
     if scope.budget.is_spent() {
         return Err("unhealthy-pod read past the read budget".to_string());
     }
@@ -1313,6 +1348,82 @@ mod tests {
         let log = log.into_inner().unwrap();
         let at = |text: &str| log.iter().position(|l| l.contains(text)).unwrap();
         assert!(at(HEALTH) < at("kube_endpoint_address"), "{log:?}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_read_of_a_named_pods_kin_keeps_the_named_pod_and_its_health() {
+        let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
+        let scope = scope_with(true, (&budget, &limiter, &rows));
+        let answers = vec![
+            (HEALTH, Ok(vec![rule_row("api-0", "failed")])),
+            (NAMED_INFO, Ok(vec![pod_row("api-0", "n1")])),
+            (
+                POD_OWNERS,
+                Ok(vec![owner_row("api-0", "StatefulSet", "api")]),
+            ),
+            (WORKLOAD_PODS, Err("timed out".to_string())),
+        ];
+        let log = Mutex::new(Vec::new());
+        let kube = lookups(&["api-0"], &[], &[]);
+        let (found, health, _) =
+            read_found_with(&scope, &kube, (&stub(&log, &answers), &no_series)).await;
+        let (found, health) = (found.unwrap(), health.unwrap());
+        assert!(found.pods.pods.contains_key(&pod_key("api-0")));
+        assert!(owner_of(&found, "api-0").is_some());
+        assert!(health.pods.contains_key(&pod_key("api-0")) && !health.complete);
+    }
+
+    #[tokio::test]
+    async fn a_sibling_that_took_a_named_pods_old_ip_leaves_the_named_pods_services() {
+        let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
+        let scope = scope_with(true, (&budget, &limiter, &rows));
+        let at_ip = |pod: &str, ip: &str| {
+            let at = [("k8s_cluster", "c1"), ("namespace", "shop")];
+            row(&[at[0], at[1], ("pod", pod), ("uid", pod), ("pod_ip", ip)])
+        };
+        let owned = ["api-0", "api-1"].map(|p| owner_row(p, "StatefulSet", "api"));
+        let answers = vec![
+            (HEALTH, Ok(vec![rule_row("api-1", "failed")])),
+            ("pod=~\"api-1\"", Ok(vec![at_ip("api-1", "10.0.0.5")])),
+            (NAMED_INFO, Ok(vec![at_ip("api-0", "10.0.0.9")])),
+            (POD_OWNERS, Ok(vec![owned[0].clone()])),
+            (WORKLOAD_PODS, Ok(owned.to_vec())),
+        ];
+        let range = |query: String| {
+            let held = |labels: &[(&str, &str)]| RangeValue {
+                labels: labels
+                    .iter()
+                    .map(|(k, v)| Arc::new(Label::new(*k, *v)))
+                    .collect(),
+                samples: vec![Sample::new(0, 1.0)],
+                ..Default::default()
+            };
+            let at = [("k8s_cluster", "c1"), ("namespace", "shop")];
+            let siblings = query.contains("10\\\\.0\\\\.0\\\\.5") || query.contains("10.0.0.5");
+            let (ip, service) = match siblings {
+                true => ("10.0.0.5", "old"),
+                false => ("10.0.0.9", "current"),
+            };
+            let series = match query.contains("kube_endpoint_address") {
+                true => vec![held(&[at[0], at[1], ("endpoint", service), ("ip", ip)])],
+                false => {
+                    let pods: &[&str] = if siblings {
+                        &["api-0", "api-1"]
+                    } else {
+                        &["api-0"]
+                    };
+                    let pod_at = |p: &&str| held(&[at[0], at[1], ("pod", *p), ("pod_ip", ip)]);
+                    pods.iter().map(pod_at).collect()
+                }
+            };
+            async move { Ok(series) }
+        };
+        let log = Mutex::new(Vec::new());
+        let kube = lookups(&["api-0"], &[], &[]);
+        let (found, ..) = read_found_with(&scope, &kube, (&stub(&log, &answers), &range)).await;
+        let backed = found.unwrap().backings.unwrap();
+        assert_eq!(backed[&pod_key("api-0")][0].service.name, "current");
+        assert_eq!(backed[&pod_key("api-1")][0].service.name, "old");
     }
 
     #[tokio::test]

@@ -99,7 +99,7 @@ async fn read_around_when(
     }
     let reached = async {
         match kubernetes && !drawn.dependencies.is_empty() {
-            true => Some(read_reached(scope, &drawn.dependencies, proof).await),
+            true => Some(read_reached(scope, drawn, proof).await),
             false => None,
         }
     };
@@ -159,10 +159,10 @@ async fn read_drawn_first(
 /// beside the Kubernetes reads of the Services those addresses name.
 async fn read_reached(
     scope: &ReadScope<'_>,
-    dependencies: &[String],
+    drawn: &Drawn,
     proof: &Proof,
 ) -> Result<Reached, String> {
-    let calls = calls_of(per_stream(scope, &Query::Reached(dependencies)).await?)?;
+    let calls = calls_of(per_stream(scope, &Query::Reached(&drawn.dependencies)).await?)?;
     let heard = Heard::of_all(&calls);
     let lookup = ServiceLookup::of(&calls);
     let (answers, backings) = tokio::join!(
@@ -174,7 +174,7 @@ async fn read_reached(
         heard,
         answers: answers?,
         backings: backings?,
-        lookup_cut: lookup.cut,
+        lookup_cut: lookup.cut || drawn.dependencies_cut,
     };
     Ok(reached_pods(proof, &reads))
 }
@@ -796,6 +796,7 @@ mod tests {
             names: names.iter().map(|n| n.to_string()).collect(),
             dependencies: Vec::new(),
             cut,
+            dependencies_cut: false,
         }
     }
 
