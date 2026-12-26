@@ -13,9 +13,18 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::str::CharIndices;
-
 use tantivy::tokenizer::{Token, TokenStream, Tokenizer};
+
+/// Bytes of an ASCII word. The lookup runs per byte and beats `is_ascii_alphanumeric` range checks.
+const WORD_BYTE: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut byte = 0;
+    while byte < table.len() {
+        table[byte] = (byte as u8).is_ascii_alphanumeric();
+        byte += 1;
+    }
+    table
+};
 
 #[derive(Default, Clone)]
 pub enum CollectType {
@@ -28,6 +37,7 @@ pub enum CollectType {
 #[derive(Clone, Default)]
 pub struct O2Tokenizer {
     token: Token,
+    buffer: Vec<(usize, usize)>,
     collect_type: CollectType,
 }
 
@@ -43,10 +53,10 @@ impl O2Tokenizer {
 /// TokenStream produced by the `O2Tokenizer`.
 pub struct O2TokenStream<'a> {
     text: &'a str,
-    chars: CharIndices<'a>,
+    pos: usize,
     token: &'a mut Token,
-    buffer: Vec<&'a str>,
-    buffer_offset: usize,
+    buffer: &'a mut Vec<(usize, usize)>,
+    buffer_pos: usize,
     collect_type: &'a CollectType,
 }
 
@@ -54,36 +64,35 @@ impl Tokenizer for O2Tokenizer {
     type TokenStream<'a> = O2TokenStream<'a>;
     fn token_stream<'a>(&'a mut self, text: &'a str) -> O2TokenStream<'a> {
         self.token.reset();
+        self.buffer.clear();
         O2TokenStream {
             text,
-            chars: text.char_indices(),
+            pos: 0,
             token: &mut self.token,
-            buffer: Vec::new(),
-            buffer_offset: 0,
+            buffer: &mut self.buffer,
+            buffer_pos: 0,
             collect_type: &self.collect_type,
         }
     }
 }
 
 impl O2TokenStream<'_> {
-    // search for the end of the current token.
-    fn search_token_end(&mut self) -> (usize, char) {
-        (self.chars)
-            .find(|(_, c)| !c.is_ascii_alphanumeric())
-            .unwrap_or((self.text.len(), ' '))
-    }
-
     // get the next token from the buffer
     fn get_buffer_token(&mut self) -> bool {
-        if self.buffer.is_empty() {
+        let Some(&(offset_from, offset_to)) = self.buffer.get(self.buffer_pos) else {
+            self.buffer.clear();
+            self.buffer_pos = 0;
             return false;
-        }
-        let token = self.buffer.remove(0);
-        self.token.offset_from = self.buffer_offset;
-        self.token.offset_to = self.buffer_offset + token.len();
-        self.token.text.push_str(token);
-        self.buffer_offset += token.len();
+        };
+        self.buffer_pos += 1;
+        self.set_token(offset_from, offset_to);
         true
+    }
+
+    fn set_token(&mut self, offset_from: usize, offset_to: usize) {
+        self.token.offset_from = offset_from;
+        self.token.offset_to = offset_to;
+        self.token.text.push_str(&self.text[offset_from..offset_to]);
     }
 }
 
@@ -98,68 +107,43 @@ impl TokenStream for O2TokenStream<'_> {
         }
 
         // Scan for the next alphanumeric character (skipping punctuation/whitespace)
-        while let Some((offset_from, c)) = self.chars.next() {
-            if c.is_alphanumeric() {
-                // Non-ASCII alphanumeric characters are emitted individually
-                if !c.is_ascii() {
-                    self.token.text.push(c);
-                    self.token.offset_from = offset_from;
-                    self.token.offset_to = offset_from + c.len_utf8();
-                    return true;
-                }
-
-                // Find where this ASCII token ends
-                let (offset_to, stop_c) = self.search_token_end();
-                let token_text = &self.text[offset_from..offset_to];
-
-                // Check if this token has uppercase letters after the first character (camel case)
-                // This excludes tokens like "Hello" or "INFO" that are just capitalized or all-caps
-                if token_text.len() > 1 && token_text.chars().skip(1).any(char::is_uppercase) {
-                    // Split "CamelCase" -> ["Camel", "Case"] and buffer them for later
-                    let splits = split_camel_case(token_text);
-
-                    // Only emit root separately if we have actual splits (len > 1)
-                    if splits.len() > 1 {
-                        // Ingest mode buffers the splits to emit after the root token;
-                        // search mode only keeps the root token and drops the splits.
-                        if matches!(self.collect_type, CollectType::Ingest) {
-                            self.buffer.extend(splits);
-                            self.buffer_offset = offset_from;
-                        }
-
-                        // If the delimiter after this token is non-ASCII, buffer it as a separate
-                        // token
-                        if !stop_c.is_ascii() {
-                            if matches!(self.collect_type, CollectType::Search) {
-                                self.buffer_offset = offset_to;
-                            }
-                            self.buffer
-                                .push(&self.text[offset_to..offset_to + stop_c.len_utf8()]);
-                        }
-
-                        // Emit the root token (the full "CamelCase" before splits)
-                        self.token.offset_from = offset_from;
-                        self.token.offset_to = offset_to;
-                        self.token.text.push_str(token_text);
-                        return true;
-                    }
-                    // If splits.len() == 1, fall through to emit normally
-                }
-
-                if !stop_c.is_ascii() {
-                    // No camel case, but the delimiter is non-ASCII, so buffer it for next call
-                    self.buffer
-                        .push(&self.text[offset_to..offset_to + stop_c.len_utf8()]);
-                    self.buffer_offset = offset_to;
-                }
-
-                // Emit the token we found
+        while let Some(c) = self.text[self.pos..].chars().next() {
+            let offset_from = self.pos;
+            self.pos += c.len_utf8();
+            if !c.is_alphanumeric() {
+                continue;
+            }
+            // Non-ASCII alphanumeric characters are emitted individually
+            if !c.is_ascii() {
+                self.token.text.push(c);
                 self.token.offset_from = offset_from;
-                self.token.offset_to = offset_to;
-                self.token.text.push_str(token_text);
+                self.token.offset_to = self.pos;
                 return true;
             }
-            // If c is not alphanumeric, continue looping (skip punctuation/whitespace)
+
+            // Find where this ASCII token ends
+            let bytes = self.text.as_bytes();
+            while bytes.get(self.pos).is_some_and(|b| WORD_BYTE[*b as usize]) {
+                self.pos += 1;
+            }
+            let offset_to = self.pos;
+
+            // Ingest mode buffers the splits to emit after the root token;
+            // search mode only keeps the root token and drops the splits.
+            if matches!(self.collect_type, CollectType::Ingest) {
+                split_camel_case(&bytes[offset_from..offset_to], offset_from, self.buffer);
+            }
+
+            // The delimiter is consumed with the token; a non-ASCII one is a separate token
+            if let Some(stop_c) = self.text[offset_to..].chars().next() {
+                self.pos += stop_c.len_utf8();
+                if !stop_c.is_ascii() {
+                    self.buffer.push((offset_to, self.pos));
+                }
+            }
+
+            self.set_token(offset_from, offset_to);
+            return true;
         }
 
         // No more tokens
@@ -175,50 +159,25 @@ impl TokenStream for O2TokenStream<'_> {
     }
 }
 
-fn split_camel_case(input: &str) -> Vec<&str> {
-    if looks_like_base64(input) {
-        return vec![input];
+/// Appends the range of each camelCase part of `word`, or nothing when it has a single part.
+fn split_camel_case(word: &[u8], offset: usize, parts: &mut Vec<(usize, usize)>) {
+    // a longer word looks like base64, whose random capitals are not camel case
+    if word.len() > super::MAX_TOKEN_LENGTH {
+        return;
     }
-    let mut words = Vec::new();
     let mut start = 0;
-    let mut prev_was_upper = false;
-    for (i, c) in input.char_indices() {
-        if c.is_uppercase() {
-            if i != 0
-                && (!prev_was_upper
-                    || (i + 1 < input.len()
-                        && input[i + 1..]
-                            .chars()
-                            .next()
-                            .map(|c| c.is_lowercase())
-                            .unwrap_or(false)))
-            {
-                words.push(&input[start..i]);
-                start = i;
-            }
-            prev_was_upper = true;
-        } else {
-            prev_was_upper = false;
+    for i in 1..word.len() {
+        if word[i].is_ascii_uppercase()
+            && (!word[i - 1].is_ascii_uppercase()
+                || word.get(i + 1).is_some_and(u8::is_ascii_lowercase))
+        {
+            parts.push((offset + start, offset + i));
+            start = i;
         }
     }
-
-    words.push(&input[start..]);
-    words
-}
-
-// Add this helper function to detect base64-like strings
-fn looks_like_base64(s: &str) -> bool {
-    // Base64 characteristics:
-    // 1. Only contains [A-Za-z0-9], the tokenizer will remove all non-alphanumeric characters
-    // 2. Should be reasonably long (to avoid false positives)
-    const MIN_BASE64_LENGTH: usize = super::MAX_TOKEN_LENGTH + 1; // Adjust this threshold as needed
-
-    if s.len() < MIN_BASE64_LENGTH {
-        return false;
+    if start > 0 {
+        parts.push((offset + start, offset + word.len()));
     }
-
-    s.chars()
-        .all(|c| matches!(c, 'A'..='Z' | 'a'..='z' | '0'..='9' ))
 }
 
 #[cfg(test)]
@@ -644,5 +603,38 @@ mod tests {
         assert_token(&tokens[1], 1, "168", 4, 7);
         assert_token(&tokens[2], 2, "1", 8, 9);
         assert_token(&tokens[3], 3, "80", 10, 12);
+    }
+
+    #[test]
+    fn test_o2_tokenizer_word_boundaries() {
+        let max = "aB".repeat(super::super::MAX_TOKEN_LENGTH / 2);
+        let over = format!("{max}a");
+        let ingest = |text: &str| {
+            token_stream_helper(text, CollectType::Ingest)
+                .into_iter()
+                .map(|t| t.text)
+                .collect::<Vec<_>>()
+        };
+        // the longest word that still splits, then one byte more
+        assert_eq!(ingest(&max).len(), max.len() / 2 + 2);
+        assert_eq!(ingest(&over), [over.as_str()]);
+        // a non-ASCII delimiter is a token after a word, but not on its own
+        assert_eq!(ingest("a。。b"), ["a", "。", "b"]);
+        assert_eq!(ingest("HTTP🔥"), ["HTTP", "🔥"]);
+        assert_eq!(ingest("é_FooBar"), ["é", "FooBar", "Foo", "Bar"]);
+        let search = token_stream_helper("FooBar🔥", CollectType::Search);
+        assert_eq!(search.len(), 2);
+        assert_token(&search[0], 0, "FooBar", 0, 6);
+        assert_token(&search[1], 1, "🔥", 6, 10);
+    }
+
+    #[test]
+    fn test_o2_tokenizer_drops_the_parts_of_an_abandoned_stream() {
+        let mut tokenizer = O2Tokenizer::new(CollectType::Ingest);
+        assert!(tokenizer.token_stream("CamelCase").advance());
+        let mut stream = tokenizer.token_stream("next");
+        assert!(stream.advance());
+        assert_token(stream.token(), 0, "next", 0, 4);
+        assert!(!stream.advance());
     }
 }
