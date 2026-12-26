@@ -22,7 +22,10 @@ use config::{
     O2_INGEST_TS_COL_NAME,
     cluster::LOCAL_NODE_ID,
     ider::SnowflakeIdGenerator,
-    meta::{stream::StreamType, traces::GEN_AI_SCHEMA_FIELDS},
+    meta::{
+        stream::{StreamSettings, StreamType},
+        traces::GEN_AI_SCHEMA_FIELDS,
+    },
     utils::json,
 };
 use hashbrown::{HashMap, HashSet};
@@ -134,21 +137,26 @@ pub async fn update_setting_with_change(
     )
     .await?;
 
-    // super cluster
-    #[cfg(feature = "enterprise")]
-    if get_o2_config().super_cluster.enabled {
-        let key = mk_key(org_id, stream_type, stream_name);
-        o2_enterprise::enterprise::super_cluster::queue::schema_setting(
-            &key,
-            json::to_vec(&metadata).unwrap().into(),
-            infra::db::NEED_WATCH,
-            None,
-        )
-        .await
-        .map_err(|e| Error::Message(e.to_string()))?;
-    }
+    publish_setting(org_id, stream_name, stream_type, &metadata).await?;
 
     Ok(created)
+}
+
+/// Changes the latest stored settings under the row lock. Other nodes and clusters are told after
+/// the commit, so if that is lost they stay stale until the next write.
+async fn mutate_settings(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    mutate: impl FnOnce(&mut StreamSettings) + Send + 'static,
+) -> Result<(), anyhow::Error> {
+    let Some(settings) =
+        infra::schema::mutate_settings(org_id, stream_name, stream_type, mutate).await?
+    else {
+        return Ok(());
+    };
+    let metadata = Metadata::from([("settings".to_string(), settings)]);
+    publish_setting(org_id, stream_name, stream_type, &metadata).await
 }
 
 pub async fn set_stream_is_llm(
@@ -157,12 +165,6 @@ pub async fn set_stream_is_llm(
     stream_type: StreamType,
     is_llm_stream: bool,
 ) -> Result<(), anyhow::Error> {
-    let mut settings = infra::schema::get_settings(org_id, stream_name, stream_type)
-        .await
-        .map(|s| (*s).clone())
-        .unwrap_or_default();
-    settings.is_llm_stream = is_llm_stream;
-
     if is_llm_stream {
         // Provision Gen-AI semantic-convention columns for the stream. Always merge
         // gen_ai_* fields into the Arrow schema so they are available at ingestion
@@ -170,15 +172,18 @@ pub async fn set_stream_is_llm(
         // streams. Legacy llm_* columns are left as-is so historical data still reads
         // cleanly.
         ensure_gen_ai_fields_in_schema_inner(org_id, stream_name, stream_type, false).await?;
-
-        // The schema migration above must succeed before its query fields are
-        // persisted into an already-enabled UDS.
-        append_gen_ai_fields_to_defined_schema_fields(&mut settings.defined_schema_fields);
     }
 
-    let mut metadata = std::collections::HashMap::with_capacity(1);
-    metadata.insert("settings".to_string(), json::to_string(&settings).unwrap());
-    update_setting(org_id, stream_name, stream_type, metadata).await
+    // written even when nothing changes, so a repeated mark repairs a lost change event
+    mutate_settings(org_id, stream_name, stream_type, move |settings| {
+        settings.is_llm_stream = is_llm_stream;
+        if is_llm_stream {
+            // The schema migration above must succeed before its query fields are
+            // persisted into an already-enabled UDS.
+            append_gen_ai_fields_to_defined_schema_fields(&mut settings.defined_schema_fields);
+        }
+    })
+    .await
 }
 
 /// Ensure LLM query fields are present in a stream's Arrow schema.
@@ -242,16 +247,17 @@ async fn ensure_gen_ai_fields_in_defined_schema_fields(
     stream_name: &str,
     stream_type: StreamType,
 ) -> Result<(), anyhow::Error> {
-    let mut settings = infra::schema::get_settings(org_id, stream_name, stream_type)
+    let mut defined = infra::schema::get_settings(org_id, stream_name, stream_type)
         .await
-        .map(|s| (*s).clone())
+        .map(|s| s.defined_schema_fields.clone())
         .unwrap_or_default();
-    if append_gen_ai_fields_to_defined_schema_fields(&mut settings.defined_schema_fields) {
-        let mut metadata = std::collections::HashMap::with_capacity(1);
-        metadata.insert("settings".to_string(), json::to_string(&settings).unwrap());
-        update_setting(org_id, stream_name, stream_type, metadata).await?;
+    if !append_gen_ai_fields_to_defined_schema_fields(&mut defined) {
+        return Ok(());
     }
-    Ok(())
+    mutate_settings(org_id, stream_name, stream_type, |settings| {
+        append_gen_ai_fields_to_defined_schema_fields(&mut settings.defined_schema_fields);
+    })
+    .await
 }
 
 fn append_gen_ai_fields_to_defined_schema_fields(defined_schema_fields: &mut Vec<String>) -> bool {
@@ -300,16 +306,17 @@ pub async fn ensure_db_fields_in_schema(
         merge(org_id, stream_name, stream_type, &db_schema, Some(now)).await?;
     }
 
-    let mut settings = infra::schema::get_settings(org_id, stream_name, stream_type)
+    let mut defined = infra::schema::get_settings(org_id, stream_name, stream_type)
         .await
-        .map(|s| (*s).clone())
+        .map(|s| s.defined_schema_fields.clone())
         .unwrap_or_default();
-    if append_db_fields_to_defined_schema_fields(&mut settings.defined_schema_fields) {
-        let mut metadata = std::collections::HashMap::with_capacity(1);
-        metadata.insert("settings".to_string(), json::to_string(&settings).unwrap());
-        update_setting(org_id, stream_name, stream_type, metadata).await?;
+    if !append_db_fields_to_defined_schema_fields(&mut defined) {
+        return Ok(());
     }
-    Ok(())
+    mutate_settings(org_id, stream_name, stream_type, |settings| {
+        append_db_fields_to_defined_schema_fields(&mut settings.defined_schema_fields);
+    })
+    .await
 }
 
 /// Append the `o2_db_*` columns to an already-enabled UDS field list so the
@@ -763,6 +770,29 @@ pub async fn list_streams_from_cache(org_id: &str, stream_type: StreamType) -> V
     names.into_iter().collect::<Vec<String>>()
 }
 
+#[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
+async fn publish_setting(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    metadata: &Metadata,
+) -> Result<(), anyhow::Error> {
+    // super cluster
+    #[cfg(feature = "enterprise")]
+    if get_o2_config().super_cluster.enabled {
+        let key = mk_key(org_id, stream_type, stream_name);
+        o2_enterprise::enterprise::super_cluster::queue::schema_setting(
+            &key,
+            json::to_vec(metadata).unwrap().into(),
+            infra::db::NEED_WATCH,
+            None,
+        )
+        .await
+        .map_err(|e| Error::Message(e.to_string()))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -854,6 +884,92 @@ mod tests {
 
         assert!(!append_gen_ai_fields_to_defined_schema_fields(&mut fields));
         assert_eq!(fields.len(), len_after_first_append);
+    }
+
+    async fn persisted_settings(org: &str, stream: &str) -> (Schema, StreamSettings) {
+        let schema = infra::schema::get_from_db(org, stream, StreamType::Traces)
+            .await
+            .unwrap();
+        let settings = infra::schema::unwrap_stream_settings(&schema).unwrap();
+        (schema, settings)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_concurrent_settings_changes_are_all_kept() {
+        infra::db::create_table().await.unwrap();
+        let org = format!("settings_race_{}", config::utils::rand::random_hex(6));
+        for round in 0..5 {
+            let stream = format!("s{round}");
+            let mut writers = tokio::task::JoinSet::new();
+            for i in 0..8 {
+                let (org, stream) = (org.clone(), stream.clone());
+                writers.spawn(async move {
+                    infra::schema::mutate_settings(&org, &stream, StreamType::Traces, move |s| {
+                        s.index_fields.push(format!("user_field_{i}"));
+                    })
+                    .await
+                    .unwrap();
+                });
+            }
+            for _ in 0..3 {
+                let (org, stream) = (org.clone(), stream.clone());
+                writers.spawn(async move {
+                    set_stream_is_llm(&org, &stream, StreamType::Traces, true)
+                        .await
+                        .unwrap();
+                });
+            }
+            for i in 0..3 {
+                let (org, stream) = (org.clone(), stream.clone());
+                writers.spawn(async move {
+                    let field = Field::new(format!("column_{i}"), DataType::Utf8, true);
+                    let schema = Schema::new(vec![field]);
+                    merge(&org, &stream, StreamType::Traces, &schema, None)
+                        .await
+                        .unwrap();
+                });
+            }
+            while let Some(result) = writers.join_next().await {
+                result.unwrap();
+            }
+
+            let (schema, settings) = persisted_settings(&org, &stream).await;
+            assert!(settings.is_llm_stream);
+            let mut index_fields = settings.index_fields.clone();
+            index_fields.sort();
+            let expected: Vec<String> = (0..8).map(|i| format!("user_field_{i}")).collect();
+            assert_eq!(index_fields, expected);
+            for i in 0..3 {
+                assert!(schema.field_with_name(&format!("column_{i}")).is_ok());
+            }
+        }
+    }
+
+    // regression: a node that missed the change event stayed stale however often it marked again
+    #[tokio::test]
+    async fn test_repeated_llm_mark_is_written_again() {
+        infra::db::create_table().await.unwrap();
+        let org = format!("llm_remark_{}", config::utils::rand::random_hex(6));
+        let mark = || set_stream_is_llm(&org, "s", StreamType::Traces, true);
+        mark().await.unwrap();
+
+        // every write restores `created_at`, and every write sends the change event
+        let (schema, _) = persisted_settings(&org, "s").await;
+        let mut metadata = schema.metadata().clone();
+        let start_dt = metadata["start_dt"].parse().unwrap();
+        metadata.remove("created_at");
+        let key = infra::schema::mk_key(&org, StreamType::Traces, "s");
+        let value = json::to_vec(&[schema.with_metadata(metadata)]).unwrap();
+        let store = infra::db::get_db().await;
+        store
+            .put(&key, value.into(), infra::db::NO_NEED_WATCH, Some(start_dt))
+            .await
+            .unwrap();
+
+        mark().await.unwrap();
+        let (schema, settings) = persisted_settings(&org, "s").await;
+        assert!(schema.metadata().contains_key("created_at"));
+        assert!(settings.is_llm_stream);
     }
 
     // ── DB Monitoring schema fields (design §4) ──────────────────────────────
