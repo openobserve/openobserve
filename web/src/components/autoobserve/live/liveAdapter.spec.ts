@@ -306,13 +306,13 @@ describe("toCoverageSource", () => {
     expect(source.totals).toMatchObject({ total: 2, gaps: 1, fullyWatched: 1, learning: 0 });
   });
 
-  it("is watched only when every check is; one or two of three read partly watched", () => {
+  it("is watched only when every check is; one or two of three read partly watched; latency needs traces", () => {
     const cell = (state: string) => ({ state, evidence: [], counts: {} });
-    const row = (name: string, states: [string, string, string]) => ({
+    const row = (name: string, states: [string, string, string], traced = true) => ({
       service_name: name,
       cluster: "prod-eu",
       namespace: "billing",
-      streams: [],
+      streams: traced ? [{ name: "default", type: "traces" }] : [],
       cells: { errors: cell(states[0]), latency: cell(states[1]), absence: cell(states[2]) },
     });
     const source = toCoverageSource(
@@ -323,6 +323,7 @@ describe("toCoverageSource", () => {
           row("two", ["covered", "covered", "none"]),
           row("one", ["covered", "blind", "none"]),
           row("none", ["none", "none", "none"]),
+          row("untraced", ["covered", "none", "covered"], false),
         ] as never,
       }),
       { status: "ready", retry },
@@ -333,10 +334,13 @@ describe("toCoverageSource", () => {
       { state: "partial", label: "Partly watched" },
       { state: "partial", label: "Partly watched" },
       { state: "gap", label: "Coverage gap" },
+      { state: "watched", label: "Watched" },
     ]);
+    expect(source.rows[4].checks?.latency.state).toBe("na");
+    expect(source.rows[2].checks?.latency.state).toBe("gap");
     expect(source.totals).toMatchObject({
-      total: 4,
-      fullyWatched: 1,
+      total: 5,
+      fullyWatched: 2,
       partial: 2,
       gaps: 1,
       learning: 0,
@@ -617,8 +621,11 @@ describe("silent_coverage: Notifies no one (demo bug 4)", () => {
       evidence: { monitor_name: "svc-y-errors", classes: ["errors"], ...evidence },
     });
   // ENT sends at most 10 names and the full count beside them.
-  const withServices = (n: number) =>
-    silent({ services: NAMES.slice(0, Math.min(n, 10)), service_count: n });
+  const withServices = (n: number, place = "") =>
+    silent({
+      services: NAMES.slice(0, Math.min(n, 10)).map((name) => `${place}${name}`),
+      service_count: n,
+    });
   const withDests = (n: number) =>
     silent({
       services: ["svc-y"],
@@ -640,17 +647,31 @@ describe("silent_coverage: Notifies no one (demo bug 4)", () => {
   });
 
   it.each([
-    [0, "“svc-y-errors” would notice a service stopping, but it notifies no one."],
-    [1, "“svc-y-errors” would notice svc-a stopping, but it notifies no one."],
-    [3, "“svc-y-errors” would notice svc-a, svc-b, and svc-c stopping, but it notifies no one."],
+    [0, "", "“svc-y-errors” would notice a service stopping, but it notifies no one.", "—"],
+    [1, "", "“svc-y-errors” would notice svc-a stopping, but it notifies no one.", "svc-a"],
+    [
+      2,
+      "shop/",
+      "“svc-y-errors” would notice shop/svc-a and shop/svc-b stopping, but it notifies no one.",
+      "shop",
+    ],
+    [
+      3,
+      "",
+      "“svc-y-errors” would notice svc-a, svc-b, and svc-c stopping, but it notifies no one.",
+      "svc-a, svc-b, and svc-c",
+    ],
     [
       12,
-      "“svc-y-errors” would notice svc-a, svc-b, svc-c, and 9 more stopping, but it notifies no one.",
+      "shop/",
+      "“svc-y-errors” would notice shop/svc-a, shop/svc-b, shop/svc-c, and 9 more stopping, but it notifies no one.",
+      "shop/svc-a, shop/svc-b, shop/svc-c, and 9 more",
     ],
-  ])("with %i services says why and what next", (n, why) => {
-    const s = withServices(n);
+  ])("with %i services says why, what next and where", (n, place, why, where) => {
+    const s = withServices(n, place);
     expect(card(s).why).toBe(`${why} Give it a destination.`);
     expect(row(s).note).toBe(card(s).why);
+    expect(String(row(s).where)).toBe(where);
   });
 
   it.each([

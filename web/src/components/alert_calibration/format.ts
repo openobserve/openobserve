@@ -296,6 +296,8 @@ const SKIP_REASON_LABEL: Record<string, I18nKey> = {
   candidate_not_above_current: "alertCalibration.skipReason.candidateNotAboveCurrent",
   silence_exceeds_cap: "alertCalibration.skipReason.silenceExceedsCap",
   response_signal_unusable: "alertCalibration.skipReason.responseSignalUnusable",
+  no_delivery_path: "alertCalibration.skipReason.noDeliveryPath",
+  superseded: "alertCalibration.skipReason.superseded",
 };
 
 /** A reason from a newer writer is named generically, never by its stored name. */

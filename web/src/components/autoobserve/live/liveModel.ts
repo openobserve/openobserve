@@ -25,12 +25,11 @@ import {
 } from "vue";
 import { useStore } from "vuex";
 import { useQuery } from "@tanstack/vue-query";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { useI18nTyped } from "@/types/i18n";
 import config from "@/aws-exports";
 import { useNow } from "@/composables/useNow";
 import {
   autoobserveCoverageQuery,
-  autoobserveIncidentsPageQuery,
   autoobserveGapSuggestionsQuery,
   autoobserveSuggestionsPageQuery,
 } from "@/services/autoobserve.queries";
@@ -49,13 +48,14 @@ import {
   checkedView,
   liveErrorDetail,
   liveFailureOf,
-  statusOf,
   todayText,
   userTimeZone,
   type LivePhase,
 } from "./liveCopy";
 import { coverageLearningText, type LearningStream } from "./LiveCoverageLearning";
-import { PAGED_CAP, failedDetail } from "./incidentsCopy";
+import { PAGED_CAP } from "./incidentsCopy";
+import { useLiveIssues } from "./useLiveIssues";
+import type { IssuesRange } from "../v2/autoobserveRoute";
 import { useRecentlyCreated } from "../insight/bulk/useRecentlyCreated";
 import { gapDraftScopes } from "../insight/kindCopy";
 import { readStreamFields } from "../insight/bulk/useBulkReview";
@@ -192,14 +192,18 @@ export const useContextFlags = () => {
 // Gaps fold into one card, so the rail reads well past its cap to still fill it with other kinds.
 const RAIL_FETCH = 100;
 
-/** `active` is off on a sub-page that shows none of it, so a reader is never refused a read the page does not use. */
-export const useLiveAutoObserve = (options: { active?: () => boolean } = {}) => {
+/** `active` is off on a sub-page that shows none of it, so a reader is never refused a read the page does not use.
+ * `rail` keeps the suggestion page read on alone, for a badge that counts only that page. */
+export const useLiveAutoObserve = (
+  options: { active?: () => boolean; rail?: () => boolean } = {},
+) => {
   const store = useStore();
   const { t } = useI18nTyped();
   const zone = useLiveZone();
   const now = useNow();
   const org = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
   const enabled = computed(() => !!org.value && (options.active?.() ?? true));
+  const railEnabled = computed(() => enabled.value || (!!org.value && !!options.rail?.()));
   const recently = useRecentlyCreated();
   // A pass runs about every 5 minutes; while an alert added here waits for one, read every minute.
   const coverage = useQuery(() =>
@@ -220,7 +224,7 @@ export const useLiveAutoObserve = (options: { active?: () => boolean } = {}) => 
   );
   const suggestions = useQuery(() =>
     Object.assign(autoobserveSuggestionsPageQuery(org.value, RAIL_FETCH, 0), {
-      enabled: enabled.value,
+      enabled: railEnabled.value,
     }),
   );
   const gaps = useQuery(() =>
@@ -238,10 +242,14 @@ export const useLiveAutoObserve = (options: { active?: () => boolean } = {}) => 
         coverage.data.value?.rows,
         suggestions.data.value,
         gaps.data.value,
+        suggestions.isError.value,
+        gaps.isError.value,
       ] as const,
-    ([orgId, on, rows, page, all]) => {
+    ([orgId, on, rows, page, all, pageFailed, allFailed]) => {
       // An org switch or a hidden page leaves nothing of the last run asking.
       if (config.isEnterprise !== "true" || !orgId || !on || !rows) return cancelProbes();
+      // One run once both lists have settled, not one per list as each lands.
+      if ((!page && !pageFailed) || (!all && !allFailed)) return;
       const listed = [...(page?.suggestions ?? []), ...(all?.suggestions ?? [])].filter(
         (s) => s.kind === "coverage_gap" && s.status === "proposed",
       );
@@ -286,7 +294,11 @@ export const useLiveAutoObserve = (options: { active?: () => boolean } = {}) => 
       zone.value,
       (suggestions.data.value?.suggestions ?? []).filter((s) => s.status === "proposed"),
       minute.value * 60_000,
-      { rows: coverage.data.value?.rows, allGaps: gaps.data.value },
+      {
+        rows: coverage.data.value?.rows,
+        quality: coverage.data.value?.quality,
+        allGaps: gaps.data.value,
+      },
     ),
     total: suggestions.data.value?.total ?? 0,
   }));
@@ -319,6 +331,8 @@ interface PagedLatch {
   // Incident ids: one finding that pages twice is two rows, each with its own state.
   ids: string[];
   hasMore: boolean;
+  // Pages still loading join the shown rows; only rows after the last page are new.
+  complete: boolean;
 }
 
 // Each latched id keeps its newest copy and nothing else is held, so retention never outgrows the shown rows.
@@ -333,48 +347,23 @@ export const keepLatched = (
   });
 
 export const useLivePaged = (cap = PAGED_CAP) => {
-  const store = useStore();
-  const now = useNow();
-  const { t } = useI18nTyped();
   const zone = useLiveZone();
-  const org = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
-  const enabled = computed(() => !!org.value);
-  const query = useQuery(() =>
-    Object.assign(autoobserveIncidentsPageQuery(org.value, cap, 0), {
-      enabled: enabled.value,
-    }),
-  );
+  // Home reads the same month of pages as Issues, so both count the same rows.
+  const issues = useLiveIssues(ref<IssuesRange>("30d"), cap);
+  const org = issues.org;
   // The home already loads this coverage, so the learning line shares its cache.
   const coverage = useQuery(() =>
-    Object.assign(autoobserveCoverageQuery(org.value, "strict"), { enabled: enabled.value }),
+    Object.assign(autoobserveCoverageQuery(org.value, "strict"), { enabled: !!org.value }),
   );
-  const retry = () => void query.refetch();
-  const state = useKeptFailure(
-    () => ({
-      ...stateOf(query, retry),
-      detail: query.isError.value
-        ? failedDetail(
-            t,
-            zone.value.locale,
-            zone.value.timeZone,
-            statusOf(query.error.value),
-            query.errorUpdatedAt.value,
-          )
-        : raw(""),
-    }),
-    () => org.value,
-  );
-  const skeleton = useHeldSkeleton(() => enabled.value && state.value.status === "loading");
-  const rcaEnabled = computed(() => store.state.zoConfig?.incidents_rca_enabled === true);
-  const minute = computed(() => Math.floor(now.value / 60_000));
   const latch = shallowRef<PagedLatch | null>(null);
   // A row that left the response keeps its last copy until Show, so nothing moves under the reader.
   const rows = shallowRef<AutoObserveIncidentItem[]>([]);
-  const items = computed(() => (query.data.value?.items ?? []).slice(0, cap));
+  const items = issues.rows;
   const relatch = () => {
     latch.value = {
       ids: items.value.map((item) => item.incident.id),
-      hasMore: query.data.value?.has_more ?? false,
+      hasMore: issues.hasMore.value,
+      complete: issues.complete.value,
     };
     rows.value = keepLatched(latch.value.ids, items.value, rows.value);
   };
@@ -383,9 +372,9 @@ export const useLivePaged = (cap = PAGED_CAP) => {
     rows.value = [];
   });
   watch(
-    items,
-    (list) => {
-      if (!latch.value && query.data.value) relatch();
+    () => [items.value, issues.complete.value] as const,
+    ([list]) => {
+      if (issues.state.value.status === "ready" && !latch.value?.complete) relatch();
       else if (latch.value) rows.value = keepLatched(latch.value.ids, list, rows.value);
     },
     { immediate: true },
@@ -396,15 +385,16 @@ export const useLivePaged = (cap = PAGED_CAP) => {
   });
   return {
     org,
-    state,
-    skeleton,
-    rcaEnabled,
+    state: issues.state,
+    skeleton: issues.skeleton,
+    rcaEnabled: issues.rcaEnabled,
     zone,
-    now: computed(() => minute.value * 60_000),
-    paging: computed(() => query.data.value?.paging ?? true),
+    now: issues.now,
+    paging: issues.paging,
     learning: computed(() => coverage.data.value?.learning ?? null),
     rows: computed(() => rows.value),
     hasMore: computed(() => latch.value?.hasMore ?? false),
+    complete: computed(() => latch.value?.complete ?? false),
     newCount,
     showNew: relatch,
   };

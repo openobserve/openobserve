@@ -306,7 +306,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       inline-actions
     >
       <p data-test="rca-error-reason" class="text-banner-error-soft-text m-0 text-sm font-medium">
-        {{ error?.reason || t("alerts.incidents.rcaFailed") }}
+        {{ failureSentence(t, failure) || error?.reason || t("alerts.incidents.rcaFailed") }}
       </p>
       <template v-if="error?.details">
         <button
@@ -433,10 +433,12 @@ import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { failureSentence } from "@/components/autoobserve/live/incidentsCopy";
 import type {
   RcaChangeKind,
   RcaRunError,
   RcaRunMode,
+  RunFailure,
   RcaRunSummary,
   RcaSummaryCause,
 } from "@/services/incidents";
@@ -483,6 +485,8 @@ const props = withDefaults(
     /** A completed run precedes the latest one: M shows, and Retry offers both modes. */
     hasEarlierReport?: boolean;
     error?: RcaRunError | null;
+    /** The failed run's class; a known one replaces the server's reason with its plain sentence. */
+    failure?: RunFailure | null;
     /** The full E message. */
     cancelledText?: I18nText | null;
     triggering?: boolean;
@@ -531,6 +535,7 @@ const props = withDefaults(
     failedMode: null,
     hasEarlierReport: false,
     error: null,
+    failure: null,
     cancelledText: null,
     triggering: false,
     cancelling: false,

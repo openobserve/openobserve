@@ -367,6 +367,8 @@ describe("a skip's reason", () => {
       "Ran cleanly and never fired; quiet is not a problem by itself",
     );
     expect(skipReasonLabel(gt, "a_later_reason")).toBe("Another reason");
+    for (const reason of ["no_delivery_path", "superseded"])
+      expect(skipReasonLabel(gt, reason)).not.toBe("Another reason");
   });
 
   it("names a known signal in its detail, and any other detail generically", () => {
@@ -533,8 +535,17 @@ describe("a version-2 finding's typed columns", () => {
       pattern: "empty_scope",
       evidence_notworking_checked_at_micros: 1_762_000_000_000_000,
     };
-    expect(columns(v2({ ...empty, evidence_notworking_searched_secs: 604_800 }))).toEqual([
+    expect(
+      columns(
+        v2({
+          ...empty,
+          evidence_notworking_searched_secs: 604_800,
+          evidence_notworking_last_fired_micros: 1_761_000_000_000_000,
+        }),
+      ),
+    ).toEqual([
       "evidence_notworking_searched_secs",
+      "evidence_notworking_last_fired_micros",
       "evidence_notworking_checked_at_micros",
     ]);
     expect(columns(v2(empty))).toEqual(["evidence_notworking_checked_at_micros"]);

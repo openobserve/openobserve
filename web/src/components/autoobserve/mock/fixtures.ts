@@ -473,8 +473,8 @@ const durationOf = (fact: ProblemFact, t: TranslateFn, fixed: boolean): I18nText
   const count = minutesOf(fact, fixed);
   if (count === undefined) return undefined;
   return fact.resolvedIn
-    ? t("autoobserve.analysis.lasted", { count })
-    : t("autoobserve.analysis.soFar", { count });
+    ? t("autoobserve.analysis.lasted", { duration: raw(`${count} min`) })
+    : t("autoobserve.analysis.soFar", { duration: raw(`${count} min`) });
 };
 
 const analysisFor = (fact: ProblemFact, t: TranslateFn, fixed: boolean): Analysis => ({

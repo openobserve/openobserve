@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <template #actions>
         <div class="flex items-center gap-2">
+          <IssuesRangePicker v-if="tab === 'issues'" v-model="issuesRange" />
           <ViewSwitch />
         </div>
       </template>
@@ -65,7 +66,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OTabs>
       </template>
 
-      <LiveIssues v-if="tab === 'issues'" range="30d" />
+      <LiveIssues v-if="tab === 'issues'" :range="issuesRange" initial-filter="all" />
       <AutoObserveCoverageTab
         v-else-if="tab === 'coverage'"
         :source="liveData.source.value"
@@ -104,6 +105,7 @@ import AutoObserveCoverageTab from "@/components/autoobserve/AutoObserveCoverage
 import AutoObserveActivityTab from "@/components/autoobserve/AutoObserveActivityTab.vue";
 import LivePolicy from "@/components/autoobserve/detailed/LivePolicy.vue";
 import ViewSwitch from "@/components/autoobserve/v2/ViewSwitch.vue";
+import IssuesRangePicker from "@/components/autoobserve/v2/IssuesRangePicker.vue";
 import HowItWorksDrawer from "@/components/autoobserve/v2/HowItWorksDrawer.vue";
 import { useLiveAutoObserve } from "@/components/autoobserve/live/liveModel";
 import LiveIssues from "@/components/autoobserve/live/LiveIssues.vue";
@@ -114,6 +116,7 @@ import {
   AUTOOBSERVE_DRAWERS,
   type AutoObserveDrawer,
   type IssuesRange,
+  useIssuesRange,
 } from "@/components/autoobserve/v2/autoobserveRoute";
 
 const NERD_TABS = ["issues", "coverage", "activity", "policy"] as const;
@@ -122,9 +125,14 @@ type NerdTab = (typeof NERD_TABS)[number];
 const { t, locale } = useI18nTyped();
 const route = useRoute();
 const router = useRouter();
-const liveData = useLiveAutoObserve();
 const linkedTab = route.query.tab;
 const tab = ref<NerdTab>(NERD_TABS.find((name) => name === linkedTab) ?? "issues");
+// Only Coverage and Activity show the coverage reads; the approvals badge needs just the suggestion page.
+const liveData = useLiveAutoObserve({
+  active: () => tab.value === "coverage" || tab.value === "activity",
+  rail: () => true,
+});
+const issuesRange = useIssuesRange();
 // The tab lives in the URL, so reload and browser Back land on the tab the reader picked.
 watch(tab, (next) => {
   const value = next === "issues" ? undefined : next;

@@ -61,6 +61,19 @@ const withStep = (stepId: string): AutoObserveIssueContext => ({
 const sel = (name: string) => `[data-test="autoobserve-next-step-line-${name}"]`;
 
 describe("NextStepLine", () => {
+  it("drops the action row of an engine step with no button, so the box keeps no empty band", () => {
+    const engine = withStep("a");
+    engine.next_step!.step.source = "engine";
+    const wrapper = mount(NextStepLine, {
+      props: { context: engine, nowMs: AT_US / 1000 },
+      global: {
+        plugins: [i18n, store, [VueQueryPlugin, { queryClient: new QueryClient() }]],
+      },
+    });
+    expect(wrapper.get(sel("text")).text()).toBe("Step a");
+    expect(wrapper.find(sel("actions")).exists()).toBe(false);
+  });
+
   it.each([
     ["saved", true],
     ["refused", false],

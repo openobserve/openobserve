@@ -113,12 +113,17 @@ describe("AutoObserve Nerd view", () => {
     store.commit("setSelectedOrganization", originalOrg);
   });
 
-  it("keeps all four tabs and lists live issues", () => {
+  it("keeps all four tabs and lists live issues, reading only the page the approvals badge counts", async () => {
     const wrapper = mountNerd();
     expect(tabNames(wrapper)).toEqual(["issues", "coverage", "activity", "policy"]);
     const issues = wrapper.findComponent(LiveIssues);
     expect(issues.exists()).toBe(true);
     expect(issues.props("range")).toBe("30d");
+    await flushPromises();
+    expect(autoobserve.coverage).not.toHaveBeenCalled();
+    expect(vi.mocked(autoobserve.suggestions).mock.calls.map(([, params]) => params)).toEqual([
+      { status: "proposed", sort: "priority", limit: 100, offset: 0 },
+    ]);
   });
 
   it("is live whatever the query says: a fixture flag shows the same live tabs", () => {

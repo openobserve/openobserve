@@ -76,7 +76,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :data-test="`autoobserve-live-issues-priority-${option}`"
           >
             {{ option === "all" ? copy.allPriorities : option.toUpperCase() }}
-            <span v-if="settled" class="ms-1 tabular-nums">{{ counts[option] }}</span>
+            <span v-if="settled" class="ms-1 tabular-nums">{{
+              openBadge(locale, counts[option], issues.hasMore.value)
+            }}</span>
           </OToggleGroupItem>
         </OToggleGroup>
         <OToggleGroup
@@ -236,9 +238,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
       </div>
     </template>
-    <template #cell-severity="{ row }">
-      <OTag type="severity" :value="row.severity" size="sm" />
-    </template>
     <template #cell-signal="{ row }">
       <IssueSignal
         v-if="row.lead"
@@ -283,6 +282,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <span class="text-text-secondary text-xs whitespace-nowrap" :title="row.openedAt">{{
         row.opened
       }}</span>
+      <span
+        v-if="row.openedLater"
+        class="text-text-tertiary block text-xs whitespace-normal"
+        data-test="autoobserve-live-issues-opened-later"
+        >{{ row.openedLater }}</span
+      >
     </template>
     <template #cell-status="{ row }">
       <OTag type="incidentStatus" :value="row.status" :label="row.statusText" size="sm" />
@@ -357,9 +362,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, toRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { useQuery } from "@tanstack/vue-query";
+import { autoobserveIncidentItemQuery } from "@/services/autoobserve.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
@@ -393,11 +401,13 @@ import {
   issuesNoMatch,
   issuesOpenedText,
   issuesPageCell,
+  openedLaterText,
   issuesStreamNames,
   sharedAnalysis,
   type PageCell,
   statusLabel,
   type AnalysisLine,
+  openBadge,
 } from "./incidentsCopy";
 import { formatWhen, liveNotice, type LiveFailure, type LiveNoticeView } from "./liveCopy";
 import {
@@ -423,13 +433,13 @@ interface IssueRow {
   streams: string[];
   streamsMore: I18nText;
   cause: I18nText;
-  severity: Incident["severity"];
   tone: RowRailTone;
   status: Incident["status"];
   statusText: I18nText;
   streamTitle: string | undefined;
   page: PageCell | null;
   opened: I18nText;
+  openedLater: I18nText | null;
   openedAt: string;
   analysis: AnalysisLine;
   day: string;
@@ -537,7 +547,7 @@ const clearSearch = () => {
 const all = computed<IssueRow[]>(() =>
   rows.value.map((item) => {
     const sentence = findingSentence(t, item);
-    const created = item.incident.created_at / 1000;
+    const started = item.finding.first_seen_at / 1000;
     const streams = issueStreams(item);
     const names = streams.map((s) => s.name);
     const cause = issueCause(t, zone.value, item, issues.now.value);
@@ -550,14 +560,14 @@ const all = computed<IssueRow[]>(() =>
       streams: names,
       streamsMore: raw(`+${names.length - STREAM_CHIPS}`),
       cause,
-      severity: item.incident.severity,
       tone: String(item.incident.severity).toLowerCase() as RowRailTone,
       status: item.incident.status,
       statusText: statusLabel(t, item.incident.status),
       streamTitle: names.length > STREAM_CHIPS ? names.join(", ") : undefined,
       page: issuesPageCell(t, item),
-      opened: issuesOpenedText(t, locale.value, created, issues.now.value),
-      openedAt: formatWhen(created, locale.value, zone.value.timeZone, issues.now.value),
+      opened: issuesOpenedText(t, locale.value, started, issues.now.value),
+      openedLater: openedLaterText(t, locale.value, item),
+      openedAt: formatWhen(started, locale.value, zone.value.timeZone, issues.now.value),
       analysis: analysisLine(t, item, issues.rcaEnabled.value),
       day: issuesDayKey(item.finding.first_seen_at, zone.value.timeZone),
       haystack: [sentence, item.incident.id, cause, ...issuesStreamNames(item)]
@@ -649,9 +659,55 @@ const linked = computed(() =>
   typeof route.query.incident === "string" ? route.query.incident : null,
 );
 const selectedTab = ref<LiveIssueTab>("overview");
-const selected = computed<AutoObserveIncidentItem | null>(
+const listed = computed<AutoObserveIncidentItem | null>(
   () => (linked.value && rows.value.find((i) => i.incident.id === linked.value)) || null,
 );
+// Read only once every page in range has loaded and the link is still not among them.
+const lookup = useQuery(() => ({
+  ...autoobserveIncidentItemQuery(issues.org.value, linked.value ?? ""),
+  enabled:
+    !!linked.value &&
+    !listed.value &&
+    settled.value &&
+    (!issues.hasMore.value || issues.capped.value),
+}));
+const selected = computed<AutoObserveIncidentItem | null>(
+  () => listed.value ?? (linked.value ? (lookup.data.value?.item ?? null) : null),
+);
+watch(
+  () => !listed.value && !!linked.value && lookup.data.value?.item === null,
+  (gone) => {
+    if (!gone) return;
+    toast({ message: copy.value.missing });
+    closeIncident();
+  },
+);
+// The failed-lookup toast stays until the lookup recovers or the reader dismisses it, which drops the link.
+let failedToast: (() => void) | null = null;
+const dropFailedToast = () => {
+  const dismiss = failedToast;
+  failedToast = null;
+  dismiss?.();
+};
+watch(
+  () => !listed.value && !!linked.value && lookup.isError.value && !lookup.data.value,
+  (failed) => {
+    if (!failed) return dropFailedToast();
+    const own: () => void = toast({
+      message: copy.value.missingFailed,
+      variant: "error",
+      timeout: 0,
+      action: { label: t("autoobserveLive.retry"), handler: () => void lookup.refetch() },
+      onDismiss: () => {
+        if (failedToast !== own) return;
+        failedToast = null;
+        closeIncident();
+      },
+    });
+    failedToast = own;
+  },
+);
+onBeforeUnmount(dropFailedToast);
 
 const openIncident = (row: IssueRow, tab: LiveIssueTab = "overview") => {
   selectedTab.value = tab;
@@ -672,7 +728,6 @@ const columns = computed<OTableColumnDef<IssueRow>[]>(() => [
     size: 380,
     meta: { flex: true },
   },
-  { id: "severity", header: copy.value.colSeverity, accessorKey: "severity", size: 84 },
   {
     id: "signal",
     header: t("autoobserve.issueLive.columns.signal"),

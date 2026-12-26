@@ -30,11 +30,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template v-if="short">
         {{ t("alerts.incidents.rcaLight.lastTry", { time: lastTry }) }}
       </template>
+      <template v-else-if="classText">
+        {{ t("alerts.incidents.rcaLight.failedClassText", { reason: classText }) }}
+      </template>
       <template v-else>
         {{ t("alerts.incidents.rcaLight.failedText", { reason: firstReason }) }}
       </template>
     </p>
-    <template v-if="!short">
+    <template v-if="!short && hasDetail">
       <OButton
         data-test="rca-failed-reasons-toggle"
         variant="ghost-primary"
@@ -107,6 +110,8 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatTimestampInTimezone } from "@/utils/date";
 import { timezoneAbbr } from "@/utils/formatters";
+import type { RunFailure } from "@/services/incidents";
+import { failureSentence } from "@/components/autoobserve/live/incidentsCopy";
 import type { RcaFailReason, RcaFailedAnalyses } from "./rcaLight";
 
 const props = withDefaults(
@@ -119,8 +124,10 @@ const props = withDefaults(
     retrying?: boolean;
     /** Why no new run can start: Retry stays visible, disabled, with this reason. */
     startLockedReason?: I18nText;
+    /** The latest run's class; a known one replaces the generic reason with its plain sentence. */
+    failure?: RunFailure | null;
   }>(),
-  { timezone: "UTC", short: false, retrying: false, startLockedReason: undefined },
+  { timezone: "UTC", short: false, retrying: false, startLockedReason: undefined, failure: null },
 );
 
 defineEmits<{ retry: []; "open-analysis": [] }>();
@@ -154,5 +161,8 @@ const reasonText = (reason: RcaFailReason): I18nText => {
   }
 };
 
+// The generic reason repeats the sentence above, so only a specific one is worth a toggle.
+const hasDetail = computed(() => props.failed.reasons.some((item) => item.reason !== "other"));
 const firstReason = computed(() => reasonText(props.failed.reasons[0]?.reason ?? "other"));
+const classText = computed(() => failureSentence(t, props.failure));
 </script>

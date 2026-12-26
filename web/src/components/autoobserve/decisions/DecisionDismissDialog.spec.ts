@@ -367,6 +367,7 @@ describe("DecisionDismissDialog", () => {
     expect(effect?.getAttribute("data-state")).toBe("incomplete");
     expect(effect?.textContent?.trim()).toBe("Finish the choices above to see what this hides.");
     expect(effect?.textContent).not.toContain("until");
+    expect(submitButton().disabled).toBe(true);
   });
 
   it("a_planned_work_end_out_of_range_never_shows_the_effect_of_another_term", async () => {

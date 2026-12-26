@@ -64,6 +64,9 @@ const linkOf = (
 ): StepLine["link"] => {
   const action = view.step.action;
   if (typeof action !== "object" || !("open" in action)) return null;
+  // Logs holds no metrics rows, so a metrics stream gets no Logs button; the step's words stay.
+  if (pagePath(action.open) === LOGS_PAGE && action.open.query.stream_type === "metrics")
+    return null;
   // The label names where the button goes, so it comes from the cause whose link the step opens.
   const opens = (c: AutoObserveIssueContext["causes"]["top"][number]) =>
     !!c.record.open && sameLink(c.record.open, action.open);

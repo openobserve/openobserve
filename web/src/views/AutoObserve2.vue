@@ -30,35 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <TopBar @open="openDrawer" @search="searchIssues" />
     </template>
     <template v-else-if="page === 'issues'" #actions>
-      <ODropdown align="end">
-        <template #trigger>
-          <OButton
-            variant="outline"
-            size="sm"
-            icon-right="expand-more"
-            data-test="autoobserve2-issues-range"
-          >
-            {{ t(ISSUES_RANGE_LABEL[issuesRange]) }}
-          </OButton>
-        </template>
-        <ODropdownItem
-          v-for="option in ISSUES_RANGES"
-          :key="option"
-          role="menuitemradio"
-          :aria-checked="option === issuesRange"
-          :data-test="`autoobserve2-issues-range-${option}`"
-          @select="setIssuesRange(option)"
-        >
-          <span class="flex-1">{{ t(ISSUES_RANGE_LABEL[option]) }}</span>
-          <template #icon-right>
-            <OIcon
-              name="check"
-              size="sm"
-              :class="option === issuesRange ? 'text-text-heading' : 'invisible'"
-            />
-          </template>
-        </ODropdownItem>
-      </ODropdown>
+      <IssuesRangePicker v-model="issuesRange" />
     </template>
     <div
       class="bg-surface-subtle [container-type:size] h-full overflow-auto"
@@ -269,11 +241,9 @@ import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import type { AutoObserveIncidentItem } from "@/services/autoobserve";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
-import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
+import IssuesRangePicker from "@/components/autoobserve/v2/IssuesRangePicker.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
 import TopBar from "@/components/autoobserve/v2/TopBar.vue";
@@ -300,18 +270,12 @@ import LiveSuggestions from "@/components/autoobserve/live/LiveSuggestions.vue";
 import AllSuggestionsDrawer from "@/components/autoobserve/live/AllSuggestionsDrawer.vue";
 import {
   AUTOOBSERVE_DRAWERS,
-  ISSUES_RANGES,
   type AutoObserveDrawer,
   type IssuesRange,
+  useIssuesRange,
 } from "@/components/autoobserve/v2/autoobserveRoute";
 
 const HOW_IT_WORKS_SEEN = "autoobserve2.howItWorksSeen";
-
-const ISSUES_RANGE_LABEL: Record<IssuesRange, I18nKey> = {
-  "7d": "autoobserve2.issuesPage.ranges.week",
-  "30d": "autoobserve2.issuesPage.ranges.month",
-  "90d": "autoobserve2.issuesPage.ranges.quarter",
-};
 
 const ISSUES_RANGE_WITHIN: Record<IssuesRange, I18nKey> = {
   "7d": "autoobserve2.issuesPage.within.week",
@@ -326,16 +290,20 @@ const store = useStore();
 const route = useRoute();
 const router = useRouter();
 const { isMobile } = useBreakpoint();
-const liveData = useLiveAutoObserve({ active: () => route.query.page !== "activity" });
+// Only Home, Coverage and a suggestion link show the coverage and suggestion reads.
+const liveData = useLiveAutoObserve({
+  active: () =>
+    !route.query.page ||
+    route.query.page === "coverage" ||
+    typeof route.query.suggestion === "string" ||
+    typeof route.query.suggestions === "string",
+});
 const pagedSettled = ref(false);
 
 const queryString = (key: string) =>
   typeof route.query[key] === "string" ? (route.query[key] as string) : undefined;
 
-const issuesRange = computed<IssuesRange>(() => {
-  const value = route.query.issuesRange as IssuesRange;
-  return ISSUES_RANGES.includes(value) ? value : "30d";
-});
+const issuesRange = useIssuesRange();
 
 // Each drawer lives in the URL, so browser Back closes it and a shared link opens it.
 const drawer = computed<AutoObserveDrawer | null>(
@@ -459,12 +427,6 @@ const openIncident = (item: AutoObserveIncidentItem) => openIssuesPage(item.inci
 const searchIssues = (q: string) => {
   void router.push({
     query: { ...route.query, ...DRAWER_QUERY, ...PAGE_QUERY, page: "issues", q },
-  });
-};
-
-const setIssuesRange = (value: IssuesRange) => {
-  void router.replace({
-    query: { ...route.query, issuesRange: value === "30d" ? undefined : value },
   });
 };
 

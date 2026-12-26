@@ -157,15 +157,18 @@ describe("AutoObserve2 home (live only)", () => {
     expect(push.mock.calls[0][0].query).toMatchObject({ page: "coverage", filter: "attention" });
   });
 
-  it("the Issues page lists live incidents for its range", () => {
+  it("the Issues page lists live incidents for its range and reads no coverage", async () => {
+    vi.mocked(autoobserve.coverage).mockClear();
     for (const issuesRange of [undefined, "7d", "90d"]) {
       Object.assign(routeQuery, { page: "issues", issuesRange });
       const wrapper = mountView();
       const issues = wrapper.findComponent(LiveIssues);
       expect(issues.props("range")).toBe(issuesRange ?? "30d");
       expect(issues.props("initialFilter")).toBe("all");
+      await flushPromises();
       wrapper.unmount();
     }
+    expect(autoobserve.coverage).not.toHaveBeenCalled();
   });
 
   it("names the sub-page back button once: the header adds its own 'Back to'", () => {

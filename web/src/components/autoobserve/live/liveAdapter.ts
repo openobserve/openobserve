@@ -169,6 +169,8 @@ const STATE_LABEL: Record<AutoObserveCellState, I18nKey> = {
   none: "autoobserveLive.states.none",
 };
 
+const BLIND_EMPTY_FIRED: I18nKey = "autoobserveLive.suggestions.body.blindEmptyScopeFired";
+
 const GAP_REASON: Record<GapState, I18nKey> = {
   weak: "autoobserveLive.cell.gap.weak",
   silent: "autoobserveLive.cell.gap.silent",
@@ -303,9 +305,12 @@ const toCell = (
 ): CoverageCell => {
   const cell = found ?? EMPTY_CELL;
   const lead = cell.evidence[0];
+  const alertsOff =
+    cell.state === "silent" && cell.evidence.some((ev) => ev.quiet_reason === "alerting_off");
   const engine = {
     state: t(STATE_LABEL[cell.state]),
     stateKey: cell.state,
+    ...(alertsOff ? { alertsOff } : {}),
     detectorKind: lead ? kindLabel(t, lead.monitor_kind) : undefined,
     monitors: evidenceOf(cell)
       .map((ev) => toMonitor(t, ev))
@@ -322,7 +327,7 @@ const toCell = (
   return {
     state: "gap",
     reason: t(
-      GAP_REASON[state],
+      alertsOff ? "autoobserveLive.cell.gap.alertsOff" : GAP_REASON[state],
       {
         signal: label,
         monitor: raw(
@@ -338,12 +343,17 @@ const toCell = (
   };
 };
 
-const streamText = (row: AutoObserveCoverageRow) => {
+const streamText = (t: TranslateFn, row: AutoObserveCoverageRow) => {
   const streams = [...(row.streams ?? [])].sort(
     (a, b) => (STREAM_ORDER[a.type] ?? 3) - (STREAM_ORDER[b.type] ?? 3),
   );
   if (!streams.length) return "—";
-  return streams.length > 1 ? `${streams[0].name} +${streams.length - 1}` : streams[0].name;
+  const more = streams.length - 1;
+  return more
+    ? String(
+        t("autoobserveLive.coverage.streamMore", { name: raw(streams[0].name), count: more }, more),
+      )
+    : streams[0].name;
 };
 
 const coveringMonitors = (row: AutoObserveCoverageRow) =>
@@ -370,14 +380,23 @@ const toRow = (
       return [signal, cell];
     }),
   ) as Record<Signal, CoverageCell>;
-  const covered = GAP_CLASSES.filter((cls) => row.cells[cls]?.state === "covered").length;
-  const state = serviceStateOf(covered);
+  const measured = measuredClasses(row);
+  const covered = measured.filter((cls) => row.cells[cls]?.state === "covered").length;
+  const state = serviceStateOf(covered, measured.length);
   const checks = Object.fromEntries(
-    GAP_CLASSES.map((cls) => [cls, toCell(t, row.cells[cls], t(CLASS_LABEL[cls]), locale)]),
+    GAP_CLASSES.map((cls) => {
+      const cell = toCell(t, row.cells[cls], t(CLASS_LABEL[cls]), locale);
+      return [
+        cls,
+        measured.includes(cls)
+          ? cell
+          : { ...cell, state: "na", reason: t("autoobserveLive.cell.noTraces") },
+      ];
+    }),
   ) as Record<LiveCheck, CoverageCell>;
   return {
     service,
-    stream: streamText(row),
+    stream: streamText(t, row),
     where: whereText(t, row.cluster, row.namespace) ?? raw("—"),
     scannedMinutes: minutes,
     lastScanned:
@@ -403,8 +422,17 @@ const toRow = (
   };
 };
 
-const serviceStateOf = (covered: number): LiveCoverageState => {
-  if (covered >= GAP_CLASSES.length) return "watched";
+// Latency is read from traces, so with no traces stream and no alert on it, a service is not missing it.
+const measuredClasses = (row: AutoObserveCoverageRow) =>
+  GAP_CLASSES.filter(
+    (cls) =>
+      cls !== "latency" ||
+      (row.cells[cls]?.state ?? "none") !== "none" ||
+      (row.streams ?? []).some((s) => s.type === "traces"),
+  );
+
+const serviceStateOf = (covered: number, total: number): LiveCoverageState => {
+  if (covered >= total) return "watched";
   if (covered > 0) return "partial";
   return "gap";
 };
@@ -576,9 +604,10 @@ const blindParts = (
   const monitor = quotedName(t, str(s.evidence.monitor_name));
   const detail = raw(str(s.evidence.detail));
   const lastFired = num(s.evidence.last_fired_at);
+  const headlineKey = key === "empty_scope" && lastFired ? BLIND_EMPTY_FIRED : BLIND_KEY[key];
   return {
-    headline: BLIND_KEY[key]
-      ? t(BLIND_KEY[key], { monitor, detail, field: raw(value), label: raw(value) })
+    headline: headlineKey
+      ? t(headlineKey, { monitor, detail, field: raw(value), label: raw(value) })
       : monitor,
     why: lastFired
       ? t("autoobserveLive.suggestions.lastFired", {
@@ -606,6 +635,13 @@ const silentParts = (t: TranslateFn, locale: string, s: AutoObserveSuggestion): 
         },
       }
     : NO_DETAIL;
+  if (s.evidence.quiet_reason === "alerting_off")
+    return {
+      headline: t("autoobserveLive.suggestions.body.silentAlertsOff", { monitor }),
+      why: t("insight.kind.silent_coverage.whyAlertsOff", { monitor }),
+      next: t("autoobserveLive.suggestions.body.silentAlertsOffNext"),
+      body,
+    };
   const undeliverable = nameList(s.evidence.undeliverable);
   if (undeliverable.length) {
     const total = Math.max(num(s.evidence.undeliverable_count) ?? 0, undeliverable.length);
@@ -867,15 +903,34 @@ export const toRequests = (
 };
 
 // An alert finding lives in a folder, not a cluster; the server names it when it knows it.
-const whereOf = (t: TranslateFn, s: AutoObserveSuggestion): I18nText => {
+const whereOf = (t: TranslateFn, locale: string, s: AutoObserveSuggestion): I18nText => {
   if (isAlertFindingKind(s.kind)) {
     const folder = str(s.evidence.folder);
     return folder ? t("autoobserveLive.suggestions.folder", { folder: raw(folder) }) : raw("—");
   }
+  if (s.kind === "silent_coverage") return silentWhere(t, locale, s) ?? raw("—");
   return (
     whereText(t, s.subject.key_dims.k8s_cluster_name, s.subject.key_dims.k8s_namespace_name) ??
     raw("—")
   );
+};
+
+// A service key is cluster/namespace/name with absent parts left out, as keyLabel reads it.
+const keyPlace = (t: TranslateFn, key: string): I18nText | null => {
+  const parts = key.split("/");
+  if (parts.length < 2) return null;
+  return parts.length === 2 ? whereText(t, null, parts[0]) : whereText(t, parts[0], parts[1]);
+};
+
+// A monitor has no place of its own: the one place every pinned service is listed in, else the services.
+const silentWhere = (t: TranslateFn, locale: string, s: AutoObserveSuggestion): I18nText | null => {
+  const services = nameList(s.evidence.services);
+  if (!services.length) return null;
+  const count = Math.max(num(s.evidence.service_count) ?? 0, services.length);
+  const places = new Set(services.map((key) => String(keyPlace(t, key) ?? "")));
+  const [place] = places;
+  if (count === services.length && places.size === 1 && place) return raw(place);
+  return cappedList(t, locale, services.map(keyLabel), count, NAMES_SHOWN);
 };
 
 export const toSuggestionRows = (
@@ -892,7 +947,7 @@ export const toSuggestionRows = (
       id: s.id,
       insight,
       headline: insight.headline,
-      where: whereOf(t, s),
+      where: whereOf(t, zone.locale, s),
       kind: insight.chip.label,
       kindVariant: insight.chip.variant,
       note: nextLine(t, insight, parts),
