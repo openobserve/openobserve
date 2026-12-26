@@ -11702,6 +11702,7 @@
       "firstFailure": "Lần thất bại được ghi nhận đầu tiên",
       "lastFailure": "Lần thất bại được ghi nhận gần nhất",
       "lastSuccess": "Lần thành công được ghi nhận gần nhất",
+      "lastFired": "Kích hoạt gần nhất",
       "lastEdit": "Chỉnh sửa cảnh báo gần nhất",
       "errorSample": "Thông báo lỗi",
       "queryTimeLimit": "Giới hạn thời gian truy vấn",
@@ -11875,7 +11876,9 @@
       "insufficientShortClearGaps": "Có quá ít lần hết kích hoạt ngắn để đề xuất thời gian giữ phục hồi",
       "candidateNotAboveCurrent": "Đề xuất không cao hơn cài đặt hiện tại hoặc không loại bỏ lần kích hoạt nào",
       "silenceExceedsCap": "Thời gian chờ tạm dừng mọi lần kích hoạt vượt quá thời gian chờ đề xuất dài nhất, nên không lần nào được tính là ngắn",
-      "responseSignalUnusable": "Có quá ít phản hồi được ghi nhận trong tổ chức để nhận ra phản hồi bị thiếu"
+      "responseSignalUnusable": "Có quá ít phản hồi được ghi nhận trong tổ chức để nhận ra phản hồi bị thiếu",
+      "noDeliveryPath": "Không có đích và không có sự cố, nên không ai có thể phản hồi các lần kích hoạt của nó",
+      "superseded": "Một thẻ khác cho cảnh báo này đã đề cập đến nó"
     },
     "notChecked": {
       "title": "Định nghĩa chưa được kiểm tra",
@@ -13371,7 +13374,7 @@
         "whyConfidence": "Vì sao có độ tin cậy này",
         "whyBand": "Vì sao {band}",
         "nextLevel": "Cấp tiếp theo",
-        "agentSuggests": "Agent gợi ý",
+        "agentSuggests": "Phân tích đề xuất:",
         "pageAction": {
           "page": "Gọi trực",
           "downgrade": "Hạ cấp",
@@ -13433,13 +13436,14 @@
         "copyHeading": "{title} · phân tích sự cố",
         "copyLink": "Liên kết: {url}",
         "copyConfidence": "Độ tin cậy {band} · {reason}",
-        "copySuggests": "Agent đề xuất: {action}",
+        "copySuggests": "Phân tích đề xuất: {action}",
         "copyBlindSpots": "Điểm mù: {list}",
         "runAt": "Lần chạy {number} · {time}",
         "servicesMore": "{list} và {count} mục khác",
         "copyOpenFinding": "Phát hiện chưa xử lý ({status}): {statement}",
         "copyTimes": "Thời gian theo {zone}",
-        "copyEvidence": "Bằng chứng"
+        "copyEvidence": "Bằng chứng",
+        "failedClassText": "{reason} Không có báo cáo nào được ghi; cảnh báo và biểu đồ của sự cố không bị ảnh hưởng."
       },
       "rcaSummary": {
         "loading": "Đang tải phân tích…",
@@ -17902,11 +17906,11 @@
         },
         "auto": {
           "label": "Tự động",
-          "sentence": "AutoObserve tự duy trì hoạt động cảnh báo của bạn ổn định và cho bạn biết, kèm nút Hoàn tác: cảnh báo tạm thời, bật/tắt sự cố, tạm giữ các thông báo trực gây nhiễu, khắc phục việc gửi cảnh báo. Thay đổi đối với đường dẫn dữ liệu (pipeline, bộ thu thập) cần nó đủ tự tin và một người đồng ý. Bất cứ điều gì có thể làm mất dữ liệu luôn hỏi."
+          "sentence": "AutoObserve hỏi trước mọi thay đổi, như ở chế độ Hỏi. Việc tự hành động vẫn chưa được hỗ trợ."
         },
         "full": {
           "label": "Tự động hoàn toàn",
-          "sentence": "AutoObserve cũng thay đổi đường dẫn dữ liệu của bạn khi nó tự tin và mô phỏng không có lỗi. Bất cứ điều gì có thể làm mất dữ liệu vẫn sẽ hỏi."
+          "sentence": "AutoObserve hỏi trước mọi thay đổi, như ở chế độ Tự động. Việc tự thay đổi đường dẫn dữ liệu của bạn vẫn chưa được hỗ trợ."
         }
       },
       "setBy": "Được đặt thành {mode} bởi {name} vào {date}.",
@@ -19604,11 +19608,11 @@
       "loadMoreFailed": "Không thể tải thêm span của trace này"
     },
     "traceTree": {
+      "childCount": "{count} con | {count} con",
       "clickToExpand": "Nhấp để mở rộng",
       "clickToCollapse": "Nhấp để thu gọn",
       "errorSpan": "Span lỗi",
-      "httpStatus": "HTTP {status}",
-      "childCount": "{count} con | {count} con"
+      "httpStatus": "HTTP {status}"
     },
     "sessionDetails": {
       "missingSessionInfo": "Thiếu id phiên hoặc stream trong URL",
@@ -31314,6 +31318,7 @@
     "coverageLive": {
       "learning": {
         "found": "{count} stream có {found} trong {needed} ngày lịch sử và sẵn sàng vào {date}. | {count} stream có tối đa {found} trong {needed} ngày lịch sử; stream đầu tiên sẵn sàng vào {date}.",
+        "foundUnderDay": "{count} stream có chưa đầy một ngày lịch sử và sẽ sẵn sàng vào {date}. | {count} stream có chưa đầy một ngày lịch sử; stream đầu tiên sẽ sẵn sàng vào {date}.",
         "retention": "{count} stream lưu giữ ít hơn {needed} ngày dữ liệu, nên AutoObserve không thể học mức thông thường của nó. | {count} stream lưu giữ ít hơn {needed} ngày dữ liệu, nên AutoObserve không thể học mức thông thường của chúng.",
         "noUsage": "{count} stream cần báo cáo mức sử dụng trước khi AutoObserve có thể học nó. | {count} stream cần báo cáo mức sử dụng trước khi AutoObserve có thể học chúng.",
         "learned": "Đã học từ {days} ngày lịch sử.",
@@ -31351,7 +31356,8 @@
         "note": "Một cảnh báo không có dữ liệu cho {name}, trong danh sách xem xét. Không có gì được lưu cho đến khi bạn thêm. | Cảnh báo không có dữ liệu cho {count} dịch vụ bận rộn nhất, trong một danh sách xem xét. Không có gì được lưu cho đến khi bạn thêm chúng.",
         "nextNote": "Cảnh báo không có dữ liệu cho {count} dịch vụ tiếp theo theo lưu lượng, trong một danh sách xem xét. Không có gì được lưu cho đến khi bạn thêm chúng.",
         "next": "Thêm cảnh báo cho {count} tiếp theo"
-      }
+      },
+      "alertsOffKey": "Đã tìm thấy bộ phát hiện, cảnh báo đang tắt"
     },
     "homeLive": {
       "andMore": "{count} mục nữa",
@@ -31359,7 +31365,8 @@
       "cantSeeAction": "Xem lỗ hổng bao phủ",
       "allClearTitle": "Không có vấn đề {within}",
       "allClearDesc": "AutoObserve theo dõi {count} dịch vụ và không có gì cần bạn xử lý. | AutoObserve theo dõi {count} dịch vụ và không có gì cần bạn xử lý.",
-      "allClearNone": "Không có gì cần bạn xử lý."
+      "allClearNone": "Không có gì cần bạn xử lý.",
+      "allClearPartial": "Không có gì cần bạn xử lý, nhưng AutoObserve chỉ theo dõi một phần {count} dịch vụ. | Không có gì cần bạn xử lý, nhưng AutoObserve chỉ theo dõi một phần {count} dịch vụ."
     },
     "title": "AutoObserve",
     "subtitle": "Gửi dữ liệu của bạn. OpenObserve tìm ra vấn đề và thông báo cho bạn, kèm theo đánh giá tốt nhất về nguyên nhân. Khi mọi thứ yên ắng, hệ thống cho bạn biết nó đã kiểm tra những gì và những gì nó không thể thấy.",
@@ -31594,7 +31601,10 @@
         "service": "Theo dịch vụ",
         "place": "Theo vị trí",
         "none": "Không nhóm"
-      }
+      },
+      "trafficPerHour": "Sự kiện/giờ",
+      "coveringAlerts": "Chưa có cảnh báo nào bao phủ kiểm tra nào | 1 cảnh báo bao phủ một số kiểm tra | {count} cảnh báo bao phủ một số kiểm tra",
+      "trafficTooltip": "Sự kiện mỗi giờ trong các stream mà dịch vụ này sở hữu. Các stream mà nó chia sẻ với các dịch vụ khác không được tính."
     },
     "activity": {
       "before": "Trước",
@@ -31721,7 +31731,8 @@
       "page": {
         "unrouted": "Không ai được gọi trực",
         "failed": "Gọi trực thất bại",
-        "pending": "Chưa xác nhận thông báo trực"
+        "pending": "Chưa xác nhận thông báo trực",
+        "budgeted": "Không gọi trực"
       },
       "logs": {
         "title": "Xem các bản ghi của {stream} trong Nhật ký",
@@ -31770,7 +31781,8 @@
         "usual": "{stream}, mức thông thường",
         "partialFailed": "Không thể tải {streams}, nên nó không có thanh nào. | Không thể tải {streams}, nên nó không có thanh nào.",
         "partialDenied": "Bạn không có quyền đọc {streams}, nên nó không có thanh nào. | Bạn không có quyền đọc {streams}, nên nó không có thanh nào.",
-        "usualFailed": "Không thể tải mức thông thường, nên các thanh bình thường dùng các dòng trước khi sự cố bắt đầu hoặc sau khi sự cố kết thúc."
+        "usualFailed": "Không thể tải mức thông thường, nên các thanh bình thường dùng các dòng trước khi sự cố bắt đầu hoặc sau khi sự cố kết thúc.",
+        "usualSlow": "Vẫn đang đọc mức bình thường…"
       },
       "timeline": {
         "detected": "AutoObserve đã phát hiện sự cố",
@@ -31817,13 +31829,13 @@
       "triggersNote": "AutoObserve đã tự phát sinh các lần kích hoạt này, nên chúng không có quy tắc cảnh báo nào để mở.",
       "usual": {
         "line": "Mức thông thường",
-        "band": "Phạm vi thông thường",
-        "outside": "Ngoài phạm vi thông thường",
+        "band": "AutoObserve gắn cờ khi ra ngoài phạm vi này",
+        "outside": "Đã gắn cờ",
         "unavailable": "Mức thông thường không khả dụng trên máy chủ này.",
         "failed": "Không thể tải mức thông thường.",
-        "denied": "Bạn không có quyền đọc mức thông thường của {stream}.",
+        "denied": "Bạn không có quyền đọc mức bình thường của {stream}.",
         "presenceOnly": "AutoObserve chỉ theo dõi liệu {stream} có gửi dữ liệu hay không, nên nó không có mức thông thường.",
-        "warmup": "AutoObserve vẫn đang học mức thông thường của {stream}.",
+        "warmup": "AutoObserve vẫn đang học mức bình thường của {stream}.",
         "irregular": "{stream} quá thất thường để xác định mức bình thường.",
         "noData": "AutoObserve chưa có lịch sử cho {stream}, nên chưa có mức bình thường.",
         "approximate": "Mức bình thường chỉ mang tính gần đúng: một phần lịch sử của nó bị thiếu."
@@ -31904,7 +31916,8 @@
       "bucketTwo": "2",
       "bucketOne": "1",
       "filterHides": "Không có dịch vụ nào ở trạng thái {state}",
-      "filterHidesSearch": "{count} dịch vụ khớp với “{query}”, nhưng nó không ở trạng thái {state} | {count} dịch vụ khớp với “{query}”, nhưng không có dịch vụ nào ở trạng thái {state}"
+      "filterHidesSearch": "{count} dịch vụ khớp với “{query}”, nhưng nó không ở trạng thái {state} | {count} dịch vụ khớp với “{query}”, nhưng không có dịch vụ nào ở trạng thái {state}",
+      "streamMore": "{name} và {count} stream khác | {name} và {count} stream khác"
     },
     "cell": {
       "noClass": "AutoObserve chưa kiểm tra tín hiệu này",
@@ -31914,9 +31927,12 @@
         "silent": "{signal}: {monitor} khớp, nhưng nó không thông báo cho ai | {signal}: {monitor} khớp, nhưng chúng không thông báo cho ai",
         "blind": "{signal}: {monitor} khớp, nhưng nó không thể thấy dữ liệu của mình | {signal}: {monitor} khớp, nhưng chúng không thể thấy dữ liệu của mình",
         "unmapped": "{signal}: {monitor} có thể khớp, nhưng không thể gắn phạm vi của nó với một dịch vụ | {signal}: {monitor} có thể khớp, nhưng không thể gắn phạm vi của chúng với một dịch vụ",
-        "none": "{signal}: không có cảnh báo nào theo dõi điều này"
+        "none": "{signal}: không có cảnh báo nào theo dõi điều này",
+        "alertsOff": "{signal}: {monitor} khớp, nhưng cảnh báo của nó đang tắt | {signal}: {monitor} khớp, nhưng cảnh báo của nó đang tắt"
       },
-      "added": "Đã thêm"
+      "added": "Đã thêm",
+      "na": "n/a",
+      "noTraces": "Dịch vụ này không gửi trace nào, nên không có độ trễ để theo dõi"
     },
     "drawer": {
       "moreChecks": "Các kiểm tra khác",
@@ -31999,7 +32015,10 @@
         "alertStreamGone": "{monitor} liên tục thất bại vì stream của nó không tồn tại",
         "alertFieldGone": "{monitor} liên tục thất bại vì một trường nó dùng không tồn tại",
         "other": "Tôi tìm thấy điều gì đó mà trang này chưa thể hiển thị",
-        "quotedName": "“{name}”"
+        "quotedName": "“{name}”",
+        "silentAlertsOff": "{monitor} đang tắt cảnh báo",
+        "silentAlertsOffNext": "Bật lại cảnh báo của nó.",
+        "blindEmptyScopeFired": "Gần đây {monitor} không khớp dòng nào"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -32011,8 +32030,8 @@
         "joined": "{first} {rest}"
       },
       "analysedAt": "Từ lần chạy hiệu chỉnh {ago}",
-      "neverFired": "Chưa bao giờ kích hoạt",
-      "lastFired": "Kích hoạt lần cuối {time}",
+      "neverFired": "Chưa từng kích hoạt.",
+      "lastFired": "Kích hoạt gần nhất vào {time}.",
       "accept": "Chấp nhận",
       "dismiss": "Bỏ qua",
       "accepted": "Đã chấp nhận trong bản xem trước này; chưa gửi gì cả",
@@ -32131,7 +32150,6 @@
         "stream_drop": "Lưu lượng của {stream} ({type}) đã giảm mạnh",
         "stream_rise": "Lưu lượng của {stream} ({type}) đã tăng mạnh"
       },
-      "opened": "Sự cố được mở {when}",
       "openIncident": "Mở sự cố",
       "viewAnalysis": "Xem phân tích",
       "newFindings": "{count} phát hiện mới | {count} phát hiện mới",
@@ -32147,7 +32165,13 @@
         "notRunDetail": "Chưa có phân tích nào bắt đầu. Mở sự cố để bắt đầu một phân tích.",
         "disabledDetail": "Tính năng phân tích AI đang tắt đối với triển khai này.",
         "offOther": "Phân tích tự động không chạy cho sự cố này.",
-        "failedDetail": "Phân tích đã dừng trước khi hoàn tất. Xem phân tích để biết chi tiết."
+        "failedDetail": "Phân tích đã dừng trước khi hoàn tất. Xem phân tích để biết chi tiết.",
+        "failure": {
+          "provider_out_of_credit": "Tài khoản của nhà cung cấp AI đã hết tín dụng, nên quá trình phân tích đã dừng. Quản trị viên có thể nạp thêm tín dụng, rồi chạy lại.",
+          "provider_unavailable": "Nhà cung cấp AI không phản hồi, nên quá trình phân tích đã dừng. Hãy chạy lại sau vài phút.",
+          "timed_out": "Quá trình phân tích đã hết thời gian trước khi hoàn tất. Hãy chạy lại để tiếp tục.",
+          "interrupted": "Quá trình phân tích đã bị gián đoạn trước khi hoàn tất. Hãy chạy lại để tiếp tục."
+        }
       },
       "empty": {
         "title": "Chưa ai được gọi trực",
@@ -32160,7 +32184,9 @@
       "loading": "Đang tải các phát hiện từ gọi trực…",
       "loaded": "Đã tải các phát hiện từ gọi trực",
       "subtitleWho": "Các phát hiện đã mở sự cố, ai đã được gọi trực và phân tích của sự cố.",
-      "routing": "Thiết lập định tuyến trực"
+      "routing": "Thiết lập định tuyến trực",
+      "started": "Bắt đầu {when}",
+      "openedLater": "Sự cố được mở sau {gap}"
     },
     "issues": {
       "searchPlaceholder": "Tìm sự việc đã xảy ra hoặc một stream",
@@ -32169,7 +32195,7 @@
         "severity": "Mức độ nghiêm trọng",
         "status": "Trạng thái",
         "stream": "Stream",
-        "opened": "Đã mở",
+        "opened": "Bắt đầu",
         "analysis": "Phân tích",
         "page": "Ai đã được gọi trực"
       },
@@ -32184,7 +32210,8 @@
       "page": {
         "unrouted": "Không ai được gọi trực",
         "failed": "Gọi trực thất bại",
-        "pending": "Chưa được xác nhận"
+        "pending": "Chưa được xác nhận",
+        "budgeted": "Không gọi trực: đã đạt giới hạn gọi trực hằng ngày"
       },
       "today": "Hôm nay",
       "yesterday": "Hôm qua",
@@ -32197,8 +32224,17 @@
         "offOther": "Phân tích tự động không chạy cho các sự cố này.",
         "disabled": "Tính năng phân tích AI đang tắt đối với triển khai này.",
         "notRun": "Chưa có phân tích nào bắt đầu. Mở một sự cố để bắt đầu phân tích.",
-        "failed": "Các phân tích này đã dừng trước khi hoàn tất. Xem một phân tích để biết chi tiết."
-      }
+        "failure": {
+          "provider_out_of_credit": "Tài khoản của nhà cung cấp AI đã hết tín dụng. Quản trị viên có thể nạp thêm tín dụng, rồi chạy lại các phân tích đó.",
+          "provider_unavailable": "Nhà cung cấp AI không phản hồi. Hãy chạy lại các phân tích đó sau vài phút.",
+          "timed_out": "Các phân tích đã hết thời gian. Hãy chạy lại để tiếp tục.",
+          "interrupted": "Các phân tích đã bị gián đoạn. Hãy chạy lại để tiếp tục.",
+          "other": "Xem một mục để biết chi tiết."
+        },
+        "stopped": "{count} trong số {total} phân tích đã dừng trước khi hoàn tất."
+      },
+      "missing": "Vấn đề đó không khả dụng. Có thể nó đã bị xóa hoặc AutoObserve không mở nó.",
+      "missingFailed": "Không thể tải vấn đề đó."
     },
     "surfaces": {
       "changes": {
@@ -32274,7 +32310,8 @@
       "emptyDescNoDate": "AutoObserve cần {days} ngày lịch sử để đánh giá một stream. Hiện đang học {count} stream. | AutoObserve cần {days} ngày lịch sử để đánh giá một stream. Hiện đang học {count} stream.",
       "until": "Đang học đến {date} · {streams}",
       "streams": "Learning {count} stream | Learning {count} streams",
-      "streamUntil": "until {date}"
+      "streamUntil": "until {date}",
+      "rowNote": "Đang học {count} trong số {total} stream cho đến {date} | Đang học {count} trong số {total} stream cho đến {date}"
     }
   },
   "autoobserve2": {
@@ -32879,7 +32916,7 @@
       "picked": "✓ Đã chọn",
       "privateChannel": "Riêng tư",
       "alertRoutes": "{count} tuyến cảnh báo đăng tại đây | {count} tuyến cảnh báo đăng tại đây",
-      "lastDigest": "Bản tóm tắt gần nhất {when}: {counts}.",
+      "lastDigest": "Bản tóm tắt gần nhất {when} đã đăng {counts}.",
       "lastDigestIn": "Bản tóm tắt gần nhất {when} trong {channel}.",
       "lastDigestNoCounts": "Bản tóm tắt gần nhất {when}.",
       "openLastDigest": "Mở bản tóm tắt gần nhất",
@@ -35014,7 +35051,7 @@
       "why": "{failed} trên {total} lần chạy đã thất bại kể từ {time} với {errorType}; lần chạy tốt cuối cùng là {lastGood}. | {failed} trên {total} lần chạy đã thất bại kể từ {time} với {errorType}; lần chạy tốt cuối cùng là {lastGood}.",
       "whyNever": "{failed} trên {total} lần chạy đã thất bại kể từ {time}, nên nó không thể kích hoạt. | {failed} trên {total} lần chạy đã thất bại kể từ {time}, nên nó không thể kích hoạt.",
       "whyCount": "{failed} trên {total} lần chạy đã thất bại trong cửa sổ hiệu chỉnh gần nhất. | {failed} trên {total} lần chạy đã thất bại trong cửa sổ hiệu chỉnh gần nhất.",
-      "whyEmptyScope": "Không có dòng nào khớp với bộ lọc của nó trong {window} gần nhất, nên nó không thể kích hoạt.",
+      "whyEmptyScope": "Không có dòng nào khớp bộ lọc của nó trong {window} gần đây.",
       "whyNoDestination": "Nó đã kích hoạt {count} lần trong cửa sổ hiệu chỉnh gần nhất và không ai được thông báo. | Nó đã kích hoạt {count} lần trong cửa sổ hiệu chỉnh gần nhất và không ai được thông báo.",
       "nextNoDestination": "Chọn người nhận thông báo.",
       "nextNotifyFailed": "Kiểm tra đích của nó.",
@@ -35025,7 +35062,8 @@
         "resource_timeout": "hết thời gian chờ",
         "resource_memory": "lỗi hết bộ nhớ",
         "other": "lỗi"
-      }
+      },
+      "whyEmptyScopeFired": "Không có dòng nào khớp bộ lọc của nó trong {window} gần đây; lần kích hoạt gần nhất là {time}."
     },
     "note": {
       "reviewQuery": "Mở trình chỉnh sửa cảnh báo tại truy vấn. Không có gì được lưu cho đến khi bạn lưu.",
@@ -35039,7 +35077,7 @@
       "addHeartbeat": "Mở biểu mẫu cảnh báo đã được điền sẵn theo lịch của chính tác vụ. Không có gì được lưu cho đến khi bạn lưu.",
       "reviewAndAdd": "Mở danh sách {count} cảnh báo do AutoObserve điền sẵn. Không có gì được lưu cho đến khi bạn nhấn Thêm cảnh báo. | Mở danh sách {count} cảnh báo do AutoObserve điền sẵn. Không có gì được lưu cho đến khi bạn nhấn Thêm cảnh báo.",
       "chooseWho": "Mở trình chỉnh sửa cảnh báo tại phần người nhận thông báo. Không có gì được lưu cho đến khi bạn lưu.",
-      "openSourceLogs": "Mở Nhật ký trên các dòng cuối cùng của {source}, từ 6 giờ trước khi nó dừng.",
+      "openSourceLogs": "Mở Nhật ký trên các dòng cuối của {source}, từ 6 giờ trước khi nó dừng.",
       "addSynthetic": "Mở biểu mẫu kiểm tra tổng hợp đã được điền sẵn. Không có gì được lưu cho đến khi bạn lưu.",
       "setUpKubernetes": "Mở phần thiết lập Kubernetes cho cụm của nó."
     },
@@ -35172,7 +35210,8 @@
         "checking": "Đang kiểm tra {waiting} trong {count} cảnh báo… | Đang kiểm tra {waiting} trong {count} cảnh báo…",
         "both": "Đang kiểm tra {checking} và đo {measuring} trong {count} cảnh báo…",
         "skip": "Thêm ngay để bỏ qua. | Thêm ngay để bỏ qua."
-      }
+      },
+      "streamScope": "{stream}, chỉ {scope}"
     },
     "decisions": {
       "reasons": {
@@ -35390,7 +35429,8 @@
         "missingAlert": "Thiếu cảnh báo",
         "notifiesNoOne": "Không thông báo cho ai",
         "stoppedSending": "Ngừng gửi",
-        "dataQuality": "Chất lượng dữ liệu"
+        "dataQuality": "Chất lượng dữ liệu",
+        "alertsOff": "Cảnh báo đã tắt"
       },
       "traffic": {
         "handles": "Nó xử lý khoảng {count} sự kiện mỗi giờ.",
@@ -35415,7 +35455,9 @@
       },
       "detail": {
         "noAlert": "{check}: không có cảnh báo.",
-        "cantMeasure": "{check}: chưa thể đo, {service} không gửi trace nào."
+        "cantMeasure": "{check}: chưa thể đo, {service} không gửi trace nào.",
+        "alertsOff": "{check}: bộ phát hiện của nó đã tắt cảnh báo.",
+        "notifiesNoOne": "{check}: {monitor} của nó không thông báo cho ai."
       },
       "coverage_gap": {
         "headline": "Không có gì theo dõi {service}",
@@ -35425,28 +35467,38 @@
         "groupAdded": "Đã thêm cảnh báo cho {count} dịch vụ | Đã thêm cảnh báo cho {count} dịch vụ",
         "groupHeadline": "Không có gì theo dõi {count} dịch vụ",
         "groupTraffic": "Cùng nhau chúng xử lý khoảng {count} sự kiện mỗi giờ.",
-        "groupNext": "Thêm cảnh báo mà AutoObserve đã soạn. | Thêm {count} cảnh báo mà AutoObserve đã soạn, trong một danh sách nhóm theo nhóm."
+        "groupNext": "Thêm cảnh báo mà AutoObserve đã soạn. | Thêm {count} cảnh báo mà AutoObserve đã soạn, trong một danh sách nhóm theo nhóm.",
+        "headlineAlertsOff": "Bộ phát hiện trên {service} đang tắt cảnh báo",
+        "headlineNotifiesNoOne": "{monitor} trên {service} không thông báo cho ai",
+        "headlineQuiet": "Cảnh báo đang tắt hoặc không thông báo cho ai đối với {service}"
       },
       "no_absence_check": {
         "why": "Không có cảnh báo nào nếu {service} ngừng gửi.",
         "why_weak": "Chỉ {monitor} sẽ nhận ra, và nó theo dõi toàn bộ stream.",
-        "why_blind": "{monitor} sẽ nhận ra, nhưng nó không thấy dữ liệu của {service}.",
+        "why_blind": "{monitor} sẽ phát hiện, nhưng nó không thể thấy dữ liệu từ {service}.",
         "whySilent": "{monitor} sẽ nhận ra khi {service} ngừng, nhưng nó không thông báo cho ai.",
         "next": "Thêm cảnh báo không có dữ liệu: nó kích hoạt khi {service} không gửi gì trong {minutes} phút.",
         "nextSilent": "Chỉ định người nhận thông báo cho nó."
       },
       "coverage_lost": {
         "why": "Có gì đó đã thay đổi trong các cảnh báo theo dõi nó.",
-        "next": "Thêm lại, hoặc kiểm tra xem điều gì đã thay đổi trong cảnh báo theo dõi nó."
+        "next": "Thêm lại, hoặc kiểm tra xem điều gì đã thay đổi trong cảnh báo theo dõi nó.",
+        "removed": "Cảnh báo {alert} đã bị xóa hoặc thay đổi.",
+        "blind": "{alert} không có dữ liệu kể từ {time}.",
+        "blindNever": "{alert} không có dữ liệu.",
+        "silent": "{alert} không thông báo cho ai.",
+        "weak": "{alert} không còn chỉ ra riêng nó."
       },
       "blind_guardrail": {
         "nextStream": "Trỏ nó đến stream đã thay thế {detail}, hoặc xóa nó.",
         "nextScope": "Kiểm tra bộ lọc của nó: như hiện tại nó không khớp với thứ đáng lẽ phải khớp.",
-        "nextField": "Sửa trường mà truy vấn của nó lọc."
+        "nextField": "Sửa trường mà truy vấn của nó lọc.",
+        "lastFired": "Lần kích hoạt gần nhất là {time}.",
+        "nextScopeFired": "Hãy kiểm tra xem bộ lọc của nó có còn khớp với các dòng cần khớp hay không."
       },
       "discovery_unusable": {
         "headline": "Chỉ {good} trong {active} dịch vụ AutoObserve tìm thấy là dùng được",
-        "why": "Hầu hết dữ liệu của chúng không có tên dịch vụ, nên danh sách lỗ hổng chưa đầy đủ.",
+        "why": "Dịch vụ khác chỉ gửi dữ liệu qua các stream mà nhiều dịch vụ dùng chung, nên AutoObserve không thể phân biệt dữ liệu của nó. | {count} dịch vụ khác chỉ gửi dữ liệu qua các stream mà nhiều dịch vụ dùng chung, nên AutoObserve không thể phân biệt dữ liệu của chúng.",
         "next": "Gửi service.name trong trace và log của bạn."
       },
       "source_silence": {
@@ -35470,14 +35522,14 @@
           "unmapped": "{monitor} có thể theo dõi {what}, nhưng phạm vi của nó không gắn được với dịch vụ này. | {monitor} có thể theo dõi {what}, nhưng phạm vi của nó không gắn được với dịch vụ này."
         },
         "watchWhat": {
-          "errors": "lỗi của {service}",
-          "latency": "độ trễ của {service}",
+          "errors": "lỗi trên {service}",
+          "latency": "độ trễ trên {service}",
           "absence": "liệu {service} có ngừng gửi hay không"
         },
         "justAdded": "Đã thêm. AutoObserve sẽ tính nó ở lần kiểm tra tiếp theo, trong khoảng 5 phút. | Đã thêm. AutoObserve sẽ tính nó ở lần kiểm tra tiếp theo, trong khoảng 5 phút.",
-        "errorsWhy": "Không có cảnh báo nào theo dõi lỗi của {service}.",
+        "errorsWhy": "Không có cảnh báo nào theo dõi lỗi trên {service}.",
         "errorsNext": "Thêm cảnh báo lỗi ở mức 3 lần tốc độ thông thường.",
-        "latencyWhy": "Không có cảnh báo nào theo dõi độ trễ của {service}.",
+        "latencyWhy": "Không có cảnh báo nào theo dõi độ trễ trên {service}.",
         "latencyNext": "Thêm cảnh báo độ trễ ở mức 2 lần p95 thông thường.",
         "latencyNoTraces": "Độ trễ được vẽ biểu đồ từ trace. {service} không gửi trace nào.",
         "noMetrics": "Không có dữ liệu CPU hoặc bộ nhớ cho {service}, nên chưa thể theo dõi mục này.",
@@ -35497,7 +35549,8 @@
           "pagedTeam": "Đã gọi nhóm trực",
           "unrouted": "Không ai được gọi trực: không có đội trực nào sở hữu dịch vụ này và tổ chức không có đội mặc định.",
           "failed": "Gọi trực thất bại: dịch vụ trực không chấp nhận thông báo trực. Mở sự cố để gọi trực ai đó theo cách thủ công.",
-          "pending": "Đang gọi trực: dịch vụ trực chưa xác nhận thông báo trực."
+          "pending": "Đang gọi trực: dịch vụ trực chưa xác nhận thông báo trực.",
+          "budgeted": "Không gọi trực: đã đạt giới hạn gọi trực hằng ngày. AutoObserve đã mở và phân tích vấn đề này mà không gọi trực cho ai."
         },
         "nextRouting": "Thiết lập định tuyến trực để sự cố tiếp theo gọi trực cho ai đó.",
         "recoveredAt": "Đã trở lại lúc {time}.",
@@ -35543,6 +35596,15 @@
           "recovered": "{service} đã trở lại tỷ lệ lỗi bình thường. Tỷ lệ lỗi đã tăng lúc {time}.",
           "nextResolved": "Không cần làm gì lúc này: tỷ lệ lỗi đã trở lại bình thường."
         }
+      },
+      "silent_coverage": {
+        "whyAlertsOff": "{monitor} vẫn kiểm tra dữ liệu, nhưng cảnh báo của nó đã bị tắt, nên nó không thông báo cho ai."
+      },
+      "monitorKind": {
+        "anomaly_detector": "bộ phát hiện",
+        "alert": "cảnh báo",
+        "slo": "SLO",
+        "other": "mục giám sát"
       }
     },
     "threshold": {

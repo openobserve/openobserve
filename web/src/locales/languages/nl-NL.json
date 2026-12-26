@@ -11702,6 +11702,7 @@
       "firstFailure": "Eerste geregistreerde fout",
       "lastFailure": "Laatst geregistreerde mislukking",
       "lastSuccess": "Laatst geregistreerde succes",
+      "lastFired": "Laatst afgegaan",
       "lastEdit": "Laatste alarmwijziging",
       "errorSample": "Foutmelding",
       "queryTimeLimit": "Tijdslimiet voor query",
@@ -11875,7 +11876,9 @@
       "insufficientShortClearGaps": "Te weinig korte herstellen om een vasthoudtijd voor te stellen",
       "candidateNotAboveCurrent": "De suggestie ligt niet boven de huidige instelling of verwijdert geen afvuring",
       "silenceExceedsCap": "De afkoelperiode pauzeert elke afvuring na de langste voorgestelde wachttijd, dus geen enkele telt als kort",
-      "responseSignalUnusable": "Te weinig reacties vastgelegd in de organisatie om een ontbrekende te herkennen"
+      "responseSignalUnusable": "Te weinig reacties vastgelegd in de organisatie om een ontbrekende te herkennen",
+      "noDeliveryPath": "Geen bestemming en geen incident, dus niemand kon reageren op het afgaan ervan.",
+      "superseded": "Een andere kaart voor dit alarm dekt het al."
     },
     "notChecked": {
       "title": "Definitie niet gecontroleerd",
@@ -13371,9 +13374,9 @@
         "whyConfidence": "Waarom deze zekerheid",
         "whyBand": "Waarom {band}",
         "nextLevel": "Volgend niveau",
-        "agentSuggests": "Agent stelt voor",
+        "agentSuggests": "Analyse beveelt aan:",
         "pageAction": {
-          "page": "Oproepen",
+          "page": "Piket oproepen",
           "downgrade": "Afschalen",
           "suppress": "Onderdrukken"
         },
@@ -13433,13 +13436,14 @@
         "copyHeading": "{title} · incidentanalyse",
         "copyLink": "Link: {url}",
         "copyConfidence": "{band} zekerheid · {reason}",
-        "copySuggests": "Agent stelt voor: {action}",
+        "copySuggests": "Analyse beveelt aan: {action}",
         "copyBlindSpots": "Blinde vlekken: {list}",
         "runAt": "Uitvoering {number} · {time}",
         "servicesMore": "{list} en {count} meer",
         "copyOpenFinding": "Open bevinding ({status}): {statement}",
         "copyTimes": "Tijden in {zone}",
-        "copyEvidence": "Bewijs"
+        "copyEvidence": "Bewijs",
+        "failedClassText": "{reason} Er is geen rapport geschreven; de alarmen en de grafiek van het incident blijven ongewijzigd."
       },
       "rcaSummary": {
         "loading": "Analyse laden…",
@@ -17902,11 +17906,11 @@
         },
         "auto": {
           "label": "Auto",
-          "sentence": "AutoObserve houdt je alarmering zelfstandig gezond en vertelt je, met Ongedaan maken: tijdelijke alarmen, incidenten in- en uitschakelen, lawaaiige oproepen tegenhouden en de bezorging van alarmen herstellen. Wijzigingen aan je gegevenspad (pipelines, collectors) vereisen dat AutoObserve er zeker van is en dat een persoon ja zegt. Alles wat gegevens kan verliezen, vraagt altijd om bevestiging."
+          "sentence": "AutoObserve vraagt vóór elke wijziging om toestemming, zoals in Ask. Zelfstandig handelen is nog niet beschikbaar."
         },
         "full": {
           "label": "Volledige autopilot",
-          "sentence": "AutoObserve wijzigt ook je gegevenspad wanneer het er zeker van is en de simulatie schoon is. Alles wat gegevens kan verliezen, vraagt nog steeds om bevestiging."
+          "sentence": "AutoObserve vraagt vóór elke wijziging om toestemming, zoals in Auto. Uw gegevenspad zelfstandig wijzigen is nog niet beschikbaar."
         }
       },
       "setBy": "Ingesteld op {mode} door {name} op {date}.",
@@ -19604,11 +19608,11 @@
       "loadMoreFailed": "Kon niet meer spans van deze trace laden"
     },
     "traceTree": {
+      "childCount": "{count} kind | {count} kinderen",
       "clickToExpand": "Klik om uit te vouwen",
       "clickToCollapse": "Klik om in te vouwen",
       "errorSpan": "Fout-span",
-      "httpStatus": "HTTP {status}",
-      "childCount": "{count} kind | {count} kinderen"
+      "httpStatus": "HTTP {status}"
     },
     "sessionDetails": {
       "missingSessionInfo": "Ontbrekende sessie-ID of stream in URL",
@@ -31314,6 +31318,7 @@
     "coverageLive": {
       "learning": {
         "found": "{count} stream heeft {found} van {needed} dagen historie en is klaar op {date}. | {count} streams hebben tot {found} van {needed} dagen historie; de eerste is klaar op {date}.",
+        "foundUnderDay": "{count} stream heeft minder dan een dag geschiedenis en is gereed op {date}. | {count} streams hebben minder dan een dag geschiedenis; de eerste is gereed op {date}.",
         "retention": "{count} stream bewaart minder dan {needed} dagen gegevens, dus AutoObserve kan het gebruikelijke niveau niet leren. | {count} streams bewaren minder dan {needed} dagen gegevens, dus AutoObserve kan hun gebruikelijke niveau niet leren.",
         "noUsage": "{count} stream vereist gebruiksrapportage voordat AutoObserve hem kan leren. | {count} streams vereisen gebruiksrapportage voordat AutoObserve ze kan leren.",
         "learned": "Geleerd uit {days} dagen historie.",
@@ -31351,7 +31356,8 @@
         "note": "Een no-data-alarm voor {name}, in een beoordelingslijst. Er wordt niets opgeslagen tot je het toevoegt. | No-data-alarmen voor de drukste {count}, in één beoordelingslijst. Er wordt niets opgeslagen tot je ze toevoegt.",
         "nextNote": "No-data-alarmen voor de volgende {count} op basis van verkeer, in één beoordelingslijst. Er wordt niets opgeslagen tot je ze toevoegt.",
         "next": "Alarm toevoegen voor de volgende {count}"
-      }
+      },
+      "alertsOffKey": "Detector gevonden, alarmen staan uit"
     },
     "homeLive": {
       "andMore": "{count} meer",
@@ -31359,7 +31365,8 @@
       "cantSeeAction": "Bekijk dekkingshiaten",
       "allClearTitle": "Geen problemen {within}",
       "allClearDesc": "AutoObserve bewaakt {count} service en niets vroeg je aandacht. | AutoObserve bewaakt {count} services en niets vroeg je aandacht.",
-      "allClearNone": "Niets vroeg je aandacht."
+      "allClearNone": "Niets vroeg je aandacht.",
+      "allClearPartial": "Er was niets voor u te doen, maar AutoObserve houdt {count} service slechts gedeeltelijk in de gaten. | Er was niets voor u te doen, maar AutoObserve houdt {count} services slechts gedeeltelijk in de gaten."
     },
     "title": "AutoObserve",
     "subtitle": "Stuur je gegevens. OpenObserve vindt de problemen en vertelt het je, met zijn beste inschatting van de oorzaak. Als het rustig is, laat het zien wat het heeft gecontroleerd en wat het niet kan zien.",
@@ -31594,7 +31601,10 @@
         "service": "Op service",
         "place": "Op locatie",
         "none": "Niet gegroepeerd"
-      }
+      },
+      "trafficPerHour": "Gebeurtenissen/u",
+      "coveringAlerts": "Nog geen alarm dekt een check | 1 alarm dat sommige checks dekt | {count} alarmen die sommige checks dekken",
+      "trafficTooltip": "Gebeurtenissen per uur in de streams die deze service bezit. Streams die deze service deelt met andere services, worden niet meegeteld."
     },
     "activity": {
       "before": "Voor",
@@ -31721,7 +31731,8 @@
       "page": {
         "unrouted": "Er is niemand opgeroepen",
         "failed": "Oproepen mislukt",
-        "pending": "Oproep nog niet bevestigd"
+        "pending": "Oproep nog niet bevestigd",
+        "budgeted": "Niet opgeroepen"
       },
       "logs": {
         "title": "Bekijk de rijen van {stream} in Logs",
@@ -31770,7 +31781,8 @@
         "usual": "{stream}, gebruikelijk niveau",
         "partialFailed": "Kon {streams} niet laden, dus deze heeft geen balken. | Kon {streams} niet laden, dus deze hebben geen balken.",
         "partialDenied": "Je hebt geen toestemming om {streams} te lezen, dus deze heeft geen balken. | Je hebt geen toestemming om {streams} te lezen, dus deze hebben geen balken.",
-        "usualFailed": "Kon het gebruikelijke niveau niet laden, dus de gezonde balken gebruiken de rijen van vóór het begin of na het einde."
+        "usualFailed": "Kon het gebruikelijke niveau niet laden, dus de gezonde balken gebruiken de rijen van vóór het begin of na het einde.",
+        "usualSlow": "Leest nog het gebruikelijke niveau…"
       },
       "timeline": {
         "detected": "AutoObserve merkte het op",
@@ -31817,11 +31829,11 @@
       "triggersNote": "AutoObserve heeft deze afgaande meldingen zelf opgewekt, dus er is geen alarmregel om te openen.",
       "usual": {
         "line": "Gebruikelijk niveau",
-        "band": "Gebruikelijk bereik",
-        "outside": "Buiten het gebruikelijke bereik",
+        "band": "AutoObserve markeert buiten dit bereik",
+        "outside": "Gemarkeerd",
         "unavailable": "Het gebruikelijke niveau is niet beschikbaar op deze server.",
         "failed": "Kon het gebruikelijke niveau niet laden.",
-        "denied": "Je hebt geen toestemming om het gebruikelijke niveau van {stream} te lezen.",
+        "denied": "U hebt geen toestemming om het gebruikelijke niveau van {stream} te lezen.",
         "presenceOnly": "AutoObserve houdt alleen bij of {stream} gegevens verzendt, dus die heeft geen gebruikelijk niveau.",
         "warmup": "AutoObserve leert nog het gebruikelijke niveau van {stream}.",
         "irregular": "{stream} is te onregelmatig voor een gebruikelijk niveau.",
@@ -31904,7 +31916,8 @@
       "bucketTwo": "2",
       "bucketOne": "1",
       "filterHides": "Geen service is {state}",
-      "filterHidesSearch": "{count} service komt overeen met “{query}”, maar is niet {state} | {count} services komen overeen met “{query}”, maar geen enkele is {state}"
+      "filterHidesSearch": "{count} service komt overeen met “{query}”, maar is niet {state} | {count} services komen overeen met “{query}”, maar geen enkele is {state}",
+      "streamMore": "{name} en nog {count} stream | {name} en nog {count} streams"
     },
     "cell": {
       "noClass": "AutoObserve controleert dit signaal nog niet",
@@ -31914,9 +31927,12 @@
         "silent": "{signal}: {monitor} komt overeen, maar waarschuwt niemand | {signal}: {monitor} komen overeen, maar waarschuwen niemand",
         "blind": "{signal}: {monitor} komt overeen, maar kan de gegevens niet zien | {signal}: {monitor} komen overeen, maar kunnen de gegevens niet zien",
         "unmapped": "{signal}: {monitor} komt mogelijk overeen, maar het bereik kon niet aan een service worden gekoppeld | {signal}: {monitor} komen mogelijk overeen, maar hun bereik kon niet aan een service worden gekoppeld",
-        "none": "{signal}: geen alarm houdt dit in de gaten"
+        "none": "{signal}: geen alarm houdt dit in de gaten",
+        "alertsOff": "{signal}: {monitor} komt overeen, maar de alarmen ervan staan uit | {signal}: {monitor} komen overeen, maar de alarmen ervan staan uit"
       },
-      "added": "Toegevoegd"
+      "added": "Toegevoegd",
+      "na": "n.v.t.",
+      "noTraces": "Deze service verstuurt geen traces, dus er is geen latentie om in de gaten te houden."
     },
     "drawer": {
       "moreChecks": "Andere controles",
@@ -31999,7 +32015,10 @@
         "alertStreamGone": "{monitor} faalt steeds omdat de stream niet bestaat",
         "alertFieldGone": "{monitor} faalt steeds omdat een veld dat het gebruikt niet bestaat",
         "other": "Ik heb iets gevonden dat deze pagina nog niet kan tonen",
-        "quotedName": "“{name}”"
+        "quotedName": "“{name}”",
+        "silentAlertsOff": "{monitor} heeft de alarmen uitgeschakeld",
+        "silentAlertsOffNext": "Schakel de alarmen weer in.",
+        "blindEmptyScopeFired": "{monitor} kwam de laatste tijd met geen enkele rij overeen"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -32011,8 +32030,8 @@
         "joined": "{first} {rest}"
       },
       "analysedAt": "Uit de kalibratierun {ago}",
-      "neverFired": "Nooit afgegaan",
-      "lastFired": "Laatst afgegaan {time}",
+      "neverFired": "Nooit afgegaan.",
+      "lastFired": "Laatst afgegaan {time}.",
       "accept": "Accepteren",
       "dismiss": "Negeren",
       "accepted": "Geaccepteerd in deze preview; er is niets verzonden",
@@ -32131,7 +32150,6 @@
         "stream_drop": "Het volume van {stream} ({type}) is sterk gedaald",
         "stream_rise": "Het volume van {stream} ({type}) is sterk gestegen"
       },
-      "opened": "Incident {when} geopend",
       "openIncident": "Incident openen",
       "viewAnalysis": "Analyse bekijken",
       "newFindings": "{count} nieuwe bevinding | {count} nieuwe bevindingen",
@@ -32147,7 +32165,13 @@
         "notRunDetail": "Er is nog geen analyse gestart. Open het incident om er een te starten.",
         "disabledDetail": "AI-analyse is uitgeschakeld voor deze deployment.",
         "offOther": "Automatische analyse is niet uitgevoerd voor dit incident.",
-        "failedDetail": "De analyse is voortijdig gestopt. Bekijk de analyse voor details."
+        "failedDetail": "De analyse is voortijdig gestopt. Bekijk de analyse voor details.",
+        "failure": {
+          "provider_out_of_credit": "Het account van de AI-provider heeft geen tegoed meer, dus de analyse is gestopt. Een beheerder kan tegoed toevoegen en de analyse daarna opnieuw uitvoeren.",
+          "provider_unavailable": "De AI-provider reageerde niet, dus de analyse is gestopt. Voer deze over een paar minuten opnieuw uit.",
+          "timed_out": "De analyse had niet genoeg tijd om te voltooien. Voer deze opnieuw uit om verder te gaan.",
+          "interrupted": "De analyse werd onderbroken voordat deze klaar was. Voer deze opnieuw uit om verder te gaan."
+        }
       },
       "empty": {
         "title": "Er is nog niemand opgeroepen",
@@ -32160,7 +32184,9 @@
       "loading": "Opgeroepen bevindingen laden…",
       "loaded": "Opgeroepen bevindingen geladen",
       "subtitleWho": "Bevindingen die een incident hebben geopend, wie is opgeroepen en de analyse ervan.",
-      "routing": "On-callroutering instellen"
+      "routing": "On-callroutering instellen",
+      "started": "Gestart {when}",
+      "openedLater": "Incident {gap} later geopend"
     },
     "issues": {
       "searchPlaceholder": "Zoek wat er is gebeurd of een stream",
@@ -32169,7 +32195,7 @@
         "severity": "Ernst",
         "status": "Status",
         "stream": "Stream",
-        "opened": "Geopend",
+        "opened": "Gestart",
         "analysis": "Analyse",
         "page": "Wie is opgeroepen"
       },
@@ -32184,7 +32210,8 @@
       "page": {
         "unrouted": "Niemand opgeroepen",
         "failed": "Oproepen mislukt",
-        "pending": "Nog niet bevestigd"
+        "pending": "Nog niet bevestigd",
+        "budgeted": "Niet opgeroepen: dagelijkse oproeplimiet bereikt"
       },
       "today": "Vandaag",
       "yesterday": "Gisteren",
@@ -32197,8 +32224,17 @@
         "offOther": "Automatische analyse is niet uitgevoerd voor deze incidenten.",
         "disabled": "AI-analyse is uitgeschakeld voor deze deployment.",
         "notRun": "Er is nog geen analyse gestart. Open een incident om er een te starten.",
-        "failed": "Deze analyses zijn voortijdig gestopt. Bekijk er een voor details."
-      }
+        "failure": {
+          "provider_out_of_credit": "Het account van de AI-provider heeft geen tegoed meer. Een beheerder kan tegoed toevoegen en ze daarna opnieuw uitvoeren.",
+          "provider_unavailable": "De AI-provider reageerde niet. Voer ze over een paar minuten opnieuw uit.",
+          "timed_out": "Ze hadden niet genoeg tijd. Voer ze opnieuw uit om verder te gaan.",
+          "interrupted": "Ze werden onderbroken. Voer ze opnieuw uit om verder te gaan.",
+          "other": "Bekijk er een voor details."
+        },
+        "stopped": "{count} van {total} analyses zijn gestopt voordat ze klaar waren."
+      },
+      "missing": "Dat probleem is niet beschikbaar. Het is mogelijk verwijderd, of AutoObserve heeft het niet geopend.",
+      "missingFailed": "Dat probleem kon niet worden geladen."
     },
     "surfaces": {
       "changes": {
@@ -32274,7 +32310,8 @@
       "emptyDescNoDate": "AutoObserve heeft {days} dagen geschiedenis nodig om een stream te beoordelen. Er wordt nu {count} stream geleerd. | AutoObserve heeft {days} dagen geschiedenis nodig om een stream te beoordelen. Er worden nu {count} streams geleerd.",
       "until": "Leert tot {date} · {streams}",
       "streams": "Learning {count} stream | Learning {count} streams",
-      "streamUntil": "until {date}"
+      "streamUntil": "until {date}",
+      "rowNote": "Leert {count} van {total} stream tot {date} | Leert {count} van {total} streams tot {date}"
     }
   },
   "autoobserve2": {
@@ -32879,7 +32916,7 @@
       "picked": "✓ Gekozen",
       "privateChannel": "Privé",
       "alertRoutes": "{count} alarmroute plaatst hier | {count} alarmroutes plaatsen hier",
-      "lastDigest": "Laatste samenvatting {when}: {counts}.",
+      "lastDigest": "Laatste samenvatting geplaatst {when}: {counts}.",
       "lastDigestIn": "Laatste samenvatting {when} in {channel}.",
       "lastDigestNoCounts": "Laatste samenvatting {when}.",
       "openLastDigest": "Laatste samenvatting openen",
@@ -35014,7 +35051,7 @@
       "why": "{failed} van {total} run is mislukt sinds {time} met {errorType}; de laatste goede run was {lastGood}. | {failed} van {total} runs zijn mislukt sinds {time} met {errorType}; de laatste goede run was {lastGood}.",
       "whyNever": "{failed} van {total} run is mislukt sinds {time}, dus het kan niet afgaan. | {failed} van {total} runs zijn mislukt sinds {time}, dus het kan niet afgaan.",
       "whyCount": "{failed} van {total} run is mislukt in het laatste kalibratievenster. | {failed} van {total} runs zijn mislukt in het laatste kalibratievenster.",
-      "whyEmptyScope": "Er kwamen geen rijen door de filters in de laatste {window}, dus het kan niet afgaan.",
+      "whyEmptyScope": "Geen rijen voldeden aan de filters in de afgelopen {window}.",
       "whyNoDestination": "Het ging {count} keer af in het laatste kalibratievenster en niemand werd op de hoogte gebracht. | Het ging {count} keer af in het laatste kalibratievenster en niemand werd op de hoogte gebracht.",
       "nextNoDestination": "Kies wie er op de hoogte wordt gebracht.",
       "nextNotifyFailed": "Controleer de bestemming.",
@@ -35025,7 +35062,8 @@
         "resource_timeout": "time-outs",
         "resource_memory": "out-of-memory-fouten",
         "other": "fouten"
-      }
+      },
+      "whyEmptyScopeFired": "Geen rijen voldeden aan de filters in de afgelopen {window}; het ging voor het laatst af op {time}."
     },
     "note": {
       "reviewQuery": "Opent de alarmeditor bij de query. Er wordt niets opgeslagen tot je opslaat.",
@@ -35039,7 +35077,7 @@
       "addHeartbeat": "Opent het alarmformulier ingevuld op basis van het eigen schema van de taak. Er wordt niets opgeslagen tot je opslaat.",
       "reviewAndAdd": "Opent een lijst van {count} door AutoObserve ingevuld alarm. Er wordt niets opgeslagen tot je op Alarmen toevoegen klikt. | Opent een lijst van {count} door AutoObserve ingevulde alarmen. Er wordt niets opgeslagen tot je op Alarmen toevoegen klikt.",
       "chooseWho": "Opent de alarmeditor bij wie er op de hoogte wordt gebracht. Er wordt niets opgeslagen tot je opslaat.",
-      "openSourceLogs": "Opent Logs op de laatste rijen van {source}, vanaf 6 uur voordat het stopte.",
+      "openSourceLogs": "Opent logs op de laatste rijen van {source}, vanaf 6 uur voordat het stopte.",
       "addSynthetic": "Opent het formulier voor de synthetische check ingevuld. Er wordt niets opgeslagen tot je opslaat.",
       "setUpKubernetes": "Opent de Kubernetes-setup voor het cluster."
     },
@@ -35172,7 +35210,8 @@
         "checking": "{waiting} van {count} alarm controleren… | {waiting} van {count} alarms controleren…",
         "both": "{checking} controleren en {measuring} meten van {count} alarms…",
         "skip": "Voeg nu toe om het over te slaan. | Voeg nu toe om ze over te slaan."
-      }
+      },
+      "streamScope": "{stream}, alleen {scope}"
     },
     "decisions": {
       "reasons": {
@@ -35390,7 +35429,8 @@
         "missingAlert": "Ontbrekend alarm",
         "notifiesNoOne": "Waarschuwt niemand",
         "stoppedSending": "Gestopt met verzenden",
-        "dataQuality": "Gegevenskwaliteit"
+        "dataQuality": "Gegevenskwaliteit",
+        "alertsOff": "Alarmen uit"
       },
       "traffic": {
         "handles": "Het verwerkt ongeveer {count} gebeurtenissen per uur.",
@@ -35415,7 +35455,9 @@
       },
       "detail": {
         "noAlert": "{check}: geen alarm.",
-        "cantMeasure": "{check}: kan nog niet meten, {service} verstuurt geen traces."
+        "cantMeasure": "{check}: kan nog niet meten, {service} verstuurt geen traces.",
+        "alertsOff": "{check}: de alarmen van de detector staan uit.",
+        "notifiesNoOne": "{check}: de {monitor} waarschuwt niemand."
       },
       "coverage_gap": {
         "headline": "Niets bewaakt {service}",
@@ -35425,7 +35467,10 @@
         "groupAdded": "Alarmen toegevoegd voor {count} service | Alarmen toegevoegd voor {count} services",
         "groupHeadline": "Niets bewaakt {count} services",
         "groupTraffic": "Samen verwerken ze ongeveer {count} gebeurtenissen per uur.",
-        "groupNext": "Voeg het alarm toe dat AutoObserve heeft opgesteld. | Voeg de {count} alarmen toe die AutoObserve heeft opgesteld, in één lijst gegroepeerd per team."
+        "groupNext": "Voeg het alarm toe dat AutoObserve heeft opgesteld. | Voeg de {count} alarmen toe die AutoObserve heeft opgesteld, in één lijst gegroepeerd per team.",
+        "headlineAlertsOff": "De alarmen staan uit voor de detector op {service}",
+        "headlineNotifiesNoOne": "De {monitor} op {service} waarschuwt niemand",
+        "headlineQuiet": "Alarmen staan uit of waarschuwen niemand voor {service}"
       },
       "no_absence_check": {
         "why": "Er gaat geen alarm af als {service} stopt met verzenden.",
@@ -35437,16 +35482,23 @@
       },
       "coverage_lost": {
         "why": "Er is iets veranderd in de alarmen die het bewaakten.",
-        "next": "Voeg het weer toe, of controleer wat er is veranderd in het alarm dat het bewaakte."
+        "next": "Voeg het weer toe, of controleer wat er is veranderd in het alarm dat het bewaakte.",
+        "removed": "Het alarm {alert} is verwijderd of gewijzigd.",
+        "blind": "{alert} heeft sinds {time} geen gegevens meer.",
+        "blindNever": "{alert} heeft geen gegevens.",
+        "silent": "{alert} waarschuwt niemand.",
+        "weak": "{alert} pikt het er niet langer uit."
       },
       "blind_guardrail": {
         "nextStream": "Richt het op de stream die {detail} heeft vervangen, of verwijder het.",
         "nextScope": "Controleer het filter: zoals het er staat, komt het met niets overeen dat het zou moeten.",
-        "nextField": "Corrigeer het veld waarop de query filtert."
+        "nextField": "Corrigeer het veld waarop de query filtert.",
+        "lastFired": "Het ging voor het laatst af op {time}.",
+        "nextScopeFired": "Controleer of het filter nog steeds overeenkomt met de rijen die het zou moeten."
       },
       "discovery_unusable": {
         "headline": "Slechts {good} van de {active} services die AutoObserve vond, zijn bruikbaar",
-        "why": "Het grootste deel van hun gegevens heeft geen servicenaam, dus de lijst met hiaten is onvolledig.",
+        "why": "De andere service verstuurt gegevens alleen via streams die veel services delen, dus AutoObserve kan de gegevens ervan niet onderscheiden. | De andere {count} services versturen gegevens alleen via streams die veel services delen, dus AutoObserve kan hun gegevens niet onderscheiden.",
         "next": "Stuur service.name mee met je traces en logs."
       },
       "source_silence": {
@@ -35470,14 +35522,14 @@
           "unmapped": "{monitor} bewaakt {what} mogelijk, maar het bereik ervan kon niet aan deze service worden gekoppeld. | {monitor} bewaken {what} mogelijk, maar hun bereik kon niet aan deze service worden gekoppeld."
         },
         "watchWhat": {
-          "errors": "fouten van {service}",
-          "latency": "latentie van {service}",
+          "errors": "fouten op {service}",
+          "latency": "latentie op {service}",
           "absence": "of {service} stopt met verzenden"
         },
         "justAdded": "Toegevoegd. AutoObserve telt het mee bij de volgende controle, binnen ongeveer 5 minuten. | Toegevoegd. AutoObserve telt ze mee bij de volgende controle, binnen ongeveer 5 minuten.",
-        "errorsWhy": "Geen alarm bewaakt de fouten van {service}.",
+        "errorsWhy": "Geen alarm houdt fouten op {service} in de gaten.",
         "errorsNext": "Voeg een alarm voor fouten toe bij 3 keer het gebruikelijke tempo.",
-        "latencyWhy": "Geen alarm bewaakt de latentie van {service}.",
+        "latencyWhy": "Geen alarm houdt latentie op {service} in de gaten.",
         "latencyNext": "Voeg een latentiealarm toe bij 2 keer de gebruikelijke p95.",
         "latencyNoTraces": "Latentie wordt op basis van traces weergegeven. {service} verzendt er geen.",
         "noMetrics": "Er komen geen CPU- of geheugengegevens binnen voor {service}, dus dit kan nog niet worden bewaakt.",
@@ -35497,7 +35549,8 @@
           "pagedTeam": "On-callteam opgeroepen",
           "unrouted": "Niemand werd opgeroepen: geen enkel piketteam was eigenaar van deze service en de organisatie had geen standaardteam.",
           "failed": "Oproepen mislukt: de piketdienst heeft de oproep niet geaccepteerd. Open het incident om handmatig iemand op te roepen.",
-          "pending": "Piket oproepen: de piketdienst heeft de oproep nog niet bevestigd."
+          "pending": "Piket oproepen: de piketdienst heeft de oproep nog niet bevestigd.",
+          "budgeted": "Niet opgeroepen: de dagelijkse oproeplimiet is bereikt. AutoObserve heeft dit probleem geopend en geanalyseerd zonder iemand op te roepen."
         },
         "nextRouting": "Stel piketroutering in zodat het volgende incident iemand oproept.",
         "recoveredAt": "Hersteld om {time}.",
@@ -35543,6 +35596,15 @@
           "recovered": "{service} is weer terug op het gebruikelijke foutpercentage. Het steeg om {time}.",
           "nextResolved": "Nu niets te doen: het foutpercentage is weer normaal."
         }
+      },
+      "silent_coverage": {
+        "whyAlertsOff": "{monitor} controleert de gegevens nog steeds, maar de alarmen staan uit, dus het waarschuwt niemand."
+      },
+      "monitorKind": {
+        "anomaly_detector": "detector",
+        "alert": "alarm",
+        "slo": "SLO",
+        "other": "monitor"
       }
     },
     "threshold": {
