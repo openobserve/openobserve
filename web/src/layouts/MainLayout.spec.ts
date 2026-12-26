@@ -63,6 +63,9 @@ describe.skip("Main Layout Component", async () => {
   });
 });
 
+// Without it a warm-up waits only for the idle moment, which these tests control.
+Reflect.deleteProperty(globalThis, "PerformanceObserver");
+
 describe("MainLayout Methods and Functions", () => {
   describe("Complex Async Operations - High Priority", () => {
     // MainLayout's boot paywall calls this; "plans" 404s on a non-cloud build.

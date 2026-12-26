@@ -82,6 +82,9 @@ describe("en-US section text used before its chunk loaded", () => {
   });
 });
 
+// Without it a warm-up waits only for the idle moment, which these tests control.
+Reflect.deleteProperty(globalThis, "PerformanceObserver");
+
 describe("warmLocaleSections", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -99,6 +102,27 @@ describe("warmLocaleSections", () => {
     idle!();
     await vi.waitFor(() => expect(loadedLocaleSections.has("alerts")).toBe(true));
     expect(loadedLocaleSections.has("dbm")).toBe(true);
+  });
+
+  it("waits for the page's own downloads, although the browser is idle", () => {
+    vi.useFakeTimers();
+    try {
+      const idle = vi.fn();
+      vi.stubGlobal("requestIdleCallback", idle);
+      vi.stubGlobal(
+        "PerformanceObserver",
+        class {
+          observe() {}
+          disconnect() {}
+        },
+      );
+      warmLocaleSections();
+      expect(idle).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+      expect(idle).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps at most two section fetches in flight", async () => {

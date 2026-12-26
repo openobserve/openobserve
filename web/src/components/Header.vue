@@ -293,7 +293,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OLockBadge class="-end-2! -top-1!" />
             <OTooltip side="bottom" align="center" :content="aiButtonLabel" />
           </OButton>
-          <AssistantHeaderButton v-else-if="aiAssistantShown" />
+          <AssistantHeaderButton v-else-if="aiAssistantShown" @warm-up="$emit('warmUpAssistant')" />
 
           <!-- THEME SWITCHER: Toggle between light and dark mode -->
           <ThemeSwitcher class="max-md:hidden"></ThemeSwitcher>
@@ -535,6 +535,7 @@ import {
   computed,
   effectScope,
   nextTick,
+  onBeforeUnmount,
   onMounted,
   ref,
   watch,
@@ -576,6 +577,7 @@ import { getImageURL } from "@/utils/zincutils";
 import { featureLockedPath, menuState } from "@/utils/featureGate";
 import { useFeatureNames } from "@/composables/useFeatureLock";
 import { chartColor } from "@/utils/chartTheme";
+import { whenPageQuiet } from "@/utils/whenPageQuiet";
 import { toast } from "@/lib/feedback/Toast/useToast";
 
 // Async: the chip shows only once the pack catalog arrives, so the header chunk does not carry its setup code.
@@ -700,6 +702,7 @@ export default defineComponent({
   emits: [
     "update:selectedOrg",
     "updateOrganization",
+    "warmUpAssistant",
     "goToHome",
     "goToAbout",
     "openSlack",
@@ -714,15 +717,12 @@ export default defineComponent({
   ],
   setup(props, { emit }) {
     // Home imports the same pack code even when the chip is off, so fetch it once the first screen is idle and a Home click does not wait.
+    let cancelChipWarmUp: (() => void) | undefined;
     onMounted(() => {
       if (navigator.connection?.saveData) return;
-      const warm = () => void loadStarterPackChip().catch(() => {});
-      if (typeof window.requestIdleCallback === "function") {
-        window.requestIdleCallback(warm, { timeout: 3000 });
-      } else {
-        setTimeout(warm, 1500);
-      }
+      cancelChipWarmUp = whenPageQuiet(() => void loadStarterPackChip().catch(() => {}));
     });
+    onBeforeUnmount(() => cancelChipWarmUp?.());
     const securityAccess = useSecurityAccess();
     const { t } = useI18nTyped();
     const { featureName } = useFeatureNames();
