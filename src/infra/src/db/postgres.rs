@@ -88,6 +88,8 @@ fn connect(readonly: bool, ddl: bool) -> Pool<Postgres> {
     let acquire_timeout = zero_or(cfg.limit.sql_db_connections_acquire_timeout, 30);
     let idle_timeout = zero_or(cfg.limit.sql_db_connections_idle_timeout, 600);
     let max_lifetime = zero_or(cfg.limit.sql_db_connections_max_lifetime, 1800);
+    let tcp_timeout = Duration::from_secs(cfg.limit.sql_db_connections_tcp_timeout);
+    let port = db_opts.get_port();
 
     PgPoolOptions::new()
         .min_connections(cfg.limit.sql_db_connections_min)
@@ -95,7 +97,57 @@ fn connect(readonly: bool, ddl: bool) -> Pool<Postgres> {
         .acquire_timeout(Duration::from_secs(acquire_timeout))
         .idle_timeout(Some(Duration::from_secs(idle_timeout)))
         .max_lifetime(Some(Duration::from_secs(max_lifetime)))
+        .after_connect(move |_, _| {
+            Box::pin(async move {
+                if !tcp_timeout.is_zero()
+                    && let Err(e) = set_tcp_timeout(port, tcp_timeout)
+                {
+                    log::warn!("[POSTGRES] failed to set the TCP timeout: {e}");
+                }
+                Ok(())
+            })
+        })
         .connect_lazy_with(db_opts)
+}
+
+/// Make the kernel close connections to `port` when the server stops answering for `timeout`.
+///
+/// sqlx puts no limit on a running query or on the ping when a connection returns to the pool.
+/// After a failover where the old server goes silent, those connections would hold their pool slots
+/// for many minutes or forever. sqlx does not expose its socket, so look it up among our own
+/// descriptors.
+#[cfg(target_os = "linux")]
+fn set_tcp_timeout(port: u16, timeout: Duration) -> std::io::Result<()> {
+    use std::os::fd::BorrowedFd;
+
+    let second = Duration::from_secs(1);
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time((timeout / 2).max(second))
+        .with_interval((timeout / 6).max(second))
+        .with_retries(3);
+    for entry in std::fs::read_dir("/proc/self/fd")? {
+        let Some(fd) = entry?.file_name().to_str().and_then(|v| v.parse().ok()) else {
+            continue;
+        };
+        // SAFETY: the descriptor is only read and given socket options. If it is closed or reused
+        // meanwhile, the call fails or sets the same options on another socket.
+        let fd = unsafe { BorrowedFd::borrow_raw(fd) };
+        let socket = socket2::SockRef::from(&fd);
+        let peer = socket.peer_addr().ok().and_then(|v| v.as_socket());
+        if peer.is_some_and(|v| v.port() == port)
+            && let Err(e) = socket
+                .set_tcp_keepalive(&keepalive)
+                .and_then(|_| socket.set_tcp_user_timeout(Some(timeout)))
+        {
+            log::debug!("[POSTGRES] skipped a socket while setting the TCP timeout: {e}");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn set_tcp_timeout(_port: u16, _timeout: Duration) -> std::io::Result<()> {
+    Ok(())
 }
 
 async fn cache_indices() -> HashSet<DBIndex> {
@@ -961,6 +1013,26 @@ fn push_key2_filter(sql: &mut String, params: &mut Vec<String>, key2: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_set_tcp_timeout_only_on_connections_to_the_server() {
+        use std::net::{TcpListener, TcpStream};
+
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let other = TcpListener::bind("127.0.0.1:0").unwrap();
+        let to_server = TcpStream::connect(server.local_addr().unwrap()).unwrap();
+        let to_other = TcpStream::connect(other.local_addr().unwrap()).unwrap();
+
+        let timeout = Duration::from_secs(30);
+        set_tcp_timeout(server.local_addr().unwrap().port(), timeout).unwrap();
+
+        let socket = socket2::SockRef::from(&to_server);
+        assert!(socket.keepalive().unwrap());
+        assert_eq!(socket.tcp_keepalive_time().unwrap(), timeout / 2);
+        assert_eq!(socket.tcp_user_timeout().unwrap(), Some(timeout));
+        assert!(!socket2::SockRef::from(&to_other).keepalive().unwrap());
+    }
 
     #[test]
     fn test_watched_prefix_delete_emits_the_rows_it_returns() {

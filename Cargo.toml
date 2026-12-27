@@ -589,6 +589,7 @@ sha2 = "0.10"
 sha256 = "1.6"
 snafu = "0.9"
 snap = "1"
+socket2 = { version = "0.6", features = ["all"] }
 sqlx = { version = "0.8.6", features = [
     "runtime-tokio",
     "tls-rustls-aws-lc-rs",

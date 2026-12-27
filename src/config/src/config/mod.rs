@@ -3525,6 +3525,12 @@ pub struct Limit {
     )]
     pub sql_db_connections_max_lifetime: u64,
     #[env_config(
+        name = "ZO_META_CONNECTION_POOL_TCP_TIMEOUT",
+        default = 30,
+        help = "Seconds after which a PostgreSQL connection is closed when the server stops answering, for example after a failover. 0 disables it. Linux only."
+    )]
+    pub sql_db_connections_tcp_timeout: u64,
+    #[env_config(
         name = "ZO_META_TRANSACTION_RETRIES",
         default = 3,
         help = "max time of transaction will retry"
