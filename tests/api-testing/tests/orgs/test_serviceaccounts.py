@@ -231,8 +231,7 @@ def test_created_service_account_appears_in_list_with_service_account_role(
     """A new account is listed and carries the service_account role."""
     email, token = sa_factory()
     assert _as(client, email, token).get("users").status_code == HTTPStatus.OK
-    listed = _listed(client, email)
-    assert listed is not None, f"{email} missing from list"
+    listed = _wait_until_listed(client, email)
     assert listed["role"] == "service_account", listed
 
 
@@ -289,7 +288,7 @@ def test_delete_already_removed_service_account_returns_404(client: OpenObserveC
 def test_service_account_email_with_plus_and_dot_roundtrips(client: OpenObserveClient, sa_factory):
     """An email containing + and . can be created and deleted (+ is URL-encoded)."""
     email, _ = sa_factory(f"a+b.{unique_email('x').split('@')[0]}@sa.internal")
-    assert _listed(client, email) is not None
+    _wait_until_listed(client, email)
     resp = client.delete(f"service_accounts/{_enc(email)}")
     assert resp.status_code == HTTPStatus.OK, resp.text
     assert _listed(client, email) is None
@@ -305,7 +304,7 @@ def test_service_account_cannot_create_or_delete_service_accounts(
         assert resp.status_code == HTTPStatus.FORBIDDEN, f"create: {resp.status_code} {resp.text}"
         resp = service_account_client.delete(f"service_accounts/{_enc(victim)}")
         assert resp.status_code == HTTPStatus.FORBIDDEN, f"delete: {resp.status_code} {resp.text}"
-    assert _listed(client, victim) is not None
+    _wait_until_listed(client, victim)
 
 
 def test_service_account_cannot_rotate_another_accounts_token(
@@ -347,7 +346,6 @@ def test_create_with_names_omitted_is_accepted(client: OpenObserveClient, sa_fac
     """Omitted names are accepted (200) and stored as empty strings."""
     body = build(unique_email("sa"))
     email, _ = sa_factory(body["email"], body=body)
-    listed = _listed(client, email)
-    assert listed is not None, f"{email} missing from list"
+    listed = _wait_until_listed(client, email)
     assert listed["first_name"] == body.get("first_name", ""), listed["first_name"][:50]
     assert listed["last_name"] == body.get("last_name", ""), listed["last_name"][:50]
