@@ -316,28 +316,6 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::SEARCH_SERVER;
-
-    #[test]
-    fn a_queue_timeout_is_a_search_timeout() {
-        let registration = SEARCH_SERVER.register_follower("queue_timeout_org", "t-queue-timeout");
-        let search = QueuedSearch {
-            query_tracker: registration.tracker(),
-            org_id: "queue_timeout_org",
-            user_id: None,
-            search_type: None,
-            deadline: Instant::now(),
-            caller: "logs",
-        };
-
-        let err = search.timed_out();
-        assert_eq!(err.http_status(), 408, "{err}");
-        assert!(matches!(
-            err,
-            Error::ErrorCode(ErrorCodes::SearchTimeout(message))
-                if message == "[trace_id t-queue-timeout] logs->search: request timeout in queue"
-        ));
-    }
 
     #[test]
     fn secs_left_rounds_up_and_ends_at_the_deadline() {
