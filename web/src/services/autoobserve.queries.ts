@@ -43,6 +43,8 @@ export const autoobserveCoverageQuery = (org: string, view: AutoObserveCoverageV
     queryKey: autoobserveKeys.coverage(org, view),
     queryFn: async (): Promise<AutoObserveCoverage> => (await autoobserve.coverage(org, view)).data,
     staleTime: LIVE_STALE_TIME,
+    // Megabytes of rows no view mutates, so deep reactive proxies over them only cost time.
+    shallow: true,
   });
 
 // One page of proposed suggestions in the panel's rank order; total counts every proposed one.

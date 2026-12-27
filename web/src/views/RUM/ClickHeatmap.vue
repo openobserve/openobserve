@@ -228,7 +228,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OToggleGroup>
             <span class="sr-only" data-test="rum-heatmap-mode-hint">{{ modeHint }}</span>
             <div
-              class="border-border-default bg-surface-base rounded-default flex shrink-0 items-center gap-3 border px-3 py-1.5"
+              class="border-border-default bg-surface-base rounded-default flex shrink-0 items-center gap-3 border px-3 py-1.5 max-md:max-w-full max-md:shrink max-md:flex-wrap"
               data-test="rum-heatmap-view-options"
             >
               <div

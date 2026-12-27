@@ -310,7 +310,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <!-- Key by INDEX to match the index-based field names — see the
                          price-row comment below for why a stable-id key breaks binding. -->
                     <div v-for="(win, winIdx) in tierWindows(tier)" :key="winIdx" class="py-0.5">
-                      <div class="flex flex-nowrap items-end gap-2">
+                      <div class="flex flex-nowrap items-end gap-2 max-md:flex-wrap">
                         <div class="w-35 shrink-0">
                           <OFormTime
                             :name="`tiers[${idx}].utc_windows[${winIdx}].start`"

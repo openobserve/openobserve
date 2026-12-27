@@ -28,9 +28,10 @@ import {
 } from "../targets/baseline";
 import { draftThreshold, measuredThreshold, usableThreshold } from "../targets/thresholds";
 import { loadOwnedAlerts, notifyOf, teamOf } from "../targets/ownership";
-import { checkScopeMatch, scopeIdOf, type ScopeMatch } from "../targets/scopeMatch";
+import { checkScopeMatch, knownRate, scopeIdOf, type ScopeMatch } from "../targets/scopeMatch";
 import destinationService from "@/services/alert_destination";
-import streamService from "@/services/stream";
+import { queryClient } from "@/composables/query/queryClient";
+import { streamSchemaQuery } from "@/services/stream.queries";
 import { findExisting, loadExistingAlerts, type ExistingAlert } from "./existingAlerts";
 import {
   SERVICE_FIELDS,
@@ -91,6 +92,8 @@ export type StreamTypes = Record<string, Record<string, string>>;
 export interface StreamFields {
   names: string[];
   types: Record<string, string>;
+  /** The stream stats' first row in microseconds; absent before the stats count any. */
+  firstAt?: number;
 }
 
 export interface BulkRow {
@@ -292,12 +295,6 @@ interface RowContext {
 export const waiting = (block: RowBlock | null): boolean =>
   block?.code === "checking" || block?.code === "measuring";
 
-/** A no-data row's Usually is the service's traffic; errors and latency measure theirs when the list opens. */
-export const usuallyFor = (
-  kind: BulkKind,
-  trafficPerHour: number | null | undefined,
-): number | null => (kind === "no_data" ? (trafficPerHour ?? null) : null);
-
 // A failed read says nothing about the row, so a batched opener offers it again.
 const lookupFailed = (row: ReviewRow): boolean =>
   row.block?.code === "existsFailed" || row.block?.code === "schemaFailed";
@@ -466,10 +463,17 @@ export const reviewRowsOf = (
     matches?: ScopeMatches;
     /** Left out, nothing is checked; the review always passes it. */
     existing?: ExistingCheck;
+    /** A no-data row's own complete rows an hour; with none counted the row shows no Usually. */
+    rate?: (scope: ServiceScope) => number | undefined;
   },
 ): ReviewRow[] =>
   request.rows.map((given) => {
-    const row = ctx.owned?.[given.key] ? { ...given, ...ctx.owned[given.key] } : given;
+    const owned = ctx.owned?.[given.key] ? { ...given, ...ctx.owned[given.key] } : given;
+    const usually =
+      ctx.rate && (owned.kind ?? request.kind) === "no_data" && !isSource(owned.scope)
+        ? (ctx.rate(owned.scope) ?? null)
+        : undefined;
+    const row = usually === undefined ? owned : { ...owned, usually };
     const scope = row.scope;
     const named = row.team && row.team.source === "folder";
     const override = ctx.overrides[row.key];
@@ -635,6 +639,7 @@ const reviewRows = computed(() =>
         owned: state.owned,
         matches: state.matches ?? undefined,
         existing: state.existing,
+        rate: (scope) => knownRate(state.org, scope),
       })
     : [],
 );
@@ -704,13 +709,15 @@ export const readStreamFields = async (
   stream: { type: string; name: string },
 ): Promise<StreamFields | null> => {
   try {
-    const res = await streamService.schema(org, stream.name, stream.type, {
-      silentForbidden: true,
-    });
-    const fields: any[] = res.data?.schema ?? [];
+    // The shared schema cache dedupes reads in flight and serves other pages' reads of the same stream.
+    const data = await queryClient.fetchQuery(
+      streamSchemaQuery(org, stream.name, stream.type, { silentForbidden: true }),
+    );
+    const fields: any[] = data?.schema ?? [];
     return {
       names: fields.map((f) => String(f.name)),
       types: Object.fromEntries(fields.map((f) => [String(f.name), String(f.type ?? "")])),
+      firstAt: Number(data?.stats?.doc_time_min) || undefined,
     };
   } catch {
     return null;

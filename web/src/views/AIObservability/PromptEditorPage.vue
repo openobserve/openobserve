@@ -18,9 +18,11 @@
       bleed
       data-test="prompt-editor-page"
     >
-      <div class="flex min-h-0 flex-1 gap-0 overflow-hidden max-[68.75rem]:flex-col">
+      <div
+        class="flex min-h-0 flex-1 gap-0 overflow-hidden max-[68.75rem]:flex-col max-[68.75rem]:overflow-y-auto @max-4xl/page:flex-col @max-4xl/page:overflow-y-auto max-[68.75rem]:[&>*]:flex-none max-[68.75rem]:[&>*]:overflow-visible @max-4xl/page:[&>*]:flex-none @max-4xl/page:[&>*]:overflow-visible"
+      >
         <div
-          class="flex min-h-0 min-w-0 flex-[6.5] flex-col gap-2 overflow-auto p-2 max-[68.75rem]:flex-[1_1_auto]"
+          class="flex min-h-0 min-w-0 flex-[6.5] flex-col gap-2 overflow-auto p-2 max-[68.75rem]:flex-[1_1_auto] @max-4xl/page:flex-[1_1_auto]"
           :inert="isLoadingPrompt || undefined"
           :aria-busy="isLoadingPrompt ? 'true' : undefined"
           data-test="prompt-editor-form-body"
@@ -211,7 +213,7 @@
         </div>
 
         <aside
-          class="border-border-default min-w-0 flex-[3.5] overflow-auto border-s p-3 max-[68.75rem]:border-s-0 max-[68.75rem]:border-t"
+          class="border-border-default min-w-0 flex-[3.5] overflow-auto border-s p-3 max-[68.75rem]:border-s-0 max-[68.75rem]:border-t @max-4xl/page:border-s-0 @max-4xl/page:border-t"
           data-test="prompt-editor-rail"
         >
           <section class="border-dialog-header-border rounded-default border px-4 py-3.5">
@@ -258,7 +260,7 @@
       </div>
 
       <footer
-        class="bg-surface-base border-border-default sticky bottom-0 z-1 flex shrink-0 items-center justify-end gap-2 border-t px-5.5 py-3"
+        class="bg-surface-base border-border-default sticky bottom-0 z-1 flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-5.5 py-3"
       >
         <OButton
           v-if="playgroundAvailable"

@@ -15,13 +15,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="col-auto" data-test="dashboard-panel-searchbar">
+  <div class="@container/querybar col-auto" data-test="dashboard-panel-searchbar">
     <div
-      class="sql-bar bg-section-header-bg border-border-default flex h-10 flex-row items-center justify-between gap-x-3 border-t border-b max-md:h-auto max-md:flex-wrap max-md:gap-y-1 max-md:px-2 max-md:py-1"
+      class="sql-bar bg-section-header-bg border-border-default flex h-10 flex-row items-center justify-between gap-x-3 border-t border-b max-md:h-auto max-md:flex-wrap max-md:gap-y-1 max-md:px-2 max-md:py-1 @max-lg/querybar:h-auto @max-lg/querybar:flex-wrap @max-lg/querybar:gap-y-1 @max-lg/querybar:px-2 @max-lg/querybar:py-1"
       @click.stop
     >
       <div
-        class="flex min-w-0 flex-1 flex-row items-center self-stretch max-md:basis-full"
+        class="flex min-w-0 flex-1 flex-row items-center self-stretch max-md:basis-full @max-lg/querybar:basis-full"
         data-test="dashboard-query-data"
       >
         <!-- -mt-0.75 cancels OTabs' inner pt-0.75 so the tabs sit centred
@@ -175,7 +175,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="dashboard-panel-query-tab-add-formula"
           icon-left="functions"
         >
-          <span class="max-md:hidden">{{ t("dashboard.addFormula") }}</span>
+          <span class="max-md:hidden @max-lg/querybar:hidden">{{ t("dashboard.addFormula") }}</span>
         </OButton>
         <OTooltip v-if="promqlMode" :content="t('dashboard.addFormula')" :disabled="!isMobile" />
         <!-- Warning for restricted chart types with multiple queries.
@@ -189,7 +189,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ multiQueryWarning }}
         </OTag>
       </div>
-      <div class="flex shrink-0 items-center gap-3 max-md:max-w-full max-md:flex-wrap">
+      <div
+        class="flex shrink-0 items-center gap-3 max-md:max-w-full max-md:flex-wrap @max-lg/querybar:max-w-full @max-lg/querybar:flex-wrap"
+      >
         <OSwitch
           data-test="logs-search-bar-show-query-toggle-btn"
           v-model="dashboardPanelData.layout.vrlFunctionToggle"
@@ -255,11 +257,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="h-full w-full"
             after-class="overflow-clip!"
             v-model="splitterModel"
+            :horizontal="isMobile"
             :disable="promqlMode || !dashboardPanelData.layout.vrlFunctionToggle"
             :limits="[30, promqlMode || !dashboardPanelData.layout.vrlFunctionToggle ? 100 : 70]"
           >
             <template #separator>
-              <div class="bg-border-default h-full w-1 transition-colors hover:bg-[orange]"></div>
+              <div
+                class="bg-border-default transition-colors hover:bg-[orange]"
+                :class="isMobile ? 'h-1 w-full' : 'h-full w-1'"
+              ></div>
             </template>
             <template #before>
               <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- handles recent-query shortcut keys bubbling from the editor inside -->

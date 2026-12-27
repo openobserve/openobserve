@@ -155,7 +155,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import { ref, onMounted, watch, computed } from "vue";
 import type { Ref } from "vue";
-import useBreakpoint from "@/composables/useBreakpoint";
+import useNarrowPage from "@/composables/useNarrowPage";
 import { VueFlow, useVueFlow } from "@vue-flow/core";
 import type { VueFlowStore } from "@vue-flow/core";
 import { ControlButton } from "@vue-flow/controls";
@@ -279,14 +279,11 @@ export default {
     onMounted(async () => {
       setTimeout(fitToNodes, 100);
     });
-    // < lg a loaded pipeline (a new object, not a node pushed by the user) re-fits: desktop-saved coordinates land off-screen.
-    const { lgUp } = useBreakpoint();
-    watch(
-      () => pipelineObj.currentSelectedPipeline,
-      (pipeline) => {
-        if (!lgUp.value && pipeline?.nodes?.length) setTimeout(fitToNodes, 100);
-      },
-    );
+    // On a narrow page a loaded pipeline (a new object, not a node pushed by the user) re-fits: its saved coordinates land off-screen.
+    const narrowPage = useNarrowPage();
+    watch([() => pipelineObj.currentSelectedPipeline, narrowPage], ([pipeline, narrow]) => {
+      if (narrow && pipeline?.nodes?.length) setTimeout(fitToNodes, 100);
+    });
 
     function resetTransform() {
       setViewport({ x: 0, y: 0, zoom: 1 });

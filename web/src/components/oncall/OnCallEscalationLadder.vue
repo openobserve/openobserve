@@ -38,6 +38,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :key="group.key"
         :variant="group.variant"
         size="xs"
+        class="max-w-full"
         :data-test="`oncall-ladder-priority-${group.key}`"
         @click="emit('update:selected', group.selects)"
       >
@@ -47,7 +48,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :label="group.label"
           size="xs"
         />
-        <span class="text-2xs ms-1.5" :class="group.summaryTone">{{ group.summary }}</span>
+        <OTruncatedText class="text-2xs ms-1.5" :class="group.summaryTone">{{
+          group.summary
+        }}</OTruncatedText>
       </OButton>
     </span>
 
@@ -154,7 +157,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </span>
             <OText
               variant="meta"
-              class="w-24 shrink-0"
+              class="w-24 shrink-0 max-md:w-16"
               :data-test="`oncall-ladder-rung-time-${group.firstMicros}`"
             >
               {{ delayLabel(group.firstMicros) }}
@@ -177,7 +180,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <span
                   v-for="one in seatedPeople(group.rung)"
                   :key="one.email"
-                  class="flex min-w-0 items-center gap-1.5"
+                  class="flex min-w-0 items-center gap-1.5 max-md:flex-wrap"
                   :data-test="`oncall-ladder-person-${group.firstMicros}-${one.email}`"
                 >
                   <OAvatar :value="one.email" :name="nameOf(one.email)" />
@@ -297,6 +300,7 @@ import OAvatar from "@/lib/core/Avatar/OAvatar.vue";
 import OAvatarGroup from "@/lib/core/Avatar/OAvatarGroup.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import OnCallChannelIcons from "./OnCallChannelIcons.vue";
 import OnCallPersonName from "./OnCallPersonName.vue";

@@ -88,6 +88,13 @@ vi.mock("@/composables/rum/useCorrelatedTracesStream", () => ({
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
+const page = vi.hoisted(() => ({ width: 0 }));
+// The real one retries on animation frames until the app's <main> exists, and the timer counts here would see them.
+vi.mock("@/composables/useMainWidth", async () => {
+  const { computed } = await import("vue");
+  return { useMainWidth: () => computed(() => page.width) };
+});
+
 const heatmapOpen = vi.hoisted(() => vi.fn());
 vi.mock("@/composables/rum/useSessionHeatmap", async () => {
   const { ref } = await import("vue");
@@ -1199,6 +1206,24 @@ function resetStreaming(responder: (sql: string, from: number) => any) {
   streaming.responder = responder;
   streaming.cancel?.mockClear();
 }
+
+describe("SessionViewer.vue — where the session facts show", () => {
+  afterEach(() => {
+    page.width = 0;
+  });
+
+  it.each([
+    { width: 1300, inHeader: true },
+    { width: 880, inHeader: false },
+  ])("a $width px page keeps the facts in the header: $inHeader", async ({ width, inHeader }) => {
+    page.width = width;
+    const wrapper = await mountLoaded();
+    const facts = wrapper.findAll('[data-test="session-viewer-subtitle"]');
+    expect(facts).toHaveLength(1);
+    expect(facts[0].element.closest("header") !== null).toBe(inHeader);
+    wrapper.unmount();
+  });
+});
 
 describe("SessionViewer.vue — session user label", () => {
   afterEach(() => {

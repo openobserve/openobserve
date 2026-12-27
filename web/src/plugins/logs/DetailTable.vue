@@ -628,7 +628,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="px-page-edge bg-dialog-bg sticky bottom-0 z-10 py-4"
     >
       <div class="flex flex-nowrap items-center justify-between max-md:flex-wrap max-md:gap-2">
-        <div class="w-1/12 max-md:w-auto">
+        <div class="w-1/12 max-lg:w-auto">
           <OButton
             data-test="log-detail-previous-detail-btn"
             variant="outline"
@@ -656,7 +656,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           "
           class="flex items-center gap-2 max-md:order-last max-md:basis-full max-md:justify-center"
         >
-          <label :for="recordSizeId" class="font-bold whitespace-nowrap">{{
+          <label :for="recordSizeId" class="font-bold whitespace-nowrap max-md:sr-only">{{
             t("common.noOfRecords")
           }}</label>
           <OSelect
@@ -728,6 +728,8 @@ import { getImageURL } from "../../utils/zincutils";
 import EqualIcon from "@/components/icons/EqualIcon.vue";
 import NotEqualIcon from "@/components/icons/NotEqualIcon.vue";
 import { timestampToTimezoneDate } from "@/utils/timezone";
+import useBreakpoint from "@/composables/useBreakpoint";
+import { useMainWidth } from "@/composables/useMainWidth";
 import JsonPreview from "./JsonPreview.vue";
 import O2AIContextAddBtn from "@/components/common/O2AIContextAddBtn.vue";
 import LogsHighLighting from "@/components/logs/LogsHighLighting.vue";
@@ -812,6 +814,8 @@ const defaultValue: any = () => {
     data: {},
   };
 };
+
+const WIDE_VALUES_MIN_PAGE_PX = 1100;
 
 export default defineComponent({
   name: "SearchDetail",
@@ -1179,13 +1183,19 @@ export default defineComponent({
     });
 
     // Table columns
-    const tableColumns = [
+    const { isMobile, lgUp } = useBreakpoint();
+    const mainWidthPx = useMainWidth();
+    // A narrow drawer fits the values beside the names instead of scrolling to them.
+    const fitValues = computed(
+      () => !lgUp.value || (mainWidthPx.value > 0 && mainWidthPx.value < WIDE_VALUES_MIN_PAGE_PX),
+    );
+    const tableColumns = computed(() => [
       {
         id: "field",
         header: t("search.sourceName"),
         accessorKey: "field",
         sortable: false,
-        size: 220,
+        size: isMobile.value ? 120 : 220,
         meta: { align: "left" as const },
       },
       {
@@ -1193,10 +1203,10 @@ export default defineComponent({
         header: t("search.sourceValue"),
         accessorKey: "value",
         sortable: false,
-        size: 1200,
-        meta: { align: "left" as const },
+        size: fitValues.value ? 150 : 1200,
+        meta: { align: "left" as const, autoWidth: fitValues.value },
       },
-    ];
+    ]);
 
     // Transform rowData object into array of rows
     const detailSearchQuery = ref("");

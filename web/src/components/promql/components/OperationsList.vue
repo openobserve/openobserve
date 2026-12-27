@@ -62,7 +62,9 @@
                   class="operations-list-dropdown p-3"
                   :data-test="`promql-operation-${index}-menu`"
                 >
-                  <div class="w-86 [&_.o-input-label]:text-xs [&_.o-input-label]:font-normal">
+                  <div
+                    class="w-86 max-w-full [&_.o-input-label]:text-xs [&_.o-input-label]:font-normal"
+                  >
                     <div class="font-medium">
                       {{ getStepSpec(element.id)?.name || element.id }}
                     </div>

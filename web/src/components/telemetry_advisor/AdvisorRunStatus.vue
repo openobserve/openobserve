@@ -17,13 +17,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div
     v-if="notices.length"
-    class="flex flex-col gap-2 px-4 pt-3"
+    class="max-md:px-page-edge flex flex-col gap-2 px-4 pt-3"
     data-test="telemetry-advisor-run-status"
   >
     <OBanner
       v-for="notice in notices"
       :key="notice.id"
       :variant="notice.variant"
+      :text-size="isMobile ? 'small' : undefined"
       dense
       :data-test="`telemetry-advisor-notice-${notice.id}`"
     >
@@ -37,6 +38,7 @@ import { computed } from "vue";
 import { useStore } from "vuex";
 import { useQuery } from "@tanstack/vue-query";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { advisorSummaryQuery } from "@/services/telemetry_advisor.queries";
@@ -44,6 +46,7 @@ import { runNotices } from "./advisorStatus";
 
 const { t } = useI18nTyped();
 const store = useStore();
+const { isMobile } = useBreakpoint();
 const orgId = useOrgId();
 const summaryQuery = useQuery(() =>
   Object.assign(advisorSummaryQuery(orgId.value), { enabled: !!orgId.value }),
