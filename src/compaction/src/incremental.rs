@@ -63,10 +63,10 @@ pub async fn incr_pending_file(
     min_ts: i64,
 ) {
     let cfg = get_config();
+    // the last ingester still uploads while it stops, and then none is online
     let ingester_num = get_cached_online_ingester_nodes()
         .await
-        .map(|nodes| nodes.len())
-        .unwrap_or(1);
+        .map_or(1, |nodes| nodes.len().max(1));
     // must wait for at least 3 times of needed files
     let threshold =
         (cfg.compact.max_file_size / cfg.limit.max_file_size_in_memory / ingester_num).max(1) * 3;

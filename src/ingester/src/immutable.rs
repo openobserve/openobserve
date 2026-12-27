@@ -299,18 +299,30 @@ pub(crate) async fn persist(tx: mpsc::Sender<PathBuf>) -> Result<()> {
     }
     drop(r);
     for path in paths {
-        // check if the file is processing
-        if PROCESSING_TABLES.read().await.contains(&path) {
+        // claimed before the send, so that [persist_all] never writes the same table
+        if !PROCESSING_TABLES.write().await.insert(path.clone()) {
             continue;
         }
-        tx.send(path.clone()).await.context(TokioMpscSendSnafu)?;
-        PROCESSING_TABLES.write().await.insert(path);
+        tx.send(path).await.context(TokioMpscSendSnafu)?;
     }
 
     IMMUTABLES.write().await.shrink_to_fit();
     PROCESSING_TABLES.write().await.shrink_to_fit();
 
     Ok(())
+}
+
+/// Writes every immutable memtable to files now, except those the persist job has in hand.
+/// Returns the first error, but only after it tried every table.
+pub async fn persist_all() -> Result<()> {
+    let paths: Vec<PathBuf> = IMMUTABLES.read().await.keys().cloned().collect();
+    let mut result = Ok(());
+    for path in paths {
+        if PROCESSING_TABLES.write().await.insert(path.clone()) {
+            result = result.and(persist_table(0, path).await);
+        }
+    }
+    result
 }
 
 pub(crate) async fn persist_table(idx: usize, path: PathBuf) -> Result<()> {

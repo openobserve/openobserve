@@ -21,6 +21,7 @@ use config::{
     ider,
     meta::stream::StreamType,
 };
+use tokio::sync::Notify;
 
 pub mod broadcast;
 pub mod pack;
@@ -31,6 +32,16 @@ pub(crate) const EMPTY_DIR_GRACE_SECS: u64 = 3600;
 
 /// Pause between two upload rounds in drain mode.
 const DRAIN_PUSH_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Caps how long a shutdown waits for object storage that does not answer.
+const FINISH_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// First pause between two checks of what [finish_drain] still has to upload; it doubles up to
+/// [DRAIN_PUSH_INTERVAL], so that failing uploads are not retried in a tight loop.
+const FINISH_DRAIN_POLL: Duration = Duration::from_millis(20);
+
+/// Ends the pause between two upload rounds early.
+static START_ROUND: Notify = Notify::const_new();
 
 pub async fn run() -> Result<(), anyhow::Error> {
     if !LOCAL_NODE.is_ingester() {
@@ -48,6 +59,26 @@ pub async fn run() -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+/// Uploads the rows a shutdown wrote to the WAL of a draining node, whose volume may be deleted.
+/// Does nothing without a drain: the next start replays the WAL.
+pub async fn finish_drain() {
+    if !is_draining() {
+        return;
+    }
+    let upload = upload_pending_data();
+    if tokio::time::timeout(FINISH_DRAIN_TIMEOUT, upload)
+        .await
+        .is_ok()
+    {
+        log::info!("[INGESTER:JOB] Drain finished, the ingester WAL is uploaded");
+    } else {
+        log::error!(
+            "[INGESTER:JOB] Drain not finished within {}s, the rest of the WAL stays on disk",
+            FINISH_DRAIN_TIMEOUT.as_secs()
+        );
+    }
+}
+
 /// Whether the node is being emptied, so every file is uploaded whatever its size and age.
 fn is_draining() -> bool {
     #[cfg(feature = "enterprise")]
@@ -60,20 +91,40 @@ fn is_draining() -> bool {
 /// Waits for the next upload round; false means the upload jobs must stop.
 /// A drain never stops them: rows can still arrive, and the node can be enabled again.
 async fn wait_next_round() -> bool {
-    if !is_draining() {
-        if is_offline() {
-            return false;
+    let pause = if is_draining() {
+        // rows that arrived after the drain started would stay in memory until the file age limit
+        if let Err(e) = ingester::rotate_non_empty().await {
+            log::error!("[INGESTER:JOB] Error rotating memtables while draining: {e}");
         }
-        let interval = config::get_config().limit.file_push_interval;
-        tokio::time::sleep(Duration::from_secs(interval)).await;
-        return true;
+        DRAIN_PUSH_INTERVAL
+    } else if is_offline() {
+        return false;
+    } else {
+        Duration::from_secs(config::get_config().limit.file_push_interval)
+    };
+    tokio::select! {
+        () = tokio::time::sleep(pause) => {}
+        () = START_ROUND.notified() => {}
     }
-    // rows that arrived after the drain started would stay in memory until the file age limit
-    if let Err(e) = ingester::rotate_non_empty().await {
-        log::error!("[INGESTER:JOB] Error rotating memtables while draining: {e}");
-    }
-    tokio::time::sleep(DRAIN_PUSH_INTERVAL).await;
     true
+}
+
+/// Uploads until nothing is left; the caller bounds the time.
+async fn upload_pending_data() {
+    let mut pause = FINISH_DRAIN_POLL;
+    loop {
+        match ingester::pending_data().await {
+            Ok(pending) if pending.is_empty() => return,
+            Ok(_) => {}
+            Err(e) => log::error!("[INGESTER:JOB] Error reading what is left to upload: {e}"),
+        }
+        if let Err(e) = ingester::persist_all().await {
+            log::error!("[INGESTER:JOB] Error persisting memtables while stopping: {e}");
+        }
+        START_ROUND.notify_waiters();
+        tokio::time::sleep(pause).await;
+        pause = (pause * 2).min(DRAIN_PUSH_INTERVAL);
+    }
 }
 
 async fn clean_empty_dirs() -> Result<(), anyhow::Error> {

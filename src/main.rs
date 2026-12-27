@@ -323,6 +323,7 @@ async fn run() -> Result<(), anyhow::Error> {
             }
             // flush compact offset cache to disk disk
             _ = db::compact::files::sync_cache_to_db().await;
+            job::files::finish_drain().await;
 
             // the NATS connection task lives on this runtime, so leave before it is dropped
             if let Err(e) = cluster::leave().await {
