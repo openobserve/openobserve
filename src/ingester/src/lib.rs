@@ -303,6 +303,13 @@ pub async fn pending_data() -> errors::Result<PendingData> {
     })
 }
 
+/// Counts the files with rows that a remote pipeline destination does not have yet.
+/// The saved send positions decide, since a sent file stays on disk until its writer rotates.
+pub async fn pending_remote_files() -> errors::Result<usize> {
+    let dir = PathBuf::from(&config::get_config().pipeline.remote_stream_wal_dir);
+    wal::count_unsent_files(dir).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

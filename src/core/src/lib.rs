@@ -39,6 +39,8 @@ pub mod datadog;
 pub mod db_monitoring;
 #[cfg(feature = "enterprise")]
 pub mod downtimes;
+#[cfg(feature = "enterprise")]
+pub mod drain;
 use ::common;
 use ::db;
 pub mod error_suggest;

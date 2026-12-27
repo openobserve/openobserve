@@ -2424,7 +2424,7 @@ pub async fn enable_node(
                     return MetaHttpResponse::internal_error(e);
                 }
                 // Set draining flag to trigger immediate S3 upload after flush memory to disk
-                o2_enterprise::enterprise::drain::set_draining(true);
+                openobserve_core::drain::set_draining(true);
                 log::info!("[NODE] Ingester flushed successfully, S3 upload will be prioritized");
             }
         }
@@ -2433,7 +2433,7 @@ pub async fn enable_node(
         {
             // Re-enabling the node
             if LOCAL_NODE.is_ingester() {
-                o2_enterprise::enterprise::drain::set_draining(false);
+                openobserve_core::drain::set_draining(false);
             }
         }
     }
@@ -2459,7 +2459,7 @@ pub async fn flush_node() -> Response {
 
 #[cfg(feature = "enterprise")]
 pub async fn drain_status() -> Response {
-    match o2_enterprise::enterprise::drain::get_drain_status(LOCAL_NODE.is_ingester()).await {
+    match openobserve_core::drain::get_drain_status(LOCAL_NODE.is_ingester()).await {
         Ok(status) => MetaHttpResponse::json(status),
         Err(e) => MetaHttpResponse::internal_error(e),
     }
