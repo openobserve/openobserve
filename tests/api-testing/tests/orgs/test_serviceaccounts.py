@@ -212,6 +212,15 @@ def _wait_until_listed(client: OpenObserveClient, email: str) -> dict:
     return account
 
 
+def _wait_until_not_listed(client: OpenObserveClient, email: str) -> None:
+    deadline = time.monotonic() + SA_LIST_POLL_TIMEOUT_S
+    account = _listed(client, email)
+    while account is not None and time.monotonic() < deadline:
+        time.sleep(0.5)
+        account = _listed(client, email)
+    assert account is None, f"{email} still listed {SA_LIST_POLL_TIMEOUT_S}s after delete: {account}"
+
+
 def _wait_until_unauthorized(sa: OpenObserveClient, path: str) -> int:
     deadline = time.monotonic() + SA_LOCKOUT_POLL_TIMEOUT_S
     status = sa.get(path).status_code
@@ -256,10 +265,11 @@ def test_create_duplicate_email_returns_400(client: OpenObserveClient, sa_factor
 def test_delete_service_account_removes_it_from_list(client: OpenObserveClient, sa_factory):
     """DELETE returns 200 and the account disappears from the list."""
     email, _ = sa_factory()
+    _wait_until_listed(client, email)
     resp = client.delete(f"service_accounts/{_enc(email)}")
     assert resp.status_code == HTTPStatus.OK, resp.text
     assert resp.json()["message"] == "User removed from organization"
-    assert _listed(client, email) is None
+    _wait_until_not_listed(client, email)
 
 
 def test_deleted_service_account_credentials_are_rejected(client: OpenObserveClient, sa_factory):
@@ -291,7 +301,7 @@ def test_service_account_email_with_plus_and_dot_roundtrips(client: OpenObserveC
     _wait_until_listed(client, email)
     resp = client.delete(f"service_accounts/{_enc(email)}")
     assert resp.status_code == HTTPStatus.OK, resp.text
-    assert _listed(client, email) is None
+    _wait_until_not_listed(client, email)
 
 
 def test_service_account_cannot_create_or_delete_service_accounts(
