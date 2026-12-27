@@ -187,6 +187,20 @@ describe("SecurityIntelFeeds", () => {
     );
   });
 
+  it("counts indicators not valid yet among the skipped, and still reads health without them", async () => {
+    const pending: Feed = {
+      ...URLHAUS,
+      health: { ...URLHAUS.health, skipped: { ...SKIPPED, invalid: 12, pending: 5 } },
+    };
+    vi.mocked(securityIntelFeeds.list).mockResolvedValue(
+      okResponse({ feeds: [pending, MISP] }) as never,
+    );
+    const w = await mountFeeds();
+    const skipped = byTest(w, "security-intel-feed-skipped-feed_urlhaus");
+    expect(skipped.text()).toContain("17");
+    expect(byTest(w, "security-intel-feed-skipped-feed_misp").text()).toContain("0");
+  });
+
   it("shows an author every write control", async () => {
     authorOnly();
     const w = await mountFeeds();

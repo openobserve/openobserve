@@ -791,14 +791,14 @@ fn without_comment_lines(data: &[u8]) -> (Vec<u8>, Option<String>) {
 
 /// abuse.ch puts the header in a comment: one of column names as wide as the first data line.
 fn header_from_comment(comment: &str, data: &[u8]) -> Option<Vec<String>> {
-    // Prose such as "generated Wednesday, 12 June" is a banner, not column names.
-    let is_column = |name: &String| {
+    // "generated Wednesday, 12 June" is a banner; names may hold spaces beside an indicator column.
+    let is_column = |name: &str, spaced: bool| {
         name.chars()
             .next()
             .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            && name.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') || (spaced && c == ' ')
+            })
     };
     let read = |text: &[u8]| -> Option<Vec<String>> {
         let mut reader = csv::ReaderBuilder::new()
@@ -812,8 +812,23 @@ fn header_from_comment(comment: &str, data: &[u8]) -> Option<Vec<String>> {
     let first = data
         .split(|&b| b == b'\n')
         .find(|line| !line.trim_ascii().is_empty())?;
-    (header.len() >= 2 && header.iter().all(is_column) && read(first)?.len() == header.len())
-        .then_some(header)
+    let spaced = header.iter().any(|name| is_indicator_column(name));
+    (header.len() >= 2
+        && header.iter().all(|name| is_column(name, spaced))
+        && read(first)?.len() == header.len())
+    .then_some(header)
+}
+
+/// Whether a threat-intel list keeps its indicator in a column named `name`.
+fn is_indicator_column(_name: &str) -> bool {
+    #[cfg(feature = "enterprise")]
+    {
+        o2_enterprise::enterprise::security::intel::lists::INDICATOR_COLUMNS.contains(&_name)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        false
+    }
 }
 
 // ============================================================================
@@ -2801,6 +2816,25 @@ mod tests {
         assert_eq!(records[0]["indicator"], json::json!("1.2.3.4"));
     }
 
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_parse_csv_chunk_reads_a_commented_header_with_a_spaced_metadata_column() {
+        let csv_data = b"# indicator,first seen\n192.0.2.1,2026-01-02\n192.0.2.2,2026-01-03\n";
+        let (records, headers, _) = parse_csv_chunk(csv_data, None, true).unwrap();
+        assert_eq!(headers.unwrap(), ["indicator", "first seen"]);
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["indicator"], json::json!("192.0.2.1"));
+        assert_eq!(records[1]["first seen"], json::json!("2026-01-03"));
+        let (records, headers, _) =
+            parse_csv_chunk(b"# first seen, last seen\nip,when\n1.2.3.4,x\n", None, true).unwrap();
+        assert_eq!(
+            headers.unwrap(),
+            ["ip", "when"],
+            "no indicator column, so still a banner"
+        );
+        assert_eq!(records.len(), 1);
+    }
+
     #[test]
     fn test_parse_csv_chunk_waits_for_data_below_a_comment_block() {
         let csv_data = b"# banner\n# id,url\n";
@@ -2988,6 +3022,14 @@ mod tests {
                 let client = UrlCsvProcessor::new(url.clone()).client;
                 let resumed = fetch_headers_only(&client, &url, "org", "ioc_urlhaus").await;
                 assert_eq!(resumed.unwrap(), ["id", "dateadded", "url"]);
+
+                let url = serve_csv("# indicator,first seen\n192.0.2.1,2026-01-02\n").await;
+                let rows = fetched_rows("ioc_dated", &url).await;
+                assert_eq!(rows.len(), 1, "{rows:?}");
+                assert_eq!(rows[0]["indicator"], json::json!("192.0.2.1"));
+                let client = UrlCsvProcessor::new(url.clone()).client;
+                let resumed = fetch_headers_only(&client, &url, "org", "ioc_dated").await;
+                assert_eq!(resumed.unwrap(), ["indicator", "first seen"]);
             },
         );
     }

@@ -51,6 +51,7 @@ watch(
     contentFor.value = null;
     loadError.value = null;
     loading.value = false;
+    saving.value = false;
     if (!open || !alertId) return;
     loading.value = true;
     try {
@@ -107,6 +108,8 @@ async function primary() {
     close();
     return;
   }
+  // A save that outlives its preview still refreshes the list, but never closes the next one.
+  const seq = loadSeq;
   saving.value = true;
   try {
     const { data } = await securitySigma.updateDetectionContent(props.orgId, target.alertId);
@@ -116,14 +119,14 @@ async function primary() {
       message: t("siem.content.version.updated", { name: target.name, version: data.version }),
     });
     emit("updated", data.version);
-    close();
+    if (seq === loadSeq) close();
   } catch (e: any) {
     toast({
       variant: "error",
       message: raw(e?.response?.data?.message) || t("siem.content.version.updateFailed"),
     });
   } finally {
-    saving.value = false;
+    if (seq === loadSeq) saving.value = false;
   }
 }
 

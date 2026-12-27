@@ -807,24 +807,13 @@ fn always_on_module_configs(
     lanes
 }
 
-/// The modules of [`region_local_module_configs`].
-pub(super) fn region_local_modules(base: &SchedulerConfig) -> Vec<TriggerModule> {
-    region_local_module_configs(base)
-        .into_iter()
-        .map(|lane| lane.module)
-        .collect()
-}
-
-/// AutoObserve and threat-intel feeds are per region, so a region passed over still runs them.
+/// Each region has its own AutoObserve row, so a region the job election passed over still runs it.
 fn region_local_module_configs(base: &SchedulerConfig) -> Vec<ModuleSchedulerConfig> {
-    let mut lanes = Vec::new();
     if autoobserve_lane_wanted() {
-        lanes.push(autoobserve_module_config(base));
+        vec![autoobserve_module_config(base)]
+    } else {
+        Vec::new()
     }
-    if super::threat_intel_feed::lane_wanted() {
-        lanes.push(threat_intel_feed_module_config(base));
-    }
-    lanes
 }
 
 /// The AutoObserve lane: its region has one engine row, so one worker is all it can use.
@@ -1634,43 +1623,24 @@ mod tests {
     }
 
     #[test]
-    fn test_a_region_outside_the_job_election_runs_only_its_region_local_lanes() {
+    fn test_a_region_outside_the_job_election_runs_only_its_autoobserve_lane() {
+        let wanted = autoobserve_lane_wanted();
         let modules: Vec<TriggerModule> = region_local_module_configs(&make_config())
             .into_iter()
             .map(|l| l.module)
             .collect();
-        let mut own = Vec::new();
-        if autoobserve_lane_wanted() {
-            own.push(TriggerModule::AutoObserve);
-        }
-        if super::super::threat_intel_feed::lane_wanted() {
-            own.push(TriggerModule::ThreatIntelFeed);
-        }
+        let own = if wanted {
+            vec![TriggerModule::AutoObserve]
+        } else {
+            vec![]
+        };
         assert_eq!(modules, own);
         let lanes = Scheduler::region_local(make_config()).map(|s| s.lanes.len());
-        assert_eq!(
-            lanes,
-            (!own.is_empty()).then_some(own.len()),
-            "no shared lane"
-        );
+        assert_eq!(lanes, wanted.then_some(1), "no shared lane");
     }
 
     #[test]
-    fn test_a_region_outside_the_job_election_runs_feeds_without_autoobserve() {
-        let modules = region_local_modules(&make_config());
-        assert_eq!(
-            modules.contains(&TriggerModule::ThreatIntelFeed),
-            super::super::threat_intel_feed::lane_wanted(),
-            "feeds are region-local whether or not AutoObserve is on: {modules:?}"
-        );
-        assert_eq!(
-            modules.contains(&TriggerModule::AutoObserve),
-            autoobserve_lane_wanted()
-        );
-    }
-
-    #[test]
-    fn test_the_threat_intel_feed_lane_runs_in_every_region_on_two_workers() {
+    fn test_the_threat_intel_feed_lane_runs_in_the_elected_region_on_two_workers() {
         let lane = threat_intel_feed_module_config(&make_config());
         assert_eq!(
             (lane.module.clone(), lane.concurrency),
@@ -1691,10 +1661,7 @@ mod tests {
             has_lane(resolve_module_configs(&cfg, &make_config())),
             wanted
         );
-        assert_eq!(
-            has_lane(region_local_module_configs(&make_config())),
-            wanted
-        );
+        assert!(!has_lane(region_local_module_configs(&make_config())));
         assert_eq!(
             keep_alive_lifetime_secs(&TriggerModule::ThreatIntelFeed, 300, 300),
             super::super::threat_intel_feed::claim_lifetime_secs()

@@ -1944,6 +1944,7 @@
         },
         "skippedReason": {
           "invalid": "Không hợp lệ: {n}",
+          "pending": "Not valid yet: {n}",
           "unsupported_type": "Loại không hỗ trợ: {n}",
           "complex_pattern": "Mẫu phức tạp: {n}",
           "duplicate": "Trùng lặp: {n}",

@@ -763,6 +763,11 @@ interface ShownGroup {
   /** The column a value-count rule counted, so each row says which value it contributed. */
   valueField: string | null;
 }
+/** What the server stored for a firing, applied only while that firing is still the one shown. */
+interface FiredEvidence {
+  attribution: I18nText | "";
+  shown: { groups: ShownGroup[]; sql: string; count: number } | null;
+}
 const evidence = ref<ReturnType<typeof normalizeEvents>>([]);
 /** Set when the server returned the firing's own groups; each lists only the rows that fired it. */
 const evidenceGroups = ref<ShownGroup[]>([]);
@@ -799,10 +804,10 @@ function groupLabel(group: EvidenceGroup): string {
     .join(" · ");
 }
 
-/** Shows the firing's stored groups from the server; false when it has none, so the window query runs. */
-async function loadFiredGroups(f: NonNullable<typeof selected.value>): Promise<boolean> {
+/** The firing's stored evidence; `shown` is null when it has none, so the window query runs. */
+async function loadFiredGroups(f: NonNullable<typeof selected.value>): Promise<FiredEvidence> {
   const alertId = f.detection?.alert.id;
-  if (!alertId || !f.row.timestamp) return false;
+  if (!alertId || !f.row.timestamp) return { attribution: "", shown: null };
   const evidenceResult = await queryClient
     .fetchQuery(
       detectionEvidenceQuery(orgId.value, String(alertId), {
@@ -812,9 +817,10 @@ async function loadFiredGroups(f: NonNullable<typeof selected.value>): Promise<b
       }),
     )
     .catch(() => null);
-  if (!evidenceResult || evidenceResult.error) return false;
+  if (!evidenceResult) return { attribution: "", shown: null };
+  // The credit names the rule's author, so it stands beside fallback rows as much as stored ones.
   const credit = evidenceResult.attribution;
-  evidenceAttribution.value = !credit?.author
+  const attribution = !credit?.author
     ? ""
     : credit.license
       ? t("siem.content.version.attributionLicensed", {
@@ -822,22 +828,21 @@ async function loadFiredGroups(f: NonNullable<typeof selected.value>): Promise<b
           license: credit.license,
         })
       : t("siem.content.version.attribution", { author: credit.author });
-  if (!evidenceResult.groups.length) return false;
+  if (evidenceResult.error || !evidenceResult.groups.length) return { attribution, shown: null };
   const first = evidenceResult.groups.find((g) => g.rows.length)?.rows[0];
   const source = await evidenceSource(f, first);
   const fmt = (us: number) => securityTime(us / 1000);
-  evidenceGroups.value = evidenceResult.groups.map((g, i) => ({
+  const groups = evidenceResult.groups.map((g, i) => ({
     key: `${i}`,
     label: groupLabel(g),
     range: `${fmt(g.first_seen)} → ${fmt(g.last_seen)}`,
     events: normalizeEvents(g.rows, source),
     valueField: evidenceValueField(g.sql),
   }));
-  evidenceGroupSql.value = evidenceResult.groups[0]?.sql ?? "";
-  evidenceCount.value = evidenceResult.correlation
+  const count = evidenceResult.correlation
     ? evidenceResult.groups.reduce((n, g) => n + g.rows.length, 0)
     : evidenceResult.groups.reduce((n, g) => n + (g.event_count || g.rows.length), 0);
-  return true;
+  return { attribution, shown: { groups, sql: evidenceResult.groups[0]?.sql ?? "", count } };
 }
 
 async function loadEvidence() {
@@ -859,7 +864,13 @@ async function loadEvidence() {
   try {
     const fired = await loadFiredGroups(f);
     if (mine !== evidenceSeq) return;
-    if (fired) return;
+    evidenceAttribution.value = fired.attribution;
+    if (fired.shown) {
+      evidenceGroups.value = fired.shown.groups;
+      evidenceGroupSql.value = fired.shown.sql;
+      evidenceCount.value = fired.shown.count;
+      return;
+    }
     // A separate COUNT: the rows query's `total` is capped at its own page size.
     const [rows, count] = await Promise.all([
       run(evidenceSql.value, 10),

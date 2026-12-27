@@ -161,6 +161,7 @@ async fn run(
             cursor: feed.cursor.clone(),
             last_full_sync_at: feed.last_full_sync_at,
             changed: false,
+            fence: None,
         }
     } else {
         let deadline = claim_deadline(trigger.start_time);
@@ -186,12 +187,19 @@ async fn run(
         failures,
         content_changed_at: outcome.changed.then_some(now),
     };
-    if let Err(e) = feeds::record_sync(&feed, record).await {
-        log::error!(
+    match feeds::record_sync(&feed, record, outcome.fence.as_ref()).await {
+        Ok(true) => {}
+        Ok(false) => log::info!(
+            "[threat_intel_feed] feed {} of {} was deleted, re-sourced or synced by a newer run; \
+             this run's result was not recorded",
+            feed.id,
+            feed.org_id
+        ),
+        Err(e) => log::error!(
             "[threat_intel_feed] recording the sync of feed {} of {}: {e}",
             feed.id,
             feed.org_id
-        );
+        ),
     }
     if outcome.changed {
         crate::threat_intel::retro::feed_synced(&feed, started_at).await;
@@ -236,6 +244,7 @@ fn failed_before_fetch(
         cursor: feed.cursor.clone(),
         last_full_sync_at: feed.last_full_sync_at,
         changed: false,
+        fence: None,
     }
 }
 

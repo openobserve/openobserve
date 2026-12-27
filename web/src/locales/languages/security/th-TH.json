@@ -1944,6 +1944,7 @@
         },
         "skippedReason": {
           "invalid": "ไม่ถูกต้อง: {n}",
+          "pending": "Not valid yet: {n}",
           "unsupported_type": "ประเภทที่ไม่รองรับ: {n}",
           "complex_pattern": "รูปแบบซับซ้อน: {n}",
           "duplicate": "ซ้ำ: {n}",

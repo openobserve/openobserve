@@ -259,6 +259,69 @@ describe("SecurityAlerts", () => {
     );
   });
 
+  const storedEvidence = (author: string, rows: boolean) =>
+    okResponse({
+      stream: "aws_cloudtrail",
+      correlation: false,
+      stored: rows,
+      attribution: { author },
+      ...(rows ? {} : { error: "the stored groups could not be read" }),
+      groups: rows
+        ? [
+            {
+              values: {},
+              first_seen: 1_700_000_000_000_000,
+              last_seen: 1_700_000_060_000_000,
+              event_count: 1,
+              sql: "SELECT * FROM t",
+              rows: [cloudtrailEvent({ eventname: "StopLogging" })],
+            },
+          ]
+        : [],
+    });
+
+  it("keeps the evidence of the firing shown when an earlier firing answers late", async () => {
+    const answers: ((value: unknown) => void)[] = [];
+    vi.mocked(securitySigma.evidence).mockImplementation(
+      (() => new Promise((resolve) => answers.push(resolve))) as never,
+    );
+    const w = await mountView();
+    await rowOf(w, RULE_STOP_LOGGING.title)!.trigger("click");
+    await flushPromises();
+    await rowOf(w, RULE_ACCESS_KEY.title)!.trigger("click");
+    await flushPromises();
+    expect(answers).toHaveLength(2);
+    answers[1](storedEvidence("Second Author", true));
+    await flushPromises();
+    answers[0](storedEvidence("First Author", true));
+    await flushPromises();
+    await w.find('[data-test="security-alerts-drawer-tab-evidence"]').trigger("mousedown", {
+      button: 0,
+    });
+    await flushPromises();
+    expect(w.find('[data-test="security-alerts-drawer"]').text()).toContain(RULE_ACCESS_KEY.title);
+    const credit = w.find('[data-test="security-alerts-drawer-evidence-attribution"]').text();
+    expect(credit).toContain("Second Author");
+    expect(credit).not.toContain("First Author");
+  });
+
+  it("credits the author when the fallback query supplies the evidence", async () => {
+    vi.mocked(securitySigma.evidence).mockResolvedValue(
+      storedEvidence("Fallback Author", false) as never,
+    );
+    const w = await mountView();
+    await rowOf(w, RULE_STOP_LOGGING.title)!.trigger("click");
+    await flushPromises();
+    await w.find('[data-test="security-alerts-drawer-tab-evidence"]').trigger("mousedown", {
+      button: 0,
+    });
+    await flushPromises();
+    expect(w.find('[data-test="security-alerts-drawer-evidence"]').text()).toContain(ATTACKER_IP);
+    expect(w.find('[data-test="security-alerts-drawer-evidence-attribution"]').text()).toContain(
+      "Fallback Author",
+    );
+  });
+
   it("investigates a firing in Events with the detection's own SQL and window", async () => {
     const w = await mountView();
     await rowOf(w, RULE_STOP_LOGGING.title)!.trigger("click");

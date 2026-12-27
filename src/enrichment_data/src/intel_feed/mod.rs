@@ -23,7 +23,7 @@ use config::utils::time::now_micros;
 use infra::table::{
     security_intel_feeds::Model as Feed,
     security_intel_indicators::{
-        self as store, BatchCounts, Expiry, FeedFence, IndicatorWrite, value_key,
+        self as store, BatchCounts, Expiry, FeedClaim, FeedFence, IndicatorWrite, value_key,
     },
 };
 use o2_enterprise::enterprise::security::intel::feeds::{
@@ -39,6 +39,7 @@ use self::client::Fetch;
 const WRITE_BATCH: usize = 1_000;
 const FENCED_OUT: &str = "the feed was synced by a newer run; this run wrote nothing more";
 const FEED_DELETED: &str = "the feed was deleted; this run wrote nothing";
+const FEED_REPLACED: &str = "the feed's source was changed; this run wrote nothing";
 
 /// What a sync leaves on its feed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +49,8 @@ pub struct SyncOutcome {
     pub last_full_sync_at: Option<i64>,
     /// A stored indicator changed, so a matcher snapshot of the org is stale.
     pub changed: bool,
+    /// The fence the run wrote under; its outcome is recorded only while it still holds.
+    pub fence: Option<FeedFence>,
 }
 
 impl SyncOutcome {
@@ -142,10 +145,11 @@ pub async fn sync<F: Fetch>(
         cursor: feed.cursor.clone(),
         last_full_sync_at: feed.last_full_sync_at,
         changed: false,
+        fence: None,
     };
     let read = match claim(feed).await {
         Ok(fence) => {
-            run(
+            let read = run(
                 fetcher,
                 feed,
                 &fence,
@@ -155,7 +159,9 @@ pub async fn sync<F: Fetch>(
                 &mut health,
                 &mut outcome,
             )
-            .await
+            .await;
+            outcome.fence = Some(fence);
+            read
         }
         Err(e) => Err(e),
     };
@@ -176,15 +182,13 @@ pub async fn sync<F: Fetch>(
     outcome
 }
 
-/// The feed's write fence, taken only while the feed still exists: a delete bumps it first.
+/// The feed's write fence, taken only while the feed exists and still reads the source `feed` read.
 async fn claim(feed: &Feed) -> Result<FeedFence, String> {
-    let fence = FeedFence::claim(&feed.org_id, &feed.id)
-        .await
-        .map_err(|e| format!("the feed's write fence could not be taken: {e}"))?;
-    match infra::table::security_intel_feeds::get_primary(&feed.org_id, &feed.id).await {
-        Ok(Some(_)) => Ok(fence),
-        Ok(None) => Err(FEED_DELETED.to_string()),
-        Err(e) => Err(format!("the feed could not be read again: {e}")),
+    match FeedFence::claim_for(feed).await {
+        Ok(FeedClaim::Held(fence)) => Ok(fence),
+        Ok(FeedClaim::Deleted) => Err(FEED_DELETED.to_string()),
+        Ok(FeedClaim::Replaced) => Err(FEED_REPLACED.to_string()),
+        Err(e) => Err(format!("the feed's write fence could not be taken: {e}")),
     }
 }
 
@@ -507,6 +511,66 @@ mod tests {
         assert!(done.health.error.unwrap().contains("deleted"));
         assert!(!done.changed && source.asked.lock().unwrap().is_empty());
         assert_eq!(store::count_active("feeds_org", &id).await.unwrap(), 0);
+    }
+
+    fn row(value: &str) -> IndicatorWrite {
+        IndicatorWrite {
+            kind: "ip".to_string(),
+            value: value.to_string(),
+            valid_until: None,
+            revoked: false,
+            confidence: 50,
+            severity: "low".to_string(),
+            tlp: "clear".to_string(),
+            tags: "[]".to_string(),
+            source_ref: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_of_a_replaced_source_never_fences_out_the_new_one() {
+        use infra::table::security_intel_feeds as feeds;
+
+        crate::meta_store().await;
+        let id = unique("replaced");
+        let a = feed(&id, "feodo", FEODO).await;
+        let FeedClaim::Held(in_flight) = FeedFence::claim_for(&a).await.unwrap() else {
+            panic!("the feed exists, so its first run holds the fence");
+        };
+        let mut b = a.clone();
+        b.url = "https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt".to_string();
+        let db = infra::db::get_orm_client_rw().await;
+        assert!(feeds::update_settings_on(db, &a, &b).await.unwrap());
+        FeedFence::advance_on(db, &a.org_id, &id).await.unwrap();
+        assert!(
+            store::write_batch(&in_flight, &id, &[row("6.6.6.6")], 1, 1)
+                .await
+                .unwrap()
+                .is_none(),
+            "the edit fences out the run of the old source still writing"
+        );
+
+        let FeedClaim::Held(current) = FeedFence::claim_for(&b).await.unwrap() else {
+            panic!("the new source's run holds the fence");
+        };
+        let source = Recorded::default().answer(FEODO, "198.51.100.77\n");
+        let stale = sync(&source, &a, later()).await;
+        assert!(stale.failed() && stale.fence.is_none());
+        assert!(stale.health.error.unwrap().contains("source was changed"));
+        assert!(source.asked.lock().unwrap().is_empty());
+        assert!(
+            store::write_batch(&current, &id, &[row("7.7.7.7")], 1, 1)
+                .await
+                .unwrap()
+                .is_some(),
+            "the old source's run left the new run's fence alone"
+        );
+        assert!(
+            store::lookup("feeds_org", "ip", "198.51.100.77")
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]

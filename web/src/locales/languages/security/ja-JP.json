@@ -1944,6 +1944,7 @@
         },
         "skippedReason": {
           "invalid": "無効: {n}",
+          "pending": "Not valid yet: {n}",
           "unsupported_type": "未対応の種類: {n}",
           "complex_pattern": "複雑なパターン: {n}",
           "duplicate": "重複: {n}",

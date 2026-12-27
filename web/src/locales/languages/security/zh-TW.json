@@ -1944,6 +1944,7 @@
         },
         "skippedReason": {
           "invalid": "無效：{n}",
+          "pending": "Not valid yet: {n}",
           "unsupported_type": "不支援的類型：{n}",
           "complex_pattern": "複雜模式：{n}",
           "duplicate": "重複：{n}",

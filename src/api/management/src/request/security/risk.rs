@@ -50,6 +50,8 @@ const HISTORY_LIMIT: i64 = 200;
 const DEFAULT_HISTORY_DAYS: i64 = 7;
 const MAX_HISTORY_DAYS: i64 = 30;
 const DAY_MICROS: i64 = 24 * 3_600_000_000;
+/// Two qualified identities of one name already make its bare spelling ambiguous.
+const QUALIFIED_READ_LIMIT: u64 = 2;
 
 #[derive(Debug, Deserialize)]
 pub struct RiskHistoryQuery {
@@ -181,11 +183,11 @@ pub async fn get_entity_risk(
     let (history, partial) = if matched.is_empty() {
         (Vec::new(), false)
     } else {
+        let last = risk.as_ref().map_or(0, |r| r.last_contribution_at);
         history(
             &org_id,
             &user_id,
-            kind,
-            &matched,
+            (kind, &matched, last),
             (now - days * DAY_MICROS, now),
         )
         .await
@@ -227,7 +229,7 @@ pub async fn stored_risk(
         .collect())
 }
 
-/// `stored` plus the rows spelled as `value` in full or short, which a capped read may leave out.
+/// `stored` plus `value`'s full and short rows and the qualified ones of its name, past any cap.
 async fn with_exact_rows(
     org_id: &str,
     kind: EntityKind,
@@ -236,19 +238,38 @@ async fn with_exact_rows(
     now: i64,
     mut stored: Vec<(String, EntityRisk)>,
 ) -> Result<Vec<(String, EntityRisk)>, infra::errors::Error> {
+    use infra::table::security_entity_risk::{get_many_with, list_prefixed_with};
     let full = identity_of(kind, value);
-    let mut wanted = vec![short_identity(kind, &full).to_string(), full];
+    let short = short_identity(kind, &full).to_string();
+    let mut wanted = vec![short.clone(), full];
     wanted.dedup();
     wanted.retain(|id| !stored.iter().any(|(s, _)| s == id));
     let db = infra::db::get_orm_client_ro().await;
-    let rows =
-        infra::table::security_entity_risk::get_many_with(db, org_id, kind.as_str(), &wanted)
-            .await?;
-    stored.extend(rows.iter().map(|row| {
-        let state = openobserve_core::alerts::entity_risk::state_of(row);
-        (row.identity.clone(), state.summary(now, settings))
-    }));
+    let mut rows = get_many_with(db, org_id, kind.as_str(), &wanted).await?;
+    // The resolver merges a bare name only when it sees every directory that name is qualified in.
+    if let Some(prefix) = qualified_prefix(kind, &short) {
+        let qualified =
+            list_prefixed_with(db, org_id, kind.as_str(), &prefix, QUALIFIED_READ_LIMIT).await?;
+        rows.extend(qualified);
+    }
+    for row in rows {
+        if stored.iter().any(|(s, _)| *s == row.identity) {
+            continue;
+        }
+        let state = openobserve_core::alerts::entity_risk::state_of(&row);
+        stored.push((row.identity, state.summary(now, settings)));
+    }
     Ok(stored)
+}
+
+/// How qualified identities of a bare `short` name begin; addresses have no qualified form.
+fn qualified_prefix(kind: EntityKind, short: &str) -> Option<String> {
+    match kind {
+        _ if short.is_empty() => None,
+        EntityKind::User => Some(format!("{short}@")),
+        EntityKind::Host if short.parse::<std::net::IpAddr>().is_err() => Some(format!("{short}.")),
+        _ => None,
+    }
 }
 
 /// `value`'s identity and the stored identities the resolver makes the same entity.
@@ -276,8 +297,7 @@ fn resolve(
 async fn history(
     org_id: &str,
     user_id: &str,
-    kind: EntityKind,
-    identities: &[String],
+    (kind, identities, last_contribution_at): (EntityKind, &[String], i64),
     (start, end): (i64, i64),
 ) -> (Vec<Value>, bool) {
     let schema = infra::schema::get(
@@ -287,8 +307,10 @@ async fn history(
     )
     .await;
     match schema {
-        // No stream yet: no firing ever added risk, so the empty history is complete.
-        Ok(schema) if schema.fields().is_empty() => return (Vec::new(), false),
+        // The stored risk and its history row are separate writes, so the history row may be lost.
+        Ok(schema) if schema.fields().is_empty() => {
+            return (Vec::new(), last_contribution_at >= start);
+        }
         Ok(_) => {}
         Err(e) => {
             log::warn!("[SECURITY] risk history of {org_id} unreadable: {e}");
@@ -470,5 +492,109 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["identity"], "10.9.9.9");
         assert!(body["risk"]["score"].as_f64().unwrap() > 0.0, "{body}");
+    }
+
+    #[tokio::test]
+    async fn test_a_bare_name_past_the_cap_never_merges_while_another_directory_holds_it() {
+        use infra::table::security_entity_risk::{Model, RiskWrite, write_batch};
+        super::super::tests::meta_store().await;
+        let org = &format!("risk_ambiguous_{}", config::ider::generate_trace_id());
+        let reader = "reader@ambiguous.io";
+        grant(reader, &["GET"]);
+        let now = config::utils::time::now_micros();
+        let row = |identity: String, score: f64, at: i64| RiskWrite {
+            row: Model {
+                org_id: org.to_string(),
+                entity_kind: "user".to_string(),
+                identity,
+                score,
+                score_at: at,
+                tactics: "{}".to_string(),
+                sources: "{}".to_string(),
+                contributions: "[]".to_string(),
+                last_contribution_at: at,
+                last_notable_at: None,
+                version: 0,
+            },
+            read_version: None,
+        };
+        let old = now - 3_600_000_000;
+        let mut writes = vec![
+            row("dave".to_string(), 30.0, old),
+            row("dave@other.com".to_string(), 30.0, old),
+            row("erin".to_string(), 30.0, old),
+            row("erin@corp".to_string(), 10.0, old),
+        ];
+        writes.push(row("dave@corp".to_string(), 10.0, now));
+        writes.extend((1..STORED_READ_LIMIT).map(|i| row(format!("user{i}@corp"), 1.0, now)));
+        let db = infra::db::get_orm_client_rw().await;
+        assert!(write_batch(db, &writes).await.unwrap().is_empty());
+        let ask = |value: &str| {
+            get_entity_risk(
+                Path((org.to_string(), "user".to_string(), value.to_string())),
+                Query(RiskHistoryQuery { days: None }),
+                caller(reader),
+            )
+        };
+        let (status, body) = status_and_body(ask("dave@corp").await).await;
+        assert_eq!(status, StatusCode::OK);
+        let score = body["risk"]["score"].as_f64().unwrap();
+        assert!(
+            score < 20.0,
+            "bare dave is also dave@other.com, so it is not dave@corp's: {body}"
+        );
+        let (_, body) = status_and_body(ask("erin").await).await;
+        assert_eq!(
+            body["identity"], "erin@corp",
+            "one directory holds erin: {body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_a_missing_history_stream_is_partial_once_risk_was_recorded_in_the_window() {
+        use infra::table::security_entity_risk::{Model, RiskWrite, write_batch};
+        super::super::tests::meta_store().await;
+        let org = &format!("risk_lost_history_{}", config::ider::generate_trace_id());
+        let reader = "reader@lost.io";
+        grant(reader, &["GET"]);
+        let now = config::utils::time::now_micros();
+        let row = |identity: &str, at: i64| RiskWrite {
+            row: Model {
+                org_id: org.to_string(),
+                entity_kind: "host".to_string(),
+                identity: identity.to_string(),
+                score: 40.0,
+                score_at: at,
+                tactics: "{}".to_string(),
+                sources: "{}".to_string(),
+                contributions: "[]".to_string(),
+                last_contribution_at: at,
+                last_notable_at: None,
+                version: 0,
+            },
+            read_version: None,
+        };
+        let writes = vec![
+            row("h-recent", now - 3_600_000_000),
+            row("h-old", now - 3 * DAY_MICROS),
+        ];
+        let db = infra::db::get_orm_client_rw().await;
+        assert!(write_batch(db, &writes).await.unwrap().is_empty());
+        let ask = |value: &str| {
+            get_entity_risk(
+                Path((org.to_string(), "host".to_string(), value.to_string())),
+                Query(RiskHistoryQuery { days: Some(1) }),
+                caller(reader),
+            )
+        };
+        let (status, body) = status_and_body(ask("h-recent").await).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["history"], serde_json::json!([]));
+        assert_eq!(body["partial"], true, "risk was recorded today: {body}");
+        let (_, body) = status_and_body(ask("h-old").await).await;
+        assert_eq!(
+            body["partial"], false,
+            "nothing was recorded in the window: {body}"
+        );
     }
 }

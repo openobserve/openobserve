@@ -105,9 +105,13 @@ export function useSigmaRules() {
   const error = ref("");
 
   let compileSeq = 0;
+  /** Bumped by every count and compile, so a count that answers late never writes over a newer one. */
+  let countSeq = 0;
   /** Compiles the shipped pack against a stream on the server; runnable and severe first. */
   async function compileFor(orgId: string, source: SourceType | null, fields: string[]) {
     error.value = "";
+    countSeq++;
+    counting.value = false;
     const seq = ++compileSeq;
     if (!orgId || !source || !fields.length) {
       rules.value = [];
@@ -135,6 +139,7 @@ export function useSigmaRules() {
     const runnable = rules.value.filter((entry) => entry.compiled.runnable);
     if (!orgId || !stream || !runnable.length) return;
 
+    const seq = ++countSeq;
     counting.value = true;
     error.value = "";
     try {
@@ -144,6 +149,7 @@ export function useSigmaRules() {
         runnable.map((entry) => entry.compiled.where),
         range,
       );
+      if (seq !== countSeq) return;
       // Rebuilt rather than mutated so the shallowRef actually notifies.
       const counts = new Map<ApplicableRule, number>(
         runnable.map((entry, index) => [entry, hits[index]]),
@@ -153,10 +159,11 @@ export function useSigmaRules() {
         count: counts.has(entry) ? counts.get(entry)! : entry.count,
       }));
     } catch (e: any) {
+      if (seq !== countSeq) return;
       // A failed count must not hide the rules themselves, which are still worth showing.
       error.value = e?.response?.data?.error || e?.message || "Could not evaluate rules";
     } finally {
-      counting.value = false;
+      if (seq === countSeq) counting.value = false;
     }
   }
 

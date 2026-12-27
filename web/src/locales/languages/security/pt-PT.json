@@ -1944,6 +1944,7 @@
         },
         "skippedReason": {
           "invalid": "Inválidos: {n}",
+          "pending": "Not valid yet: {n}",
           "unsupported_type": "Tipo não suportado: {n}",
           "complex_pattern": "Padrão complexo: {n}",
           "duplicate": "Duplicados: {n}",

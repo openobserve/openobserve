@@ -146,7 +146,10 @@ pub async fn sweep(
         .iter()
         .map(|task| {
             let size = sweep_row_limit(&task.parts) + 1;
-            (sweep_sql(&task.stream, &task.parts), size as i64)
+            (
+                sweep_sql(&task.stream, &task.parts, &task.identity),
+                size as i64,
+            )
         })
         .collect();
     let (start_time, end_time) = (req.start_time, req.end_time);

@@ -9,6 +9,7 @@ import type {
   ContentState,
 } from "@/services/securitySigma";
 import type { SourceType } from "@/services/securitySources";
+import { hashOf } from "@/utils/assistant/prompts/format";
 import { detectionName } from "@/utils/security/detection";
 
 /** Sigma ids already running as a SIEM detection, with the detections using each. */
@@ -218,11 +219,19 @@ export function needsReview(
   return rows.filter((r) => contentStateOf(r) === "deprecated" || hasNewerVersion(r, latest));
 }
 
-/** The fork keeps the edited detection, so the new one needs a name of its own. */
+/** The fork keeps the edited detection, so the new one needs a name of its own, at most 100 long. */
 export function forkDetectionName(title: string, version: number, stream: string): string {
+  const name = detectionName(title);
+  const target = detectionName(stream);
   // The version is kept whole: truncating it away would give back the original's name.
-  const tail = `_v${version}__${detectionName(stream)}`;
-  return `${detectionName(title).slice(0, Math.max(0, 100 - tail.length))}${tail}`;
+  const middle = `_v${version}__`;
+  const whole = `${name}${middle}${target}`;
+  if (whole.length <= 100) return whole;
+  // A cut name ends in a hash of the whole, so two rules on one long stream never share a fork name.
+  const tag = `_${hashOf(whole)}`;
+  const budget = Math.max(0, 100 - middle.length - tag.length);
+  const titleRoom = Math.min(name.length, Math.max(budget - target.length, Math.floor(budget / 2)));
+  return `${name.slice(0, titleRoom)}${middle}${target.slice(0, budget - titleRoom)}${tag}`;
 }
 
 export interface DiffLine {

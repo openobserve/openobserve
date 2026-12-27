@@ -53,6 +53,7 @@ const STATUS_VARIANT: Record<FeedHealthStatus, BadgeVariant> = {
 };
 const SKIP_REASONS: (keyof FeedSkipped)[] = [
   "invalid",
+  "pending",
   "unsupported_type",
   "complex_pattern",
   "duplicate",
@@ -305,7 +306,7 @@ async function onDelete(feed: Feed) {
 const statusLabel = (status: FeedHealthStatus) => t(`siem.intel.feeds.status.${status}`);
 const skippedLines = (skipped: FeedSkipped) =>
   SKIP_REASONS.filter((r) => (skipped?.[r] ?? 0) > 0).map((r) =>
-    t(`siem.intel.feeds.skippedReason.${r}`, { n: formatEventCount(skipped[r]) }),
+    t(`siem.intel.feeds.skippedReason.${r}`, { n: formatEventCount(skipped[r] ?? 0) }),
   );
 const forbidden = computed(() => (query.error.value ? forbiddenState(query.error.value) : false));
 const loadReason = computed(() => detectionSaveFailure(query.error.value).reason ?? "");

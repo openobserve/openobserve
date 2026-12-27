@@ -241,7 +241,7 @@ async fn update(msg: Message) -> Result<()> {
                 trigger.module_key
             );
         }
-        // Feeds and their store never replicate, so each region runs only its own feeds.
+        // Feeds and their store never replicate, so a peer region has no feed to run it against.
         TriggerModule::ThreatIntelFeed => {
             log::debug!(
                 "[SUPER_CLUSTER:sync] threat-intel feed jobs are region-local: {}",

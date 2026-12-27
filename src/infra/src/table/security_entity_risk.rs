@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set, TransactionTrait,
-    sea_query::{Expr, OnConflict},
+    sea_query::{Expr, LikeExpr, OnConflict},
 };
 
 pub use super::entity::security_entity_risk::Model;
@@ -77,6 +77,25 @@ pub async fn list_with<C: ConnectionTrait>(
     Ok(Entity::find()
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::EntityKind.eq(kind))
+        .order_by_desc(Column::LastContributionAt)
+        .limit(limit)
+        .all(db)
+        .await?)
+}
+
+/// The org's rows of `kind` whose identity starts with `prefix`, latest contributions first.
+pub async fn list_prefixed_with<C: ConnectionTrait>(
+    db: &C,
+    org_id: &str,
+    kind: &str,
+    prefix: &str,
+    limit: u64,
+) -> Result<Vec<Model>, errors::Error> {
+    let pattern = format!("{}%", crate::db::escape_like_prefix(prefix));
+    Ok(Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::EntityKind.eq(kind))
+        .filter(Expr::col(Column::Identity).like(LikeExpr::new(pattern).escape('\\')))
         .order_by_desc(Column::LastContributionAt)
         .limit(limit)
         .all(db)

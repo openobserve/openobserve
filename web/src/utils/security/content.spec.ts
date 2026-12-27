@@ -300,8 +300,22 @@ describe("contentBadge", () => {
     const stream = "aws_cloudtrail_production_us_east_1";
     const fork = forkDetectionName(title, 2, stream);
     expect(fork).not.toBe(detectionAlertName(title, stream));
-    expect(fork.endsWith(`_v2__${stream}`)).toBe(true);
+    expect(fork).toContain(`_v2__${stream}_`);
     expect(fork.length).toBeLessThanOrEqual(100);
+  });
+
+  it("keeps two rules' forks apart and within 100 characters on a very long stream", () => {
+    const stream91 = `aws_cloudtrail_${"x".repeat(76)}`;
+    const stream96 = `aws_cloudtrail_${"x".repeat(81)}`;
+    const a = forkDetectionName("AWS Root Login", 2, stream91);
+    const b = forkDetectionName("AWS IAM Access Key Created", 2, stream91);
+    expect(a).not.toBe(b);
+    expect(a).not.toBe(detectionAlertName("AWS Root Login", stream91));
+    expect(a).toContain("_v2__aws_cloudtrail_");
+    for (const fork of [a, b, forkDetectionName("AWS Root Login", 2, stream96)]) {
+      expect(fork.length).toBeLessThanOrEqual(100);
+    }
+    expect(forkDetectionName("AWS Root Login", 2, stream91)).toBe(a);
   });
 });
 

@@ -28,7 +28,10 @@ use super::entity::security_intel_indicators::{ActiveModel, Column, Entity};
 use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
     errors,
-    table::kv_store,
+    table::{
+        kv_store,
+        security_intel_feeds::{self, Model as Feed},
+    },
 };
 
 pub const STATUS_ACTIVE: &str = "active";
@@ -100,35 +103,101 @@ pub struct FeedFence {
 impl FeedFence {
     /// Moves the feed to its next generation, which every earlier holder's writes then miss.
     pub async fn claim(org_id: &str, feed_id: &str) -> Result<Self, errors::Error> {
-        let key = format!("{GENERATION_PREFIX}{feed_id}");
+        let key = generation_key(feed_id);
+        let conn = get_orm_client_rw().await;
         for _ in 0..GENERATION_TRIES {
-            let seen = kv_store::get_primary(org_id, &key)
+            let seen = kv_store::get_in(conn, org_id, &key)
                 .await?
                 .map(|row| row.value);
-            let current = seen
-                .as_deref()
-                .and_then(|value| std::str::from_utf8(value).ok())
-                .and_then(|value| value.parse::<u64>().ok())
-                .unwrap_or(0);
-            let token = (current + 1).to_string().into_bytes();
-            if kv_store::compare_and_set(org_id, &key, seen.as_deref(), &token).await? {
-                return Ok(Self {
-                    org_id: org_id.to_string(),
-                    key,
-                    token,
-                });
+            if let Some(fence) = Self::bump(conn, org_id, &key, seen.as_deref()).await? {
+                return Ok(fence);
             }
         }
-        Err(errors::Error::Message(format!(
-            "the write generation of threat-intel feed {feed_id} kept changing"
-        )))
+        Err(contended(feed_id))
+    }
+
+    /// [`Self::claim`] only while the feed reads `read`'s source; an obsolete run never bumps.
+    pub async fn claim_for(read: &Feed) -> Result<FeedClaim, errors::Error> {
+        let key = generation_key(&read.id);
+        let conn = get_orm_client_rw().await;
+        for _ in 0..GENERATION_TRIES {
+            // Read before the feed: a source edit bumps it, so the bump below misses.
+            let seen = kv_store::get_in(conn, &read.org_id, &key)
+                .await?
+                .map(|row| row.value);
+            match security_intel_feeds::get_on(conn, &read.org_id, &read.id).await? {
+                None => return Ok(FeedClaim::Deleted),
+                Some(stored) if !security_intel_feeds::same_source(&stored, read) => {
+                    return Ok(FeedClaim::Replaced);
+                }
+                Some(_) => {}
+            }
+            if let Some(fence) = Self::bump(conn, &read.org_id, &key, seen.as_deref()).await? {
+                return Ok(FeedClaim::Held(fence));
+            }
+        }
+        Err(contended(&read.id))
+    }
+
+    /// Moves the generation on `txn`, fencing out every run that read the feed before.
+    pub async fn advance_on<C: ConnectionTrait>(
+        txn: &C,
+        org_id: &str,
+        feed_id: &str,
+    ) -> Result<(), errors::Error> {
+        let key = generation_key(feed_id);
+        for _ in 0..GENERATION_TRIES {
+            let seen = kv_store::get_in(txn, org_id, &key)
+                .await?
+                .map(|row| row.value);
+            if Self::bump(txn, org_id, &key, seen.as_deref())
+                .await?
+                .is_some()
+            {
+                return Ok(());
+            }
+        }
+        Err(contended(feed_id))
     }
 
     /// Re-sets the generation to itself on `txn`, which fails once a later holder bumped it.
-    async fn check_in<C: ConnectionTrait>(&self, txn: &C) -> Result<bool, errors::Error> {
+    pub(crate) async fn check_in<C: ConnectionTrait>(
+        &self,
+        txn: &C,
+    ) -> Result<bool, errors::Error> {
         kv_store::compare_and_set_in(txn, &self.org_id, &self.key, Some(&self.token), &self.token)
             .await
     }
+
+    async fn bump<C: ConnectionTrait>(
+        conn: &C,
+        org_id: &str,
+        key: &str,
+        seen: Option<&[u8]>,
+    ) -> Result<Option<Self>, errors::Error> {
+        let current = seen
+            .and_then(|value| std::str::from_utf8(value).ok())
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0);
+        let token = (current + 1).to_string().into_bytes();
+        if !kv_store::compare_and_set_in(conn, org_id, key, seen, &token).await? {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            org_id: org_id.to_string(),
+            key: key.to_string(),
+            token,
+        }))
+    }
+}
+
+/// What a sync found when it asked for its feed's fence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FeedClaim {
+    Held(FeedFence),
+    Deleted,
+    /// The feed now reads another source than the one the run read.
+    Replaced,
 }
 
 /// SHA-256 hex of `kind:value`, the indicator's identity within its feed.
@@ -448,6 +517,16 @@ async fn stored_rows<C: ConnectionTrait>(
         stored.extend(rows.into_iter().map(|row| (row.value_key.clone(), row)));
     }
     Ok(stored)
+}
+
+fn generation_key(feed_id: &str) -> String {
+    format!("{GENERATION_PREFIX}{feed_id}")
+}
+
+fn contended(feed_id: &str) -> errors::Error {
+    errors::Error::Message(format!(
+        "the write generation of threat-intel feed {feed_id} kept changing"
+    ))
 }
 
 #[cfg(test)]

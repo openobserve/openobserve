@@ -24,9 +24,9 @@ vi.mock("@/services/securitySigma", () => ({
 vi.mock("@/lib/overlay/Dialog/ODialog.vue", () => ({
   default: {
     name: "ODialog",
-    props: ["open", "primaryButtonLabel", "primaryButtonDisabled"],
+    props: ["open", "primaryButtonLabel", "primaryButtonDisabled", "primaryButtonLoading"],
     emits: ["click:primary"],
-    template: `<div v-if="open"><button data-test="primary" :disabled="primaryButtonDisabled" @click="$emit('click:primary')">{{ primaryButtonLabel }}</button><slot /></div>`,
+    template: `<div v-if="open"><button data-test="primary" :disabled="primaryButtonDisabled" :data-loading="primaryButtonLoading" @click="$emit('click:primary')">{{ primaryButtonLabel }}</button><slot /></div>`,
   },
 }));
 
@@ -83,5 +83,32 @@ describe("SecurityContentUpdateDialog", () => {
     await wrapper.find('[data-test="primary"]').trigger("click");
     await flushPromises();
     expect(securitySigma.updateDetectionContent).toHaveBeenCalledWith("acme", "B");
+  });
+
+  it("leaves a newer detection's preview open when an earlier update finishes", async () => {
+    let finishA: (value: unknown) => void = () => {};
+    vi.mocked(securitySigma.detectionContent).mockImplementation(
+      (_org, alertId) => Promise.resolve(okResponse(content(alertId === "A" ? 2 : 3))) as any,
+    );
+    vi.mocked(securitySigma.updateDetectionContent).mockImplementation(
+      () => new Promise((resolve) => (finishA = resolve)) as any,
+    );
+    wrapper = mount(SecurityContentUpdateDialog, {
+      props: { open: true, orgId: "acme", target: target("A"), canAuthor: true },
+    });
+    await flushPromises();
+    await wrapper.find('[data-test="primary"]').trigger("click");
+    await flushPromises();
+    expect(securitySigma.updateDetectionContent).toHaveBeenCalledWith("acme", "A");
+    await wrapper.setProps({ open: false });
+    await wrapper.setProps({ open: true, target: target("B") });
+    await flushPromises();
+    expect(wrapper.find('[data-test="security-content-update-latest"]').text()).toContain("3");
+    expect(wrapper.find('[data-test="primary"]').attributes("data-loading")).not.toBe("true");
+    finishA(okResponse({ id: "A", version: 2, sql: "" }));
+    await flushPromises();
+    expect(wrapper.emitted("updated")).toEqual([[2]]);
+    expect(wrapper.emitted("update:open")).toBeUndefined();
+    expect(wrapper.find('[data-test="primary"]').attributes("data-loading")).not.toBe("true");
   });
 });

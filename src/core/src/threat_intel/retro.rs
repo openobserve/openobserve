@@ -266,8 +266,12 @@ async fn search(
     use search_service::input::SearchInput;
 
     let size = sweep_row_limit(&task.parts) + 1;
-    let req = config::meta::search::Request::new(sweep_sql(&task.stream, &task.parts), start, end)
-        .with_size(size as i64);
+    let req = config::meta::search::Request::new(
+        sweep_sql(&task.stream, &task.parts, &task.identity),
+        start,
+        end,
+    )
+    .with_size(size as i64);
     let trace_id = config::ider::generate_trace_id();
     let input =
         SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));

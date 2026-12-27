@@ -42,7 +42,7 @@ use o2_enterprise::enterprise::{
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{auth::UserEmail, authz::unavailable::require_permission};
-use sea_orm::TransactionTrait;
+use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde::Serialize;
 
 use super::try_security_allowed;
@@ -187,7 +187,7 @@ pub async fn create_feed(
         ..blank()
     };
     apply(&mut feed, &settings, now);
-    match save(&org_id, &user, &feed, Save::Create).await {
+    match save(&org_id, &user, &feed, None, Save::Create).await {
         Ok(()) => (StatusCode::CREATED, Json(FeedView::of(feed, Some(now)))).into_response(),
         Err(refused) => refused,
     }
@@ -212,12 +212,11 @@ pub async fn update_feed(
         Ok(None) => return not_found(&feed_id),
         Err(e) => return read_failed(&org_id, e),
     };
-    let same_source = feed.kind == settings.kind.as_str()
-        && feed.url == settings.url
-        && feed.collection == settings.collection;
+    let read = feed.clone();
     let enabling = settings.enabled && !feed.enabled;
     let now = now_micros();
     apply(&mut feed, &settings, now);
+    let same_source = feeds::same_source(&read, &feed);
     if !same_source {
         feed.cursor = None;
         feed.last_full_sync_at = None;
@@ -229,7 +228,7 @@ pub async fn update_feed(
     } else {
         Save::Update
     };
-    match save(&org_id, &user, &feed, arm).await {
+    match save(&org_id, &user, &feed, Some(&read), arm).await {
         Ok(()) => {
             openobserve_core::threat_intel::publish_change(&org_id).await;
             let next = next_run(&org_id, &feed_id).await;
@@ -322,7 +321,13 @@ async fn allowed(org_id: &str, user_id: &str, method: &str, refusal: &str) -> Re
 }
 
 /// The feed, its secret check and, when asked, its job armed now, in one transaction.
-async fn save(org_id: &str, user: &str, feed: &Feed, how: Save) -> Result<(), Response> {
+async fn save(
+    org_id: &str,
+    user: &str,
+    feed: &Feed,
+    read: Option<&Feed>,
+    how: Save,
+) -> Result<(), Response> {
     let txn = get_orm_client_rw()
         .await
         .begin()
@@ -347,15 +352,20 @@ async fn save(org_id: &str, user: &str, feed: &Feed, how: Save) -> Result<(), Re
     secrets::validate(&txn, org_id, user, &feed.id, &feed.url, credential.as_ref())
         .await
         .map_err(|e| secret_refused(&e))?;
-    let written = match how {
-        Save::Create => feeds::insert_on(&txn, feed.clone()).await.map(|()| true),
-        Save::Update | Save::UpdateAndArm => feeds::update_settings_on(&txn, feed, false).await,
-        Save::NewSource => feeds::update_settings_on(&txn, feed, true).await,
+    let written = match read {
+        None => feeds::insert_on(&txn, feed.clone()).await.map(|()| true),
+        Some(read) => feeds::update_settings_on(&txn, read, feed).await,
     };
     match written {
         Ok(true) => {}
-        Ok(false) => return Err(not_found(&feed.id)),
+        Ok(false) => return Err(not_saved(&txn, org_id, &feed.id).await),
         Err(e) => return Err(write_failed(org_id, e)),
+    }
+    // A run that read the old source must not take the fence after this edit, nor keep writing.
+    if how == Save::NewSource {
+        FeedFence::advance_on(&txn, org_id, &feed.id)
+            .await
+            .map_err(|e| write_failed(org_id, e))?;
     }
     if how != Save::Update {
         infra::scheduler::arm_with(&txn, &job(org_id, &feed.id, now_micros()))
@@ -461,6 +471,17 @@ async fn next_run(org_id: &str, feed_id: &str) -> Option<i64> {
 
 fn secret_refused(error: &SecretError) -> Response {
     openobserve_core::http::secret_ref_response(error.as_str(), &error.to_string())
+}
+
+/// Why an update matched no row: the feed is gone, or another edit changed its source meanwhile.
+async fn not_saved(txn: &DatabaseTransaction, org_id: &str, feed_id: &str) -> Response {
+    match feeds::get_on(txn, org_id, feed_id).await {
+        Ok(None) => not_found(feed_id),
+        Ok(Some(_)) => MetaHttpResponse::conflict(
+            "The feed's source was changed meanwhile; reload it and try again",
+        ),
+        Err(e) => write_failed(org_id, e),
+    }
 }
 
 fn not_found(feed_id: &str) -> Response {

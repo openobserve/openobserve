@@ -1944,6 +1944,7 @@
         },
         "skippedReason": {
           "invalid": "Недопустимые: {n}",
+          "pending": "Not valid yet: {n}",
           "unsupported_type": "Неподдерживаемый тип: {n}",
           "complex_pattern": "Сложный шаблон: {n}",
           "duplicate": "Дубликаты: {n}",

@@ -56,6 +56,8 @@ export interface FeedInput {
 
 export interface FeedSkipped {
   invalid: number;
+  /** STIX indicators not valid yet; health written before this reason existed lacks it. */
+  pending?: number;
   unsupported_type: number;
   complex_pattern: number;
   duplicate: number;

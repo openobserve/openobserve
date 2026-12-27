@@ -96,6 +96,26 @@ describe("rule count batches", () => {
     await expect(countRuleHits("default", "s", wheres, { start: 1, end: 2 })).rejects.toThrow();
   });
 
+  it("keeps the current stream's count when an earlier stream's partial answer arrives late", async () => {
+    const lateA: ((value: unknown) => void)[] = [];
+    vi.mocked(runSql).mockImplementation(((_org: string, sql: string) =>
+      sql.includes('"stream_a"')
+        ? new Promise((resolve) => lateA.push(resolve))
+        : Promise.resolve({ hits: [{ r0: 42 }], partial: false, functionError: "" })) as never);
+    const { rules, counting, error, compileFor, countHits } = useSigmaRules();
+    await compileFor("default", cloudtrail, ["eventname"]);
+    const range = { start: 1, end: 2 };
+    const countA = countHits("default", "stream_a", range);
+    await countHits("default", "stream_b", range);
+    expect(rules.value.some((r) => r.count === 42)).toBe(true);
+    lateA.forEach((answer) => answer({ hits: [], partial: true, functionError: "A timed out" }));
+    await countA;
+    expect(error.value).toBe("");
+    expect(counting.value).toBe(false);
+    expect(rules.value.some((r) => r.count === 42)).toBe(true);
+    vi.mocked(runSql).mockReset();
+  });
+
   it("fails the whole count when one batch fails", async () => {
     vi.mocked(runSql).mockRejectedValueOnce(new Error("boom"));
     await expect(countRuleHits("default", "s", ["a = 1"], { start: 1, end: 2 })).rejects.toThrow(

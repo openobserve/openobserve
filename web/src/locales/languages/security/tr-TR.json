@@ -1944,6 +1944,7 @@
         },
         "skippedReason": {
           "invalid": "Geçersiz: {n}",
+          "pending": "Not valid yet: {n}",
           "unsupported_type": "Desteklenmeyen tür: {n}",
           "complex_pattern": "Karmaşık desen: {n}",
           "duplicate": "Yinelenen: {n}",

@@ -56,6 +56,9 @@ static SNAPSHOTS: LazyLock<RwHashMap<String, Arc<OrgIntel>>> = LazyLock::new(Def
 /// Orgs with a build in flight; true when a change arrived during it, so it builds again.
 static BUILDS: LazyLock<parking_lot::Mutex<HashMap<String, bool>>> =
     LazyLock::new(Default::default);
+/// Times each org was forgotten; a build that started under an older count never installs.
+static FORGOTTEN: LazyLock<parking_lot::Mutex<HashMap<String, u64>>> =
+    LazyLock::new(Default::default);
 
 /// One org's snapshot with the settings and inputs it was built from.
 #[derive(Debug)]
@@ -89,13 +92,16 @@ pub async fn fresh(org_id: &str) -> Result<Arc<OrgIntel>, anyhow::Error> {
         recheck_when_due(org_id, &intel);
         return Ok(intel);
     }
+    let started = generation(org_id);
     let intel = Arc::new(build(org_id, max_indicators()).await?);
-    SNAPSHOTS.insert(org_id.to_string(), intel.clone());
+    install_from(org_id, started, intel.clone());
     Ok(intel)
 }
 
-/// Drops the node's snapshot of a deleted org.
+/// Drops the node's snapshot of a deleted org, and whatever a build in flight would install.
 pub fn forget(org_id: &str) {
+    let mut forgotten = FORGOTTEN.lock();
+    *forgotten.entry(org_id.to_string()).or_default() += 1;
     SNAPSHOTS.remove(org_id);
 }
 
@@ -313,6 +319,20 @@ pub fn max_indicators() -> usize {
         .max(1)
 }
 
+/// Installs a build that started at `started`, unless the org was forgotten since.
+fn install_from(org_id: &str, started: u64, intel: Arc<OrgIntel>) -> bool {
+    let forgotten = FORGOTTEN.lock();
+    if forgotten.get(org_id).copied().unwrap_or(0) != started {
+        return false;
+    }
+    SNAPSHOTS.insert(org_id.to_string(), intel);
+    true
+}
+
+fn generation(org_id: &str) -> u64 {
+    FORGOTTEN.lock().get(org_id).copied().unwrap_or(0)
+}
+
 /// The held snapshot, starting a build when there is none and a recheck when it is due.
 fn ready(org_id: &str) -> Option<Arc<OrgIntel>> {
     let Some(intel) = current(org_id) else {
@@ -365,6 +385,7 @@ async fn recheck(org_id: &str, held: &OrgIntel) {
 
 async fn rebuild(org_id: &str) {
     let started = std::time::Instant::now();
+    let generation = generation(org_id);
     match build(org_id, max_indicators()).await {
         Ok(intel) => {
             log::info!(
@@ -372,20 +393,20 @@ async fn rebuild(org_id: &str) {
                 intel.snapshot.stats().indicators,
                 started.elapsed()
             );
-            install(org_id, intel);
+            install_from(org_id, generation, Arc::new(intel));
         }
         Err(e) => {
             log::error!("[THREAT_INTEL] building the snapshot of {org_id}: {e}");
             // A held snapshot keeps serving; without one an empty one stops a build per batch.
             match current(org_id) {
                 Some(held) => held.checked_at.store(now_micros(), Ordering::Relaxed),
-                None => install(
-                    org_id,
-                    OrgIntel {
+                None => {
+                    let stand_in = OrgIntel {
                         built: false,
                         ..build_empty()
-                    },
-                ),
+                    };
+                    install_from(org_id, generation, Arc::new(stand_in));
+                }
             }
         }
     }
@@ -638,5 +659,27 @@ mod tests {
         install(org, intel_of(&["10.1.1.1"]));
         forget(org);
         assert!(current(org).is_none());
+    }
+
+    #[test]
+    fn test_a_build_that_crossed_the_org_cleanup_never_installs() {
+        let org = "ti_forget_in_flight_org";
+        let started = generation(org);
+        forget(org);
+        assert!(!install_from(
+            org,
+            started,
+            Arc::new(intel_of(&["10.1.1.1"]))
+        ));
+        assert!(
+            current(org).is_none(),
+            "the deleted org's snapshot came back"
+        );
+        assert!(install_from(
+            org,
+            generation(org),
+            Arc::new(intel_of(&["10.1.1.1"]))
+        ));
+        assert!(current(org).is_some());
     }
 }

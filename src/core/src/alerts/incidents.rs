@@ -2254,7 +2254,8 @@ async fn open_notable_case(
             case.id
         );
     }
-    if let Err(e) = publish_case_create(org_id, &key_type, priority, first, &title).await {
+    if let Err(e) = publish_case_create(org_id, &case.id, &key_type, priority, first, &title).await
+    {
         log::error!("[SUPER_CLUSTER] Failed to publish case create: org_id: {org_id}, error: {e}");
     }
     let firing = o2_enterprise::enterprise::security::cases::AttachedFiring {
@@ -2262,7 +2263,7 @@ async fn open_notable_case(
         alert_name: opening.alert_name.clone(),
         fired_at: opening.at,
     };
-    if let Err(e) = publish_case_add_alert(org_id, &case.id, &firing).await {
+    if let Err(e) = publish_case_add_alert(org_id, &case.id, &firing, "risk").await {
         log::error!(
             "[SUPER_CLUSTER] Failed to publish case add_alert: org_id: {org_id}, error: {e}"
         );
@@ -2300,7 +2301,7 @@ async fn attach_notable_firings(
             alert_name: c.alert_name.clone(),
             fired_at: c.at,
         };
-        if let Err(e) = publish_case_add_alert(org_id, case_id, &firing).await {
+        if let Err(e) = publish_case_add_alert(org_id, case_id, &firing, "risk").await {
             log::error!(
                 "[SUPER_CLUSTER] Failed to publish case add_alert: org_id: {org_id}, error: {e}"
             );
@@ -9735,7 +9736,8 @@ pub async fn attach_firings_to_case(
         infra::table::alert_incidents::mark_security_case(org_id, &case.id).await?;
     }
     if let Some(first) = opened_at
-        && let Err(e) = publish_case_create(org_id, &key_type, severity, first, title).await
+        && let Err(e) =
+            publish_case_create(org_id, &case.id, &key_type, severity, first, title).await
     {
         log::error!("[SUPER_CLUSTER] Failed to publish case create: org_id: {org_id}, error: {e}");
     }
@@ -9761,7 +9763,7 @@ pub async fn attach_firings_to_case(
             "manual",
         )
         .await?;
-        if let Err(e) = publish_case_add_alert(org_id, &case.id, firing).await {
+        if let Err(e) = publish_case_add_alert(org_id, &case.id, firing, "manual").await {
             log::error!(
                 "[SUPER_CLUSTER] Failed to publish case add_alert: org_id: {org_id}, error: {e}"
             );
@@ -9888,7 +9890,8 @@ pub async fn attach_event_to_case(
                     case.id
                 );
             }
-            if let Err(e) = publish_case_create(org_id, &key_type, severity, event.at, &title).await
+            if let Err(e) =
+                publish_case_create(org_id, &case.id, &key_type, severity, event.at, &title).await
             {
                 log::error!(
                     "[SUPER_CLUSTER] Failed to publish case create: org_id: {org_id}, error: {e}"
@@ -9934,6 +9937,7 @@ fn replicates_incidents() -> bool {
 /// Replicates a manually opened case, as correlation does for one a firing opens.
 async fn publish_case_create(
     org_id: &str,
+    case_id: &str,
     key_type: &str,
     severity: config::meta::alerts::incidents::IncidentSeverity,
     first: i64,
@@ -9942,9 +9946,10 @@ async fn publish_case_create(
     if !replicates_incidents() {
         return Ok(());
     }
+    // A peer region creates the case under this id, so the firings replicated after it find it.
     o2_enterprise::enterprise::super_cluster::queue::incidents_create_with_mute(
         org_id,
-        None,
+        Some(case_id),
         infra::table::alert_incidents::IncidentCreate {
             severity: &severity.to_string(),
             group_values: serde_json::json!({}),
@@ -9957,11 +9962,12 @@ async fn publish_case_create(
     .await
 }
 
-/// Replicates one firing attached to a case by hand.
+/// Replicates one firing attached to a case by hand or by entity risk, with that reason.
 async fn publish_case_add_alert(
     org_id: &str,
     case_id: &str,
     firing: &o2_enterprise::enterprise::security::cases::AttachedFiring,
+    correlation_reason: &str,
 ) -> Result<(), anyhow::Error> {
     if !replicates_incidents() {
         return Ok(());
@@ -9970,7 +9976,7 @@ async fn publish_case_add_alert(
         alert_id: &firing.alert_id,
         alert_name: &firing.alert_name,
         alert_kind: "internal",
-        correlation_reason: "manual",
+        correlation_reason,
         labels: None,
         row_labels: None,
         severity: None,
