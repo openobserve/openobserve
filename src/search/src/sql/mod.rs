@@ -708,7 +708,7 @@ mod tests {
                 .filter(|r| r.runnable)
                 .map(|r| &r.compiled.where_clause)
                 .collect();
-            assert!(wheres.len() > 1000, "{}", wheres.len());
+            assert!(wheres.len() > BATCH_RULES, "{}", wheres.len());
             let mut batches: Vec<(usize, usize)> = Vec::new();
             let (mut start, mut bytes) = (0, 0);
             for (i, w) in wheres.iter().enumerate() {
