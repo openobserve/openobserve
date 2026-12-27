@@ -1,10 +1,4 @@
-"""Skills & MCP usage: the pinned Insights queries return the documented numbers over search and streaming search.
-
-The `.sql` files under `fixtures/skill_mcp_usage/` are pinned by `llmSkillMcpUsage.spec.ts`; this test runs them
-unchanged (only `__STREAM__` is replaced) against five ingested traces. W1 is the last 30 minutes, W2 the 30 minutes
-that ended 2 hours before W1 did. With `SKILL_MCP_STREAM` set the test writes into that stream and keeps it, so open
-LLM Insights on it right after; run it again only once W1 has passed, or the earlier traces count twice.
-"""
+"""Exercise the pinned Skills & MCP queries against OTLP-ingested traces."""
 
 from __future__ import annotations
 

@@ -153,7 +153,7 @@ function perTraceUsageSql(stream: string, scope: string): string {
   );
 }
 
-/** A skill's source is not part of its identity; one name can carry several. */
+/** Source is not part of skill identity, but the UI displays the exact count when names collide. */
 function skillSourcesSql(stream: string, scope: string): string {
   const spans = all(set("gen_ai_skill_name"), set("gen_ai_skill_source_uri"));
   return (
@@ -163,11 +163,7 @@ function skillSourcesSql(stream: string, scope: string): string {
   );
 }
 
-/**
- * Rows for one dimension, or null when the stream lacks the column it is read from.
- * `tokens` sums the usage of traces with a successful call, once each. Ingest stores 0 for a span that
- * reported none, so a trace with no usage is unknown (`token_traces`), not 0.
- */
+// Ingest also stores zero for absent usage; token_traces distinguishes rows with reported positive usage.
 export function usageSql(
   stream: string,
   dim: UsageDim,
@@ -199,10 +195,7 @@ export function usageSql(
   );
 }
 
-/**
- * One row of the window's totals: the denominators the coverage line reads.
- * A trace counts for a kind when it has a successful load or call of it.
- */
+// Coverage counts each trace once per kind, even if it contains multiple successful calls.
 export function usageCoverageSql(stream: string, scope: string, cols: UsageColumns): string {
   const ok = okSql(cols);
   const toolSpan = cols.mcpMethod ? `(${EXECUTE_TOOL} OR ${MCP_CALL})` : EXECUTE_TOOL;
