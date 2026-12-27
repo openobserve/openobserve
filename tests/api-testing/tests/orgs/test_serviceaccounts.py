@@ -163,6 +163,7 @@ def test_create_service_account_with_invalid_email_returns_400(
 # ----- create / remove access -----
 
 SA_LOCKOUT_POLL_TIMEOUT_S = 10
+SA_LIST_POLL_TIMEOUT_S = 10
 
 
 def _enc(email: str) -> str:
@@ -200,6 +201,17 @@ def _listed(client: OpenObserveClient, email: str) -> dict | None:
     return next((a for a in data if a["email"] == email), None)
 
 
+def _wait_until_listed(client: OpenObserveClient, email: str) -> dict:
+    """The list is served from the ORG_USERS cache, which a watcher fills just after the create returns."""
+    deadline = time.monotonic() + SA_LIST_POLL_TIMEOUT_S
+    account = _listed(client, email)
+    while account is None and time.monotonic() < deadline:
+        time.sleep(0.5)
+        account = _listed(client, email)
+    assert account is not None, f"{email} still missing from list after {SA_LIST_POLL_TIMEOUT_S}s"
+    return account
+
+
 def _wait_until_unauthorized(sa: OpenObserveClient, path: str) -> int:
     deadline = time.monotonic() + SA_LOCKOUT_POLL_TIMEOUT_S
     status = sa.get(path).status_code
@@ -227,7 +239,7 @@ def test_created_service_account_appears_in_list_with_service_account_role(
 def test_create_ignores_role_in_body(client: OpenObserveClient, sa_factory):
     """A role field in the create body cannot elevate the account."""
     email, token = sa_factory(role="admin")
-    assert _listed(client, email)["role"] == "service_account"
+    assert _wait_until_listed(client, email)["role"] == "service_account"
     resp = _as(client, email, token).post(
         "service_accounts", json=_sa_payload(unique_email("sa"))
     )
