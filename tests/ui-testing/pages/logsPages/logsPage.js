@@ -1933,7 +1933,7 @@ export class LogsPage {
         // Verifies histogram is OFF (unchecked). Works in both normal and narrow viewports.
         await this.page.keyboard.press('Escape').catch(() => {});
         const inlineBtn = this.page.locator('[data-test="logs-search-bar-histogram-btn"]');
-        const isInline = await inlineBtn.isVisible({ timeout: 2000 }).catch(() => false);
+        const isInline = await inlineBtn.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false);
         if (isInline) {
             // Normal viewport: the OSwitch inner button carries data-state="unchecked" when OFF.
             // The Reka OSwitch animates the checked→unchecked transition, and under CI load the
@@ -1944,7 +1944,7 @@ export class LogsPage {
             return;
         }
         // Narrow-viewport fallback: check state via the utilities menu item.
-        await this.page.locator(this.utilitiesMenuButton).click();
+        await this.page.locator(this.utilitiesMenuButton).click({ timeout: 10000 });
         const histogramMenuItem = this.page.locator(this.menuHistogramBtn);
         const isMenuVisible = await histogramMenuItem.isVisible({ timeout: 2000 }).catch(() => false);
         if (isMenuVisible) {
@@ -9241,14 +9241,15 @@ export class LogsPage {
     async toggleHistogram() {
         await this.page.keyboard.press('Escape').catch(() => {});
         const inlineBtn = this.page.locator('[data-test="logs-search-bar-histogram-btn"]');
-        const isInline = await inlineBtn.isVisible({ timeout: 2000 }).catch(() => false);
+        // isVisible() ignores its timeout, so a toolbar re-render would wrongly pick the menu path.
+        const isInline = await inlineBtn.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false);
         if (isInline) {
             await inlineBtn.click();
             testLogger.info('Histogram toggled (inline button)');
             return;
         }
         // Narrow-viewport fallback: open the utilities menu and click the menu item.
-        await this.page.locator(this.utilitiesMenuButton).click();
+        await this.page.locator(this.utilitiesMenuButton).click({ timeout: 10000 });
         const menuItem = this.page.locator('[data-test="logs-search-bar-menu-histogram-btn"]');
         await menuItem.waitFor({ state: 'visible', timeout: 5000 });
         await menuItem.click();
