@@ -132,7 +132,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ hoverLabel }}
         </div>
       </div>
-      <div class="controls flex items-center justify-between">
+      <div class="controls flex flex-wrap items-center justify-between gap-y-2">
         <div class="flex items-center">
           <div>
             <button
@@ -179,7 +179,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @retry="emit('retry')"
           />
         </div>
-        <div class="flex items-center">
+        <div class="ms-auto flex items-center">
           <OSwitch
             class="me-3 whitespace-nowrap"
             :model-value="skipInactivityValue"
@@ -300,6 +300,7 @@ const props = defineProps({
   watermark: { type: Number, default: Number.POSITIVE_INFINITY },
   anchorMovedForTabs: { type: Boolean, default: false },
   viewEnds: { type: Map as PropType<Map<string, number>>, default: () => new Map() },
+  fillHeight: { type: Boolean, default: false },
 });
 
 const emit = defineEmits<{
@@ -680,11 +681,10 @@ function calculatePlayerDimensions(): { width: number; height: number } {
     ? (sessionHeight.value / sessionWidth.value) * playerWidth
     : playerWidth * 0.5625;
 
-  if (
-    playerContainerRef.value.clientHeight &&
-    playerHeight > playerContainerRef.value.clientHeight - 90
-  ) {
-    playerHeight = playerContainerRef.value.clientHeight - 90 || 0;
+  const clientHeight = playerContainerRef.value.clientHeight;
+  const maxHeight = props.fillHeight ? clientHeight : clientHeight - 90;
+  if (clientHeight && playerHeight > maxHeight) {
+    playerHeight = maxHeight || 0;
     playerWidth =
       sessionWidth.value && sessionHeight.value
         ? (sessionWidth.value / sessionHeight.value) * playerHeight

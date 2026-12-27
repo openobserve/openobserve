@@ -341,11 +341,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
           </div>
         </KpiCardRow>
-        <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+        <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2 xl:@max-4xl/page:grid-cols-1">
           <div
             v-for="panel in LLM_INSIGHTS_PANELS"
             :key="panel.id"
-            :class="panel.layout.colSpan === 2 ? 'xl:col-span-2' : ''"
+            :class="panel.layout.colSpan === 2 ? 'xl:col-span-2 xl:@max-4xl/page:col-span-1' : ''"
             class="bg-card-glass-bg rounded-default border-border-default flex h-60 flex-col border px-3.5 py-2.5"
           >
             <OTruncatedText class="text-text-heading text-sm font-medium">{{
@@ -500,12 +500,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            re-querying. Same selection + window → instant cache hit; a new one →
            a clean miss that fetches. -->
         <!-- One column below xl: at 1024 px a half-width panel leaves its table too narrow. -->
-        <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+        <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2 xl:@max-4xl/page:grid-cols-1">
           <div
             v-for="panel in LLM_INSIGHTS_PANELS"
             :key="`${panel.id}::${panelCacheDashboardId}`"
             class="flex min-w-0 flex-col *:flex-1"
-            :class="panel.layout.colSpan === 2 || tableSpansRow(panel.id) ? 'xl:col-span-2' : ''"
+            :class="
+              panel.layout.colSpan === 2 || tableSpansRow(panel.id)
+                ? 'xl:col-span-2 xl:@max-4xl/page:col-span-1'
+                : ''
+            "
           >
             <!-- Table panels use OTable (interactive, app-navigation) — matches
                the other AI Observability tables; every chart panel renders

@@ -17,7 +17,7 @@
   <Teleport to="body">
     <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- leaving with the pointer closes the guide; the help button toggles it from the keyboard -->
     <div
-      class="user-guide border-border-default rounded-default bg-surface-base pointer-events-auto fixed z-9999 max-h-75 w-125 [scrollbar-width:thin] [scrollbar-color:color-mix(in_srgb,var(--color-grey-950)_25%,transparent)_color-mix(in_srgb,var(--color-grey-950)_5%,transparent)] overflow-y-auto border p-2.5 [&_div]:m-0 [&_li]:m-0 [&_p]:m-0 [&_ul]:m-0"
+      class="user-guide border-border-default rounded-default bg-surface-base pointer-events-auto fixed z-9999 max-h-75 w-125 max-w-[calc(100vw-1rem)] [scrollbar-width:thin] [scrollbar-color:color-mix(in_srgb,var(--color-grey-950)_25%,transparent)_color-mix(in_srgb,var(--color-grey-950)_5%,transparent)] overflow-y-auto border p-2.5 [&_div]:m-0 [&_li]:m-0 [&_p]:m-0 [&_ul]:m-0"
       v-show="showUserGuide"
       @mouseleave="showUserGuide = false"
       ref="userGuideDivRef"
@@ -197,8 +197,8 @@ export default {
         userGuideDivRef.value.style.top =
           userGuideBtnRef.value.getBoundingClientRect().top + 32 + "px";
 
-        userGuideDivRef.value.style.left =
-          userGuideBtnRef.value.getBoundingClientRect().left + 48 + "px";
+        const left = userGuideBtnRef.value.getBoundingClientRect().left + 48;
+        userGuideDivRef.value.style.left = `${Math.max(8, Math.min(left, window.innerWidth - 508))}px`;
         showUserGuide.value = !showUserGuide.value;
       }
     };

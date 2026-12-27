@@ -21,7 +21,7 @@ import OCode from "@/lib/core/Code/OCode.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
-import useBreakpoint from "@/composables/useBreakpoint";
+import useNarrowPage from "@/composables/useNarrowPage";
 import { raw, useI18nTyped } from "@/types/i18n";
 import type { SlackPrerequisiteCheck } from "@/types/slack";
 import { checkIcon, checkIconClass } from "./slackCheckStatus";
@@ -38,7 +38,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
-const { isMobile } = useBreakpoint();
+const isNarrow = useNarrowPage();
 
 const failed = computed(() => props.checks.filter((c) => c.status === "fail").length);
 const warned = computed(() => props.checks.filter((c) => c.status === "warn").length);
@@ -57,7 +57,7 @@ const showsHelmHint = (row: SlackPrerequisiteCheck): boolean =>
 <template>
   <div class="flex flex-col gap-3" data-test="slack-prereq">
     <OTable
-      v-if="!isMobile"
+      v-if="!isNarrow"
       :data="checks"
       :columns="columns"
       row-key="id"
@@ -150,6 +150,7 @@ const showsHelmHint = (row: SlackPrerequisiteCheck): boolean =>
             v-if="row.fix && row.status !== 'pass'"
             block
             copyable
+            class="[&>code]:pe-9 [&>code]:wrap-anywhere [&>code]:whitespace-pre-wrap"
             data-test="slack-prereq-fix"
             >{{ raw(row.fix) }}</OCode
           >

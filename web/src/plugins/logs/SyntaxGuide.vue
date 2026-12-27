@@ -71,7 +71,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
     <div>
       <div v-if="!sqlmode">
-        <div class="w-105">
+        <div class="w-105 max-w-full">
           <div class="label text-sm font-bold">{{ t("search.syntaxGuideLabel") }}</div>
         </div>
         <div class="border-dropdown-separator my-1 border-t" />
@@ -142,7 +142,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </div>
       <div v-else>
-        <div class="w-105">
+        <div class="w-105 max-w-full">
           <div class="label text-sm font-bold">{{ t("search.syntaxGuide.sqlTitle") }}</div>
         </div>
         <div class="border-dropdown-separator my-1 border-t" />

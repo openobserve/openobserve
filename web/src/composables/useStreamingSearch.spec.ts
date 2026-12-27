@@ -72,7 +72,8 @@ let mockFetch: any;
 let mockWorker: MockWorker;
 
 mockWorker = new MockWorker();
-const WorkerConstructor = vi.fn().mockImplementation(() => {
+// A function, not an arrow, so `new Worker()` can construct it.
+const WorkerConstructor = vi.fn().mockImplementation(function () {
   return mockWorker;
 });
 
@@ -287,6 +288,12 @@ describe("useHttpStreaming", () => {
 
       expect(notifyAuthzUnavailable).not.toHaveBeenCalled();
       expect(mockHandlers.error).toHaveBeenCalledTimes(1);
+    });
+
+    it("starts the worker before the response arrives", () => {
+      mockFetch.mockReturnValueOnce(new Promise(() => {}));
+      void httpStreaming.fetchQueryDataWithHttpStream(mockData, mockHandlers);
+      expect(WorkerConstructor).toHaveBeenCalledTimes(1);
     });
 
     it("lets a caller skip the result cache without the clear_cache flag", async () => {

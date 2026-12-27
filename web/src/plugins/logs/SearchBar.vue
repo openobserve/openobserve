@@ -17,11 +17,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="logs-search-bar-component" id="searchBarComponent">
     <div
-      class="solid border-border-default lg:h-toolbar-row m-0! flex w-full items-center! overflow-hidden border-b p-1.5! max-md:flex-wrap max-md:gap-y-1 max-md:overflow-visible"
+      class="solid border-border-default lg:h-toolbar-row m-0! flex w-full items-center! overflow-hidden border-b p-1.5! max-md:flex-wrap max-md:gap-x-1 max-md:gap-y-1 max-md:overflow-visible"
     >
+      <!-- On phones the menu button joins this first row, so the date and run controls fit the second. -->
       <div
         ref="toolbarLeftRef"
-        class="flex min-w-0 flex-1 flex-nowrap items-center gap-2 max-md:w-full max-md:flex-none"
+        class="flex min-w-0 flex-1 flex-nowrap items-center gap-2 max-md:min-w-[calc(100%-2.5rem)]"
       >
         <!-- Collapsible region — clips its overflow so the More button (a
              shrink-0 sibling below) always stays visible. Pinned items hide via
@@ -564,10 +565,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </ODropdown>
       </div>
 
-      <div
-        ref="toolbarRightRef"
-        class="flex flex-shrink-0 items-center gap-2 max-md:w-full max-md:justify-end"
-      >
+      <div ref="toolbarRightRef" class="flex flex-shrink-0 items-center gap-2 max-md:contents">
         <OPageHeaderStatus />
         <template v-if="searchObj.meta.showTransformEditor && !shouldMoveShareToMenu">
           <FunctionSelector
@@ -590,7 +588,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <template #trigger>
             <OButton
               data-test="logs-search-bar-more-options-btn"
-              class="download-logs-btn hover:bg-interactive-hover-bg! order-4"
+              class="download-logs-btn hover:bg-interactive-hover-bg! order-4 max-md:order-none"
               variant="outline"
               size="icon-md"
             >
@@ -900,7 +898,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @on:date-change="updateDateTime"
             @on:timezone-change="updateTimezone"
             :disable="disable || noStreamsInOrg"
-            class="h-8.5!"
+            class="h-8.5! max-md:[&_.date-time-label]:hidden"
+            :class="tightToolbar ? '[&_.date-time-label]:hidden' : ''"
           />
           <OTooltip v-if="noDataReason" :content="noDataReason" />
         </div>
@@ -1262,7 +1261,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </ODropdown>
               <!-- Compact Auto Refresh Button -->
               <AutoRefreshInterval
-                class="ms-2"
+                class="ms-2 max-md:ms-1"
                 v-model="searchObj.meta.refreshInterval"
                 :trigger="true"
                 :is-compact="true"
@@ -1848,6 +1847,7 @@ import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
 import useBreakpoint from "@/composables/useBreakpoint";
+import { useMainWidth } from "@/composables/useMainWidth";
 import DateTime from "@/components/DateTime.vue";
 import ShareButton from "@/components/common/ShareButton.vue";
 import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
@@ -2688,7 +2688,20 @@ export default defineComponent({
     const shouldMoveShareToMenu = computed(() => windowWidth.value <= 1100);
 
     // Responsive toolbar — width tracking via shared composable
-    const { toolbarLeftRef, toolbarRightRef, availableLeftWidth } = useToolbarResponsive();
+    const {
+      toolbarLeftRef,
+      toolbarRightRef,
+      availableLeftWidth: measuredLeftWidth,
+    } = useToolbarResponsive();
+    const { isMobile } = useBreakpoint();
+    // Under this width the date text pushes the view switch out of the toolbar.
+    const TIGHT_TOOLBAR_PX = 720;
+    const mainWidthPx = useMainWidth();
+    const tightToolbar = computed(
+      () => mainWidthPx.value > 0 && mainWidthPx.value < TIGHT_TOOLBAR_PX,
+    );
+    // On phones the right section spreads over both rows and measures 0, which is not free room for the left one.
+    const availableLeftWidth = computed(() => (isMobile.value ? 0 : measuredLeftWidth.value));
 
     // ── Pinned toolbar items ──────────────────────────────────────────────
     // Items pinned out of the "More" menu render as fixed-position toolbar
@@ -4604,7 +4617,6 @@ export default defineComponent({
     // Hover-triggered submenu state for "Download results → CSV/JSON" in the more-options dropdown.
     // Resets automatically when the parent ODropdown closes (via @update:open handler).
     const showDownloadSubmenu = ref(false);
-    const { isMobile } = useBreakpoint();
     const isDownloadDisabled = computed(
       () =>
         !searchObj.data.stream.selectedStream?.length ||
@@ -5348,6 +5360,7 @@ export default defineComponent({
       showDownloadSubmenu,
       downloadReason,
       isMobile,
+      tightToolbar,
       isDownloadDisabled,
       customRangeReason,
       downloadNote,

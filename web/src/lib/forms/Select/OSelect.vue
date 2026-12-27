@@ -1644,10 +1644,11 @@ const fieldWidthClass = computed(() => {
             :trap-focus="false"
             :disable-outside-pointer-events="false"
             :hide-when-detached="true"
+            :collision-padding="lgUp ? 0 : 8"
             :data-test="parentDataTest ? `${parentDataTest}-popover` : undefined"
             @open-auto-focus="handlePopoverOpenAutoFocus"
             :class="[
-              'z-10001 min-w-(--reka-popover-trigger-width)',
+              'z-10001 min-w-(--reka-popover-trigger-width) max-lg:max-w-[calc(100vw-1rem)]',
               'flex flex-col overflow-hidden',
               'rounded-default shadow-overlay border border-transparent',
               'bg-select-content-bg',

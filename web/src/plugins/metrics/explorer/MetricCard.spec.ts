@@ -166,7 +166,8 @@ describe("MetricCard (ported to @/lib)", () => {
       const { info, fresh } = status(wrapper);
       expect(info.text()).toBe("sum(rate) · s");
       expect(fresh.text()).toMatch(/Updated \d{2}:\d{2}/);
-      expect(hidingClasses(info.element, wrapper.element)).toEqual([]);
+      // A phone gives that room to the metric name; nothing hides it on hover.
+      expect(hidingClasses(info.element, wrapper.element)).toEqual(["max-md:hidden"]);
       // Only the card-width query swaps the words for the clock icon; nothing hides it on hover.
       expect(hidingClasses(fresh.element, wrapper.element)).toEqual(["@max-3xl/panelbar:hidden"]);
       const icon = wrapper.find(

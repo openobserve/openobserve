@@ -157,10 +157,10 @@ describe("PromQLBuilderOptions", () => {
       expect(combobox.exists()).toBe(true);
     });
 
-    it("should have correct width for legend input", () => {
+    it("lets the legend input shrink on a narrow panel", () => {
       wrapper = createWrapper();
       const legend = wrapper.find('[data-test="dashboard-promql-builder-legend"]');
-      expect(legend.attributes("style")).toContain("width: 16.25rem");
+      expect(legend.attributes("style") ?? "").not.toContain("width");
     });
   });
 

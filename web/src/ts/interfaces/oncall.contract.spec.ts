@@ -298,6 +298,7 @@ const RCA_MIRRORS = {
   RunState: "RcaRunState",
   RunTrigger: "RcaTrigger",
   RunMode: "RcaRunMode",
+  RunFailure: "RunFailure",
   RunSubjectType: "RcaRunSubjectType",
   SteerKind: "RcaSteerKind",
   SteerStatus: "RcaSteerStatus",

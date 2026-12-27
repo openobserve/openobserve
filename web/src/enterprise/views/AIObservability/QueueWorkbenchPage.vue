@@ -67,11 +67,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
     </template>
 
-    <div class="flex h-full min-h-0" data-test="ai-queue-workbench-body">
+    <div class="relative flex h-full min-h-0" data-test="ai-queue-workbench-body">
       <!-- Item navigator (collapsible) -->
       <aside
         v-if="!navCollapsed"
-        class="border-border-default flex w-64 shrink-0 flex-col border-e"
+        class="border-border-default max-md:bg-surface-base max-md:shadow-overlay flex w-64 shrink-0 flex-col border-e max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10"
       >
         <div class="border-table-row-divider flex flex-col gap-1.5 border-b px-3 py-2.5">
           <div class="flex items-center justify-between gap-2 text-xs tabular-nums">
@@ -90,6 +90,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               {{ percent }}%
             </span>
+            <OButton
+              variant="outline"
+              size="icon-chip"
+              icon-left="keyboard-double-arrow-left"
+              class="shrink-0 md:hidden"
+              :aria-label="t('aiObservability.queues.workbench.collapseNav')"
+              data-test="ai-queue-workbench-nav-close"
+              @click="navCollapsed = true"
+            />
           </div>
           <OProgressBar :value="fraction" :variant="cleared ? 'success' : 'default'" size="sm" />
         </div>
@@ -106,7 +115,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :name="String(i)"
             class="min-h-6"
             :data-test="`ai-queue-workbench-nav-item-${i}`"
-            @click="selectItem(i)"
+            @click="pickItem(i)"
           >
             <!-- Preview first, id second: the reviewer needs to tell items apart
                  before opening them, and a bare target id cannot do that. -->
@@ -174,10 +183,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <template v-else>
-          <div class="flex min-h-0 flex-1">
+          <div
+            class="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto @max-4xl/page:flex-col @max-4xl/page:overflow-y-auto"
+          >
             <!-- content -->
             <div
-              class="flex min-w-0 flex-1 flex-col gap-4 overflow-hidden p-4"
+              class="flex min-w-0 flex-1 flex-col gap-4 overflow-hidden p-4 max-lg:flex-none @max-4xl/page:flex-none"
               data-test="ai-queue-workbench-content"
             >
               <!-- item header — refId · workflow · model already name the trace,
@@ -265,7 +276,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                    THIS container, so it keeps both halves of the evidence. -->
               <div
                 ref="ioContainer"
-                class="[&:fullscreen]:bg-surface-base flex min-h-0 min-w-0 flex-1 flex-col gap-4 md:flex-row md:gap-3 [&:fullscreen]:p-4"
+                class="[&:fullscreen]:bg-surface-base flex min-h-0 min-w-0 flex-1 flex-col gap-4 max-lg:h-80 max-lg:flex-none max-md:h-140 md:flex-row md:gap-3 @max-4xl/page:flex-none md:@max-4xl/page:h-80 [&:fullscreen]:p-4"
                 data-test="ai-queue-workbench-io"
               >
                 <ReviewContentBox
@@ -325,13 +336,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :data-test="`ai-queue-workbench-system-score-${ms.label}`"
                   >
                     <template #label>
-                      <OTruncatedText class="font-mono">{{ ms.label }}</OTruncatedText>
+                      <OTruncatedText class="block font-mono">{{ ms.label }}</OTruncatedText>
                     </template>
-                    <span class="flex min-w-0 items-baseline gap-2 text-xs">
-                      <span class="text-text-heading shrink-0 font-mono font-semibold">{{
+                    <span class="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs">
+                      <span class="text-text-heading min-w-0 font-mono font-semibold">{{
                         ms.value
                       }}</span>
-                      <ClampedReason v-if="ms.reasoning" :text="ms.reasoning" class="flex-1" />
+                      <ClampedReason
+                        v-if="ms.reasoning"
+                        :text="ms.reasoning"
+                        class="flex-1 basis-40"
+                      />
                       <span v-else class="text-text-secondary italic">{{
                         t("onlineEvals.traceScoreChip.noReasoning")
                       }}</span>
@@ -374,7 +389,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <!-- scoring — on a distinct elevated surface so it reads as THE work
                  panel (the reviewer's eye should land here). -->
             <aside
-              class="border-border-default bg-surface-subtle flex w-96 shrink-0 flex-col border-s"
+              class="border-border-default bg-surface-subtle flex w-96 shrink-0 flex-col border-s max-lg:w-full max-lg:border-s-0 max-lg:border-t @max-4xl/page:w-full @max-4xl/page:border-s-0 @max-4xl/page:border-t"
               data-test="ai-queue-workbench-scoring"
             >
               <div class="min-h-0 flex-1 overflow-y-auto p-4">
@@ -539,9 +554,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           v-for="s in a.scores"
                           :key="s.name"
                           variant="default-soft"
-                          class="text-2xs font-mono"
+                          class="text-2xs max-w-full font-mono"
                         >
-                          {{ s.name }} {{ s.value }}
+                          <OTruncatedText>{{ s.name }}</OTruncatedText> {{ s.value }}
                         </OTag>
                       </div>
                       <span class="text-text-secondary text-xs italic">
@@ -720,6 +735,7 @@ import { useStore } from "vuex";
 import { useRoute, useRouter } from "vue-router";
 import useSmartBack from "@/composables/useSmartBack";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -823,7 +839,9 @@ const loading = ref(false);
 const detailLoading = ref(false);
 const submitting = ref(false);
 const currentIndex = ref(-1);
-const navCollapsed = ref(false);
+// On a phone the navigator covers the item under review, so it starts closed.
+const { isMobile } = useBreakpoint();
+const navCollapsed = ref(isMobile.value);
 const priorExpanded = ref(false);
 const contextExpanded = ref(false);
 const currentSubmissionId = ref<string | null>(null);
@@ -1076,6 +1094,11 @@ function selectItem(index: number) {
   currentIndex.value = index;
   resetDraft();
   void loadCurrentItem();
+}
+
+function pickItem(index: number) {
+  selectItem(index);
+  if (isMobile.value) navCollapsed.value = true;
 }
 
 function firstPendingIndex(): number {

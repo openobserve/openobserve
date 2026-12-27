@@ -6,8 +6,10 @@ import type { TabsContext } from "./OTabs.types";
 import { TabsRoot, TabsList } from "reka-ui";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
+import useNarrowPage from "@/composables/useNarrowPage";
 
 const { lgUp } = useBreakpoint();
+const narrowPage = useNarrowPage();
 
 const scrollRef = ref<HTMLElement | null>(null);
 const tablistRef = ref<HTMLElement | null>(null);
@@ -285,9 +287,21 @@ function updateScrollState(): void {
   updateIndicator();
 }
 
+// Until the strip is scrolled by hand, the open tab stays in view as the arrows and late tabs take its room.
+let scrolledByHand = false;
+function markScrolledByHand(): void {
+  scrolledByHand = true;
+}
+
+function keepActiveTabInView(): void {
+  updateScrollState();
+  if (narrowPage.value && !scrolledByHand) revealActiveTab("auto");
+}
+
 function scrollTabs(direction: 1 | -1): void {
   const el = scrollRef.value;
   if (!el) return;
+  markScrolledByHand();
   el.scrollBy({ left: direction * 200, behavior: "smooth" });
 }
 
@@ -308,7 +322,9 @@ onMounted(() => {
   const el = scrollRef.value;
   if (!el) return;
   el.addEventListener("scroll", updateScrollState, { passive: true });
-  ro = new ResizeObserver(updateScrollState);
+  el.addEventListener("wheel", markScrolledByHand, { passive: true });
+  el.addEventListener("touchmove", markScrolledByHand, { passive: true });
+  ro = new ResizeObserver(keepActiveTabInView);
   ro.observe(el);
   if (tablistRef.value) ro.observe(tablistRef.value);
   // Reorders and add/removes don't resize the stretched tablist, so the
@@ -335,6 +351,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   scrollRef.value?.removeEventListener("scroll", updateScrollState);
+  scrollRef.value?.removeEventListener("wheel", markScrolledByHand);
+  scrollRef.value?.removeEventListener("touchmove", markScrolledByHand);
   ro?.disconnect();
   mo?.disconnect();
   cancelAnimationFrame(scrollStateRaf);
@@ -363,6 +381,7 @@ watch(
     await nextTick();
     // Slide the shared underline to the newly active tab.
     updateIndicator();
+    scrolledByHand = false;
     revealActiveTab("smooth");
   },
 );
@@ -429,7 +448,7 @@ const alignClasses: Record<NonNullable<OTabsProps["align"]>, string> = {
         type="button"
         aria-hidden="true"
         tabindex="-1"
-        class="text-tabs-active-text enabled:hover:text-tabs-indicator flex w-10 shrink-0 cursor-pointer items-center justify-center border-b-2 border-transparent bg-transparent outline-none disabled:cursor-default disabled:opacity-30"
+        class="text-tabs-active-text enabled:hover:text-tabs-indicator flex w-10 shrink-0 cursor-pointer items-center justify-center border-b-2 border-transparent bg-transparent outline-none disabled:cursor-default disabled:opacity-30 max-md:w-7"
         @click="scrollTabs(-1)"
       >
         <OIcon name="chevron-left" size="md" />
@@ -478,7 +497,7 @@ const alignClasses: Record<NonNullable<OTabsProps["align"]>, string> = {
         type="button"
         aria-hidden="true"
         tabindex="-1"
-        class="text-tabs-active-text enabled:hover:text-tabs-indicator flex w-10 shrink-0 cursor-pointer items-center justify-center border-b-2 border-transparent bg-transparent outline-none disabled:cursor-default disabled:opacity-30"
+        class="text-tabs-active-text enabled:hover:text-tabs-indicator flex w-10 shrink-0 cursor-pointer items-center justify-center border-b-2 border-transparent bg-transparent outline-none disabled:cursor-default disabled:opacity-30 max-md:w-7"
         @click="scrollTabs(1)"
       >
         <OIcon name="chevron-right" size="md" />

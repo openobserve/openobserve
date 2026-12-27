@@ -35,10 +35,10 @@ import type { InsightZone } from "../insight/insightCopy";
 import { SERVICE_ERRORS_KIND, pagedFindingCopy } from "../insight/kindCopy";
 import type { AoSparkMarker, AoSparkPoint } from "./aoSparkline";
 import { usualBetween, type IssueBaseline } from "./issueBaseline";
-import { findingSentence } from "./incidentsCopy";
+import { findingSentence, pageOutcomeCopy } from "./incidentsCopy";
 import { issueWindow, type IssueSeries, type IssueStream, type IssueWindow } from "./issueSeries";
 import { PAGED_LEAD_US } from "../insight/targets/logsTargets";
-import { actorName, durationText, formatWhen } from "./liveCopy";
+import { actorName, durationText, formatWhenZoned } from "./liveCopy";
 
 export interface IssueStreamInfo extends IssueStream {
   firstSeenUs: number;
@@ -75,20 +75,6 @@ const FINDING_TITLE: Record<string, I18nKey> = {
 
 const CARD_KIND: Record<string, UnfoldKind> = { logs: "log", traces: "trace", metrics: "metric" };
 
-const PAGE_CARD: Record<
-  string,
-  { outcome: UnfoldOutcome; key: I18nKey; tone: UnfoldCard["tone"] }
-> = {
-  paged: { outcome: "paged", key: "autoobserve.unfold.outcome.paged", tone: "danger" },
-  unrouted: {
-    outcome: "notified",
-    key: "autoobserve.issueLive.page.unrouted",
-    tone: "warning",
-  },
-  failed: { outcome: "fixFailed", key: "autoobserve.issueLive.page.failed", tone: "danger" },
-  pending: { outcome: "open", key: "autoobserve.issueLive.page.pending", tone: "neutral" },
-};
-
 const EVENT_ENTRY: Record<string, { key: I18nKey; variant: TimelineEntry["variant"] }> = {
   Created: { key: "autoobserve.issueLive.timeline.opened", variant: "primary" },
   Acknowledged: { key: "autoobserve.issueLive.timeline.acknowledged", variant: "info" },
@@ -114,7 +100,7 @@ export const UNFOLD_STREAM_CAP = 6;
 const usToMs = (us: number) => Math.floor(us / 1000);
 
 const clock = (ms: number, zone: InsightZone, sameDayAs: number): I18nText =>
-  formatWhen(ms, zone.locale, zone.timeZone, sameDayAs);
+  formatWhenZoned(ms, zone.locale, zone.timeZone, sameDayAs);
 
 const count = (locale: string, n: number) =>
   raw(new Intl.NumberFormat(locale, { maximumFractionDigits: n < 10 ? 1 : 0 }).format(n));
@@ -557,7 +543,7 @@ const teamCards = (
   dayMs: number,
 ): UnfoldCard[] => {
   const openedMs = usToMs(item.incident.created_at);
-  const page = item.page ? PAGE_CARD[item.page.outcome] : undefined;
+  const page = pageOutcomeCopy(t, item.page)?.unfold;
   // The page goes out as the incident opens, so one card carries both, in the overview's words.
   const cards: UnfoldCard[] = [
     {
