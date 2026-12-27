@@ -22,13 +22,12 @@ use config::{
 };
 use infra::{
     dist_lock,
-    errors::{Error, Result},
+    errors::{Error, ErrorCodes, Result},
     file_list::FileId,
 };
 #[cfg(feature = "enterprise")]
 use {
     crate::QueryPhase,
-    infra::errors::ErrorCodes,
     o2_enterprise::enterprise::search::{
         WorkGroup,
         work_group::{ConcurrencyStatus, predict},
@@ -280,11 +279,11 @@ impl QueuedSearch<'_> {
         metrics::QUERY_TIMEOUT_NUMS
             .with_label_values(&[self.org_id])
             .inc();
-        Error::Message(format!(
+        Error::ErrorCode(ErrorCodes::SearchTimeout(format!(
             "[trace_id {}] {}->search: request timeout in queue",
             self.query_tracker.trace_id(),
             self.caller
-        ))
+        )))
     }
 
     #[cfg(feature = "enterprise")]
