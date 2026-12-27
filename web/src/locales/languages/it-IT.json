@@ -11702,6 +11702,7 @@
       "firstFailure": "Primo errore registrato",
       "lastFailure": "Ultimo errore registrato",
       "lastSuccess": "Ultimo successo registrato",
+      "lastFired": "Ultima attivazione",
       "lastEdit": "Ultima modifica dell'avviso",
       "errorSample": "Messaggio di errore",
       "queryTimeLimit": "Limite di tempo della query",
@@ -11875,7 +11876,9 @@
       "insufficientShortClearGaps": "Troppi pochi rientri brevi per suggerire un'attesa di recupero",
       "candidateNotAboveCurrent": "Il suggerimento non supera l'impostazione attuale o non rimuove nessuna attivazione",
       "silenceExceedsCap": "Il silenzio sospende ogni attivazione oltre la massima attesa suggerita, quindi nessuna conta come breve",
-      "responseSignalUnusable": "Troppe poche risposte registrate nell'organizzazione per rilevarne una mancante"
+      "responseSignalUnusable": "Troppe poche risposte registrate nell'organizzazione per rilevarne una mancante",
+      "noDeliveryPath": "Nessuna destinazione e nessun incidente, quindi nessuno potrebbe rispondere alle sue attivazioni",
+      "superseded": "Un'altra scheda per questo avviso lo copre già"
     },
     "notChecked": {
       "title": "Definizione non verificata",
@@ -13371,9 +13374,9 @@
         "whyConfidence": "Perché questa confidenza",
         "whyBand": "Perché {band}",
         "nextLevel": "Livello successivo",
-        "agentSuggests": "L'agente suggerisce",
+        "agentSuggests": "L'analisi consiglia:",
         "pageAction": {
-          "page": "Notifica",
+          "page": "Notifica il reperibile",
           "downgrade": "Declassa",
           "suppress": "Sopprimi"
         },
@@ -13433,13 +13436,14 @@
         "copyHeading": "{title} · analisi dell'incidente",
         "copyLink": "Link: {url}",
         "copyConfidence": "Confidenza {band} · {reason}",
-        "copySuggests": "L'agente suggerisce: {action}",
+        "copySuggests": "L'analisi consiglia: {action}",
         "copyBlindSpots": "Punti ciechi: {list}",
         "runAt": "Esecuzione {number} · {time}",
         "servicesMore": "{list} e altri {count}",
         "copyOpenFinding": "Riscontro aperto ({status}): {statement}",
         "copyTimes": "Orari in {zone}",
-        "copyEvidence": "Prove"
+        "copyEvidence": "Prove",
+        "failedClassText": "{reason} Nessun report è stato scritto; gli avvisi e il grafico dell'incidente non sono stati modificati."
       },
       "rcaSummary": {
         "loading": "Caricamento dell'analisi…",
@@ -17902,11 +17906,11 @@
         },
         "auto": {
           "label": "Auto",
-          "sentence": "AutoObserve mantiene in salute i tuoi avvisi da solo e te lo dice, con Annulla: avvisi temporanei, commutazioni di incidenti, messa in attesa delle notifiche rumorose, correzione della consegna degli avvisi. Le modifiche al tuo percorso dei dati (pipeline, collector) richiedono la sua fiducia e il consenso di una persona. Qualsiasi cosa che possa causare perdita di dati chiede sempre."
+          "sentence": "AutoObserve chiede prima di ogni modifica, come in Ask. Agire autonomamente non è ancora disponibile."
         },
         "full": {
           "label": "Pilota automatico completo",
-          "sentence": "AutoObserve modifica anche il tuo percorso dei dati quando è sicuro e la simulazione è pulita. Qualsiasi cosa che possa causare perdita di dati chiede comunque."
+          "sentence": "AutoObserve chiede prima di ogni modifica, come in Auto. Modificare autonomamente il percorso dei dati non è ancora disponibile."
         }
       },
       "setBy": "Impostato su {mode} da {name} il {date}.",
@@ -19604,6 +19608,7 @@
       "loadMoreFailed": "Non è stato possibile caricare altri span di questa traccia"
     },
     "traceTree": {
+      "childCount": "{count} figlio | {count} figli",
       "clickToExpand": "Clicca per espandere",
       "clickToCollapse": "Clicca per comprimere",
       "errorSpan": "Span con errore",
@@ -31313,6 +31318,7 @@
     "coverageLive": {
       "learning": {
         "found": "{count} stream ha {found} di {needed} giorni di cronologia ed è pronto il {date}. | {count} stream hanno fino a {found} di {needed} giorni di cronologia; il primo è pronto il {date}.",
+        "foundUnderDay": "{count} stream ha meno di un giorno di cronologia ed è pronto il {date}. | {count} stream hanno meno di un giorno di cronologia; il primo è pronto il {date}.",
         "retention": "{count} stream conserva meno di {needed} giorni di dati, quindi AutoObserve non può apprendere il suo livello abituale. | {count} stream conservano meno di {needed} giorni di dati, quindi AutoObserve non può apprendere il loro livello abituale.",
         "noUsage": "{count} stream necessita del report di utilizzo prima che AutoObserve possa apprenderlo. | {count} stream necessitano del report di utilizzo prima che AutoObserve possa apprenderli.",
         "learned": "Appreso da {days} giorni di cronologia.",
@@ -31350,7 +31356,8 @@
         "note": "Un avviso di assenza di dati per {name}, in un elenco da rivedere. Niente viene salvato finché non lo aggiungi. | Avvisi di assenza di dati per i {count} più trafficati, in un unico elenco da rivedere. Niente viene salvato finché non li aggiungi.",
         "nextNote": "Avvisi di assenza di dati per i prossimi {count} per traffico, in un unico elenco da rivedere. Niente viene salvato finché non li aggiungi.",
         "next": "Aggiungi avviso per i prossimi {count}"
-      }
+      },
+      "alertsOffKey": "Rilevatore trovato, avvisi disattivati"
     },
     "homeLive": {
       "andMore": "{count} altri",
@@ -31358,7 +31365,8 @@
       "cantSeeAction": "Vedi le lacune di copertura",
       "allClearTitle": "Nessun problema {within}",
       "allClearDesc": "AutoObserve monitora {count} servizio e non è richiesto alcun intervento. | AutoObserve monitora {count} servizi e non è richiesto alcun intervento.",
-      "allClearNone": "Non è richiesto alcun intervento."
+      "allClearNone": "Non è richiesto alcun intervento.",
+      "allClearPartial": "Nulla richiedeva il tuo intervento, ma AutoObserve monitora solo in parte {count} servizio. | Nulla richiedeva il tuo intervento, ma AutoObserve monitora solo in parte {count} servizi."
     },
     "title": "AutoObserve",
     "subtitle": "Invia i tuoi dati. OpenObserve individua i problemi e te li segnala, con la sua migliore interpretazione della causa. Quando tutto è tranquillo, ti mostra cosa ha verificato e cosa non riesce a vedere.",
@@ -31593,7 +31601,10 @@
         "service": "Per servizio",
         "place": "Per luogo",
         "none": "Non raggruppato"
-      }
+      },
+      "trafficPerHour": "Eventi/h",
+      "coveringAlerts": "Nessun avviso copre ancora un controllo | 1 avviso copre alcuni controlli | {count} avvisi coprono alcuni controlli",
+      "trafficTooltip": "Eventi all'ora negli stream di proprietà di questo servizio. Gli stream condivisi con altri servizi non vengono conteggiati."
     },
     "activity": {
       "before": "Prima",
@@ -31603,8 +31614,8 @@
     "analysis": {
       "verdict": "Verdetto",
       "unconfirmed": "Non ancora confermato",
-      "lasted": "Durato {count} min",
-      "soFar": "{count} min finora",
+      "lasted": "Durato {duration}",
+      "soFar": "{duration} finora",
       "checked": "Cosa ho verificato",
       "verdicts": {
         "confirmed": "Confermato",
@@ -31720,7 +31731,8 @@
       "page": {
         "unrouted": "Nessuno è stato notificato",
         "failed": "Notifica non riuscita",
-        "pending": "Notifica non ancora confermata"
+        "pending": "Notifica non ancora confermata",
+        "budgeted": "Non notificato"
       },
       "logs": {
         "title": "Vedi le righe di {stream} nei Log",
@@ -31769,7 +31781,8 @@
         "usual": "{stream}, livello abituale",
         "partialFailed": "Impossibile caricare {streams}, quindi non ha barre. | Impossibile caricare {streams}, quindi non hanno barre.",
         "partialDenied": "Non hai i permessi per leggere {streams}, quindi non ha barre. | Non hai i permessi per leggere {streams}, quindi non hanno barre.",
-        "usualFailed": "Impossibile caricare il livello abituale, quindi le barre normali usano le righe precedenti l'inizio o successive la fine."
+        "usualFailed": "Impossibile caricare il livello abituale, quindi le barre normali usano le righe precedenti l'inizio o successive la fine.",
+        "usualSlow": "Lettura del livello abituale ancora in corso…"
       },
       "timeline": {
         "detected": "AutoObserve l'ha rilevato",
@@ -31816,11 +31829,11 @@
       "triggersNote": "AutoObserve ha generato direttamente queste attivazioni, quindi non c'è una regola di avviso da aprire.",
       "usual": {
         "line": "Livello abituale",
-        "band": "Intervallo abituale",
-        "outside": "Fuori dall'intervallo abituale",
+        "band": "AutoObserve segnala ciò che è fuori da questo intervallo",
+        "outside": "Segnalato",
         "unavailable": "Il livello abituale non è disponibile su questo server.",
         "failed": "Impossibile caricare il livello abituale.",
-        "denied": "Non hai i permessi per leggere il livello abituale di {stream}.",
+        "denied": "Non hai l'autorizzazione per leggere il livello abituale di {stream}.",
         "presenceOnly": "AutoObserve controlla solo se {stream} invia dati, quindi non ha un livello abituale.",
         "warmup": "AutoObserve sta ancora apprendendo il livello abituale di {stream}.",
         "irregular": "{stream} è troppo irregolare per un livello usuale.",
@@ -31903,7 +31916,8 @@
       "bucketTwo": "2",
       "bucketOne": "1",
       "filterHides": "Nessun servizio è {state}",
-      "filterHidesSearch": "{count} servizio corrisponde a “{query}”, ma non è {state} | {count} servizi corrispondono a “{query}”, ma nessuno è {state}"
+      "filterHidesSearch": "{count} servizio corrisponde a “{query}”, ma non è {state} | {count} servizi corrispondono a “{query}”, ma nessuno è {state}",
+      "streamMore": "{name} e {count} stream in più | {name} e {count} stream in più"
     },
     "cell": {
       "noClass": "AutoObserve non controlla ancora questo segnale",
@@ -31913,9 +31927,12 @@
         "silent": "{signal}: {monitor} corrisponde, ma non notifica nessuno | {signal}: {monitor} corrispondono, ma non notificano nessuno",
         "blind": "{signal}: {monitor} corrisponde, ma non riesce a vedere i suoi dati | {signal}: {monitor} corrispondono, ma non riescono a vedere i loro dati",
         "unmapped": "{signal}: {monitor} potrebbe corrispondere, ma il suo ambito non può essere collegato a un servizio | {signal}: {monitor} potrebbero corrispondere, ma il loro ambito non può essere collegato a un servizio",
-        "none": "{signal}: nessun avviso controlla questo"
+        "none": "{signal}: nessun avviso controlla questo",
+        "alertsOff": "{signal}: {monitor} corrisponde, ma i suoi avvisi sono disattivati | {signal}: {monitor} corrispondono, ma i loro avvisi sono disattivati"
       },
-      "added": "Aggiunto"
+      "added": "Aggiunto",
+      "na": "n/d",
+      "noTraces": "Questo servizio non invia tracce, quindi non c'è latenza da monitorare"
     },
     "drawer": {
       "moreChecks": "Altri controlli",
@@ -31998,7 +32015,10 @@
         "alertStreamGone": "{monitor} continua a fallire perché il suo stream non esiste",
         "alertFieldGone": "{monitor} continua a fallire perché un campo che usa non esiste",
         "other": "Ho trovato qualcosa che questa pagina non può ancora mostrare",
-        "quotedName": "“{name}”"
+        "quotedName": "“{name}”",
+        "silentAlertsOff": "{monitor} ha gli avvisi disattivati",
+        "silentAlertsOffNext": "Riattiva i suoi avvisi.",
+        "blindEmptyScopeFired": "{monitor} non ha trovato alcuna riga di recente"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -32010,8 +32030,8 @@
         "joined": "{first} {rest}"
       },
       "analysedAt": "Dalla calibrazione {ago}",
-      "neverFired": "Mai attivato",
-      "lastFired": "Ultima attivazione {time}",
+      "neverFired": "Mai attivato.",
+      "lastFired": "Ultima attivazione {time}.",
       "accept": "Accetta",
       "dismiss": "Ignora",
       "accepted": "Accettato in questa anteprima; non è stato inviato nulla",
@@ -32130,7 +32150,6 @@
         "stream_drop": "Il volume di {stream} ({type}) è calato bruscamente",
         "stream_rise": "Il volume di {stream} ({type}) è aumentato bruscamente"
       },
-      "opened": "Incidente aperto {when}",
       "openIncident": "Apri incidente",
       "viewAnalysis": "Visualizza analisi",
       "newFindings": "{count} nuova segnalazione | {count} nuove segnalazioni",
@@ -32146,7 +32165,13 @@
         "notRunDetail": "Nessuna analisi è stata avviata. Apri l'incidente per avviarne una.",
         "disabledDetail": "L'analisi AI è disattivata per questa distribuzione.",
         "offOther": "L'analisi automatica non è stata eseguita per questo incidente.",
-        "failedDetail": "L'analisi si è interrotta prima di concludersi. Visualizzala per i dettagli."
+        "failedDetail": "L'analisi si è interrotta prima di concludersi. Visualizzala per i dettagli.",
+        "failure": {
+          "provider_out_of_credit": "L'account del provider AI ha esaurito il credito, quindi l'analisi si è interrotta. Un amministratore può aggiungere credito e poi eseguirla di nuovo.",
+          "provider_unavailable": "Il provider AI non ha risposto, quindi l'analisi si è interrotta. Eseguila di nuovo tra qualche minuto.",
+          "timed_out": "L'analisi ha esaurito il tempo prima di terminare. Eseguila di nuovo per continuare.",
+          "interrupted": "L'analisi è stata interrotta prima di terminare. Eseguila di nuovo per continuare."
+        }
       },
       "empty": {
         "title": "Nessuno ha ricevuto notifiche",
@@ -32159,7 +32184,9 @@
       "loading": "Caricamento dei risultati notificati…",
       "loaded": "Risultati notificati caricati",
       "subtitleWho": "Rilevazioni che hanno aperto un incidente, chi è stato notificato e la relativa analisi.",
-      "routing": "Configura l'instradamento della reperibilità"
+      "routing": "Configura l'instradamento della reperibilità",
+      "started": "Avviato {when}",
+      "openedLater": "Incidente aperto {gap} più tardi"
     },
     "issues": {
       "searchPlaceholder": "Cerca cosa è successo o uno stream",
@@ -32168,7 +32195,7 @@
         "severity": "Gravità",
         "status": "Stato",
         "stream": "Stream",
-        "opened": "Aperto",
+        "opened": "Avviato",
         "analysis": "Analisi",
         "page": "Chi ha ricevuto la notifica"
       },
@@ -32183,7 +32210,8 @@
       "page": {
         "unrouted": "Nessuno notificato",
         "failed": "Notifica non riuscita",
-        "pending": "Non ancora confermato"
+        "pending": "Non ancora confermato",
+        "budgeted": "Non notificato: limite giornaliero di notifiche raggiunto"
       },
       "today": "Oggi",
       "yesterday": "Ieri",
@@ -32196,8 +32224,17 @@
         "offOther": "L'analisi automatica non è stata eseguita per questi incidenti.",
         "disabled": "L'analisi AI è disattivata per questa distribuzione.",
         "notRun": "Nessuna analisi è stata avviata. Apri un incidente per avviarne una.",
-        "failed": "Queste analisi si sono interrotte prima di concludersi. Visualizzane una per i dettagli."
-      }
+        "failure": {
+          "provider_out_of_credit": "L'account del provider AI ha esaurito il credito. Un amministratore può aggiungere credito e poi eseguirle di nuovo.",
+          "provider_unavailable": "Il provider AI non ha risposto. Eseguile di nuovo tra qualche minuto.",
+          "timed_out": "Hanno esaurito il tempo. Eseguile di nuovo per continuare.",
+          "interrupted": "Sono state interrotte. Eseguile di nuovo per continuare.",
+          "other": "Visualizzane una per i dettagli."
+        },
+        "stopped": "{count} di {total} analisi si sono interrotte prima di terminare."
+      },
+      "missing": "Quel problema non è disponibile. Potrebbe essere stato eliminato o AutoObserve non lo ha aperto.",
+      "missingFailed": "Impossibile caricare quel problema."
     },
     "surfaces": {
       "changes": {
@@ -32273,7 +32310,8 @@
       "emptyDescNoDate": "Ad AutoObserve servono {days} giorni di cronologia per valutare uno stream. Ora sta apprendendo {count} stream. | Ad AutoObserve servono {days} giorni di cronologia per valutare uno stream. Ora sta apprendendo {count} stream.",
       "until": "Apprendimento fino al {date} · {streams}",
       "streams": "Learning {count} stream | Learning {count} streams",
-      "streamUntil": "until {date}"
+      "streamUntil": "until {date}",
+      "rowNote": "Apprendimento di {count} di {total} stream fino al {date} | Apprendimento di {count} di {total} stream fino al {date}"
     }
   },
   "autoobserve2": {
@@ -32878,7 +32916,7 @@
       "picked": "✓ Selezionato",
       "privateChannel": "Privato",
       "alertRoutes": "{count} route di avviso pubblica qui | {count} route di avviso pubblicano qui",
-      "lastDigest": "Ultimo riepilogo {when}: {counts}.",
+      "lastDigest": "Ultimo digest {when} pubblicato {counts}.",
       "lastDigestIn": "Ultimo riepilogo {when} nel canale {channel}.",
       "lastDigestNoCounts": "Ultimo riepilogo {when}.",
       "openLastDigest": "Apri ultimo riepilogo",
@@ -35013,7 +35051,7 @@
       "why": "{failed} di {total} esecuzione non riuscita da {time} con {errorType}; l'ultima esecuzione riuscita è stata {lastGood}. | {failed} di {total} esecuzioni non riuscite da {time} con {errorType}; l'ultima esecuzione riuscita è stata {lastGood}.",
       "whyNever": "{failed} di {total} esecuzione non riuscita da {time}, quindi non può attivarsi. | {failed} di {total} esecuzioni non riuscite da {time}, quindi non può attivarsi.",
       "whyCount": "{failed} di {total} esecuzione non riuscita nell'ultima finestra di calibrazione. | {failed} di {total} esecuzioni non riuscite nell'ultima finestra di calibrazione.",
-      "whyEmptyScope": "Nessuna riga ha soddisfatto i suoi filtri nell'ultimo {window}, quindi non può attivarsi.",
+      "whyEmptyScope": "Nessuna riga ha corrisposto ai suoi filtri nelle ultime {window}.",
       "whyNoDestination": "Si è attivato {count} volta nell'ultima finestra di calibrazione e nessuno è stato notificato. | Si è attivato {count} volte nell'ultima finestra di calibrazione e nessuno è stato notificato.",
       "nextNoDestination": "Scegli chi deve essere notificato.",
       "nextNotifyFailed": "Controlla la sua destinazione.",
@@ -35024,7 +35062,8 @@
         "resource_timeout": "timeout",
         "resource_memory": "errori di memoria esaurita",
         "other": "errori"
-      }
+      },
+      "whyEmptyScopeFired": "Nessuna riga ha corrisposto ai suoi filtri nelle ultime {window}; l'ultima attivazione è stata {time}."
     },
     "note": {
       "reviewQuery": "Apre l'editor dell'avviso sulla query. Nulla viene salvato finché non salvi.",
@@ -35038,7 +35077,7 @@
       "addHeartbeat": "Apre il modulo dell'avviso compilato in base alla pianificazione del job stesso. Nulla viene salvato finché non salvi.",
       "reviewAndAdd": "Apre un elenco di {count} avviso compilato da AutoObserve. Nulla viene salvato finché non fai clic su Aggiungi avvisi. | Apre un elenco di {count} avvisi compilati da AutoObserve. Nulla viene salvato finché non fai clic su Aggiungi avvisi.",
       "chooseWho": "Apre l'editor dell'avviso su chi riceve le notifiche. Nulla viene salvato finché non salvi.",
-      "openSourceLogs": "Apre i log sulle ultime righe di {source}, a partire da 6 ore prima che si fermasse.",
+      "openSourceLogs": "Apre i log sulle ultime righe di {source}, a partire da 6 ore prima che si sia fermato.",
       "addSynthetic": "Apre il modulo del check sintetico già compilato. Nulla viene salvato finché non salvi.",
       "setUpKubernetes": "Apre la configurazione di Kubernetes per il suo cluster."
     },
@@ -35171,7 +35210,8 @@
         "checking": "Verifica di {waiting} su {count} avviso… | Verifica di {waiting} su {count} avvisi…",
         "both": "Verifica di {checking} e misurazione di {measuring} su {count} avvisi…",
         "skip": "Aggiungi ora per saltarlo. | Aggiungi ora per saltarli."
-      }
+      },
+      "streamScope": "{stream}, solo {scope}"
     },
     "decisions": {
       "reasons": {
@@ -35389,7 +35429,8 @@
         "missingAlert": "Avviso mancante",
         "notifiesNoOne": "Non notifica nessuno",
         "stoppedSending": "Ha smesso di inviare",
-        "dataQuality": "Qualità dei dati"
+        "dataQuality": "Qualità dei dati",
+        "alertsOff": "Avvisi disattivati"
       },
       "traffic": {
         "handles": "Gestisce circa {count} eventi all'ora.",
@@ -35414,7 +35455,9 @@
       },
       "detail": {
         "noAlert": "{check}: nessun avviso.",
-        "cantMeasure": "{check}: non è ancora possibile misurare, {service} non invia tracce."
+        "cantMeasure": "{check}: non è ancora possibile misurare, {service} non invia tracce.",
+        "alertsOff": "{check}: gli avvisi del suo rilevatore sono disattivati.",
+        "notifiesNoOne": "{check}: il suo {monitor} non notifica nessuno."
       },
       "coverage_gap": {
         "headline": "Nessun avviso monitora {service}",
@@ -35424,28 +35467,38 @@
         "groupAdded": "Avvisi aggiunti per {count} servizio | Avvisi aggiunti per {count} servizi",
         "groupHeadline": "Nessun avviso monitora {count} servizi",
         "groupTraffic": "Insieme gestiscono circa {count} eventi all'ora.",
-        "groupNext": "Aggiungi l'avviso preparato da AutoObserve. | Aggiungi i {count} avvisi preparati da AutoObserve, in un unico elenco raggruppato per team."
+        "groupNext": "Aggiungi l'avviso preparato da AutoObserve. | Aggiungi i {count} avvisi preparati da AutoObserve, in un unico elenco raggruppato per team.",
+        "headlineAlertsOff": "Gli avvisi sono disattivati per il rilevatore su {service}",
+        "headlineNotifiesNoOne": "Il {monitor} su {service} non notifica nessuno",
+        "headlineQuiet": "Gli avvisi sono disattivati o non notificano nessuno per {service}"
       },
       "no_absence_check": {
         "why": "Nessun avviso scatta se {service} smette di inviare.",
         "why_weak": "Solo {monitor} se ne accorgerebbe, e monitora l'intero stream.",
-        "why_blind": "{monitor} se ne accorgerebbe, ma non può vedere i dati di {service}.",
+        "why_blind": "{monitor} lo rileverebbe, ma non può vedere i dati da {service}.",
         "whySilent": "{monitor} si accorgerebbe se {service} smette di inviare, ma non notifica nessuno.",
         "next": "Aggiungi un avviso di assenza dati: scatta quando {service} non invia nulla per {minutes} minuti.",
         "nextSilent": "Assegnagli qualcuno da notificare."
       },
       "coverage_lost": {
         "why": "Qualcosa è cambiato negli avvisi che lo monitoravano.",
-        "next": "Aggiungilo di nuovo, oppure controlla cosa è cambiato nell'avviso che lo monitorava."
+        "next": "Aggiungilo di nuovo, oppure controlla cosa è cambiato nell'avviso che lo monitorava.",
+        "removed": "L'avviso {alert} è stato rimosso o modificato.",
+        "blind": "{alert} non riceve dati dal {time}.",
+        "blindNever": "{alert} non ha ricevuto dati.",
+        "silent": "{alert} non notifica nessuno.",
+        "weak": "{alert} non lo distingue più."
       },
       "blind_guardrail": {
         "nextStream": "Impostalo sullo stream che ha sostituito {detail}, oppure eliminalo.",
         "nextScope": "Controlla il suo filtro: così com'è, non corrisponde a nulla di ciò che dovrebbe.",
-        "nextField": "Correggi il campo su cui filtra la sua query."
+        "nextField": "Correggi il campo su cui filtra la sua query.",
+        "lastFired": "Si è attivato l'ultima volta {time}.",
+        "nextScopeFired": "Verifica che il suo filtro corrisponda ancora alle righe previste."
       },
       "discovery_unusable": {
         "headline": "Solo {good} dei {active} servizi individuati da AutoObserve sono utilizzabili",
-        "why": "La maggior parte dei loro dati non ha un nome del servizio, quindi l'elenco delle lacune è incompleto.",
+        "why": "L'altro servizio invia dati solo tramite stream condivisi da molti servizi, quindi AutoObserve non riesce a distinguere i suoi dati. | Gli altri {count} servizi inviano dati solo tramite stream condivisi da molti servizi, quindi AutoObserve non riesce a distinguere i loro dati.",
         "next": "Invia service.name sulle tue tracce e sui tuoi log."
       },
       "source_silence": {
@@ -35469,14 +35522,14 @@
           "unmapped": "{monitor} potrebbe monitorare {what}, ma non è stato possibile collegare il suo ambito a questo servizio. | {monitor} potrebbero monitorare {what}, ma non è stato possibile collegare il loro ambito a questo servizio."
         },
         "watchWhat": {
-          "errors": "Gli errori di {service}",
-          "latency": "La latenza di {service}",
+          "errors": "errori su {service}",
+          "latency": "latenza su {service}",
           "absence": "se {service} smette di inviare"
         },
         "justAdded": "Aggiunto. AutoObserve lo conteggia al prossimo controllo, entro circa 5 minuti. | Aggiunti. AutoObserve li conteggia al prossimo controllo, entro circa 5 minuti.",
-        "errorsWhy": "Nessun avviso monitora gli errori di {service}.",
+        "errorsWhy": "Nessun avviso monitora gli errori su {service}.",
         "errorsNext": "Aggiungi un avviso sugli errori a 3 volte il suo tasso abituale.",
-        "latencyWhy": "Nessun avviso monitora la latenza di {service}.",
+        "latencyWhy": "Nessun avviso monitora la latenza su {service}.",
         "latencyNext": "Aggiungi un avviso sulla latenza a 2 volte il suo p95 abituale.",
         "latencyNoTraces": "La latenza si ricava dalle tracce. {service} non ne invia.",
         "noMetrics": "Non arrivano dati CPU o memoria per {service}, quindi non è ancora possibile monitorarlo.",
@@ -35496,7 +35549,8 @@
           "pagedTeam": "Team di reperibilità notificato",
           "unrouted": "Nessuno è stato notificato: nessun team di reperibilità era proprietario di questo servizio e l'organizzazione non aveva un team predefinito.",
           "failed": "Notifica non riuscita: il servizio di reperibilità non ha accettato la notifica. Apri l'incidente per notificare qualcuno manualmente.",
-          "pending": "Notifiche di reperibilità: il servizio di reperibilità non ha ancora confermato la notifica."
+          "pending": "Notifiche di reperibilità: il servizio di reperibilità non ha ancora confermato la notifica.",
+          "budgeted": "Nessuna notifica inviata: è stato raggiunto il limite giornaliero di notifiche. AutoObserve ha aperto e analizzato questo problema senza inviare notifiche a nessuno."
         },
         "nextRouting": "Configura l'instradamento della reperibilità in modo che il prossimo incidente notifichi qualcuno.",
         "recoveredAt": "Ripristinato alle {time}.",
@@ -35505,6 +35559,7 @@
           "why": "Nessun dato è arrivato su {stream} ({type}) da {time}.",
           "whyMany": "{streams} non inviano dati da {time}.",
           "next": "Controlla il mittente o il collector che vi scrive. L'incidente si risolve quando i dati tornano ad arrivare.",
+          "nextStillOut": "Controlla il mittente o il collector che lo scrive.",
           "nextMany": "È probabile una causa unica, ad esempio un collector condiviso.",
           "whyOne": "{stream} non invia dati da {time}.",
           "recovered": "{stream} ({type}) sta di nuovo inviando dati. Si è fermato alle {time}.",
@@ -35537,9 +35592,19 @@
           "headline": "{count} servizi hanno un tasso di errore molto più alto del normale",
           "why": "{service} ha un tasso di errore molto più alto del normale da {time}.",
           "next": "Controlla i deployment recenti del servizio e dei servizi che chiama. L'incidente si risolve quando il suo tasso di errore torna normale.",
+          "nextStillOut": "Controlla i deploy recenti del servizio e dei servizi che chiama.",
           "recovered": "{service} è tornato al suo tasso di errore normale. L'aumento risale a {time}.",
           "nextResolved": "Niente da fare ora: il tasso di errore è tornato normale."
         }
+      },
+      "silent_coverage": {
+        "whyAlertsOff": "{monitor} controlla ancora i dati, ma i suoi avvisi sono disattivati, quindi non avvisa nessuno."
+      },
+      "monitorKind": {
+        "anomaly_detector": "rilevatore",
+        "alert": "avviso",
+        "slo": "SLO",
+        "other": "monitor"
       }
     },
     "threshold": {

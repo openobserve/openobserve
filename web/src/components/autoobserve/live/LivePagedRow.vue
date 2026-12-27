@@ -16,6 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <!-- The whole row opens the issue by mouse; the title button is its keyboard and screen-reader target. -->
+  <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut for the title button inside -->
   <article
     class="group hover:bg-surface-subtle-hover flex w-full cursor-pointer items-stretch gap-4 px-5 py-4 transition-colors sm:px-6"
     :data-test="`autoobserve2-paged-row-${index}`"
@@ -31,7 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <button
         ref="titleEl"
         type="button"
-        class="text-text-heading focus-visible:ring-focus-ring-accent rounded-default self-start text-start text-base leading-snug font-semibold text-pretty focus-visible:ring-2 focus-visible:outline-none"
+        class="text-text-heading focus-visible:ring-focus-ring-accent rounded-default self-start text-start text-base leading-snug font-semibold text-pretty wrap-anywhere focus-visible:ring-2 focus-visible:outline-none"
         data-test="autoobserve2-paged-sentence"
         @click.stop="open"
       >
@@ -46,6 +47,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OTooltip :content="row.openedAt" />
         </span>
         <span
+          v-if="row.openedLater"
+          class="text-text-tertiary text-sm"
+          data-test="autoobserve2-paged-opened-later"
+          >{{ row.openedLater }}</span
+        >
+        <span
           v-if="row.stream"
           class="text-text-secondary inline-flex max-w-[16rem] min-w-0 items-center gap-1 text-sm"
           data-test="autoobserve2-paged-stream"
@@ -53,13 +60,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OIcon name="database" size="xs" class="shrink-0" />
           <span class="min-w-0 truncate">{{ row.stream }}</span>
         </span>
-        <OTag
-          type="severity"
-          :value="row.severity"
-          size="sm"
-          class="shrink-0"
-          data-test="autoobserve2-paged-severity"
-        />
         <OTag
           type="incidentStatus"
           :value="row.status"
@@ -82,12 +82,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
           {{ row.analysis.label }}
         </OBadge>
-        <OTruncatedText
+        <p
           v-if="row.analysis.detail && !sharedAnalysis"
-          class="text-text-secondary text-xs"
+          class="text-text-secondary m-0 min-w-0 text-xs"
           data-test="autoobserve2-paged-analysis-detail"
-          >{{ row.analysis.detail }}</OTruncatedText
         >
+          {{ row.analysis.detail }}
+        </p>
       </div>
       <p
         v-if="row.copy.page"
@@ -101,14 +102,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </p>
       <p
         v-if="row.copy.why"
-        class="text-text-secondary max-w-[70ch] text-sm leading-relaxed text-pretty"
+        class="text-text-secondary max-w-[70ch] text-sm leading-relaxed text-pretty wrap-anywhere"
         data-test="autoobserve2-paged-why"
       >
         {{ row.copy.why }}
       </p>
       <p
         v-if="row.copy.next"
-        class="text-text-secondary text-xs leading-5"
+        class="text-text-secondary text-xs leading-5 wrap-anywhere"
         data-test="autoobserve2-paged-next"
       >
         {{ row.copy.next }}
@@ -138,7 +139,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OIcon
       name="chevron-right"
       size="sm"
-      class="text-text-muted group-hover:text-text-secondary shrink-0 self-center transition-transform group-hover:translate-x-0.5"
+      class="text-text-muted group-hover:text-text-secondary shrink-0 self-center transition-transform group-hover:translate-x-0.5 max-sm:hidden"
     />
   </article>
 </template>
@@ -152,7 +153,6 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { RCA_BADGE_VARIANT } from "@/utils/incidents/rcaCell";
 import type { PageLine } from "../insight/kindCopy";
 import type { ProblemOutcome } from "../v2/outcome";
@@ -165,9 +165,9 @@ export interface LivePagedRowView {
   id: string;
   title: I18nText;
   opened: I18nText;
+  openedLater: I18nText | null;
   openedAt: I18nText;
   stream: string | null;
-  severity: Incident["severity"];
   status: Incident["status"];
   statusText: I18nText;
   outcome: ProblemOutcome;

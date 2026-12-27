@@ -172,7 +172,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
     <template #footer>
       <div class="flex items-center justify-between gap-4 max-md:flex-col max-md:items-stretch">
-        <div class="flex h-8 min-w-0 flex-1 items-center max-md:flex-none">
+        <div
+          class="flex h-8 min-w-0 flex-1 items-center max-md:flex-none"
+          :class="blockedReason ? '' : 'max-md:hidden'"
+        >
           <OTruncatedText
             v-if="blockedReason"
             as="p"

@@ -25,7 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="flex flex-wrap items-baseline gap-x-2 text-xs"
       data-test="autoobserve-issue-signal-title"
     >
-      <span class="text-text-heading font-medium">{{
+      <span class="text-text-heading min-w-0 font-medium wrap-anywhere">{{
         t("autoobserve.issueLive.spark.title", { stream: raw(stream?.name ?? "") })
       }}</span>
       <span v-if="series && drawable" class="text-text-secondary ms-auto tabular-nums">{{
@@ -101,7 +101,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </ul>
     <p
       v-if="size === 'card'"
-      class="text-text-secondary min-h-4 text-xs"
+      class="text-text-secondary min-h-4 text-xs wrap-anywhere"
       data-test="autoobserve-issue-signal-no-before"
     >
       {{

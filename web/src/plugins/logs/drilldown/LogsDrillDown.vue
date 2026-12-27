@@ -15,6 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only listens to keys bubbling from the controls inside, which hold the focus -->
   <div
     ref="rootRef"
     data-test="logs-drilldown"
@@ -345,6 +346,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     {{ t("search.searchCancelledNotice") }}
                   </OBadge>
                 </div>
+                <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only listens to keys bubbling from the controls inside, which hold the focus -->
                 <div
                   ref="rowsRef"
                   role="list"

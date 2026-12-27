@@ -55,6 +55,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #before-options>
         <template v-if="hasVisibleFilteredOptions">
           <!-- multiSelect: show checkbox + Select All -->
+          <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the checkbox inside toggles the row from the keyboard; the row click is a mouse shortcut -->
           <div
             v-if="variableItem.multiSelect"
             class="flex cursor-pointer items-center gap-2 px-3 py-2"
@@ -62,6 +63,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <OCheckbox
               :model-value="isAllSelected"
+              :aria-label="t('dashboard.variableQueryValueSelector.selectAll')"
               @update:model-value="toggleSelectAll"
               @click.stop
             />
@@ -69,8 +71,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
           <!-- single-select: show plain All -->
           <div
+            role="button"
+            tabindex="0"
+            @keydown.enter.stop.prevent="toggleSelectAll"
+            @keydown.space.stop.prevent="toggleSelectAll"
             v-else
-            class="flex cursor-pointer items-center gap-2 px-3 py-2"
+            class="focus-visible:ring-focus-ring-accent flex cursor-pointer items-center gap-2 px-3 py-2 focus-visible:ring-2 focus-visible:ring-inset"
             @click.stop="toggleSelectAll"
           >
             <span>{{ t("dashboard.variableQueryValueSelector.all") }}</span>
@@ -86,7 +92,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           <OSeparator />
           <div
-            class="flex cursor-pointer items-center gap-2 px-3 py-2"
+            role="button"
+            tabindex="0"
+            @keydown.enter.stop.prevent="handleCustomValue(currentSearchTerm)"
+            @keydown.space.stop.prevent="handleCustomValue(currentSearchTerm)"
+            class="focus-visible:ring-focus-ring-accent flex cursor-pointer items-center gap-2 px-3 py-2 focus-visible:ring-2 focus-visible:ring-inset"
             @click.stop="handleCustomValue(currentSearchTerm)"
           >
             {{ currentSearchTerm }}
@@ -108,6 +118,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OSpinner size="sm" />
         </div>
         <div
+          role="button"
+          tabindex="0"
+          @keydown.enter.stop.prevent="handleCustomValue(currentSearchTerm)"
+          @keydown.space.stop.prevent="handleCustomValue(currentSearchTerm)"
           v-else-if="currentSearchTerm && !isSearchTermExistingOption"
           class="text-select-text flex cursor-pointer items-center gap-2"
           @click.stop="handleCustomValue(currentSearchTerm)"

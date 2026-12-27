@@ -389,7 +389,7 @@
    component.css's @theme inline registers these for Tailwind. */
 :root {
   --color-label-chip-ip-bg: #f2fcf3;
-  --color-label-chip-ip-text: #208a3c;
+  --color-label-chip-ip-text: #1d8038;
   --color-label-chip-method-bg: #fff2f3;
   --color-label-chip-method-text: #cc3645;
   --color-label-chip-url-bg: #e4e9fe;
@@ -402,13 +402,13 @@
   --color-label-chip-float-bg: #fff4eb;
   --color-label-chip-float-text: #a14916;
   --color-label-chip-hex-bg: #fffaeb;
-  --color-label-chip-hex-text: #c27d04;
+  --color-label-chip-hex-text: #9a6203;
   --color-label-chip-ts-bg: #faf5ff;
   --color-label-chip-ts-text: #643cb8;
   --color-label-chip-id-bg: #f2fcfc;
   --color-label-chip-id-text: #077a7f;
   --color-label-chip-email-bg: #fff7f7;
-  --color-label-chip-email-text: #e55765;
+  --color-label-chip-email-text: #cc3645;
   --color-label-chip-str-bg: #e8ecf0;
   --color-label-chip-str-text: #5a5d6b;
   --color-label-chip-default-bg: #e8ecf0;
@@ -422,7 +422,9 @@
   --color-actions-column-shadow: rgba(0, 0, 0, 0.1);
   --color-bg-gray: color-mix(in srgb, var(--color-theme-accent) 10%, rgb(237, 237, 237));
   --color-card-glass-border: rgba(0, 0, 0, 0.12);
-  --color-cancel-query-bg: #f67a7a;
+  --color-cancel-query-bg: #cc3f3f;
+  --color-cancel-query-hover-bg: color-mix(in srgb, var(--color-cancel-query-bg) 90%, black);
+  --color-cancel-query-active-bg: color-mix(in srgb, var(--color-cancel-query-bg) 80%, black);
   /* White on both themes: the primary foreground turns dark in dark mode. */
   --color-cancel-query-foreground: var(--color-white);
   --color-highlight-bg: #e7e6e6; /* syntax-guide highlight chip (dark: #747474) */
@@ -436,16 +438,16 @@
   --color-dashboard-placeholder-bg: #b3bdf1;
   --color-error-tag-bg: #f9d3d3;
   --color-error-tag-text: var(--color-error-700);
-  --color-field-type-boolean-bg: #e74c3c;
+  --color-field-type-boolean-bg: #cf3a2a;
   --color-field-type-boolean-text: #fff;
   --color-field-type-float-bg: oklch(94.6% 0.033 307.174);
   --color-field-type-float-text: oklch(55.8% 0.288 302.321);
   --color-field-type-number-bg: oklch(95.4% 0.038 75.164);
-  --color-field-type-number-text: oklch(64.6% 0.222 41.116);
+  --color-field-type-number-text: oklch(54% 0.19 38.402);
   --color-field-type-string-bg: oklch(95% 0.052 163.051);
-  --color-field-type-string-text: oklch(59.6% 0.145 163.225);
+  --color-field-type-string-text: oklch(50.8% 0.118 165.612);
   --color-field-type-timestamp-bg: oklch(93.2% 0.032 255.585);
-  --color-field-type-timestamp-text: oklch(54.6% 0.245 262.881);
+  --color-field-type-timestamp-text: oklch(48.8% 0.243 264.376);
   --color-focus-ring: #282d5d;
   --color-gray: #818594;
   /* AI-assistant identity accents (welcome hero + prompt chips). Same values in
@@ -458,11 +460,11 @@
      SQL vs function halves of an expanded search-history / scheduler row.
      Theme-aware: lighter in dark for legibility. */
   --color-function-accent: #0a7ebc;
-  --color-lang-sql-text: #7b61ff;
+  --color-lang-sql-text: #6547f5;
   --color-lang-sql-bg: rgba(123, 97, 255, 0.1);
-  --color-lang-vrl-text: #f59e0b;
+  --color-lang-vrl-text: #a85007;
   --color-lang-vrl-bg: rgba(245, 158, 11, 0.12);
-  --color-lang-promql-text: #10b981;
+  --color-lang-promql-text: #047857;
   --color-lang-promql-bg: rgba(16, 185, 129, 0.12);
   /* Trace DAG node-type palette (LLM span types). ONE base color per type;
      at the call site border = base, bg = base@12% over surface, text = base
@@ -485,15 +487,15 @@
      OCodeBlock; dark values in dark.css so one rule covers both themes. */
   --color-syntax-bg: #f6f8fa;
   --color-syntax-text: #24292e;
-  --color-syntax-keyword: #d73a49;
+  --color-syntax-keyword: #cf2f3f;
   --color-syntax-function: #6f42c1;
   --color-syntax-number: #005cc5;
   --color-syntax-string: #032f62;
-  --color-syntax-builtin: #e36209;
-  --color-syntax-comment: #6a737d;
-  --color-syntax-tag: #22863a;
+  --color-syntax-builtin: #b84a00;
+  --color-syntax-comment: #667079;
+  --color-syntax-tag: #20803a;
   --color-syntax-bullet: #735c0f;
-  --color-syntax-addition-fg: #22863a;
+  --color-syntax-addition-fg: #20803a;
   --color-syntax-addition-bg: #f0fff4;
   --color-syntax-deletion-fg: #b31d28;
   --color-syntax-deletion-bg: #ffeef0;
@@ -556,6 +558,7 @@
   /* Flame-graph tooltip (traces) — the tooltip is a FIXED dark glass
      (rgba(30,41,59,.95), white text) in both themes, so its label/error colours
      are deliberately theme-independent, like the brand replicas. */
+  --color-flame-tooltip-bg: rgba(30, 41, 59, 0.95);
   --color-flame-tooltip-label: #cbd5e1;
   --color-flame-tooltip-error: #f87171;
   /* Global scrollbar treatment (consumed by styles/base-elements.css).
@@ -645,7 +648,7 @@
   --color-status-warning-bg: #fff4eb;
   /* Darkened from #e56d17 to clear 4.5:1 on white for genuine text uses
      (MonitorRuns.vue row text, chart label text). */
-  --color-status-warning-text: #be5a13;
+  --color-status-warning-text: #ad5110;
   --color-sticky-col-header-bg: #e0e0e0;
   --color-tab-text-color: #19191e;
   --color-trace-border: #e8ecf0;

@@ -860,6 +860,7 @@ function openInLogs() {
     :end-time="endTime"
     :base-where="baseWhere"
   />
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- arrow and Escape shortcuts for the open detail, bubbling from the controls inside; the detail has buttons for each -->
   <div v-else class="flex h-full min-h-0 flex-col overflow-hidden" @keydown="onExplorerKeydown">
     <div v-show="!detailOpen" class="flex min-h-0 flex-1 flex-col overflow-hidden">
       <!-- ── Toolbar: datetime picker + open-in-logs + run ───── -->
@@ -1332,6 +1333,7 @@ function openInLogs() {
                   }}</span>
                 </div>
                 <template v-else>
+                  <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the expand button inside toggles the row from the keyboard; the row click is a mouse shortcut -->
                   <div
                     v-for="(ev, i) in surroundPagedEvents"
                     :key="i"

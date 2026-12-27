@@ -281,6 +281,25 @@ pub async fn create_user_tables() -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+/// Counts the rows of `E` that match `filter`, across orgs.
+pub async fn count_rows<E: sea_orm::EntityTrait>(
+    db: &DatabaseConnection,
+    filter: sea_orm::Condition,
+) -> Result<u64, sea_orm::DbErr> {
+    use sea_orm::{
+        QueryFilter, QuerySelect,
+        sea_query::{Asterisk, Expr},
+    };
+    let count = E::find()
+        .select_only()
+        .column_as(Expr::col(Asterisk).count(), "n")
+        .filter(filter)
+        .into_tuple::<i64>()
+        .one(db)
+        .await?;
+    Ok(count.unwrap_or_default().unsigned_abs())
+}
+
 /// Deletes the rows `delete` matches and returns `cols` of each, in one statement.
 pub(crate) async fn delete_returning<E, T, C>(
     conn: &C,
@@ -535,5 +554,33 @@ mod tests {
         check_migration_history(&db).await.unwrap_err();
         let manager = SchemaManager::new(&db);
         assert!(!manager.has_table("seaql_migrations").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn count_rows_covers_every_org_and_fails_without_the_table() {
+        use sea_orm::{ColumnTrait, Condition, EntityTrait, Schema, Set};
+
+        use super::entity::kv_store::{ActiveModel, Column, Entity};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        assert!(count_rows::<Entity>(&db, Condition::all()).await.is_err());
+        let backend = db.get_database_backend();
+        db.execute(backend.build(&Schema::new(backend).create_table_from_entity(Entity)))
+            .await
+            .unwrap();
+        assert_eq!(count_rows::<Entity>(&db, Condition::all()).await, Ok(0));
+        for org in ["a", "b"] {
+            let row = ActiveModel {
+                org_id: Set(org.to_string()),
+                key: Set("k".to_string()),
+                value: Set(vec![]),
+                created_at: Set(1),
+                updated_at: Set(1),
+            };
+            Entity::insert(row).exec(&db).await.unwrap();
+        }
+        assert_eq!(count_rows::<Entity>(&db, Condition::all()).await, Ok(2));
+        let only_a = Condition::all().add(Column::OrgId.eq("a"));
+        assert_eq!(count_rows::<Entity>(&db, only_a).await, Ok(1));
     }
 }

@@ -83,9 +83,9 @@
         >
           <template #default="{ field }">
             <div class="mt-2.5">
-              <label
+              <span
                 class="o-input-label text-compact text-input-label-text leading-tight font-medium"
-                >{{ t("dashboard.enterCustomQuery") }}</label
+                >{{ t("dashboard.enterCustomQuery") }}</span
               >
               <!-- Fixed-height wrapper: CodeQueryEditor's root is h-full, so it
                  fills this box. Putting h-20 on the editor itself collides with

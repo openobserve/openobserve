@@ -109,6 +109,7 @@ const forbidden = computed(() => (query.error.value ? forbiddenState(query.error
       :total-count="total"
       sorting="none"
       :show-global-filter="false"
+      :scroll-label="t('siem.audit.title')"
       class="min-h-0 flex-1"
       data-test="security-audit-table"
       @pagination-change="onPage"

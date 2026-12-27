@@ -964,15 +964,25 @@ export default [
     },
   },
   {
+    files: ["src/**/*.vue"],
+    plugins: { "vuejs-accessibility": vueA11y },
+    rules: {
+      ...vueA11y.configs["flat/recommended"].find((c) => c.rules).rules,
+      // `role` is a layout prop on OCardSection, so only native elements are judged.
+      "vuejs-accessibility/aria-role": ["error", { ignoreNonDOM: true }],
+      "vuejs-accessibility/label-has-for": ["error", { required: { some: ["nesting", "id"] } }],
+      // Focusing the first field of an opened popover or dialog is expected; the assistant opts out below.
+      "vuejs-accessibility/no-autofocus": "off",
+    },
+  },
+  {
     // Model output is untrusted; only transcript/markdown.ts may produce HTML (00 §15).
     files: ASSISTANT_UI_FILES,
     ignores: ["src/components/ai-assistant/transcript/markdown.ts", ...LEGACY_ASSISTANT_UI_FILES],
     plugins: { "vuejs-accessibility": vueA11y },
     rules: {
       "vue/no-v-html": "error",
-      ...vueA11y.configs["flat/recommended"].find((c) => c.rules).rules,
       "vuejs-accessibility/no-autofocus": "error",
-      "vuejs-accessibility/click-events-have-key-events": "error",
     },
   },
   {

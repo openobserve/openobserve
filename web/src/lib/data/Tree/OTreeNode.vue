@@ -7,6 +7,7 @@ import { computed, inject } from "vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import type { CheckboxModelValue } from "@/lib/forms/Checkbox/OCheckbox.types";
+import { raw } from "@/types/i18n";
 import { TREE_CONTEXT_KEY } from "./OTree.context";
 import type { TreeNode, TreeNodeKey } from "./OTree.types";
 
@@ -83,6 +84,12 @@ function toggleExpand() {
   ctx.toggleExpanded(key.value);
 }
 
+function onArrow(expand: boolean, event: KeyboardEvent) {
+  if (isLeaf.value || isExpanded.value === expand) return;
+  event.preventDefault();
+  toggleExpand();
+}
+
 function onTickChange(newVal: CheckboxModelValue) {
   const ticked = newVal === true;
   if (isLeaf.value) {
@@ -99,6 +106,7 @@ function onTickChange(newVal: CheckboxModelValue) {
   <li
     v-if="visible"
     role="treeitem"
+    :aria-selected="checkboxState === true"
     :aria-expanded="!isLeaf ? isExpanded : undefined"
     :data-test="`o-tree-node-${String(key)}`"
     :data-test-checked="
@@ -111,6 +119,7 @@ function onTickChange(newVal: CheckboxModelValue) {
     class="m-0 list-none p-0"
   >
     <!-- Node row ────────────────────────────────────────────────────── -->
+    <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- Left and Right on the row's checkbox collapse and expand it -->
     <div
       class="rounded-default flex min-h-7 items-center gap-1 px-1 transition-colors duration-100 select-none"
       :class="
@@ -119,6 +128,8 @@ function onTickChange(newVal: CheckboxModelValue) {
           : 'hover:bg-tree-node-hover-bg cursor-default'
       "
       @click="toggleExpand"
+      @keydown.left="onArrow(false, $event)"
+      @keydown.right="onArrow(true, $event)"
     >
       <!-- Expand / collapse arrow (parents only) -->
       <span
@@ -170,6 +181,7 @@ function onTickChange(newVal: CheckboxModelValue) {
       <OCheckbox
         :model-value="checkboxState"
         :disabled="isDisabled"
+        :aria-label="raw(String(node.label ?? key))"
         size="sm"
         class="cursor-pointer"
         @click.stop

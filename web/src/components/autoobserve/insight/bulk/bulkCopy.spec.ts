@@ -210,6 +210,8 @@ describe("bulkCopy — rows and groups", () => {
     expect(firesWhenOf(t, "en-US", "no_data", ingestB)).toBe("no rows for 15 min");
     expect(firesWhenOf(t, "en-US", "no_data", j)).toBe("no spans for 15 min");
     expect(usuallyOf(t, "en-US", ingestB)).toBe("2.4K an hour");
+    const quiet = { ...ingestB, row: { ...ingestB.row, usually: 0.25 } };
+    expect(usuallyOf(t, "en-US", quiet)).toBe("0.3 an hour");
     const bursty = rows.find((r) => r.key === "a-none")!;
     expect(firesWhenOf(t, "en-US", "no_data", bursty)).toBe("no rows for 3 hours");
   });

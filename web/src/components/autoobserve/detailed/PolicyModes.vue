@@ -50,14 +50,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="autoobserve-policy-modes-reason"
     >
       <OIcon name="info-outline" size="xs" class="mt-0.5 shrink-0" />
-      <span>{{ t("autoobserve.policyLive.modes.locked") }}</span>
+      <span>{{ sentence ?? t("autoobserve.policyLive.modes.locked") }}</span>
     </p>
   </div>
 </template>
 
 <script setup lang="ts">
-import { useId } from "vue";
+import { computed, useId } from "vue";
+import { useQuery } from "@tanstack/vue-query";
 import { useI18nTyped } from "@/types/i18n";
+import { useOrgId } from "@/composables/query";
+import { autoobserveModeQuery } from "@/services/autoobserve.queries";
+import { modeSentence } from "../modeCopy";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
@@ -67,4 +71,7 @@ defineProps<{ actions: PolicyAction[] }>();
 
 const { t } = useI18nTyped();
 const reasonId = useId();
+const org = useOrgId();
+const mode = useQuery(() => ({ ...autoobserveModeQuery(org.value), enabled: !!org.value }));
+const sentence = computed(() => modeSentence(t, mode.data.value));
 </script>

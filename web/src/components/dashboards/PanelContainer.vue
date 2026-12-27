@@ -15,12 +15,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- hover and focus only reveal the panel bar buttons, which carry the actions -->
   <div
     class="flex h-full flex-col overflow-hidden"
     :class="kioskFailed ? 'outline-status-error-text outline-2 -outline-offset-2' : undefined"
     :data-kiosk-failed="kiosk ? (kioskFailed ? 'true' : 'false') : undefined"
     @mouseover="() => (isCurrentlyHoveredPanel = true)"
     @mouseleave="() => (isCurrentlyHoveredPanel = false)"
+    @focusin="onPanelFocusIn"
+    @focusout="onPanelFocusOut"
     :data-test="`dashboard-panel-container`"
     :data-test-panel-id="props.data.id"
     :data-test-panel-title="props.data.title"
@@ -1203,6 +1206,19 @@ export default defineComponent({
 
     // for full screen button
     const isCurrentlyHoveredPanel: any = ref(false);
+    // Separate from hover: the single-letter panel shortcuts must keep acting on the hovered panel only.
+    const isPanelKeyboardFocused = ref(false);
+    const onPanelFocusIn = (event: FocusEvent) => {
+      if ((event.target as HTMLElement).matches(":focus-visible"))
+        isPanelKeyboardFocused.value = true;
+    };
+    // Focus in an overlay opened from the bar returns to its button, which must still be visible to take it.
+    const onPanelFocusOut = (event: FocusEvent) => {
+      const to = event.relatedTarget as HTMLElement | null;
+      const panel = event.currentTarget as HTMLElement;
+      if (panel.contains(to) || to?.closest('[role="dialog"], [role="menu"]')) return;
+      isPanelKeyboardFocused.value = false;
+    };
     const isLayoutEditing = computed(() => props.layoutMode === "edit");
     // Layout editing hides the panel bar controls, which would leave the Data view with no way back.
     watch(isLayoutEditing, (editing) => {
@@ -1262,7 +1278,8 @@ export default defineComponent({
     const hoverRevealClass = computed(() => {
       if (isLayoutEditing.value) return "hidden";
       const narrowHide = hasNoticeChips.value ? "@max-[28rem]/panelbar:hidden" : "";
-      if (isCurrentlyHoveredPanel.value || isMobile.value) return narrowHide;
+      if (isCurrentlyHoveredPanel.value || isPanelKeyboardFocused.value || isMobile.value)
+        return narrowHide;
       return `invisible pointer-events-none ${narrowHide}`.trim();
     });
     // Assistant items leave the view-only menu when the doors would hide.
@@ -1787,6 +1804,8 @@ export default defineComponent({
       onDuplicatePanel,
       deletePanelDialog,
       isCurrentlyHoveredPanel,
+      onPanelFocusIn,
+      onPanelFocusOut,
       isLayoutEditing,
       hoverRevealClass,
       previewView,

@@ -2993,6 +2993,26 @@ pub(crate) async fn budgeted_page(
     Ok(Some(serde_json::from_slice(&row.value)?))
 }
 
+/// [budgeted_page] for many incidents in one primary read, by incident id.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn budgeted_pages(
+    org_id: &str,
+    incident_ids: &[String],
+) -> anyhow::Result<HashMap<String, BudgetedPage>> {
+    let ids: HashMap<String, &String> = incident_ids
+        .iter()
+        .map(|id| (budgeted_key(id), id))
+        .collect();
+    let keys: Vec<String> = ids.keys().cloned().collect();
+    let mut pages = HashMap::new();
+    for row in infra::table::kv_store::get_many_primary(org_id, &keys).await? {
+        if let Some(id) = ids.get(&row.key) {
+            pages.insert((*id).clone(), serde_json::from_slice(&row.value)?);
+        }
+    }
+    Ok(pages)
+}
+
 /// Never empty: an open incident with no group values is joined by any later dimensional alert.
 /// `service` is a service finding's (service, engine entity id); a stream finding has neither.
 pub fn finding_dimensions(
