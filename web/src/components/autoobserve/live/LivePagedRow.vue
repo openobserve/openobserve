@@ -47,6 +47,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OTooltip :content="row.openedAt" />
         </span>
         <span
+          v-if="row.openedLater"
+          class="text-text-tertiary text-sm"
+          data-test="autoobserve2-paged-opened-later"
+          >{{ row.openedLater }}</span
+        >
+        <span
           v-if="row.stream"
           class="text-text-secondary inline-flex max-w-[16rem] min-w-0 items-center gap-1 text-sm"
           data-test="autoobserve2-paged-stream"
@@ -54,13 +60,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OIcon name="database" size="xs" class="shrink-0" />
           <span class="min-w-0 truncate">{{ row.stream }}</span>
         </span>
-        <OTag
-          type="severity"
-          :value="row.severity"
-          size="sm"
-          class="shrink-0"
-          data-test="autoobserve2-paged-severity"
-        />
         <OTag
           type="incidentStatus"
           :value="row.status"
@@ -83,12 +82,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
           {{ row.analysis.label }}
         </OBadge>
-        <OTruncatedText
+        <p
           v-if="row.analysis.detail && !sharedAnalysis"
-          class="text-text-secondary text-xs"
+          class="text-text-secondary m-0 min-w-0 text-xs"
           data-test="autoobserve2-paged-analysis-detail"
-          >{{ row.analysis.detail }}</OTruncatedText
         >
+          {{ row.analysis.detail }}
+        </p>
       </div>
       <p
         v-if="row.copy.page"
@@ -120,6 +120,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :stream="row.signal"
         :active="row.status !== 'resolved'"
         :anchor-us="row.signal?.firstSeenUs ?? null"
+        :end-us="row.endUs"
       />
       <div
         class="-ms-2.5 flex cursor-auto flex-wrap items-center gap-1"
@@ -135,6 +136,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :stream="row.signal"
       :active="row.status !== 'resolved'"
       :anchor-us="row.signal?.firstSeenUs ?? null"
+      :end-us="row.endUs"
     />
     <OIcon
       name="chevron-right"
@@ -153,7 +155,6 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { RCA_BADGE_VARIANT } from "@/utils/incidents/rcaCell";
 import type { PageLine } from "../insight/kindCopy";
 import type { ProblemOutcome } from "../v2/outcome";
@@ -166,9 +167,9 @@ export interface LivePagedRowView {
   id: string;
   title: I18nText;
   opened: I18nText;
+  openedLater: I18nText | null;
   openedAt: I18nText;
   stream: string | null;
-  severity: Incident["severity"];
   status: Incident["status"];
   statusText: I18nText;
   outcome: ProblemOutcome;
@@ -176,6 +177,8 @@ export interface LivePagedRowView {
   copy: { page?: PageLine | null; why?: I18nText | null; next?: I18nText | null };
   /** The lead stream the sparkline plots; null when the incident names none. */
   signal: IssueStreamInfo | null;
+  /** When every stream was back, so the row charts the drawer's window. */
+  endUs: number | null;
 }
 
 defineProps<{

@@ -50,10 +50,17 @@ use o2_enterprise::enterprise::autoobserve::{
     },
     stream_silence::PRESENCE_RETENTION_DAYS,
 };
-use search_service::{grpc_search::grpc_search, input::SearchInput};
+use search_service::{
+    grpc_search::grpc_search,
+    input::{CacheMode, SearchInput},
+};
 use serde_json::Value;
 
 use crate::db_monitoring::{server_vantage, views};
+
+tokio::task_local! {
+    static CLOSED_RANGES_CACHED: ();
+}
 
 /// The stream types the engine reads; the rest are internal bookkeeping.
 const STREAM_TYPES: [StreamType; 6] = [
@@ -689,6 +696,12 @@ pub fn ports() -> Ports {
     }
 }
 
+/// Runs `read` with its streamed searches of ranges that can no longer gain rows asking for the
+/// result cache.
+pub async fn with_closed_ranges_cached<F: std::future::Future>(read: F) -> F::Output {
+    CLOSED_RANGES_CACHED.scope((), read).await
+}
+
 pub(crate) async fn org_streams_now(org: &str) -> Vec<(StreamType, String)> {
     let schemas = infra::schema::STREAM_SCHEMAS_LATEST.read().await;
     org_streams(schemas.keys(), org)
@@ -729,7 +742,8 @@ async fn streamed_within(
     };
     let reader = engine_reader(sql)?;
     let req = streamed_request(sql, range, size, timeout, reach);
-    let read = search_streamed(&trace_id, org, stream_type, req, reach);
+    let cache = cache_for(range.1, config::utils::time::now_micros());
+    let read = search_streamed(&trace_id, org, stream_type, req, reach, cache);
     let read = tokio::time::timeout(timeout, read);
     let read = match reader {
         Some(reader) => as_reader(reader, read).await,
@@ -752,11 +766,21 @@ async fn search_streamed(
     stream_type: StreamType,
     req: Request,
     reach: Reach,
+    cache: CacheMode,
 ) -> Result<SearchPage, InfraError> {
-    let resp = grpc_search(SearchInput::internal(trace_id, org, stream_type, req))
-        .await?
-        .into_response()?;
+    let input = SearchInput::internal(trace_id, org, stream_type, req).with_cache(cache);
+    let resp = grpc_search(input).await?.into_response()?;
     streamed_page(resp, reach)
+}
+
+/// Only a read inside [with_closed_ranges_cached] whose range ingestion can no longer add to.
+fn cache_for(end: i64, now: i64) -> CacheMode {
+    let scoped = CLOSED_RANGES_CACHED.try_with(|_| ()).is_ok();
+    if scoped && end <= now - search_service::cache::settle_micros() {
+        CacheMode::Use
+    } else {
+        CacheMode::Skip
+    }
 }
 
 fn streamed_request(
@@ -1043,6 +1067,24 @@ mod tests {
         assert_eq!(req.timeout, 10);
         let req = engine_request("SELECT 1", (10, 20), (0, 100), Duration::from_millis(300));
         assert_eq!(req.timeout, 1, "zero would mean the querier's default");
+    }
+
+    #[tokio::test]
+    async fn only_a_scoped_read_of_a_closed_range_asks_for_the_result_cache() {
+        let now = 1_000 * DAY_US;
+        let closed = now - search_service::cache::settle_micros();
+        for (scoped, end, want) in [
+            (true, closed, CacheMode::Use),
+            (true, closed + 1, CacheMode::Skip),
+            (false, closed, CacheMode::Skip),
+        ] {
+            let got = if scoped {
+                with_closed_ranges_cached(async { cache_for(end, now) }).await
+            } else {
+                cache_for(end, now)
+            };
+            assert_eq!(got, want, "scoped {scoped}, end {end}");
+        }
     }
 
     #[test]

@@ -557,8 +557,12 @@ impl Sql {
         }
     }
 
+    /// Ids bound as `bpchar`, the type of the `char(27)` id columns, so Postgres keeps their index.
     fn list(&mut self, ids: &[String]) -> String {
-        let marks: Vec<String> = ids.iter().map(|id| self.bind(id.as_str())).collect();
+        let marks: Vec<String> = ids
+            .iter()
+            .map(|id| format!("CAST({} AS bpchar)", self.bind(id.as_str())))
+            .collect();
         marks.join(", ")
     }
 }
@@ -2658,8 +2662,8 @@ pub async fn list_by_alert_kind_with<C: ConnectionTrait>(
     }
     let links = alert_incident_alerts::Entity::find()
         .filter(
-            Expr::col(alert_incident_alerts::Column::IncidentId)
-                .is_in(incidents.iter().map(|i| as_char(&i.id))),
+            alert_incident_alerts::Column::IncidentId
+                .is_in(incidents.iter().map(|i| i.id.as_str())),
         )
         .filter(alert_incident_alerts::Column::AlertKind.eq(alert_kind))
         .order_by_asc(alert_incident_alerts::Column::AlertFiredAt)
@@ -2796,10 +2800,16 @@ pub async fn resolve_firings_fired_by(
 pub async fn get_incident_alerts(
     incident_id: &str,
 ) -> Result<Vec<alert_incident_alerts::Model>, errors::Error> {
-    let client = get_orm_client_ro().await;
+    get_incident_alerts_with(get_orm_client_ro().await, incident_id).await
+}
 
+/// [get_incident_alerts] on a given connection.
+pub async fn get_incident_alerts_with<C: ConnectionTrait>(
+    client: &C,
+    incident_id: &str,
+) -> Result<Vec<alert_incident_alerts::Model>, errors::Error> {
     alert_incident_alerts::Entity::find()
-        .filter(Expr::col(alert_incident_alerts::Column::IncidentId).eq(as_char(incident_id)))
+        .filter(alert_incident_alerts::Column::IncidentId.eq(incident_id))
         .order_by_desc(alert_incident_alerts::Column::AlertFiredAt)
         .all(client)
         .await
@@ -2892,14 +2902,7 @@ pub async fn moved_out_to(
 pub async fn get_incident_alerts_rw(
     incident_id: &str,
 ) -> Result<Vec<alert_incident_alerts::Model>, errors::Error> {
-    let client = get_orm_client_rw().await;
-
-    alert_incident_alerts::Entity::find()
-        .filter(Expr::col(alert_incident_alerts::Column::IncidentId).eq(as_char(incident_id)))
-        .order_by_desc(alert_incident_alerts::Column::AlertFiredAt)
-        .all(client)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+    get_incident_alerts_with(get_orm_client_rw().await, incident_id).await
 }
 
 /// [get_incident_alerts_rw] for many incidents, in bounded batches, unordered.
@@ -2911,8 +2914,7 @@ pub async fn incident_alerts_rw(
     for chunk in incident_ids.chunks(IDS_PER_QUERY) {
         let rows = alert_incident_alerts::Entity::find()
             .filter(
-                Expr::col(alert_incident_alerts::Column::IncidentId)
-                    .is_in(chunk.iter().map(|id| as_char(id))),
+                alert_incident_alerts::Column::IncidentId.is_in(chunk.iter().map(String::as_str)),
             )
             .all(client)
             .await
@@ -3089,9 +3091,7 @@ pub async fn get_many_rw(
     for chunk in ids.chunks(IDS_PER_QUERY) {
         let rows = alert_incidents::Entity::find()
             .filter(alert_incidents::Column::OrgId.eq(org_id))
-            .filter(
-                Expr::col(alert_incidents::Column::Id).is_in(chunk.iter().map(|id| as_char(id))),
-            )
+            .filter(alert_incidents::Column::Id.is_in(chunk.iter().map(String::as_str)))
             .all(client)
             .await
             .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
@@ -4160,15 +4160,6 @@ fn case_condition(cases: CaseFilter) -> Option<sea_orm::Condition> {
         CaseFilter::OnlyCases => Some(marked(true)),
         CaseFilter::NoCases => Some(marked(false)),
     }
-}
-
-/// An id bound as `bpchar`: Postgres compares a `char(27)` id to a text bind by casting the column,
-/// which skips its index; SQLite reads `bpchar` as text.
-fn as_char(id: &str) -> SimpleExpr {
-    SimpleExpr::FunctionCall(sea_orm::sea_query::Func::cast_as(
-        id.to_string(),
-        sea_orm::sea_query::Alias::new("bpchar"),
-    ))
 }
 
 fn with_alert_kind(alert_kind: &str) -> sea_orm::sea_query::SelectStatement {
@@ -8138,5 +8129,76 @@ mod tests {
             incident.insert(&db).await.unwrap();
         }
         assert_eq!(count_opened_since(&db, 100).await.unwrap(), 2);
+    }
+
+    /// The hot id reads on the migrated Postgres schema, where the id columns are `char(27)`.
+    #[tokio::test]
+    async fn incident_id_reads_use_the_id_index_on_postgres() {
+        let dsn = std::env::var("ZO_META_POSTGRES_DSN").unwrap_or_default();
+        if dsn.trim().is_empty() || !crate::table::testing::meta_store().await {
+            return;
+        }
+        let mut options = sea_orm::ConnectOptions::new(dsn);
+        options.max_connections(1);
+        let mut db = Database::connect(options).await.unwrap();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        db.set_metric_callback(move |info| log.lock().unwrap().push(info.statement.clone()));
+        let mut incident = new_incident(
+            "t_pkey",
+            "P2",
+            serde_json::json!({}),
+            "AlertId",
+            (1, 1),
+            None,
+            None,
+            None,
+        )
+        .try_into_model()
+        .unwrap();
+        incident.id = crate::table::testing::unique("t_pkey");
+        let (org, id) = (incident.org_id.as_str(), incident.id.as_str());
+        get_with(&db, org, id).await.unwrap();
+        get_incident_alerts_with(&db, id).await.unwrap();
+        firing_labels_with(&db, &[id.to_string()], Some(id), (0, 1), 10)
+            .await
+            .unwrap();
+        crate::table::incident_events::get_with(&db, org, id)
+            .await
+            .unwrap();
+        let stale = StaleRow {
+            cutoff: 0,
+            scope: sea_orm::Condition::all(),
+            security_case: false,
+        };
+        assert!(!resolve_stale(&db, &incident, &stale, 2).await.unwrap());
+
+        let statements = std::mem::take(&mut *seen.lock().unwrap());
+        assert!(statements.iter().any(|s| s.sql.contains("FOR UPDATE")));
+        // With sequential scans priced out, a plan still scanning has no usable index.
+        db.execute_unprepared("SET enable_seqscan = off")
+            .await
+            .unwrap();
+        for stmt in statements {
+            let explain = sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Postgres,
+                format!("EXPLAIN {}", stmt.sql),
+                stmt.values.map(|v| v.0).unwrap_or_default(),
+            );
+            let plan = db
+                .query_all(explain)
+                .await
+                .unwrap()
+                .iter()
+                .map(|row| row.try_get_by_index::<String>(0).unwrap())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let id_as_text = plan.contains("(id)::text") || plan.contains("(incident_id)::text");
+            assert!(
+                !plan.contains("Seq Scan") && !id_as_text,
+                "{}\n{plan}",
+                stmt.sql
+            );
+        }
     }
 }

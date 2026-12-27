@@ -282,6 +282,7 @@ import AoConfidenceMeter from "./AoConfidenceMeter.vue";
 import CauseList from "./CauseList.vue";
 import NextStepLine from "./NextStepLine.vue";
 import { BLOCK_HEIGHT, securityBadge } from "./causeCopy";
+import { pageOutcomeCopy } from "./incidentsCopy";
 import IssueCheckSlot from "./IssueCheckSlot.vue";
 import IssueSignal from "./IssueSignal.vue";
 import { issueEndUs, type IssueStreamInfo, type IssueTimelineView } from "./issueModel";
@@ -386,12 +387,7 @@ const notice = computed<{
       routing: false,
     };
   const tone: NoticeTone = page.tone === "pending" ? "neutral" : page.tone;
-  const title =
-    props.item.page?.outcome === "unrouted"
-      ? t("autoobserve.issueLive.page.unrouted")
-      : props.item.page?.outcome === "failed"
-        ? t("autoobserve.issueLive.page.failed")
-        : t("autoobserve.drawer.notification");
+  const title = pageOutcomeCopy(t, props.item.page)?.title ?? t("autoobserve.drawer.notification");
   return { title, text: page.text, tone, icon: "send", routing: page.routing };
 });
 </script>

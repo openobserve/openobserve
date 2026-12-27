@@ -126,7 +126,7 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import { useNow } from "@/composables/useNow";
 import OButton from "@/lib/core/Button/OButton.vue";
 import AoSparkline from "./AoSparkline.vue";
-import { issueBaselineNote, toIssueBaseline } from "./issueBaseline";
+import { issueBaselineNote, toIssueBaseline, volumeId } from "./issueBaseline";
 import {
   issueNoRowsBefore,
   issueSparkCaption,
@@ -149,9 +149,11 @@ const props = withDefaults(
     anchorUs?: number | null;
     // When the incident ended; undefined falls back to the stream's own return once it is resolved.
     endUs?: number | null;
+    // The streams the drawer asks the usual level for in one call; this one reads its own part.
+    volumeStreams?: IssueStreamInfo[];
     size?: "row" | "card";
   }>(),
-  { size: "row", anchorUs: null, endUs: undefined },
+  { size: "row", anchorUs: null, endUs: undefined, volumeStreams: undefined },
 );
 
 const { t } = useI18nTyped();
@@ -171,9 +173,25 @@ const window = computed(() => {
   return issueWindow(props.anchorUs ?? s.firstSeenUs, now.value, endUs, props.active);
 });
 const { status, series, retry } = useIssueSeries(() => props.stream, window);
-const volume = useAoVolumeSeries(() => (props.stream ? [props.stream] : []), window);
+const asked = computed(() => {
+  const s = props.stream;
+  if (!s) return [];
+  const shared = props.volumeStreams;
+  return shared?.some((v) => volumeId(v) === volumeId(s)) ? shared : [s];
+});
+const sharedVolume = useAoVolumeSeries(asked, window);
+// The route fails whole when any stream it names has no day read, so then this stream asks alone;
+// an unreadable stream comes back denied by id inside a good reply and needs no retry.
+const alone = computed(
+  () => asked.value.length > 1 && sharedVolume.stateOf(props.stream).kind === "failed",
+);
+const ownVolume = useAoVolumeSeries(
+  () => (alone.value && props.stream ? [props.stream] : []),
+  window,
+);
+const volume = computed(() => (alone.value ? ownVolume : sharedVolume));
 
-const baselineState = computed(() => volume.stateOf(props.stream));
+const baselineState = computed(() => volume.value.stateOf(props.stream));
 const drawn = computed(() => {
   const state = baselineState.value;
   return "series" in state && window.value ? toIssueBaseline(state.series, window.value) : null;
