@@ -110,6 +110,7 @@ import {
   SLA_STATES,
   activeView,
   handedToSince,
+  sameFilters,
   spanText,
   teamLabel,
 } from "@/utils/security/caseQueue";
@@ -850,6 +851,8 @@ watch(cases, (rows) => rows.forEach((c) => seenCases.set(c.id, c)), { immediate:
 
 /** Selected case ids; a selection can span pages and survives paging, but not a filter change. */
 const selectedIds = ref<string[]>([]);
+/** The analyst a bulk assign waits on a handoff note for; it goes with the selection it was for. */
+const bulkHandoffTo = ref<string | null>(null);
 /** Set by "select all matching" and kept only while the selection is still exactly that set. */
 const matching = ref<{
   count: number;
@@ -866,8 +869,15 @@ const queryClient = useQueryClient();
 function clearSelection() {
   selectedIds.value = [];
   matching.value = null;
+  bulkHandoffTo.value = null;
 }
+// A bulk request carries at most MAX_BULK_IDS ids, so a larger selection would act on fewer.
 watch(selectedIds, (ids) => {
+  if (ids.length > MAX_BULK_IDS) {
+    selectedIds.value = ids.slice(0, MAX_BULK_IDS);
+    toast({ variant: "warning", message: t("siem.cases.selection.limit", { n: MAX_BULK_IDS }) });
+    return;
+  }
   if (matching.value && ids.length !== matching.value.count) matching.value = null;
 });
 
@@ -1109,8 +1119,6 @@ async function bulkClose(form: CaseCloseForm): Promise<boolean> {
   }
   return false;
 }
-/** The analyst a bulk assign waits on a handoff note for. */
-const bulkHandoffTo = ref<string | null>(null);
 const bulkHandoffOpen = computed({
   get: () => bulkHandoffTo.value !== null,
   set: (open: boolean) => {
@@ -1971,6 +1979,14 @@ const queueFilters = computed<QueueFilters>(() => ({
 }));
 const pickedViewId = ref<string | null>(null);
 const currentView = computed(() => activeView(views.value, queueFilters.value, pickedViewId.value));
+// A pick holds only while its filters do, so filters matching two views later name neither.
+watch(queueFilters, (filters) => {
+  const picked = views.value.find((v) => v.id === pickedViewId.value);
+  if (picked && !sameFilters(picked.filters, filters)) pickedViewId.value = null;
+});
+watch(orgId, () => {
+  pickedViewId.value = null;
+});
 /** The page's status filter for a view's statuses: one status, the working queue, or all. */
 function statusOfView(statuses: CaseStatus[]): StatusFilter {
   if (statuses.length === 1) return statuses[0];
@@ -2055,6 +2071,9 @@ async function onHandOff(body: CaseHandoff) {
     });
   } catch (e: any) {
     handoffError.value = raw(e?.response?.data?.message) || t("siem.queue.handoff.failed");
+    // A failed note follows a committed ownership change, so the owners shown are reread.
+    refetchCases();
+    if (stillOpen(c.id)) void loadDetail(c.id);
     return false;
   }
   refetchCases();
@@ -2064,43 +2083,45 @@ async function onHandOff(body: CaseHandoff) {
 /** When this analyst last opened Cases, per browser, so a handoff since then is news. */
 const handoffSeenAt = ref(0);
 const handoffSeenKey = (org: string, user: string) => `security.cases.handoffSeen.${org}.${user}`;
-let handoffNoticeShown = false;
-/** Set before this visit's read is sent, so the seen mark never passes what the server saw. */
-let visitStartedAt = Date.now();
+/** Bumped per visit, org or user; a read begun for an earlier one says nothing about this one. */
+let handoffVisit = 0;
+// A direct read, never the cache: a cached or shared in-flight read can predate this visit.
+async function noticeHandoffs(org: string, user: string) {
+  const visit = ++handoffVisit;
+  const startedAt = Date.now();
+  let incidents: CaseRow[];
+  try {
+    const res = await securityCases.searchCases(org, {
+      assignee: "me",
+      status: [...WORKING_STATUSES],
+      limit: 100,
+    });
+    incidents = res.data.incidents;
+  } catch {
+    return;
+  }
+  if (visit !== handoffVisit) return;
+  const n = handedToSince(incidents, user, handoffSeenAt.value);
+  const seen = Number(localStorage.getItem(handoffSeenKey(org, user)) ?? 0);
+  localStorage.setItem(handoffSeenKey(org, user), String(Math.max(seen, startedAt)));
+  const mine = views.value.find((v) => v.id === "builtin:my_open");
+  if (n > 0) {
+    toast({
+      variant: "info",
+      message: t("siem.queue.handoff.arrived", { n }, n),
+      ...(mine
+        ? { action: { label: t("siem.queue.handoff.showMine"), handler: () => applyView(mine) } }
+        : {}),
+    });
+  }
+}
 watch(
   [orgId, userEmail],
   ([org, user]) => {
+    handoffVisit++;
     handoffSeenAt.value =
       org && user ? Number(localStorage.getItem(handoffSeenKey(org, user)) ?? 0) : 0;
-    handoffNoticeShown = false;
-    visitStartedAt = Date.now();
-  },
-  { immediate: true },
-);
-const myCases = useQuery(() => ({
-  ...caseSearchQuery(orgId.value, { assignee: "me", status: [...WORKING_STATUSES], limit: 100 }),
-  enabled: !!orgId.value && !!userEmail.value,
-  // Cached rows predate this visit, so they cannot say what was handed over since the last one.
-  refetchOnMount: "always" as const,
-}));
-watch(
-  () => [myCases.data.value, myCases.dataUpdatedAt.value] as const,
-  ([data, updatedAt]) => {
-    if (!data || handoffNoticeShown || !orgId.value || !userEmail.value) return;
-    if (myCases.isPlaceholderData.value || updatedAt < visitStartedAt) return;
-    handoffNoticeShown = true;
-    const n = handedToSince(data.incidents, userEmail.value, handoffSeenAt.value);
-    localStorage.setItem(handoffSeenKey(orgId.value, userEmail.value), String(visitStartedAt));
-    const mine = views.value.find((v) => v.id === "builtin:my_open");
-    if (n > 0) {
-      toast({
-        variant: "info",
-        message: t("siem.queue.handoff.arrived", { n }, n),
-        ...(mine
-          ? { action: { label: t("siem.queue.handoff.showMine"), handler: () => applyView(mine) } }
-          : {}),
-      });
-    }
+    if (org && user) void noticeHandoffs(org, user);
   },
   { immediate: true },
 );
@@ -2276,6 +2297,7 @@ function viewRcaRun(runId: string) {
 
 onBeforeUnmount(() => {
   disposed = true;
+  handoffVisit++;
   clearTimeout(debounceTimer);
   stopRcaPoll();
 });

@@ -695,7 +695,8 @@
         "highLeftOut": "{n} P1/P2-Fall wurde nicht ausgewählt. | {n} P1/P2-Fälle wurden nicht ausgewählt.",
         "includeHigh": "Einschließen | Einschließen",
         "highIncluded": "Die Auswahl enthält {n} P1/P2-Fall. | Die Auswahl enthält {n} P1/P2-Fälle.",
-        "leaveOutHigh": "Weglassen"
+        "leaveOutHigh": "Weglassen",
+        "limit": "Höchstens {n} Fälle können auf einmal ausgewählt werden."
       },
       "bulk": {
         "close": "Schließen",
@@ -2118,9 +2119,9 @@
         "sendsTo": "Stille-Alarme gehen an {destinations}.",
         "noDestinations": "Stille-Alarme eröffnen Security-Fälle, gehen aber an kein Ziel.",
         "readOnly": "Nur ein Security-Admin kann diese Einstellungen ändern.",
-        "settingsLoadFailed": "The settings couldn't be loaded.",
-        "disabled": "Silence alerts are off.",
-        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
+        "settingsLoadFailed": "Die Einstellungen konnten nicht geladen werden.",
+        "disabled": "Stille-Alarme sind aus.",
+        "disabledKeeps": "Stille-Alarme sind aus. Wenn sie an sind, gehen sie an {destinations}."
       }
     },
     "nav": {
@@ -2299,8 +2300,9 @@
         "promote": "Zum Fall machen",
         "promoteNeedsBookmarks": "Setzen Sie zuerst ein Lesezeichen auf ein Ereignis",
         "lastRunProblem": "Der letzte geplante Lauf hat nicht gesucht: {reason}",
-        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
-        "bookmarksFailed": "The bookmarks couldn't be loaded."
+        "lastRunPartial": "Beim letzten geplanten Lauf fehlen möglicherweise Ergebnisse: {reason}",
+        "bookmarksFailed": "Die Lesezeichen konnten nicht geladen werden.",
+        "lastRunFailed": "Der letzte geplante Lauf ist fehlgeschlagen: {reason}"
       },
       "bookmark": {
         "action": "Lesezeichen",
@@ -2438,8 +2440,8 @@
         "arrived": "{n} Fall wurde Ihnen übergeben | {n} Fälle wurden Ihnen übergeben",
         "showMine": "Meine offenen anzeigen",
         "handedToYou": "An Sie übergeben",
-        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
-        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
+        "bulkTitle": "{n} Fall übergeben | {n} Fälle übergeben",
+        "bulkHint": "Einige dieser Fälle gehören einer anderen Person. Hinterlassen Sie eine Notiz für die neue Person."
       },
       "teams": {
         "open": "Teams",
@@ -2460,7 +2462,7 @@
         "nameTaken": "Ein anderes Team hat diesen Namen",
         "saveFailed": "Teams konnten nicht gespeichert werden",
         "saved": "Teams gespeichert",
-        "loadFailed": "The teams couldn't be loaded."
+        "loadFailed": "Die Teams konnten nicht geladen werden."
       },
       "settings": {
         "sla": "Reaktionsziele",
@@ -2472,7 +2474,7 @@
         "dueSoonHint": "So lange vor einem Ziel gilt ein Fall als bald fällig.",
         "targetOf": "{priority}-Ziele",
         "targetValue": "Bestätigen {ack} Min., lösen {resolve} Std.",
-        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
+        "targetValueMinutes": "Bestätigen {ack} Min., lösen {resolve} Min."
       },
       "stats": {
         "breached": "SLA verletzt",

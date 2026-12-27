@@ -695,7 +695,8 @@
         "highLeftOut": "ไม่ได้รวมเคส P1/P2 {n} รายการไว้ในส่วนที่เลือก | ไม่ได้รวมเคส P1/P2 {n} รายการไว้ในส่วนที่เลือก",
         "includeHigh": "รวมไว้ | รวมไว้",
         "highIncluded": "ส่วนที่เลือกมีเคส P1/P2 {n} รายการ | ส่วนที่เลือกมีเคส P1/P2 {n} รายการ",
-        "leaveOutHigh": "ไม่รวม"
+        "leaveOutHigh": "ไม่รวม",
+        "limit": "เลือกเคสได้สูงสุดครั้งละ {n} เคส"
       },
       "bulk": {
         "close": "ปิด",
@@ -2118,9 +2119,9 @@
         "sendsTo": "การแจ้งเตือนความเงียบส่งไปที่ {destinations}",
         "noDestinations": "การแจ้งเตือนความเงียบเปิดเคส Security แต่ไม่ส่งไปยังปลายทางใด",
         "readOnly": "เฉพาะผู้ดูแล Security เท่านั้นที่เปลี่ยนการตั้งค่าเหล่านี้ได้",
-        "settingsLoadFailed": "The settings couldn't be loaded.",
-        "disabled": "Silence alerts are off.",
-        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
+        "settingsLoadFailed": "โหลดการตั้งค่าไม่ได้",
+        "disabled": "การแจ้งเตือนความเงียบปิดอยู่",
+        "disabledKeeps": "การแจ้งเตือนความเงียบปิดอยู่ เมื่อเปิดจะส่งไปที่ {destinations}"
       }
     },
     "nav": {
@@ -2299,8 +2300,9 @@
         "promote": "เปลี่ยนเป็นเคส",
         "promoteNeedsBookmarks": "บุ๊กมาร์กเหตุการณ์ก่อน",
         "lastRunProblem": "การรันตามกำหนดการครั้งล่าสุดไม่ได้ค้นหา: {reason}",
-        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
-        "bookmarksFailed": "The bookmarks couldn't be loaded."
+        "lastRunPartial": "การรันตามกำหนดการครั้งล่าสุดอาจพลาดผลลัพธ์บางส่วน: {reason}",
+        "bookmarksFailed": "โหลดบุ๊กมาร์กไม่ได้",
+        "lastRunFailed": "การรันตามกำหนดการครั้งล่าสุดล้มเหลว: {reason}"
       },
       "bookmark": {
         "action": "บุ๊กมาร์ก",
@@ -2438,8 +2440,8 @@
         "arrived": "มีเคส {n} รายการส่งต่อถึงคุณ | มีเคส {n} รายการส่งต่อถึงคุณ",
         "showMine": "ดูที่เปิดอยู่ของฉัน",
         "handedToYou": "ส่งต่อถึงคุณ",
-        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
-        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
+        "bulkTitle": "ส่งต่อ {n} เคส | ส่งต่อ {n} เคส",
+        "bulkHint": "บางเคสในนี้เป็นของนักวิเคราะห์คนอื่น เพิ่มบันทึกสำหรับผู้รับผิดชอบคนถัดไป"
       },
       "teams": {
         "open": "ทีม",
@@ -2460,7 +2462,7 @@
         "nameTaken": "มีทีมอื่นใช้ชื่อนี้แล้ว",
         "saveFailed": "บันทึกทีมไม่ได้",
         "saved": "บันทึกทีมแล้ว",
-        "loadFailed": "The teams couldn't be loaded."
+        "loadFailed": "โหลดทีมไม่ได้"
       },
       "settings": {
         "sla": "เป้าหมายการตอบสนอง",
@@ -2472,7 +2474,7 @@
         "dueSoonHint": "เคสจะนับว่าใกล้ครบกำหนดเมื่อเหลือเวลาเท่านี้ก่อนเป้าหมาย",
         "targetOf": "เป้าหมาย {priority}",
         "targetValue": "รับทราบ {ack} นาที แก้ไข {resolve} ชม.",
-        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
+        "targetValueMinutes": "รับทราบ {ack} นาที แก้ไข {resolve} นาที"
       },
       "stats": {
         "breached": "เกิน SLA",

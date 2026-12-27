@@ -695,7 +695,8 @@
         "highLeftOut": "{n} P1/P2-zaak is buiten de selectie gelaten. | {n} P1/P2-zaken zijn buiten de selectie gelaten.",
         "includeHigh": "Meenemen | Meenemen",
         "highIncluded": "De selectie bevat {n} P1/P2-zaak. | De selectie bevat {n} P1/P2-zaken.",
-        "leaveOutHigh": "Weglaten"
+        "leaveOutHigh": "Weglaten",
+        "limit": "Je kunt maximaal {n} cases tegelijk selecteren."
       },
       "bulk": {
         "close": "Sluiten",
@@ -2118,9 +2119,9 @@
         "sendsTo": "Stiltemeldingen gaan naar {destinations}.",
         "noDestinations": "Stiltemeldingen openen Security-cases maar gaan naar geen bestemming.",
         "readOnly": "Alleen een Security-beheerder kan deze instellingen wijzigen.",
-        "settingsLoadFailed": "The settings couldn't be loaded.",
-        "disabled": "Silence alerts are off.",
-        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
+        "settingsLoadFailed": "De instellingen konden niet worden geladen.",
+        "disabled": "Stiltemeldingen staan uit.",
+        "disabledKeeps": "Stiltemeldingen staan uit. Als ze aan staan, gaan ze naar {destinations}."
       }
     },
     "nav": {
@@ -2299,8 +2300,9 @@
         "promote": "Omzetten naar case",
         "promoteNeedsBookmarks": "Maak eerst een bladwijzer van een event",
         "lastRunProblem": "De laatste geplande run heeft niet gezocht: {reason}",
-        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
-        "bookmarksFailed": "The bookmarks couldn't be loaded."
+        "lastRunPartial": "De laatste geplande run heeft mogelijk resultaten gemist: {reason}",
+        "bookmarksFailed": "De bladwijzers konden niet worden geladen.",
+        "lastRunFailed": "De laatste geplande run is mislukt: {reason}"
       },
       "bookmark": {
         "action": "Bladwijzer",
@@ -2438,8 +2440,8 @@
         "arrived": "{n} case is aan u overgedragen | {n} cases zijn aan u overgedragen",
         "showMine": "Mijn open tonen",
         "handedToYou": "Aan u overgedragen",
-        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
-        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
+        "bulkTitle": "{n} case overdragen | {n} cases overdragen",
+        "bulkHint": "Sommige van deze cases zijn van een andere analist. Laat een notitie achter voor de volgende eigenaar."
       },
       "teams": {
         "open": "Teams",
@@ -2460,7 +2462,7 @@
         "nameTaken": "Een ander team heeft deze naam",
         "saveFailed": "Teams konden niet worden opgeslagen",
         "saved": "Teams opgeslagen",
-        "loadFailed": "The teams couldn't be loaded."
+        "loadFailed": "De teams konden niet worden geladen."
       },
       "settings": {
         "sla": "Reactiedoelen",
@@ -2472,7 +2474,7 @@
         "dueSoonHint": "Zo lang voor een doel telt een case als bijna verlopen.",
         "targetOf": "{priority}-doelen",
         "targetValue": "Bevestigen {ack} min, oplossen {resolve} u",
-        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
+        "targetValueMinutes": "Bevestigen {ack} min, oplossen {resolve} min"
       },
       "stats": {
         "breached": "SLA overschreden",

@@ -26,6 +26,16 @@ describe("draftOf", () => {
     });
   });
 
+  it("takes the stream from the FROM clause, not from a string literal or comment", () => {
+    const sql = `-- from notes\nSELECT 'from cache' AS label, * FROM "sysmon_process"`;
+    const values = { ...huntFormValues(base), sqls: [sql] };
+    expect(draftOf(values, base).queries[0]).toEqual({
+      kind: "sql",
+      sql,
+      stream: "sysmon_process",
+    });
+  });
+
   it("keeps the stored stream while the SQL is unchanged", () => {
     expect(draftOf(huntFormValues(base), base).queries[0]).toEqual(base.queries[0]);
   });

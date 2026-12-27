@@ -44,12 +44,15 @@ const bookmarks = computed<Bookmark[]>(() => bookmarksQuery.data.value ?? []);
 const bookmarkTotal = computed(() =>
   bookmarksQuery.isSuccess.value ? bookmarks.value.length : (props.hunt?.bookmarkCount ?? 0),
 );
-/** A scheduled run that searched but says why its results may be incomplete. */
+/** Why the last scheduled run fell short: skipped before searching, failed, or partial. */
 const runProblem = computed(() => {
   const run = props.hunt?.lastRun;
   if (!run) return null;
-  if (run.status === "skipped" || run.status === "error") {
+  if (run.status === "skipped") {
     return t("siem.hunts.drawer.lastRunProblem", { reason: raw(run.error ?? "") });
+  }
+  if (run.status === "error") {
+    return t("siem.hunts.drawer.lastRunFailed", { reason: raw(run.error ?? "") });
   }
   return run.error ? t("siem.hunts.drawer.lastRunPartial", { reason: raw(run.error) }) : null;
 });

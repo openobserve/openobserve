@@ -695,7 +695,8 @@
         "highLeftOut": "{n} P1/P2 vakası seçimin dışında bırakıldı. | {n} P1/P2 vakası seçimin dışında bırakıldı.",
         "includeHigh": "Dahil et | Dahil et",
         "highIncluded": "Seçim {n} P1/P2 vakası içeriyor. | Seçim {n} P1/P2 vakası içeriyor.",
-        "leaveOutHigh": "Dışarıda bırak"
+        "leaveOutHigh": "Dışarıda bırak",
+        "limit": "Aynı anda en fazla {n} vaka seçilebilir."
       },
       "bulk": {
         "close": "Kapat",
@@ -2118,9 +2119,9 @@
         "sendsTo": "Sessizlik uyarıları {destinations} hedefine gider.",
         "noDestinations": "Sessizlik uyarıları Security vakaları açar ancak hiçbir hedefe gitmez.",
         "readOnly": "Bu ayarları yalnızca bir Security yöneticisi değiştirebilir.",
-        "settingsLoadFailed": "The settings couldn't be loaded.",
-        "disabled": "Silence alerts are off.",
-        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
+        "settingsLoadFailed": "Ayarlar yüklenemedi.",
+        "disabled": "Sessizlik uyarıları kapalı.",
+        "disabledKeeps": "Sessizlik uyarıları kapalı. Açık olduklarında {destinations} hedefine giderler."
       }
     },
     "nav": {
@@ -2299,8 +2300,9 @@
         "promote": "Vakaya dönüştür",
         "promoteNeedsBookmarks": "Önce bir olayı yer imine ekleyin",
         "lastRunProblem": "Son zamanlanmış çalıştırma arama yapmadı: {reason}",
-        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
-        "bookmarksFailed": "The bookmarks couldn't be loaded."
+        "lastRunPartial": "Son zamanlanmış çalıştırma bazı sonuçları kaçırmış olabilir: {reason}",
+        "bookmarksFailed": "Yer imleri yüklenemedi.",
+        "lastRunFailed": "Son zamanlanmış çalıştırma başarısız oldu: {reason}"
       },
       "bookmark": {
         "action": "Yer imi",
@@ -2438,8 +2440,8 @@
         "arrived": "Size {n} vaka devredildi | Size {n} vaka devredildi",
         "showMine": "Açık vakalarımı göster",
         "handedToYou": "Size devredildi",
-        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
-        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
+        "bulkTitle": "{n} vakayı devret | {n} vakayı devret",
+        "bulkHint": "Bu vakaların bazıları başka bir analiste ait. Sonraki sahip için bir not ekleyin."
       },
       "teams": {
         "open": "Ekipler",
@@ -2460,7 +2462,7 @@
         "nameTaken": "Bu ad başka bir ekipte var",
         "saveFailed": "Ekipler kaydedilemedi",
         "saved": "Ekipler kaydedildi",
-        "loadFailed": "The teams couldn't be loaded."
+        "loadFailed": "Ekipler yüklenemedi."
       },
       "settings": {
         "sla": "Yanıt hedefleri",
@@ -2472,7 +2474,7 @@
         "dueSoonHint": "Bir hedeften bu kadar önce vaka süresi yaklaşıyor sayılır.",
         "targetOf": "{priority} hedefleri",
         "targetValue": "Onay {ack} dk, çözüm {resolve} sa",
-        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
+        "targetValueMinutes": "Onay {ack} dk, çözüm {resolve} dk"
       },
       "stats": {
         "breached": "SLA ihlali",

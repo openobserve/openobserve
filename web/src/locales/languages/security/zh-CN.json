@@ -695,7 +695,8 @@
         "highLeftOut": "已将 {n} 个 P1/P2 案例排除在选择之外。 | 已将 {n} 个 P1/P2 案例排除在选择之外。",
         "includeHigh": "包含 | 包含",
         "highIncluded": "所选内容包含 {n} 个 P1/P2 案例。 | 所选内容包含 {n} 个 P1/P2 案例。",
-        "leaveOutHigh": "排除"
+        "leaveOutHigh": "排除",
+        "limit": "一次最多可选择 {n} 个案例。"
       },
       "bulk": {
         "close": "关闭",
@@ -2118,9 +2119,9 @@
         "sendsTo": "静默告警发送到 {destinations}。",
         "noDestinations": "静默告警会创建 Security 案例，但不发送到任何目标。",
         "readOnly": "只有 Security 管理员可以更改这些设置。",
-        "settingsLoadFailed": "The settings couldn't be loaded.",
-        "disabled": "Silence alerts are off.",
-        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
+        "settingsLoadFailed": "无法加载设置。",
+        "disabled": "静默告警已关闭。",
+        "disabledKeeps": "静默告警已关闭。开启后将发送到 {destinations}。"
       }
     },
     "nav": {
@@ -2299,8 +2300,9 @@
         "promote": "升级为案例",
         "promoteNeedsBookmarks": "请先为一个事件添加书签",
         "lastRunProblem": "上次计划运行未执行搜索：{reason}",
-        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
-        "bookmarksFailed": "The bookmarks couldn't be loaded."
+        "lastRunPartial": "上次计划运行可能遗漏了部分结果：{reason}",
+        "bookmarksFailed": "无法加载书签。",
+        "lastRunFailed": "上次计划运行失败：{reason}"
       },
       "bookmark": {
         "action": "书签",
@@ -2438,8 +2440,8 @@
         "arrived": "有 {n} 个案例移交给你 | 有 {n} 个案例移交给你",
         "showMine": "查看我的未结案例",
         "handedToYou": "已移交给你",
-        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
-        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
+        "bulkTitle": "移交 {n} 个案例 | 移交 {n} 个案例",
+        "bulkHint": "其中一些案例属于其他分析师。请为下一位负责人留下备注。"
       },
       "teams": {
         "open": "团队",
@@ -2460,7 +2462,7 @@
         "nameTaken": "已有其他团队使用此名称",
         "saveFailed": "无法保存团队",
         "saved": "团队已保存",
-        "loadFailed": "The teams couldn't be loaded."
+        "loadFailed": "无法加载团队。"
       },
       "settings": {
         "sla": "响应目标",
@@ -2472,7 +2474,7 @@
         "dueSoonHint": "在目标前这段时间内，案例视为即将到期。",
         "targetOf": "{priority} 目标",
         "targetValue": "确认 {ack} 分钟，解决 {resolve} 小时",
-        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
+        "targetValueMinutes": "确认 {ack} 分钟，解决 {resolve} 分钟"
       },
       "stats": {
         "breached": "SLA 违约",

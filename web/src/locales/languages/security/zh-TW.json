@@ -695,7 +695,8 @@
         "highLeftOut": "已將 {n} 個 P1/P2 案例排除在選取範圍外。 | 已將 {n} 個 P1/P2 案例排除在選取範圍外。",
         "includeHigh": "包含 | 包含",
         "highIncluded": "選取範圍包含 {n} 個 P1/P2 案例。 | 選取範圍包含 {n} 個 P1/P2 案例。",
-        "leaveOutHigh": "排除"
+        "leaveOutHigh": "排除",
+        "limit": "一次最多可選取 {n} 件案件。"
       },
       "bulk": {
         "close": "關閉",
@@ -2118,9 +2119,9 @@
         "sendsTo": "靜默告警傳送到 {destinations}。",
         "noDestinations": "靜默告警會建立 Security 案件，但不傳送到任何目標。",
         "readOnly": "只有 Security 管理員可以變更這些設定。",
-        "settingsLoadFailed": "The settings couldn't be loaded.",
-        "disabled": "Silence alerts are off.",
-        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
+        "settingsLoadFailed": "無法載入設定。",
+        "disabled": "靜默告警已關閉。",
+        "disabledKeeps": "靜默告警已關閉。開啟後將傳送到 {destinations}。"
       }
     },
     "nav": {
@@ -2299,8 +2300,9 @@
         "promote": "升級為案例",
         "promoteNeedsBookmarks": "請先為一個事件加上書籤",
         "lastRunProblem": "上次排程執行未進行搜尋：{reason}",
-        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
-        "bookmarksFailed": "The bookmarks couldn't be loaded."
+        "lastRunPartial": "上次排程執行可能遺漏了部分結果：{reason}",
+        "bookmarksFailed": "無法載入書籤。",
+        "lastRunFailed": "上次排程執行失敗：{reason}"
       },
       "bookmark": {
         "action": "書籤",
@@ -2438,8 +2440,8 @@
         "arrived": "有 {n} 件案件移交給你 | 有 {n} 件案件移交給你",
         "showMine": "查看我的未結案件",
         "handedToYou": "已移交給你",
-        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
-        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
+        "bulkTitle": "移交 {n} 件案件 | 移交 {n} 件案件",
+        "bulkHint": "其中部分案件屬於其他分析師。請為下一位負責人留下備註。"
       },
       "teams": {
         "open": "團隊",
@@ -2460,7 +2462,7 @@
         "nameTaken": "已有其他團隊使用此名稱",
         "saveFailed": "無法儲存團隊",
         "saved": "已儲存團隊",
-        "loadFailed": "The teams couldn't be loaded."
+        "loadFailed": "無法載入團隊。"
       },
       "settings": {
         "sla": "回應目標",
@@ -2472,7 +2474,7 @@
         "dueSoonHint": "在目標前這段時間內，案件視為即將到期。",
         "targetOf": "{priority} 目標",
         "targetValue": "確認 {ack} 分鐘，解決 {resolve} 小時",
-        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
+        "targetValueMinutes": "確認 {ack} 分鐘，解決 {resolve} 分鐘"
       },
       "stats": {
         "breached": "SLA 違約",

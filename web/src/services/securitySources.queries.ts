@@ -168,6 +168,9 @@ export const saveSilenceSettingsMutation = (org: string) =>
   mutationOptions({
     mutationFn: async (settings: SilenceSettings) =>
       (await securitySources.saveSilenceSettings(org, settings)).data,
+    // The server stores the settings before it schedules the check, so a failure may have saved.
+    onError: (_error, _settings, _result, context) =>
+      context.client.invalidateQueries({ queryKey: securitySourceKeys.silence(org) }),
     meta: { invalidates: [securitySourceKeys.silence(org)], silentError: true },
   });
 

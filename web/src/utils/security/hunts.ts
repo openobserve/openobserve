@@ -12,6 +12,7 @@ import type {
 import { MAX_BOOKMARK_FIELDS } from "@/services/securityHunts";
 import { relativeToMicros } from "@/composables/security/useEventsViewState";
 import { b64EncodeUnicode } from "@/utils/formatters";
+import { sqlStreamOf } from "@/utils/assistant/explorerRoutes";
 import { huntLinkQuery } from "./huntLink";
 import type { StreamPlan } from "./streamPlan";
 
@@ -50,10 +51,9 @@ export function rangeQuery(range: HuntTimeRange): Record<string, string> {
   return { from: String(range.start), to: String(range.end) };
 }
 
-/** The stream a SQL query reads first; a hunt stores it, this covers one that does not. */
+/** The stream a SQL query reads first, past literals and comments; "" when there is none. */
 export function sqlStream(sql: string): string {
-  const m = /\bfrom\s+(?:"([^"]+)"|([A-Za-z0-9_.-]+))/i.exec(sql);
-  return m?.[1] ?? m?.[2] ?? "";
+  return sqlStreamOf(sql) ?? "";
 }
 
 /** The Events URL query that runs one of a hunt's queries, with the hunt kept active. */

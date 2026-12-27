@@ -695,7 +695,8 @@
         "highLeftOut": "P1/P2 のケース {n} 件を選択から除外しました。 | P1/P2 のケース {n} 件を選択から除外しました。",
         "includeHigh": "含める | 含める",
         "highIncluded": "選択には P1/P2 のケースが {n} 件含まれます。 | 選択には P1/P2 のケースが {n} 件含まれます。",
-        "leaveOutHigh": "除外する"
+        "leaveOutHigh": "除外する",
+        "limit": "一度に選択できるケースは最大 {n} 件です。"
       },
       "bulk": {
         "close": "クローズ",
@@ -2118,9 +2119,9 @@
         "sendsTo": "停止アラートの送信先: {destinations}",
         "noDestinations": "停止アラートは Security のケースを作成しますが、送信先はありません。",
         "readOnly": "この設定を変更できるのは Security 管理者のみです。",
-        "settingsLoadFailed": "The settings couldn't be loaded.",
-        "disabled": "Silence alerts are off.",
-        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
+        "settingsLoadFailed": "設定を読み込めませんでした。",
+        "disabled": "停止アラートはオフです。",
+        "disabledKeeps": "停止アラートはオフです。オンにすると {destinations} に送信されます。"
       }
     },
     "nav": {
@@ -2299,8 +2300,9 @@
         "promote": "ケースに昇格",
         "promoteNeedsBookmarks": "先にイベントをブックマークしてください",
         "lastRunProblem": "前回のスケジュール実行では検索されませんでした: {reason}",
-        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
-        "bookmarksFailed": "The bookmarks couldn't be loaded."
+        "lastRunPartial": "前回のスケジュール実行では結果の一部が漏れた可能性があります: {reason}",
+        "bookmarksFailed": "ブックマークを読み込めませんでした。",
+        "lastRunFailed": "前回のスケジュール実行は失敗しました: {reason}"
       },
       "bookmark": {
         "action": "ブックマーク",
@@ -2438,8 +2440,8 @@
         "arrived": "{n} 件のケースがあなたに引き継がれました | {n} 件のケースがあなたに引き継がれました",
         "showMine": "自分の未解決を表示",
         "handedToYou": "あなたに引き継ぎ",
-        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
-        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
+        "bulkTitle": "{n} 件のケースを引き継ぐ | {n} 件のケースを引き継ぐ",
+        "bulkHint": "これらのケースの一部は別のアナリストが担当しています。次の担当者へのメモを追加してください。"
       },
       "teams": {
         "open": "チーム",
@@ -2460,7 +2462,7 @@
         "nameTaken": "この名前の別のチームがあります",
         "saveFailed": "チームを保存できませんでした",
         "saved": "チームを保存しました",
-        "loadFailed": "The teams couldn't be loaded."
+        "loadFailed": "チームを読み込めませんでした。"
       },
       "settings": {
         "sla": "対応目標",
@@ -2472,7 +2474,7 @@
         "dueSoonHint": "目標のこの時間前から、ケースは期限間近と見なされます。",
         "targetOf": "{priority} の目標",
         "targetValue": "確認 {ack} 分、解決 {resolve} 時間",
-        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
+        "targetValueMinutes": "確認 {ack} 分、解決 {resolve} 分"
       },
       "stats": {
         "breached": "SLA 超過",

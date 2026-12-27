@@ -215,8 +215,8 @@ pub async fn create_hunt(
         .schedule
         .filter(|_| draft.runs_on_schedule())
         .map(|s| s.interval_minutes);
-    let job = job::job_write(&org_id, &row.id, None, interval, now);
-    if let Err(e) = store::save_with_job(get_orm_client_rw().await, &row, true, &job).await {
+    let job = |_: Option<&Hunt>| job::job_write(&org_id, &row.id, None, interval, now);
+    if let Err(e) = store::save_with_job(get_orm_client_rw().await, &row, true, job).await {
         return write_error(&draft.name, e);
     }
     respond(row, 0, &user_id, true)
@@ -254,20 +254,16 @@ pub async fn update_hunt(
         Ok(row) => row,
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
-    let interval = |d: &HuntDraft| {
-        d.schedule
-            .filter(|_| d.runs_on_schedule())
-            .map(|s| s.interval_minutes)
-    };
+    let next = draft
+        .schedule
+        .filter(|_| draft.runs_on_schedule())
+        .map(|s| s.interval_minutes);
     // The job is written with the hunt, so a failed job leaves the stored schedule to retry.
-    let job = job::job_write(
-        &org_id,
-        &hunt_id,
-        interval(&stored.draft),
-        interval(&draft),
-        row.updated_at,
-    );
-    match store::save_with_job(get_orm_client_rw().await, &row, false, &job).await {
+    let job = |current: Option<&Hunt>| {
+        let was = current.and_then(job::scheduled_interval);
+        job::job_write(&org_id, &hunt_id, was, next, row.updated_at)
+    };
+    match store::save_with_job(get_orm_client_rw().await, &row, false, job).await {
         Ok(true) => {}
         Ok(false) => return MetaHttpResponse::not_found("Hunt not found"),
         Err(e) => return write_error(&draft.name, e),
@@ -451,22 +447,21 @@ pub async fn promote_hunt(org_id: &str, user_id: &str, promotion: HuntPromotion<
         }
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
+    let (from, to) = chosen.iter().fold((i64::MAX, i64::MIN), |(lo, hi), b| {
+        (lo.min(b.event_ts), hi.max(b.event_ts))
+    });
+    let spanned = infra::table::alert_incidents::widen_case_span(org_id, &case.id, from, to)
+        .await
+        .inspect_err(|e| log::error!("[security_hunts] widening case {org_id}/{}: {e}", case.id))
+        .is_ok();
     let mut unrecorded = Vec::new();
     for bookmark in &chosen {
-        let at = bookmark.event_ts;
-        let mut recorded = true;
-        if let Err(e) =
-            infra::table::alert_incidents::widen_case_span(org_id, &case.id, at, at).await
-        {
-            log::error!("[security_hunts] widening case {org_id}/{}: {e}", case.id);
-            recorded = false;
-        }
         let entry = IncidentEvent::hunt_bookmark(
             user_id,
             (&hunt.row.id, &hunt.row.name),
             &bookmark.id,
             &bookmark.stream,
-            at,
+            bookmark.event_ts,
             Some(bookmark.note.clone()).filter(|n| !n.is_empty()),
         );
         if let Err(e) = openobserve_core::incidents::append_event(org_id, &case.id, entry).await {
@@ -474,26 +469,27 @@ pub async fn promote_hunt(org_id: &str, user_id: &str, promotion: HuntPromotion<
                 "[security_hunts] recording a bookmark on {org_id}/{}: {e}",
                 case.id
             );
-            recorded = false;
-        }
-        if !recorded {
             unrecorded.push(bookmark.id.as_str());
         }
     }
-    match promotion_lost(&case.id, &unrecorded) {
+    match promotion_lost(&case.id, &unrecorded, spanned) {
         Some(message) => MetaHttpResponse::internal_error(message),
         None => MetaHttpResponse::json(case),
     }
 }
 
-/// Why a promotion is not a success: the case holds only part of the chosen evidence.
-fn promotion_lost(case_id: &str, unrecorded: &[&str]) -> Option<String> {
-    (!unrecorded.is_empty()).then(|| {
-        format!(
+/// Why a promotion is not a success; only a missing timeline entry is worth adding again.
+fn promotion_lost(case_id: &str, unrecorded: &[&str], spanned: bool) -> Option<String> {
+    match (unrecorded.is_empty(), spanned) {
+        (true, true) => None,
+        (true, false) => Some(format!(
+            "Case {case_id} holds every bookmark, but its time span could not be widened to cover them"
+        )),
+        (false, _) => Some(format!(
             "Case {case_id} was saved without bookmarks {}; add them to it again",
             unrecorded.join(", ")
-        )
-    })
+        )),
+    }
 }
 
 /// Refuses callers without `method` on Security; a write, even refused, joins the Change log.
@@ -941,9 +937,21 @@ mod tests {
 
     #[test]
     fn a_promotion_that_lost_evidence_names_the_case_and_what_is_missing() {
-        assert_eq!(promotion_lost("c1", &[]), None);
-        let lost = promotion_lost("c1", &["b2", "b3"]).unwrap();
+        assert_eq!(promotion_lost("c1", &[], true), None);
+        let lost = promotion_lost("c1", &["b2", "b3"], true).unwrap();
         assert!(lost.contains("c1") && lost.contains("b2, b3"), "{lost}");
+    }
+
+    #[test]
+    fn a_failed_span_widening_never_asks_to_add_recorded_bookmarks_again() {
+        let unspanned = promotion_lost("c1", &[], false).unwrap();
+        assert!(
+            unspanned.contains("c1") && unspanned.contains("time span"),
+            "{unspanned}"
+        );
+        assert!(!unspanned.contains("add them"), "{unspanned}");
+        let both = promotion_lost("c1", &["b2"], false).unwrap();
+        assert!(both.contains("b2") && !both.contains("b1"), "{both}");
     }
 
     #[test]

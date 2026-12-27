@@ -695,7 +695,8 @@
         "highLeftOut": "{n} caso P1/P2 quedó fuera de la selección. | {n} casos P1/P2 quedaron fuera de la selección.",
         "includeHigh": "Incluirlo | Incluirlos",
         "highIncluded": "La selección incluye {n} caso P1/P2. | La selección incluye {n} casos P1/P2.",
-        "leaveOutHigh": "Dejarlos fuera"
+        "leaveOutHigh": "Dejarlos fuera",
+        "limit": "Se pueden seleccionar como máximo {n} casos a la vez."
       },
       "bulk": {
         "close": "Cerrar",
@@ -2118,9 +2119,9 @@
         "sendsTo": "Las alertas de silencio van a {destinations}.",
         "noDestinations": "Las alertas de silencio abren casos de Security pero no van a ningún destino.",
         "readOnly": "Solo un administrador de Security puede cambiar estos ajustes.",
-        "settingsLoadFailed": "The settings couldn't be loaded.",
-        "disabled": "Silence alerts are off.",
-        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
+        "settingsLoadFailed": "No se pudieron cargar los ajustes.",
+        "disabled": "Las alertas de silencio están desactivadas.",
+        "disabledKeeps": "Las alertas de silencio están desactivadas. Cuando estén activadas, irán a {destinations}."
       }
     },
     "nav": {
@@ -2299,8 +2300,9 @@
         "promote": "Convertir en caso",
         "promoteNeedsBookmarks": "Marque primero un evento",
         "lastRunProblem": "La última ejecución programada no buscó: {reason}",
-        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
-        "bookmarksFailed": "The bookmarks couldn't be loaded."
+        "lastRunPartial": "Puede que la última ejecución programada no encontrara todos los resultados: {reason}",
+        "bookmarksFailed": "No se pudieron cargar los marcadores.",
+        "lastRunFailed": "La última ejecución programada falló: {reason}"
       },
       "bookmark": {
         "action": "Marcar",
@@ -2438,8 +2440,8 @@
         "arrived": "Se te traspasó {n} caso | Se te traspasaron {n} casos",
         "showMine": "Ver mis abiertos",
         "handedToYou": "Traspasado a ti",
-        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
-        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
+        "bulkTitle": "Traspasar {n} caso | Traspasar {n} casos",
+        "bulkHint": "Algunos de estos casos pertenecen a otra persona. Añade una nota para el siguiente responsable."
       },
       "teams": {
         "open": "Equipos",
@@ -2460,7 +2462,7 @@
         "nameTaken": "Otro equipo tiene este nombre",
         "saveFailed": "No se pudieron guardar los equipos",
         "saved": "Equipos guardados",
-        "loadFailed": "The teams couldn't be loaded."
+        "loadFailed": "No se pudieron cargar los equipos."
       },
       "settings": {
         "sla": "Objetivos de respuesta",
@@ -2472,7 +2474,7 @@
         "dueSoonHint": "Un caso vence pronto desde este tiempo antes de un objetivo.",
         "targetOf": "Objetivos {priority}",
         "targetValue": "Confirmar {ack} min, resolver {resolve} h",
-        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
+        "targetValueMinutes": "Confirmar {ack} min, resolver {resolve} min"
       },
       "stats": {
         "breached": "SLA incumplido",

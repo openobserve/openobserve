@@ -4476,6 +4476,46 @@ pub async fn update_team(
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
+/// Puts `back` as the team only while the row still holds `wrote`; false when another write won.
+pub async fn restore_team(
+    org_id: &str,
+    id: &str,
+    wrote: Option<&str>,
+    back: Option<&str>,
+) -> Result<bool, errors::Error> {
+    restore_team_with(get_orm_client_rw().await, org_id, id, wrote, back).await
+}
+
+/// [`restore_team`] on a given connection.
+pub async fn restore_team_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    id: &str,
+    wrote: Option<&str>,
+    back: Option<&str>,
+) -> Result<bool, errors::Error> {
+    let held = match wrote {
+        Some(team) => alert_incidents::Column::Team.eq(team),
+        None => alert_incidents::Column::Team.is_null(),
+    };
+    let res = alert_incidents::Entity::update_many()
+        .col_expr(
+            alert_incidents::Column::Team,
+            Expr::value(back.map(str::to_string)),
+        )
+        .col_expr(
+            alert_incidents::Column::UpdatedAt,
+            Expr::value(chrono::Utc::now().timestamp_micros()),
+        )
+        .filter(alert_incidents::Column::Id.eq(id))
+        .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(held)
+        .exec(conn)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    Ok(res.rows_affected > 0)
+}
+
 /// The org's open security cases and those closed since `since`, with the detections of those
 /// closed with one of `verdicts` when given, read in one snapshot for SOC metrics.
 pub async fn case_metrics(
@@ -9699,6 +9739,58 @@ mod tests {
         assert_eq!(running_clocks(&case), (None, Some(20)));
         case.status = "resolved".to_string();
         assert_eq!(running_clocks(&case), (None, None));
+    }
+
+    #[tokio::test]
+    async fn a_team_restore_never_overwrites_a_newer_team() {
+        async fn team(db: &DatabaseConnection, id: String) -> Option<String> {
+            let row = alert_incidents::Entity::find_by_id(id)
+                .one(db)
+                .await
+                .unwrap();
+            row.unwrap().team
+        }
+        let db = incidents_db().await;
+        let id = new_incident(
+            "acme",
+            "P2",
+            serde_json::json!({"service": "payments"}),
+            "service",
+            (10, 10),
+            None,
+            None,
+            Some(false),
+        )
+        .insert(&db)
+        .await
+        .unwrap()
+        .id;
+        alert_incidents::Entity::update_many()
+            .col_expr(alert_incidents::Column::Team, Expr::value("blue"))
+            .filter(alert_incidents::Column::Id.eq(&id))
+            .exec(&db)
+            .await
+            .unwrap();
+        let undone = restore_team_with(&db, "acme", &id, Some("green"), Some("red"))
+            .await
+            .unwrap();
+        assert!(!undone, "another request moved the case on");
+        assert_eq!(team(&db, id.clone()).await.as_deref(), Some("blue"));
+        let undone = restore_team_with(&db, "acme", &id, Some("blue"), Some("red"))
+            .await
+            .unwrap();
+        assert!(undone);
+        assert_eq!(team(&db, id.clone()).await.as_deref(), Some("red"));
+        assert!(
+            restore_team_with(&db, "acme", &id, Some("red"), None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            restore_team_with(&db, "acme", &id, None, Some("red"))
+                .await
+                .unwrap()
+        );
     }
 
     #[test]

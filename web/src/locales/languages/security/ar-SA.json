@@ -695,7 +695,8 @@
         "highLeftOut": "استُبعدت حالات P1/P2 من التحديد: {n}. | استُبعدت حالات P1/P2 من التحديد: {n}.",
         "includeHigh": "تضمينها | تضمينها",
         "highIncluded": "يتضمن التحديد حالات P1/P2: {n}. | يتضمن التحديد حالات P1/P2: {n}.",
-        "leaveOutHigh": "استبعادها"
+        "leaveOutHigh": "استبعادها",
+        "limit": "يمكن تحديد {n} حالة كحد أقصى في المرة الواحدة."
       },
       "bulk": {
         "close": "إغلاق",
@@ -2118,9 +2119,9 @@
         "sendsTo": "تُرسل تنبيهات الصمت إلى {destinations}.",
         "noDestinations": "تفتح تنبيهات الصمت حالات Security لكنها لا تُرسل إلى أي وجهة.",
         "readOnly": "يمكن لمسؤول Security فقط تغيير هذه الإعدادات.",
-        "settingsLoadFailed": "The settings couldn't be loaded.",
-        "disabled": "Silence alerts are off.",
-        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
+        "settingsLoadFailed": "تعذّر تحميل الإعدادات.",
+        "disabled": "تنبيهات الصمت متوقفة.",
+        "disabledKeeps": "تنبيهات الصمت متوقفة. عند تشغيلها تُرسل إلى {destinations}."
       }
     },
     "nav": {
@@ -2299,8 +2300,9 @@
         "promote": "تحويل إلى حالة",
         "promoteNeedsBookmarks": "أضف إشارة مرجعية إلى حدث أولًا",
         "lastRunProblem": "لم يُجرِ آخر تشغيل مجدول أي بحث: {reason}",
-        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
-        "bookmarksFailed": "The bookmarks couldn't be loaded."
+        "lastRunPartial": "ربما فاتت آخر تشغيل مجدول بعض النتائج: {reason}",
+        "bookmarksFailed": "تعذّر تحميل الإشارات المرجعية.",
+        "lastRunFailed": "فشل آخر تشغيل مجدول: {reason}"
       },
       "bookmark": {
         "action": "إشارة مرجعية",
@@ -2438,8 +2440,8 @@
         "arrived": "سُلّمت إليك {n} حالة | سُلّمت إليك {n} حالات",
         "showMine": "عرض المفتوحة لي",
         "handedToYou": "مُسلّمة إليك",
-        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
-        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
+        "bulkTitle": "تسليم {n} حالة | تسليم {n} حالات",
+        "bulkHint": "بعض هذه الحالات تخص محللًا آخر. أضف ملاحظة للمسؤول التالي."
       },
       "teams": {
         "open": "الفرق",
@@ -2460,7 +2462,7 @@
         "nameTaken": "فريق آخر يحمل هذا الاسم",
         "saveFailed": "تعذّر حفظ الفرق",
         "saved": "تم حفظ الفرق",
-        "loadFailed": "The teams couldn't be loaded."
+        "loadFailed": "تعذّر تحميل الفرق."
       },
       "settings": {
         "sla": "أهداف الاستجابة",
@@ -2472,7 +2474,7 @@
         "dueSoonHint": "تُعد الحالة مستحقة قريبًا قبل الهدف بهذه المدة.",
         "targetOf": "أهداف {priority}",
         "targetValue": "الإقرار {ack} دقيقة، الحل {resolve} ساعة",
-        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
+        "targetValueMinutes": "الإقرار {ack} دقيقة، الحل {resolve} دقيقة"
       },
       "stats": {
         "breached": "تجاوز SLA",

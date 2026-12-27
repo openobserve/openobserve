@@ -99,20 +99,37 @@ pub async fn update<C: ConnectionTrait>(conn: &C, hunt: &Hunt) -> Result<bool, E
     Ok(result.rows_affected > 0)
 }
 
-/// Saves the hunt and its job in one transaction; false when an updated hunt is gone.
-pub async fn save_with_job<C: TransactionTrait>(
+/// Saves the hunt and its job in one transaction, the job decided on the locked stored row.
+pub async fn save_with_job<C, F>(
     conn: &C,
     hunt: &Hunt,
     created: bool,
-    job: &JobWrite,
-) -> Result<bool, Error> {
+    job: F,
+) -> Result<bool, Error>
+where
+    C: TransactionTrait,
+    F: FnOnce(Option<&Hunt>) -> JobWrite,
+{
     let txn = conn.begin().await?;
-    if created {
+    let job = if created {
         create(&txn, hunt.clone()).await?;
-    } else if !update(&txn, hunt).await? {
-        return Ok(false);
-    }
-    match job {
+        job(None)
+    } else {
+        let current = hunts::Entity::find_by_id(&hunt.id)
+            .filter(hunts::Column::OrgId.eq(&hunt.org_id))
+            .lock_exclusive()
+            .one(&txn)
+            .await?;
+        let Some(current) = current else {
+            return Ok(false);
+        };
+        let job = job(Some(&current));
+        if !update(&txn, hunt).await? {
+            return Ok(false);
+        }
+        job
+    };
+    match &job {
         JobWrite::Arm(trigger) => crate::scheduler::arm_with(&txn, trigger).await?,
         JobWrite::Disarm(trigger) => crate::scheduler::delete_with(&txn, trigger).await?,
         JobWrite::Keep => {}
@@ -287,6 +304,43 @@ mod tests {
         db
     }
 
+    async fn with_jobs(db: &DatabaseConnection) {
+        db.execute_unprepared(
+            "CREATE TABLE scheduled_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, org TEXT NOT NULL, \
+             module INT NOT NULL, module_key TEXT NOT NULL, is_realtime BOOLEAN DEFAULT false \
+             NOT NULL, is_silenced BOOLEAN DEFAULT false NOT NULL, status INT NOT NULL, \
+             start_time BIGINT, end_time BIGINT, retries INT NOT NULL, next_run_at BIGINT NOT \
+             NULL, data TEXT NOT NULL, claim_epoch BIGINT DEFAULT 0 NOT NULL, \
+             UNIQUE (org, module, module_key))",
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn job_count(db: &DatabaseConnection, id: &str) -> i64 {
+        let sql = format!("SELECT COUNT(*) AS n FROM scheduled_jobs WHERE module_key = '{id}'");
+        let row = db
+            .query_one(sea_orm::Statement::from_string(
+                db.get_database_backend(),
+                sql,
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        row.try_get::<i64>("", "n").unwrap()
+    }
+
+    fn job_trigger(id: &str) -> Trigger {
+        Trigger {
+            org: "o1".to_string(),
+            module: TriggerModule::SecurityHunt,
+            module_key: id.to_string(),
+            next_run_at: 5,
+            status: TriggerStatus::Waiting,
+            ..Default::default()
+        }
+    }
+
     fn hunt(org: &str, id: &str, name: &str, at: i64) -> Hunt {
         Hunt {
             id: id.to_string(),
@@ -444,47 +498,42 @@ mod tests {
     #[tokio::test]
     async fn a_save_whose_job_fails_leaves_the_hunt_so_the_retry_arms_it() {
         let db = db().await;
-        let trigger = Trigger {
-            org: "o1".to_string(),
-            module: TriggerModule::SecurityHunt,
-            module_key: "h1".to_string(),
-            next_run_at: 5,
-            status: TriggerStatus::Waiting,
-            ..Default::default()
-        };
-        let arm = JobWrite::Arm(trigger);
+        let arm = JobWrite::Arm(job_trigger("h1"));
         let first = hunt("o1", "h1", "LOLBins", 1);
-        assert!(save_with_job(&db, &first, true, &arm).await.is_err());
+        assert!(
+            save_with_job(&db, &first, true, |_| arm.clone())
+                .await
+                .is_err()
+        );
         assert!(
             get(&db, "o1", "h1").await.unwrap().is_none(),
             "no hunt without its job"
         );
         assert!(
-            save_with_job(&db, &first, true, &JobWrite::Keep)
+            save_with_job(&db, &first, true, |_| JobWrite::Keep)
                 .await
                 .unwrap()
         );
 
         let mut scheduled = first.clone();
         scheduled.schedule = Some(r#"{"intervalMinutes":60,"onNew":"notify"}"#.to_string());
-        assert!(save_with_job(&db, &scheduled, false, &arm).await.is_err());
+        assert!(
+            save_with_job(&db, &scheduled, false, |_| arm.clone())
+                .await
+                .is_err()
+        );
         let kept = get(&db, "o1", "h1").await.unwrap().unwrap();
         assert_eq!(
             kept.schedule, None,
             "the stored schedule still differs, so a retry re-arms"
         );
 
-        db.execute_unprepared(
-            "CREATE TABLE scheduled_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, org TEXT NOT NULL, \
-             module INT NOT NULL, module_key TEXT NOT NULL, is_realtime BOOLEAN DEFAULT false \
-             NOT NULL, is_silenced BOOLEAN DEFAULT false NOT NULL, status INT NOT NULL, \
-             start_time BIGINT, end_time BIGINT, retries INT NOT NULL, next_run_at BIGINT NOT \
-             NULL, data TEXT NOT NULL, claim_epoch BIGINT DEFAULT 0 NOT NULL, \
-             UNIQUE (org, module, module_key))",
-        )
-        .await
-        .unwrap();
-        assert!(save_with_job(&db, &scheduled, false, &arm).await.unwrap());
+        with_jobs(&db).await;
+        assert!(
+            save_with_job(&db, &scheduled, false, |_| arm.clone())
+                .await
+                .unwrap()
+        );
         let row = db
             .query_one(sea_orm::Statement::from_string(
                 db.get_database_backend(),
@@ -497,9 +546,59 @@ mod tests {
         let mut gone = scheduled.clone();
         gone.id = "nope".to_string();
         assert!(
-            !save_with_job(&db, &gone, false, &JobWrite::Keep)
+            !save_with_job(&db, &gone, false, |_| JobWrite::Keep)
                 .await
                 .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stale_save_decides_its_job_on_the_stored_row_not_the_one_it_read() {
+        let db = db().await;
+        with_jobs(&db).await;
+        let scheduled = |status: &str| Hunt {
+            status: status.to_string(),
+            schedule: Some(r#"{"intervalMinutes":60,"onNew":"notify"}"#.to_string()),
+            ..hunt("o1", "h1", "LOLBins", 1)
+        };
+        let runs = |h: &Hunt| h.status == "active" && h.schedule.is_some();
+        let decide = |next: Hunt| {
+            move |current: Option<&Hunt>| match (current.is_some_and(runs), runs(&next)) {
+                (false, true) => JobWrite::Arm(job_trigger("h1")),
+                (true, false) => JobWrite::Disarm(job_trigger("h1")),
+                _ => JobWrite::Keep,
+            }
+        };
+        let active = scheduled("active");
+        assert!(
+            save_with_job(&db, &active, true, decide(active.clone()))
+                .await
+                .unwrap()
+        );
+        assert_eq!(job_count(&db, "h1").await, 1);
+        let stale_read = get(&db, "o1", "h1").await.unwrap().unwrap();
+
+        let paused = scheduled("paused");
+        assert!(
+            save_with_job(&db, &paused, false, decide(paused.clone()))
+                .await
+                .unwrap()
+        );
+        assert_eq!(job_count(&db, "h1").await, 0, "the pause disarmed");
+
+        let edited = Hunt {
+            hypothesis: "edited".to_string(),
+            ..stale_read
+        };
+        assert!(
+            save_with_job(&db, &edited, false, decide(edited.clone()))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            job_count(&db, "h1").await,
+            1,
+            "an active hunt saved over a paused one is armed again"
         );
     }
 }

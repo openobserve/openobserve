@@ -255,10 +255,10 @@ async fn update(msg: Message) -> Result<()> {
                 trigger.module_key
             );
         }
-        // Hunts are not replicated, so only the hunt's own region has one to run.
+        // Hunts are not replicated, so a peer region has no hunt to run the row against.
         TriggerModule::SecurityHunt => {
             log::debug!(
-                "[SUPER_CLUSTER:sync] saved hunt jobs are region-local: {}",
+                "[SUPER_CLUSTER:sync] saved hunt jobs are not replicated: {}",
                 trigger.module_key
             );
         }

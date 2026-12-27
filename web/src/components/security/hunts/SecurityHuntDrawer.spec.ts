@@ -99,4 +99,23 @@ describe("SecurityHuntDrawer", () => {
       "some results are partial",
     );
   });
+
+  it("calls a run whose delivery failed a failure, not a search that never ran", async () => {
+    vi.mocked(securityHunts.bookmarks).mockResolvedValue(okResponse({ bookmarks: [] }) as never);
+    const run = (status: "error" | "skipped", error: string) => ({
+      at: 1_700_000_000_000_000,
+      status,
+      results: status === "error" ? 9 : 0,
+      new: 0,
+      error,
+      caseId: null,
+    });
+    const failed = run("error", "the new results could not be filed as a case: db down");
+    const w = await mountDrawer(hunt({ lastRun: failed }));
+    const text = byTest(w, "security-hunt-drawer-run-problem").text();
+    expect(text).toContain("The last scheduled run failed");
+    expect(text).not.toContain("did not search");
+    await w.setProps({ hunt: hunt({ lastRun: run("skipped", "the owner may not read x") }) });
+    expect(byTest(w, "security-hunt-drawer-run-problem").text()).toContain("did not search");
+  });
 });

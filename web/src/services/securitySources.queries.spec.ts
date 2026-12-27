@@ -26,10 +26,12 @@ vi.mock("@/composables/query/queryClient", () => ({
     return client.current;
   },
 }));
-vi.mock("./securitySources", () => ({ default: { attach } }));
+const { saveSilenceSettings } = vi.hoisted(() => ({ saveSilenceSettings: vi.fn() }));
+vi.mock("./securitySources", () => ({ default: { attach, saveSilenceSettings } }));
 
 import {
   attachPackMutation,
+  saveSilenceSettingsMutation,
   securitySourceKeys,
   withAttachedSetting,
 } from "./securitySources.queries";
@@ -101,5 +103,21 @@ describe("attachPackMutation", () => {
     await observer.mutate({ stream: "edr", packId: "crowdstrike_fdr", packVersion: 1 });
     const cached = client.current.getQueryData(securitySourceKeys.list("org")) as SourceListing;
     expect(cached.streams[0].state).toBe("mapped");
+  });
+});
+
+describe("saveSilenceSettingsMutation", () => {
+  it("rereads the settings after a failed save, since the server may have stored them", async () => {
+    client.current = new QueryClient();
+    const stored = { enabled: false, destinations: [], settle_minutes: 15 };
+    client.current.setQueryData(securitySourceKeys.silence("org"), stored);
+    saveSilenceSettings.mockRejectedValue({
+      response: { status: 500, data: { message: "The settings were saved but ..." } },
+    });
+    const observer = new MutationObserver(client.current, saveSilenceSettingsMutation("org"));
+    await expect(observer.mutate({ ...stored, enabled: true })).rejects.toBeTruthy();
+    expect(client.current.getQueryState(securitySourceKeys.silence("org"))?.isInvalidated).toBe(
+      true,
+    );
   });
 });

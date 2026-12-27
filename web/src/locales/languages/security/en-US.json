@@ -695,7 +695,8 @@
         "highLeftOut": "{n} P1/P2 case was left out of the selection. | {n} P1/P2 cases were left out of the selection.",
         "includeHigh": "Include it | Include them",
         "highIncluded": "The selection includes {n} P1/P2 case. | The selection includes {n} P1/P2 cases.",
-        "leaveOutHigh": "Leave them out"
+        "leaveOutHigh": "Leave them out",
+        "limit": "At most {n} cases can be selected at once."
       },
       "bulk": {
         "close": "Close",
@@ -2300,7 +2301,8 @@
         "promoteNeedsBookmarks": "Bookmark an event first",
         "lastRunProblem": "The last scheduled run did not search: {reason}",
         "lastRunPartial": "The last scheduled run may have missed results: {reason}",
-        "bookmarksFailed": "The bookmarks couldn't be loaded."
+        "bookmarksFailed": "The bookmarks couldn't be loaded.",
+        "lastRunFailed": "The last scheduled run failed: {reason}"
       },
       "bookmark": {
         "action": "Bookmark",

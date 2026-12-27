@@ -695,7 +695,8 @@
         "highLeftOut": "Дел P1/P2 не включено в выборку: {n}. | Дел P1/P2 не включено в выборку: {n}.",
         "includeHigh": "Включить его | Включить их",
         "highIncluded": "Выборка включает дел P1/P2: {n}. | Выборка включает дел P1/P2: {n}.",
-        "leaveOutHigh": "Исключить их"
+        "leaveOutHigh": "Исключить их",
+        "limit": "За один раз можно выбрать не более {n} кейсов."
       },
       "bulk": {
         "close": "Закрыть",
@@ -2118,9 +2119,9 @@
         "sendsTo": "Оповещения о тишине отправляются в {destinations}.",
         "noDestinations": "Оповещения о тишине открывают дела Security, но никуда не отправляются.",
         "readOnly": "Только администратор Security может изменить эти настройки.",
-        "settingsLoadFailed": "The settings couldn't be loaded.",
-        "disabled": "Silence alerts are off.",
-        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
+        "settingsLoadFailed": "Не удалось загрузить настройки.",
+        "disabled": "Оповещения о тишине отключены.",
+        "disabledKeeps": "Оповещения о тишине отключены. Когда они включены, они отправляются в {destinations}."
       }
     },
     "nav": {
@@ -2299,8 +2300,9 @@
         "promote": "Превратить в кейс",
         "promoteNeedsBookmarks": "Сначала добавьте событие в закладки",
         "lastRunProblem": "Последний запуск по расписанию не выполнил поиск: {reason}",
-        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
-        "bookmarksFailed": "The bookmarks couldn't be loaded."
+        "lastRunPartial": "Последний запуск по расписанию мог пропустить результаты: {reason}",
+        "bookmarksFailed": "Не удалось загрузить закладки.",
+        "lastRunFailed": "Последний запуск по расписанию завершился ошибкой: {reason}"
       },
       "bookmark": {
         "action": "В закладки",
@@ -2438,8 +2440,8 @@
         "arrived": "Вам передан {n} кейс | Вам передано кейсов: {n}",
         "showMine": "Показать мои открытые",
         "handedToYou": "Передан вам",
-        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
-        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
+        "bulkTitle": "Передать {n} кейс | Передать кейсов: {n}",
+        "bulkHint": "Некоторые из этих кейсов принадлежат другому аналитику. Добавьте заметку для нового владельца."
       },
       "teams": {
         "open": "Команды",
@@ -2460,7 +2462,7 @@
         "nameTaken": "У другой команды такое же название",
         "saveFailed": "Не удалось сохранить команды",
         "saved": "Команды сохранены",
-        "loadFailed": "The teams couldn't be loaded."
+        "loadFailed": "Не удалось загрузить команды."
       },
       "settings": {
         "sla": "Целевые сроки реагирования",
@@ -2472,7 +2474,7 @@
         "dueSoonHint": "За столько до цели кейс считается близким к сроку.",
         "targetOf": "Цели {priority}",
         "targetValue": "Подтверждение {ack} мин, решение {resolve} ч",
-        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
+        "targetValueMinutes": "Подтверждение {ack} мин, решение {resolve} мин"
       },
       "stats": {
         "breached": "Нарушение SLA",

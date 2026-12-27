@@ -294,6 +294,16 @@ pub fn job_write(
     }
 }
 
+/// The interval a stored hunt runs on; an unreadable row counts as unscheduled, so a save arms.
+#[cfg(feature = "enterprise")]
+pub fn scheduled_interval(row: &Hunt) -> Option<u32> {
+    let hunt = StoredHunt::parse(row.clone()).ok()?;
+    hunt.draft
+        .schedule
+        .filter(|_| hunt.draft.runs_on_schedule())
+        .map(|s| s.interval_minutes)
+}
+
 pub async fn disarm(org_id: &str, hunt_id: &str) -> Result<(), anyhow::Error> {
     infra::scheduler::delete(org_id, TriggerModule::SecurityHunt, hunt_id).await?;
     Ok(())
@@ -600,35 +610,49 @@ async fn deliver(
     hunt: &StoredHunt,
     report: &RunReport,
 ) -> Result<Option<String>, String> {
+    deliver_with(
+        hunt,
+        report,
+        |new| notify_owner(org_id, hunt, new),
+        |row, new, previous| async move { file_case(org_id, hunt, &row, new, previous).await },
+    )
+    .await
+    .inspect_err(|e| log::error!("[security_hunt] {org_id}/{}: {e}", hunt.row.id))
+}
+
+#[cfg(feature = "enterprise")]
+async fn deliver_with<N, NF, C, CF>(
+    hunt: &StoredHunt,
+    report: &RunReport,
+    notify: N,
+    file: C,
+) -> Result<Option<String>, String>
+where
+    N: FnOnce(u64) -> NF,
+    NF: std::future::Future<Output = Result<(), String>>,
+    C: FnOnce(NewRow, u64, Option<String>) -> CF,
+    CF: std::future::Future<Output = Result<String, anyhow::Error>>,
+{
     let previous_case = hunt.state.as_ref().and_then(|s| s.last.case_id.clone());
     let (Some(schedule), Some(row)) = (&hunt.draft.schedule, &report.first_new) else {
         return Ok(previous_case);
     };
     let new = report.new_count();
     match schedule.on_new {
-        OnNew::Notify => {
-            notify_owner(org_id, hunt, new).await;
-            Ok(previous_case)
-        }
-        OnNew::Case => file_case(org_id, hunt, row, new, previous_case)
+        OnNew::Notify => notify(new).await.map(|()| previous_case),
+        OnNew::Case => file(row.clone(), new, previous_case)
             .await
             .map(Some)
-            .map_err(|e| {
-                log::error!(
-                    "[security_hunt] could not file a case for {org_id}/{}: {e}",
-                    hunt.row.id
-                );
-                format!("the new results could not be filed as a case: {e}")
-            }),
+            .map_err(|e| format!("the new results could not be filed as a case: {e}")),
     }
 }
 
 /// The email names the hunt and the count only, so no Security data leaves the gate.
 #[cfg(feature = "enterprise")]
-async fn notify_owner(org_id: &str, hunt: &StoredHunt, new: u64) {
+async fn notify_owner(org_id: &str, hunt: &StoredHunt, new: u64) -> Result<(), String> {
     let cfg = config::get_config();
     if !cfg.smtp.smtp_enabled {
-        return;
+        return Ok(());
     }
     let link = format!(
         "{}{}/web/security/hunts?org_identifier={org_id}",
@@ -643,14 +667,10 @@ async fn notify_owner(org_id: &str, hunt: &StoredHunt, new: u64) {
     let email = config::meta::destinations::Email {
         recipients: vec![hunt.row.owner.clone()],
     };
-    if let Err(e) =
-        crate::alerts::alert::send_email_notification(&subject, &email, Some(text), html).await
-    {
-        log::warn!(
-            "[security_hunt] could not email the owner of {org_id}/{}: {e}",
-            hunt.row.id
-        );
-    }
+    crate::alerts::alert::send_email_notification(&subject, &email, Some(text), html)
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("the owner could not be emailed: {e}"))
 }
 
 /// Adds to the case the last run opened while it is open, else opens one.
@@ -967,6 +987,24 @@ mod tests {
     }
 
     #[test]
+    fn a_save_compares_with_the_stored_schedule_so_a_paused_row_is_armed_again() {
+        use infra::table::security_hunts::JobWrite;
+
+        assert_eq!(scheduled_interval(&row("active", Some(NOTIFY))), Some(360));
+        assert_eq!(scheduled_interval(&row("paused", Some(NOTIFY))), None);
+        assert_eq!(scheduled_interval(&row("active", None)), None);
+        let mut broken = row("active", Some(NOTIFY));
+        broken.queries = "[{".into();
+        assert_eq!(scheduled_interval(&broken), None);
+        let paused = row("paused", Some(NOTIFY));
+        let resaved = job_write("acme", "h1", scheduled_interval(&paused), Some(360), NOW);
+        assert!(
+            matches!(resaved, JobWrite::Arm(_)),
+            "a stale active save re-arms"
+        );
+    }
+
+    #[test]
     fn a_scheduled_search_runs_partitioned_on_a_querier_as_the_owner() {
         use config::meta::search::AgentSearchMode;
 
@@ -1005,6 +1043,33 @@ mod tests {
         assert_eq!(again.new_count(), 1, "the result is still new");
         let out = Pass::Due(&hunt).settle(&failed, NOW);
         assert_eq!(out.status, RunOutcome::Error);
+    }
+
+    #[tokio::test]
+    async fn new_results_whose_email_failed_stay_new_for_the_next_run() {
+        let rows = |n: usize| -> Vec<(String, Value)> {
+            (0..n)
+                .map(|i| ("s".to_string(), tagged(0, json!({"n": i}))))
+                .collect()
+        };
+        let mut hunt = stored("active", Some(NOTIFY));
+        hunt.state =
+            Some(report_of(&hunt, rows(1), false, NOW).state(NOW, None, Some("c0".into())));
+        let found = report_of(&hunt, rows(2), false, NOW);
+        let no_case = |_: NewRow, _: u64, _: Option<String>| async { anyhow::bail!("no case") };
+        let smtp_down = |_: u64| async { Err("the owner could not be emailed: 550".to_string()) };
+        let sent = deliver_with(&hunt, &found, smtp_down, no_case).await;
+        assert_eq!(sent, Err("the owner could not be emailed: 550".to_string()));
+        let failed = found.clone().undelivered(sent.unwrap_err());
+        let state = failed.state(NOW, hunt.state.as_ref(), None);
+        assert_eq!(state.digests, hunt.state.as_ref().unwrap().digests);
+        let emailed = |_: u64| async { Ok(()) };
+        let sent = deliver_with(&hunt, &found, emailed, no_case).await;
+        assert_eq!(
+            sent,
+            Ok(Some("c0".to_string())),
+            "a sent email keeps the last case"
+        );
     }
 
     #[test]

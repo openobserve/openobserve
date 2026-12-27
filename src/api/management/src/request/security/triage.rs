@@ -428,7 +428,7 @@ pub async fn search_cases(
     let scan_capped = rows.len() as u64 >= SEARCH_SCAN_CAP;
     // Without a detection filter the facets count the same rows the page does.
     let matched_all: Vec<alert_incidents::Model> = if search.alert_ids.is_empty() {
-        in_sla_states(rows.clone(), &states, now, soon)
+        facet_candidates(rows.clone(), &states, wanted, &responses, now, soon)
     } else {
         Vec::new()
     };
@@ -475,7 +475,9 @@ pub async fn search_cases(
         )
         .await
         {
-            Ok(rows) => Some(in_sla_states(rows, &states, now, soon)),
+            Ok(rows) => Some(facet_candidates(
+                rows, &states, wanted, &responses, now, soon,
+            )),
             Err(e) => return MetaHttpResponse::internal_error(e),
         }
     };
@@ -616,9 +618,10 @@ pub async fn bulk_update(
             continue;
         }
         let before = case.clone();
+        let note = bulk_handoff_note(&change, &before, note.as_deref());
         let mut outcome = apply_change(&org_id, case, &change, &user_id).await;
         if outcome.is_ok()
-            && let Some(note) = &note
+            && let Some(note) = note
         {
             let to = match &change {
                 Change::Assign(user) => Owner::Analyst(user.as_deref()),
@@ -794,7 +797,7 @@ pub async fn hand_off_case(
     if let Err(resp) = guard_siem_case(&org_id, &user_id, "PUT", true).await {
         return resp;
     }
-    let case = match security_case(&org_id, &case_id).await {
+    let case = match security_case_read(&org_id, &case_id, true).await {
         Ok(case) if case.status == "resolved" => {
             return MetaHttpResponse::bad_request("Reopen the case before handing it off");
         }
@@ -851,8 +854,10 @@ pub async fn hand_off_case(
             .map(|_| ())
             .map_err(|e| e.to_string())
     });
+    // Conditional, so a team another request set since our write is never overwritten.
     let restore = async {
-        infra::table::alert_incidents::update_team(org, id, case.team.as_deref())
+        let wrote = team.clone().flatten();
+        infra::table::alert_incidents::restore_team(org, id, wrote.as_deref(), case.team.as_deref())
             .await
             .map(|_| ())
             .map_err(|e| e.to_string())
@@ -960,7 +965,21 @@ async fn close_resolution(
 
 /// The org's security case `id`, or the response refusing it.
 async fn security_case(org_id: &str, id: &str) -> Result<alert_incidents::Model, Response> {
-    match infra::table::alert_incidents::get(org_id, id).await {
+    security_case_read(org_id, id, false).await
+}
+
+/// A handoff reads the primary, so the note rule and a team restore see the current owners.
+async fn security_case_read(
+    org_id: &str,
+    id: &str,
+    primary: bool,
+) -> Result<alert_incidents::Model, Response> {
+    let read = if primary {
+        infra::table::alert_incidents::get_rw(org_id, id).await
+    } else {
+        infra::table::alert_incidents::get(org_id, id).await
+    };
+    match read {
         Ok(Some(case)) if case.security_case || super::incident_touches_siem(org_id, id).await => {
             Ok(case)
         }
@@ -1016,7 +1035,7 @@ async fn apply_change(
     }
 }
 
-/// Writes the team, then the analyst; a failed analyst write puts the old team back.
+/// Writes the team, then the analyst; a failed analyst write puts the old team back if unchanged.
 async fn write_owners<T, A, R>(
     team: Option<T>,
     analyst: Option<A>,
@@ -1131,6 +1150,15 @@ fn hands_off_by(change: &Change, case: &alert_incidents::Model) -> bool {
         Change::Team(team) => queue::hands_off(case.team.as_deref(), team.as_deref()),
         _ => false,
     }
+}
+
+/// A bulk note belongs only to the cases it hands off, so an unchanged owner keeps its ack.
+fn bulk_handoff_note<'a>(
+    change: &Change,
+    case: &alert_incidents::Model,
+    note: Option<&'a str>,
+) -> Option<&'a str> {
+    note.filter(|_| hands_off_by(change, case))
 }
 
 fn team_of(change: &Change) -> Option<&str> {
@@ -1364,15 +1392,21 @@ fn in_sla_state(case: &alert_incidents::Model, states: &[SlaState], now: i64, so
 }
 
 /// The facet candidates the list's SLA filter keeps, so facets count what the list shows.
-fn in_sla_states(
+/// The cases detection facets count: every list filter but text, entity and the detection.
+fn facet_candidates(
     cases: Vec<alert_incidents::Model>,
     states: &[SlaState],
+    response: Option<&str>,
+    responses: &HashMap<String, &'static str>,
     now: i64,
     soon: i64,
 ) -> Vec<alert_incidents::Model> {
     cases
         .into_iter()
-        .filter(|c| in_sla_state(c, states, now, soon))
+        .filter(|c| {
+            in_sla_state(c, states, now, soon)
+                && response.is_none_or(|w| responses.get(&c.id) == Some(&w))
+        })
         .collect()
 }
 
@@ -2109,6 +2143,28 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_mixed_bulk_assign_notes_and_moves_acks_only_on_the_cases_it_hands_off() {
+        let to_lee = Change::Assign(Some("lee@acme.io".into()));
+        let alices = case("Beaconing", serde_json::json!({}), Some("alice@acme.io"));
+        let mut lees = case("Spray", serde_json::json!({}), Some("lee@acme.io"));
+        lees.acknowledged_by = Some("dana@acme.io".into());
+        lees.status = "acknowledged".into();
+        let unowned = case("Scan", serde_json::json!({}), None);
+        let note = Some("shift change");
+        assert_eq!(bulk_handoff_note(&to_lee, &alices, note), note);
+        assert_eq!(
+            bulk_handoff_note(&to_lee, &lees, note),
+            None,
+            "already Lee's"
+        );
+        assert_eq!(
+            bulk_handoff_note(&to_lee, &unowned, note),
+            None,
+            "a first assignment"
+        );
+    }
+
+    #[test]
     fn the_sla_filter_takes_known_states_and_the_due_sort_puts_no_clock_last() {
         assert_eq!(
             sla_states(Some("breached,due_soon")).unwrap(),
@@ -2139,10 +2195,31 @@ pub(super) mod tests {
         soon.id = "soon".into();
         soon.sla_resolve_due_at = Some(130);
         let rows = vec![breached, soon];
-        let kept = in_sla_states(rows.clone(), &[SlaState::Breached], 100, 60);
+        let none = HashMap::new();
+        let kept = facet_candidates(rows.clone(), &[SlaState::Breached], None, &none, 100, 60);
         let ids: Vec<&str> = kept.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["breached"]);
-        assert_eq!(in_sla_states(rows, &[], 100, 60).len(), 2);
+        assert_eq!(facet_candidates(rows, &[], None, &none, 100, 60).len(), 2);
+    }
+
+    #[test]
+    fn facet_candidates_keep_only_the_cases_the_response_filter_lists() {
+        let mut waiting = case("a", serde_json::json!({}), None);
+        waiting.id = "waiting".into();
+        waiting.sla_resolve_due_at = Some(90);
+        let mut other = waiting.clone();
+        other.id = "other".into();
+        let responses = HashMap::from([("waiting".to_string(), RESPONSE_NEEDS_APPROVAL)]);
+        let kept = facet_candidates(
+            vec![waiting, other],
+            &[SlaState::Breached],
+            Some(RESPONSE_NEEDS_APPROVAL),
+            &responses,
+            100,
+            60,
+        );
+        let ids: Vec<&str> = kept.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["waiting"], "breached cases needing approval");
     }
 
     #[tokio::test]

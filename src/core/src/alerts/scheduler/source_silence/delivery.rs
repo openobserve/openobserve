@@ -287,8 +287,10 @@ async fn send(
         return None;
     }
     let sent = match notice {
-        Notice::Firing { episode_id } => sent_of(
-            alert
+        Notice::Firing { episode_id } => {
+            let alert_id = alert.get_unique_key();
+            pin_slack_thread(&alert_id, now);
+            let sent = alert
                 .send_notification(
                     trace_id,
                     std::slice::from_ref(row),
@@ -301,13 +303,47 @@ async fn send(
                     &[],
                     Some(episode_id),
                 )
-                .await,
-        ),
-        Notice::Recovery(event) => crate::alerts::alert::send_recovery_notification(alert, &event)
-            .await
-            .map_err(|e| e.to_string()),
+                .await;
+            release_slack_thread(&alert_id);
+            sent_of(sent)
+        }
+        Notice::Recovery(event) => {
+            let sent = crate::alerts::alert::send_recovery_notification(alert, &event)
+                .await
+                .map_err(|e| e.to_string());
+            both(sent, slack_recovery(alert, &event).await)
+        }
     };
     Some(sent)
+}
+
+/// A Slack App thread is keyed by its firing's start, so the firing takes the episode's start.
+pub(super) fn pin_slack_thread(alert_id: &str, opened_at: i64) {
+    crate::alerts::slack_publish::pin_pending_start(alert_id, opened_at);
+}
+
+/// The synthetic alert has no state row to commit the start into, so the next episode starts anew.
+pub(super) fn release_slack_thread(alert_id: &str) {
+    crate::alerts::slack_publish::take_pending_start(alert_id, config::utils::time::now_micros());
+}
+
+/// The Slack App thread reply the destination recovery skips, sent as the recovery dispatcher does.
+async fn slack_recovery(alert: &Alert, event: &RecoveryEvent) -> Result<(), String> {
+    use crate::alerts::slack_publish::{QueueSink, send_recovered, slack_app_destinations};
+
+    let slack = slack_app_destinations(&alert.org_id, &alert.destinations).await;
+    send_recovered(&QueueSink, &slack, event)
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("Slack recovery reply not queued: {e}"))
+}
+
+fn both(a: Result<(), String>, b: Result<(), String>) -> Result<(), String> {
+    match (a, b) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(e), Ok(())) | (Ok(()), Err(e)) => Err(e),
+        (Err(a), Err(b)) => Err(format!("{a}; {b}")),
+    }
 }
 
 pub(super) fn run_row(

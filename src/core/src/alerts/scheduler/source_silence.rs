@@ -31,6 +31,9 @@ const WRITE_ALLOWANCE_SECS: i64 = 60;
 /// Deliveries started at once, so one stalled destination leaves the rest of a check sent.
 #[cfg(feature = "enterprise")]
 const DELIVERIES_IN_FLIGHT: usize = 16;
+/// The part of the budget deliveries may use; the rest leaves the run time to finish inside it.
+#[cfg(feature = "enterprise")]
+const DELIVERY_SECS: i64 = RUN_BUDGET_SECS - 5;
 
 /// How long the scheduler keeps a run's claim alive: its budget plus room to write.
 pub(super) fn claim_lifetime_secs() -> i64 {
@@ -66,7 +69,7 @@ pub async fn ensure_trigger(org_id: &str) -> Result<(), String> {
     }
     ensure_with(
         || infra::scheduler::get(org_id, TriggerModule::SourceSilence, org_id),
-        || db::scheduler::push(silence_trigger(org_id, now_micros())),
+        || offer(silence_trigger(org_id, now_micros())),
     )
     .await
     .inspect_err(|e| log::warn!("[source_silence] org={org_id}: {e}"))
@@ -77,9 +80,47 @@ pub async fn arm_everywhere(org_id: &str) -> Result<(), String> {
     if !cfg!(feature = "enterprise") {
         return Ok(());
     }
-    db::scheduler::push(silence_trigger(org_id, now_micros()))
+    offer(silence_trigger(org_id, now_micros()))
         .await
         .map_err(|e| format!("the silence check could not be scheduled: {e}"))
+}
+
+/// Peers first: a local row is what stops later ensures, so it is written only once peers have it.
+async fn offer(trigger: Trigger) -> infra::errors::Result<()> {
+    offer_with(trigger, publish_to_peers, infra::scheduler::push).await
+}
+
+async fn offer_with<P, PF, L, LF>(
+    trigger: Trigger,
+    publish: P,
+    insert: L,
+) -> infra::errors::Result<()>
+where
+    P: FnOnce(Trigger) -> PF,
+    PF: std::future::Future<Output = infra::errors::Result<()>>,
+    L: FnOnce(Trigger) -> LF,
+    LF: std::future::Future<Output = infra::errors::Result<()>>,
+{
+    publish(trigger.clone()).await?;
+    insert(trigger).await
+}
+
+#[cfg(feature = "enterprise")]
+async fn publish_to_peers(trigger: Trigger) -> infra::errors::Result<()> {
+    if !o2_enterprise::enterprise::common::config::get_config()
+        .super_cluster
+        .enabled
+    {
+        return Ok(());
+    }
+    o2_enterprise::enterprise::super_cluster::queue::scheduler_push(trigger)
+        .await
+        .map_err(|e| infra::errors::Error::Message(e.to_string()))
+}
+
+#[cfg(not(feature = "enterprise"))]
+async fn publish_to_peers(_trigger: Trigger) -> infra::errors::Result<()> {
+    Ok(())
 }
 
 async fn ensure_with<G, GF, P, PF>(get: G, push: P) -> Result<(), String>
@@ -123,6 +164,7 @@ async fn run(_trace_id: &str, _trigger: &Trigger) -> Result<(), anyhow::Error> {
 async fn run(trace_id: &str, trigger: &Trigger) -> Result<(), anyhow::Error> {
     use o2_enterprise::enterprise::security::sources::silence::{self, STATE_KEY, SilenceState};
 
+    let started = tokio::time::Instant::now();
     if claim_held_elsewhere().await {
         return Ok(());
     }
@@ -152,25 +194,45 @@ async fn run(trace_id: &str, trigger: &Trigger) -> Result<(), anyhow::Error> {
     }
     // Saved before delivery, so a failed send is never repeated by the next check.
     infra::table::kv_store::set(org_id, STATE_KEY, &state.to_bytes()).await?;
-    deliver_all(&events, |event| {
+    let deadline = started + std::time::Duration::from_secs(DELIVERY_SECS as u64);
+    let late = deliver_all(&events, deadline, |event| {
         delivery::deliver(trace_id, org_id, &settings, event, now)
     })
     .await;
+    if late > 0 {
+        log::error!("[source_silence] org={org_id}: {late} deliveries ran out of time");
+    }
     Ok(())
 }
 
-/// Every event's delivery starts before any can use up the check's budget.
+/// Each delivery gets its share of the time left, so every event starts before the budget ends.
 #[cfg(feature = "enterprise")]
-async fn deliver_all<'a, E, F, Fut>(events: &'a [E], send: F)
+async fn deliver_all<'a, E, F, Fut>(
+    events: &'a [E],
+    deadline: tokio::time::Instant,
+    send: F,
+) -> usize
 where
-    F: FnMut(&'a E) -> Fut,
+    F: Fn(&'a E) -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
     use futures::StreamExt;
 
-    futures::stream::iter(events)
-        .for_each_concurrent(DELIVERIES_IN_FLIGHT, send)
-        .await;
+    let waves = events.len().div_ceil(DELIVERIES_IN_FLIGHT).max(1) as u32;
+    let share = deadline.saturating_duration_since(tokio::time::Instant::now()) / waves;
+    let attempts: Vec<_> = events
+        .iter()
+        .map(|event| {
+            let sent = send(event);
+            // The share starts at the first poll, which comes only once the attempt has a slot.
+            async move { tokio::time::timeout(share, sent).await.is_err() }
+        })
+        .collect();
+    futures::stream::iter(attempts)
+        .buffer_unordered(DELIVERIES_IN_FLIGHT)
+        .filter(|late| std::future::ready(*late))
+        .count()
+        .await
 }
 
 /// An unreadable claim runs the check: the lane runs only where startup won the election.
@@ -238,12 +300,57 @@ mod tests {
         assert!(ensure_with(unreadable, up).await.is_err());
     }
 
-    #[test]
-    fn the_row_is_offered_to_peer_regions_since_only_the_claim_holder_runs_it() {
-        let text = include_str!("source_silence.rs");
-        let code = &text[..text.find("#[cfg(test)]").unwrap()];
-        assert!(!code.contains(concat!("infra::scheduler::", "push(")));
-        assert_eq!(code.matches("db::scheduler::push(").count(), 2);
+    #[tokio::test]
+    async fn a_failed_peer_offer_leaves_no_local_row_so_the_next_ensure_retries_it() {
+        use std::sync::Mutex;
+
+        use infra::errors::{DbError, Error};
+
+        let (local, offers) = (&Mutex::new(None::<Trigger>), &Mutex::new(0));
+        let get = move || async move {
+            local
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| Error::DbError(DbError::KeyNotExists("k".into())))
+        };
+        let insert = move |t: Trigger| async move {
+            *local.lock().unwrap() = Some(t);
+            Ok(())
+        };
+        let peers_down = move |_: Trigger| async move {
+            *offers.lock().unwrap() += 1;
+            Err(Error::Message("nats".into()))
+        };
+        let peers_up = move |_: Trigger| async move {
+            *offers.lock().unwrap() += 1;
+            Ok(())
+        };
+        let row = || silence_trigger("acme", 1);
+        assert!(
+            ensure_with(get, || offer_with(row(), peers_down, insert))
+                .await
+                .is_err()
+        );
+        assert!(
+            local.lock().unwrap().is_none(),
+            "no local row until peers have it"
+        );
+        assert_eq!(
+            ensure_with(get, || offer_with(row(), peers_up, insert)).await,
+            Ok(())
+        );
+        assert_eq!(
+            *offers.lock().unwrap(),
+            2,
+            "the second listing offered again"
+        );
+        assert!(local.lock().unwrap().is_some());
+        assert_eq!(
+            ensure_with(get, || offer_with(row(), peers_down, insert)).await,
+            Ok(())
+        );
+        assert_eq!(*offers.lock().unwrap(), 2, "a row both sides hold is left");
     }
 
     #[cfg(feature = "enterprise")]
@@ -258,10 +365,36 @@ mod tests {
             }
             sent.lock().unwrap().push(event);
         };
-        let budget = std::time::Duration::from_millis(50);
-        let all = tokio::time::timeout(budget, deliver_all(&events, |e| deliver(e))).await;
-        assert!(all.is_err(), "the budget ended the stalled one");
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(50);
+        let late = deliver_all(&events, deadline, |e| deliver(e)).await;
+        assert_eq!(late, 1, "its deadline ended the stalled one");
         assert_eq!(*sent.lock().unwrap(), ["quick"]);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn every_event_starts_even_when_the_first_ones_all_stall() {
+        let sent = std::sync::Mutex::new(Vec::new());
+        let events: Vec<usize> = (0..=DELIVERIES_IN_FLIGHT).collect();
+        let sent = &sent;
+        let deliver = |event: &usize| {
+            let event = *event;
+            async move {
+                if event < DELIVERIES_IN_FLIGHT {
+                    std::future::pending::<()>().await;
+                }
+                sent.lock().unwrap().push(event);
+            }
+        };
+        let budget = std::time::Duration::from_millis(400);
+        let deadline = tokio::time::Instant::now() + budget;
+        let late = tokio::time::timeout(budget * 2, deliver_all(&events, deadline, deliver)).await;
+        assert_eq!(late, Ok(DELIVERIES_IN_FLIGHT), "finished by its deadline");
+        assert_eq!(
+            *sent.lock().unwrap(),
+            [DELIVERIES_IN_FLIGHT],
+            "the 17th was sent"
+        );
     }
 
     #[cfg(feature = "enterprise")]
@@ -342,6 +475,38 @@ mod tests {
             panic!("a start fires");
         };
         assert_ne!(next, episode_id, "a new episode is a new incident");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_firing_threads_on_its_episode_start_so_the_slack_recovery_finds_it() {
+        use config::meta::alerts::state::ROLLUP_GROUP_KEY;
+
+        use super::delivery::*;
+        use crate::alerts::slack_publish::firing_start;
+
+        let alert = silence_alert("acme", Some("slack-thread"), "aws_cloudtrail", &[]);
+        let id = alert.get_unique_key();
+        let opened_at = now_micros() - 5_000_000;
+        pin_slack_thread(&id, opened_at);
+        let thread = firing_start(&id, false, None, now_micros()).map(|(at, _)| at);
+        release_slack_thread(&id);
+        let Notice::Recovery(event) = notice_of(&alert, Some(opened_at), now_micros()) else {
+            panic!("a recovery resolves");
+        };
+        assert_eq!(thread, Some(opened_at));
+        assert_eq!(
+            event.firing_started_at, thread,
+            "the reply names the firing's thread"
+        );
+        assert_eq!(
+            (event.alert_id.as_str(), event.group_key.as_str()),
+            (id.as_str(), ROLLUP_GROUP_KEY)
+        );
+        let later = now_micros();
+        let next = firing_start(&id, false, None, later).map(|(at, _)| at);
+        release_slack_thread(&id);
+        assert_eq!(next, Some(later), "the next episode is a new thread");
     }
 
     #[cfg(feature = "enterprise")]

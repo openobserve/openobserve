@@ -1857,6 +1857,38 @@ describe("SecurityCases SOC queue", () => {
     });
   });
 
+  it("drops a pending bulk handoff when its selection is cleared", async () => {
+    const w = await mountView();
+    selectPage(w);
+    await settle();
+    const bulkBar = w.findComponent({ name: "SecurityCaseBulkBar" });
+    await bulkBar.vm.$emit("assign", "lee@acme.io");
+    await settle();
+    expect(w.findComponent({ name: "SecurityCaseBulkHandoffDialog" }).props("open")).toBe(true);
+    await bulkBar.vm.$emit("clear");
+    await settle();
+    expect(w.findComponent({ name: "SecurityCaseBulkHandoffDialog" }).props("open")).toBe(false);
+  });
+
+  it("keeps a selection within what one bulk request carries, so a handoff covers all of it", async () => {
+    vi.mocked(securityCases.bulkUpdate).mockResolvedValue(
+      okResponse({ updated: [], failed: [] }) as never,
+    );
+    const w = await mountView();
+    w.findComponent({ name: "OTable" }).vm.$emit("update:selectedIds", ids(1002));
+    await settle();
+    expect(toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "warning", message: expect.stringContaining("1000") }),
+    );
+    await w.findComponent({ name: "SecurityCaseBulkBar" }).vm.$emit("assign", "lee@acme.io");
+    await settle();
+    const dialog = w.findComponent({ name: "SecurityCaseBulkHandoffDialog" });
+    expect(dialog.props("count")).toBe(1000);
+    await dialog.props("handOff")("Shift change");
+    await settle();
+    expect(vi.mocked(securityCases.bulkUpdate).mock.calls[0][1].ids).toHaveLength(1000);
+  });
+
   it("assigns unowned cases in bulk without asking for a note", async () => {
     vi.mocked(securityCases.searchCases).mockImplementation(listWithTotals([incident()]) as never);
     vi.mocked(securityCases.bulkUpdate).mockResolvedValue(
@@ -1882,6 +1914,21 @@ describe("SecurityCases SOC queue", () => {
     bar(w).vm.$emit("apply", view("second"));
     await settle();
     expect(bar(w).props("activeId")).toBe("second");
+  });
+
+  it("forgets a picked view once its filters stop matching, so a shared match names none", async () => {
+    vi.mocked(securityCases.listViews).mockResolvedValue(
+      okResponse({ views: [view("first"), view("second")] }) as never,
+    );
+    const w = await mountView();
+    bar(w).vm.$emit("apply", view("second"));
+    await settle();
+    expect(bar(w).props("activeId")).toBe("second");
+    await router.push({ query: { org_identifier: "default", status: "resolved" } });
+    await settle();
+    await router.push({ query: { org_identifier: "default", status: "open" } });
+    await settle();
+    expect(bar(w).props("activeId") ?? null).toBeNull();
   });
 
   it("drops a deep link's search and entity text when a view is applied", async () => {
@@ -1918,6 +1965,53 @@ describe("SecurityCases SOC queue", () => {
       assigned_to: "dana@acme.io",
       team: "cloud",
     });
+  });
+
+  it("shows a committed handoff's new owner when only its note failed", async () => {
+    const owned = incident({ id: "inc-owned", assigned_to: "alice@acme.io" });
+    vi.mocked(incidentsService.get).mockResolvedValue(
+      okResponse({ ...owned, alerts: [], triggers: [] }) as never,
+    );
+    vi.mocked(securityCases.handoff).mockImplementation((async () => {
+      vi.mocked(incidentsService.get).mockResolvedValue(
+        okResponse({ ...owned, assigned_to: "lee@acme.io", alerts: [], triggers: [] }) as never,
+      );
+      throw { response: { status: 500, data: { message: "its note was not saved" } } };
+    }) as never);
+    const w = await mountView("/security/cases?case=inc-owned");
+    const dialog = () => w.findComponent({ name: "SecurityCaseHandoffDialog" });
+    await expect(
+      dialog().props("handOff")({ assigned_to: "lee@acme.io", note: "Shift change" }),
+    ).resolves.toBe(false);
+    await settle();
+    expect(dialog().props("current")).toMatchObject({ assigned_to: "lee@acme.io" });
+  });
+
+  it("tells of a handoff on a quick return while the first visit's read is still out", async () => {
+    const key = "security.cases.handoffSeen.default.example@gmail.com";
+    localStorage.setItem(key, String(Date.now() - 10 * 60_000));
+    const handed = incident({
+      id: "inc-handed",
+      assigned_to: "example@gmail.com",
+      handed_off_at: (Date.now() - 5_000) * 1000,
+    });
+    let releaseFirst: (value: unknown) => void = () => {};
+    let mine = 0;
+    vi.mocked(securityCases.searchCases).mockImplementation((async (org: string, params: any) => {
+      if (params.assignee !== "me" || params.limit !== 100) return listWithTotals()(org, params);
+      mine += 1;
+      if (mine === 1) return new Promise((resolve) => (releaseFirst = resolve));
+      return okResponse({ incidents: [handed], total: 1, capped: false });
+    }) as never);
+    await mountView();
+    wrapper?.unmount();
+    wrapper = null;
+    await mountView();
+    releaseFirst(okResponse({ incidents: [], total: 0, capped: false }));
+    await settle();
+    expect(toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "info", message: "1 case was handed to you" }),
+    );
   });
 
   it("tells of a handoff the refreshed read finds, not what cached rows said", async () => {

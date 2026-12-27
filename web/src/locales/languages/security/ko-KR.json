@@ -695,7 +695,8 @@
         "highLeftOut": "P1/P2 사례 {n}건이 선택에서 제외되었습니다. | P1/P2 사례 {n}건이 선택에서 제외되었습니다.",
         "includeHigh": "포함 | 포함",
         "highIncluded": "선택에 P1/P2 사례 {n}건이 포함되어 있습니다. | 선택에 P1/P2 사례 {n}건이 포함되어 있습니다.",
-        "leaveOutHigh": "제외"
+        "leaveOutHigh": "제외",
+        "limit": "한 번에 최대 {n}개의 케이스를 선택할 수 있습니다."
       },
       "bulk": {
         "close": "종료",
@@ -2118,9 +2119,9 @@
         "sendsTo": "중단 알림은 {destinations}(으)로 전송됩니다.",
         "noDestinations": "중단 알림은 Security 케이스를 열지만 어디에도 전송되지 않습니다.",
         "readOnly": "Security 관리자만 이 설정을 변경할 수 있습니다.",
-        "settingsLoadFailed": "The settings couldn't be loaded.",
-        "disabled": "Silence alerts are off.",
-        "disabledKeeps": "Silence alerts are off. When they are on, they go to {destinations}."
+        "settingsLoadFailed": "설정을 불러오지 못했습니다.",
+        "disabled": "중단 알림이 꺼져 있습니다.",
+        "disabledKeeps": "중단 알림이 꺼져 있습니다. 켜면 {destinations}(으)로 전송됩니다."
       }
     },
     "nav": {
@@ -2299,8 +2300,9 @@
         "promote": "케이스로 승격",
         "promoteNeedsBookmarks": "먼저 이벤트를 북마크하세요",
         "lastRunProblem": "마지막 예약 실행에서 검색하지 않았습니다: {reason}",
-        "lastRunPartial": "The last scheduled run may have missed results: {reason}",
-        "bookmarksFailed": "The bookmarks couldn't be loaded."
+        "lastRunPartial": "마지막 예약 실행에서 일부 결과를 놓쳤을 수 있습니다: {reason}",
+        "bookmarksFailed": "북마크를 불러오지 못했습니다.",
+        "lastRunFailed": "마지막 예약 실행이 실패했습니다: {reason}"
       },
       "bookmark": {
         "action": "북마크",
@@ -2438,8 +2440,8 @@
         "arrived": "케이스 {n}건이 인계되었습니다 | 케이스 {n}건이 인계되었습니다",
         "showMine": "내 미해결 보기",
         "handedToYou": "나에게 인계됨",
-        "bulkTitle": "Hand off {n} case | Hand off {n} cases",
-        "bulkHint": "Some of these cases belong to another analyst. Add a note for the next owner."
+        "bulkTitle": "케이스 {n}건 인계 | 케이스 {n}건 인계",
+        "bulkHint": "이 중 일부 케이스는 다른 분석가의 담당입니다. 다음 담당자를 위한 메모를 추가하세요."
       },
       "teams": {
         "open": "팀",
@@ -2460,7 +2462,7 @@
         "nameTaken": "같은 이름의 팀이 있습니다",
         "saveFailed": "팀을 저장할 수 없습니다",
         "saved": "팀을 저장했습니다",
-        "loadFailed": "The teams couldn't be loaded."
+        "loadFailed": "팀을 불러오지 못했습니다."
       },
       "settings": {
         "sla": "대응 목표",
@@ -2472,7 +2474,7 @@
         "dueSoonHint": "목표보다 이만큼 앞서부터 케이스를 곧 기한으로 봅니다.",
         "targetOf": "{priority} 목표",
         "targetValue": "확인 {ack}분, 해결 {resolve}시간",
-        "targetValueMinutes": "Acknowledge {ack} min, resolve {resolve} min"
+        "targetValueMinutes": "확인 {ack}분, 해결 {resolve}분"
       },
       "stats": {
         "breached": "SLA 초과",
