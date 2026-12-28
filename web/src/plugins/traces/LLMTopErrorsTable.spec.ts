@@ -147,13 +147,12 @@ describe("LLMTopErrorsTable", () => {
     expect(sql).not.toMatch(/status_message|error_type/);
   });
 
-  it("still lists the errors, by span name, when the schema cannot be read", async () => {
+  // Grouping by span name alone would merge distinct errors under "no error text".
+  it("says it could not load when the schema cannot be read", async () => {
     getStream.mockRejectedValue(new Error("schema"));
-    executeQuery.mockResolvedValue([]);
-    await mountTable();
-    expect(executeQuery.mock.calls[0][0]).toContain(
-      "SELECT CASE WHEN span_status = 'ERROR' THEN operation_name END as message",
-    );
+    const wrapper = await mountTable();
+    expect(executeQuery).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain("aiObservability.panels.topErrors.loadFailed");
   });
 
   it("names the span that failed when it carries no error text", async () => {

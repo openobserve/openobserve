@@ -196,9 +196,9 @@ function onRowClick(row: any) {
   });
 }
 
-/** An unreadable schema leaves only the span name to group by. */
+/** A failed schema read fails the table: grouping by span name alone would hide error text that exists. */
 async function streamTextColumns(stream: string): Promise<Set<string>> {
-  const schema = await getStream(stream, "traces", true).catch(() => null);
+  const schema = await getStream(stream, "traces", true);
   return textColumns(schema?.schema ?? []);
 }
 

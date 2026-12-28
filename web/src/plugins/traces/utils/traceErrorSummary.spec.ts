@@ -184,19 +184,13 @@ describe("spanErrorText", () => {
     }
   });
 
-  // SQL can read only the last event, so the Spans list and Top errors agree only if JS does the same.
-  it("reads an exception only from the span's last event", () => {
-    const retried = [
+  it("reads the span's latest exception event, past later non-exception events", () => {
+    const events = [
       { name: "exception", "exception.message": "first attempt" },
-      { name: "exception", "exception.message": "final attempt" },
+      { name: "exception", "exception.message": "connection refused" },
+      { name: "log", message: "retry gave up" },
     ];
-    expect(spanErrorText({ events: retried }).message).toBe("final attempt");
-    expect(
-      spanErrorText({
-        events: [...retried, { name: "log", message: "retry gave up" }],
-        error_type: "RetryError",
-      }).message,
-    ).toBe("RetryError");
+    expect(spanErrorText({ events, error_type: "RetryError" }).message).toBe("connection refused");
   });
 });
 

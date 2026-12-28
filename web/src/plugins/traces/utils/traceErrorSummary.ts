@@ -33,7 +33,7 @@ const TOOL_RESULT_EXIT_SQL = String.raw`CASE WHEN ${TOOL_RESULT_TEXT_SQL} ~ '${E
 
 /**
  * Where a span carries its error text, most specific first: `[column, SQL]`, the order {@link spanErrorText} reads.
- * Only the span's last event is read for an exception, since an exception is recorded as the span fails.
+ * SQL reads an exception only from the last event; Top errors and its drill both use this SQL, so they agree.
  */
 const ERROR_TEXT_SQL_SOURCES: ReadonlyArray<readonly [string, string]> = [
   ["status_message", "status_message"],
@@ -61,10 +61,15 @@ const parsed = (raw: unknown): unknown => {
   }
 };
 
-/** The span's last event, or {} when it has none; SQL can read only that one, so JS reads no further. */
-const lastEvent = (rawEvents: unknown): RawSpan => {
+/** The span's latest exception event, or {} when it has none; a later log event must not hide it. */
+const lastExceptionEvent = (rawEvents: unknown): RawSpan => {
   const events = parsed(rawEvents);
-  return Array.isArray(events) ? ((events.at(-1) as RawSpan | null) ?? {}) : {};
+  if (!Array.isArray(events)) return {};
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i] as RawSpan | null;
+    if (text(event?.["exception.message"]) || text(event?.["exception.type"])) return event!;
+  }
+  return {};
 };
 
 const httpErrorCode = (span: RawSpan): string => {
@@ -96,7 +101,8 @@ export const toolResultErrorLine = (rawResult: unknown): string => {
 /** The error text sources of one span, shared by the Spans list, the trace detail and {@link spanErrorTextSql}. */
 export const spanErrorText = (span: RawSpan): SpanErrorText => {
   let exception: RawSpan | undefined;
-  const fromException = (field: string) => text((exception ??= lastEvent(span.events))[field]);
+  const fromException = (field: string) =>
+    text((exception ??= lastExceptionEvent(span.events))[field]);
   return {
     message:
       text(span.status_message) ||
