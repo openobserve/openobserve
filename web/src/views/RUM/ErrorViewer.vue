@@ -44,8 +44,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           the corroborating evidence (replay, backend trace, who/where) on the
           right. Collapses to one column below xl, keeping that reading order.
         -->
-        <div class="grid grid-cols-1 gap-3 xl:grid-cols-3">
-          <div class="flex min-w-0 flex-col gap-3 xl:col-span-2">
+        <div class="grid grid-cols-1 gap-3 xl:grid-cols-3 xl:@max-4xl/page:grid-cols-1">
+          <div class="flex min-w-0 flex-col gap-3 xl:col-span-2 xl:@max-4xl/page:col-span-1">
             <ErrorOccurrencesChart
               :buckets="occurrences"
               :loading="isLoadingInsights"

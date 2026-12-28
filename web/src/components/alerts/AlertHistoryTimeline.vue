@@ -75,8 +75,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="seg.type === 'flapping'"
             class="relative flex min-w-3 items-stretch gap-0.5"
             :style="{ flex: seg.weight }"
-            @mouseenter="hoveredIndex = i"
-            @mouseleave="hoveredIndex = null"
           >
             <!-- Persistent callout pill above the zone -->
             <div
@@ -98,6 +96,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
 
           <!-- Normal block -->
+          <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- hover detail only; the history table below lists every run's status and time -->
           <div
             v-else
             class="rounded-default relative min-w-1 flex-1 cursor-default transition-opacity duration-100 hover:opacity-75"

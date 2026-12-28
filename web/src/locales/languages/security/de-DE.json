@@ -182,7 +182,6 @@
       "addSource": "Stream als Quelle hinzufügen",
       "removeSource": "Aus Quellen entfernen",
       "autoSource": "Automatisch ausgewählt: {label}, {n}% Übereinstimmung",
-      "nameSource": "Ausgewählt, weil der Name auf eine Sicherheitsquelle hindeutet",
       "autoTag": "auto",
       "suggested": "Vorgeschlagen",
       "suggestedSource": "Sieht aus wie {label} ({n}% Übereinstimmung)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "Die Zeitachse und die Aufteilung nach Schweregrad folgen den Filtern des Builders. Wechseln Sie zurück zu Builder, um sie für diese Suche zu sehen.",
       "noStreamTitle": "Keine Streams zum Durchsuchen",
       "noStreamHint": "Erfassen Sie Sicherheitslogs, um mit der Suche zu beginnen. Streams erscheinen hier, sobald Daten eintreffen.",
-      "showingOf": "Neueste {shown} von {total} Ereignissen werden angezeigt",
       "count": "{n} Ereignis | {n} Ereignisse",
       "hideTimeline": "Zeitachse ausblenden",
       "showTimeline": "Zeitachse anzeigen",
@@ -233,7 +231,6 @@
       "searchFailed": "Suche fehlgeschlagen",
       "cancel": "Abbrechen",
       "cancelled": "Suche abgebrochen",
-      "latestCount": "{n} neuestes passendes Ereignis | {n} neueste passende Ereignisse",
       "sql": "SQL",
       "invertFilter": "Zwischen Ein- und Ausschluss wechseln",
       "timeColumnAlwaysShown": "Wird immer als Zeitspalte angezeigt",
@@ -385,7 +382,6 @@
         "evaluation": "Auswertungsdauer",
         "windowRange": "Ausgewertetes Fenster",
         "group": "Gruppe",
-        "error": "Fehler",
         "evaluatedAt": "Ausgewertet am"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "Fälle",
       "subtitle": "Korrelierte Auslösungen, triagiert bis zur Bewertung",
       "eyebrow": "Fall",
-      "search": "Diese Seite nach Titel, ID, Bearbeiter oder Entität filtern",
       "refresh": "Aktualisieren",
       "loadError": "Fälle konnten nicht geladen werden",
       "openError": "Der Fall konnte nicht geöffnet werden",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "Priorität",
         "title": "Fall",
-        "entity": "Entität",
         "status": "Status",
         "alerts": "Alarme",
         "assignee": "Verantwortlicher",
@@ -639,7 +633,6 @@
         "loadFailed": "Die Fall-Einstellungen konnten nicht geladen werden",
         "saveFailed": "Die Fall-Einstellungen konnten nicht gespeichert werden",
         "wholeNumber": "Geben Sie eine ganze Zahl ein",
-        "range": "Geben Sie einen Wert von 0 bis {max} ein",
         "quietAfterHours": "„Keine neuen Alarme“ anzeigen nach",
         "quietAfterHoursHint": "„Zuletzt gesehen“ zeigt „Keine neuen Alarme · N T“, sobald ein Fall so lange keinen Alarm mehr hatte. Der Status ändert sich nicht; der nächste Alarm hebt die Anzeige auf.",
         "autoCloseLowPriorityDays": "Stille P3/P4-Fälle schließen nach",
@@ -736,7 +729,6 @@
         "error": "Ähnliche Alerts konnten nicht unterdrückt werden",
         "noEntity": "Ähnliche unterdrücken ist nicht verfügbar: Dieser Fall nennt keinen Host, Benutzer und keine Adresse"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Als harmlos schließen und unterdrücken",
       "moreActions": "Weitere Aktionen",
       "noEvidence": "Für diese Auslösung wurden keine passenden Ereignisse gefunden.",
@@ -1111,7 +1103,6 @@
         "hours": "vor {n} Std.",
         "days": "vor {n} T."
       },
-      "firingsError": "Auslöseverlauf konnte nicht geladen werden",
       "firingsErrorBanner": "Auslösezahlen sind nicht verfügbar: {reason}",
       "validation": {
         "positive": "Muss mindestens 1 Minute betragen",
@@ -1616,8 +1607,7 @@
       "stat": {
         "critical": "Kritisches Risiko",
         "high": "Hohes Risiko",
-        "medium": "Mittleres Risiko",
-        "all": "Analysierte Benutzer"
+        "medium": "Mittleres Risiko"
       },
       "signal": {
         "volume": "Volumenspitze",
@@ -1673,7 +1663,6 @@
       "currentPartial": "Das aktuelle Fenster lieferte nur unvollständige Daten; die Zählungen können zu niedrig sein.",
       "limited": "{stream}: ~{rows} Zeilen in {window} und seiner {baseline}-Baseline. Es werden nur die letzten {slice} und die {slice} vor dem Fenster gelesen, daher werden Signale für erstmals gesehen, neue IPs und ungewöhnliche Stunden nicht ausgewertet, ebenso wenig Volumen- und Fehlerraten-Signale für seine Benutzer.",
       "limitedMany": "{n} große Quellen werden nur über die letzten {slice} von {window} und die {slice} davor gelesen, nicht über die vollständige {baseline}-Baseline, daher werden für sie Signale für erstmals gesehen, neue IPs und ungewöhnliche Stunden nicht ausgewertet, ebenso wenig Volumen- und Fehlerraten-Signale für ihre Benutzer: {streams}",
-      "provisional": "Quellen werden noch gelesen: Signale für erstmals gesehen, neue IPs und ungewöhnliche Stunden erscheinen, sobald jede Quelle geantwortet hat.",
       "limitedTag": "Letzte {slice}",
       "limitedTagHint": "Einige Ereignisse dieses Benutzers stammen aus einer Quelle, die für das vollständige Fenster zu groß ist; diese werden nur über die letzten {slice} gezählt.",
       "excluded": "Ausgelassen (ihre Daten konnten nicht in beiden Fenstern gelesen werden): {streams}.",
@@ -1860,7 +1849,6 @@
     },
     "sources": {
       "title": "Datenquellen",
-      "comingSoon": "Geführtes Onboarding mit OCSF-Normalisierungsvorlagen ist in Kürze verfügbar. Bis dahin erfassen Sie Sicherheits-Logs wie jeden anderen Stream; die Seite „Ereignisse“ erkennt und normalisiert sie automatisch.",
       "subtitle": "Hängen Sie ein OCSF-Paket an, um einen Stream bei der Datenerfassung zu normalisieren, oder beziehen Sie es unverändert als Sicherheitsquelle ein.",
       "colStream": "Stream",
       "colSourceType": "Quellentyp",

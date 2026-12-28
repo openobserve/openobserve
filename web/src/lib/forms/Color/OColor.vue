@@ -215,6 +215,7 @@ const wrapperClasses = computed(() => [
               :value="swatchHex"
               maxlength="7"
               :placeholder="t('components.color.hexPlaceholder')"
+              :aria-label="label ? t('common.pickColorFor', { label }) : t('common.pickColor')"
               :disabled="isDisabled"
               class="rounded-default text-datepicker-text placeholder:text-datepicker-placeholder bg-datepicker-bg border-datepicker-border focus:border-datepicker-focus-border w-full border px-2 py-1 font-mono text-xs outline-none"
               @input="handleText"

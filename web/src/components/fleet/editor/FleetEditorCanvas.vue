@@ -15,6 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drop target for the mouse; Enter on a palette button adds the same component -->
   <div
     class="bg-surface-panel relative h-full min-h-0 w-full"
     data-test="fleet-editor-canvas"

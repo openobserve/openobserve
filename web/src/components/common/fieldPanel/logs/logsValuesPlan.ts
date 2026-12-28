@@ -16,7 +16,9 @@ import { enrichmentValuesRange, type FieldValuesRequest } from "@/composables/us
 import { addSpacesToOperators, b64EncodeUnicode } from "@/utils/zincutils";
 import { getConsumableRelativeTime } from "@/utils/date";
 import { quoteFieldNames } from "@/utils/query/quoteFieldNames";
+import { armSelectList } from "@/utils/query/quickModeFieldList";
 import { containsSubquery } from "@/utils/traces/tracesSql";
+import { canonicalSql } from "../canonicalSql";
 
 const INDEX_PLACEHOLDER = "[INDEX_NAME]";
 
@@ -28,8 +30,25 @@ export interface TimeRange {
 export interface ValuesPlan {
   error?: string;
   payloads: FieldValuesRequest[];
+  /** What the requests ask, compared with another run's; one text more for a filter SQL mode would write differently. */
+  comparable: string[];
   /** The values API drops the WHERE of a request sent, so the counts cover the whole stream. */
   wholeStream?: boolean;
+}
+
+/** What a run asks of every field's values, read once so open fields can be compared with it when it lands. */
+export interface ValuesQuery {
+  context: string;
+  perStreamQueries: Record<string, string>;
+  /** The SELECT list SQL mode would write for the filter, where it is not `*`. */
+  sqlModeColumns?: string;
+  held: boolean;
+  /** Leaves out a stream that lacks a filtered field. */
+  textWhere: Map<string, string> | null;
+  /** The per-stream queries come from a join, so each one leaves the WHERE out as the values API would. */
+  perStreamDropsWhere: boolean;
+  regions: FieldValuesRequest["regions"];
+  clusters: FieldValuesRequest["clusters"];
 }
 
 export interface ValuesPlanDeps {
@@ -39,6 +58,8 @@ export interface ValuesPlanDeps {
   fnParsedSQL: (sql: string) => ExtendedParsedSQLResult;
   fnUnparsedSQL: (ast: unknown) => string;
   extractValueQuery: () => Record<string, string>;
+  /** One stream's WHERE as the grid runs it; null when the grid leaves the stream out. */
+  resolveWhereForStream: (filter: string, stream: string) => string | null;
 }
 
 /** A schema-field name typed bare in quick mode is quoted so reserved words parse as columns. */
@@ -88,15 +109,20 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
   const withoutOwnCondition = (
     sql: string,
     fieldName: string,
-  ): { sql: string; wholeStream: boolean } => {
+  ): { sql: string; wholeStream: boolean; comparable: string } => {
+    const asIs = { sql, wholeStream: false, comparable: sql.trim() };
     try {
       const parsed = deps.fnParsedSQL(sql);
-      if (!(parsed?.from?.length > 0)) return { sql, wholeStream: false };
+      if (!(parsed?.from?.length > 0)) return asIs;
       const relaxed = { ...parsed, where: relaxFieldInWhereAST(parsed.where, fieldName) };
       const rendered = deps.fnUnparsedSQL(relaxed).replace(/`/g, '"');
-      return { sql: rendered || sql, wholeStream: countsCoverWholeStream(relaxed) };
+      return {
+        sql: rendered || sql,
+        wholeStream: countsCoverWholeStream(relaxed),
+        comparable: canonicalSql(relaxed),
+      };
     } catch {
-      return { sql, wholeStream: false };
+      return asIs;
     }
   };
 
@@ -118,6 +144,15 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
     return `SELECT * FROM "${INDEX_PLACEHOLDER}"${whereClause ? ` WHERE ${whereClause}` : ""}`;
   };
 
+  // Turning SQL mode on writes the quick mode columns out; only one stream's query is counted with them.
+  const sqlModeColumns = (): string | undefined => {
+    const { selectedStream, selectedStreamFields, interestingFieldList } = searchObj.data.stream;
+    if (searchObj.meta.sqlMode || !searchObj.meta.quickMode || selectedStream.length !== 1) return;
+    const names = selectedStreamFields.map((field: { name: string }) => field.name);
+    const columns = armSelectList(interestingFieldList, new Set(names));
+    return columns === "*" ? undefined : columns;
+  };
+
   // A stream the text filter cannot search is named.
   const nothingToAskError = (streams: string[], textWhere: Map<string, string> | null) => {
     const skipped = streams.filter((stream) => textWhere?.get(stream) === "FALSE");
@@ -135,39 +170,78 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
   ): string | null => {
     let streamContext = several ? `SELECT * FROM "${INDEX_PLACEHOLDER}"` : context;
     if (textWhere) {
-      const where = textWhere.get(stream) ?? "";
+      const where = textWhere.get(stream) ?? "FALSE";
       if (where === "FALSE") return null;
       streamContext = `SELECT * FROM "${INDEX_PLACEHOLDER}"${where ? ` WHERE ${where}` : ""}`;
     }
-    if (
-      searchObj.data.stream.selectedStream.length > 1 &&
-      searchObj.meta.sqlMode &&
-      perStreamQueries[stream]
-    ) {
-      streamContext = perStreamQueries[stream];
-    }
+    // Per-stream queries exist only for SQL mode over several streams.
+    if (perStreamQueries[stream]) streamContext = perStreamQueries[stream];
     return streamContext === "" ? null : streamContext;
   };
 
-  // Every stream holding the field is asked and the page's search error state is never touched; several streams count unfiltered.
-  const buildValuesPlan = (name: string, streams: string[], range: TimeRange): ValuesPlan => {
+  // Over several streams the grid leaves out one that lacks a filtered field, and may rename the field in another.
+  const textWhereByStream = (): Map<string, string> | null => {
+    const rendered = freeTextWhereByStream(searchObj, deps.zoConfig());
+    if (!rendered || rendered.size < 2) return rendered;
+    const resolved = new Map<string, string>();
+    for (const [stream, text] of rendered) {
+      const where =
+        text === "FALSE" ? text : deps.resolveWhereForStream(searchObj.data.query, stream);
+      if (where !== null) resolved.set(stream, where);
+    }
+    return resolved;
+  };
+
+  // Reads the page's query, text filter, regions and clusters as they stand now.
+  const captureValuesQuery = (): ValuesQuery => {
     const zoConfig = deps.zoConfig();
     const context = baseQueryContext();
     const perStream =
       searchObj.meta.sqlMode === true && searchObj.data.stream.selectedStream.length > 1;
     const perStreamQueries = perStream ? deps.extractValueQuery() : {};
-    // The per-stream queries come from a join, so each one leaves the WHERE out as the values API would.
-    const perStreamDropsWhere =
-      perStream && (deps.fnParsedSQL(searchObj.data.query)?.from?.length ?? 0) > 1;
-    if (isFilterHeld(searchObj, zoConfig)) {
-      return { error: t("search.searchQueryEmptyOrInvalid"), payloads: [] };
+    const held = isFilterHeld(searchObj, zoConfig);
+    return {
+      perStreamDropsWhere:
+        perStream && (deps.fnParsedSQL(searchObj.data.query)?.from?.length ?? 0) > 1,
+      context,
+      perStreamQueries,
+      sqlModeColumns: sqlModeColumns(),
+      held,
+      textWhere: held ? null : textWhereByStream(),
+      // Copied, so a selection edited in place does not change the run's.
+      regions: searchObj.meta.regions && [...searchObj.meta.regions],
+      clusters: searchObj.meta.clusters && [...searchObj.meta.clusters],
+    };
+  };
+
+  // Every stream holding the field is asked and the page's search error state is never touched; several streams count unfiltered.
+  const buildValuesPlan = (
+    name: string,
+    streams: string[],
+    range: TimeRange,
+    query: ValuesQuery,
+  ): ValuesPlan => {
+    const zoConfig = deps.zoConfig();
+    const { context, perStreamQueries, held, textWhere, perStreamDropsWhere } = query;
+    const { regions, clusters } = query;
+
+    if (held) {
+      return { error: t("search.searchQueryEmptyOrInvalid"), payloads: [], comparable: [context] };
     }
-    const textWhere = freeTextWhereByStream(searchObj, zoConfig);
-    if (!streams.length || (textWhere && streams.every((s) => textWhere.get(s) === "FALSE"))) {
-      return { error: nothingToAskError(streams, textWhere), payloads: [] };
+    if (
+      !streams.length ||
+      (textWhere && streams.every((s) => (textWhere.get(s) ?? "FALSE") === "FALSE"))
+    ) {
+      return {
+        error: nothingToAskError(streams, textWhere),
+        payloads: [],
+        comparable: [context],
+      };
     }
 
     const payloads: FieldValuesRequest[] = [];
+    const comparable: string[] = [];
+    let sqlModeComparable: string | undefined;
     let wholeStream = false;
     for (const stream of streams) {
       const streamContext = streamContextFor(
@@ -178,14 +252,20 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
         perStreamQueries,
       );
       if (streamContext === null) continue;
-      const sent = withoutOwnCondition(withStreamName(streamContext, stream), name);
+      const statement = withStreamName(streamContext, stream);
+      const sent = withoutOwnCondition(statement, name);
+      comparable.push(sent.comparable);
+      if (query.sqlModeColumns) {
+        const written = statement.replace(/^SELECT \*/, () => `SELECT ${query.sqlModeColumns}`);
+        sqlModeComparable = JSON.stringify([withoutOwnCondition(written, name).comparable]);
+      }
       wholeStream ||= sent.wholeStream || (perStreamDropsWhere && !!perStreamQueries[stream]);
       payloads.push({
         fields: [name],
         size: zoConfig.query_values_default_num || 10,
         no_count: false,
-        regions: searchObj.meta.regions,
-        clusters: searchObj.meta.clusters,
+        regions,
+        clusters,
         start_time: range.startTime,
         end_time: range.endTime,
         timeout: 30000,
@@ -195,8 +275,12 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
         sql: b64EncodeUnicode(sent.sql) || "",
       });
     }
-    return { payloads, wholeStream };
+    return {
+      payloads,
+      wholeStream,
+      comparable: [JSON.stringify(comparable), ...(sqlModeComparable ? [sqlModeComparable] : [])],
+    };
   };
 
-  return { buildValuesPlan };
+  return { buildValuesPlan, captureValuesQuery };
 }

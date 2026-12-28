@@ -96,14 +96,27 @@ const gatheringText = (
   needed: number,
 ): I18nText => {
   const n = list.length;
-  const found = Math.max(0, ...list.map((s) => s.history_days_found ?? 0));
+  const known = list.flatMap((s) =>
+    typeof s.history_days_found === "number" ? [s.history_days_found] : [],
+  );
+  const found = Math.max(0, ...known);
+  const date = shortDay(firstReady(list), zone);
+  // An older server leaves a stream's count out, so "less than a day" needs every count known.
+  if (found < 1)
+    return t(
+      known.length === n
+        ? "autoobserve.coverageLive.learning.foundUnderDay"
+        : "autoobserve.coverageLive.learning.until",
+      { count: fmt(zone.locale, n), date },
+      n,
+    );
   return t(
     "autoobserve.coverageLive.learning.found",
     {
       count: fmt(zone.locale, n),
       found: fmt(zone.locale, found),
       needed: fmt(zone.locale, needed),
-      date: shortDay(firstReady(list), zone),
+      date,
     },
     n,
   );
@@ -230,6 +243,24 @@ export const coverageLearningText = (
       date: shortDay(firstReady(list), zone),
     },
     list.length,
+  );
+};
+
+/** One service's streams still learning, as its row's note; null when none is. */
+export const rowLearningText = (
+  t: TranslateFn,
+  zone: Zone,
+  streams: readonly LearningStream[],
+  nowMs: number,
+): I18nText | null => {
+  const all = uniqueStreams(streams);
+  const learning = all.filter((s) => !STUCK.has(s.reason ?? "") && isLearning(s, nowMs));
+  if (!learning.length) return null;
+  const until = Math.max(...learning.map((s) => s.learning_until ?? 0));
+  return t(
+    "autoobserveLive.learning.rowNote",
+    { count: learning.length, total: all.length, date: shortDay(until, zone) },
+    learning.length,
   );
 };
 

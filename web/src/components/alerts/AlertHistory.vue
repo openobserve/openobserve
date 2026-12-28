@@ -43,7 +43,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @update:model-value="onAlertSelected"
         :placeholder="t('alerts.searcHistory')"
         data-test="alert-history-search-select"
-        class="o2-search-input max-w-62.5 min-w-62.5 max-lg:hidden"
+        class="o2-search-input max-w-62.5 min-w-62.5 max-lg:hidden @max-4xl/page:hidden"
         clearable
         @clear="clearSearch"
       >
@@ -60,7 +60,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         variant="ghost"
         icon-left="search"
         size="icon-sm"
-        class="max-lg:hidden"
+        class="max-lg:hidden @max-4xl/page:hidden"
         @click="manualSearch"
         data-test="alert-history-manual-search-btn"
         :disabled="loading"
@@ -80,7 +80,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </template>
     <div
-      class="border-border-default flex shrink-0 items-center gap-1 border-b px-3 py-1.5 lg:hidden"
+      class="border-border-default flex shrink-0 items-center gap-1 border-b px-3 py-1.5 lg:@min-4xl/page:hidden"
     >
       <OSelect
         v-model="selectedAlert"
@@ -691,9 +691,8 @@ const columns = ref<OTableColumnDef[]>([
     header: t("alerts.type"),
     accessorKey: "is_realtime",
     sortable: true,
-    size: 37,
-    minSize: 37,
-    maxSize: 37,
+    size: 76,
+    minSize: 64,
     cell: " ",
     meta: { align: "left" },
   },
@@ -702,9 +701,8 @@ const columns = ref<OTableColumnDef[]>([
     header: t("alerts.isSilenced"),
     accessorKey: "is_silenced",
     sortable: true,
-    size: 37,
-    minSize: 37,
-    maxSize: 37,
+    size: 100,
+    minSize: 64,
     cell: " ",
     meta: { align: "left" },
   },

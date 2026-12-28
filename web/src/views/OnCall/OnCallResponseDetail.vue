@@ -562,8 +562,8 @@
           data-test="oncall-response-stats"
         />
 
-        <div class="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-3">
-          <div class="flex flex-col gap-4 lg:col-span-2">
+        <div class="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-3 lg:@max-4xl/page:grid-cols-1">
+          <div class="flex flex-col gap-4 lg:col-span-2 lg:@max-4xl/page:col-span-1">
             <!-- Not clipped, or the note box could not stick to the scrolling body's foot. -->
             <OCard
               variant="glass"

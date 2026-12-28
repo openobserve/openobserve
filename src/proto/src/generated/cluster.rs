@@ -3400,6 +3400,9 @@ pub struct SearchInfo {
     pub is_analyze: bool,
     #[prost(bool, tag = "11")]
     pub clear_cache: bool,
+    /// Days since 1970-01-01 of the file at the same index in file_id_list, 0 when unknown.
+    #[prost(int32, repeated, tag = "12")]
+    pub file_day_list: ::prost::alloc::vec::Vec<i32>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct IndexInfo {

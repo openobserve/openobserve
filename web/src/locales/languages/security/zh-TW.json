@@ -182,7 +182,6 @@
       "addSource": "新增串流作為來源",
       "removeSource": "從來源移除",
       "autoSource": "已自動選取：{label}，{n}% 相符",
-      "nameSource": "因其名稱看似安全來源而選取",
       "autoTag": "自動",
       "suggested": "建議",
       "suggestedSource": "看起來像 {label}（{n}% 相符）",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "時間軸與嚴重性分佈會套用建構器的篩選條件。切回建構器即可查看此搜尋的結果。",
       "noStreamTitle": "沒有可搜尋的串流",
       "noStreamHint": "擷取安全日誌以開始追查。資料送達後，串流就會顯示在這裡。",
-      "showingOf": "顯示最新 {shown} 筆，共 {total} 筆事件",
       "count": "{n} 筆事件 | {n} 筆事件",
       "hideTimeline": "隱藏時間軸",
       "showTimeline": "顯示時間軸",
@@ -233,7 +231,6 @@
       "searchFailed": "搜尋失敗",
       "cancel": "取消",
       "cancelled": "搜尋已取消",
-      "latestCount": "最新 {n} 筆符合的事件 | 最新 {n} 筆符合的事件",
       "sql": "SQL",
       "invertFilter": "切換包含與排除",
       "timeColumnAlwaysShown": "一律顯示為時間欄",
@@ -385,7 +382,6 @@
         "evaluation": "評估耗時",
         "windowRange": "評估視窗",
         "group": "群組",
-        "error": "錯誤",
         "evaluatedAt": "評估於"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "案件",
       "subtitle": "相關聯的觸發中警示，經分診後得出判定",
       "eyebrow": "案件",
-      "search": "依標題、ID、指派對象或實體篩選此頁面",
       "refresh": "重新整理",
       "loadError": "無法載入案件",
       "openError": "無法開啟案件",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "優先級",
         "title": "案件",
-        "entity": "實體",
         "status": "狀態",
         "alerts": "警示",
         "assignee": "負責人",
@@ -639,7 +633,6 @@
         "loadFailed": "無法載入案件設定",
         "saveFailed": "無法儲存案件設定",
         "wholeNumber": "請輸入整數",
-        "range": "請輸入 0 到 {max} 之間的值",
         "quietAfterHours": "超過此時間後顯示「無新警示」",
         "quietAfterHoursHint": "上次出現會顯示「無新警示 · N 天」，只要案件已有這麼久沒有警示。其狀態不會改變；下一次警示會將其清除。",
         "autoCloseLowPriorityDays": "超過此時間後關閉沉寂的 P3/P4 案件",
@@ -736,7 +729,6 @@
         "error": "無法抑制類似警示",
         "noEntity": "無法抑制類似項：此案件未指明主機、使用者或位址"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "以良性關閉並抑制",
       "moreActions": "更多動作",
       "noEvidence": "找不到與此次觸發相符的事件。",
@@ -1111,7 +1103,6 @@
         "hours": "{n} 小時前",
         "days": "{n} 天前"
       },
-      "firingsError": "無法載入觸發歷史",
       "firingsErrorBanner": "觸發次數無法取得：{reason}",
       "validation": {
         "positive": "必須至少 1 分鐘",
@@ -1616,8 +1607,7 @@
       "stat": {
         "critical": "重大風險",
         "high": "高風險",
-        "medium": "中風險",
-        "all": "已分析使用者"
+        "medium": "中風險"
       },
       "signal": {
         "volume": "事件量暴增",
@@ -1673,7 +1663,6 @@
       "currentPartial": "目前時間範圍傳回部分資料；計數可能偏低。",
       "limited": "{stream}：在 {window} 及其 {baseline} 基準中約有 {rows} 列資料。僅讀取最後 {slice} 以及時間範圍之前的 {slice}，因此不會評估首次出現、新 IP 與異常時段訊號，其使用者的流量與失敗率訊號亦然。",
       "limitedMany": "{n} 個大型來源僅讀取 {window} 的最後 {slice} 及其之前的 {slice}，而非完整的 {baseline} 基準，因此不會為它們評估首次出現、新 IP 與異常時段訊號，其使用者的流量與失敗率訊號亦然：{streams}",
-      "provisional": "仍在讀取來源：所有來源回應後才會顯示首次出現、新 IP 與異常時段訊號。",
       "limitedTag": "最近 {slice}",
       "limitedTagHint": "此使用者的部分事件來自一個對完整時間範圍而言過大的來源；這些事件僅計入最近 {slice}。",
       "excluded": "已排除（其資料無法在兩個時間範圍中都讀取）：{streams}。",
@@ -1860,7 +1849,6 @@
     },
     "sources": {
       "title": "資料來源",
-      "comingSoon": "搭配 OCSF 正規化範本的引導式上線流程即將推出。在此之前，請像一般串流一樣擷取安全日誌；事件頁面會自動識別並正規化它們。",
       "subtitle": "附加 OCSF 套件以在擷取時正規化串流，或直接將其納為安全來源。",
       "colStream": "串流",
       "colSourceType": "來源類型",

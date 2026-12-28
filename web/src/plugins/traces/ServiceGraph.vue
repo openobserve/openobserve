@@ -16,6 +16,7 @@
         <OSelect
           :model-value="selectedStreamFilter"
           :options="availableStreams.map((s) => ({ label: raw(s), value: s }))"
+          :aria-label="t('search.selectStream')"
           labelKey="label"
           valueKey="value"
           class="rounded-default w-auto flex-shrink-0"
@@ -2001,7 +2002,6 @@ export default defineComponent({
       onHealthFiltersUpdate,
       stats,
       showSettings,
-      lastUpdated,
       searchFilter,
       selectedStreamFilter,
       availableStreams,
@@ -2013,7 +2013,6 @@ export default defineComponent({
       legendRef,
       zoomControlsRef,
       searchObj,
-      resolvedVizType,
       loadServiceGraph,
       incidentOverlay,
       sidePanelWidth,
@@ -2024,7 +2023,6 @@ export default defineComponent({
       // Adaptive collapse
       collapseMode,
       collapseThreshold,
-      expandedKinds,
       expandedGroups,
       hiddenKinds,
       toggleGroupExpansion,

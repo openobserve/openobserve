@@ -35,6 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OPageLayout
         ref="pageLayoutRef"
         bleed
+        :fold-narrow="!isFullscreen"
         :main-panel="false"
         :header-class="
           kioskMode

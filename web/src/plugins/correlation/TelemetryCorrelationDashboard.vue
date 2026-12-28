@@ -159,12 +159,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTabPanel name="metrics" layout="flex-col" stretch class="min-h-0">
           <!-- Two-column body: sidebar + charts -->
           <OSplitter
-            v-model="splitterModel"
+            ref="metricsSplitter"
+            :model-value="metricListFolded ? 0 : splitterModel"
+            :separator="!metricListFolded"
+            @update:model-value="splitterModel = $event"
             class="h-full max-h-full min-h-0 w-full flex-1 overflow-hidden"
           >
             <!-- -- Left sidebar -- -->
             <template #before>
               <div
+                v-if="!metricListFolded"
                 class="bg-surface-overlay @container/metric-sidebar flex h-full min-h-0 flex-col"
               >
                 <!-- Search -->
@@ -190,10 +194,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   >
                     <template v-for="group in groupedFilteredMetricStreams.groups" :key="group.id">
                       <template v-if="group.streams.length > 0">
+                        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- mouse shortcut for the stretched toggle button inside, which is a Tab stop -->
                         <div
                           class="bg-section-header-bg border-border-default sticky top-0 z-10 flex cursor-pointer items-center justify-between border-b border-solid px-2 py-1.5"
                           @click="toggleGroupCollapse(group.id)"
                         >
+                          <!-- Stretched over the row for the keyboard only; its click bubbles to the row's own handler. -->
+                          <button
+                            type="button"
+                            class="rounded-default focus-visible:ring-accent pointer-events-none absolute inset-0 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+                            :aria-label="t(group.labelKey)"
+                            :aria-expanded="!collapsedGroups.has(group.id)"
+                            data-test="telemetry-correlation-metric-group-toggle"
+                          />
                           <div
                             class="text-2xs flex items-center gap-1.5 font-bold tracking-[0.05em] uppercase opacity-75"
                           >
@@ -233,6 +246,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             </OButton>
                           </div>
                         </div>
+                        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the row click is a mouse shortcut; the checkbox inside is the keyboard control -->
                         <div
                           v-for="stream in group.streams"
                           v-show="!collapsedGroups.has(group.id)"
@@ -243,6 +257,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         >
                           <div class="flex shrink-0 items-center">
                             <OCheckbox
+                              :aria-label="raw(stream.stream_name)"
                               :model-value="
                                 selectedMetricStreams.some(
                                   (s) => s.stream_name === stream.stream_name,
@@ -325,6 +340,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <!-- -- Right area: group tabs + dashboard -- -->
             <template #after>
               <div class="flex h-full flex-col overflow-hidden">
+                <div
+                  v-if="metricListFolded && listedMetricCount > 0"
+                  class="px-page-edge border-card-glass-border shrink-0 border-b border-solid py-1.5"
+                >
+                  <OButton
+                    variant="outline"
+                    size="sm"
+                    icon-left="tune"
+                    data-test="telemetry-correlation-open-metric-selector"
+                    @click="showMetricSelector = true"
+                    >{{
+                      t("correlation.streamsSelectedCount", {
+                        selected: scopedSelectedCount,
+                        total: scopedListedNames.size,
+                      })
+                    }}</OButton
+                  >
+                </div>
                 <!-- Outer Pod/Node tabs — only shown in nested K8s mode -->
                 <OTabs
                   v-if="isNestedGroupMode"
@@ -475,7 +508,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         variant="outline"
                         size="sm"
                         data-test="telemetry-correlation-all-no-data-show"
-                        @click="noDataGroupOpen = true"
+                        @click="openNoDataGroup"
                         >{{ t("correlation.allNoDataAction") }}</OButton
                       >
                     </template>
@@ -525,7 +558,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           variant="outline"
                           size="sm"
                           data-test="telemetry-correlation-group-no-data-show"
-                          @click="noDataGroupOpen = true"
+                          @click="openNoDataGroup"
                           >{{ groupNoDataNote.show }}</OButton
                         >
                         <OButton
@@ -795,12 +828,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <!-- Two-column body: sidebar + charts -->
         <OSplitter
-          v-model="splitterModel"
+          ref="metricsSplitter"
+          :model-value="metricListFolded ? 0 : splitterModel"
+          :separator="!metricListFolded"
+          @update:model-value="splitterModel = $event"
           class="h-full max-h-full min-h-0 w-full flex-1 overflow-hidden"
         >
           <!-- -- Left sidebar -- -->
           <template #before>
-            <div class="bg-surface-overlay @container/metric-sidebar flex h-full min-h-0 flex-col">
+            <div
+              v-if="!metricListFolded"
+              class="bg-surface-overlay @container/metric-sidebar flex h-full min-h-0 flex-col"
+            >
               <div
                 class="dimension-sidebar-search-container border-card-glass-border border-b border-solid p-2.5"
               >
@@ -823,10 +862,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
                   <template v-for="group in groupedFilteredMetricStreams.groups" :key="group.id">
                     <template v-if="group.streams.length > 0">
+                      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- mouse shortcut for the stretched toggle button inside, which is a Tab stop -->
                       <div
                         class="bg-section-header-bg border-border-default sticky top-0 z-10 flex cursor-pointer items-center justify-between border-b border-solid px-2 py-1.5"
                         @click="toggleGroupCollapse(group.id)"
                       >
+                        <!-- Stretched over the row for the keyboard only; its click bubbles to the row's own handler. -->
+                        <button
+                          type="button"
+                          class="rounded-default focus-visible:ring-accent pointer-events-none absolute inset-0 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+                          :aria-label="t(group.labelKey)"
+                          :aria-expanded="!collapsedGroups.has(group.id)"
+                          data-test="telemetry-correlation-metric-group-toggle"
+                        />
                         <div
                           class="text-2xs flex items-center gap-1.5 font-bold tracking-[0.05em] uppercase opacity-75"
                         >
@@ -864,6 +912,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           </OButton>
                         </div>
                       </div>
+                      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the row click is a mouse shortcut; the checkbox inside is the keyboard control -->
                       <div
                         v-for="stream in group.streams"
                         v-show="!collapsedGroups.has(group.id)"
@@ -874,6 +923,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       >
                         <div class="flex shrink-0 items-center">
                           <OCheckbox
+                            :aria-label="raw(stream.stream_name)"
                             :model-value="
                               selectedMetricStreams.some(
                                 (s) => s.stream_name === stream.stream_name,
@@ -956,6 +1006,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <!-- -- Right area: group tabs + dashboard -- -->
           <template #after>
             <div class="flex h-full flex-col overflow-hidden">
+              <div
+                v-if="metricListFolded && listedMetricCount > 0"
+                class="px-page-edge border-card-glass-border shrink-0 border-b border-solid py-1.5"
+              >
+                <OButton
+                  variant="outline"
+                  size="sm"
+                  icon-left="tune"
+                  data-test="telemetry-correlation-open-metric-selector"
+                  @click="showMetricSelector = true"
+                  >{{
+                    t("correlation.streamsSelectedCount", {
+                      selected: scopedSelectedCount,
+                      total: scopedListedNames.size,
+                    })
+                  }}</OButton
+                >
+              </div>
               <!-- Outer Pod/Node tabs — only shown in nested K8s mode -->
               <OTabs
                 v-if="isNestedGroupMode"
@@ -1106,7 +1174,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       variant="outline"
                       size="sm"
                       data-test="telemetry-correlation-all-no-data-show"
-                      @click="noDataGroupOpen = true"
+                      @click="openNoDataGroup"
                       >{{ t("correlation.allNoDataAction") }}</OButton
                     >
                   </template>
@@ -1156,7 +1224,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         variant="outline"
                         size="sm"
                         data-test="telemetry-correlation-group-no-data-show"
-                        @click="noDataGroupOpen = true"
+                        @click="openNoDataGroup"
                         >{{ groupNoDataNote.show }}</OButton
                       >
                       <OButton
@@ -1391,6 +1459,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <div class="flex shrink-0 items-center">
                 <OCheckbox
+                  :aria-label="raw(stream.stream_name)"
                   :model-value="
                     selectedMetricStreams.some((s) => s.stream_name === stream.stream_name)
                   "
@@ -1411,6 +1480,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OIcon name="info" size="sm" class="me-1 align-middle" />
         {{ t("search.noResult") }}
       </div>
+      <CorrelationNoDataGroup
+        v-if="metricListFolded"
+        v-model:open="noDataGroupOpen"
+        :streams="noDataListedStreams"
+        :selected-names="selectedMetricNames"
+        @toggle="toggleMetricStream"
+      />
     </div>
   </ODialog>
 </template>
@@ -1421,9 +1497,19 @@ import OCard from "@/lib/core/Card/OCard.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OTabPanels from "@/lib/navigation/Tabs/OTabPanels.vue";
 import OTabPanel from "@/lib/navigation/Tabs/OTabPanel.vue";
-import { ref, computed, watch, defineAsyncComponent, provide, nextTick, onUnmounted } from "vue";
+import {
+  ref,
+  computed,
+  watch,
+  defineAsyncComponent,
+  provide,
+  nextTick,
+  onUnmounted,
+  type ComponentPublicInstance,
+} from "vue";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
+import { useElementSize } from "@vueuse/core";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { useI18nTyped, raw, type I18nKey, type I18nText } from "@/types/i18n";
 import useNotifications from "@/composables/useNotifications";
@@ -1764,6 +1850,14 @@ const metricSearchText = ref("");
 // Splitter model for metrics sidebar width (percentage)
 const splitterModel = ref(25);
 
+// Below this a quarter of the pane is too small for metric names, so the list opens as a dialog.
+const METRIC_LIST_MIN_PANE_PX = 700;
+const metricsSplitter = ref<ComponentPublicInstance | null>(null);
+const { width: metricsPaneWidth } = useElementSize(metricsSplitter);
+const metricListFolded = computed(
+  () => metricsPaneWidth.value > 0 && metricsPaneWidth.value < METRIC_LIST_MIN_PANE_PX,
+);
+
 // Group-level collapse state within the sidebar
 const collapsedGroups = ref(new Set<string>());
 const toggleGroupCollapse = (groupId: string) => {
@@ -1926,6 +2020,10 @@ const noDataStreamNames = ref<Set<string>>(servedNoData());
 // Set once the user ticks or unticks a metric; the automatic picks' empty note then stays away.
 const userChangedSelection = ref(false);
 const noDataGroupOpen = ref(false);
+const openNoDataGroup = () => {
+  noDataGroupOpen.value = true;
+  if (metricListFolded.value) showMetricSelector.value = true;
+};
 let noDataCheckController: AbortController | null = null;
 let noDataCheckKey = "";
 let noDataCheckRun = 0;
@@ -4378,9 +4476,6 @@ watch(
 
 <style scoped>
 /* keep(lib-override:o2-traces-tabs): reach child TraceDetails and O2 tab internals via :deep */
-.telemetry-correlation-traces :deep(.trace-details-content) {
-  padding: 0 !important;
-}
 .telemetry-correlation-traces :deep(.trace-combined-header-wrapper) {
   margin-bottom: 0 !important;
 }

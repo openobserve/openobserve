@@ -34,7 +34,7 @@ const BRAND_VARIANTS: readonly TimelineItemVariant[] = ["primary", "info"];
 const dotStyle = computed(() => ({
   backgroundColor: dotColorMap[props.variant],
   color: BRAND_VARIANTS.includes(props.variant)
-    ? "var(--color-timeline-dot-primary-fg)"
+    ? "var(--color-text-on-primary)"
     : "var(--color-timeline-dot-fg)",
 }));
 
@@ -88,7 +88,7 @@ const isOIcon = computed<boolean>(() =>
           : 'pt-0.5 pb-1'
       "
     >
-      <p v-if="title" class="text-text-heading m-0 text-sm leading-snug font-medium">
+      <p v-if="title" class="text-text-heading m-0 text-sm leading-snug font-medium wrap-anywhere">
         {{ title }}
       </p>
       <p

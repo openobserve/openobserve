@@ -93,7 +93,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <div class="overflow-auto">
-        <!-- eslint-disable-next-line local/no-hardcoded-px -- echarts custom series lays out in canvas device pixels -->
+        <!-- eslint-disable-next-line local/no-hardcoded-px, vuejs-accessibility/no-static-element-interactions -- echarts lays out in device pixels; onPlotKeydown is the keyboard route for pan, zoom and select -->
         <div
           ref="plotEl"
           :style="{ height: `${chartHeight}px`, minWidth: '100%' }"

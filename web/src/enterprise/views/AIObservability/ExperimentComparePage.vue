@@ -6,15 +6,16 @@
     :title="t('aiObservability.experiments.comparePage.title')"
     icon="science"
     :back="backTarget"
+    trail-below
     bleed
   >
     <template #title-trail>
       <div
-        class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2"
+        class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 max-md:grid max-md:w-full max-md:grid-cols-[minmax(0,1fr)_auto]"
         data-test="ai-experiment-compare-picker"
       >
         <div class="flex min-w-0 items-center gap-2">
-          <span class="text-text-tertiary shrink-0 text-xs">
+          <span class="text-text-tertiary shrink-0 text-xs max-md:w-16">
             {{ t("aiObservability.experiments.comparePage.baseline") }}
           </span>
           <OSelect
@@ -24,6 +25,7 @@
             :placeholder="t('aiObservability.experiments.comparePage.baselinePlaceholder')"
             size="sm"
             width="md"
+            class="max-md:w-auto max-md:min-w-0 max-md:flex-1"
             searchable
             data-test="ai-experiment-compare-baseline-select"
             @update:model-value="selectSide('baseline', $event)"
@@ -34,7 +36,7 @@
             variant="ghost"
             size="icon"
             type="button"
-            class="shrink-0"
+            class="shrink-0 max-md:row-span-2"
             :disabled="!baselineId || !candidateId"
             :aria-label="t('aiObservability.experiments.comparePage.swap')"
             data-test="ai-experiment-compare-swap"
@@ -43,8 +45,8 @@
             <OIcon name="swap-horiz" size="sm" />
           </OButton>
         </OTooltip>
-        <div class="flex min-w-0 items-center gap-2">
-          <span class="text-text-tertiary shrink-0 text-xs">
+        <div class="flex min-w-0 items-center gap-2 max-md:col-start-1">
+          <span class="text-text-tertiary shrink-0 text-xs max-md:w-16">
             {{ t("aiObservability.experiments.comparePage.candidate") }}
           </span>
           <OSelect
@@ -54,6 +56,7 @@
             :placeholder="t('aiObservability.experiments.comparePage.candidatePlaceholder')"
             size="sm"
             width="md"
+            class="max-md:w-auto max-md:min-w-0 max-md:flex-1"
             searchable
             data-test="ai-experiment-compare-candidate-select"
             @update:model-value="selectSide('candidate', $event)"

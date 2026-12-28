@@ -42,6 +42,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <!-- Not a button any more: a control nested in role="button" is invalid for keyboard and AT. -->
+  <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the title button inside opens the alert from the keyboard; the card click is a mouse shortcut -->
   <article
     class="rounded-default bg-surface-base flex h-full flex-col gap-2 border p-3"
     :class="[

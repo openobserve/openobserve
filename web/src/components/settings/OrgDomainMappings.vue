@@ -70,7 +70,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <template #toolbar>
           <OSearchInput
             v-model="filterQuery"
-            class="min-w-0 flex-1 max-md:min-w-40"
+            class="min-w-0 flex-1 max-md:min-w-32"
             :placeholder="t('settings.orgDomainMapping.searchMappings')"
             data-test="settings-org-domain-mappings-search"
           />
