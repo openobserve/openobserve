@@ -4431,18 +4431,14 @@ fn local_routes() -> Router {
 
 /// Root-only node management routes, before the authentication layers `basic_routes` adds.
 fn node_routes() -> Router {
-    let node_routes = Router::new()
+    Router::new()
         .route("/status", get(status::cache_status))
         .route("/enable", put(status::enable_node))
+        .route("/drain_status", get(status::drain_status))
         .route("/flush", put(status::flush_node))
         .route("/reload", get(status::cache_reload))
         .route("/list", get(status::list_node))
-        .route("/metrics", get(status::node_metrics));
-
-    #[cfg(feature = "enterprise")]
-    let node_routes = node_routes.route("/drain_status", get(status::drain_status));
-
-    node_routes
+        .route("/metrics", get(status::node_metrics))
         .route("/consistent_hash", post(status::consistent_hash))
         .route("/refresh_nodes_list", get(status::refresh_nodes_list))
         .route("/refresh_user_sessions", get(status::refresh_user_sessions))

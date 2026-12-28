@@ -39,6 +39,7 @@ import { planFilter } from "@/utils/query/freeTextFilter";
 
 vi.mock("@/utils/query/sqlIdentifiers", () => ({
   quoteSqlIdentifierIfNeeded: (identifier: string) => identifier,
+  quoteTypedFieldName: (token: string) => token,
 }));
 
 const fts = (name: string, extra: { name: string; type: string }[] = []) => ({

@@ -25,7 +25,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :filter="request.filter"
       data-test="traces-groups-error"
     />
-    <OContextMenu v-else @update:open="onContextMenuOpenChange">
+    <div
+      v-if="notice"
+      role="alert"
+      class="bg-status-warning-bg text-status-warning-text sticky start-0 text-xs"
+      data-test="traces-groups-function-error"
+    >
+      <OCollapsible variant="sidebar" :label="t('search.functionErrorLabel')">
+        <pre class="px-page-edge m-0 pb-2 break-words whitespace-pre-wrap">{{ notice }}</pre>
+      </OCollapsible>
+    </div>
+    <OContextMenu v-if="!error" @update:open="onContextMenuOpenChange">
       <template #trigger>
         <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the menu key fires contextmenu on the focused row; onTableKeydown adds it where the platform does not -->
         <div class="contents" @contextmenu.capture="onTableContextMenu" @keydown="onTableKeydown">
@@ -170,6 +180,7 @@ import OContextMenu from "@/lib/overlay/ContextMenu/OContextMenu.vue";
 import OContextMenuItem from "@/lib/overlay/ContextMenu/OContextMenuItem.vue";
 import OContextMenuLabel from "@/lib/overlay/ContextMenu/OContextMenuLabel.vue";
 import OContextMenuSeparator from "@/lib/overlay/ContextMenu/OContextMenuSeparator.vue";
+import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSparkline from "@/lib/data/Sparkline/OSparkline.vue";
 import QueryErrorState from "@/components/common/QueryErrorState.vue";
@@ -189,6 +200,12 @@ import {
   tracesCellValueKey,
   tracesFieldType,
 } from "@/components/common/fieldPanel/tracesValueFilters";
+import {
+  collectRunMessages,
+  emptyRunMessages,
+  settleRunNotice,
+  type TracesAnswer,
+} from "@/utils/traces/tracesRunNotice";
 import {
   buildGroupsDistinctSql,
   buildGroupsSparklineSql,
@@ -238,6 +255,7 @@ const ERROR_PCT_ALERT = 5;
 const rows = ref<GroupRow[]>([]);
 const loading = ref(false);
 const error = ref<{ code: number; message: string; detail: string } | null>(null);
+const notice = ref("");
 const sparks = shallowRef(new Map<GroupValue, number[]>());
 const distinct = ref<number | null>(null);
 const counting = ref(false);
@@ -247,9 +265,13 @@ let loadSeq = 0;
 let cancelLoad: (() => void) | null = null;
 
 // cancelAll stops the streams but never settles their promises, so each load races its own cancel.
-const search = (sql: string, cancelled: Promise<never>) =>
+const search = (
+  sql: string,
+  cancelled: Promise<never>,
+  onAnswer?: (results: TracesAnswer) => void,
+) =>
   Promise.race([
-    executeQuery(sql, props.request.startTime, props.request.endTime),
+    executeQuery(sql, props.request.startTime, props.request.endTime, "traces", { onAnswer }),
     cancelled,
   ]) as Promise<Record<string, unknown>[]>;
 
@@ -300,11 +322,23 @@ const load = async () => {
   distinct.value = null;
   counting.value = false;
   error.value = null;
+  notice.value = "";
   loading.value = true;
+  const messages = emptyRunMessages();
   try {
-    const hits = await search(buildGroupsSql({ ...props.request, sort: props.sort }), cancelled);
+    const hits = await search(
+      buildGroupsSql({ ...props.request, sort: props.sort }),
+      cancelled,
+      (results) => collectRunMessages(messages, results),
+    );
     if (seq !== loadSeq) return;
     rows.value = toGroupRows(hits);
+    const { functionError } = settleRunNotice(messages, {
+      timezone: store.state.timezone || "UTC",
+    });
+    if (!rows.value.length && messages.failures.length)
+      error.value = { code: 0, message: functionError, detail: "" };
+    else notice.value = functionError;
   } catch (e: any) {
     if (seq !== loadSeq) return;
     error.value = {
