@@ -19061,7 +19061,6 @@
     "openInTraces": "İzlerde Aç",
     "noLogsAvailableForService": "Bu hizmet için günlük yok",
     "noCorrelatedLogsFound": "Bu Span için ilişkili günlük bulunamadı",
-    "noLogStreamForTrace": "Bu iz için günlük içeren bir günlük akışı yok.",
     "openLogsTab": "Günlükler sekmesini aç",
     "findingLogsForTrace": "Bu iz için günlükler aranıyor…",
     "noData": {
