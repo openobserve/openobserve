@@ -48,6 +48,8 @@ pub async fn ensure_evaluator_stream_initialized(org_id: &str) -> Result<()> {
     )
     .await
     {
+        // Released so the org's next span write retries the save.
+        INITIALIZED_ORGS.remove(org_id);
         log::warn!("[EVALUATOR] Failed to initialize _evaluator settings for org {org_id}: {e}");
     }
 
