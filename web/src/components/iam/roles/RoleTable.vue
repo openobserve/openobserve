@@ -25,6 +25,8 @@ const props = defineProps<{
   data: any[];
   loading?: boolean;
   forbidden?: ForbiddenState;
+  /** The list read failed with nothing to show, so the empty state would misreport "no roles". */
+  loadFailed?: boolean;
   actionLoading?: boolean;
   /** Member counts are still being fetched; unknown counts draw a placeholder instead of a dash. */
   countsLoading?: boolean;
@@ -57,6 +59,7 @@ const emit = defineEmits<{
   delete: [row: any];
   "bulk-delete": [];
   create: [];
+  retry: [];
   assign: [row: any];
 }>();
 
@@ -273,6 +276,14 @@ const isAssigned = (row: any): boolean => (props.assignedRoleNames ?? []).includ
 
     <template #empty>
       <OEmptyState
+        v-if="loadFailed"
+        size="hero"
+        preset="load-error"
+        data-test="iam-roles-load-error"
+        @action="emit('retry')"
+      />
+      <OEmptyState
+        v-else
         size="hero"
         preset="no-roles"
         :filtered="!!globalFilter"

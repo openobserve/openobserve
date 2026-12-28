@@ -61,7 +61,7 @@ vi.mock("@/components/security/SecurityNewDetectionDialog.vue", () => ({
 vi.mock("@/components/security/SecurityTuningDrawer.vue", () => ({
   default: {
     name: "SecurityTuningDrawer",
-    props: ["open", "canAuthor", "canAdmin", "detectionNames"],
+    props: ["open", "canAuthor", "canAdmin", "detectionNames", "addAllowlist"],
     template: '<div data-test="tuning-drawer-stub" />',
   },
 }));
@@ -275,5 +275,60 @@ describe("SecurityDetections authoring access", () => {
     ).toBeUndefined();
     expect(w.find(sel("security-detection-drawer-toggle")).exists()).toBe(true);
     expect(w.find(sel("security-detection-drawer-delete")).exists()).toBe(false);
+  });
+});
+
+describe("SecurityDetections Command K picks", () => {
+  const dialog = (w: VueWrapper) => w.findComponent({ name: "SecurityNewDetectionDialog" });
+  const drawer = (w: VueWrapper) => w.findComponent({ name: "SecurityTuningDrawer" });
+  const pick = (action: string, intent: string) =>
+    `/security/detections?org_identifier=default&action=${action}&palette_intent=${intent}`;
+
+  it("opens the new detection dialog for a pick that arrives with the page, and drops the params", async () => {
+    const w = await mountView(pick("add", "a"));
+    expect(dialog(w).exists()).toBe(true);
+    expect(router.currentRoute.value.query).toEqual({ org_identifier: "default" });
+  });
+
+  it("opens the dialog again on a repeat pick after it was closed", async () => {
+    const w = await mountView();
+    await router.push(pick("add", "a"));
+    await settle();
+    expect(dialog(w).exists()).toBe(true);
+    (w.vm as unknown as { showNew: boolean }).showNew = false;
+    await router.push(pick("add", "b"));
+    await settle();
+    expect(dialog(w).exists()).toBe(true);
+  });
+
+  it("opens nothing for a user who cannot author, as the disabled button does", async () => {
+    triageOnly();
+    const w = await mountView(pick("add", "a"));
+    expect(dialog(w).exists()).toBe(false);
+  });
+
+  it("opens the tuning drawer on its new allowlist form for an allowlist pick", async () => {
+    const w = await mountView(pick("addAllowlist", "a"));
+    expect(drawer(w).props()).toMatchObject({ open: true, addAllowlist: true });
+    expect(router.currentRoute.value.query.action).toBeUndefined();
+  });
+
+  it("opens the plain tuning drawer from its button after an allowlist pick was closed", async () => {
+    const w = await mountView(pick("addAllowlist", "a"));
+    drawer(w).vm.$emit("update:open", false);
+    await settle();
+    await w.find('[data-test="security-detections-tuning"]').trigger("click");
+    expect(drawer(w).props()).toMatchObject({ open: true, addAllowlist: false });
+  });
+
+  it("opens no allowlist form for a user who cannot author", async () => {
+    triageOnly();
+    const w = await mountView(pick("addAllowlist", "a"));
+    expect(drawer(w).exists()).toBe(false);
+  });
+
+  it("opens nothing for a link without a nonce", async () => {
+    const w = await mountView("/security/detections?action=add");
+    expect(dialog(w).exists()).toBe(false);
   });
 });

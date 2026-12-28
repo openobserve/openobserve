@@ -3,7 +3,7 @@
 all DowntimeResources
 all DowntimeValues
 all ExportAlert
-all ExtractPatterns
+ent ExtractPatterns
 all GenerateSql
 all PreviewDowntime
 ent PreviewExperiment

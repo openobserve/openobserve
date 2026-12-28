@@ -54,6 +54,14 @@ export class RumPage {
         }).toPass({ timeout: 30000, intervals: [500, 1000, 2000] });
     }
 
+    onboardingHeading() {
+        return this.page.getByRole('heading', { level: 1, name: 'Monitor your users with Real User Monitoring' });
+    }
+
+    pageHeadings() {
+        return this.page.getByRole('heading', { level: 1 });
+    }
+
     async rumPageDefaultOrg() {
         await this.page.locator('[data-test="navbar-organizations-select"]').getByText('arrow_drop_down').click();
         await this.page.getByText('default', { exact: true }).first().click();

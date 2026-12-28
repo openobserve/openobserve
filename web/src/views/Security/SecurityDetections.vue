@@ -9,6 +9,7 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
 import { useStore } from "vuex";
 import { useRoute, useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
@@ -818,6 +819,7 @@ const existingNames = computed(() => rows.value.map((r) => String(r.alert.name ?
 const showNew = ref(false);
 // `?tuning=allowlists` comes from the bulk-install prompt, so the allowlists open on arrival.
 const showTuning = ref(route.query.tuning === "allowlists");
+const tuningAdd = ref(false);
 const detectionNames = computed<Record<string, string>>(() =>
   Object.fromEntries(
     rows.value
@@ -892,6 +894,41 @@ onMounted(() => {
 });
 // A deep link opens the dialog only once the grant is known, so an author is not refused while it loads.
 watch(accessLoaded, (ready) => ready && openFromQuery(), { immediate: true });
+
+// A Command K pick waits for the grant, as a deep link does; a reader gets what the disabled buttons give.
+const palettePick = ref<"detection" | "allowlist" | null>(null);
+const palette = { routeName: () => route.name };
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (palettePick.value = "detection"),
+  palette,
+);
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (palettePick.value = "allowlist"),
+  {
+    ...palette,
+    action: "addAllowlist",
+  },
+);
+watch(
+  [palettePick, accessLoaded],
+  ([wanted, ready]) => {
+    if (!wanted || !ready) return;
+    palettePick.value = null;
+    if (wanted === "detection") openNew();
+    else if (canAuthor.value) {
+      tuningAdd.value = true;
+      showTuning.value = true;
+    }
+  },
+  { immediate: true },
+);
+watch(showTuning, (open) => {
+  if (!open) tuningAdd.value = false;
+});
 watch(orgId, () => void refresh());
 </script>
 
@@ -1447,6 +1484,7 @@ watch(orgId, () => void refresh());
     <SecurityTuningDrawer
       v-if="showTuning"
       v-model:open="showTuning"
+      :add-allowlist="tuningAdd"
       :org-id="orgId"
       :can-author="canAuthor"
       :can-admin="canAdmin"
