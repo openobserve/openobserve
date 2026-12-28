@@ -177,7 +177,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, useId, watch } from "vue";
+import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 
 import {
   joinTitles,
@@ -212,7 +212,15 @@ const CARD_CLASS = [
   "cursor-pointer hover:bg-surface-subtle focus-visible:ring-focus-ring-accent transition-colors focus-visible:ring-2 focus-visible:outline-none motion-reduce:transition-none",
 ].join(" ");
 
-const props = defineProps<{ org: string; variant: "compact" | "roomy" }>();
+const props = withDefaults(
+  defineProps<{
+    org: string;
+    variant: "compact" | "roomy";
+    /** Whether the host is on screen; nothing is read before it first is. */
+    visible?: boolean;
+  }>(),
+  { visible: true },
+);
 const emit = defineEmits<{
   /** The matched packs as text while they are offered, else `null`. */
   digest: [text: string | null];
@@ -222,8 +230,14 @@ const emit = defineEmits<{
 
 const { t } = useI18nTyped();
 const headingId = `starter-pack-offer-${useId()}`;
-const gate = usePackGate(props.org);
-const home = useHomePacks(props.org, undefined, () => gate.visible.value);
+// A closed panel stays mounted, so it asks nothing until opened once, and then keeps what it read.
+const opened = ref(props.visible);
+watch(
+  () => props.visible,
+  (visible) => (opened.value ||= visible),
+);
+const gate = usePackGate(props.org, () => opened.value);
+const home = useHomePacks(props.org, undefined, () => opened.value && gate.visible.value, "offer");
 
 // Live from the org's answers, so a set up that gives the org resources ends the offer.
 const mode = computed(() =>

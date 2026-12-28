@@ -55,7 +55,12 @@ vi.mock("@/composables/starterPacks/useFindMore", async () => {
 vi.mock("@/composables/starterPacks/useStarterPackMatcher", async () => {
   const { ref } = await import("vue");
   return {
-    useStarterPackMatcher: () => ({ clusters: ref([]), streams: ref([]), checkShared: vi.fn() }),
+    useStarterPackMatcher: () => ({
+      state: ref("none"),
+      clusters: ref([]),
+      streams: ref([]),
+      checkShared: vi.fn(),
+    }),
   };
 });
 vi.mock("./StarterPackDrawer.vue", () => ({ default: { template: "<div />" } }));
@@ -144,8 +149,31 @@ describe("StarterPackHeaderChip with the real gate", () => {
   });
   afterEach(() => appStore.commit("setUserInfo", {}));
 
-  it("asks nothing on a page load with no saved copy", async () => {
+  it("shows with no saved copy once the org's counts and flag answer (C2)", async () => {
+    orgHas(1, 1);
     const wrapper = await load();
+    expect(shown(wrapper)).toBe(true);
+    expect([counts.mock.calls.length, flag.mock.calls.length]).toEqual([1, 1]);
+    wrapper.unmount();
+  });
+
+  it("shows when the counts and the flag cannot be read (C9)", async () => {
+    queryClient.setDefaultOptions({ queries: { retry: false } });
+    counts.mockRejectedValue(new Error("down"));
+    flag.mockRejectedValue(new Error("down"));
+    const wrapper = await load();
+    expect(shown(wrapper)).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("asks nothing on a later load in a tab that saw the org past onboarding (C8)", async () => {
+    orgHas(11, 11);
+    reload(await load());
+    counts.mockClear();
+    flag.mockClear();
+    const wrapper = render();
+    expect(shown(wrapper)).toBe(false);
+    await flushPromises();
     expect(shown(wrapper)).toBe(false);
     expect([counts.mock.calls.length, flag.mock.calls.length]).toEqual([0, 0]);
     wrapper.unmount();

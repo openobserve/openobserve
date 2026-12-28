@@ -1335,6 +1335,8 @@ describe("useStarterPacks", () => {
       const stale = (Date.now() - 3 * 24 * 60 * 60 * 1000) * 1000;
       const reasons = async (lastIngested: number) => {
         library.lastIngested = lastIngested;
+        // Each case is its own page load, since a preview reads the lists the page holds.
+        queryClient.clear();
         const { notIncluded } = await packs().previewPack(PACK);
         return notIncluded.map(({ itemId }) => itemId);
       };

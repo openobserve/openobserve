@@ -165,7 +165,8 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
       await expect(packs.homeAskAdminBanner).toBeVisible({ timeout: 60_000 });
       await expect(packs.chip).toBeVisible();
       await packs.openPopup();
-      await expect(packs.railRows.first()).toBeVisible({ timeout: 30_000 });
+      await expect(packs.listAskAdmin, 'the popup tells the next user to ask an admin').toBeVisible({ timeout: 60_000 });
+      await expect(packs.railRows).toHaveCount(0);
       const visible = await packs.pageText();
       for (const stream of adminStreams) expect(visible, `admin stream ${stream} shown to the next user`).not.toContain(stream);
     } finally {
@@ -210,8 +211,8 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
     try {
       await root.packs.gotoHome(r2Org);
       await root.packs.waitForChip();
-      testLogger.info('Root sees the chip; reading its count');
-      await expect.poll(() => root.packs.chipNumber(), { timeout: 30_000 }).toBe(1);
+      testLogger.info('Root sees the chip; counting the packs in its popup');
+      expect(await root.packs.settledPackCount()).toBe(1);
     } finally {
       await root.context.close();
     }
@@ -222,14 +223,11 @@ test.describe('Starter Packs · permissions', { tag: ['@enterprise', '@starterPa
     try {
       await user.packs.gotoHome(r2Org);
       await expect(user.packs.chip, 'the member is offered starter packs').toBeVisible({ timeout: 90_000 });
-      const userCount = await user.packs.settledChipNumber();
+      testLogger.info('No-permission member opens the popup after Home answered');
+      await expect(user.packs.homeAskAdminBanner).toBeVisible({ timeout: 60_000 });
       await user.packs.openPopup();
-      await expect(user.packs.railRows.first()).toBeVisible({ timeout: 30_000 });
-      const hostsRows = await user.packs.row('hosts').count();
-      testLogger.info('Offer seen by the no-permission member', { userCount, hostsRows });
-      // useHomePacks.ts saves a 'forbidden' pack among the offered sources the chip counts.
-      test.fail(true, 'o2-enterprise#3718 item 2');
-      expect({ userCount, hostsRows }).toEqual({ userCount: 1, hostsRows: 0 });
+      await expect(user.packs.listAskAdmin).toBeVisible({ timeout: 60_000 });
+      await expect(user.packs.railRows).toHaveCount(0);
     } finally {
       await user.context.close();
     }

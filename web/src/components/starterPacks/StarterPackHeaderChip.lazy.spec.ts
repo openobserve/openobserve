@@ -43,7 +43,12 @@ vi.mock("@/composables/starterPacks/useFindMore", async () => {
 vi.mock("@/composables/starterPacks/useStarterPackMatcher", async () => {
   const { ref } = await import("vue");
   return {
-    useStarterPackMatcher: () => ({ clusters: ref([]), streams: ref([]), checkShared: vi.fn() }),
+    useStarterPackMatcher: () => ({
+      state: ref("none"),
+      clusters: ref([]),
+      streams: ref([]),
+      checkShared: vi.fn(),
+    }),
   };
 });
 // The drawer's chunk fails to load, as it does offline or after a deploy renamed it.

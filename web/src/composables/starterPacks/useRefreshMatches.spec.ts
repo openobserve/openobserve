@@ -18,6 +18,8 @@ import { effectScope } from "vue";
 
 const finder = vi.hoisted(() => ({
   ok: false,
+  gate: null as null | Promise<void>,
+  checks: 0,
   records: {} as Record<string, Array<{ status: string; items: unknown[] }>>,
 }));
 vi.mock("./useFindMore", async () => {
@@ -27,6 +29,8 @@ vi.mock("./useFindMore", async () => {
       const state = ref("idle");
       const result = ref<unknown>(null);
       const check = async () => {
+        finder.checks += 1;
+        await finder.gate;
         state.value = finder.ok ? "ready" : "error";
         result.value = finder.ok ? { checkedAt: 1, sources: [], dismissed: 0 } : null;
       };
@@ -46,7 +50,8 @@ vi.mock("@/types/i18n", async (importOriginal) => ({
 import { toast } from "@/lib/feedback/Toast/useToast";
 
 import { resetBrowserMatches, useBrowserMatches } from "./useBrowserMatches";
-import { useRefreshMatches } from "./useRefreshMatches";
+import { runFullCheck, startPackCheck } from "./packChecks";
+import { resetRefreshMatches, useRefreshMatches } from "./useRefreshMatches";
 import { loadCatalogFixture } from "@/test/unit/helpers/starterPacksCatalog";
 
 loadCatalogFixture();
@@ -56,6 +61,8 @@ describe("useRefreshMatches", () => {
     vi.useFakeTimers();
     window.localStorage.clear();
     resetBrowserMatches();
+    resetRefreshMatches();
+    Object.assign(finder, { gate: null, checks: 0, records: {} });
   });
   afterEach(() => vi.useRealTimers());
 
@@ -80,6 +87,40 @@ describe("useRefreshMatches", () => {
     expect(await checker.refresh()).toBe(true);
     expect(checker.failed.value).toBe(false);
     scope.stop();
+  });
+
+  describe("one check at a time in an org (C7)", () => {
+    beforeEach(() => vi.useRealTimers());
+
+    it("joins the check another surface started, and shows it running there too", async () => {
+      finder.ok = true;
+      let finish = () => {};
+      finder.gate = new Promise<void>((resolve) => (finish = resolve));
+      const scope = effectScope();
+      const [left, right] = scope.run(() => [useRefreshMatches("org"), useRefreshMatches("org")])!;
+      const both = [left.refresh(), right.refresh()];
+      expect(right.running.value).toBe(true);
+      finish();
+      expect(await Promise.all(both)).toEqual([true, true]);
+      expect([finder.checks, left.running.value, right.running.value]).toEqual([1, false, false]);
+      scope.stop();
+    });
+
+    it("waits for a surface's own pack checks, and holds the next ones back", async () => {
+      const order: string[] = [];
+      const endHome = await startPackCheck("org");
+      const full = runFullCheck("org", async () => {
+        order.push("full");
+        return true;
+      });
+      const next = startPackCheck("org").then((end) => (order.push("pack"), end()));
+      const elsewhere = await startPackCheck("other");
+      elsewhere();
+      expect(order).toEqual([]);
+      endHome();
+      await Promise.all([full, next]);
+      expect(order).toEqual(["full", "pack"]);
+    });
   });
 
   it("saves every stopped setup", async () => {

@@ -58,6 +58,9 @@ vi.mock("@/composables/query/readQuery", () => ({
 }));
 vi.mock("@/services/stream.queries", () => ({
   streamNameListQuery: (org: string, type: string) => ({ queryKey: [org, type] }),
+  streamFieldsQuery: (org: string, type: string, keyword: string) => ({
+    queryKey: [org, type, "fields", keyword],
+  }),
   streamSchemaQuery: (org: string, name: string, type: string) => ({
     queryKey: [org, type, name],
   }),

@@ -100,6 +100,22 @@ describe("useOrgHasNoResources", () => {
     wrapper.unmount();
   });
 
+  it("may be empty when the summary fails, but not for an org that has a dashboard", async () => {
+    queryClient.setDefaultOptions({ queries: { retry: false } });
+    vi.spyOn(organizations, "get_organization_summary").mockRejectedValue(new Error("500"));
+    const failed = setup();
+    expect(failed.result.mayBeEmpty.value).toBe(false);
+    await flushPromises();
+    expect(failed.result.mayBeEmpty.value).toBe(true);
+    failed.wrapper.unmount();
+
+    summaryIs({ ...EMPTY_SUMMARY, total_dashboards: 1 });
+    const used = setup();
+    await flushPromises();
+    expect(used.result.mayBeEmpty.value).toBe(false);
+    used.wrapper.unmount();
+  });
+
   it("keeps the last good answer when a later refetch fails", async () => {
     queryClient.setDefaultOptions({ queries: { retry: false } });
     const get = summaryIs(EMPTY_SUMMARY);

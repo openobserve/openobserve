@@ -38,11 +38,14 @@ import type {
 
 const STREAM_READS_AT_ONCE = 8;
 const LOG_STREAM_CAP = 50;
+const LARGE_FAMILY_CAP = 50;
 
 export interface PlanReaders {
   columns: (type: string, name: string) => Promise<Set<string>>;
   /** Reads up to `lastIngested`, so a stream that went quiet still shows what it carried. */
   values: (stream: string, fields: string[], lastIngested: number) => Promise<IdentityValues>;
+  /** Whether reading this metric costs its own request, because its family is too large for one. */
+  isLarge?: (name: string) => boolean;
 }
 
 export interface PlanInput {
@@ -104,6 +107,25 @@ const streamFacts = async (
   }));
 };
 
+const words = (name: string) => name.toLowerCase().split("_").filter(Boolean);
+
+// Shared words over all words, so a rename or a changed suffix ranks above an unrelated neighbour.
+const closeness = (name: string, wanted: string) => {
+  const [left, right] = [words(name), words(wanted)];
+  return (2 * left.filter((word) => right.includes(word)).length) / (left.length + right.length);
+};
+
+const closestNames = (names: string[], wants: MetricWant[]): string[] => {
+  const scored = names.map((name) => ({
+    name,
+    score: Math.max(...wants.map((want) => closeness(name, want.name))),
+  }));
+  return scored
+    .sort((left, right) => right.score - left.score)
+    .slice(0, LARGE_FAMILY_CAP)
+    .map(({ name }) => name);
+};
+
 const metricQuestions = async ({ streams, alerts, panels, sources, readers }: PlanInput) => {
   const known = streams.metrics ?? new Map<string, number>();
   const alertWants = metricWants(alerts, streams);
@@ -112,12 +134,13 @@ const metricQuestions = async ({ streams, alerts, panels, sources, readers }: Pl
   const panelWants = metricWants(panels, streams).filter(({ name }) => !asked.has(name));
   const wants = [...alertWants, ...panelWants];
   const entities = new Set(wants.map(({ name }) => metricEntity(name)));
-  const facts = await streamFacts(
-    "metrics",
-    known,
-    (name) => entities.has(metricEntity(name)),
-    readers,
-  );
+  const similar = [...known.keys()].filter((name) => entities.has(metricEntity(name)));
+  const isLarge = (name: string) => !!readers.isLarge?.(name);
+  const chosen = new Set([
+    ...similar.filter((name) => !isLarge(name)),
+    ...closestNames(similar.filter(isLarge), wants),
+  ]);
+  const facts = await streamFacts("metrics", known, (name) => chosen.has(name), readers);
   const names = [...known].map(([name, lastIngested]) => ({
     name,
     lastIngested,

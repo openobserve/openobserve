@@ -35,12 +35,13 @@ export class StarterPacksPage {
   constructor(page) {
     this.page = page;
     this.chip = page.locator('[data-test="header-starter-packs-btn"]');
-    this.chipCount = this.chip.locator('[data-test="header-starter-packs-count"]');
     this.popup = page.locator('[data-test="starter-pack-popup"]');
     this.popupCloseBtn = page.locator('[data-test="starter-pack-popup-close-btn"]');
     this.primaryBtn = page.locator('[data-test="starter-pack-list-primary-btn"]');
     this.listStreamChips = page.locator('[data-test="starter-pack-list-stream-chip"]');
     this.listEmpty = page.locator('[data-test="starter-pack-list-empty"]');
+    this.listAskAdmin = page.locator('[data-test="starter-pack-list-ask-admin"]');
+    this.listChecking = page.locator('[data-test="starter-pack-list-checking"]');
     this.railRows = page.locator('[data-test="starter-pack-list-rail"] [role="option"]');
     this.drawer = page.locator('[data-test="starter-pack-drawer"]');
     this.drawerSummary = page.locator('[data-test="starter-pack-drawer-summary"]');
@@ -249,22 +250,17 @@ export class StarterPacksPage {
     throw new Error(`Starter Packs chip not shown (home-pack-section=${home}); API errors: ${(this.apiErrors ?? []).join(' ; ') || 'none'}`);
   }
 
-  async chipNumber() {
-    const text = (await this.chipCount.innerText().catch(() => '')).trim();
-    return /^\d+$/.test(text) ? Number(text) : null;
-  }
-
-  /** The chip count once two reads a second apart agree, so a count still loading is never taken. */
-  async settledChipNumber(timeout = 30_000) {
+  /** Opens the popup and counts its packs once two reads a second apart agree, so a check still running is never counted. */
+  async settledPackCount(timeout = 60_000) {
+    await this.openPopup();
     let last = null;
-    let settled = null;
     await expect.poll(async () => {
-      const n = await this.chipNumber();
-      if (n !== null && n === last) settled = n;
+      const n = (await this.listChecking.isVisible()) ? null : await this.railRows.count();
+      const agreed = n !== null && n === last;
       last = n;
-      return settled;
-    }, { timeout, intervals: [1_000] }).not.toBeNull();
-    return settled;
+      return agreed;
+    }, { timeout, intervals: [1_000] }).toBe(true);
+    return last;
   }
 
   async openPopup() {

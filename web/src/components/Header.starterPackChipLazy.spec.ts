@@ -92,11 +92,16 @@ enableAutoUnmount(afterEach);
 
 describe("Header starter-pack chip loading", () => {
   let load: ReturnType<typeof vi.spyOn>;
+  let endPending: () => void;
+  // A ready catalog mounts the chip by itself, so it stays on its way unless a test answers it.
   beforeEach(() => {
     appStore.commit("setUserInfo", { email: "me@x.io" });
-    load = vi.spyOn(starterPacksService, "catalog").mockResolvedValue({ data: catalog } as never);
+    const pending = new Promise((_, reject) => (endPending = () => reject(new Error("over"))));
+    load = vi.spyOn(starterPacksService, "catalog").mockReturnValue(pending as never);
   });
-  afterEach(() => {
+  afterEach(async () => {
+    endPending();
+    await flushPromises();
     appStore.commit("setUserInfo", {});
     load.mockRestore();
     toast.mockClear();
@@ -153,6 +158,7 @@ describe("Header starter-pack chip loading", () => {
   });
 
   it("reports a failed chip chunk and keeps the header working", async () => {
+    load.mockResolvedValue({ data: catalog } as never);
     const errorHandler = vi.fn();
     const header = render(errorHandler);
     await loadPackCatalog("test-org");
@@ -163,6 +169,7 @@ describe("Header starter-pack chip loading", () => {
   });
 
   it("says so when a Home button opens the popup that the failed chip would draw", async () => {
+    load.mockResolvedValue({ data: catalog } as never);
     const errorHandler = vi.fn();
     const header = render(errorHandler);
     await loadPackCatalog("test-org");

@@ -34,18 +34,26 @@ const fake = vi.hoisted(() => ({
   askAdmin: null as any,
   noAccess: null as any,
   offered: null as any,
+  active: null as null | (() => boolean),
+  gateEnabled: null as null | (() => boolean),
 }));
 vi.mock("@/composables/starterPacks/usePackGate", () => ({
-  usePackGate: () => ({ visible: fake.visible }),
+  usePackGate: (_org: string, enabled: () => boolean) => {
+    fake.gateEnabled = enabled;
+    return { visible: fake.visible };
+  },
 }));
 vi.mock("@/composables/starterPacks/useHomePacks", () => ({
-  useHomePacks: () => ({
-    showSection: fake.showSection,
-    loading: fake.loading,
-    askAdmin: fake.askAdmin,
-    noAccess: fake.noAccess,
-    offered: fake.offered,
-  }),
+  useHomePacks: (_org: string, _packs: unknown, active: () => boolean) => {
+    fake.active = active;
+    return {
+      showSection: fake.showSection,
+      loading: fake.loading,
+      askAdmin: fake.askAdmin,
+      noAccess: fake.noAccess,
+      offered: fake.offered,
+    };
+  },
 }));
 
 // The real popover reads the org's members; the stub keeps the kind it was opened for.
@@ -96,6 +104,22 @@ describe("StarterPackOffer", () => {
     expect(wrapper.find('[data-test="assistant-pack-offer"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="assistant-pack-offer-loading"]').exists()).toBe(false);
     expect(wrapper.emitted("digest")).toEqual([[null]]);
+  });
+
+  it("reads nothing until its host is on screen, then stays loaded (B1)", async () => {
+    const asks = () => [fake.gateEnabled!(), fake.active!()];
+    const wrapper = render();
+    expect(asks()).toEqual([true, true]);
+    wrapper.unmount();
+    const hidden = mount(StarterPackOffer, {
+      props: { org: "org", variant: "compact", visible: false },
+      global: { plugins: [i18n], stubs: { OIcon: true } },
+    });
+    expect(asks()).toEqual([false, false]);
+    await hidden.setProps({ visible: true });
+    expect(asks()).toEqual([true, true]);
+    await hidden.setProps({ visible: false });
+    expect(asks()).toEqual([true, true]);
   });
 
   it("holds the space with the checking line while packs load", () => {

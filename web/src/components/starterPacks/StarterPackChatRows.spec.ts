@@ -15,7 +15,7 @@
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h, nextTick, ref } from "vue";
+import { computed, defineComponent, h, nextTick, ref } from "vue";
 
 import i18n from "@/locales";
 import { packById } from "@/composables/starterPacks/usePackCatalog";
@@ -47,10 +47,11 @@ vi.mock("@/composables/useOrgHasUserData", () => ({
     hasUserData: fake.hasUserData,
     hasUserStream: fake.hasUserData,
     isFetching: ref(false),
+    isUnknown: computed(() => fake.hasUserData.value === undefined),
   }),
 }));
 vi.mock("@/composables/useOrgResources", () => ({
-  useOrgHasNoResources: () => ({ noResources: fake.noResources }),
+  useOrgHasNoResources: () => ({ noResources: fake.noResources, mayBeEmpty: fake.noResources }),
 }));
 vi.mock("@/composables/starterPacks/useBrowserMatches", () => ({
   useBrowserMatches: () => fake.browser,
@@ -70,6 +71,7 @@ const matcherDouble = (state = "matched") => {
     waitedLong: ref(false),
     check,
     checkShared: check,
+    matchStep: () => 1,
     retry: vi.fn(async () => undefined),
   };
 };

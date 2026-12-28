@@ -29,7 +29,9 @@ import {
 } from "@/views/Infrastructure/kubernetes2/kubernetesQueries";
 
 import { detectedStreams } from "./packDetect";
+import { nextStep, startPackCheck } from "./packChecks";
 import {
+  forgetFailedFields,
   isPackStream,
   matchPack,
   readCachedColumns,
@@ -38,7 +40,7 @@ import {
 } from "./packMatchData";
 import { packById } from "./usePackCatalog";
 import { windowEnd } from "./useStreamValues";
-import type { StarterPack } from "./types";
+import { FieldsUnknownError, type StarterPack } from "./types";
 
 export type PackMatchState = "checking" | "matched" | "waiting" | "none" | "error";
 
@@ -56,7 +58,7 @@ const CLUSTER_WINDOW_US = 24 * 60 * 60 * 1_000_000;
 const CLUSTER_COLUMNS = ["k8s_cluster", "k8s_cluster_name"];
 
 interface MatchOptions {
-  /** Re-checks until the pack matches, for a guide waiting on new data. */
+  /** Re-checks until the pack matches, for a guide waiting on new data; each check reads fresh lists. */
   poll?: boolean;
   /** Defaults to Kubernetes, the only pack with clusters to read. */
   pack?: StarterPack;
@@ -82,6 +84,12 @@ const readDetectNames = async (org: string, pack: StarterPack): Promise<StreamsB
   );
 };
 
+// Unknown fields leave the pack to match on names alone; a refused or failed schema read still ends the check.
+const noneIfUnknown = (error: unknown): string[] => {
+  if (error instanceof FieldsUnknownError) return [];
+  throw error;
+};
+
 const typeOf = (streams: StreamsByType, name: string) =>
   Object.keys(streams).find((type) => streams[type]?.has(name)) ?? "metrics";
 
@@ -96,6 +104,7 @@ export const fitStreams = (
   pack: StarterPack,
   streams: StreamsByType,
   force = false,
+  single = force,
 ): Promise<string[]> =>
   pack.detector === "kubernetes"
     ? Promise.resolve(
@@ -104,8 +113,8 @@ export const fitStreams = (
     : detectedStreams(
         pack,
         streams,
-        (type, name) => readSchemaColumns(org, type, name, force),
-        (type, name) => readCachedColumns(org, type, name),
+        (type, name) => readSchemaColumns(org, type, name, { force, single }),
+        (type, name) => readCachedColumns(org, type, name, single),
       );
 
 /** Whether this org's data fits the pack, and for Kubernetes which clusters it has seen. */
@@ -173,15 +182,17 @@ export function useStarterPackMatcher(
     });
 
   const decideBySignals = async (): Promise<Decision> => {
-    const streams = library ? await readOrgStreams(org) : await readDetectNames(org, pack);
-    const present = await fitStreams(org, pack, streams, !library);
+    const streams = library ? await readOrgStreams(org, poll) : await readDetectNames(org, pack);
+    const present = await fitStreams(org, pack, streams, !library, !library || poll);
     // Without a detected stream the pack cannot fit, so the Library match is not paid for.
     if (!present.length) return { next: "none", seen: [], found: [], types: {} };
     const matched = library
-      ? (await matchPack(org, pack, streams, library)).ready
+      ? (await matchPack(org, pack, streams, library, poll)).ready
       : (
           await Promise.all(
-            present.map((name) => readSchemaColumns(org, typeOf(streams, name), name, true)),
+            present.map((name) =>
+              readSchemaColumns(org, typeOf(streams, name), name, { force: true }),
+            ),
           )
         ).some((columns) => columns.length > 0);
     // Only listed streams get a type, since typeOf's metrics fallback would mislabel the rest.
@@ -195,15 +206,20 @@ export function useStarterPackMatcher(
     return { next: present.length ? "waiting" : "none", seen: [], found: present, types };
   };
 
-  const decide = async (): Promise<Decision> => {
+  /** `matchDone` frees the org for a full check before the cluster search, which only adds names. */
+  const decide = async (matchDone: () => void): Promise<Decision> => {
     if (pack.detector !== "kubernetes") return decideBySignals();
-    const orgStreams = library ? await readOrgStreams(org) : null;
+    const orgStreams = library ? await readOrgStreams(org, poll) : null;
     const [metrics, logs] = orgStreams
       ? [[...(orgStreams.metrics?.keys() ?? [])], [...(orgStreams.logs?.keys() ?? [])]]
       : await Promise.all([readNames(org, "metrics"), readNames(org, "logs")]);
     const present = DETECTION_STREAMS.filter((name) => metrics.includes(name));
     const columns = await Promise.all(
-      present.map((name) => readSchemaColumns(org, "metrics", name, !library)),
+      present.map((name) =>
+        readSchemaColumns(org, "metrics", name, { force: !library, single: poll }).catch(
+          noneIfUnknown,
+        ),
+      ),
     );
     const anchor = columns.findIndex((fields) => fields.length > 0);
     const found = kubernetesFit(metrics, logs);
@@ -214,9 +230,10 @@ export function useStarterPackMatcher(
     const matched =
       found.length > 0 &&
       (library && orgStreams
-        ? (await matchPack(org, pack, orgStreams, library)).ready
+        ? (await matchPack(org, pack, orgStreams, library, poll)).ready
         : anchor >= 0);
     if (matched) {
+      matchDone();
       if (anchor < 0) return { next: "matched", seen: [], found, types };
       const column = CLUSTER_COLUMNS.find((name) => columns[anchor].includes(name));
       const last = orgStreams?.metrics?.get(present[anchor]);
@@ -235,12 +252,17 @@ export function useStarterPackMatcher(
     timer = setTimeout(() => void check(), MATCH_POLL_MS);
   };
 
+  let matchStep = 0;
+
   async function check() {
     clearTimeout(timer);
     generation += 1;
     const run = generation;
+    const step = nextStep();
+    const matchDone = await startPackCheck(org);
     try {
-      const { next, seen, found, types } = await decide();
+      if (run !== generation || stopped) return;
+      const { next, seen, found, types } = await decide(matchDone);
       if (run !== generation || stopped) return;
       nowMs.value = Date.now();
       if (next === "waiting") waitingSinceMs.value ??= nowMs.value;
@@ -249,6 +271,7 @@ export function useStarterPackMatcher(
       streams.value = found;
       streamTypes.value = types;
       forbidden.value = false;
+      if (next === "matched") matchStep = step;
       state.value = next;
     } catch (error: any) {
       if (run !== generation || stopped) return;
@@ -257,6 +280,8 @@ export function useStarterPackMatcher(
         forbidden.value = error?.response?.status === 403;
         state.value = "error";
       }
+    } finally {
+      matchDone();
     }
     schedule();
   }
@@ -271,6 +296,7 @@ export function useStarterPackMatcher(
 
   const retry = () => {
     state.value = "checking";
+    forgetFailedFields(org);
     return check();
   };
 
@@ -294,6 +320,8 @@ export function useStarterPackMatcher(
     waitedLong,
     check,
     checkShared,
+    /** When the check that found the current match began. */
+    matchStep: () => matchStep,
     retry,
     stop,
   };

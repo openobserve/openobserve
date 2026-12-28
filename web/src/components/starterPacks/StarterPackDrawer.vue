@@ -38,6 +38,7 @@ import { destinationsQuery } from "@/services/alert_destination.queries";
 import { detectPrebuiltType, PREBUILT_DESTINATION_TYPES } from "@/utils/prebuilt-templates";
 import { packBusyText } from "@/composables/starterPacks/packCardText";
 import { ageText, packScopeValue } from "@/composables/starterPacks/packCopy";
+import { forgetFailedFields } from "@/composables/starterPacks/packMatchData";
 import type { PackNotIncludedReason, PackRecordItem } from "@/composables/starterPacks/types";
 import { useAdaptedData } from "@/composables/starterPacks/useAdaptedData";
 import { useBrowserMatches } from "@/composables/starterPacks/useBrowserMatches";
@@ -601,6 +602,7 @@ const routedTo = computed<I18nText | undefined>(() => {
 
 const ensurePreview = () => {
   if (flow.previewState.value === "idle" || flow.previewState.value === "error") {
+    forgetFailedFields(flow.org);
     void flow.loadPreview();
   }
 };
@@ -817,7 +819,7 @@ const showReady = () => {
                 variant="outline"
                 size="sm-action"
                 data-test="starter-pack-drawer-retry-btn"
-                @click="flow.loadPreview()"
+                @click="ensurePreview"
               >
                 {{ t("common.retry") }}
               </OButton>

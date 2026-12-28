@@ -25,6 +25,7 @@ import {
   resetBrowserMatches,
   useBrowserMatches,
 } from "@/composables/starterPacks/useBrowserMatches";
+import { resetRefreshMatches } from "@/composables/starterPacks/useRefreshMatches";
 import {
   resetStarterPackPopups,
   useStarterPackPopup,
@@ -34,7 +35,7 @@ const ORG = "org";
 
 const fake = vi.hoisted(() => ({
   checkResult: null as null | { checkedAt: number; sources: unknown[]; dismissed: number },
-  checkState: "ready" as "ready" | "error",
+  checkState: "ready" as "ready" | "error" | "refused",
   gate: null as any,
   gateRetired: null as any,
   gateEnabled: null as null | (() => boolean),
@@ -44,6 +45,7 @@ const fake = vi.hoisted(() => ({
   matchers: [] as Array<Record<string, any>>,
   loadGate: null as null | Promise<void>,
   checkCalls: 0,
+  checkFresh: [] as boolean[],
   checkGate: null as null | Promise<void>,
 }));
 
@@ -70,8 +72,9 @@ vi.mock("@/composables/starterPacks/useFindMore", async () => {
       return {
         result,
         state,
-        check: async () => {
+        check: async (fresh = false) => {
           fake.checkCalls += 1;
+          fake.checkFresh.push(fresh);
           await fake.checkGate;
           result.value = fake.checkResult;
           state.value = fake.checkState;
@@ -98,6 +101,7 @@ vi.mock("@/composables/starterPacks/useStarterPackFlow", async () => {
         forbidden: ref(false),
         record,
         loaded: ref(false),
+        detailsPending: ref(false),
         installed: computed(() => record.value?.status === "complete"),
         interrupted: computed(
           () =>
@@ -121,6 +125,7 @@ vi.mock("@/composables/starterPacks/useStarterPackFlow", async () => {
           flow.loaded.value = true;
         }),
         loadPreview: vi.fn(async () => {}),
+        previewStep: () => 0,
       };
       fake.flows[pack.id] = flow;
       return flow;
@@ -139,6 +144,7 @@ vi.mock("@/composables/starterPacks/useStarterPackMatcher", async () => {
         streamTypes: ref<Record<string, string>>({}),
         check: vi.fn(),
         checkShared: vi.fn(),
+        matchStep: () => 1,
       };
       fake.matchers.push(matcher);
       return matcher;
@@ -164,6 +170,8 @@ vi.mock("./StarterPackDrawer.vue", async () => {
   };
 });
 
+import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import StarterPackHeaderChip from "./StarterPackHeaderChip.vue";
 import { loadCatalogFixture } from "@/test/unit/helpers/starterPacksCatalog";
 
@@ -210,7 +218,8 @@ const render = (state: Record<string, unknown> = {}) =>
           props: ["open"],
           template: '<div v-if="open" data-test="stub-popup"><slot /></div>',
         },
-        OTooltip: { template: "<span><slot /></span>" },
+        OTooltip: { name: "OTooltip", props: ["content"], template: "<span><slot /></span>" },
+        AssistantAskAdminPopover: { template: "<span><slot name='trigger' /></span>" },
       },
     },
   });
@@ -249,6 +258,8 @@ describe("StarterPackHeaderChip", () => {
     fake.loadGate = null;
     fake.matchers = [];
     fake.checkCalls = 0;
+    fake.checkFresh = [];
+    resetRefreshMatches();
     fake.checkGate = null;
   });
 
@@ -298,27 +309,123 @@ describe("StarterPackHeaderChip", () => {
       const wrapper = render();
       await open(wrapper);
       expect(railIds(wrapper)).toEqual(["kubernetes"]);
-      expect(find(wrapper, "header-starter-packs-count").text()).toBe("1");
+      expect(find(wrapper, "starter-pack-list-subtitle").text()).toBe(
+        "1 pack fits data you already send",
+      );
       wrapper.unmount();
     });
   });
 
-  it("stays hidden until a check has run, then shows the count of packs not set up", async () => {
+  it("shows with no check run, saying its name and what packs are but no number (C1, C2)", async () => {
     const wrapper = render();
-    expect(find(wrapper, "header-starter-packs-btn").exists()).toBe(false);
+    await flushPromises();
+    expect(chip(wrapper).text()).toBe("Starter packs");
+    expect(chip(wrapper).attributes("aria-label")).toBe("Starter packs");
+    const tip = chip(wrapper).findComponent(OTooltip);
+    expect(tip.props("content")).toBe("Ready-made dashboards and alerts for your data");
     save([K8S, HOSTS]);
     await flushPromises();
-    expect(find(wrapper, "header-starter-packs-count").text()).toBe("2");
+    expect(chip(wrapper).text()).toBe("Starter packs");
   });
 
-  it("stays visible at 0 once every matching pack is set up", async () => {
-    save([K8S], ["kubernetes"]);
+  it("runs no check until it is clicked (C3)", async () => {
     const wrapper = render();
-    expect(find(wrapper, "header-starter-packs-count").text()).toBe("0");
+    await flushPromises();
+    expect(fake.checkCalls).toBe(0);
+    await open(wrapper);
+    expect(fake.checkCalls).toBe(1);
   });
 
-  describe("counts what the popup counts", () => {
-    const count = (wrapper: VueWrapper) => find(wrapper, "header-starter-packs-count").text();
+  describe("checks when the popup opens (C3)", () => {
+    const found = () => ({ checkedAt: Date.now(), sources: [K8S], dismissed: 0 });
+
+    it.each([
+      ["nothing is saved", () => {}, 1],
+      ["the saved check found no pack", () => save([]), 1],
+      ["a pack is known", () => save([K8S]), 0],
+      ["only a set up pack is known", () => save([], ["kubernetes"]), 0],
+      ["only a stopped setup is known", () => save([], [], ["kubernetes"]), 0],
+    ])("when %s", async (_what, arrange, calls) => {
+      arrange();
+      fake.checkResult = found();
+      const wrapper = render();
+      await open(wrapper);
+      expect(fake.checkCalls).toBe(calls);
+      // With no pack known the page's stream lists may predate the data, so they are read again.
+      expect(fake.checkFresh).toEqual(calls ? [true] : []);
+    });
+
+    it("says it is checking, with no footer, and still saves once closed (C4)", async () => {
+      let finish = () => {};
+      fake.checkGate = new Promise<void>((resolve) => (finish = resolve));
+      fake.checkResult = found();
+      const wrapper = render();
+      await open(wrapper);
+      const body = find(wrapper, "starter-pack-list-checking");
+      expect(body.text()).toContain("Checking your data…");
+      expect(body.text()).toContain(
+        "Finding the packs that fit the data you already send. This takes a few seconds.",
+      );
+      expect(body.findComponent(OSpinner).exists()).toBe(true);
+      expect(find(wrapper, "starter-pack-list-subtitle").text()).toBe("Checking your data…");
+      expect(find(wrapper, "starter-pack-list-checked").exists()).toBe(false);
+      expect(find(wrapper, "starter-pack-list-check-again").exists()).toBe(false);
+      await find(wrapper, "starter-pack-popup-close-btn").trigger("click");
+      finish();
+      await flushPromises();
+      expect(useBrowserMatches(ORG).copy.value?.sources).toEqual([K8S]);
+      await open(wrapper);
+      expect(railIds(wrapper)).toEqual(["kubernetes"]);
+      expect(fake.checkCalls).toBe(1);
+    });
+
+    it("speaks the check and its result through a status region that is there first (C4)", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let finish = () => {};
+      fake.checkGate = new Promise<void>((resolve) => (finish = resolve));
+      fake.checkResult = found();
+      const wrapper = render();
+      await chip(wrapper).trigger("click");
+      const region = find(wrapper, "starter-pack-list-status");
+      expect([region.attributes("role"), region.text()]).toEqual(["status", ""]);
+      vi.advanceTimersByTime(100);
+      await nextTick();
+      expect(region.text()).toBe("Checking your data…");
+      expect(find(wrapper, "starter-pack-list-checking").attributes("role")).toBeUndefined();
+      vi.useRealTimers();
+      finish();
+      await flushPromises();
+      expect(find(wrapper, "starter-pack-list-status").element).toBe(region.element);
+      expect(region.text()).toBe("1 pack fits data you already send");
+    });
+
+    it("says a failed first check, and Check Again recovers it (C5)", async () => {
+      fake.checkState = "error";
+      const wrapper = render();
+      await open(wrapper);
+      const body = find(wrapper, "starter-pack-list-failed");
+      expect(body.text()).toContain("Couldn't check your data");
+      expect(body.text()).toContain("Your packs did not load. Nothing was changed.");
+      expect(wrapper.text()).not.toContain("No packs match");
+      expect(find(wrapper, "starter-pack-list-ask-admin").exists()).toBe(false);
+      fake.checkState = "ready";
+      fake.checkResult = found();
+      await find(wrapper, "starter-pack-list-check-again").trigger("click");
+      await flushPromises();
+      expect(railIds(wrapper)).toEqual(["kubernetes"]);
+    });
+
+    it("asks an admin, with no Check Again, when the reads are refused (C6)", async () => {
+      fake.checkState = "refused";
+      const wrapper = render();
+      await open(wrapper);
+      expect(find(wrapper, "starter-pack-list-ask-admin").exists()).toBe(true);
+      expect(find(wrapper, "starter-pack-list-check-again").exists()).toBe(false);
+      expect(wrapper.text()).not.toContain("No packs match");
+    });
+  });
+
+  describe("counts the packs left to set up", () => {
     // Storage keeps a copy only for a known user.
     beforeEach(() => appStore.commit("setUserInfo", { email: "me@x.io" }));
     afterEach(() => appStore.commit("setUserInfo", {}));
@@ -330,18 +437,14 @@ describe("StarterPackHeaderChip", () => {
       resetBrowserMatches();
       const wrapper = render();
       expect(fake.flows.hosts.load).not.toHaveBeenCalled();
-      expect(count(wrapper)).toBe("1");
-      expect(chip(wrapper).attributes("aria-label")).toBe("Starter packs, 1 fits your data");
       await open(wrapper);
       expect(subtitle(wrapper)).toBe("1 pack fits data you already send");
-      expect(count(wrapper)).toBe("1");
     });
 
     it("counts every stopped setup, not only the first", async () => {
       save([K8S], [], ["hosts", "docker"]);
       resetBrowserMatches();
       const wrapper = render();
-      expect(count(wrapper)).toBe("3");
       await open(wrapper);
       expect(subtitle(wrapper)).toBe("3 packs fit data you already send");
       expect(railIds(wrapper)).toEqual(["kubernetes", "hosts", "docker"]);
@@ -350,10 +453,14 @@ describe("StarterPackHeaderChip", () => {
     it("counts a pack set up once and stopped again the same before and after its record loads", async () => {
       save([], ["kubernetes", "hosts"], ["hosts"]);
       resetBrowserMatches();
+      let release = () => {};
+      fake.loadGate = new Promise((done) => (release = done));
       const wrapper = render();
-      expect(count(wrapper)).toBe("1");
       await open(wrapper);
-      expect(count(wrapper)).toBe("1");
+      expect(subtitle(wrapper)).toBe("1 pack fits data you already send");
+      release();
+      await flushPromises();
+      expect(fake.flows.hosts.record.value.status).toBe("incomplete");
       expect(subtitle(wrapper)).toBe("1 pack fits data you already send");
     });
   });
@@ -537,6 +644,7 @@ describe("StarterPackHeaderChip", () => {
 
   it("says when nothing matches, keeping Check Again (M7)", async () => {
     save([]);
+    fake.checkResult = { checkedAt: Date.now(), sources: [], dismissed: 0 };
     const wrapper = render();
     await open(wrapper);
     expect(find(wrapper, "starter-pack-list-empty").text()).toContain(
@@ -575,6 +683,24 @@ describe("StarterPackHeaderChip", () => {
     expect(fake.flows.kubernetes.loadPreview).toHaveBeenCalled();
     expect(fake.flows.hosts.loadPreview).not.toHaveBeenCalled();
   });
+
+  it.each(["the list", "the pack itself"])(
+    "reads what Home left out of a finished setup when the popup opens on %s",
+    async (where) => {
+      save([K8S], ["hosts"]);
+      const wrapper = render();
+      const flow = fake.flows.hosts;
+      flow.record.value = fake.records.hosts;
+      flow.loaded.value = true;
+      flow.detailsPending.value = true;
+      const popup = useStarterPackPopup(ORG);
+      if (where === "the list") popup.openList();
+      else popup.openPack("hosts");
+      await flushPromises();
+      expect(flow.load).toHaveBeenCalledWith({ shared: true });
+      wrapper.unmount();
+    },
+  );
 
   it("reads each pack's record once and joins the selected pack's match, however the rail recomputes", async () => {
     let release!: () => void;
@@ -636,10 +762,10 @@ describe("StarterPackHeaderChip", () => {
   });
 
   describe("asks the gate only when it could show", () => {
-    it("asks with a saved copy, and again once the popup opens", async () => {
-      const wrapper = render();
+    it("asks with no saved copy, except in kiosk mode, and again once the popup opens", async () => {
+      render({ kioskMode: true });
       expect(fake.gateEnabled!()).toBe(false);
-      save([K8S]);
+      const wrapper = render();
       await flushPromises();
       expect([fake.gateEnabled!(), fake.gateAskAgain!()]).toEqual([true, false]);
       await open(wrapper);
@@ -655,7 +781,7 @@ describe("StarterPackHeaderChip", () => {
       expect(find(wrapper, "header-starter-packs-btn").exists()).toBe(false);
       fake.gate.value = true;
       await flushPromises();
-      expect(find(wrapper, "header-starter-packs-count").text()).toBe("2");
+      expect(chip(wrapper).text()).toBe("Starter packs");
       wrapper.unmount();
     });
 
@@ -707,7 +833,7 @@ describe("StarterPackHeaderChip", () => {
       flow.running.value = true;
       await flushPromises();
       expect(find(wrapper, "header-starter-packs-progress").exists()).toBe(false);
-      expect(find(wrapper, "header-starter-packs-count").exists()).toBe(true);
+      expect(chip(wrapper).attributes("aria-label")).toBe("Starter packs");
       await retire();
       expect(popup.open.value).toBe(true);
       flow.claimed.value = true;

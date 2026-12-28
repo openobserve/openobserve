@@ -18,12 +18,23 @@ import { DETECTION_STREAMS } from "@/views/Infrastructure/kubernetes2/kubernetes
 
 import type { BindingSources } from "./packBinding";
 import { bestRoleStream, type StreamFacts } from "./streamCandidates";
-import type { PackDetectStream, PackRepair, StarterPack } from "./types";
+import {
+  FieldsUnknownError,
+  type PackDetectStream,
+  type PackRepair,
+  type StarterPack,
+} from "./types";
 
 export type ReadColumns = (type: string, name: string) => Promise<string[]>;
 
 const LOG_STREAM_CAP = 50;
 const STREAM_READS_AT_ONCE = 8;
+
+// A stream that cannot be read does not fit, but a failed bulk read says nothing, so it fails the check.
+const noColumns = (error: unknown): string[] => {
+  if (error instanceof FieldsUnknownError) throw error;
+  return [];
+};
 
 const hasFields = async (
   type: string,
@@ -31,12 +42,9 @@ const hasFields = async (
   fields: string[],
   readColumns: ReadColumns,
 ): Promise<boolean> => {
-  try {
-    const columns = new Set((await readColumns(type, name)).map((column) => column.toLowerCase()));
-    return fields.every((field) => columns.has(field.toLowerCase()));
-  } catch {
-    return false;
-  }
+  const listed = await readColumns(type, name).catch(noColumns);
+  const columns = new Set(listed.map((column) => column.toLowerCase()));
+  return fields.every((field) => columns.has(field.toLowerCase()));
 };
 
 const matchingStreams = async (
@@ -69,7 +77,7 @@ const logFacts = async (rows: Array<[string, number]>, readColumns: ReadColumns)
   for (let start = 0; start < rows.length; start += STREAM_READS_AT_ONCE) {
     const batch = rows.slice(start, start + STREAM_READS_AT_ONCE);
     const columns = await Promise.all(
-      batch.map(([name]) => readColumns("logs", name).catch(() => [] as string[])),
+      batch.map(([name]) => readColumns("logs", name).catch(noColumns)),
     );
     batch.forEach(([name, lastIngested], index) =>
       facts.push({ name, lastIngested, columns: new Set(columns[index]) }),

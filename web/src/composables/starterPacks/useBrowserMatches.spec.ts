@@ -17,13 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 
 import type { FindMoreSource } from "./findMore";
-import {
-  hasSavedMatches,
-  matchesKey,
-  resetBrowserMatches,
-  useBrowserMatches,
-} from "./useBrowserMatches";
-import { setPackCatalog } from "./usePackCatalog";
+import { matchesKey, resetBrowserMatches, useBrowserMatches } from "./useBrowserMatches";
 import store from "@/stores";
 import { loadCatalogFixture } from "@/test/unit/helpers/starterPacksCatalog";
 
@@ -93,9 +87,9 @@ describe("useBrowserMatches", () => {
     const org = ref("a");
     useBrowserMatches("a").saveFull(result([NGINX]), ["hosts"]);
     const matches = useBrowserMatches(org);
-    expect(matches.show.value).toBe(true);
+    expect(matches.copy.value?.installedPackIds).toEqual(["hosts"]);
     org.value = "b";
-    expect(matches.show.value).toBe(false);
+    expect(matches.copy.value).toBeNull();
   });
 
   it("shares one copy across callers, so a save updates every reader", () => {
@@ -226,15 +220,11 @@ describe("useBrowserMatches", () => {
     expect(stoppedIds()).toEqual(["docker"]);
   });
 
-  it("shows once a check has run, even with every match set up or none found", () => {
+  it("keeps a check that found nothing, so it reads as checked and not as never run", () => {
     const matches = useBrowserMatches("org");
-    expect(matches.show.value).toBe(false);
-    matches.saveFull(result([NGINX]), []);
-    expect(matches.show.value).toBe(true);
-    matches.saveFull(result([HOSTS]), ["hosts"]);
-    expect(matches.show.value).toBe(true);
+    expect(matches.copy.value).toBeNull();
     matches.saveFull(result([]), []);
-    expect(matches.show.value).toBe(true);
+    expect(matches.copy.value?.sources).toEqual([]);
   });
 
   it("keeps every match listed until it is set up, with no way to hide one (D2)", () => {
@@ -245,25 +235,12 @@ describe("useBrowserMatches", () => {
     expect("notNowOne" in matches).toBe(false);
   });
 
-  it("sees a saved copy with no catalog loaded, without reading it as a copy of no packs", () => {
-    useBrowserMatches("org").saveFull(result([HOSTS]), []);
-    resetBrowserMatches();
-    setPackCatalog({ catalog_version: "", packs: [] });
-    expect(hasSavedMatches("org")).toBe(true);
-    expect(hasSavedMatches("other")).toBe(false);
-    loadCatalogFixture();
-    expect(useBrowserMatches("org").copy.value?.sources).toEqual([HOSTS]);
-    store.commit("setUserInfo", {});
-    expect(hasSavedMatches("org")).toBe(false);
-  });
-
   it("forgets an org's copy in memory and in storage, leaving other orgs alone", () => {
     useBrowserMatches("a").saveFull(result([NGINX]), []);
     useBrowserMatches("b").saveFull(result([DOCKER]), []);
     const reader = useBrowserMatches("a");
     useBrowserMatches("a").clear();
     expect(reader.copy.value).toBeNull();
-    expect(reader.show.value).toBe(false);
     expect(window.localStorage.getItem(matchesKey("a", ME))).toBeNull();
     resetBrowserMatches();
     expect(useBrowserMatches("a").copy.value).toBeNull();

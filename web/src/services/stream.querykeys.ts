@@ -34,6 +34,11 @@ export const streamKeys = {
     orgKey(org, "streams", "page", type || "all", params),
   /** Field name to the streams holding it, built from one schema-bearing list read. */
   fieldIndex: (org: string, type: string) => orgKey(org, "streams", "fieldIndex", type),
+  /** Every keyword's `fields` entry, any type. */
+  fieldsAll: (org: string) => orgKey(org, "streams", "fields"),
+  /** Field names of the streams whose name contains `keyword`; apart from `schema`, whose readers need the full shape. */
+  fields: (org: string, type: string, keyword: string) =>
+    orgKey(org, "streams", "fields", type, keyword),
   /** One entry per stream, not per caller — the list queries deliberately fetch with `schema: false`. */
   schema: (org: string, type: string, streamName: string) =>
     orgKey(org, "streams", "schema", type || "all", streamName),

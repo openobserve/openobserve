@@ -362,10 +362,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @select-starter="onStarter"
           >
             <template v-if="packsOffered" #before-starters>
-              <StarterPackCatalogGate :org="org">
+              <StarterPackCatalogGate :org="onScreen ? org : ''">
                 <StarterPackOffer
                   :key="org"
                   :org="org"
+                  :visible="onScreen"
                   variant="compact"
                   @digest="(text) => (packDigest = text)"
                 />
@@ -627,6 +628,8 @@ export interface AssistantShellProps {
   sheet?: boolean;
   /** Another view sits over this shell, such as a followed RCA run. */
   covered?: boolean;
+  /** False while a host keeps this shell mounted but hidden, so what costs requests waits. */
+  onScreen?: boolean;
   host?: AssistantHostAdapter;
   density?: "compact" | "roomy";
   /** No chat bar: the chat's controls float in its top corner as icons, and the page around it lists the chats. It is the page's main surface, so it offers no Open as move. */
@@ -818,6 +821,7 @@ const props = withDefaults(defineProps<AssistantShellProps>(), {
   narrow: false,
   sheet: false,
   covered: false,
+  onScreen: true,
   host: undefined,
   density: "compact",
   bare: false,

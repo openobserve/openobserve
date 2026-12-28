@@ -70,6 +70,7 @@ export const fakeFlow = (over: Record<string, unknown> = {}) =>
     pack: PACK,
     preview: shallowRef(null),
     previewState: ref("ready"),
+    previewStep: () => 0,
     record: shallowRef(null),
     running: ref(false),
     runningBy: ref(null),

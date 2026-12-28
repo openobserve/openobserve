@@ -199,6 +199,41 @@ describe("AssistantSidebarHost", () => {
     expect(column()!.querySelector('[data-test="assistant-shell-sidebar"]')).not.toBeNull();
   });
 
+  it("tells the shell when it is really on screen, so a closed panel reads no packs (B1)", async () => {
+    const { wrapper, open } = await setup();
+    const onScreen = () => wrapper.findComponent({ name: "AssistantShell" }).props("onScreen");
+    expect(onScreen()).toBe(false);
+    open();
+    await flushPromises();
+    expect(onScreen()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("tells the shell it is off screen while the panel follows a run instead (B1)", async () => {
+    const { wrapper, open } = await setup();
+    const onScreen = () => wrapper.findComponent({ name: "AssistantShell" }).props("onScreen");
+    open();
+    useRcaFollowOutside().follow({ org: "default", incidentId: "inc-482", runId: "run-1" });
+    await flushPromises();
+    expect(onScreen()).toBe(false);
+    stopFollowingRca();
+    await flushPromises();
+    expect(onScreen()).toBe(true);
+  });
+
+  it("tells the shell it is off screen while the phone sheet only peeks (B1)", async () => {
+    lg.value = false;
+    const { wrapper, open, store } = await setup();
+    const onScreen = () => wrapper.findComponent({ name: "AssistantShell" }).props("onScreen");
+    open();
+    store.setSheetSnap("half");
+    await flushPromises();
+    expect(onScreen()).toBe(true);
+    store.setSheetSnap("peek");
+    await flushPromises();
+    expect(onScreen()).toBe(false);
+  });
+
   it("tells the page's charts to redraw when the panel opens and when it closes", async () => {
     await setup();
     const { store } = await ensureRuntime();

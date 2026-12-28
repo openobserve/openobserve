@@ -23,21 +23,32 @@ import { matchPack, readOrgStreams } from "./packMatchData";
 import { useInstallRecords } from "./useInstallRecords";
 import { fitStreams } from "./useStarterPackMatcher";
 
+/** The server refused a read the check needs, which trying again cannot fix. */
+class CheckRefusedError extends Error {}
+
+// Only the org's own reads count; the Alert Library is public and can answer 403 for other reasons.
+const orThrowRefused = (error: any): never => {
+  throw error?.response?.status === 403 ? new CheckRefusedError() : error;
+};
+
 /** Runs the one matcher over every pack; reads only, never installs. */
 export function useFindMoreCheck(org: string) {
   const { loadManifest, loadAlertFile } = useAlertLibrary();
   const records = useInstallRecords(org);
 
-  const check = async (): Promise<FindMoreResult> => {
-    await ensurePackCatalog(org);
-    const [streams, manifest] = await Promise.all([readOrgStreams(org), loadManifest()]);
+  const check = async (fresh = false): Promise<FindMoreResult> => {
+    await Promise.all([ensurePackCatalog(org), records.expire()]);
+    const [streams, manifest] = await Promise.all([
+      readOrgStreams(org, fresh).catch(orThrowRefused),
+      loadManifest(),
+    ]);
     const library = { loadManifest, loadAlertFile };
     const packs = await Promise.all(
       allPacks().map(async (pack) => ({
         pack,
         match: await matchPack(org, pack, streams, library),
         fits: await fitStreams(org, pack, streams),
-        records: await records.list(pack.id),
+        records: await records.list(pack.id, true).catch(orThrowRefused),
       })),
     );
     const catalog = new Map(manifest.alerts.map((entry) => [entry.id, entry]));
@@ -56,15 +67,16 @@ export function useFindMoreCheck(org: string) {
 export function useFindMore(org: string) {
   const runner = useFindMoreCheck(org);
   const result = ref<FindMoreResult | null>(null);
-  const state = ref<"idle" | "checking" | "ready" | "error">("idle");
+  const state = ref<"idle" | "checking" | "ready" | "error" | "refused">("idle");
 
-  const check = async () => {
+  /** `fresh` re-reads the stream lists the page holds. */
+  const check = async (fresh = false) => {
     state.value = "checking";
     try {
-      result.value = await runner.check();
+      result.value = await runner.check(fresh);
       state.value = "ready";
-    } catch {
-      state.value = "error";
+    } catch (error) {
+      state.value = error instanceof CheckRefusedError ? "refused" : "error";
     }
   };
 

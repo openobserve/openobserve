@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { computed, watch } from "vue";
+import { computed, ref, watch } from "vue";
 
 import { useOrgHasUserData } from "@/composables/useOrgHasUserData";
 import { useOrgHasNoResources } from "@/composables/useOrgResources";
@@ -22,15 +22,31 @@ import type { FindMoreItem, FindMoreSource } from "./findMore";
 import { packs as allPacks, packTitle } from "./usePackCatalog";
 import type { PackItemKind, StarterPack } from "./types";
 import { useBrowserMatches, type BrowserInterrupted } from "./useBrowserMatches";
-import { useStarterPackPopup } from "./useStarterPackPopup";
+import { previewMatch, useStarterPackPopup } from "./useStarterPackPopup";
 
 const FIT_KINDS = new Set<PackItemKind>(["dashboard", "alert", "savedView"]);
 
 export type HomePackView =
   "loading" | "interrupted" | "installed" | "error" | "forbidden" | "offer" | "empty";
 
+/** Where the packs show: Home's own section, an offer beside a chat box, or named rows in a conversation. */
+export type HomePacksSurface = "section" | "offer" | "rows";
+
+interface HomePackReads {
+  /** Whether the pack's setup record is wanted. */
+  records: () => boolean;
+  /** Whether the pack is worth matching to the org's data. */
+  match: () => boolean;
+  /** Leaves a finished setup's alerts and dashboards unread, for a surface that shows neither. */
+  recordOnly: boolean;
+}
+
 /** One pack's state on Home. */
-function useHomePack(org: string, pack: StarterPack, active: () => boolean) {
+function useHomePack(
+  org: string,
+  pack: StarterPack,
+  { records, match, recordOnly }: HomePackReads,
+) {
   const title = packTitle(pack);
   const popup = useStarterPackPopup(org);
   // The popup's own pack state, so a setup started from Home shows in the header at once.
@@ -41,17 +57,17 @@ function useHomePack(org: string, pack: StarterPack, active: () => boolean) {
 
   let loadAsked = false;
   watch(
-    active,
+    records,
     (on) => {
       if (!on || loadAsked) return;
       loadAsked = true;
-      void flow.load();
+      void flow.load({ shared: true, recordOnly });
     },
     { immediate: true },
   );
 
   // Home is the busiest page, so only a user who can reach the offer pays for the check.
-  const wantsMatch = computed(() => active() && flow.loaded.value && !flow.record.value);
+  const wantsMatch = computed(() => match() && flow.loaded.value && !flow.record.value);
   watch(
     wantsMatch,
     (wanted) => {
@@ -59,9 +75,12 @@ function useHomePack(org: string, pack: StarterPack, active: () => boolean) {
     },
     { immediate: true },
   );
-  watch(matcher.state, (state) => {
-    if (state === "matched") void flow.loadPreview();
-  });
+  // A surface that offers nothing starts no preview, even when another surface's check finds the match.
+  watch(
+    () => match() && matcher.state.value === "matched",
+    (matched) => matched && previewMatch({ flow, matcher }),
+    { immediate: true },
+  );
 
   const view = computed<HomePackView>(() => {
     if (!flow.loaded.value) return "loading";
@@ -148,22 +167,39 @@ const interruptedOf = (item: HomePack): BrowserInterrupted => ({
   total: item.flow.toCreate.value.length,
 });
 
-/** Every pack Home offers; `active` false (an org past onboarding) starts no pack reads. */
+/** Every pack Home offers; `active` false (an org past onboarding, or a closed panel) starts no reads. */
 export function useHomePacks(
   org: string,
   packs: StarterPack[] = allPacks(),
   active: () => boolean = () => true,
-  // A surface reading only some packs must not overwrite the org's saved copy with that subset.
-  { save = true }: { save?: boolean } = {},
+  surface: HomePacksSurface = "section",
 ) {
-  const items = packs.map((pack) => useHomePack(org, pack, active));
+  // Home lists the org's streams for itself, so only the offer waits to hear that the org may be empty.
+  const listsStreams = ref(surface !== "offer");
   // Listed streams, not their stats: on a cluster the stats lag the data by 30+ min.
-  const { hasUserStream, isFetching } = useOrgHasUserData(org);
-  const { noResources } = useOrgHasNoResources(org, () => hasUserStream.value === true);
+  const { hasUserStream, isUnknown } = useOrgHasUserData(() =>
+    active() && listsStreams.value ? org : "",
+  );
+  const { noResources, mayBeEmpty } = useOrgHasNoResources(org, () =>
+    surface === "offer" ? active() : hasUserStream.value === true,
+  );
+  if (surface === "offer") {
+    watch(mayBeEmpty, (empty) => (listsStreams.value = empty), { immediate: true });
+  }
   const browser = useBrowserMatches(org);
 
   // An unknown answer counts as not empty, so a slow or failed check never shows the offer.
   const orgEmpty = computed(() => hasUserStream.value === true && noResources.value);
+  // Only an org that can be offered packs pays for the match; one whose data cannot be read still learns why.
+  const matchWanted = computed(() => active() && (orgEmpty.value || isUnknown.value));
+  const items = packs.map((pack) =>
+    useHomePack(org, pack, {
+      // An unfinished setup is said in any org, but only by a surface that has a line for it.
+      records: () => (surface === "offer" ? matchWanted.value : active()),
+      match: () => matchWanted.value,
+      recordOnly: surface === "section",
+    }),
+  );
   const anySetUp = computed(() => items.some((item) => item.view.value === "installed"));
   const offered = computed(() =>
     items.filter((item) => item.view.value === "offer" || item.view.value === "forbidden"),
@@ -182,10 +218,7 @@ export function useHomePacks(
   // Only a data check that settled with no answer reads as refused; a known answer is not no access.
   const noAccess = computed(
     () =>
-      items.length > 0 &&
-      items.every((item) => item.view.value === "forbidden") &&
-      !isFetching.value &&
-      hasUserStream.value === undefined,
+      items.length > 0 && items.every((item) => item.view.value === "forbidden") && isUnknown.value,
   );
   const askAdmin = computed(() => noAccess.value || (answered.value && !canCreate.value));
   const offerShown = computed(() => loading.value || showSection.value);
@@ -198,9 +231,11 @@ export function useHomePacks(
   );
   const labelShown = computed(() => offerShown.value || askAdmin.value || notices.value.length > 0);
 
-  // Saved only once every pack answered, so a failed read keeps the last good copy.
+  // Saved only once every pack was matched and answered, so a skipped, refused or failed check keeps the last good copy.
   const settled = computed(
     () =>
+      active() &&
+      orgEmpty.value &&
       !anyLoading.value &&
       items.every((item) => !item.flow.running.value && item.view.value !== "error"),
   );
@@ -216,7 +251,8 @@ export function useHomePacks(
   watch(
     builtIn,
     (state) => {
-      if (!state || !save) return;
+      // Rows read only some packs, and that subset must not replace the org's saved copy.
+      if (!state || surface === "rows") return;
       const { sources, installed, interrupted } = JSON.parse(state);
       browser.saveBuiltIn(sources, installed, interrupted);
     },

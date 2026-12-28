@@ -15,8 +15,8 @@
 
 import { afterEach, describe, expect, it, beforeEach, vi } from "vitest";
 import { flushPromises, mount, shallowMount } from "@vue/test-utils";
-import { computed, nextTick } from "vue";
-import { routerKey } from "vue-router";
+import { computed, nextTick, reactive } from "vue";
+import { routeLocationKey, routerKey } from "vue-router";
 import i18n from "@/locales";
 import OLockBadge from "@/lib/core/Badge/OLockBadge.vue";
 import Header from "@/components/Header.vue";
@@ -27,8 +27,6 @@ import { loadPackCatalog } from "@/composables/starterPacks/usePackCatalog";
 import starterPacksService from "@/services/starter_packs";
 import appStore from "@/stores";
 import catalog from "@/test/unit/fixtures/starterPacksCatalog.json";
-
-const MATCHES = "o2.starterPacks.browserMatches.test-org.me@x.io";
 
 const breakpoint = vi.hoisted(() => ({ lgUp: true }));
 vi.mock("@/composables/useBreakpoint", () => ({
@@ -77,38 +75,40 @@ describe("Header Component", () => {
     let load: ReturnType<typeof vi.spyOn>;
 
     beforeEach(() => {
-      window.localStorage.removeItem(MATCHES);
       window.sessionStorage.clear();
       appStore.commit("setUserInfo", { email: "me@x.io" });
       load = vi.spyOn(starterPacksService, "catalog").mockResolvedValue({ data: catalog } as never);
     });
     afterEach(() => {
-      window.localStorage.removeItem(MATCHES);
       appStore.commit("setUserInfo", {});
       load.mockRestore();
     });
 
-    it("asks for no catalog without a saved match copy", async () => {
-      const header = render();
-      await flushPromises();
-      expect(load).not.toHaveBeenCalled();
-      expect(chipOf(header)).toBe(false);
-    });
-
-    it("mounts the chip once another surface has asked for the org's catalog", async () => {
-      const header = render();
-      await loadPackCatalog("test-org");
-      await flushPromises();
-      expect(chipOf(header)).toBe(true);
-    });
-
-    it("asks for the catalog of an org with a saved match copy", async () => {
-      window.localStorage.setItem(MATCHES, "{}");
+    it("asks for the org's catalog with no saved match copy (C2)", async () => {
       await loadPackCatalog("elsewhere");
       load.mockClear();
       const header = render();
       await flushPromises();
       expect(load).toHaveBeenCalledWith("test-org");
+      expect(chipOf(header)).toBe(true);
+    });
+
+    it("stays hidden when the catalog fails, and tries again on the next route change (C9)", async () => {
+      await loadPackCatalog("elsewhere");
+      load.mockClear();
+      load.mockRejectedValue(new Error("down"));
+      const route = reactive({ path: "/", query: {} });
+      const header = createWrapper({
+        stubsOverrides: { StarterPackCatalogGate: false },
+        globalProvide: { [routeLocationKey as symbol]: route },
+      });
+      await flushPromises();
+      expect(chipOf(header)).toBe(false);
+      const before = load.mock.calls.length;
+      load.mockResolvedValue({ data: catalog } as never);
+      route.path = "/logs";
+      await flushPromises();
+      expect(load.mock.calls.length).toBeGreaterThan(before);
       expect(chipOf(header)).toBe(true);
     });
 

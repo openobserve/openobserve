@@ -19,6 +19,7 @@ import { useStore } from "vuex";
 import { useAlertLibrary } from "@/composables/alerts/useAlertLibrary";
 import { fileForInstall } from "@/components/alertLibrary/libraryTunables";
 import { useLibraryInstall } from "@/components/alertLibrary/useLibraryInstall";
+import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
 import { readQuery } from "@/composables/query/readQuery";
 import { alertDetailQuery, alertsByTagsQuery } from "@/services/alerts.queries";
 import { createFolderMutation, permittedFoldersQuery } from "@/services/common.queries";
@@ -65,6 +66,7 @@ import {
 import { planAdaptation } from "./packAdaptationPlan";
 import { alertItem, dashboardItems, locateStream, type MatchItem } from "./packMatch";
 import {
+  isLargeFamily,
   matchAlerts,
   readBindingSources,
   readCurrentColumns,
@@ -113,6 +115,14 @@ const foundById = async (id: string, read: () => Promise<unknown>): Promise<Foun
     if (isNotFound(error)) return null;
     throw error;
   }
+};
+
+const taggedAlert = (rows: any[], stream?: string): FoundItem | null => {
+  // The tag filter is a subset match, so the base alert must skip per-stream copies.
+  const row = rows.find(
+    ({ tags }) => !!stream || !(tags ?? []).some((tag: string) => tag.startsWith("stream:")),
+  );
+  return row ? { id: row.alert_id, folderId: row.folder_id } : null;
 };
 
 // The backend stores tags lowercased, and a filter on any other case matches nothing.
@@ -225,7 +235,7 @@ export function useStarterPacks(org: string) {
     // The last type read wins a shared name, so logs keeps winning as it did before traces was read.
     const types = ["traces", "metrics", "logs"];
     const lists = await Promise.all(
-      types.map((type) => readQuery(streamNameListQuery(org, type), true)),
+      types.map((type) => readQuery(streamNameListQuery(org, type), installing)),
     );
     const typeOf = new Map(
       lists.flatMap((rows, index) => rows.map((row) => [row.name, types[index]] as const)),
@@ -237,7 +247,7 @@ export function useStarterPacks(org: string) {
           const type = typeOf.get(name)!;
           // An install saves the fit, so a field that arrived since the preview must count.
           const columns = installing
-            ? await readSchemaColumns(org, type, name, true)
+            ? await readSchemaColumns(org, type, name, { force: true })
             : await readCurrentColumns(org, type, name);
           if (columns.length) schemas.set(name, new Set(columns));
         }),
@@ -349,11 +359,7 @@ export function useStarterPacks(org: string) {
         if (savedId) return { id: savedId, folderId: folderIdOf(items, "alerts") };
         const { copyOf, itemId, stream } = item;
         const tags = alertTags(pack.id, copyOf ?? itemId, stream);
-        // The tag filter is a subset match, so the base alert must skip per-stream copies.
-        const rows = (await readQuery(alertsByTagsQuery(org, tags), true)).filter(
-          (row) => !!stream || !(row.tags ?? []).some((tag: string) => tag.startsWith("stream:")),
-        );
-        return rows[0] ? { id: rows[0].alert_id, folderId: rows[0].folder_id } : null;
+        return taggedAlert(await readQuery(alertsByTagsQuery(org, tags), true), stream);
       },
       create: async () => {
         const entryId = item.copyOf ?? item.itemId;
@@ -445,12 +451,12 @@ export function useStarterPacks(org: string) {
   const readLibraryInstalls = async (
     pack: StarterPack,
     entries: Map<string, AlertLibraryEntry>,
+    readTagged: (tag: string) => Promise<any[]>,
   ): Promise<LibraryInstall[]> => {
     const groups = [...new Set(pack.alerts.flatMap((id) => entries.get(id)?.pack ?? []))];
     const perGroup = await Promise.all(
       groups.map(async (group) => {
-        const tags = [`pack:${group}`.toLowerCase()];
-        const rows = await readQuery(alertsByTagsQuery(org, tags), true).catch(() => []);
+        const rows = await readTagged(`pack:${group}`.toLowerCase()).catch(() => []);
         // A pack's own alert carries a `library:` tag, which the tag lookup already answers.
         const installed = rows.filter(
           (row) => !(row.tags ?? []).some((tag: string) => tag.startsWith("library:")),
@@ -469,12 +475,31 @@ export function useStarterPacks(org: string) {
     return perGroup.flat();
   };
 
+  /** A preview finds the pack's alerts in one read by its own tag; an install looks each one up as it goes. */
   const planItems = async (
     pack: StarterPack,
     entries: Map<string, AlertLibraryEntry>,
     items: PackRecordItem[],
+    previewing = false,
   ): Promise<PackRecordItem[]> => {
-    const installs = await readLibraryInstalls(pack, entries);
+    const reads = new Map<string, Promise<any[]>>();
+    const readTagged = (tag: string) => {
+      const read = reads.get(tag) ?? readQuery(alertsByTagsQuery(org, [tag]), true);
+      reads.set(tag, read);
+      return read;
+    };
+    const installs = await readLibraryInstalls(pack, entries, readTagged);
+    const lookup = async (item: PackRecordItem, planned: PackRecordItem[]) => {
+      if (!previewing || item.kind !== "alert") {
+        return adapterFor(pack, item, planned, new Map()).lookup();
+      }
+      const [packTag, ...own] = alertTags(pack.id, item.copyOf ?? item.itemId, item.stream);
+      const rows = await readTagged(packTag);
+      return taggedAlert(
+        rows.filter(({ tags }) => own.every((tag) => (tags ?? []).includes(tag))),
+        item.stream,
+      );
+    };
     // A per-stream copy is only the Library alert when both read the same stream.
     const fromLibrary = ({ kind, copyOf, itemId, stream }: PackRecordItem) =>
       kind === "alert"
@@ -484,8 +509,7 @@ export function useStarterPacks(org: string) {
         : undefined;
     const planned: PackRecordItem[] = [];
     for (const item of items) {
-      const found =
-        (await adapterFor(pack, item, planned, new Map()).lookup()) ?? fromLibrary(item);
+      const found = (await lookup(item, planned)) ?? fromLibrary(item);
       planned.push(found ? { ...item, ...found, status: "existing" } : item);
     }
     return planned;
@@ -542,8 +566,10 @@ export function useStarterPacks(org: string) {
     listed: AlertLibraryEntry[],
     loaded: Map<string, Record<string, any> | null>,
     choices?: PackChoices,
+    installing = false,
   ) => {
-    const streams = await readOrgStreams(org);
+    // Setup leaves out what this plan leaves out, so a stream that just arrived must be on its lists.
+    const streams = await readOrgStreams(org, installing, LIVE_STALE_TIME);
     const alerts = new Map<string, MatchItem>();
     await Promise.all(
       listed.map(async (entry) => {
@@ -567,6 +593,7 @@ export function useStarterPacks(org: string) {
       readers: {
         columns: async (type, name) => new Set(await readSchemaColumns(org, type, name)),
         values: (stream, fields, lastIngested) => readValues(stream, fields, "logs", lastIngested),
+        isLarge: (name) => isLargeFamily(org, "metrics", name),
       },
     });
     return { ...plan, alerts, flavours, unsupported, streams, titles: sources.titles };
@@ -586,7 +613,11 @@ export function useStarterPacks(org: string) {
   };
 
   /** The names, the plan and what is left out, read before anything is created. */
-  const previewPack = async (pack: StarterPack, choices?: PackChoices): Promise<PackPreview> => {
+  const previewPack = async (
+    pack: StarterPack,
+    choices?: PackChoices,
+    installing = false,
+  ): Promise<PackPreview> => {
     const { entries, offline } = await loadEntries(pack);
     const listed = pack.alerts.flatMap((id) => entries.get(id) ?? []);
     // A dashboard the gallery cannot serve is left out like a missing alert, not a failed preview.
@@ -595,7 +626,7 @@ export function useStarterPacks(org: string) {
         pack.dashboards.map(async ({ id, load }) => [id, await load().catch(() => null)] as const),
       ),
     );
-    const plan = await adaptationFor(pack, listed, loaded, choices);
+    const plan = await adaptationFor(pack, listed, loaded, choices, installing);
     const { repairs, bindings, flavours, alerts, unsupported, streams } = plan;
     const flavoured = listed.map((entry) => flavouredEntry(pack, entry, flavours[entry.id]));
     const verdicts = await matchAlerts(org, flavoured, streams, {
@@ -664,7 +695,7 @@ export function useStarterPacks(org: string) {
     const notIncluded: PackNotIncludedItem[] = [];
     const items: PackRecordItem[] = [];
     const reported = new Set<string>();
-    for (const item of await planItems(pack, entries, packItems(pack, copies))) {
+    for (const item of await planItems(pack, entries, packItems(pack, copies), true)) {
       const name = names[item.itemId] ?? item.itemId;
       const unfit =
         item.kind === "dashboard" && item.status !== "existing" && noFit.get(item.itemId);

@@ -136,7 +136,7 @@ vi.mock("@/components/starterPacks/StarterPackOffer.vue", async () => {
     __esModule: true,
     default: defineComponent({
       name: "StarterPackOffer",
-      props: { org: String, variant: String },
+      props: { org: String, variant: String, visible: Boolean },
       emits: ["digest"],
       setup(_props, { emit }) {
         emit("digest", packs.digest);
@@ -2208,6 +2208,15 @@ describe("AssistantShell starter packs", () => {
     store.createSession({
       origin: { entryKind: "empty_state", objectKind: "none", container: "sidebar" },
     });
+
+  it("tells the pack offer whether its host is on screen, which a page is by default (B1)", async () => {
+    const { wrapper } = mountPanel();
+    await flushPromises();
+    const offer = () => wrapper.getComponent({ name: "StarterPackOffer" });
+    expect(offer().props("visible")).toBe(true);
+    await wrapper.setProps({ onScreen: false });
+    expect(offer().props("visible")).toBe(false);
+  });
 
   it("offers packs between the greeting and the starters, with the pack question first", async () => {
     const { wrapper } = mountPanel();
