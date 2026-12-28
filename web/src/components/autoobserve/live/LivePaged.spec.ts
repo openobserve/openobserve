@@ -249,14 +249,22 @@ describe("LivePaged", () => {
     expect(w.emitted("open-incident")).toHaveLength(2);
   });
 
-  it("whatever is still happening leads, then priority, then newest", async () => {
+  it("whatever is still happening leads, then priority, then newest, each charting its drawer window", async () => {
+    const resolved = at(3, 2, { severity: "P1", status: "resolved" });
+    const { stream_type, stream_name, first_seen_at } = resolved.finding;
+    const back = (min: number) => first_seen_at + min * 60_000_000;
+    const member = (name: string, min: number) => ({
+      id: name,
+      title: "",
+      stream_type,
+      stream_name: name,
+      first_seen_at,
+      recovered_at: back(min),
+    });
+    // The lead came back first, so the row ends when the last stream did, as the drawer does.
+    resolved.members = [member(stream_name!, 30), member("b", 90)];
     api.mockResolvedValueOnce(
-      page([
-        at(0, 0.1),
-        at(4, 0.5, { severity: "P3" }),
-        at(1, 1, { severity: "P1" }),
-        at(3, 2, { severity: "P1", status: "resolved" }),
-      ]),
+      page([at(0, 0.1), at(4, 0.5, { severity: "P3" }), at(1, 1, { severity: "P1" }), resolved]),
     );
     const w = mountCard();
     await flushPromises();
@@ -267,6 +275,8 @@ describe("LivePaged", () => {
       "active",
       "resolved",
     ]);
+    const signal = rows(w)[3].findComponent({ name: "IssueSignal" });
+    expect(signal.props("endUs")).toBe(back(90));
   });
 
   it("the range picker filters what was read and lives in the URL", async () => {

@@ -15,11 +15,7 @@
 
 //! Cuts time-ordered row queries (`PartitionMode::ByTime`) into partitions, on the row cache grid.
 
-use config::{
-    get_config,
-    meta::sql::OrderBy,
-    utils::time::{now_micros, second_micros},
-};
+use config::{get_config, meta::sql::OrderBy, utils::time::now_micros};
 
 use crate::{
     cache::rows::RowsCacheKey, input::SearchInput, partition::sql_context::PartitionSqlContext,
@@ -93,9 +89,7 @@ pub(crate) async fn time_ordered_partitions(
     };
 
     // Ingestion takes rows this far in the past, and a cached cell must not miss them.
-    let limit = &get_config().limit;
-    let settle = second_micros(limit.cache_delay_secs).max(limit.ingest_allowed_upto_micro);
-    let cacheable_before = now_micros() - settle;
+    let cacheable_before = now_micros() - crate::cache::settle_micros();
     let parts = row_partitions(window, step, order, Some((&cached, cacheable_before)));
     let hits = parts
         .iter()
