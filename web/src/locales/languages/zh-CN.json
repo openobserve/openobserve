@@ -1504,6 +1504,7 @@
     "shareLink": "分享链接",
     "downloadTable": "下载当前页",
     "patternsPartialResult": "模式是基于所选时间范围的一部分生成的。",
+    "patternsVrlIgnored": "未应用 VRL 函数。模式基于原始日志构建。",
     "customRange": "自定义范围",
     "initialNumber": "初始数字",
     "range": "记录数",
@@ -1815,6 +1816,9 @@
     "histogramTitleWithScan": "显示 {start} 到 {end}，共 {total} 个事件，耗时 {took} 毫秒。（{scanLabel}：{scanSize}）",
     "recordsChip": "{start} 到 {end}，共 {total} 个事件",
     "recordsChipShort": "第 {start}–{end} 项，共 {total} 项",
+    "hiddenRowsChip": "{count} 行未显示 | {count} 行未显示",
+    "rowsDroppedByVrl": "VRL 函数丢弃了 {count} 行。如需整页数据，请改在 SQL WHERE 中过滤。 | VRL 函数丢弃了 {count} 行。如需整页数据，请改在 SQL WHERE 中过滤。",
+    "rowsAllNull": "{count} 行只有 NULL 值。 | {count} 行只有 NULL 值。",
     "tookChip": "{took} 毫秒",
     "scanSize": "扫描大小",
     "deltaScanSize": "增量扫描大小",
@@ -23318,7 +23322,8 @@
     "vrlEmptyPage": {
       "title": "此页没有剩余的行",
       "description": "VRL 函数丢弃了此页的所有行。其他页可能仍有数据。",
-      "singlePageDescription": "VRL 函数丢弃了此页的所有行。"
+      "singlePageDescription": "VRL 函数丢弃了此页的所有行。",
+      "allNullDescription": "此页的所有行都只有 NULL 值。"
     },
     "chunkedContent": {
       "loadMore": "加载更多（{loaded}KB / {total}KB）",

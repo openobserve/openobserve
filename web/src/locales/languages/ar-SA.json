@@ -1504,6 +1504,7 @@
     "shareLink": "مشاركة رابط",
     "downloadTable": "تنزيل الصفحة الحالية",
     "patternsPartialResult": "تم بناء الأنماط من جزء من النطاق الزمني المحدد.",
+    "patternsVrlIgnored": "لا يتم تطبيق دالة VRL. تُبنى الأنماط من السجلات الأصلية.",
     "customRange": "تنزيل النتائج لنطاق مخصص",
     "initialNumber": "الرقم الأولي",
     "range": "لا عدد من السجلات",
@@ -1815,6 +1816,9 @@
     "histogramTitleWithScan": "عرض الأحداث من {start} إلى {end} من أصل {total} خلال {took} مللي ثانية. ({scanLabel}: {scanSize})",
     "recordsChip": "الأحداث من {start} إلى {end} من أصل {total}",
     "recordsChipShort": "{start}–{end} من {total}",
+    "hiddenRowsChip": "{count} صف غير معروض | صفوف غير معروضة ({count})",
+    "rowsDroppedByVrl": "أسقطت دالة VRL {count} صف. للحصول على صفحات كاملة، استخدم التصفية في SQL WHERE بدلاً من ذلك. | أسقطت دالة VRL بعض الصفوف ({count}). للحصول على صفحات كاملة، استخدم التصفية في SQL WHERE بدلاً من ذلك.",
+    "rowsAllNull": "{count} صف يحتوي على قيم NULL فقط. | صفوف تحتوي على قيم NULL فقط ({count}).",
     "tookChip": "{took} مللي ثانية",
     "scanSize": "حجم المسح",
     "deltaScanSize": "حجم دلتا سكان",
@@ -23318,7 +23322,8 @@
     "vrlEmptyPage": {
       "title": "لم تتبقَّ أي صفوف في هذه الصفحة",
       "description": "أسقطت دالة VRL جميع الصفوف في هذه الصفحة. قد تحتوي الصفحات الأخرى على صفوف.",
-      "singlePageDescription": "أسقطت دالة VRL جميع الصفوف في هذه الصفحة."
+      "singlePageDescription": "أسقطت دالة VRL جميع الصفوف في هذه الصفحة.",
+      "allNullDescription": "جميع الصفوف في هذه الصفحة تحتوي على قيم NULL فقط."
     },
     "chunkedContent": {
       "loadMore": "تحميل المزيد ({loaded}KB / {total}KB)",

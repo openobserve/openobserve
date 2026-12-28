@@ -1504,6 +1504,7 @@
     "shareLink": "Compartir enlace",
     "downloadTable": "Descargar página actual",
     "patternsPartialResult": "Los patrones se generaron a partir de parte del intervalo de tiempo seleccionado.",
+    "patternsVrlIgnored": "La función VRL no se aplica. Los patrones se construyen a partir de los logs originales.",
     "customRange": "Descargar resultados de un rango personalizado",
     "initialNumber": "Número inicial",
     "range": "Número de registros",
@@ -1815,6 +1816,9 @@
     "histogramTitleWithScan": "Mostrando {start} a {end} de {total} eventos en {took} ms. ({scanLabel}: {scanSize})",
     "recordsChip": "{start} a {end} de {total} eventos",
     "recordsChipShort": "{start}–{end} de {total}",
+    "hiddenRowsChip": "{count} fila no mostrada | {count} filas no mostradas",
+    "rowsDroppedByVrl": "La función VRL descartó {count} fila. Para obtener páginas completas, filtre en el WHERE de SQL. | La función VRL descartó {count} filas. Para obtener páginas completas, filtre en el WHERE de SQL.",
+    "rowsAllNull": "{count} fila solo tenía valores NULL. | {count} filas solo tenían valores NULL.",
     "tookChip": "{took} ms",
     "scanSize": "Tamaño de escaneo",
     "deltaScanSize": "Tamaño de escaneo delta",
@@ -23318,7 +23322,8 @@
     "vrlEmptyPage": {
       "title": "No quedan filas en esta página",
       "description": "La función VRL descartó todas las filas de esta página. Es posible que otras páginas aún tengan filas.",
-      "singlePageDescription": "La función VRL descartó todas las filas de esta página."
+      "singlePageDescription": "La función VRL descartó todas las filas de esta página.",
+      "allNullDescription": "Todas las filas de esta página solo tenían valores NULL."
     },
     "chunkedContent": {
       "loadMore": "Cargar más ({loaded}KB / {total}KB)",

@@ -1504,6 +1504,7 @@
     "shareLink": "Partilhar link",
     "downloadTable": "Transferir página atual",
     "patternsPartialResult": "Os padrões foram criados a partir de parte do intervalo de tempo selecionado.",
+    "patternsVrlIgnored": "A função VRL não é aplicada. Os padrões são criados a partir dos logs originais.",
     "customRange": "Transferir resultados de um intervalo personalizado",
     "initialNumber": "Número inicial",
     "range": "Nº de registos",
@@ -1815,6 +1816,9 @@
     "histogramTitleWithScan": "A mostrar {start} a {end} de {total} eventos em {took} ms. ({scanLabel}: {scanSize})",
     "recordsChip": "{start} a {end} de {total} eventos",
     "recordsChipShort": "{start}–{end} de {total}",
+    "hiddenRowsChip": "{count} linha não mostrada | {count} linhas não mostradas",
+    "rowsDroppedByVrl": "A função VRL descartou {count} linha. Para obter páginas completas, filtre antes no WHERE do SQL. | A função VRL descartou {count} linhas. Para obter páginas completas, filtre antes no WHERE do SQL.",
+    "rowsAllNull": "{count} linha tinha apenas valores NULL. | {count} linhas tinham apenas valores NULL.",
     "tookChip": "{took} ms",
     "scanSize": "Tamanho da análise",
     "deltaScanSize": "Tamanho da análise delta",
@@ -23318,7 +23322,8 @@
     "vrlEmptyPage": {
       "title": "Não restam linhas nesta página",
       "description": "A função VRL descartou todas as linhas desta página. Outras páginas podem ainda ter linhas.",
-      "singlePageDescription": "A função VRL descartou todas as linhas desta página."
+      "singlePageDescription": "A função VRL descartou todas as linhas desta página.",
+      "allNullDescription": "Todas as linhas desta página tinham apenas valores NULL."
     },
     "chunkedContent": {
       "loadMore": "Carregar mais ({loaded}KB / {total}KB)",

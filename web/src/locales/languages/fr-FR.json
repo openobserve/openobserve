@@ -1504,6 +1504,7 @@
     "shareLink": "Partager le lien",
     "downloadTable": "Télécharger la page actuelle",
     "patternsPartialResult": "Les motifs ont été générés à partir d'une partie de la plage temporelle sélectionnée.",
+    "patternsVrlIgnored": "La fonction VRL n'est pas appliquée. Les motifs sont construits à partir des logs d'origine.",
     "customRange": "Télécharger les résultats pour une plage personnalisée",
     "initialNumber": "Numéro de départ",
     "range": "Nombre d'enregistrements",
@@ -1815,6 +1816,9 @@
     "histogramTitleWithScan": "Affichage de {start} à {end} sur {total} événements en {took} ms. ({scanLabel} : {scanSize})",
     "recordsChip": "{start} à {end} sur {total} événements",
     "recordsChipShort": "{start}–{end} sur {total}",
+    "hiddenRowsChip": "{count} ligne non affichée | {count} lignes non affichées",
+    "rowsDroppedByVrl": "La fonction VRL a supprimé {count} ligne. Pour obtenir des pages complètes, filtrez plutôt dans le WHERE SQL. | La fonction VRL a supprimé {count} lignes. Pour obtenir des pages complètes, filtrez plutôt dans le WHERE SQL.",
+    "rowsAllNull": "{count} ligne ne contenait que des valeurs NULL. | {count} lignes ne contenaient que des valeurs NULL.",
     "tookChip": "{took} ms",
     "scanSize": "Taille de scan",
     "deltaScanSize": "Taille de scan delta",
@@ -23318,7 +23322,8 @@
     "vrlEmptyPage": {
       "title": "Aucune ligne restante sur cette page",
       "description": "La fonction VRL a supprimé toutes les lignes de cette page. D'autres pages peuvent encore contenir des lignes.",
-      "singlePageDescription": "La fonction VRL a supprimé toutes les lignes de cette page."
+      "singlePageDescription": "La fonction VRL a supprimé toutes les lignes de cette page.",
+      "allNullDescription": "Toutes les lignes de cette page ne contenaient que des valeurs NULL."
     },
     "chunkedContent": {
       "loadMore": "Charger plus ({loaded} Ko / {total} Ko)",

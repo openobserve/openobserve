@@ -1504,6 +1504,7 @@
     "shareLink": "Link delen",
     "downloadTable": "Huidige pagina downloaden",
     "patternsPartialResult": "Patronen zijn opgebouwd uit een deel van het geselecteerde tijdsbereik.",
+    "patternsVrlIgnored": "De VRL-functie wordt niet toegepast. Patronen worden opgebouwd uit de oorspronkelijke logs.",
     "customRange": "Resultaten voor aangepast bereik downloaden",
     "initialNumber": "Initieel nummer",
     "range": "Aantal records",
@@ -1815,6 +1816,9 @@
     "histogramTitleWithScan": "Toont {start} tot {end} van {total} gebeurtenissen in {took} ms. ({scanLabel}: {scanSize})",
     "recordsChip": "{start} tot {end} van {total} gebeurtenissen",
     "recordsChipShort": "{start}–{end} van {total}",
+    "hiddenRowsChip": "{count} rij niet getoond | {count} rijen niet getoond",
+    "rowsDroppedByVrl": "De VRL-functie heeft {count} rij verwijderd. Filter in plaats daarvan in de SQL WHERE om volledige pagina's te krijgen. | De VRL-functie heeft {count} rijen verwijderd. Filter in plaats daarvan in de SQL WHERE om volledige pagina's te krijgen.",
+    "rowsAllNull": "{count} rij had alleen NULL-waarden. | {count} rijen hadden alleen NULL-waarden.",
     "tookChip": "{took} ms",
     "scanSize": "Scangrootte",
     "deltaScanSize": "Delta-scangrootte",
@@ -23318,7 +23322,8 @@
     "vrlEmptyPage": {
       "title": "Geen rijen over op deze pagina",
       "description": "De VRL-functie heeft alle rijen op deze pagina verwijderd. Andere pagina's kunnen nog rijen bevatten.",
-      "singlePageDescription": "De VRL-functie heeft alle rijen op deze pagina verwijderd."
+      "singlePageDescription": "De VRL-functie heeft alle rijen op deze pagina verwijderd.",
+      "allNullDescription": "Alle rijen op deze pagina hadden alleen NULL-waarden."
     },
     "chunkedContent": {
       "loadMore": "Meer laden ({loaded}KB / {total}KB)",

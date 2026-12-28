@@ -17,6 +17,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { useSearchResponseHandler } from "./useSearchResponseHandler";
 import { logsUtils } from "./logsUtils";
 import useNotifications from "@/composables/useNotifications";
+import { b64EncodeUnicode } from "@/utils/formatters";
 
 // Create a shared mock state
 const createMockState = () => ({
@@ -697,7 +698,7 @@ describe("useSearchResponseHandler", () => {
         type: "search",
         traceId: "trace-2",
         isPagination: false,
-        queryReq: { query: { from: 0, size: 100 } },
+        queryReq: { query: { from: 0, size: 100, query_fn: b64EncodeUnicode(".a = 1") } },
       };
 
       const response = {
@@ -726,6 +727,7 @@ describe("useSearchResponseHandler", () => {
       expect(mockState.searchObj.data.queryResults).toMatchObject({
         fetched_rows: 100,
         null_rows: 4,
+        dropped_rows: 94,
       });
       expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(true);
 
@@ -735,6 +737,15 @@ describe("useSearchResponseHandler", () => {
       responseHandler.handleSearchResponse(payload as any, response as any);
       expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(false);
       expect(mockState.searchObj.data.resultGrid.currentPage).toBe(1);
+
+      // An array VRL builds its own rows, so the missing ones were not all dropped.
+      payload.traceId = "trace-array-vrl";
+      payload.queryReq.query.query_fn = b64EncodeUnicode("# Result Array #\n.");
+      responseHandler.handleSearchResponse(payload as any, response as any);
+      expect(mockState.searchObj.data.queryResults).toMatchObject({
+        null_rows: 2,
+        dropped_rows: 0,
+      });
     });
 
     it("replaces the rows for each streaming aggs partition and joins its chunks", () => {

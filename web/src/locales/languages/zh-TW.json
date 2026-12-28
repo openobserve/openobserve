@@ -1504,6 +1504,7 @@
     "shareLink": "分享連結",
     "downloadTable": "下載目前頁面",
     "patternsPartialResult": "模式是依據所選時間範圍的一部分建立。",
+    "patternsVrlIgnored": "未套用 VRL 函式。模式是從原始日誌建置的。",
     "customRange": "下載自訂範圍的結果",
     "initialNumber": "起始編號",
     "range": "記錄數",
@@ -1815,6 +1816,9 @@
     "histogramTitleWithScan": "顯示第 {start} 到 {end} 個事件，共 {total} 個，耗時 {took} 毫秒。（{scanLabel}: {scanSize}）",
     "recordsChip": "{start} 到 {end}，共 {total} 個事件",
     "recordsChipShort": "{start}–{end}，共 {total}",
+    "hiddenRowsChip": "{count} 列未顯示 | {count} 列未顯示",
+    "rowsDroppedByVrl": "VRL 函式捨棄了 {count} 列。如需完整頁面，請改在 SQL WHERE 中篩選。 | VRL 函式捨棄了 {count} 列。如需完整頁面，請改在 SQL WHERE 中篩選。",
+    "rowsAllNull": "{count} 列只有 NULL 值。 | {count} 列只有 NULL 值。",
     "tookChip": "{took} 毫秒",
     "scanSize": "掃描大小",
     "deltaScanSize": "掃描大小差異",
@@ -23313,7 +23317,8 @@
     "vrlEmptyPage": {
       "title": "此頁沒有剩餘的資料列",
       "description": "VRL 函式捨棄了此頁的所有資料列。其他頁面可能仍有資料。",
-      "singlePageDescription": "VRL 函式捨棄了此頁的所有資料列。"
+      "singlePageDescription": "VRL 函式捨棄了此頁的所有資料列。",
+      "allNullDescription": "此頁的所有資料列都只有 NULL 值。"
     },
     "chunkedContent": {
       "loadMore": "載入更多（{loaded}KB / {total}KB）",

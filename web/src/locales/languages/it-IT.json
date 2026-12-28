@@ -1504,6 +1504,7 @@
     "shareLink": "Condividi link",
     "downloadTable": "Scarica pagina corrente",
     "patternsPartialResult": "I pattern sono stati creati da una parte dell'intervallo di tempo selezionato.",
+    "patternsVrlIgnored": "La funzione VRL non viene applicata. I pattern vengono creati dai log originali.",
     "customRange": "Scarica i risultati per un intervallo personalizzato",
     "initialNumber": "Numero iniziale",
     "range": "Numero di record",
@@ -1815,6 +1816,9 @@
     "histogramTitleWithScan": "Mostrando {start} a {end} di {total} eventi in {took} ms. ({scanLabel}: {scanSize})",
     "recordsChip": "{start} a {end} di {total} eventi",
     "recordsChipShort": "{start}–{end} di {total}",
+    "hiddenRowsChip": "{count} riga non mostrata | {count} righe non mostrate",
+    "rowsDroppedByVrl": "La funzione VRL ha scartato {count} riga. Per ottenere pagine complete, filtra invece nel WHERE SQL. | La funzione VRL ha scartato {count} righe. Per ottenere pagine complete, filtra invece nel WHERE SQL.",
+    "rowsAllNull": "{count} riga conteneva solo valori NULL. | {count} righe contenevano solo valori NULL.",
     "tookChip": "{took} ms",
     "scanSize": "Dimensione scansione",
     "deltaScanSize": "Dimensione scansione delta",
@@ -23318,7 +23322,8 @@
     "vrlEmptyPage": {
       "title": "Nessuna riga rimasta in questa pagina",
       "description": "La funzione VRL ha scartato tutte le righe di questa pagina. Altre pagine potrebbero contenere ancora righe.",
-      "singlePageDescription": "La funzione VRL ha scartato tutte le righe di questa pagina."
+      "singlePageDescription": "La funzione VRL ha scartato tutte le righe di questa pagina.",
+      "allNullDescription": "Tutte le righe di questa pagina contenevano solo valori NULL."
     },
     "chunkedContent": {
       "loadMore": "Carica altro ({loaded}KB / {total}KB)",

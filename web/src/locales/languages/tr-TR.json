@@ -1504,6 +1504,7 @@
     "shareLink": "Bağlantıyı Paylaş",
     "downloadTable": "Mevcut sayfayı indir",
     "patternsPartialResult": "Desenler, seçilen zaman aralığının bir kısmından oluşturuldu.",
+    "patternsVrlIgnored": "VRL fonksiyonu uygulanmıyor. Desenler orijinal günlüklerden oluşturulur.",
     "customRange": "Özel aralık için sonuçları indir",
     "initialNumber": "İlk Numara",
     "range": "Kayıt Sayısı",
@@ -1815,6 +1816,9 @@
     "histogramTitleWithScan": "{start} - {end} / {total} olay, {took} ms içinde gösteriliyor. ({scanLabel}: {scanSize})",
     "recordsChip": "{start} - {end} / {total} olay",
     "recordsChipShort": "{start}–{end} / {total}",
+    "hiddenRowsChip": "{count} satır gösterilmiyor | {count} satır gösterilmiyor",
+    "rowsDroppedByVrl": "VRL fonksiyonu {count} satırı çıkardı. Tam sayfalar almak için bunun yerine SQL WHERE içinde filtreleyin. | VRL fonksiyonu {count} satırı çıkardı. Tam sayfalar almak için bunun yerine SQL WHERE içinde filtreleyin.",
+    "rowsAllNull": "{count} satırda yalnızca NULL değerleri vardı. | {count} satırda yalnızca NULL değerleri vardı.",
     "tookChip": "{took} ms",
     "scanSize": "Tarama Boyutu",
     "deltaScanSize": "Delta Tarama Boyutu",
@@ -23318,7 +23322,8 @@
     "vrlEmptyPage": {
       "title": "Bu sayfada satır kalmadı",
       "description": "VRL fonksiyonu bu sayfadaki tüm satırları çıkardı. Diğer sayfalarda hâlâ satır olabilir.",
-      "singlePageDescription": "VRL fonksiyonu bu sayfadaki tüm satırları çıkardı."
+      "singlePageDescription": "VRL fonksiyonu bu sayfadaki tüm satırları çıkardı.",
+      "allNullDescription": "Bu sayfadaki tüm satırlarda yalnızca NULL değerleri vardı."
     },
     "chunkedContent": {
       "loadMore": "Daha fazla yükle ({loaded}KB / {total}KB)",
