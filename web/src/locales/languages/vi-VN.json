@@ -21507,7 +21507,10 @@
           "dimensionNotCounted": "Không được tính",
           "dimensionNotCountedHint": "Bộ chấm điểm này không có chính sách so sánh trong Cấu hình Điểm của nó, vì vậy các giá trị của nó được báo cáo nhưng không bao giờ được đánh giá là cải thiện hay suy giảm — và nó không thể ảnh hưởng đến kết quả. Hãy cung cấp cho nó một hướng và một ngưỡng để nó được tính.",
           "dimensionNoneCompared": "Không có gì được so sánh",
-          "dimensionNoneComparedHint": "Không có hàng nào được đo ở cả hai phía. Một hàng chỉ chạy trong một thử nghiệm thì không có điểm xuất phát để so sánh, nên nó không được tính theo bất kỳ hướng nào."
+          "dimensionNoneComparedHint": "Không có hàng nào được đo ở cả hai phía. Một hàng chỉ chạy trong một thử nghiệm thì không có điểm xuất phát để so sánh, nên nó không được tính theo bất kỳ hướng nào.",
+          "noHealthyThreshold": "Không điểm nào trong số này có ngưỡng khỏe mạnh, nên không hàng nào có thể được đánh giá là giảm sút hay cải thiện.",
+          "noHealthyThresholdDescription": "Ngưỡng áp dụng cho các điểm được ghi theo phiên bản cấu hình điểm có ngưỡng đó, vì vậy hãy chạy lại các thử nghiệm sau khi đặt ngưỡng.",
+          "noHealthyThresholdAction": "Đặt ngưỡng khỏe mạnh"
         },
         "rowDrawer": {
           "fallbackTitle": "Hàng so sánh",

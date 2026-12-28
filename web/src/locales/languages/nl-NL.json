@@ -21507,7 +21507,10 @@
           "dimensionNotCounted": "Niet meegeteld",
           "dimensionNotCountedHint": "Deze scorer heeft geen vergelijkingsbeleid in zijn Score Config, dus de waarden worden gerapporteerd maar nooit beoordeeld als verbeterd of verslechterd — en het kan de uitkomst niet beïnvloeden. Geef het een richting en een drempelwaarde om het mee te laten tellen.",
           "dimensionNoneCompared": "Niets vergeleken",
-          "dimensionNoneComparedHint": "Geen enkele rij is aan beide zijden gemeten. Een rij die in slechts één experiment liep, heeft niets om van te vertrekken en telt dus voor geen enkele richting mee."
+          "dimensionNoneComparedHint": "Geen enkele rij is aan beide zijden gemeten. Een rij die in slechts één experiment liep, heeft niets om van te vertrekken en telt dus voor geen enkele richting mee.",
+          "noHealthyThreshold": "Geen van deze scores heeft een gezonde drempel, dus geen enkele rij kan als verslechterd of verbeterd worden beoordeeld.",
+          "noHealthyThresholdDescription": "Een drempel geldt voor scores die zijn vastgelegd met de scoreconfiguratieversie die hem bevat, dus voer de experimenten opnieuw uit nadat je er een hebt ingesteld.",
+          "noHealthyThresholdAction": "Gezonde drempel instellen"
         },
         "rowDrawer": {
           "fallbackTitle": "Vergelijkingsrij",

@@ -21507,7 +21507,10 @@
           "dimensionNotCounted": "Sayılmadı",
           "dimensionNotCountedHint": "Bu puanlayıcının Skor Yapılandırmasında karşılaştırma politikası yoktur, bu nedenle değerleri raporlanır ancak asla iyileşti veya geriledi olarak değerlendirilmez — ve sonucu etkileyemez. Sayılması için ona bir yön ve bir eşik değeri verin.",
           "dimensionNoneCompared": "Hiçbir şey karşılaştırılmadı",
-          "dimensionNoneComparedHint": "Her iki tarafta da ölçülen satır yok. Yalnızca bir deneyde çalışan bir satırın karşılaştırma tabanı yoktur, bu nedenle hiçbir yöne katkı sayılmaz."
+          "dimensionNoneComparedHint": "Her iki tarafta da ölçülen satır yok. Yalnızca bir deneyde çalışan bir satırın karşılaştırma tabanı yoktur, bu nedenle hiçbir yöne katkı sayılmaz.",
+          "noHealthyThreshold": "Bu skorların hiçbirinin sağlıklı eşiği yok, bu yüzden hiçbir satır gerilemiş veya iyileşmiş olarak değerlendirilemez.",
+          "noHealthyThresholdDescription": "Eşik, onu içeren skor yapılandırması sürümüyle kaydedilen skorlara uygulanır; bu yüzden eşiği ayarladıktan sonra deneyleri yeniden çalıştırın.",
+          "noHealthyThresholdAction": "Sağlıklı eşik belirle"
         },
         "rowDrawer": {
           "fallbackTitle": "Karşılaştırma satırı",

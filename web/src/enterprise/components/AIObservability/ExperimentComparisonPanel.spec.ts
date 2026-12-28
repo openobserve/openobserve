@@ -151,6 +151,10 @@ const stubs = {
     stubs: {
       OIcon: true,
       OButton: { template: "<button @click=\"$emit('click')\"><slot /></button>" },
+      ExperimentNoHealthyThresholdNotice: {
+        props: ["scoreConfigIds"],
+        template: '<div data-test="no-healthy-threshold" :data-ids="scoreConfigIds.join(\',\')" />',
+      },
       OTooltip: {
         props: ["content"],
         template: '<span data-test="tooltip" :data-content="content"><slot /></span>',
@@ -381,6 +385,33 @@ describe("ExperimentComparisonPanel", () => {
     expect(
       header.find('[data-test="ai-experiment-dim-regressed-score:tone:score-quality:1"]').exists(),
     ).toBe(false);
+  });
+
+  it("says no score has a healthy threshold instead of leaving every row silently uncompared", () => {
+    const noThreshold = (name: string) => ({
+      ...comparison.dimensions[0],
+      id: `score:${name}`,
+      name,
+      scoreConfigId: `score-${name}`,
+      scoreConfigName: name,
+      gating: false,
+      canAffectOutcome: false,
+    });
+    const wrapper = mountPanel({
+      outcomeDimensions: [],
+      counts: { ...comparison.counts, regressed: 0, improved: 0, unchanged: 0, inconclusive: 3 },
+      dimensions: [noThreshold("recall"), comparison.dimensions[1], noThreshold("cache_tokens")],
+    });
+
+    expect(wrapper.get('[data-test="no-healthy-threshold"]').attributes("data-ids")).toBe(
+      "score-recall,score-cache_tokens",
+    );
+  });
+
+  it("leaves an empty selection to the user when a score could decide the outcome", () => {
+    const wrapper = mountPanel({ outcomeDimensions: [] });
+
+    expect(wrapper.find('[data-test="no-healthy-threshold"]').exists()).toBe(false);
   });
 
   it("offers fixed threshold steps and asks the page to reload on a change", async () => {

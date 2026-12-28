@@ -21507,7 +21507,10 @@
           "dimensionNotCounted": "집계되지 않음",
           "dimensionNotCountedHint": "이 스코어러에는 Score Config에 비교 정책이 없으므로 값은 보고되지만 개선 또는 저하로 판정되지 않으며 결과에 영향을 미칠 수 없습니다. 집계에 포함하려면 방향과 임계값을 설정하세요.",
           "dimensionNoneCompared": "비교된 항목 없음",
-          "dimensionNoneComparedHint": "양쪽 모두에서 측정된 행이 없습니다. 한 실험에서만 실행된 행은 이동할 기준이 없으므로 어느 방향으로도 집계되지 않습니다."
+          "dimensionNoneComparedHint": "양쪽 모두에서 측정된 행이 없습니다. 한 실험에서만 실행된 행은 이동할 기준이 없으므로 어느 방향으로도 집계되지 않습니다.",
+          "noHealthyThreshold": "이 점수들에는 정상 임계값이 없어 어떤 행도 악화 또는 개선으로 판정할 수 없습니다.",
+          "noHealthyThresholdDescription": "임계값은 해당 임계값이 있는 점수 구성 버전으로 기록된 점수에 적용되므로, 설정한 후 실험을 다시 실행하세요.",
+          "noHealthyThresholdAction": "정상 임계값 설정"
         },
         "rowDrawer": {
           "fallbackTitle": "비교 행",

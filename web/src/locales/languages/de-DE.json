@@ -21507,7 +21507,10 @@
           "dimensionNotCounted": "Nicht gezählt",
           "dimensionNotCountedHint": "Dieser Scorer hat keine Vergleichsrichtlinie in seiner Score-Konfiguration, daher werden seine Werte gemeldet, aber nie als verbessert oder verschlechtert bewertet – und er kann das Ergebnis nicht beeinflussen. Geben Sie ihm eine Richtung und einen Schwellenwert, damit er gezählt wird.",
           "dimensionNoneCompared": "Nichts verglichen",
-          "dimensionNoneComparedHint": "Keine Zeile wurde auf beiden Seiten gemessen. Eine Zeile, die nur in einem Experiment lief, hat keine Bezugsbasis und zählt daher in keine Richtung."
+          "dimensionNoneComparedHint": "Keine Zeile wurde auf beiden Seiten gemessen. Eine Zeile, die nur in einem Experiment lief, hat keine Bezugsbasis und zählt daher in keine Richtung.",
+          "noHealthyThreshold": "Keiner dieser Scores hat einen Gesundheitsschwellenwert, daher kann keine Zeile als verschlechtert oder verbessert bewertet werden.",
+          "noHealthyThresholdDescription": "Ein Schwellenwert gilt für Scores, die mit der Score-Config-Version erfasst wurden, die ihn enthält. Führen Sie die Experimente daher erneut aus, nachdem Sie ihn gesetzt haben.",
+          "noHealthyThresholdAction": "Gesundheitsschwellenwert festlegen"
         },
         "rowDrawer": {
           "fallbackTitle": "Vergleichszeile",

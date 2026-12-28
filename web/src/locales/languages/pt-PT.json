@@ -21507,7 +21507,10 @@
           "dimensionNotCounted": "Não contado",
           "dimensionNotCountedHint": "Este avaliador não tem política de comparação na sua Configuração de Pontuação, pelo que os seus valores são reportados, mas nunca julgados como melhorados ou regredidos — e não pode afetar o resultado. Dê-lhe uma direção e um limite para que seja contabilizado.",
           "dimensionNoneCompared": "Nada comparado",
-          "dimensionNoneComparedHint": "Nenhuma linha foi medida em ambos os lados. Uma linha que foi executada em apenas um experimento não tem de onde partir, pelo que não conta para nenhuma direção."
+          "dimensionNoneComparedHint": "Nenhuma linha foi medida em ambos os lados. Uma linha que foi executada em apenas um experimento não tem de onde partir, pelo que não conta para nenhuma direção.",
+          "noHealthyThreshold": "Nenhuma destas pontuações tem um limiar saudável, por isso nenhuma linha pode ser considerada como regredida ou melhorada.",
+          "noHealthyThresholdDescription": "Um limiar aplica-se às pontuações registadas com a versão da configuração de pontuação que o contém, por isso execute novamente as experiências depois de o definir.",
+          "noHealthyThresholdAction": "Definir um limiar saudável"
         },
         "rowDrawer": {
           "fallbackTitle": "Linha da comparação",

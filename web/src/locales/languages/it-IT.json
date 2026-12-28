@@ -21507,7 +21507,10 @@
           "dimensionNotCounted": "Non conteggiata",
           "dimensionNotCountedHint": "Questo valutatore non ha un criterio di confronto nella sua configurazione del punteggio. I suoi valori vengono riportati ma non vengono mai giudicati come migliorati o peggiorati, e non può influenzare l'esito. Fornisci una direzione e una soglia per farlo conteggiare.",
           "dimensionNoneCompared": "Nessun confronto",
-          "dimensionNoneComparedHint": "Nessuna riga è stata misurata su entrambi i lati. Una riga eseguita in un solo esperimento non ha un valore di partenza, quindi non viene conteggiata in nessuna direzione."
+          "dimensionNoneComparedHint": "Nessuna riga è stata misurata su entrambi i lati. Una riga eseguita in un solo esperimento non ha un valore di partenza, quindi non viene conteggiata in nessuna direzione.",
+          "noHealthyThreshold": "Nessuno di questi punteggi ha una soglia di salute, quindi nessuna riga può essere giudicata peggiorata o migliorata.",
+          "noHealthyThresholdDescription": "Una soglia si applica ai punteggi registrati con la versione della configurazione del punteggio che la contiene, quindi riesegui gli esperimenti dopo averla impostata.",
+          "noHealthyThresholdAction": "Imposta una soglia di salute"
         },
         "rowDrawer": {
           "fallbackTitle": "Riga di confronto",
