@@ -2451,7 +2451,7 @@ pub async fn drain_status() -> Response {
     let mut pending = ingester::PendingData::default();
     if LOCAL_NODE.is_ingester() {
         #[cfg(feature = "enterprise")]
-        let buffers = openobserve_core::pipeline::batch_execution::count_buffers_with_rows().await;
+        let buffers = openobserve_core::pipeline::batch_execution::count_non_empty_buffers().await;
         #[cfg(not(feature = "enterprise"))]
         let buffers = 0;
         pending = match ingester::pending_data().await {

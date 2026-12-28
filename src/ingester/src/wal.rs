@@ -326,7 +326,7 @@ pub(crate) async fn wal_scan_files(
 }
 
 /// Counts the `.wal` files with rows; a writer without rows keeps an empty one open.
-pub(crate) async fn count_files_with_rows(dir: &str) -> Result<usize> {
+pub(crate) async fn count_non_empty_files(dir: &str) -> Result<usize> {
     let files = wal_scan_files(dir, "wal").await?;
     tokio::task::spawn_blocking(move || files.iter().filter(|f| has_rows(f)).count())
         .await
@@ -438,10 +438,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_count_files_with_rows_skips_empty_files() {
+    async fn test_count_non_empty_files() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("remote_stream_wal");
-        let count = || count_files_with_rows(root.to_str().unwrap());
+        let count = || count_non_empty_files(root.to_str().unwrap());
         assert_eq!(count().await.unwrap(), 0, "no pipeline has written yet");
 
         let path = wal::build_file_path(root.join("logs"), "default", "pipeline", "1_1".into());

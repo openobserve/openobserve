@@ -200,11 +200,11 @@ pub async fn pending_data() -> errors::Result<PendingData> {
     let replaying = usize::from(!wal_replay_done());
     let parquet_dir = PathBuf::from(&cfg.common.data_wal_dir).join("files");
     Ok(PendingData {
-        pending_memtables: writer::count_memtables_with_rows().await,
+        pending_memtables: writer::count_non_empty_memtables().await,
         pending_immutables: replaying + immutable::IMMUTABLES.read().await.len(),
         pending_parquet_files: wal::wal_scan_files(parquet_dir, "parquet").await?.len(),
         pending_pack_segments: get_segment_index_stats().await.1,
-        pending_remote_files: wal::count_files_with_rows(&cfg.pipeline.remote_stream_wal_dir)
+        pending_remote_files: wal::count_non_empty_files(&cfg.pipeline.remote_stream_wal_dir)
             .await?,
     })
 }

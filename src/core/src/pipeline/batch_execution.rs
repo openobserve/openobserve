@@ -2107,7 +2107,7 @@ pub async fn flush_all_buffers(force: bool) -> Result<(), anyhow::Error> {
 
 /// Counts the buffers with rows that are not in the WAL of a remote destination yet.
 #[cfg(feature = "enterprise")]
-pub async fn count_buffers_with_rows() -> usize {
+pub async fn count_non_empty_buffers() -> usize {
     let buffers = BATCH_BUFFERS.lock().await;
     buffers.values().filter(|b| !b.records.is_empty()).count()
 }

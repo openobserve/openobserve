@@ -267,7 +267,7 @@ pub async fn check_ttl() -> Result<()> {
 }
 
 /// Every writer always has a memtable, so the ones without rows do not count.
-pub(crate) async fn count_memtables_with_rows() -> usize {
+pub(crate) async fn count_non_empty_memtables() -> usize {
     let mut count = 0;
     for w in WRITERS.iter() {
         for r in w.read().await.values() {
