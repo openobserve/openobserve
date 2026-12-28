@@ -33,7 +33,7 @@ import { useLogsHighlighter } from "@/composables/useLogsHighlighter";
 import { rangesFromServerError } from "@/utils/query/sqlDiagnostics";
 import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import { notePageLoad } from "@/composables/useLogs/logsRowNav";
-import { searchFoundRows } from "@/utils/logs/searchOutcome";
+import { droppedRowCount, searchFoundRows } from "@/utils/logs/searchOutcome";
 
 export const useSearchResponseHandler = () => {
   const { t } = useI18nTyped();
@@ -300,6 +300,8 @@ export const useSearchResponseHandler = () => {
         appendResult && !response.content?.streaming_aggs ? searchObj.data.queryResults : {};
       searchObj.data.queryResults.fetched_rows = (earlier.fetched_rows ?? 0) + (fetchedRows ?? 0);
       searchObj.data.queryResults.null_rows = (earlier.null_rows ?? 0) + (nullRows ?? 0);
+      searchObj.data.queryResults.dropped_rows =
+        (earlier.dropped_rows ?? 0) + droppedRowCount(asked.query_fn, response.content.results);
 
       // The empty hits that follow are appended, so they do not replace the earlier rows.
       if (response.content?.streaming_aggs && total === 0) {

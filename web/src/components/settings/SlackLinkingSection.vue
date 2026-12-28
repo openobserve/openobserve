@@ -146,6 +146,7 @@ const runLinkAll = async (): Promise<void> => {
     :description="
       managed ? t('slackApp.linking.setByInstanceAdmin') : t('slackApp.linking.removedUsers')
     "
+    data-field="slack_linking"
     data-test="slack-linking"
   >
     <template v-if="!managed" #actions>

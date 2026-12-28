@@ -208,6 +208,7 @@ import { useI18nTyped, raw } from "@/types/i18n";
 import { folderKey } from "./folderTerms";
 
 import { useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import { deleteFolderByIdByType, getFoldersListByType } from "@/utils/commons";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -355,6 +356,15 @@ export default defineComponent({
         page: "Folders",
       });
     };
+    // Every list page that has this rail takes the pick through it, so none needs its own reader.
+    watchPaletteAdd(
+      router,
+      () => router.currentRoute.value.query,
+      () => {
+        if (!showAddFolderDialog.value) addFolder();
+      },
+      { action: "addFolder", routeName: () => router.currentRoute.value.name },
+    );
 
     const updateFolderList = async (folders: any) => {
       showAddFolderDialog.value = false;
