@@ -907,6 +907,21 @@ describe("ChartRenderer", () => {
       expect(global.removeEventListener).toHaveBeenCalledWith("resize", expect.any(Function));
     });
 
+    // The listener would keep the closed page in memory: nothing removes it after the unmount.
+    it("adds no window resize listener when it unmounts before its first draw", async () => {
+      vi.mocked(global.addEventListener).mockClear();
+      const early = mount(ChartRenderer, {
+        props: { data: mockChartData, renderType: "canvas" },
+        global: {
+          plugins: [i18n, store],
+          provide: { store, hoveredSeriesState: mockHoveredSeriesState },
+        },
+      });
+      early.unmount();
+      await flushPromises();
+      expect(global.addEventListener).not.toHaveBeenCalledWith("resize", expect.any(Function));
+    });
+
     const mountInGrid = async (panelIds: string[]) => {
       const observers: { callback: (entries: any[]) => void; margin?: string; box?: Element }[] =
         [];

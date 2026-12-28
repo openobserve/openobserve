@@ -930,6 +930,27 @@ describe("CodeQueryEditor", () => {
         .map(([action]) => action)
         .find((action) => action.id === "o2.assistantOpen");
 
+    // Monaco's page-wide command registry holds an action, and through it the page, until it is disposed.
+    it("disposes every editor action when the editor goes away", async () => {
+      // An editor of its own: an earlier test's editor may still be adding actions to the shared one.
+      const query = "SELECT 'own editor'";
+      const own = { ...mockEditorObj, addAction: vi.fn(() => ({ dispose: vi.fn() })) };
+      const monaco = await import("monaco-editor/esm/vs/editor/editor.api");
+      const create = vi
+        .mocked(monaco.editor.create)
+        .mockImplementation(
+          (_host, options) => (options?.value === query ? own : mockEditorObj) as any,
+        );
+
+      await mountAndSetup({ query, assistantChord: vi.fn(() => true) });
+      await vi.waitFor(() => expect(own.addAction).toHaveBeenCalledTimes(3), { timeout: 10000 });
+      const actions = own.addAction.mock.results.map(({ value }) => value);
+      shortcutWrapper!.unmount();
+      shortcutWrapper = null;
+      create.mockImplementation(() => mockEditorObj as any);
+      for (const action of actions) expect(action.dispose).toHaveBeenCalledTimes(1);
+    });
+
     it("binds the assistant chord as an editor action that wins over Monaco's own Ctrl+I", async () => {
       const chord = vi.fn(() => true);
       await mountAndSetup({ assistantChord: chord });

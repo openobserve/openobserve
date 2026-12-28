@@ -551,7 +551,10 @@ export default defineComponent({
     };
     const editorRef: any = ref();
     let editorObj: any = null;
-    let chordAction: { dispose(): void } | null = null;
+    // Monaco lists every added action in a page-wide registry, which keeps the editor until the action is disposed.
+    const editorActions: (MonacoEditor.IDisposable | undefined)[] = [];
+    const addEditorAction = (action: MonacoEditor.editor.IActionDescriptor) =>
+      editorActions.push(editorObj.addAction?.(action));
     // Monaco puts the caret at 1:1 on load and on a full rewrite, so it is the user's only once they focus or move it after that.
     let editorHadFocus = false;
     // Monaco is a large chunk; until it mounts the query is drawn as plain text so it is readable at once.
@@ -1051,7 +1054,7 @@ export default defineComponent({
         groupsHeaders(suggestMode.value),
       );
       valueQuoteKey = editorObj.createContextKey(VALUE_QUOTE_CONTEXT_KEY, false);
-      editorObj.addAction?.({
+      addEditorAction({
         id: "o2.editor.escapeToNextControl",
         label: t("common.queryEditorEscapeAction"),
         keybindings: [monaco.KeyCode.Escape],
@@ -1059,7 +1062,7 @@ export default defineComponent({
           "textInputFocus && !suggestWidgetVisible && !findWidgetVisible && !parameterHintsVisible && !editorHasSelection && !editorHasMultipleSelections && !inSnippetMode && !inlineSuggestionVisible && !renameInputVisible",
         run: () => escapeEditor(editorElement as HTMLElement),
       });
-      editorObj.addAction?.({
+      addEditorAction({
         id: "o2.suggest.closeValueQuote",
         label: t("sqlEditor.completion.closeValueQuote"),
         keybindings: [monaco.KeyCode.Enter],
@@ -1170,7 +1173,7 @@ export default defineComponent({
         }
       });
       if (props.assistantChord)
-        chordAction = editorObj.addAction({
+        addEditorAction({
           id: "o2.assistantOpen",
           label: t("shortcuts.actions.assistantOpen", useAssistantName()),
           keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyI],
@@ -1377,8 +1380,7 @@ export default defineComponent({
         if (publishedKey) editorConfigs.delete(publishedKey);
         publishedKey = null;
 
-        chordAction?.dispose();
-        chordAction = null;
+        for (const action of editorActions.splice(0)) action?.dispose();
         // Dispose the editor
         editorObj.dispose();
         editorObj = null;
