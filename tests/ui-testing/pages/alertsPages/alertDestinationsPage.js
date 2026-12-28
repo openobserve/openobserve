@@ -1069,18 +1069,17 @@ export class AlertDestinationsPage {
     }
 
     /**
-     * Verify successful import message is visible.
-     * Anchors on the OToast wrapper (`o-toast-success` or `o-toast-default`) — the success
-     * import path emits a default-variant toast, so we probe both via a CSS composite of
-     * the data-test prefix and accept the first match. Avoids `getByText` (§2).
+     * Verify the import-success toast and wait until the product leaves the import screen.
      */
     async verifySuccessfulImportMessage() {
-        // OToast renders a wrapper `[data-test^="o-toast-"]`; the visible message body has
-        // `data-test="o-toast-message"`. Use the wrapper for presence — any toast surfacing
-        // signals the import resolved (success / default variant). `.first()` dodges the
-        // sr-only / visible double-render strict-mode collision.
-        const toastWrapper = this.page.locator(this.successNotification).first();
-        await expect(toastWrapper).toBeVisible({ timeout: 10000 });
+        // A plain success-variant match also accepts the previous step's "Destination deleted" toast.
+        const importSuccessToast = this.page
+            .locator(this.successNotification)
+            .filter({ hasText: 'Successfully imported destinations' })
+            .first();
+        await expect(importSuccessToast).toBeVisible({ timeout: 10000 });
+        // The product leaves the import screen only after every create succeeds; navigating earlier aborts the import.
+        await this.page.waitForURL(/\/alert-destinations(?!.*action=import)/, { timeout: 15000 });
     }
 
     /**
