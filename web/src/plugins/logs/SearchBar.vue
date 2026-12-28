@@ -3826,7 +3826,9 @@ export default defineComponent({
       await writeLogsUrl("replace", currentQuery);
     };
 
+    let applySavedViewSeq = 0;
     const applySavedView = async (item) => {
+      const seq = ++applySavedViewSeq;
       savedViewDropdownModel.value = false;
       autoRun.engine.resetScope("saved-view");
       clearPermalink();
@@ -3834,11 +3836,13 @@ export default defineComponent({
       searchObj.shouldIgnoreWatcher = true;
       let shortenedToHours = 0;
       const viewOrg = store.state.selectedOrganization.identifier;
-      const leftViewOrg = () => store.state.selectedOrganization.identifier !== viewOrg;
+      // A newer apply owns the page state, so an older one must stop writing to it.
+      const superseded = () =>
+        seq !== applySavedViewSeq || store.state.selectedOrganization.identifier !== viewOrg;
       savedviewsService
         .getViewDetail(viewOrg, item.view_id)
         .then(async (res) => {
-          if (leftViewOrg()) return;
+          if (superseded()) return;
           if (res.status == 200) {
             store.dispatch("setSavedViewFlag", true);
             const extractedObj = res.data.data;
@@ -3892,6 +3896,7 @@ export default defineComponent({
               } else {
                 selectedStreams.push(extractedObj.data.stream.selectedStream);
               }
+              selectedStreams = [...new Set(selectedStreams)];
               const streamNotExist = selectedStreams.filter(
                 (stream_str) => !streamValues.includes(stream_str),
               );
@@ -3903,7 +3908,7 @@ export default defineComponent({
               searchObj.meta.sqlMode = false;
               // Let the SQL-mode watcher clear the old query before the view's query is merged.
               await nextTick();
-              if (leftViewOrg()) return;
+              if (superseded()) return;
               // extractedObj.data.stream.selectedStream = [];
               // extractedObj.data.stream.selectedStream = selectedStreams;
               delete extractedObj.data.stream.streamLists;
@@ -3941,8 +3946,10 @@ export default defineComponent({
               // Restore visualization data if available
               if (extractedObj.data.visualizationData) {
                 await restoreVisualizationData(extractedObj.data.visualizationData);
+                if (superseded()) return;
               }
               await restoreBuildData(extractedObj.data.buildData ?? null);
+              if (superseded()) return;
               // await nextTick();
               if (extractedObj.data.tempFunctionContent != "") {
                 populateFunctionImplementation(
@@ -3993,7 +4000,7 @@ export default defineComponent({
 
                 try {
                   const streamDataList = await Promise.all(streamDataPromises);
-                  if (leftViewOrg()) return;
+                  if (superseded()) return;
 
                   // Extract max_query_range from each stream's settings
                   const streamMaxQueryRanges = streamDataList
@@ -4067,7 +4074,8 @@ export default defineComponent({
               } else {
                 clearInterval(store.state.refreshIntervalID);
               }
-              searchObj.data.stream.selectedStream.push(...selectedStreams);
+              // Replaced, not appended: the editor can select the query's streams during the awaits above.
+              searchObj.data.stream.selectedStream = selectedStreams;
               // we dont need to update local log filter field because
               // if visualize is there for any saved views we will get right any previous local filter fields
               // they will get applied to the current visualize selected stream
@@ -4078,8 +4086,9 @@ export default defineComponent({
               ) {
                 await updatedLocalLogFilterField();
               }
+              if (superseded()) return;
               await getStreams("logs", true);
-              if (leftViewOrg()) return;
+              if (superseded()) return;
             } else {
               // ----- Here we are explicitly handling stream change -----
               let selectedStreams = [];
@@ -4097,10 +4106,11 @@ export default defineComponent({
               } else {
                 selectedStreams.push(extractedObj.data.stream.selectedStream);
               }
+              selectedStreams = [...new Set(selectedStreams)];
               // Validate against the target type's streams before any state is touched.
               const targetType = extractedObj.data.stream.streamType;
               const targetStreamData = await getStreams(targetType, true);
-              if (leftViewOrg()) return;
+              if (superseded()) return;
               const targetStreams = new Set((targetStreamData?.list ?? []).map((s) => s.name));
               const streamNotExist = selectedStreams.filter((n) => !targetStreams.has(n));
               if (streamNotExist.length > 0) {
@@ -4109,7 +4119,7 @@ export default defineComponent({
               }
               searchObj.meta.sqlMode = false;
               await nextTick();
-              if (leftViewOrg()) return;
+              if (superseded()) return;
               resetStreamData();
               searchObj.data.stream.streamType = extractedObj.data.stream.streamType;
 
@@ -4147,14 +4157,17 @@ export default defineComponent({
               // Restore visualization data if available
               if (extractedObj.data.visualizationData) {
                 await restoreVisualizationData(extractedObj.data.visualizationData);
+                if (superseded()) return;
               }
               await restoreBuildData(extractedObj.data.buildData ?? null);
+              if (superseded()) return;
 
               // resetStreamData() cleared the store, so reload the list into it.
               const streamData = await getStreams(searchObj.data.stream.streamType, true);
-              if (leftViewOrg()) return;
+              if (superseded()) return;
               searchObj.data.streamResults = streamData;
               await loadStreamLists();
+              if (superseded()) return;
               searchObj.data.stream.selectedStream = selectedStreams;
               // await nextTick();
               if (extractedObj.data.tempFunctionContent != "") {
@@ -4196,6 +4209,7 @@ export default defineComponent({
               ) {
                 await updatedLocalLogFilterField();
               }
+              if (superseded()) return;
             }
 
             // Only reset function content if there's no function in the saved view
@@ -4226,17 +4240,19 @@ export default defineComponent({
             );
             markSavedViewApplied(item.view_id);
             setTimeout(async () => {
-              if (leftViewOrg()) return;
+              if (superseded()) return;
               try {
                 searchObj.loadingHistogram = false;
                 searchObj.meta.refreshHistogram = true;
                 // TODO OK: Remove all the instances of communicationMethod and below assignment aswell
                 searchObj.communicationMethod = "streaming";
                 await extractFields();
+                if (seq !== applySavedViewSeq) return;
                 autoRun.engine.requestRun("saved-view", { op: "full" });
                 store.dispatch("setSavedViewFlag", false);
                 searchObj.shouldIgnoreWatcher = false;
               } catch (e) {
+                if (seq !== applySavedViewSeq) return;
                 searchObj.shouldIgnoreWatcher = false;
                 console.log("Error while applying saved view", e);
               }
@@ -4278,7 +4294,7 @@ export default defineComponent({
           }
         })
         .catch((err) => {
-          if (leftViewOrg()) return;
+          if (superseded()) return;
           searchObj.shouldIgnoreWatcher = false;
           store.dispatch("setSavedViewFlag", false);
           toast({
