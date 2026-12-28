@@ -364,10 +364,32 @@ describe("polling", () => {
     ["a failed run owes no step", owed({}, { run_id: "r-failed", state: "failed" }), NOW, false],
     [
       "a re-analysis ended while the last run's step is still shown",
-      owed({ next_step: view("ready", "r-old") }, { run_id: "r-new", state: "completed" }),
+      owed(
+        { next_step: view("ready", "r-old") },
+        { run_id: "r-new", state: "completed", summary: summary({ ended_at: us(NOW - MIN) }) },
+      ),
       NOW,
       true,
     ],
+    [
+      "a resolved incident whose recheck is ahead",
+      { ...owed({ settled: false, recheck_at: us(NOW + 5 * MIN) }), incident: item(2).incident },
+      NOW,
+      false,
+    ],
+    [
+      "a resolved incident whose re-analysis just ended, the old step still shown",
+      {
+        ...owed(
+          { next_step: view("ready", "r-old") },
+          { run_id: "r-new", state: "completed", summary: summary({ ended_at: us(NOW - MIN) }) },
+        ),
+        incident: item(2).incident,
+      },
+      NOW,
+      true,
+    ],
+    ["a resolved incident whose analysis runs", withRun(2, { state: "running" }), NOW, true],
     [
       "an ended run whose step is shown",
       owed({ next_step: view("ready", "r-shown") }, { run_id: "r-shown", state: "completed" }),
@@ -379,12 +401,10 @@ describe("polling", () => {
   });
 
   it("keeps polling a short while after a run ends before its step attaches", () => {
+    // A completed run with no served end counts as ended long ago.
     const ended = owed({}, { run_id: "r-ended", state: "completed" });
-    expect(listPolls({ ...FIXTURE, items: [ended] }, NOW)).toBe(true);
-    expect(listPolls({ ...FIXTURE, items: [ended] }, NOW + CONTEXT_GRACE_MS - 1)).toBe(true);
-    expect(listPolls({ ...FIXTURE, items: [ended] }, NOW + CONTEXT_GRACE_MS)).toBe(false);
+    expect(listPolls({ ...FIXTURE, items: [ended] }, NOW)).toBe(false);
     expect(listPolls(undefined, NOW)).toBe(false);
-    // A served run end starts the grace there, not when the client first saw the run ended.
     const at = (endedMs: number) =>
       owed(
         {},

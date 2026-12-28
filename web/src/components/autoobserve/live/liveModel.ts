@@ -34,6 +34,7 @@ import {
   autoobserveSuggestionsPageQuery,
 } from "@/services/autoobserve.queries";
 import type { AutoObserveIncidentItem } from "@/services/autoobserve";
+import { servicesListQuery } from "@/services/service_streams.queries";
 import {
   toCoverageSource,
   toRequests,
@@ -58,6 +59,7 @@ import { useLiveIssues } from "./useLiveIssues";
 import type { IssuesRange } from "../v2/autoobserveRoute";
 import { useRecentlyCreated } from "../insight/bulk/useRecentlyCreated";
 import { gapDraftScopes } from "../insight/kindCopy";
+import { serviceFieldsOf } from "../insight/bulk/bulkTargets";
 import { readStreamFields } from "../insight/bulk/useBulkReview";
 import { cancelProbes, probeScopes } from "../insight/targets/scopeMatch";
 
@@ -232,6 +234,13 @@ export const useLiveAutoObserve = (
       enabled: enabled.value,
     }),
   );
+  // Each service's own name field, so a probe on a shared stream counts that service's rows.
+  const services = useQuery(() =>
+    Object.assign(servicesListQuery(org.value), {
+      enabled: enabled.value && config.isEnterprise === "true",
+    }),
+  );
+  const serviceFields = computed(() => serviceFieldsOf(services.data.value ?? []));
   const retry = () => void Promise.all([coverage.refetch(), suggestions.refetch(), gaps.refetch()]);
   // A draft whose filter keeps none of its stream's rows could never fire, so the cards stop counting it once checked.
   watch(
@@ -244,16 +253,20 @@ export const useLiveAutoObserve = (
         gaps.data.value,
         suggestions.isError.value,
         gaps.isError.value,
+        services.data.value,
+        services.isError.value,
       ] as const,
-    ([orgId, on, rows, page, all, pageFailed, allFailed]) => {
+    ([orgId, on, rows, page, all, pageFailed, allFailed, catalogue, catalogueFailed]) => {
       // An org switch or a hidden page leaves nothing of the last run asking.
       if (config.isEnterprise !== "true" || !orgId || !on || !rows) return cancelProbes();
-      // One run once both lists have settled, not one per list as each lands.
-      if ((!page && !pageFailed) || (!all && !allFailed)) return;
+      // One run once both lists and the catalogue have settled, not one per read as each lands.
+      if ((!page && !pageFailed) || (!all && !allFailed) || (!catalogue && !catalogueFailed))
+        return;
       const listed = [...(page?.suggestions ?? []), ...(all?.suggestions ?? [])].filter(
         (s) => s.kind === "coverage_gap" && s.status === "proposed",
       );
-      void probeScopes(orgId, gapDraftScopes(t, listed, { rows }), readStreamFields);
+      const ctx = { rows, serviceFields: serviceFields.value };
+      void probeScopes(orgId, gapDraftScopes(t, listed, ctx), readStreamFields);
     },
     { immediate: true },
   );
@@ -275,6 +288,7 @@ export const useLiveAutoObserve = (
       coverageState.value,
       zone.value.locale,
       minute.value * 60_000,
+      serviceFields.value,
     ),
   );
   // The gap card is built from coverage rows and every gap, so the rail's first paint waits for both, or their failure.
@@ -297,6 +311,7 @@ export const useLiveAutoObserve = (
       {
         rows: coverage.data.value?.rows,
         quality: coverage.data.value?.quality,
+        serviceFields: serviceFields.value,
         allGaps: gaps.data.value,
       },
     ),
@@ -308,6 +323,7 @@ export const useLiveAutoObserve = (
   const railSkeleton = useHeldSkeleton(() => enabled.value && rail.value.status === "loading");
   return {
     source,
+    serviceFields,
     rail,
     requests: computed(() => rail.value.requests),
     coverageSkeleton,
