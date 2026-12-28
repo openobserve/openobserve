@@ -236,7 +236,7 @@ pub async fn traces_write(
     tag = "Traces",
     operation_id = "GetLatestTraces",
     summary = "Get recent trace data",
-    description = "Retrieves the most recent trace data from a specific stream within a time range. Returns trace summaries including trace IDs, span counts, service names, and timing information. Use filters and pagination to narrow the results. If is_partial is true, the trace search, summary or service breakdown returned incomplete data. A time index lookup failure alone does not set this flag. gen_ai_input_messages is a preview, not the whole prompt: the text of the last user message in the trace's first prompt, as a one-message JSON prompt cut to 400 characters (with a trailing … when cut), or null when that prompt has no user message; read whole prompts from the trace's spans.",
+    description = "Retrieves the most recent trace data from a specific stream within a time range. Returns trace summaries including trace IDs, span counts, service names, and timing information. Use filters and pagination to narrow the results. If is_partial is true, the trace search, summary or service breakdown returned incomplete data. A time index lookup failure alone does not set this flag. gen_ai_input_messages is a preview, not the whole prompt: the text of the last user message in the trace's first prompt, as a one-message JSON prompt cut to 400 characters (with a trailing … when cut), or null when that prompt is not a JSON array of messages, has no user message, or its last user message holds no text (only an image or a tool result); read whole prompts from the trace's spans.",
     security(
         ("Authorization"= [])
     ),

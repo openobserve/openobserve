@@ -1336,7 +1336,7 @@ fn first_user_message_expr(column: &str) -> String {
 
 /// The prompt's last user message, shaped like [`first_user_message_expr`]. A turn's first
 /// prompt carries the conversation so far; its last user message is the turn's request.
-pub(super) fn turn_request_expr(column: &str) -> String {
+fn turn_request_expr(column: &str) -> String {
     user_message_expr(column, -1)
 }
 
@@ -1641,7 +1641,9 @@ fn message_search_predicate(
 }
 
 /// Stored column holding the prompt text for the stream's schema generation.
-fn input_messages_column(validated: &super::schema_compat::ValidatedLlmSchema) -> &'static str {
+pub(super) fn input_messages_column(
+    validated: &super::schema_compat::ValidatedLlmSchema,
+) -> &'static str {
     if validated.has_gen_ai {
         "gen_ai_input_messages"
     } else {
