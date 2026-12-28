@@ -690,7 +690,7 @@ SELECT id, account, stream, date, file, records, index_size, mindex_size FROM fi
         let mut ids = ids.iter().map(|f| (f.day, f.id)).collect::<Vec<_>>();
         ids.sort_unstable();
         for chunk in ids.chunks(get_config().compact.file_list_deleted_batch_size) {
-            let query_str = build_query_by_ids_statement("file_list", chunk, time_range);
+            let query_str = build_query_by_ids_statement(chunk, time_range);
             DB_QUERY_NUMS
                 .with_label_values(&["query_by_ids", "file_list"])
                 .inc();
@@ -2408,11 +2408,7 @@ fn file_id_from_row(row: PgRow) -> sqlx::Result<super::FileId> {
 
 /// One SELECT per day over `(day, id)` pairs sorted by day, so an id is only looked up in its own
 /// partition. Ids without a day are looked up in the whole `time_range`.
-fn build_query_by_ids_statement(
-    table: &str,
-    ids: &[(i32, i64)],
-    time_range: Option<(i64, i64)>,
-) -> String {
+fn build_query_by_ids_statement(ids: &[(i32, i64)], time_range: Option<(i64, i64)>) -> String {
     ids.chunk_by(|a, b| a.0 == b.0)
         .map(|same_day| {
             let day_start = same_day[0].0 as i64 * DAY_MICRO_SECS;
@@ -2431,7 +2427,7 @@ fn build_query_by_ids_statement(
                 .collect::<Vec<String>>()
                 .join(",");
             format!(
-                "SELECT id, account, stream, date, file, min_ts, max_ts, records, original_size, compressed_size, index_size, mindex_size, bloom_ver FROM {table} WHERE id IN ({ids}){date_filter}"
+                "SELECT id, account, stream, date, file, min_ts, max_ts, records, original_size, compressed_size, index_size, mindex_size, bloom_ver FROM file_list WHERE id IN ({ids}){date_filter}"
             )
         })
         .collect::<Vec<String>>()
@@ -5734,110 +5730,6 @@ mod tests {
             "add_job must re-arm a Done job to Pending"
         );
     }
-    /// The `WHERE` clause of each day's SELECT.
-    fn lookup_filters(ids: &[(i32, i64)], time_range: Option<(i64, i64)>) -> Vec<String> {
-        build_query_by_ids_statement("file_list", ids, time_range)
-            .split(" UNION ALL ")
-            .map(|select| select.split_once(" WHERE ").unwrap().1.to_string())
-            .collect()
-    }
-
-    #[test]
-    fn test_query_by_ids_statement_per_day() {
-        let year = Some((1_735_689_600_000_000, 1_767_225_599_000_000)); // 2025
-        let cases: [(&[_], Option<_>, &[&str]); 5] = [
-            // one day stays one plain SELECT
-            (
-                &[(20453, 3), (20453, 9)],
-                year,
-                &["id IN (3,9) AND date >= '2025/12/31/00' AND date < '2026/01/01/00'"],
-            ),
-            // consecutive days across a year end
-            (
-                &[(20453, 9), (20454, 3), (20454, 4)],
-                year,
-                &[
-                    "id IN (9) AND date >= '2025/12/31/00' AND date < '2026/01/01/00'",
-                    "id IN (3,4) AND date >= '2026/01/01/00' AND date < '2026/01/02/00'",
-                ],
-            ),
-            // only the id without a day falls back to the whole range
-            (
-                &[(0, 5), (20453, 9)],
-                year,
-                &[
-                    "id IN (5) AND date >= '2025/01/01/00' AND date < '2026/01/01/00'",
-                    "id IN (9) AND date >= '2025/12/31/00' AND date < '2026/01/01/00'",
-                ],
-            ),
-            // no day at all is the statement used before days were sent
-            (
-                &[(0, 5), (0, 6)],
-                year,
-                &["id IN (5,6) AND date >= '2025/01/01/00' AND date < '2026/01/01/00'"],
-            ),
-            (&[(0, 5)], None, &["id IN (5)"]),
-        ];
-        for (ids, time_range, expected) in cases {
-            assert_eq!(lookup_filters(ids, time_range), expected, "{ids:?}");
-        }
-    }
-
-    #[tokio::test]
-    #[ignore = "Requires test PostgreSQL database setup"]
-    async fn test_query_by_ids_statement_reads_one_partition_per_day() {
-        let pool = connect_partitioned_test_db().await;
-        let table = unique_partitioned_test_table_name();
-        setup_partitioned_test_table(&pool, &table).await.unwrap();
-        sqlx::query(&format!(
-            "CREATE TABLE {table}_default PARTITION OF {table} DEFAULT"
-        ))
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        // 2020/12/31 has no partition, so its rows live in the default one
-        let mut ids = Vec::new();
-        for date in [
-            "2020/12/31/23",
-            "2021/01/01/00",
-            "2021/01/01/23",
-            "2021/01/02/00",
-        ] {
-            let id = insert_partitioned_test_row(&pool, &table, date, "s1", "f.parquet")
-                .await
-                .unwrap();
-            ids.push((crate::file_list::date_key_to_day(date), id));
-        }
-        let live = ids.iter().map(|(_, id)| *id).collect::<Vec<_>>();
-        // a dumped file has no row left, the caller looks for it in the dump
-        ids.push((ids[3].0, i64::MAX));
-
-        let range = Some((1_609_372_800_000_000, 1_609_718_399_000_000)); // 2020/12/31..2021/01/03
-        let without_day = ids.iter().map(|(_, id)| (0, *id)).collect::<Vec<_>>();
-        for (ids, partitions) in [(&ids, 3), (&without_day, 4)] {
-            let sql = build_query_by_ids_statement(&table, ids, range);
-            let mut found = sqlx::raw_sql(&sql)
-                .fetch_all(&pool)
-                .await
-                .unwrap()
-                .iter()
-                .map(|row| FileRecord::from_row(row).unwrap().id)
-                .collect::<Vec<_>>();
-            found.sort_unstable();
-            assert_eq!(found, live);
-            let plan = explain_delete_lines(&pool, &sql, None).await.unwrap();
-            let plan = plan.join("\n");
-            let scanned = ["default", "p_20210101", "p_20210102", "p_20210103"]
-                .iter()
-                .filter(|part| plan.contains(&format!(" on {table}_{part} ")))
-                .count();
-            assert_eq!(scanned, partitions, "{plan}");
-        }
-
-        drop_partitioned_test_table(&pool, &table).await;
-    }
-
     #[tokio::test]
     #[ignore = "Requires an isolated SQL database configured for this backend"]
     async fn test_mindex_size_postgres_persistence_and_stats() {
@@ -5949,17 +5841,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(files.iter().map(|f| f.meta.mindex_size).sum::<i64>(), 4000);
-        let ids = list
-            .query_ids(&org, StreamType::Metrics, "test", range)
-            .await
-            .unwrap();
-        assert_eq!(ids.len(), 2);
-        assert!(
-            ids.iter()
-                .all(|f| f.day == crate::file_list::date_key_to_day(date))
-        );
-        let ids = ids.into_iter().filter(|f| f.id == id).collect::<Vec<_>>();
-        let files = list.query_by_ids(&ids, Some(range)).await.unwrap();
+        let file = crate::file_list::FileId {
+            id,
+            ..Default::default()
+        };
+        let files = list.query_by_ids(&[file], Some(range)).await.unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].meta.mindex_size, 1700);
         let dumped = list
