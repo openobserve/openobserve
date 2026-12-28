@@ -19062,7 +19062,6 @@
     "openInTraces": "Mở trong Trace",
     "noLogsAvailableForService": "Không có Nhật ký nào cho dịch vụ này",
     "noCorrelatedLogsFound": "Không tìm thấy nhật ký tương quan nào cho span này",
-    "noLogStreamForTrace": "Không có stream nhật ký nào chứa nhật ký cho trace này.",
     "openLogsTab": "Mở tab Nhật ký",
     "findingLogsForTrace": "Đang tìm nhật ký cho trace này…",
     "noData": {

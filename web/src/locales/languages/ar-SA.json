@@ -19062,7 +19062,6 @@
     "openInTraces": "فتح في التتبعات",
     "noLogsAvailableForService": "لا توجد سجلات متاحة لهذه الخدمة",
     "noCorrelatedLogsFound": "لم يتم العثور على سجلات مرتبطة لهذا الامتداد",
-    "noLogStreamForTrace": "لا يوجد تدفق سجلات يحتوي على سجلات لهذا التتبع.",
     "openLogsTab": "فتح علامة تبويب السجلات",
     "findingLogsForTrace": "جارٍ البحث عن سجلات لهذا التتبع…",
     "noData": {

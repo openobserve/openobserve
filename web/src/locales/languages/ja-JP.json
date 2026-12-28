@@ -19062,7 +19062,6 @@
     "openInTraces": "トレースで開く",
     "noLogsAvailableForService": "このサービスで利用できるログはありません",
     "noCorrelatedLogsFound": "このスパンに関連するログは見つかりませんでした",
-    "noLogStreamForTrace": "このトレースのログを含むログストリームはありません。",
     "openLogsTab": "ログタブを開く",
     "findingLogsForTrace": "このトレースのログを検索中…",
     "noData": {
