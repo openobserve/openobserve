@@ -15500,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "此告警是一个安全检测。其查询由 Sigma 规则编译而来，因此规则、数据流和计划需在安全模块中编辑，以保持规则与查询一致。",
-      "open": "在安全模块中编辑"
+      "open": "在安全模块中编辑",
+      "runsInSecurity": "Security 检测的运行记录位于 Security 中。",
+      "openRuns": "在 Security 中打开"
     },
     "form": {
       "warning": {

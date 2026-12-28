@@ -1222,7 +1222,7 @@
       "caseGrouping": {
         "heading": "Casegroepering",
         "grouping": "Hoe alarmen cases worden",
-        "default": "Organisatiestandaard",
+        "default": "Org-standaard",
         "defaultHint": "Volgt de case-instellingen van de organisatie.",
         "entity": "Per entiteit",
         "entityHint": "Elke entiteit krijgt een eigen case.",
@@ -1254,7 +1254,7 @@
         "readOnly": "Alleen auteurs van detecties kunnen de casegroepering wijzigen.",
         "noRule": "Deze detectie heeft geen opgeslagen regel, dus de casegroepering kan hier niet worden bewerkt.",
         "column": "Casegroepering",
-        "columnHint": "Organisatiestandaard: volgt de case-instellingen van de organisatie.",
+        "columnHint": "Org-standaard: volgt de case-instellingen van de organisatie.",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} minuut | {n} minuten",
@@ -1363,7 +1363,7 @@
         "ready": "Klaar om te installeren",
         "installed": "Geïnstalleerd",
         "applies": "Passen bij je bronnen",
-        "readyHint": "Regels die op ten minste één van je streams draaien waar ze nog niet zijn geïnstalleerd",
+        "readyHint": "Regels die draaien op ten minste één van je streams waarop ze nog niet zijn geïnstalleerd",
         "appliesHint": "Regels voor een logbron die je hebt, geïnstalleerd of niet; omvat elke regel die klaar is om te installeren",
         "allRules": "Alle regels",
         "detected": "Gevonden in je gegevens",
@@ -1440,7 +1440,7 @@
       "showAllRules": "Alle regels tonen",
       "installSelected": "Selectie installeren",
       "selectRunnable": "Uitvoerbare selecteren",
-      "selectRunnableHint": "Selecteer elke getoonde regel die op een van je streams draait waar hij nog niet is geïnstalleerd",
+      "selectRunnableHint": "Selecteer elke weergegeven regel die draait op een van je streams waarop deze nog niet is geïnstalleerd",
       "bulk": {
         "title": "{n} regel installeren | {n} regels installeren",
         "subtitle": "Elke regel wordt op de server voor zijn stream gecompileerd en met deze instellingen als detectie opgeslagen.",
@@ -1929,6 +1929,7 @@
       "previewPipelineCreate": "{name} aanmaken: {stream} → functie → {stream}",
       "previewPipelineExtend": "Een functieknooppunt aan {name} toevoegen, direct na de bron, dat {feeds} voedt",
       "previewPipelineAlready": "{name} draait dit pack al; alleen het record wordt geschreven",
+      "previewOverwrites": "Streamkolommen die het overschrijft (een andere waarde verschuift)",
       "confirmAttach": "Koppelen",
       "cancel": "Annuleren",
       "detachedSkipped": "Pack ontkoppeld. Pipeline {id} is niet gewijzigd: {reason}.",

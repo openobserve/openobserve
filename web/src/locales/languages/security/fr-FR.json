@@ -1222,8 +1222,8 @@
       "caseGrouping": {
         "heading": "Regroupement des cas",
         "grouping": "Comment les alertes deviennent des cas",
-        "default": "Valeur par défaut de l'organisation",
-        "defaultHint": "Suit les paramètres de cas de l'organisation.",
+        "default": "Par défaut de l'organisation",
+        "defaultHint": "Suit les paramètres des cas de l'organisation.",
         "entity": "Par entité",
         "entityHint": "Chaque entité obtient son propre cas.",
         "detection": "Toute la détection",
@@ -1254,7 +1254,7 @@
         "readOnly": "Seuls les auteurs de la détection peuvent modifier le regroupement des cas.",
         "noRule": "Cette détection n'a pas de règle enregistrée ; son regroupement des cas ne peut donc pas être modifié ici.",
         "column": "Regroupement des cas",
-        "columnHint": "Valeur par défaut de l'organisation: suit les paramètres de cas de l'organisation.",
+        "columnHint": "Par défaut de l'organisation : suit les paramètres des cas de l'organisation.",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} minute | {n} minutes",
@@ -1440,7 +1440,7 @@
       "showAllRules": "Afficher toutes les règles",
       "installSelected": "Installer la sélection",
       "selectRunnable": "Sélectionner les exécutables",
-      "selectRunnableHint": "Sélectionner toutes les règles affichées qui s’exécutent sur un de vos flux où elles ne sont pas encore installées",
+      "selectRunnableHint": "Sélectionnez chaque règle affichée qui s'exécute sur l'un de vos flux où elle n'est pas encore installée",
       "bulk": {
         "title": "Installer {n} règle | Installer {n} règles",
         "subtitle": "Chaque règle est compilée pour son flux sur le serveur et enregistrée comme détection avec ces paramètres.",
@@ -1929,6 +1929,7 @@
       "previewPipelineCreate": "Créer {name} : {stream} → fonction → {stream}",
       "previewPipelineExtend": "Ajouter un nœud de fonction à {name}, juste après la source, alimentant {feeds}",
       "previewPipelineAlready": "{name} exécute déjà ce pack ; seul l’enregistrement est écrit",
+      "previewOverwrites": "Colonnes du flux qu'il écrase (une valeur différente est déplacée)",
       "confirmAttach": "Attacher",
       "cancel": "Annuler",
       "detachedSkipped": "Pack détaché. Le pipeline {id} n’a pas été modifié : {reason}.",

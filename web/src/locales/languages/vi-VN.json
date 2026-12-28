@@ -15500,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Cảnh báo này là một phát hiện Security. Truy vấn của nó được biên dịch từ quy tắc Sigma, vì vậy quy tắc, stream và lịch chạy được chỉnh sửa trong Security để giữ quy tắc và truy vấn luôn khớp nhau.",
-      "open": "Chỉnh sửa trong Security"
+      "open": "Chỉnh sửa trong Security",
+      "runsInSecurity": "Các lượt chạy cho phát hiện Bảo mật nằm trong Bảo mật.",
+      "openRuns": "Mở trong Bảo mật"
     },
     "form": {
       "warning": {

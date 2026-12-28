@@ -15495,7 +15495,9 @@
     },
     "siemDetection": {
       "notice": "此警示是安全偵測。其查詢由 Sigma 規則編譯而成，因此規則、串流與排程需在安全模組中編輯，以確保規則與查詢保持一致。",
-      "open": "在安全模組中編輯"
+      "open": "在安全模組中編輯",
+      "runsInSecurity": "Security 偵測的執行紀錄位於 Security。",
+      "openRuns": "在 Security 中開啟"
     },
     "form": {
       "warning": {

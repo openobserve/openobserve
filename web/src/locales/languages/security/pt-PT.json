@@ -1440,7 +1440,7 @@
       "showAllRules": "Mostrar todas as regras",
       "installSelected": "Instalar selecionadas",
       "selectRunnable": "Selecionar executáveis",
-      "selectRunnableHint": "Selecionar todas as regras apresentadas que são executadas num dos seus streams onde ainda não estão instaladas",
+      "selectRunnableHint": "Selecione todas as regras apresentadas que são executadas num dos seus streams onde ainda não estão instaladas",
       "bulk": {
         "title": "Instalar {n} regra | Instalar {n} regras",
         "subtitle": "Cada regra é compilada no servidor para o seu stream e guardada como deteção com estas definições.",
@@ -1929,6 +1929,7 @@
       "previewPipelineCreate": "Criar {name}: {stream} → função → {stream}",
       "previewPipelineExtend": "Adicionar um nó de função a {name}, logo após a origem, a alimentar {feeds}",
       "previewPipelineAlready": "{name} já executa este pacote; apenas o registo é escrito",
+      "previewOverwrites": "Colunas do stream que são sobrescritas (um valor diferente é movido)",
       "confirmAttach": "Associar",
       "cancel": "Cancelar",
       "detachedSkipped": "Pacote desassociado. O pipeline {id} não foi alterado: {reason}.",
