@@ -85,6 +85,8 @@ test.describe('Logs filter builder', () => {
 
         await page.locator(TOGGLE).click();
         await seedEditor(page, HOST, UNPARSABLE_QUERY);
+        // The editor commits to the search state after a debounce, and the toggle parses that state.
+        await pm.logsPage.waitForSearchQueryCommitted(UNPARSABLE_QUERY);
         await page.locator(TOGGLE).click();
         await expect(banner).toBeVisible();
         await expect(builder.barInput).toBeHidden();
