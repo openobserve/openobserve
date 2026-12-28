@@ -208,12 +208,10 @@ export const usePagination = () => {
             //partitionTotal = [2,-1]
           }
 
-          searchAggData.total = 0;
           searchAggData.hasAggregation = false;
 
           if (isAggregation) {
             if (queryReq.query?.streaming_output) {
-              searchAggData.total = res.data.total;
               searchAggData.hasAggregation = true;
             }
             searchObj.meta.resultGrid.showPagination = false;

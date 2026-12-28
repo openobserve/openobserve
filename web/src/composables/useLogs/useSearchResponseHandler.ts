@@ -33,6 +33,7 @@ import { useLogsHighlighter } from "@/composables/useLogsHighlighter";
 import { rangesFromServerError } from "@/utils/query/sqlDiagnostics";
 import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import { notePageLoad } from "@/composables/useLogs/logsRowNav";
+import { searchFoundRows } from "@/utils/logs/searchOutcome";
 
 export const useSearchResponseHandler = () => {
   const { t } = useI18nTyped();
@@ -95,23 +96,24 @@ export const useSearchResponseHandler = () => {
     }
 
     if (payload.type === "search" && response?.type === "search_response_hits") {
-      const isStreamingAggs =
-        response.content?.streaming_aggs || searchObj.data.queryResults.streaming_aggs;
-      const shouldAppendStreamingResults = isStreamingAggs
-        ? !response.content?.results?.hits?.length
-        : true;
       searchPartitionMap[payload.traceId].chunks[searchPartitionMap[payload.traceId].partition]++;
 
       const isChunkedHits =
         searchPartitionMap[payload.traceId].chunks[searchPartitionMap[payload.traceId].partition] >
         1;
+      // Streaming aggs send the whole result for each partition, a large one in several chunks.
+      const addsToEarlierPartitions =
+        searchPartitionMap[payload.traceId].partition > 1 &&
+        !(
+          searchPartitionMap[payload.traceId].streamingAggs &&
+          response.content?.results?.hits?.length
+        );
 
       handleStreamingHits(
         payload,
         response,
         payload.isPagination,
-        shouldAppendStreamingResults &&
-          (searchPartitionMap[payload.traceId].partition > 1 || isChunkedHits),
+        isChunkedHits || addsToEarlierPartitions,
       );
       return;
     }
@@ -129,6 +131,8 @@ export const useSearchResponseHandler = () => {
         ? !response.content?.results?.hits?.length
         : true;
 
+      // Kept per search, because the count query of a page can stream aggs while its rows do not.
+      searchPartitionMap[payload.traceId].streamingAggs = isStreamingAggs;
       searchPartitionMap[payload.traceId].partition++;
       searchPartitionMap[payload.traceId].chunks[searchPartitionMap[payload.traceId].partition] = 0;
 
@@ -189,15 +193,6 @@ export const useSearchResponseHandler = () => {
       searchObj.data.queryResults.hits.push(...hits);
     }
 
-    if (searchObj.meta.refreshInterval == 0) {
-      updatePageCountTotal(
-        payload.queryReq,
-        response.content.results.hits.length,
-        searchObj.data.queryResults.hits.length,
-      );
-      trimPageCountExtraHit(payload.queryReq, searchObj.data.queryResults.hits.length);
-    }
-
     if (
       searchObj.data.queryResults.hits.length > 0 &&
       store.state.zoConfig.timestamp_column != "" &&
@@ -245,7 +240,7 @@ export const useSearchResponseHandler = () => {
     appendResult: boolean = false,
   ) => {
     handleFunctionError(payload.queryReq, response, (payload as any).generationId);
-    handleAggregation(payload.queryReq, response);
+    handleAggregation();
     resetFieldValues();
 
     if (!Object.prototype.hasOwnProperty.call(payload.queryReq.query, "track_total_hits")) {
@@ -268,7 +263,6 @@ export const useSearchResponseHandler = () => {
           scan_size:
             (searchObj.data?.queryResults?.scan_size || 0) + response.content.results.scan_size,
           hits: searchObj.data?.queryResults?.hits || [],
-          streaming_aggs: response.content?.streaming_aggs,
           ...preserveHistogramFields(),
         };
       } else if (isPagination) {
@@ -286,25 +280,32 @@ export const useSearchResponseHandler = () => {
         response.content.results.is_histogram_eligible;
     }
 
-    if (searchObj.meta.refreshInterval == 0) {
-      const parsedSQL = fnParsedSQL();
-      if (
-        shouldGetPageCount(payload.queryReq, parsedSQL) &&
-        response.content.results.total === payload.queryReq.query.size
-      ) {
-        searchObj.data.queryResults.pageCountTotal =
-          payload.queryReq.query.size * searchObj.data.resultGrid.currentPage;
-      } else if (
-        shouldGetPageCount(payload.queryReq, parsedSQL) &&
-        response.content.results.total != payload.queryReq.query.size
-      ) {
-        searchObj.data.queryResults.pageCountTotal =
-          payload.queryReq.query.size * Math.max(searchObj.data.resultGrid.currentPage - 1, 0) +
-          response.content.results.total;
-      }
-    }
-
     if (searchObj.data.queryResults) {
+      const {
+        from,
+        size,
+        total,
+        fetched_rows: fetchedRows,
+        null_rows: nullRows,
+      } = response.content.results;
+      const asked = payload.queryReq.query;
+
+      // A LIMIT the SQL parser cannot read replaces the requested page, so there is no next one.
+      if ((from ?? asked.from) !== asked.from || (size ?? asked.size) !== asked.size) {
+        searchObj.meta.resultGrid.showPagination = false;
+        searchObj.data.resultGrid.currentPage = 1;
+      }
+
+      const earlier =
+        appendResult && !response.content?.streaming_aggs ? searchObj.data.queryResults : {};
+      searchObj.data.queryResults.fetched_rows = (earlier.fetched_rows ?? 0) + (fetchedRows ?? 0);
+      searchObj.data.queryResults.null_rows = (earlier.null_rows ?? 0) + (nullRows ?? 0);
+
+      // The empty hits that follow are appended, so they do not replace the earlier rows.
+      if (response.content?.streaming_aggs && total === 0) {
+        searchObj.data.queryResults.hits = [];
+      }
+
       searchObj.data.queryResults.time_offset = response.content?.time_offset;
     }
 
@@ -313,41 +314,6 @@ export const useSearchResponseHandler = () => {
     }
 
     if (isPagination) refreshPagination(true);
-  };
-
-  const updatePageCountTotal = (
-    queryReq: SearchRequestPayload,
-    currentHits: number,
-    total: any,
-  ) => {
-    try {
-      const parsedSQL = fnParsedSQL();
-      if (shouldGetPageCount(queryReq, parsedSQL) && total === queryReq.query.size) {
-        searchObj.data.queryResults.pageCountTotal =
-          searchObj.meta.resultGrid.rowsPerPage * searchObj.data.resultGrid.currentPage + 1;
-      } else if (shouldGetPageCount(queryReq, parsedSQL) && total !== queryReq.query.size) {
-        searchObj.data.queryResults.pageCountTotal =
-          searchObj.meta.resultGrid.rowsPerPage *
-            Math.max(searchObj.data.resultGrid.currentPage - 1, 0) +
-          currentHits;
-      }
-    } catch (e: any) {
-      console.error("Error while updating page count total", e);
-    }
-  };
-
-  const trimPageCountExtraHit = (queryReq: SearchRequestPayload, total: any) => {
-    try {
-      const parsedSQL = fnParsedSQL();
-      if (shouldGetPageCount(queryReq, parsedSQL) && total === queryReq.query.size) {
-        searchObj.data.queryResults.hits = searchObj.data.queryResults.hits.slice(
-          0,
-          searchObj.data.queryResults.hits.length - 1,
-        );
-      }
-    } catch (e: any) {
-      console.error("Error while trimming page count extra hit", e);
-    }
   };
 
   const handleHistogramStreamingHits = (
@@ -452,11 +418,7 @@ export const useSearchResponseHandler = () => {
       regeratePaginationFlag = true;
     }
 
-    if (response.content?.streaming_aggs || searchObj.data.queryResults.streaming_aggs) {
-      searchObj.data.queryResults.aggs = response.content.results.hits;
-    } else {
-      searchObj.data.queryResults.aggs.push(...response.content.results.hits);
-    }
+    searchObj.data.queryResults.aggs.push(...response.content.results.hits);
 
     refreshPagination(regeratePaginationFlag);
     searchObj.data.histogram.chartParams.title = getHistogramTitle();
@@ -469,11 +431,10 @@ export const useSearchResponseHandler = () => {
   ) => {
     removeTraceId(response.content.trace_id ?? "");
 
-    if (searchObj.data.queryResults.aggs == null) {
+    // Under streaming_aggs each partition carries the whole count so far.
+    if (searchObj.data.queryResults.aggs == null || response.content?.streaming_aggs) {
       searchObj.data.queryResults.aggs = [];
     }
-
-    searchObj.data.queryResults.streaming_aggs = response?.content?.streaming_aggs;
 
     searchObj.data.queryResults.scan_size += response.content.results.scan_size;
     searchObj.data.queryResults.took += response.content.results.took;
@@ -519,19 +480,13 @@ export const useSearchResponseHandler = () => {
     }
   };
 
-  const handleAggregation = (queryReq: SearchRequestPayload, response: any) => {
+  const handleAggregation = () => {
     const parsedSQL = fnParsedSQL();
 
     if (searchObj.meta.sqlMode) {
       if (hasAggregation(parsedSQL?.columns) || parsedSQL.groupby != null) {
         searchAggData.hasAggregation = true;
         searchObj.meta.resultGrid.showPagination = false;
-
-        if (response.content?.streaming_aggs && response.content?.results?.total) {
-          searchAggData.total = response.content?.results?.total;
-        } else {
-          searchAggData.total = searchAggData.total + response.content?.results?.total;
-        }
       }
     }
   };
@@ -552,6 +507,9 @@ export const useSearchResponseHandler = () => {
     if (code === 20009) {
       showCancelSearchNotification(t);
       setCancelSearchError();
+    } else if (request.type === "search" && !searchObj.data.queryResults?.hits?.length) {
+      // The count of an earlier page says nothing about the page that failed.
+      delete searchObj.data.queryResults?.fetched_rows;
     }
 
     if (trace_id) removeTraceId(trace_id);
@@ -641,18 +599,9 @@ export const useSearchResponseHandler = () => {
       searchObj.data.errorCode = 0;
     }
 
-    if (
-      Object.prototype.hasOwnProperty.call(searchObj.data?.queryResults ?? {}, "hits") &&
-      searchObj.data.queryResults?.hits?.length &&
-      !searchObj.data.queryResults?.aggs?.length
-    ) {
+    if (searchFoundRows(searchObj) && !searchObj.data.queryResults?.aggs?.length) {
       searchObj.data.histogram.errorMsg = t("search.histogramSearchQueryCancelled");
     }
-  };
-
-  const shouldGetPageCount = (queryReq: any, _parsedSQL: any): boolean => {
-    // Simplified version - implement full logic as needed
-    return !queryReq.query.sql?.includes("LIMIT") && !queryReq.query.sql?.includes("DISTINCT");
   };
 
   return {
@@ -668,8 +617,6 @@ export const useSearchResponseHandler = () => {
     handleSearchError,
     constructErrorMessage,
     setCancelSearchError,
-    updatePageCountTotal,
-    trimPageCountExtraHit,
   };
 };
 
