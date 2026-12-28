@@ -15,10 +15,16 @@ export interface LocaleSplit {
   chunks: Record<string, Messages>;
   /** Sections whose keys are referenced by `code` and not all in the entry. */
   sectionsFor(code: string): string[];
+  /** Sections that the sign-in page needs beyond the entry text. */
+  signInSections: string[];
+  /** Divides another language's messages into what the sign-in page needs and the rest. */
+  splitLanguage(messages: Messages): { first: Messages; rest: Messages };
 }
 
 const SECTION_ID = "virtual:locale-section/";
 const LOADERS_ID = "virtual:locale-section-loaders";
+const TEXT_ID = "virtual:locale-text/";
+const TEXT_LOADERS_ID = "virtual:locale-text-loaders";
 
 const leavesOf = (messages: Messages): Map<string, unknown> => {
   const out = new Map<string, unknown>();
@@ -107,6 +113,18 @@ export function eagerSourceFiles(
   return seen;
 }
 
+const sectionName = (key: string) => key.slice(0, key.indexOf("."));
+
+const groupBySection = (keys: Iterable<string>) => {
+  const out = new Map<string, string[]>();
+  for (const key of keys) {
+    const section = sectionName(key);
+    if (!out.has(section)) out.set(section, []);
+    out.get(section)!.push(key);
+  }
+  return out;
+};
+
 export function computeLocaleSplit(srcDir: string, messages: Messages): LocaleSplit {
   const literal = new RegExp(
     `["'\`]((?:${Object.keys(messages).join("|")})\\.[A-Za-z0-9_.-]*)`,
@@ -117,24 +135,24 @@ export function computeLocaleSplit(srcDir: string, messages: Messages): LocaleSp
   ];
 
   const leaves = leavesOf(messages);
-  const bySection = new Map<string, string[]>();
-  for (const key of leaves.keys()) {
-    const section = key.slice(0, key.indexOf("."));
-    if (!bySection.has(section)) bySection.set(section, []);
-    bySection.get(section)!.push(key);
-  }
+  const bySection = groupBySection(leaves.keys());
   const matching = (prefix: string, pool: Map<string, string[]>) =>
-    (pool.get(prefix.slice(0, prefix.indexOf("."))) ?? []).filter((k) => k.startsWith(prefix));
+    (pool.get(sectionName(prefix)) ?? []).filter((k) => k.startsWith(prefix));
 
   // A key whose message links to another key (`@:other.key`) needs that key loaded with it.
-  const withLinks = (keys: Iterable<string>, skip: Set<string>) => {
+  const withLinks = (
+    keys: Iterable<string>,
+    skip: Set<string>,
+    texts = leaves,
+    pool = bySection,
+  ) => {
     const out = new Set(keys);
     const stack = [...out];
     while (stack.length) {
-      const value = leaves.get(stack.pop()!);
+      const value = texts.get(stack.pop()!);
       if (typeof value !== "string") continue;
       for (const target of linkTargets(value)) {
-        for (const k of matching(target, bySection))
+        for (const k of matching(target, pool))
           if ((k === target || k.startsWith(`${target}.`)) && !out.has(k) && !skip.has(k)) {
             out.add(k);
             stack.push(k);
@@ -153,15 +171,8 @@ export function computeLocaleSplit(srcDir: string, messages: Messages): LocaleSp
   );
 
   const entry: Messages = {};
-  const restLeaves = new Map<string, string[]>();
-  for (const [key, value] of leaves) {
-    if (entryLeaves.has(key)) setPath(entry, key, value);
-    else {
-      const section = key.slice(0, key.indexOf("."));
-      if (!restLeaves.has(section)) restLeaves.set(section, []);
-      restLeaves.get(section)!.push(key);
-    }
-  }
+  for (const [key, value] of leaves) if (entryLeaves.has(key)) setPath(entry, key, value);
+  const restLeaves = groupBySection([...leaves.keys()].filter((key) => !entryLeaves.has(key)));
   const chunks: Record<string, Messages> = {};
   for (const [section, keys] of restLeaves) {
     const payload: Messages = {};
@@ -192,15 +203,30 @@ export function computeLocaleSplit(srcDir: string, messages: Messages): LocaleSp
   const cache = new Map<string, string | null>();
   const sectionOf = (prefix: string) => {
     if (!cache.has(prefix)) {
-      const section = prefix.slice(0, prefix.indexOf("."));
-      cache.set(prefix, matching(prefix, restLeaves).length ? section : null);
+      cache.set(prefix, matching(prefix, restLeaves).length ? sectionName(prefix) : null);
     }
     return cache.get(prefix)!;
   };
   const sectionsFor = (code: string) =>
     [...new Set(prefixesIn(code).map(sectionOf))].filter((s): s is string => s !== null).sort();
 
-  return { entry, chunks, sectionsFor };
+  const signInCode = [...eagerSourceFiles(srcDir, ["views/Login.vue"])].map((file) =>
+    readFileSync(file, "utf8"),
+  );
+  const signInSections = sectionsFor(signInCode.join("\n"));
+  const splitLanguage = (other: Messages) => {
+    const texts = leavesOf(other);
+    const needed = [...texts.keys()].filter(
+      (key) => entryLeaves.has(key) || signInSections.includes(sectionName(key)),
+    );
+    const firstLeaves = withLinks(needed, new Set(), texts, groupBySection(texts.keys()));
+    const first: Messages = {};
+    const rest: Messages = {};
+    for (const [key, value] of texts) setPath(firstLeaves.has(key) ? first : rest, key, value);
+    return { first, rest };
+  };
+
+  return { entry, chunks, sectionsFor, signInSections, splitLanguage };
 }
 
 interface PluginOptions {
@@ -219,16 +245,25 @@ interface BundleChunk {
 /** `en-US.json?split` is the entry text; `virtual:locale-section/<name>` registers one section's other keys. */
 export function localeSplitPlugin({ inject }: PluginOptions) {
   let srcDir = "";
+  let languagesDir = "";
   let enFile = "";
   let registry = "";
+  let isBuild = false;
   let state: LocaleSplit | null = null;
   const get = () =>
     (state ??= computeLocaleSplit(srcDir, JSON.parse(readFileSync(enFile, "utf8"))));
-  const configResolved = (config: { root: string }) => {
+  const configResolved = (config: { root: string; command?: string }) => {
     srcDir = join(config.root, "src");
-    enFile = join(srcDir, "locales/languages/en-US.json");
+    languagesDir = join(srcDir, "locales/languages");
+    enFile = join(languagesDir, "en-US.json");
     registry = join(srcDir, "locales/sectionRegistry.ts");
+    isBuild = inject && config.command === "build";
   };
+  // Only a build divides the other languages: only its lazy imports wait for the rest (renderDynamicImport below).
+  const languageParts = (name: string) =>
+    isBuild
+      ? `{first: () => import("${TEXT_ID}first/${name}"), rest: () => import("${TEXT_ID}rest/${name}")}`
+      : `{first: () => import(${JSON.stringify(join(languagesDir, `${name}.json`))})}`;
   return [
     {
       name: "locale-split-load",
@@ -252,8 +287,11 @@ export function localeSplitPlugin({ inject }: PluginOptions) {
         return [];
       },
       resolveId(id: string) {
-        if (id === LOADERS_ID || id.startsWith(SECTION_ID)) return `\0${id}`;
-        return null;
+        const isVirtual =
+          [LOADERS_ID, TEXT_LOADERS_ID].includes(id) ||
+          id.startsWith(SECTION_ID) ||
+          id.startsWith(TEXT_ID);
+        return isVirtual ? `\0${id}` : null;
       },
       load(this: { addWatchFile(file: string): void }, id: string) {
         const [file, query = ""] = id.split("?");
@@ -264,6 +302,22 @@ export function localeSplitPlugin({ inject }: PluginOptions) {
         if (id === `\0${LOADERS_ID}`) {
           const names = Object.keys(get().chunks);
           return `export default {${names.map((n) => `${JSON.stringify(n)}: () => import(${JSON.stringify(SECTION_ID + n)})`).join(",")}};`;
+        }
+        if (id === `\0${TEXT_LOADERS_ID}`) {
+          const names = readdirSync(languagesDir)
+            .filter((f) => f.endsWith(".json") && f !== "en-US.json")
+            .map((f) => f.slice(0, -".json".length));
+          const signInSections = isBuild ? get().signInSections : [];
+          return `export default {${names.map((n) => `${JSON.stringify(n)}: ${languageParts(n)}`).join(",")}};\nexport const signInSections = ${JSON.stringify(signInSections)};`;
+        }
+        if (id.startsWith(`\0${TEXT_ID}`)) {
+          const [part, name] = id.slice(TEXT_ID.length + 1).split("/") as [
+            "first" | "rest",
+            string,
+          ];
+          const messages = JSON.parse(readFileSync(join(languagesDir, `${name}.json`), "utf8"));
+          const payload = get().splitLanguage(messages)[part];
+          return `export default JSON.parse(${JSON.stringify(JSON.stringify(payload))});`;
         }
         if (id.startsWith(`\0${SECTION_ID}`)) {
           const name = id.slice(SECTION_ID.length + 1);
@@ -296,6 +350,16 @@ export function localeSplitPlugin({ inject }: PluginOptions) {
           map: null,
         };
       },
+      // A lazy part of the app waits for its text in the active language, so a page never shows English first.
+      renderDynamicImport({ targetModuleId }: { targetModuleId: string | null }) {
+        const isAppCode =
+          inject &&
+          targetModuleId?.startsWith(`${srcDir}/`) &&
+          !targetModuleId.startsWith(languagesDir);
+        return isAppCode
+          ? { left: "import(", right: ").then(globalThis.__localeTextReady)" }
+          : null;
+      },
       // Build guard: every chunk must reach, through static imports, the sections its own text names.
       generateBundle(
         this: { error(message: string): never },
@@ -322,7 +386,12 @@ export function localeSplitPlugin({ inject }: PluginOptions) {
         for (const chunk of Object.values(bundle)) {
           if (chunk.type !== "chunk" || !chunk.code) continue;
           // Translation files hold prose ("l'ingestion."), not key references.
-          if (chunk.moduleIds?.every((id) => id.includes("/src/locales/languages/"))) continue;
+          if (
+            chunk.moduleIds?.every(
+              (id) => id.includes("/src/locales/languages/") || id.startsWith(`\0${TEXT_ID}`),
+            )
+          )
+            continue;
           const needed = split.sectionsFor(chunk.code);
           if (!needed.length) continue;
           const have = sectionsIn(chunk.fileName);
