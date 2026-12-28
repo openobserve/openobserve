@@ -193,6 +193,8 @@ jobs:
       head_report_run_id: ${{ steps.entry.outputs.head_report_run_id }}
       base_report_name: ${{ steps.entry.outputs.base_report_name }}
       base_report_run_id: ${{ steps.entry.outputs.base_report_run_id }}
+      base_dist_name: ${{ steps.entry.outputs.base_dist_name }}
+      base_dist_run_id: ${{ steps.entry.outputs.base_dist_run_id }}
       base_build: ${{ steps.entry.outputs.base_build }}
     steps:
       # The keys are git tree/blob ids, so a blobless, sparse clone is enough; depth 2 keeps the merge commit's first parent.
@@ -568,7 +570,7 @@ jobs:
           retention-days: 1
           overwrite: true
 
-  # No report exists for the commit this PR is merged onto: build only its web, beside build_binary, so the guard can compare.
+  # No report or build exists for the commit this PR is merged onto: build only its web, beside build_binary, so the guards can compare.
   base_entry_report:
     timeout-minutes: 30
     name: base_entry_report
@@ -613,6 +615,13 @@ jobs:
           name: ${{ needs.resolve_binary.outputs.base_report_name }}
           path: web/.bundle-report/report.json
           retention-days: 7
+          if-no-files-found: error
+      - if: steps.tooling.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.resolve_binary.outputs.base_dist_name }}
+          path: web/dist
+          retention-days: 3
           if-no-files-found: error
 
   entry_guard:
@@ -685,10 +694,102 @@ jobs:
             echo "::error title=Entry bundle::$1"
             exit 1
           }
-          [ "$BASE_BUILD_RESULT" != failure ] || fail "The base commit's web build failed, so the entry bundle could not be compared. Re-run the failed jobs."
+          [ "$BASE_BUILD_RESULT" != failure ] || [ -f base/report.json ] || fail "The base commit's web build failed, so the entry bundle could not be compared. Re-run the failed jobs."
           [ -f head/report.json ] || fail "No entry report ${HEAD_REPORT} for this build (expired, or the lookup failed). Re-run all jobs."
           [ -f base/report.json ] || fail "The base commit's entry report ${BASE_REPORT} could not be downloaded. Re-run all jobs."
           node web/scripts/bundle-delta.mjs diff base/report.json head/report.json
+
+  # Measures the base commit's UI and this PR's in the same browser on the same machine (see tests/ui-testing/performance).
+  perf_guard:
+    timeout-minutes: 40
+    name: perf_guard
+    needs: [resolve_binary, build_binary, base_entry_report]
+    if: >-
+      !cancelled() &&
+      needs.resolve_binary.result == 'success' &&
+      github.event_name == 'pull_request' &&
+      needs.resolve_binary.outputs.guard == 'true' &&
+      needs.resolve_binary.outputs.unchanged != 'true' &&
+      contains(fromJSON('["success","skipped"]'), needs.build_binary.result) &&
+      contains(fromJSON('["success","skipped"]'), needs.base_entry_report.result)
+    # Red when the UI got slower, but it does not fail the run or block a merge.
+    continue-on-error: true
+    # Not the shared eks runners: other jobs on the node would disturb the timings.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Download binary artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ needs.resolve_binary.outputs.binary_artifact_name }}
+          path: release-ci-binary
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.resolve_binary.outputs.binary_run_id }}
+      - name: Download this PR's frontend
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ needs.resolve_binary.outputs.frontend_artifact_name }}
+          path: /tmp/dist
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.resolve_binary.outputs.frontend_run_id }}
+      - name: Download the base commit's frontend
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ needs.resolve_binary.outputs.base_dist_name }}
+          path: /tmp/base-dist
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.resolve_binary.outputs.base_dist_run_id }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tests/ui-testing/package-lock.json
+      - name: Install Playwright
+        run: |
+          cd tests/ui-testing && npm ci
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/99retries >/dev/null
+          npx playwright install --with-deps chromium
+      - name: Start OpenObserve
+        run: |
+          chmod +x release-ci-binary/openobserve
+          ./release-ci-binary/openobserve > o2.log 2>&1 &
+          for i in $(seq 1 120); do curl -sf http://localhost:5080/healthz > /dev/null && exit 0; sleep 1; done
+          echo "::error::OpenObserve did not start in 120 s"; tail -n 50 o2.log; exit 1
+      # Read now, not from the event: adding the label does not rebuild, the author re-runs this job.
+      - name: Read the PR's labels
+        id: labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          labels="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.labels | map(.name) | tojson' 2>/dev/null)" || {
+            echo "::warning title=UI performance::Could not read the PR's labels; the override label is not applied."
+            labels='[]'
+          }
+          echo "labels=$labels" >> "$GITHUB_OUTPUT"
+      - name: Compare UI performance with the base commit's
+        env:
+          PERF_LABELS: ${{ steps.labels.outputs.labels }}
+        run: node tests/ui-testing/performance/run.js /tmp/base-dist /tmp/dist perf-report.json
+      - name: Upload the measurements
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-report-attempt-${{ github.run_attempt }}
+          path: |
+            perf-report.json
+            o2.log
+          retention-days: 7
+          if-no-files-found: ignore
 
   # Build the shard matrix from tests/ui-testing/ci-matrix/ci_matrix.json (single source of truth,
   # shared with ENT via build-ci-matrix.js). Runs under the same gate as build_binary so
@@ -714,7 +815,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           filter: blob:none
       - name: Selection contract tests
-        run: node --test .github/scripts/build-ci-matrix.test.js .github/scripts/e2e-results-tree.test.js .github/scripts/entry-guard-lookup.test.js .github/scripts/extract-recovered.test.js .github/scripts/rum-sdk-bump.test.js
+        run: node --test .github/scripts/build-ci-matrix.test.js .github/scripts/e2e-results-tree.test.js .github/scripts/entry-guard-lookup.test.js .github/scripts/extract-recovered.test.js .github/scripts/rum-sdk-bump.test.js tests/ui-testing/performance/compare.test.js
       - id: gen
         env:
           # Smoke selection runs on PR pushes; the merge queue no longer runs Playwright, so the
