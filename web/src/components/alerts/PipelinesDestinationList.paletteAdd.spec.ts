@@ -38,6 +38,7 @@ import store from "@/test/unit/helpers/store";
 import { resetListViewState } from "@/composables/useListViewState";
 import { queryClient } from "@/composables/query/queryClient";
 import { makePaletteRouter, addPick } from "@/test/unit/helpers/paletteRouter";
+import { toast } from "@/lib/feedback/Toast/useToast";
 
 describe("PipelinesDestinationList Command K create pick on the page itself", () => {
   let router: Router;
@@ -99,5 +100,27 @@ describe("PipelinesDestinationList Command K create pick on the page itself", ()
     await router.push({ name: "elsewhere", query: { action: "add", palette_intent: "a" } });
     await flushPromises();
     expect(wrapper.vm.showDestinationEditor).toBe(false);
+  });
+  describe("a pick while the editor is open", () => {
+    const pick = (extra: Record<string, string>) => ({
+      name: "pipelineDestinations",
+      query: { ...router.currentRoute.value.query, palette_intent: "p1", ...extra },
+    });
+
+    it("keeps the destination being edited and its URL when New destination is picked", async () => {
+      await mountAt({ org_identifier: "test-org" });
+      wrapper.vm.editDestination({ name: "ops", url: "https://x.example", method: "post" });
+      await flushPromises();
+      vi.mocked(toast).mockClear();
+      expect(router.currentRoute.value.query).toMatchObject({ action: "update", name: "ops" });
+
+      await router.push(pick({ action: "add" }));
+      await flushPromises();
+
+      expect(wrapper.vm.editingDestination).toMatchObject({ name: "ops" });
+      expect(router.currentRoute.value.query).toMatchObject({ action: "update", name: "ops" });
+      expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "info" }));
+    });
   });
 });

@@ -416,8 +416,8 @@ import { queryClient } from "@/composables/query/queryClient";
 import { templateKeys } from "@/services/alert_templates.querykeys";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { useMutation, useQuery } from "@tanstack/vue-query";
-import { ref, onActivated, watch, defineAsyncComponent, computed } from "vue";
-import { watchPaletteOption } from "@/utils/paletteIntent";
+import { ref, onActivated, onBeforeUnmount, watch, defineAsyncComponent, computed } from "vue";
+import { blockPaletteCreateWhile, watchPaletteOption } from "@/utils/paletteIntent";
 import type { Ref } from "vue";
 import { useI18nTyped, raw, type I18nText } from "@/types/i18n";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -615,6 +615,15 @@ watch(
       showImportTemplate.value = false;
     }
   },
+);
+
+onBeforeUnmount(
+  blockPaletteCreateWhile(
+    router,
+    () => showTemplateEditor.value || showImportTemplate.value,
+    () => toast({ variant: "info", message: t("toastMessages.alerts.closeOpenFormFirst") }),
+    { routeName: () => router.currentRoute.value.name },
+  ),
 );
 
 // A pick made while this list is open; arriving with one is read by `updateRoute` once the list loads.

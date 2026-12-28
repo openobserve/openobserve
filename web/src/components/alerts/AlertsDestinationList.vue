@@ -446,7 +446,17 @@ import { destinationsQuery } from "@/services/alert_destination.queries";
 import { isAuthzOutageError } from "@/utils/authzOutage";
 import { destinationKeys } from "@/services/alert_destination.querykeys";
 import { queryClient } from "@/composables/query/queryClient";
-import { ref, onBeforeMount, onActivated, watch, defineComponent, onMounted, computed } from "vue";
+import {
+  ref,
+  onBeforeMount,
+  onBeforeUnmount,
+  onActivated,
+  watch,
+  defineComponent,
+  onMounted,
+  computed,
+} from "vue";
+import { blockPaletteCreateWhile } from "@/utils/paletteIntent";
 import type { Ref } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -887,6 +897,14 @@ export default defineComponent({
         // Template read can be denied (403) to users who may still manage destinations.
         .catch(() => (templates.value = []));
     };
+    onBeforeUnmount(
+      blockPaletteCreateWhile(
+        router,
+        () => showDestinationEditor.value || showImportDestination.value,
+        () => toast({ variant: "info", message: t("toastMessages.alerts.closeOpenFormFirst") }),
+        { routeName: () => router.currentRoute.value.name },
+      ),
+    );
     // The New button is disabled without a template, so a link must not open the editor either.
     const noTemplatesKnown = () =>
       !templates.value.length ||

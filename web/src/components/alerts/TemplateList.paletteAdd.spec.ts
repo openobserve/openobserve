@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import type { Router } from "vue-router";
 import TemplateList from "@/components/alerts/TemplateList.vue";
@@ -22,6 +22,12 @@ import store from "@/test/unit/helpers/store";
 import { queryClient } from "@/composables/query/queryClient";
 import { resetListViewState } from "@/composables/useListViewState";
 import { makePaletteRouter, addPick } from "@/test/unit/helpers/paletteRouter";
+import { toast } from "@/lib/feedback/Toast/useToast";
+
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => {
+  const actual: any = await importOriginal();
+  return { ...actual, toast: vi.fn((...args: unknown[]) => actual.toast(...args)) };
+});
 
 describe("TemplateList Command K create pick on the page itself", () => {
   let router: Router;
@@ -92,6 +98,41 @@ describe("TemplateList Command K create pick on the page itself", () => {
     await router.push(importPick("b"));
     await flushPromises();
     expect(wrapper.vm.showImportTemplate).toBe(true);
+  });
+
+  describe("a pick while the editor is open", () => {
+    const pick = (extra: Record<string, string>) => ({
+      name: "alertTemplates",
+      query: { ...router.currentRoute.value.query, palette_intent: "p1", ...extra },
+    });
+    const openEdit = async () => {
+      await mountAt({ org_identifier: "default" });
+      wrapper.vm.editTemplate({ name: "half", type: "http", body: "x" });
+      await flushPromises();
+      vi.mocked(toast).mockClear();
+    };
+
+    it("keeps the template being edited and its URL when New template is picked", async () => {
+      await openEdit();
+      expect(router.currentRoute.value.query).toMatchObject({ action: "update", name: "half" });
+      await router.push(pick({ action: "add" }));
+      await flushPromises();
+
+      expect(wrapper.vm.editingTemplate).toMatchObject({ name: "half" });
+      expect(router.currentRoute.value.query).toMatchObject({ action: "update", name: "half" });
+      expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "info" }));
+    });
+
+    it("keeps the edit when an import is picked, instead of swapping it for the import page", async () => {
+      await openEdit();
+      await router.push(pick({ action: "import" }));
+      await flushPromises();
+
+      expect(wrapper.vm.showImportTemplate).toBe(false);
+      expect(wrapper.vm.editingTemplate).toMatchObject({ name: "half" });
+      expect(router.currentRoute.value.query).toMatchObject({ action: "update", name: "half" });
+    });
   });
 
   it("ignores a pick that carries the reader to another page", async () => {

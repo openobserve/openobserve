@@ -1676,6 +1676,7 @@ import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { blockPaletteCreateWhile } from "@/utils/paletteIntent";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
 import { isAuthzOutageError } from "@/utils/authzOutage";
 import { useFeatureLock, useLicenseLock } from "@/composables/useFeatureLock";
@@ -3840,6 +3841,14 @@ export default defineComponent({
         showImportAlertDialog.value = true;
       }
     };
+    onBeforeUnmount(
+      blockPaletteCreateWhile(
+        router,
+        () => showAddAlertDialog.value || showImportAlertDialog.value,
+        () => toast({ variant: "info", message: t("toastMessages.alerts.closeOpenFormFirst") }),
+        { routeName: () => router.currentRoute.value.name },
+      ),
+    );
     let consumedAlertIntent = "";
     let consumingAlertIntent = false;
     watch(

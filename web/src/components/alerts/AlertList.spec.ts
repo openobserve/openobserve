@@ -1583,6 +1583,83 @@ describe("AlertList - router query behaviors", () => {
     });
   });
 
+  describe("a Command K create pick while a form is open", () => {
+    const editUrl = {
+      state: ALERT_LIST_ALL_STATES,
+      action: "update",
+      alert_id: "a1",
+      name: "Alert 1",
+    };
+    const openEdit = async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      await router.push({ name: "alertList", query: editUrl });
+      await vi.waitFor(() => expect(wrapper.vm.showAddAlertDialog).toBe(true));
+      await flushPromises();
+      vi.mocked(toast).mockClear();
+      return wrapper;
+    };
+    const pick = (extra: Record<string, string>) => ({
+      name: "alertList",
+      query: { ...router.currentRoute.value.query, palette_intent: "p1", ...extra },
+    });
+
+    it("keeps the alert being edited and its URL when New alert is picked", async () => {
+      const wrapper = await openEdit();
+      const before = { ...router.currentRoute.value.query };
+      await router.push(pick({ action: "add", alert_type: "realTime" }));
+      await flushPromises();
+
+      expect(wrapper.vm.showAddAlertDialog).toBe(true);
+      expect(wrapper.vm.isUpdated).toBe(true);
+      expect(before).toMatchObject({ action: "update", alert_id: "a1" });
+      expect(router.currentRoute.value.query).toEqual(before);
+      expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "info" }));
+    });
+
+    it("keeps the edit when an import is picked, instead of swapping it for the import dialog", async () => {
+      const wrapper = await openEdit();
+      await router.push(pick({ action: "import" }));
+      await flushPromises();
+
+      expect(wrapper.vm.showImportAlertDialog).toBe(false);
+      expect(wrapper.vm.showAddAlertDialog).toBe(true);
+      expect(router.currentRoute.value.query).toMatchObject({ action: "update", alert_id: "a1" });
+    });
+
+    it("keeps a new alert being filled in when another type is picked", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      await router.push({
+        name: "alertList",
+        query: { state: ALERT_LIST_ALL_STATES, action: "add", alert_type: "scheduled" },
+      });
+      await vi.waitFor(() => expect(wrapper.vm.showAddAlertDialog).toBe(true));
+      await flushPromises();
+
+      await router.push(pick({ action: "add", alert_type: "realTime" }));
+      await flushPromises();
+
+      expect(router.currentRoute.value.query).toMatchObject({
+        action: "add",
+        alert_type: "scheduled",
+      });
+      expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
+    });
+
+    it("still opens the form for a pick made while the list shows", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      vi.mocked(toast).mockClear();
+      await router.push(pick({ action: "add", alert_type: "realTime" }));
+      await flushPromises();
+
+      expect(wrapper.vm.showAddAlertDialog).toBe(true);
+      expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "info" }));
+    });
+  });
+
   it("when action=import, opens ImportAlert dialog after fetch", async () => {
     const wrapper: any = await mountAlertList();
     await waitData(wrapper);

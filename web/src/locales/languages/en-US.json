@@ -26435,6 +26435,7 @@
       "anomalyDetectionClonedSuccessfully": "Anomaly detection cloned successfully",
       "errorWhileFetchingTemplates": "Error while fetching templates.",
       "errorWhileFetchingDestinations": "Error while fetching destinations.",
+      "closeOpenFormFirst": "Close the form that is open before starting another.",
       "failedToLoadAlertForEditing": "Failed to load alert for editing",
       "pleaseWaitWhileLoadingAlert": "Please wait while loading alert...",
       "errorWhilePullingAlerts": "Error while pulling alerts.",

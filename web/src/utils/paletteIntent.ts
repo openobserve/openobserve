@@ -77,3 +77,25 @@ export function watchPaletteAdd(
     { immediate: true },
   );
 }
+
+/** A create or import pick on a page whose form is open is turned back, so the form and the URL keep agreeing. */
+export function blockPaletteCreateWhile(
+  router: Pick<Router, "beforeEach"> | undefined,
+  isOpen: () => boolean,
+  onBlocked: () => void,
+  options: { routeName: () => unknown },
+): () => void {
+  const own = options.routeName();
+  return (
+    router?.beforeEach((to, from) => {
+      if (to.name !== own || from.name !== own) return;
+      const { action, palette_intent: intent } = to.query;
+      if (action !== "add" && action !== "import") return;
+      // The page's own follow-up navigation for an accepted pick repeats the nonce already on the URL.
+      if (typeof intent !== "string" || intent === from.query.palette_intent) return;
+      if (!isOpen()) return;
+      onBlocked();
+      return from.fullPath;
+    }) ?? (() => {})
+  );
+}
