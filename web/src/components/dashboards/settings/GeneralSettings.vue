@@ -40,11 +40,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           v-if="dateTimeValue"
           class="flex flex-col items-start gap-1"
+          role="group"
+          aria-labelledby="dashboard-default-duration-label"
           data-test="dashboard-general-setting-datetime-picker"
         >
-          <label class="text-compact text-input-label-text leading-tight font-medium">{{
-            t("dashboard.defaultDuration")
-          }}</label>
+          <span
+            id="dashboard-default-duration-label"
+            class="text-compact text-input-label-text leading-tight font-medium"
+            >{{ t("dashboard.defaultDuration") }}</span
+          >
           <DateTimePickerDashboard
             v-show="store.state.printMode === false"
             ref="dateTimePicker"
@@ -59,10 +63,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </div>
 
-        <div class="flex flex-col items-start gap-1">
-          <label class="text-compact text-input-label-text leading-tight font-medium">{{
-            t("dashboard.generalSettingsPage.defaultAutoRefresh")
-          }}</label>
+        <div
+          role="group"
+          aria-labelledby="dashboard-default-refresh-label"
+          class="flex flex-col items-start gap-1"
+        >
+          <span
+            id="dashboard-default-refresh-label"
+            class="text-compact text-input-label-text leading-tight font-medium"
+            >{{ t("dashboard.generalSettingsPage.defaultAutoRefresh") }}</span
+          >
           <AutoRefreshInterval
             :model-value="selectedRefresh"
             :min-refresh-interval="minRefreshSeconds"

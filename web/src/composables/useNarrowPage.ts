@@ -13,11 +13,19 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { defineConfig } from "cypress";
+import { computed, type ComputedRef } from "vue";
 
-export default defineConfig({
-  e2e: {
-    specPattern: "cypress/e2e/**/*.{cy,spec}.{js,jsx,ts,tsx}",
-    baseUrl: "http://localhost:4173",
-  },
-});
+import useBreakpoint from "@/composables/useBreakpoint";
+import { useMainWidth } from "@/composables/useMainWidth";
+
+/** Mirrors the `@max-4xl/page` variant, so JS-driven layout switches with the CSS. */
+export const NARROW_PAGE_PX = 896;
+
+/** Below `lg`, or a laptop whose open assistant leaves the page a tablet's width. */
+export default function useNarrowPage(): ComputedRef<boolean> {
+  const { lgUp } = useBreakpoint();
+  const mainWidthPx = useMainWidth();
+  return computed(
+    () => !lgUp.value || (mainWidthPx.value > 0 && mainWidthPx.value < NARROW_PAGE_PX),
+  );
+}

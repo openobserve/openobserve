@@ -113,14 +113,14 @@ export const forgetBaselines = (): void => {
   valued.clear();
 };
 
-/** One aggregate query's rows over the 7 days before `end`; null when it failed or was stopped. */
-export const readHits = (
+/** One aggregate query's rows over the 7 days before `end`, and whether the server answered only part; null when it failed or was stopped. */
+export const readPartialHits = (
   org: string,
   streamType: string,
   sql: string,
   end: number,
   signal?: AbortSignal,
-): Promise<Hit[] | null> =>
+): Promise<{ hits: Hit[]; partial: boolean } | null> =>
   new Promise((resolve) => {
     if (signal?.aborted) return resolve(null);
     const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
@@ -134,6 +134,7 @@ export const readHits = (
       { once: true },
     );
     let hits: Hit[] = [];
+    let partial = false;
     void fetchQueryDataWithHttpStream(
       {
         queryReq: {
@@ -154,16 +155,29 @@ export const readHits = (
       },
       {
         data: (_payload: unknown, res: any) => {
+          if (searchFailed(res?.content?.results)) partial = true;
           if (res?.type !== "search_response_hits") return;
           const chunk: Hit[] = res.content?.results?.hits ?? [];
           // A streamed aggregate resends its running total, so only the latest chunk counts.
           hits = res.content?.streaming_aggs ? chunk : [...hits, ...chunk];
         },
         error: () => resolve(null),
-        complete: () => resolve(hits),
+        // A body cut before the server's end marker counted only part of the rows.
+        complete: (_data: unknown, end?: StreamEnd) =>
+          resolve({ hits, partial: partial || end?.partial === true }),
       },
     );
   });
+
+/** One aggregate query's rows over the 7 days before `end`; null when it failed or was stopped. */
+export const readHits = (
+  org: string,
+  streamType: string,
+  sql: string,
+  end: number,
+  signal?: AbortSignal,
+): Promise<Hit[] | null> =>
+  readPartialHits(org, streamType, sql, end, signal).then((read) => read?.hits ?? null);
 
 /** Whether one `_values_stream` read of the field over the window found a set value; null when it failed or was stopped. */
 const readValues = (

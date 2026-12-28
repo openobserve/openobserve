@@ -87,7 +87,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 v-model="filterQuery"
                 :placeholder="t('user.search')"
                 data-test="user-list-search-input"
-                class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48"
+                class="min-w-0 flex-1 max-md:min-w-32 md:min-w-48"
               />
               <!-- Counts role membership: a role is a category, not a severity, so no status tones. -->
               <OStatStrip

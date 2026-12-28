@@ -119,7 +119,7 @@
                will not shrink below its content width without it, which is
                how a long placeholder pushes the toolbar wider than the table.
                Same wrapper the Alerts toolbar uses. -->
-          <div class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48">
+          <div class="min-w-0 flex-1 max-md:min-w-32 md:min-w-48">
             <OSearchInput
               v-model="search"
               class="w-full"

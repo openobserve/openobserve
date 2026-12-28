@@ -82,6 +82,7 @@ permissions:
   actions: read
 
 env:
+  ZO_TELEMETRY: "false"
   # Non-secret defaults for a fresh local OpenObserve (identical to the other test workflows).
   ZO_ROOT_USER_EMAIL: root@example.com
   ZO_ROOT_USER_PASSWORD: Complexpass#123

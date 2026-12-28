@@ -512,10 +512,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   aria-live="polite"
                   data-test="anomaly-sensitivity-auto-level"
                 >
-                  <span class="text-text-secondary text-xs">{{ autoLevelLabel }}</span>
-                  <output class="text-text-heading text-sm font-medium tabular-nums">{{
-                    autoLevelValue
-                  }}</output>
+                  <span id="anomaly-auto-level-label" class="text-text-secondary text-xs">{{
+                    autoLevelLabel
+                  }}</span>
+                  <output
+                    id="anomaly-auto-level"
+                    aria-labelledby="anomaly-auto-level-label"
+                    class="text-text-heading text-sm font-medium tabular-nums"
+                    >{{ autoLevelValue }}</output
+                  >
                 </div>
                 <div
                   v-else

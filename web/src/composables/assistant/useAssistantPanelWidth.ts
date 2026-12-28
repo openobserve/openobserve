@@ -16,6 +16,7 @@
 import { computed, effectScope, ref, watch, type ComputedRef, type EffectScope } from "vue";
 
 import useBreakpoint from "@/composables/useBreakpoint";
+import { resetMainWidthForTests, useMainWidth } from "@/composables/useMainWidth";
 
 import type { Placement } from "./assistantStore.types";
 import { openDockWidthRem } from "./hostAdapter";
@@ -25,21 +26,11 @@ import { sidebarWidthFor } from "./uiHelpers";
 /** A transition that never ends (a removed node, a cancelled change) still signals after this long. */
 export const RESIZE_SIGNAL_FALLBACK_MS = 400;
 
-const MAIN_SELECTOR = "main[data-test='main-content']";
-
 const SIDEBAR_SELECTOR = "[data-test='assistant-sidebar-host']";
-
-const MAIN_RETRY_FRAMES = 10;
-
-const mainWidth = /* @__PURE__ */ ref(0);
 
 const viewportWidth = /* @__PURE__ */ ref(0);
 
 let viewportTracked = false;
-
-let mainObserver: ResizeObserver | null = null;
-
-let observed: Element | null = null;
 
 let signalScope: EffectScope | null = null;
 
@@ -54,8 +45,7 @@ export interface AssistantPanelWidth {
 
 /** The width the assistant takes from the page. */
 export function useAssistantPanelWidth(): AssistantPanelWidth {
-  observeMain();
-  const mainWidthPx = computed(() => mainWidth.value);
+  const mainWidthPx = useMainWidth();
   const handle = runtimeHandle();
   // A width reader shown before any assistant surface builds the runtime, out of its own chunk.
   if (!handle.value) void ensureRuntime();
@@ -108,10 +98,7 @@ export function scheduleResizeSignal(column?: Element | null): void {
 
 /** Lets a spec start without the page's observer; never called by app code. */
 export function resetPanelWidthForTests(): void {
-  mainObserver?.disconnect();
-  mainObserver = null;
-  observed = null;
-  mainWidth.value = 0;
+  resetMainWidthForTests();
   signalScope?.stop();
   signalScope = null;
   pendingSignal = false;
@@ -135,28 +122,6 @@ function transitions(el: HTMLElement): boolean {
   return (style.transitionDuration ?? "")
     .split(",")
     .some((part) => parseFloat(part) > 0 && style.transitionProperty !== "none");
-}
-
-// `<main>` mounts with the layout; a reader set up before it retries for a few frames, and the next reader tries again.
-function observeMain(retries = MAIN_RETRY_FRAMES): void {
-  if (typeof window === "undefined" || typeof ResizeObserver === "undefined") return;
-  const main = document.querySelector(MAIN_SELECTOR);
-  if (!main) {
-    if (retries > 0)
-      requestAnimationFrame(() => {
-        if (!observed) observeMain(retries - 1);
-      });
-    return;
-  }
-  if (main === observed) return;
-  mainObserver ??= new ResizeObserver((entries) => {
-    const entry = entries[entries.length - 1];
-    if (entry) mainWidth.value = Math.round(entry.contentRect.width);
-  });
-  if (observed) mainObserver.unobserve(observed);
-  observed = main;
-  mainObserver.observe(main);
-  mainWidth.value = Math.round(main.getBoundingClientRect().width);
 }
 
 function viewportRem(): number {

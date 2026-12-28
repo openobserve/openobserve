@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, useId } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import type { BrowserCheck, ProtocolCheck } from "@/types/synthetics";
 import OInput from "@/lib/forms/Input/OInput.vue";
@@ -33,6 +33,7 @@ const props = defineProps<{
 const emit = defineEmits<{ "update:check": [value: BrowserCheck] }>();
 
 const { t } = useI18nTyped();
+const passwordId = useId();
 
 // ── Header summary ─────────────────────────────────────────────────────────────
 // Basic-auth only: variables moved to the always-visible CheckVariablesPanel.
@@ -158,13 +159,14 @@ function removeCookie(index: number) {
             data-test="synthetics-check-auth-network-username-input"
           />
           <div>
-            <label class="text-text-body mb-1 block text-sm font-medium">
+            <label :for="passwordId" class="text-text-body mb-1 block text-sm font-medium">
               {{ t("synthetics.authNetwork.password") }}
               <OBadge variant="default-soft" size="sm" class="ms-1">{{
                 t("synthetics.authNetwork.secret")
               }}</OBadge>
             </label>
             <SecretValueInput
+              :id="passwordId"
               v-model="authPassword"
               :placeholder="t('synthetics.authNetwork.passwordPlaceholder')"
               :error="!!validationErrors?.['auth.password']"

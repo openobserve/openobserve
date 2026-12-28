@@ -193,6 +193,10 @@ export const groupWorst = (group: CoverageGroup): ServiceState =>
   (["gap", "partial", "learning", "watched"] as const).find((state) => group.counts[state]) ??
   "watched";
 
+/** Every state a group's services are in, worst first. */
+export const groupMix = (group: CoverageGroup): ServiceState[] =>
+  (["gap", "partial", "learning", "watched"] as const).filter((state) => group.counts[state]);
+
 // A row with no key stays a line of its own.
 const linesOf = (rows: CoverageRow[], keyOf: (row: CoverageRow) => string | null) => {
   const keys = rows.map(keyOf);

@@ -182,7 +182,6 @@
       "addSource": "Een stream als bron toevoegen",
       "removeSource": "Uit bronnen verwijderen",
       "autoSource": "Automatisch geselecteerd: {label}, {n}% overeenkomst",
-      "nameSource": "Geselecteerd omdat de naam op een beveiligingsbron lijkt",
       "autoTag": "auto",
       "suggested": "Voorgesteld",
       "suggestedSource": "Lijkt op {label} ({n}% overeenkomst)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "De tijdlijn en de verdeling naar ernst volgen de filters van de builder. Schakel terug naar Builder om ze voor deze zoekopdracht te zien.",
       "noStreamTitle": "Geen streams om te doorzoeken",
       "noStreamHint": "Ingesteer beveiligingslogs om te beginnen met hunting. Streams verschijnen hier zodra er gegevens binnenkomen.",
-      "showingOf": "Toont de nieuwste {shown} van {total} gebeurtenissen",
       "count": "{n} gebeurtenis | {n} gebeurtenissen",
       "hideTimeline": "Tijdlijn verbergen",
       "showTimeline": "Tijdlijn tonen",
@@ -233,7 +231,6 @@
       "searchFailed": "Zoeken mislukt",
       "cancel": "Annuleren",
       "cancelled": "Zoeken geannuleerd",
-      "latestCount": "Nieuwste {n} overeenkomende gebeurtenis | Nieuwste {n} overeenkomende gebeurtenissen",
       "sql": "SQL",
       "invertFilter": "Schakel tussen opnemen en uitsluiten",
       "timeColumnAlwaysShown": "Altijd getoond als de tijdkolom",
@@ -385,7 +382,6 @@
         "evaluation": "Evaluatieduur",
         "windowRange": "Geëvalueerd venster",
         "group": "Groep",
-        "error": "Fout",
         "evaluatedAt": "Geëvalueerd op"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "Casussen",
       "subtitle": "Gecorreleerde afgegane alarmen, getriageerd tot een oordeel",
       "eyebrow": "Casus",
-      "search": "Filter deze pagina op titel, id, toegewezen persoon of entiteit",
       "refresh": "Vernieuwen",
       "loadError": "Kon casussen niet laden",
       "openError": "Kon de casus niet openen",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "Prioriteit",
         "title": "Casus",
-        "entity": "Entiteit",
         "status": "Status",
         "alerts": "Alarmen",
         "assignee": "Eigenaar",
@@ -639,7 +633,6 @@
         "loadFailed": "De case-instellingen konden niet worden geladen",
         "saveFailed": "De case-instellingen konden niet worden opgeslagen",
         "wholeNumber": "Voer een geheel getal in",
-        "range": "Voer een waarde van 0 tot {max} in",
         "quietAfterHours": "Toon “Geen nieuwe alarmen” na",
         "quietAfterHoursHint": "Laatst gezien toont “Geen nieuwe alarmen · N d” zodra een case zo lang geen alarm heeft gehad. De status verandert niet; het volgende alarm wist dit.",
         "autoCloseLowPriorityDays": "Sluit stille P3/P4-cases na",
@@ -736,7 +729,6 @@
         "error": "Kon vergelijkbare alarmen niet onderdrukken",
         "noEntity": "Vergelijkbare onderdrukken is niet beschikbaar: deze casus noemt geen host, gebruiker of adres"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Sluiten als onschuldig en onderdrukken",
       "moreActions": "Meer acties",
       "noEvidence": "Er zijn geen overeenkomende gebeurtenissen gevonden voor deze melding.",
@@ -1111,7 +1103,6 @@
         "hours": "{n}u geleden",
         "days": "{n}d geleden"
       },
-      "firingsError": "Kon de afganggeschiedenis niet laden",
       "firingsErrorBanner": "Afgaantallen zijn niet beschikbaar: {reason}",
       "validation": {
         "positive": "Moet minimaal 1 minuut zijn",
@@ -1616,8 +1607,7 @@
       "stat": {
         "critical": "Kritiek risico",
         "high": "Hoog risico",
-        "medium": "Gemiddeld risico",
-        "all": "Gebruikers geanalyseerd"
+        "medium": "Gemiddeld risico"
       },
       "signal": {
         "volume": "Piek in volume",
@@ -1673,7 +1663,6 @@
       "currentPartial": "Het huidige venster gaf gedeeltelijke gegevens terug; aantallen kunnen laag zijn.",
       "limited": "{stream}: ~{rows} rijen in {window} en de bijbehorende basislijn van {baseline}. Alleen de laatste {slice} en de {slice} vóór het venster worden gelezen, dus de signalen 'voor het eerst gezien', 'nieuw IP' en 'ongebruikelijke uren' worden niet geëvalueerd, en ook volume- en foutpercentagesignalen voor de gebruikers ervan niet.",
       "limitedMany": "{n} grote bronnen worden alleen gelezen over de laatste {slice} van {window} en de {slice} ervoor, niet over de volledige basislijn van {baseline}, dus de signalen 'voor het eerst gezien', 'nieuw IP' en 'ongebruikelijke uren' worden voor hen niet geëvalueerd, en ook volume- en foutpercentagesignalen voor hun gebruikers niet: {streams}",
-      "provisional": "Nog bezig met het lezen van bronnen: de signalen 'voor het eerst gezien', 'nieuw IP' en 'ongebruikelijke uren' verschijnen zodra elke bron heeft geantwoord.",
       "limitedTag": "Laatste {slice}",
       "limitedTagHint": "Sommige gebeurtenissen van deze gebruiker komen uit een bron die te groot is voor het volledige venster; die worden alleen over de laatste {slice} geteld.",
       "excluded": "Buiten beschouwing gelaten (hun gegevens konden niet in beide vensters worden gelezen): {streams}.",
@@ -1860,7 +1849,6 @@
     },
     "sources": {
       "title": "Gegevensbronnen",
-      "comingSoon": "Begeleide onboarding met OCSF-normalisatiesjablonen komt eraan. Tot die tijd kun je beveiligingslogs als elke andere stream opnemen; de pagina Gebeurtenissen herkent en normaliseert ze automatisch.",
       "subtitle": "Koppel een OCSF-pack om een stream tijdens ingestie te normaliseren, of neem het ongewijzigd op als beveiligingsbron.",
       "colStream": "Stream",
       "colSourceType": "Brontype",

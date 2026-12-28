@@ -81,6 +81,13 @@ describe("ChartSelection", () => {
     expect(lineChartItem.exists()).toBe(true);
   });
 
+  it.each(["Enter", " "])("selects the focused chart with key %j", async (key) => {
+    const chartItem = wrapper.findAll("[data-test='dashboard-addpanel-chart-selection-item']")[0];
+    expect(chartItem.attributes()).toMatchObject({ role: "button", tabindex: "0" });
+    await chartItem.trigger("keydown", { key });
+    expect(wrapper.emitted()["update:selectedChartType"]).toHaveLength(1);
+  });
+
   it("should emit update event when chart is selected", async () => {
     const chartItems = wrapper.findAll("[data-test='dashboard-addpanel-chart-selection-item']");
     await chartItems[0].trigger("click");

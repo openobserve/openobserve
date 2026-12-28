@@ -73,22 +73,33 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :loading="loading"
       >
         <template #cell-name="{ row }">
-          <span class="cursor-pointer" @click="openReport(row)">{{ row.name }}</span>
+          <span
+            role="link"
+            tabindex="0"
+            class="focus-visible:ring-focus-ring-accent cursor-pointer focus-visible:ring-2 focus-visible:ring-inset"
+            @click="openReport(row)"
+            @keydown.enter.stop.prevent="openReport(row)"
+            >{{ row.name }}</span
+          >
         </template>
 
         <template #cell-tab="{ row }">
+          <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut; the report name in this row is a focusable link to the same place -->
           <span class="cursor-pointer" @click="openReport(row)">{{ row.tab }}</span>
         </template>
 
         <template #cell-time_range="{ row }">
+          <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut; the report name in this row is a focusable link to the same place -->
           <span class="cursor-pointer" @click="openReport(row)">{{ row.time_range }}</span>
         </template>
 
         <template #cell-frequency="{ row }">
+          <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut; the report name in this row is a focusable link to the same place -->
           <span class="cursor-pointer" @click="openReport(row)">{{ row.frequency }}</span>
         </template>
 
         <template #cell-last_run="{ row }">
+          <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut; the report name in this row is a focusable link to the same place -->
           <span class="inline-flex cursor-pointer items-center gap-2" @click="openReport(row)">
             <OTag type="reportRunStatus" :value="row.last_run_chip" />
             <OTooltip
@@ -106,6 +117,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
 
         <template #cell-created_at="{ row }">
+          <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut; the report name in this row is a focusable link to the same place -->
           <span class="cursor-pointer" @click="openReport(row)">
             <OTimeCell :value="row.created_at_raw" unit="us" :timezone="store.state.timezone" />
           </span>

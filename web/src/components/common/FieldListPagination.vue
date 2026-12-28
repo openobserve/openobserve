@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
-    class="border-card-glass-border bg-card-glass-bg flex w-full justify-between border-t px-1 py-px"
+    class="border-card-glass-border bg-card-glass-bg flex w-full flex-wrap justify-between border-t px-1 py-px"
   >
     <!-- Schema Toggle Buttons -->
     <div v-if="showSchemaToggle">
@@ -31,6 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :key="opt.value"
           :value="opt.value"
           size="sm"
+          :aria-label="iconOptionLabel(opt.slot)"
           :data-test="
             opt.slot === 'all_fields_slot'
               ? `${dataTestPrefix}-all-fields-btn`
@@ -87,6 +88,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :key="opt.value"
           :value="opt.value"
           size="xs"
+          :aria-label="iconOptionLabel(opt.slot)"
           :data-test="
             opt.slot === 'all_fields_slot'
               ? `${dataTestPrefix}-all-fields-btn`
@@ -233,6 +235,15 @@ defineEmits<{
   "set-page": [page: number];
   "reset-fields": [];
 }>();
+
+// These options draw only icons; any other option names itself with its own label text.
+const iconOptionLabel = (slot?: string) => {
+  if (slot === "user_defined_slot") return t("search.userDefinedSchemaLabel");
+  if (slot === "all_fields_slot") return t("search.allFieldsLabel");
+  if (slot === "interesting_fields_slot" && props.showQuickMode)
+    return t("search.showOnlyInterestingFields");
+  return undefined;
+};
 
 // Get page numbers to display (3 at a time)
 const visiblePages = computed(() => {

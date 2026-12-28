@@ -51,7 +51,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <AiFactoryKpiRow :items="kpiItems" :loading="isPending" />
 
-      <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
+      <div class="grid grid-cols-1 gap-4 xl:grid-cols-2 xl:@max-4xl/page:grid-cols-1">
         <OCard>
           <OCardSection>
             <h3 class="text-text-heading mb-2 text-sm font-semibold">
@@ -86,7 +86,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OCard>
       </div>
 
-      <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
+      <div class="grid grid-cols-1 gap-4 xl:grid-cols-2 xl:@max-4xl/page:grid-cols-1">
         <OCard v-for="chart in trendCharts" :key="chart.key">
           <OCardSection>
             <h3 class="text-text-heading mb-1 text-sm font-semibold">

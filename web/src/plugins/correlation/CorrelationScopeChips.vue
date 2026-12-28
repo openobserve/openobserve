@@ -1,5 +1,5 @@
 <template>
-  <div class="flex min-w-0 flex-1 items-center gap-2">
+  <div class="flex min-w-fit flex-1 flex-wrap items-center gap-2">
     <span v-if="scope && showEnv" class="inline-flex" data-test="svcver-correlation-env-chip"
       ><ServiceEnvChip :identity="scope" :service="scope.service"
     /></span>

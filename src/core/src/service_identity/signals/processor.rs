@@ -1013,7 +1013,8 @@ where
             async move { due(found.await) }
         },
         |org: String, end: i64| {
-            let attempt = window(org.clone(), end);
+            // Inline, the window and close futures make run_org and run_plans debug frames many MB.
+            let attempt = Box::pin(window(org.clone(), end));
             async move {
                 attempt
                     .await
@@ -1021,7 +1022,7 @@ where
             }
         },
         |org: String, end: i64, ring: T, step: Step| {
-            let closing = close(org.clone(), end, ring, step);
+            let closing = Box::pin(close(org.clone(), end, ring, step));
             async move {
                 let (ring, result) = closing.await;
                 if step != Step::Evaluate {
@@ -2634,6 +2635,48 @@ mod tests {
             FAILURES.lock().unwrap().get(failing).is_none(),
             "the closed window cleared the record"
         );
+    }
+
+    #[test]
+    fn large_window_and_close_futures_fit_a_small_stack() {
+        // Debug frames hold a copy of each by-value future, so an unboxed one repeats per layer.
+        const BUFFER: usize = 256 * 1024;
+        let run = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(|| {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .unwrap();
+                runtime.block_on(run_backed_off(
+                    vec![OrgPlan {
+                        org: "stack_bound_run_org".to_string(),
+                        ends: vec![1, 2],
+                        fresh: false,
+                    }],
+                    RunLimits {
+                        concurrency: 1,
+                        budget: i64::MAX,
+                        rescan: i64::MAX,
+                    },
+                    &|| 0,
+                    std::future::pending::<()>,
+                    |_| async { Vec::new() },
+                    |_: String, end: i64| async move {
+                        let buffer = std::hint::black_box([0u8; BUFFER]);
+                        tokio::task::yield_now().await;
+                        Ok(end + i64::from(buffer[BUFFER - 1]))
+                    },
+                    |_: String, _: i64, ring: i64, _: Step| async move {
+                        let buffer = std::hint::black_box([0u8; BUFFER]);
+                        tokio::task::yield_now().await;
+                        (ring + i64::from(buffer[0]), Ok(()))
+                    },
+                ))
+            })
+            .unwrap();
+        let results = run.join().unwrap();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].1.is_ok(), "{:?}", results[0].1);
     }
 
     #[test]

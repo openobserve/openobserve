@@ -379,7 +379,8 @@
       "oselect-search-scroll-reset.spec.js",
       "navRailHeaderKeyboard.spec.js",
       "crossFeatureNavigation.spec.js",
-      "navRailLocale.spec.js"
+      "navRailLocale.spec.js",
+      "accessibilityPages.spec.js"
     ],
     "disabled": [
       {
