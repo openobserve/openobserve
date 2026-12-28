@@ -15,6 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 import { convertMultiSQLData } from "./convertSQLData";
+import { applyGaugeOptions } from "./panelTypeOptions";
 
 const store = {
   state: {
@@ -115,6 +116,24 @@ describe("SQL gauge no data", () => {
     const [gauge] = await runSQL(gaugePanel({}, [sqlQuery()]), [[]]);
     expect(gauge.data[0].value).toBeNull();
     expect(gauge.data[0].detail.formatter(gauge.data[0].value)).toBe("-");
+  });
+
+  it("keeps a dial for a group whose value is NULL, with the no-value text", async () => {
+    const panel = gaugePanel({ no_value_replacement: "Not available" }, [sqlQuery()]);
+    const gauges = await runSQL(panel, [
+      [
+        { x_axis_1: "a", y_axis_1: 80 },
+        { x_axis_1: "b", y_axis_1: -40 },
+        { x_axis_1: "c", y_axis_1: null },
+      ],
+    ]);
+    applyGaugeOptions({ series: gauges }, panel);
+    expect(gauges.map((g: any) => g.data[0].name)).toEqual(["a", "b", "c"]);
+    expect(gauges.map((g: any) => g.data[0].detail.formatter(g.data[0].value))).toEqual([
+      "80",
+      "-40",
+      "Not available",
+    ]);
   });
 });
 
