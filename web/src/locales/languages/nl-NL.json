@@ -17280,7 +17280,7 @@
       "modeWorkspace": "Favorieten",
       "workspace": {
         "emptyScratchpadTitle": "Je hebt nog geen favorieten",
-        "emptyScratchpadDesc": "Voeg metrieken toe aan je favorieten in Explore (de ★ op een kaart) om ze hier te verzamelen. Wanneer je ze wilt bewaren, converteer naar een dashboard."
+        "emptyScratchpadDesc": "Voeg metrieken toe aan je favorieten in Verkennen (de ★ op een kaart) om ze hier te verzamelen. Om ze te behouden, converteer je ze naar een dashboard."
       },
       "railsAriaLabel": "Metriekfilters",
       "filterByPrefix": "Filteren op voorvoegsel",

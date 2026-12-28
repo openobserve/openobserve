@@ -17280,7 +17280,7 @@
       "modeWorkspace": "お気に入り",
       "workspace": {
         "emptyScratchpadTitle": "まだお気に入りはありません",
-        "emptyScratchpadDesc": "メトリクスをExploreのお気に入り（カードの★）に追加すると、ここに収集されます。保持したい場合は、ダッシュボードに変換してください。"
+        "emptyScratchpadDesc": "Explore（カードの ★）でメトリクスをお気に入りに追加すると、ここに集められます。保持するには、ダッシュボードに変換してください。"
       },
       "railsAriaLabel": "メトリクスフィルター",
       "filterByPrefix": "プレフィックスでフィルター",

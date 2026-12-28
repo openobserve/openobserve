@@ -17280,7 +17280,7 @@
       "modeWorkspace": "Preferiti",
       "workspace": {
         "emptyScratchpadTitle": "Non hai ancora preferiti",
-        "emptyScratchpadDesc": "Aggiungi le metriche ai tuoi preferiti in Explore (il ★ su una scheda) per raccoglierle qui. Quando vuoi mantenerle, convertile in una dashboard."
+        "emptyScratchpadDesc": "Aggiungi le metriche ai tuoi preferiti in Esplora (la ★ su una scheda) per raccoglierle qui. Per conservarle, convertile in una dashboard."
       },
       "railsAriaLabel": "Filtri metriche",
       "filterByPrefix": "Filtra per prefisso",

@@ -25303,6 +25303,11 @@
       "histogramQueryUnavailable": "b4e74e45b3d57fdf",
       "selectAllNotSupported": "b803e03bfb4665f3"
     },
+    "vrlEmptyPage": {
+      "description": "b459d219c0ea5977",
+      "singlePageDescription": "2aea3995e777123e",
+      "title": "9b0ce8ddbe6c647d"
+    },
     "wildcardValuePopover": {
       "empty": "d29a0939bcb51176",
       "occurrences": "fe7cb8cae51c5b58",
@@ -25858,7 +25863,7 @@
       "withData": "d5019097e0122c79",
       "withDataTitle": "9c80599867c88102",
       "workspace": {
-        "emptyScratchpadDesc": "9e7da185ddd5a228",
+        "emptyScratchpadDesc": "3dfbc49c7b88b0f3",
         "emptyScratchpadTitle": "4ff2d4f31d83b40d"
       }
     },

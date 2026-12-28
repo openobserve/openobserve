@@ -17280,7 +17280,7 @@
       "modeWorkspace": "收藏夹",
       "workspace": {
         "emptyScratchpadTitle": "您还没有收藏",
-        "emptyScratchpadDesc": "在 Explore 中，将指标添加到收藏夹（卡片上的 ★）即可将它们收集到这里。若要保留它们，请转换为仪表板。"
+        "emptyScratchpadDesc": "在探索页面中（卡片上的 ★）将指标添加到收藏夹，即可收集到这里。若要长期保留，请将其转换为仪表盘。"
       },
       "railsAriaLabel": "指标过滤器",
       "filterByPrefix": "按前缀过滤",

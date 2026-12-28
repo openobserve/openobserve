@@ -17280,7 +17280,7 @@
       "modeWorkspace": "Favoriten",
       "workspace": {
         "emptyScratchpadTitle": "Sie haben noch keine Favoriten",
-        "emptyScratchpadDesc": "Fügen Sie Metriken in Explore zu Ihren Favoriten hinzu (das ★ auf einer Karte), um sie hier zu sammeln. Wenn Sie sie behalten möchten, konvertieren Sie sie in ein Dashboard."
+        "emptyScratchpadDesc": "Fügen Sie Ihre favorisierten Metriken in Explore (das ★ auf einer Karte) hinzu, um sie hier zu sammeln. Um sie zu behalten, wandeln Sie sie in ein Dashboard um."
       },
       "railsAriaLabel": "Metrikfilter",
       "filterByPrefix": "Nach Präfix filtern",

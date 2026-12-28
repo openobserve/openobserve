@@ -17280,7 +17280,7 @@
       "modeWorkspace": "즐겨찾기",
       "workspace": {
         "emptyScratchpadTitle": "아직 즐겨찾기가 없습니다",
-        "emptyScratchpadDesc": "Explore에서 메트릭을 즐겨찾기에 추가하면(카드의 ★) 여기에 수집됩니다. 유지하려면 대시보드로 변환하세요."
+        "emptyScratchpadDesc": "탐색에서 메트릭을 즐겨찾기에 추가(카드의 ★)하면 여기에 모입니다. 유지하려면 대시보드로 전환하세요."
       },
       "railsAriaLabel": "메트릭 필터",
       "filterByPrefix": "접두사로 필터",

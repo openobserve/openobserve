@@ -17280,7 +17280,7 @@
       "modeWorkspace": "Ulubione",
       "workspace": {
         "emptyScratchpadTitle": "Nie masz jeszcze ulubionych",
-        "emptyScratchpadDesc": "Dodaj metryki do ulubionych w Eksploratorze (★ na karcie), aby je tutaj zebrać. Gdy chcesz je zachować, przekonwertuj na pulpit."
+        "emptyScratchpadDesc": "Dodaj metryki do ulubionych w Explore (gwiazdka ★ na karcie), aby zebrać je tutaj. Aby je zachować, przekształć je w pulpit."
       },
       "railsAriaLabel": "Filtry metryk",
       "filterByPrefix": "Filtruj według prefiksu",
