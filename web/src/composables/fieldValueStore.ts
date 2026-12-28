@@ -517,8 +517,10 @@ export const requestFieldValues = async (
         storeAnswer(ctx, fieldName, key, values, !!(range || keyword), truncated);
         return values;
       },
-      () => {
-        failedKeys.add(key);
+      (error: any) => {
+        // A 400 is a field the stream does not have, so it has no values; the lookup did not fail.
+        if (error?.response?.status === 400) failedKeys.delete(key);
+        else failedKeys.add(key);
         suppressedUntil.set(key, Date.now() + VALUES_RETRY_COOLDOWN_MS);
         return [] as string[];
       },
