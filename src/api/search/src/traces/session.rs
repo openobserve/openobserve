@@ -1336,7 +1336,7 @@ fn first_user_message_expr(column: &str) -> String {
 
 /// The prompt's last user message, shaped like [`first_user_message_expr`]. A turn's first
 /// prompt carries the conversation so far; its last user message is the turn's request.
-fn turn_request_expr(column: &str) -> String {
+pub(super) fn turn_request_expr(column: &str) -> String {
     user_message_expr(column, -1)
 }
 
@@ -2182,7 +2182,7 @@ fn any_value_to_text(value: &json::Value) -> Option<String> {
 }
 
 /// Extract the first user message from an OTEL `gen_ai_input_messages` AnyValue.
-fn extract_first_user_message(value: &json::Value, max_len: usize) -> Option<String> {
+pub(super) fn extract_first_user_message(value: &json::Value, max_len: usize) -> Option<String> {
     match value {
         json::Value::Null => None,
         json::Value::String(value) => match json::from_str::<json::Value>(value) {

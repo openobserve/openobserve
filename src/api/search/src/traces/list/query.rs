@@ -199,17 +199,16 @@ pub fn build_llm_trace_query(
     extra_selects: &str,
 ) -> String {
     let stream_ident = quote_identifier(stream_name);
-    let first_msg_clause = if validated.has_gen_ai {
-        if validated.has_input_messages {
-            format!(
-                "FIRST_VALUE(gen_ai_input_messages ORDER BY {TIMESTAMP_COL_NAME} ASC) FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != '')"
-            )
-        } else {
-            "''".to_string()
-        }
-    } else if validated.has_input_messages {
+    let column = if validated.has_gen_ai {
+        "gen_ai_input_messages"
+    } else {
+        "llm_input"
+    };
+    // Cut at the scan: a trace's first prompt carries the whole conversation so far.
+    let first_msg_clause = if validated.has_input_messages {
         format!(
-            "FIRST_VALUE(llm_input ORDER BY {TIMESTAMP_COL_NAME} ASC) FILTER (WHERE llm_input IS NOT NULL AND llm_input != '')"
+            "FIRST_VALUE({} ORDER BY {TIMESTAMP_COL_NAME} ASC) FILTER (WHERE {column} IS NOT NULL AND {column} != '')",
+            crate::traces::session::turn_request_expr(column)
         )
     } else {
         "''".to_string()
