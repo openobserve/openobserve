@@ -686,6 +686,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <span class="hidden h-0 basis-full max-sm:order-3 max-sm:block" aria-hidden="true" />
             </div>
           </div>
+          <SiemRunsNote v-if="canReadSiemRuns" class="mt-2" />
         </section>
         <OverviewSkeleton v-else-if="isSectionPending('recentEvents')" section="recentEvents" />
         <OverviewSectionError
@@ -795,6 +796,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { alertHistoryQuery } from "@/services/alerts.queries";
+import SiemRunsNote from "@/components/alerts/SiemRunsNote.vue";
+import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import { incidentsQuery } from "@/services/incidents.queries";
 import { serviceTopologyQuery } from "@/services/service_graph.queries";
 import { queryClient } from "@/composables/query/queryClient";
@@ -873,6 +876,8 @@ const ServiceGraphNodeSidePanel = defineAsyncComponent(
 
 const { t } = useI18nTyped();
 const store = useStore();
+// Security detections record their runs in Security's own stream, which this page does not read.
+const { canEnter: canReadSiemRuns } = useSecurityAccess();
 const router = useRouter();
 
 const emit = defineEmits<{ sendToAiChat: [payload: AiChatHandoff] }>();

@@ -353,6 +353,7 @@ mod workflow_folder_id;
 pub(crate) use m20261021_000001_create_public_dashboards::forget_draft_migrations;
 pub(crate) use m20261218_000001_add_security_case_to_alert_incidents::forget_renamed_migrations;
 pub(crate) use m20261225_000001_add_agent_to_ai_chat_turns::forget_renamed_ai_migrations;
+pub(crate) use m20261231_000027_add_soc_metrics_to_alert_incidents::backfill_once as backfill_soc_metrics;
 
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) async fn create_public_dashboards_schema_for_test(

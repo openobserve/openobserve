@@ -13,8 +13,16 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::collections::HashMap;
+
 use axum::response::Response;
-use config::meta::pipeline::Pipeline;
+use config::meta::{
+    pipeline::{
+        Pipeline,
+        components::{Edge, NodeData, PipelineSource},
+    },
+    stream::StreamType,
+};
 use o2_enterprise::enterprise::security::{
     ocsf::{OcsfPackKind, packs},
     sources::attach::PACK_META_KEY,
@@ -40,7 +48,7 @@ impl Change {
         }
     }
 
-    fn refusal(self, owned: &Owned) -> String {
+    pub(crate) fn refusal(self, owned: &Owned) -> String {
         let Owned { kind, name } = owned;
         match self {
             Self::Edit => format!(
@@ -78,25 +86,103 @@ impl Owned {
     }
 }
 
-/// Whether a node of `pipeline` carries the OCSF pack tag that attach writes.
-pub(crate) fn pipeline_owned(pipeline: &Pipeline) -> bool {
-    pipeline.nodes.iter().any(|node| {
-        node.meta
-            .as_ref()
-            .is_some_and(|meta| meta.contains_key(PACK_META_KEY))
-    })
+/// The node attach wrote, with the nodes it reads from and writes to, as a change to it is judged.
+#[derive(Debug, PartialEq)]
+struct PackNode<'a> {
+    id: &'a str,
+    data: &'a NodeData,
+    meta: &'a HashMap<String, String>,
+    inputs: Vec<&'a str>,
+    outputs: Vec<&'a str>,
 }
 
-/// The Security-owned version among the stored and the incoming pipeline, the stored one first.
-pub(crate) fn owned_pipeline(
+impl<'a> PackNode<'a> {
+    fn of(pipeline: &'a Pipeline) -> Option<Self> {
+        let node = pipeline.nodes.iter().find(|node| {
+            node.meta
+                .as_ref()
+                .is_some_and(|meta| meta.contains_key(PACK_META_KEY))
+        })?;
+        let ends = |own: fn(&'a Edge) -> &'a str, other: fn(&'a Edge) -> &'a str| {
+            let mut ids: Vec<&str> = pipeline
+                .edges
+                .iter()
+                .filter(|edge| own(edge) == node.id)
+                .map(other)
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            ids
+        };
+        Some(Self {
+            id: &node.id,
+            data: &node.data,
+            meta: node.meta.as_ref()?,
+            inputs: ends(|edge| &edge.target, |edge| &edge.source),
+            outputs: ends(|edge| &edge.source, |edge| &edge.target),
+        })
+    }
+}
+
+/// Whether a node of `pipeline` carries the OCSF pack tag that attach writes.
+pub(crate) fn pipeline_owned(pipeline: &Pipeline) -> bool {
+    PackNode::of(pipeline).is_some()
+}
+
+/// Whether a request adds, edits, rewires or removes the pack node; `None` is no pipeline.
+pub(crate) fn pack_node_changed(stored: Option<&Pipeline>, incoming: Option<&Pipeline>) -> bool {
+    stored.and_then(PackNode::of) != incoming.and_then(PackNode::of)
+}
+
+/// The Security-owned pipeline a request changes: one attach created, or one whose pack node the
+/// request changes. Other edits to a user's pipeline that carries the node need no Security grant.
+pub(crate) fn owned_change(
     stored: Option<&Pipeline>,
     incoming: Option<&Pipeline>,
+    created_by_attach: bool,
 ) -> Option<Owned> {
+    if !created_by_attach && !pack_node_changed(stored, incoming) {
+        return None;
+    }
     stored
-        .into_iter()
-        .chain(incoming)
-        .find(|pipeline| pipeline_owned(pipeline))
+        .filter(|pipeline| pipeline_owned(pipeline))
+        .or(incoming)
+        .or(stored)
         .map(Owned::pipeline)
+}
+
+/// Whether attach created `stored`, as its source stream's Security setting records; a setting
+/// this server cannot read counts as created, so only a Security grant passes.
+pub(crate) async fn created_by_attach(org_id: &str, stored: Option<&Pipeline>) -> bool {
+    let Some(pipeline) = stored.filter(|pipeline| pipeline_owned(pipeline)) else {
+        return false;
+    };
+    let PipelineSource::Realtime(source) = &pipeline.source else {
+        return false;
+    };
+    match infra::schema::get_settings(org_id, &source.stream_name, StreamType::Logs).await {
+        Some(settings) if settings.security_unreadable => true,
+        Some(settings) => settings
+            .security
+            .as_ref()
+            .is_some_and(|setting| setting.pipeline_created && setting.pipeline_id == pipeline.id),
+        None => false,
+    }
+}
+
+/// The Security-owned pipeline a body-less route changes: enable keeps the pack node, delete
+/// removes it.
+pub(crate) async fn stored_owned(
+    org_id: &str,
+    stored: Option<&Pipeline>,
+    change: Change,
+) -> Option<Owned> {
+    let created = created_by_attach(org_id, stored).await;
+    let after = match change {
+        Change::Edit => stored,
+        Change::Delete => None,
+    };
+    owned_change(stored, after, created)
 }
 
 /// Whether `name` is a function attach writes: `ocsf_<pack>_v<n>` or `ocsf_entity_v<n>_<stream>`.
@@ -206,26 +292,82 @@ mod tests {
         assert!(!pipeline_owned(&pipeline("ocsf-vpc", false)));
     }
 
+    /// A user's pipeline: source → own function → pack node → destination.
+    fn with_pack() -> Pipeline {
+        let node = |id: &str, data: serde_json::Value, meta: Option<serde_json::Value>| {
+            json!({"id": id, "data": data, "meta": meta, "position": {"x": 0.0, "y": 0.0},
+                   "io_type": "default"})
+        };
+        let stream = |name: &str| json!({"node_type": "stream", "org_id": "o", "stream_name": name, "stream_type": "logs"});
+        let function =
+            |name: &str| json!({"node_type": "function", "name": name, "after_flatten": false});
+        serde_json::from_value(json!({
+            "pipeline_id": "p1",
+            "name": "mine",
+            "nodes": [
+                node("src", stream("in"), None),
+                node("own", function("my_fn"), None),
+                node("pack", function("ocsf_aws_vpc_flow_v1"), Some(json!({PACK_META_KEY: "aws_vpc_flow@1"}))),
+                node("dst", stream("out"), None),
+            ],
+            "edges": [
+                {"id": "e1", "source": "src", "target": "own"},
+                {"id": "e2", "source": "own", "target": "pack"},
+                {"id": "e3", "source": "pack", "target": "dst"},
+            ]
+        }))
+        .unwrap()
+    }
+
     #[test]
-    fn test_either_the_stored_or_the_incoming_version_makes_a_save_owned() {
-        let tagged = pipeline("ocsf-vpc", true);
-        let plain = pipeline("renamed", false);
-        // the tag removed in the request
+    fn test_only_a_change_to_the_pack_node_makes_a_user_pipeline_owned() {
+        let stored = with_pack();
+        let mut renamed = stored.clone();
+        renamed.name = "renamed".into();
+        renamed.enabled = false;
+        renamed.nodes[1].data = with_pack().nodes[3].data.clone();
+        assert_eq!(owned_change(Some(&stored), Some(&renamed), false), None);
+
+        let mut repinned = stored.clone();
+        repinned.nodes[2].meta =
+            Some([(PACK_META_KEY.to_string(), "aws_vpc_flow@2".to_string())].into());
+        let mut edited = stored.clone();
+        edited.nodes[2].data = stored.nodes[1].data.clone();
+        let mut bypassed = stored.clone();
+        bypassed.edges[1].target = "dst".into();
+        let mut removed = stored.clone();
+        removed.nodes.remove(2);
+        for (what, incoming) in [
+            ("re-pinned", Some(&repinned)),
+            ("edited", Some(&edited)),
+            ("bypassed", Some(&bypassed)),
+            ("removed", Some(&removed)),
+            ("deleted", None),
+        ] {
+            assert_eq!(
+                owned_change(Some(&stored), incoming, false),
+                Some(Owned::pipeline(&stored)),
+                "{what}"
+            );
+        }
         assert_eq!(
-            owned_pipeline(Some(&tagged), Some(&plain)),
-            Some(Owned::pipeline(&tagged))
-        );
-        // the tag added in the request
-        assert_eq!(
-            owned_pipeline(Some(&plain), Some(&tagged)),
-            Some(Owned::pipeline(&tagged))
+            owned_change(Some(&removed), Some(&stored), false),
+            Some(Owned::pipeline(&stored)),
+            "the node added"
         );
         assert_eq!(
-            owned_pipeline(None, Some(&tagged)),
-            Some(Owned::pipeline(&tagged))
+            owned_change(None, Some(&stored), false),
+            Some(Owned::pipeline(&stored))
         );
-        assert_eq!(owned_pipeline(Some(&plain), Some(&plain)), None);
-        assert_eq!(owned_pipeline(None, None), None);
+        assert_eq!(
+            owned_change(Some(&stored), Some(&renamed), true),
+            Some(Owned::pipeline(&stored)),
+            "a pipeline attach created stays Security's whole"
+        );
+        let plain = pipeline("plain", false);
+        assert_eq!(owned_change(Some(&plain), Some(&plain), false), None);
+        assert_eq!(owned_change(Some(&plain), None, false), None);
+        assert_eq!(owned_change(None, None, false), None);
     }
 
     #[test]

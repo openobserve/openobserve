@@ -1929,6 +1929,7 @@
       "previewPipelineCreate": "Create {name}: {stream} → function → {stream}",
       "previewPipelineExtend": "Add a function node to {name}, right after the source, feeding {feeds}",
       "previewPipelineAlready": "{name} already runs this pack; only the record is written",
+      "previewOverwrites": "Stream columns it writes over (a different value moves)",
       "confirmAttach": "Attach",
       "cancel": "Cancel",
       "detachedSkipped": "Pack detached. Pipeline {id} was not changed: {reason}.",

@@ -134,7 +134,7 @@ const threatIntel = {
   /** Registers a CSV feed; the server fetches it in the background. */
   importUrl(orgId: string, table: string, url: string, append: boolean) {
     return jsTransformService
-      .create_enrichment_table_from_url(orgId, table, url, append)
+      .create_enrichment_table_from_url(orgId, table, url, append, false, false, false, true)
       .then((res) => {
         analytics.track("security_intel_feed_imported", { append });
         return res;
@@ -361,7 +361,7 @@ function within<T>(
 function uploadCsv(orgId: string, table: string, csv: string, append: boolean) {
   const form = new FormData();
   form.append("file", new Blob([csv], { type: "text/csv" }), `${table}.csv`);
-  return jsTransformService.create_enrichment_table(orgId, table, form, append);
+  return jsTransformService.create_enrichment_table(orgId, table, form, append, true);
 }
 
 export class RemoveRefused extends Error {

@@ -42,6 +42,7 @@ use crate::enrichment::storage::Values;
 
 pub mod cache;
 pub mod geoip;
+pub mod list_marker;
 pub mod runtime;
 pub mod snapshot;
 mod upload;
@@ -61,16 +62,18 @@ pub async fn save_enrichment_data(
     payload: Vec<json::Map<String, json::Value>>,
     append_data: bool,
 ) -> Result<HttpResponse, Error> {
-    save_enrichment_data_as(org_id, table_name, payload, append_data, None).await
+    save_enrichment_data_as(org_id, table_name, payload, append_data, None, false).await
 }
 
 /// [`save_enrichment_data`] authorized for the table as it was; a list changed since is a 409.
+/// `security_list` is a Security route's write, which marks the table as a list.
 pub async fn save_enrichment_data_as(
     org_id: &str,
     table_name: &str,
     payload: Vec<json::Map<String, json::Value>>,
     append_data: bool,
     authorized_existing: Option<bool>,
+    security_list: bool,
 ) -> Result<HttpResponse, Error> {
     let stream_name = format_stream_name(table_name.trim().to_string());
     let lock = match write_lock::TableWriteLock::acquire_if_guarded(org_id, &stream_name).await {
@@ -93,7 +96,7 @@ pub async fn save_enrichment_data_as(
                 table_name,
                 &stream_name,
                 payload,
-                append_data,
+                (append_data, security_list),
             )
             .await
         }
@@ -453,25 +456,43 @@ async fn cleanup_unlocked(org_id: &str, stream_name: &str, stream_type: StreamTy
     if let Err(e) = db::enrichment_table::delete_url_job(org_id, stream_name).await {
         log::error!("Error deleting enrichment table URL job: {e}");
     }
+    if stream_type == StreamType::EnrichmentTables
+        && let Err(e) = list_marker::unmark(org_id, stream_name).await
+    {
+        log::error!("Error deleting the Security list marker of {stream_name}: {e}");
+    }
 
     // delete stream stats cache
     stats::remove_stream_stats(org_id, stream_name, stream_type);
     log::info!("deleted enrichment table  {stream_name}");
 }
 
-/// A threat-intel list upload: every row under the list rules, or nothing stored.
+/// A Security list upload: every row under the list rules, or nothing stored; a table of an intel
+/// name that no Security route wrote is stored as any other table.
 async fn save_list(
     lock: &write_lock::TableWriteLock,
     org_id: &str,
     table_name: &str,
     _stream_name: &str,
     payload: Vec<json::Map<String, json::Value>>,
-    append_data: bool,
+    (append_data, security_list): (bool, bool),
 ) -> Result<HttpResponse, Error> {
     #[cfg(feature = "enterprise")]
     {
         use o2_enterprise::enterprise::security::intel::lists::plan_upload;
 
+        let marked = match list_marker::has_list_rules(org_id, _stream_name).await {
+            Ok(marked) => marked,
+            Err(e) => {
+                return Ok(MetaHttpResponse::service_unavailable(format!(
+                    "enrichment table [{_stream_name}] could not be checked for the Security list \
+                     rules, so nothing was stored: {e}"
+                )));
+            }
+        };
+        if !marked && !security_list {
+            return save_held(lock, org_id, table_name, payload, append_data).await;
+        }
         let stored = if append_data {
             match snapshot::read_complete_rows(lock, org_id, _stream_name).await {
                 Ok(rows) => rows,
@@ -495,7 +516,16 @@ async fn save_list(
         } else {
             save_held(lock, org_id, table_name, plan.rows, append_data).await?
         };
-        if !res.status().is_success() || plan.duplicates == 0 {
+        if !res.status().is_success() {
+            return Ok(res);
+        }
+        if !marked && let Err(e) = list_marker::mark(org_id, _stream_name).await {
+            return Ok(MetaHttpResponse::service_unavailable(format!(
+                "enrichment table [{_stream_name}] was saved but not recorded as a Security list; \
+                 save it again: {e}"
+            )));
+        }
+        if plan.duplicates == 0 {
             return Ok(res);
         }
         Ok(MetaHttpResponse::json(MetaHttpResponse::message(
@@ -507,7 +537,10 @@ async fn save_list(
         )))
     }
     #[cfg(not(feature = "enterprise"))]
-    save_held(lock, org_id, table_name, payload, append_data).await
+    {
+        let _ = security_list;
+        save_held(lock, org_id, table_name, payload, append_data).await
+    }
 }
 
 /// The 409 for an upload authorized against a table state that another writer has changed.
@@ -1036,19 +1069,19 @@ mod tests {
     async fn test_an_intel_list_upload_stores_every_valid_row_or_none() {
         crate::meta_store().await;
         let name = format!("ioc_rules_{}", config::ider::generate_trace_id());
-        let save = |rows: Vec<&str>, append: bool| {
+        let save = |rows: Vec<&str>, append: bool, security_list: bool| {
             let name = name.clone();
             let rows: Vec<_> = rows.into_iter().map(ioc).collect();
             async move {
                 status_and_message(
-                    save_enrichment_data("org1", &name, rows, append)
+                    save_enrichment_data_as("org1", &name, rows, append, None, security_list)
                         .await
                         .unwrap(),
                 )
                 .await
             }
         };
-        let (status, msg) = save(vec!["1.2.3.4", "not-an-ip"], false).await;
+        let (status, msg) = save(vec!["1.2.3.4", "not-an-ip"], false, true).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{msg}");
         assert!(
             msg.contains("row 2: not-an-ip is not an indicator"),
@@ -1056,7 +1089,8 @@ mod tests {
         );
         assert!(stored_indicators("org1", &name).await.is_empty());
 
-        let (status, msg) = save(vec!["1.2.3.4", "1.2.3.4", "5.6.7.8"], false).await;
+        assert!(!list_marker::has_list_rules("org1", &name).await.unwrap());
+        let (status, msg) = save(vec!["1.2.3.4", "1.2.3.4", "5.6.7.8"], false, true).await;
         assert_eq!(status, StatusCode::OK, "{msg}");
         assert!(msg.contains("skipped 1 duplicate"), "{msg}");
         assert_eq!(
@@ -1064,7 +1098,9 @@ mod tests {
             ["1.2.3.4", "5.6.7.8"]
         );
 
-        let (status, msg) = save(vec!["5.6.7.8", "9.9.9.9"], true).await;
+        assert!(list_marker::has_list_rules("org1", &name).await.unwrap());
+        // The marker keeps the rules on uploads from any page, not only the Security one.
+        let (status, msg) = save(vec!["5.6.7.8", "9.9.9.9"], true, false).await;
         assert_eq!(status, StatusCode::OK, "{msg}");
         assert_eq!(
             stored_indicators("org1", &name).await,
@@ -1072,9 +1108,59 @@ mod tests {
             "an append skips what the list holds"
         );
 
-        let (status, msg) = save(vec!["8.8.8.8"], false).await;
+        let (status, msg) = save(vec!["8.8.8.8"], false, false).await;
         assert_eq!(status, StatusCode::OK, "{msg}");
         assert_eq!(stored_indicators("org1", &name).await, ["8.8.8.8"]);
+        let (status, msg) = save(vec!["not-an-ip"], true, false).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{msg}");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_an_ordinary_table_with_an_intel_name_takes_any_columns_and_rows() {
+        use o2_enterprise::enterprise::security::intel::MAX_LIST_INDICATORS;
+
+        crate::meta_store().await;
+        let name = format!("ioc_plain_{}", config::ider::generate_trace_id());
+        let rows: Vec<_> = (0..MAX_LIST_INDICATORS + 10)
+            .map(|i| {
+                json::Map::from_iter([
+                    ("host".to_string(), json::json!(format!("host-{i}"))),
+                    ("owner".to_string(), json::json!("ops")),
+                ])
+            })
+            .collect();
+        let res = save_enrichment_data("org1", &name, rows, false)
+            .await
+            .unwrap();
+        let (status, msg) = status_and_message(res).await;
+        assert_eq!(status, StatusCode::OK, "{msg}");
+        let stored: usize = infra::table::enrichment_tables::get_by_org_and_name("org1", &name)
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| {
+                serde_json::from_slice::<Vec<json::Value>>(&r.data)
+                    .unwrap()
+                    .len()
+            })
+            .sum();
+        assert_eq!(stored, MAX_LIST_INDICATORS + 10);
+        assert!(!list_marker::has_list_rules("org1", &name).await.unwrap());
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_deleting_a_list_forgets_its_security_marker() {
+        crate::meta_store().await;
+        let name = format!("ioc_unmark_{}", config::ider::generate_trace_id());
+        let res = save_enrichment_data_as("org1", &name, vec![ioc("1.2.3.4")], false, None, true)
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(list_marker::has_list_rules("org1", &name).await.unwrap());
+        cleanup_enrichment_table_resources("org1", &name, StreamType::EnrichmentTables).await;
+        assert!(!list_marker::has_list_rules("org1", &name).await.unwrap());
     }
 
     #[cfg(feature = "enterprise")]
@@ -1087,7 +1173,7 @@ mod tests {
         let rows = (0..=MAX_LIST_INDICATORS)
             .map(|i| ioc(&format!("10.{}.{}.{}", i / 65536, (i / 256) % 256, i % 256)))
             .collect();
-        let res = save_enrichment_data("org1", &name, rows, false)
+        let res = save_enrichment_data_as("org1", &name, rows, false, None, true)
             .await
             .unwrap();
         let (status, msg) = status_and_message(res).await;
@@ -1342,7 +1428,7 @@ mod tests {
     async fn test_a_duplicate_only_append_shows_rows_committed_without_their_cutoff() {
         crate::meta_store().await;
         let name = format!("ioc_hidden_{}", config::ider::generate_trace_id());
-        let res = save_enrichment_data("org1", &name, vec![ioc("1.2.3.4")], false)
+        let res = save_enrichment_data_as("org1", &name, vec![ioc("1.2.3.4")], false, None, true)
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
@@ -1379,19 +1465,39 @@ mod tests {
     async fn test_an_upload_authorized_as_a_create_is_refused_once_the_list_exists() {
         crate::meta_store().await;
         let name = format!("ioc_raced_{}", config::ider::generate_trace_id());
-        let first =
-            save_enrichment_data_as("org1", &name, vec![ioc("1.2.3.4")], false, Some(false))
-                .await
-                .unwrap();
+        let first = save_enrichment_data_as(
+            "org1",
+            &name,
+            vec![ioc("1.2.3.4")],
+            false,
+            Some(false),
+            false,
+        )
+        .await
+        .unwrap();
         assert_eq!(first.status(), StatusCode::OK);
-        let late = save_enrichment_data_as("org1", &name, vec![ioc("5.6.7.8")], false, Some(false))
-            .await
-            .unwrap();
+        let late = save_enrichment_data_as(
+            "org1",
+            &name,
+            vec![ioc("5.6.7.8")],
+            false,
+            Some(false),
+            false,
+        )
+        .await
+        .unwrap();
         assert_eq!(late.status(), StatusCode::CONFLICT);
         assert_eq!(stored_indicators("org1", &name).await, ["1.2.3.4"]);
-        let edit = save_enrichment_data_as("org1", &name, vec![ioc("5.6.7.8")], false, Some(true))
-            .await
-            .unwrap();
+        let edit = save_enrichment_data_as(
+            "org1",
+            &name,
+            vec![ioc("5.6.7.8")],
+            false,
+            Some(true),
+            false,
+        )
+        .await
+        .unwrap();
         assert_eq!(edit.status(), StatusCode::OK);
     }
 

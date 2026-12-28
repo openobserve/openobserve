@@ -40,7 +40,7 @@ use openobserve_core::background_access::StreamReadCheck;
 #[cfg(feature = "enterprise")]
 use crate::request::{
     Target, allowed,
-    security_owned::{self, Change, Owned},
+    security_owned::{self, Change},
 };
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
@@ -172,7 +172,11 @@ pub async fn save_pipeline(
         return res;
     }
     #[cfg(feature = "enterprise")]
-    let owned = security_owned::owned_pipeline(stored.as_ref(), Some(&pipeline));
+    let owned = security_owned::owned_change(
+        stored.as_ref(),
+        Some(&pipeline),
+        security_owned::created_by_attach(&pipeline.org, stored.as_ref()).await,
+    );
     #[cfg(feature = "enterprise")]
     if let Err(res) = security_owned::guard(
         &pipeline.org,
@@ -437,8 +441,8 @@ pub async fn delete_pipeline(
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    let owned = match first_owned(&org_id, std::slice::from_ref(&pipeline_id)).await {
-        Ok(owned) => owned,
+    let owned = match stored_pipeline(&org_id, &pipeline_id).await {
+        Ok(stored) => security_owned::stored_owned(&org_id, stored.as_ref(), Change::Delete).await,
         Err(res) => return res,
     };
     #[cfg(feature = "enterprise")]
@@ -496,16 +500,10 @@ pub async fn delete_pipeline_bulk(
         }
     }
     #[cfg(feature = "enterprise")]
-    let owned = match first_owned(&org_id, &req.ids).await {
-        Ok(owned) => owned,
+    let refused = match security_refused(&org_id, &_user_id, &req.ids, Change::Delete).await {
+        Ok(refused) => refused,
         Err(res) => return res,
     };
-    #[cfg(feature = "enterprise")]
-    if let Err(res) =
-        security_owned::guard(&org_id, &_user_id, Change::Delete, owned.as_ref()).await
-    {
-        return res;
-    }
 
     let mut successful = Vec::with_capacity(req.ids.len());
     let mut unsuccessful = Vec::with_capacity(req.ids.len());
@@ -513,6 +511,12 @@ pub async fn delete_pipeline_bulk(
     let mut err = None;
 
     for id in req.ids {
+        #[cfg(feature = "enterprise")]
+        if let Some(message) = refused.get(&id).cloned() {
+            err = Some(message);
+            unsuccessful.push(id);
+            continue;
+        }
         match pipeline::delete_user_pipeline(&org_id, &id).await {
             Ok(name) => {
                 successful.push(id);
@@ -595,7 +599,11 @@ pub async fn update_pipeline(
     }
     #[cfg(feature = "enterprise")]
     let owned = match stored_pipeline(&org_id, &pipeline.id).await {
-        Ok(stored) => security_owned::owned_pipeline(stored.as_ref(), Some(&pipeline)),
+        Ok(stored) => security_owned::owned_change(
+            stored.as_ref(),
+            Some(&pipeline),
+            security_owned::created_by_attach(&org_id, stored.as_ref()).await,
+        ),
         Err(res) => return res,
     };
     #[cfg(feature = "enterprise")]
@@ -668,8 +676,8 @@ pub async fn enable_pipeline(
         .and_then(|v| v.parse::<bool>().ok())
         .unwrap_or_default();
     #[cfg(feature = "enterprise")]
-    let owned = match first_owned(&org_id, std::slice::from_ref(&pipeline_id)).await {
-        Ok(owned) => owned,
+    let owned = match stored_pipeline(&org_id, &pipeline_id).await {
+        Ok(stored) => security_owned::stored_owned(&org_id, stored.as_ref(), Change::Edit).await,
         Err(res) => return res,
     };
     #[cfg(feature = "enterprise")]
@@ -765,24 +773,19 @@ pub async fn enable_pipeline_bulk(
             }
         }
     }
-    #[cfg(feature = "enterprise")]
-    let owned = match first_owned(&org_id, &req.ids).await {
-        Ok(owned) => owned,
-        Err(res) => return res,
-    };
-    #[cfg(feature = "enterprise")]
-    if let Err(res) =
-        security_owned::guard(&org_id, &_user_email.user_id, Change::Edit, owned.as_ref()).await
-    {
-        return res;
-    }
-
     // Every denial is asked before any pipeline changes, so an outage leaves none half-enabled.
     #[cfg(feature = "enterprise")]
-    let mut denials = std::collections::HashMap::new();
+    let mut denials =
+        match security_refused(&org_id, &_user_email.user_id, &req.ids, Change::Edit).await {
+            Ok(refused) => refused,
+            Err(res) => return res,
+        };
     #[cfg(feature = "enterprise")]
     if enable {
         for id in &req.ids {
+            if denials.contains_key(id) {
+                continue;
+            }
             match enable_denial(&org_id, &_user_email.user_id, id).await {
                 Ok(Some(message)) => {
                     denials.insert(id.clone(), message);
@@ -853,16 +856,37 @@ async fn stored_pipeline(org_id: &str, id: &str) -> Result<Option<Pipeline>, Res
     security_owned::stored_answer(id, pipeline::get_user_pipeline(org_id, id).await)
 }
 
-/// The first Security-owned pipeline among `ids`, read from the store rather than any request body.
+/// The refusal for each of `ids` that needs the Security grant `change` asks and the caller lacks,
+/// read from the store, so one Security pipeline is left out of a bulk change, not the rest.
 #[cfg(feature = "enterprise")]
-async fn first_owned(org_id: &str, ids: &[String]) -> Result<Option<Owned>, Response> {
+async fn security_refused(
+    org_id: &str,
+    user_id: &str,
+    ids: &[String],
+    change: Change,
+) -> Result<std::collections::HashMap<String, String>, Response> {
+    let mut refused = std::collections::HashMap::new();
+    let mut granted = None;
     for id in ids {
         let stored = stored_pipeline(org_id, id).await?;
-        if let Some(owned) = security_owned::owned_pipeline(stored.as_ref(), None) {
-            return Ok(Some(owned));
+        let Some(owned) = security_owned::stored_owned(org_id, stored.as_ref(), change).await
+        else {
+            continue;
+        };
+        let allowed = match granted {
+            Some(allowed) => allowed,
+            None => match security_owned::guard(org_id, user_id, change, Some(&owned)).await {
+                Ok(()) => true,
+                Err(res) if res.status() == StatusCode::FORBIDDEN => false,
+                Err(res) => return Err(res),
+            },
+        };
+        granted = Some(allowed);
+        if !allowed {
+            refused.insert(id.clone(), change.refusal(&owned));
         }
     }
-    Ok(None)
+    Ok(refused)
 }
 
 #[cfg(feature = "enterprise")]
@@ -1354,6 +1378,42 @@ mod tests {
             pipeline
         }
 
+        /// Records `pipeline` as one attach created, as the attach route writes its source's
+        /// setting.
+        async fn record_attach(pipeline: &Pipeline) {
+            let settings = config::meta::stream::StreamSettings {
+                security: Some(config::meta::stream::SecuritySourceSetting {
+                    pack_id: "aws_vpc_flow".to_string(),
+                    pack_version: 1,
+                    pipeline_id: pipeline.id.clone(),
+                    pipeline_created: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let meta = [(
+                "settings".to_string(),
+                serde_json::to_string(&settings).unwrap(),
+            )];
+            let source = format!("{}_in", pipeline.id);
+            infra::schema::update_setting(
+                &pipeline.org,
+                &source,
+                StreamType::Logs,
+                std::collections::HashMap::from(meta),
+            )
+            .await
+            .unwrap();
+        }
+
+        async fn bulk_body(resp: Response) -> serde_json::Value {
+            assert_eq!(resp.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice(&bytes).unwrap()
+        }
+
         async fn stored_plain(org: &str) -> Pipeline {
             let id = format!("plain_{}", config::ider::generate().to_lowercase());
             let mut pipeline = stream_pipeline(org, &id);
@@ -1408,11 +1468,12 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn a_pipeline_editor_cannot_change_a_security_pipeline() {
+        async fn a_pipeline_editor_cannot_change_a_pipeline_attach_created() {
             if !meta_store().await {
                 return;
             }
             let stored = stored_ocsf("so_org1").await;
+            record_attach(&stored).await;
             let caller = editor(&stored, &[]);
             let mut untagged = stored.clone();
             untagged.nodes[1].meta = None;
@@ -1507,21 +1568,79 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn bulk_routes_refuse_the_whole_request_for_one_security_pipeline() {
+        async fn a_pipeline_editor_changes_a_user_pipeline_around_its_attached_pack_node() {
+            if !meta_store().await {
+                return;
+            }
+            let stored = stored_ocsf("so_org4").await;
+            let caller = editor(&stored, &[]);
+            let mut edited = stored.clone();
+            edited.name = format!("{}_renamed", stored.name);
+            edited.description = "mine".to_string();
+            let resp = update_pipeline(Path(stored.org.clone()), headers(&caller), Json(edited));
+            let (resp, marked) = o2_enterprise::enterprise::security::audit::tracked(resp).await;
+            assert_eq!(resp.status(), StatusCode::OK, "{}", message(resp).await);
+            assert!(
+                !marked,
+                "an edit away from the pack node asks no Security grant"
+            );
+            assert_eq!(disable(&caller, &stored).await.status(), StatusCode::OK);
+            assert!(!still_stored(&stored).await.enabled);
+
+            let key = o2_enterprise::enterprise::security::sources::attach::PACK_META_KEY;
+            let mut repinned = still_stored(&stored).await;
+            repinned.nodes[1].meta = Some([(key.to_string(), "aws_vpc_flow@2".to_string())].into());
+            let resp = update_pipeline(Path(stored.org.clone()), headers(&caller), Json(repinned));
+            assert_eq!(resp.await.status(), StatusCode::FORBIDDEN);
+            let resp = delete_pipeline(
+                Path((stored.org.clone(), stored.id.clone())),
+                headers(&caller),
+            )
+            .await;
+            assert_eq!(
+                resp.status(),
+                StatusCode::FORBIDDEN,
+                "a delete removes the pack node"
+            );
+            assert!(security_owned::pipeline_owned(&still_stored(&stored).await));
+            openobserve_core::pipeline::delete_pipeline(&stored.id)
+                .await
+                .unwrap();
+        }
+
+        #[tokio::test]
+        async fn bulk_routes_leave_out_only_the_pipelines_that_need_security() {
             if !meta_store().await {
                 return;
             }
             let plain = stored_plain("so_org3").await;
-            let ocsf = stored_ocsf("so_org3").await;
+            let attached = stored_ocsf("so_org3").await;
+            let created = stored_ocsf("so_org3").await;
+            record_attach(&created).await;
             let caller = editor(&plain, &[]);
             let mut grants = vec![];
-            for pipeline in [&plain, &ocsf] {
+            for pipeline in [&plain, &attached, &created] {
                 for method in ["PUT", "DELETE"] {
                     grants.push(("pipelines", Target::One(&pipeline.id), method));
                 }
             }
             grant(&caller, &grants);
-            let ids = vec![plain.id.clone(), ocsf.id.clone()];
+            for pipeline in [&attached, &created] {
+                for name in [
+                    format!("{}_in", pipeline.id),
+                    format!("{}_out", pipeline.id),
+                ] {
+                    fake_checker().grant_read(
+                        &caller,
+                        &TypedStream {
+                            org_id: pipeline.org.clone(),
+                            stream_type: StreamType::Logs,
+                            name,
+                        },
+                    );
+                }
+            }
+            let ids = vec![plain.id.clone(), attached.id.clone(), created.id.clone()];
 
             let query = [("value".to_string(), "false".to_string())];
             let resp = enable_pipeline_bulk(
@@ -1531,9 +1650,17 @@ mod tests {
                 Json(PipelineBulkEnableRequest { ids: ids.clone() }),
             )
             .await;
-            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-            assert!(message(resp).await.contains(&format!("'{}'", ocsf.name)));
-            assert!(still_stored(&plain).await.enabled, "nothing was disabled");
+            let body = bulk_body(resp).await;
+            assert_eq!(body["successful"], json!([plain.id, attached.id]));
+            assert_eq!(body["unsuccessful"], json!([created.id]));
+            assert!(
+                body["err"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("'{}'", created.name))
+            );
+            assert!(!still_stored(&attached).await.enabled);
+            assert!(still_stored(&created).await.enabled);
 
             let resp = delete_pipeline_bulk(
                 Path(plain.org.clone()),
@@ -1541,11 +1668,17 @@ mod tests {
                 Json(BulkDeleteRequest { ids }),
             )
             .await;
-            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-            still_stored(&plain).await;
-            still_stored(&ocsf).await;
-            for id in [&plain.id, &ocsf.id] {
-                openobserve_core::pipeline::delete_pipeline(id)
+            let body = bulk_body(resp).await;
+            assert_eq!(body["successful"], json!([plain.id]));
+            assert_eq!(body["unsuccessful"], json!([attached.id, created.id]));
+            assert!(
+                pipeline::get_user_pipeline(&plain.org, &plain.id)
+                    .await
+                    .is_err()
+            );
+            for pipeline in [&attached, &created] {
+                still_stored(pipeline).await;
+                openobserve_core::pipeline::delete_pipeline(&pipeline.id)
                     .await
                     .unwrap();
             }

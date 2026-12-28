@@ -37,7 +37,7 @@ use config::{
 use infra::schema::FieldsAdded;
 use o2_enterprise::enterprise::security::{
     ocsf::severity::{SeveritySql, severity_sql},
-    sigma::compile::INGEST_FLATTEN_LEVEL,
+    sigma::{catalog::OCSF_NATIVE, compile::INGEST_FLATTEN_LEVEL},
     sources::{
         activity::{
             ACTIVITY_LOOKBACK_US, Activity, needs_recount_for, newest_timestamp, record_recount,
@@ -47,8 +47,9 @@ use o2_enterprise::enterprise::security::{
             AttachConfig, AttachError, AttachErrorCode, AttachPlan, DetachPlan, DetachSkip,
             ExtendPlan, FunctionPlan, StreamForChecks, attached_setting, detach_target,
             detached_setting, entity_program, find_pack, function_name, new_pipeline, offered_pack,
-            our_node, pick_winner, pipeline_id, plan_attach, plan_detach, plan_extend,
-            plan_function, pre_attach_checks, realtime_pipelines_for, setting_function_name,
+            our_node, overwritten_columns, pick_winner, pipeline_id, plan_attach, plan_detach,
+            plan_extend, plan_function, pre_attach_checks, realtime_pipelines_for,
+            setting_function_name,
         },
         catalog::{source_type, source_types},
         classify::{Classification, best_match, is_security_source},
@@ -1167,10 +1168,12 @@ async fn attach(
         _ => offered_pack(&source_type),
     }
     .ok_or_else(|| {
-        conflict(AttachError::new(
-            AttachErrorCode::UnknownPack,
-            "Unknown OCSF pack",
-        ))
+        let message = if source_type == OCSF_NATIVE {
+            "This stream is already OCSF, so it needs no pack"
+        } else {
+            "Unknown OCSF pack"
+        };
+        conflict(AttachError::new(AttachErrorCode::UnknownPack, message))
     })?;
 
     for (object_type, method) in [
@@ -1238,7 +1241,7 @@ async fn attach(
         .await
         .ok()
         .map(|f| f.function);
-    let plan = plan_attach(
+    let mut plan = plan_attach(
         pack,
         stream_name,
         stored.as_deref(),
@@ -1248,6 +1251,11 @@ async fn attach(
     )
     .map_err(conflict)?;
     if req.dry_run {
+        let schema = infra::schema::get(org_id, stream_name, StreamType::Logs)
+            .await
+            .map_err(|e| MetaHttpResponse::internal_error(e.to_string()))?;
+        let columns: Vec<String> = schema.fields().iter().map(|f| f.name().clone()).collect();
+        plan.overwrites = overwritten_columns(pack, &columns);
         return Ok(AttachResponse {
             setting: planned,
             pipeline_id: plan.pipeline_id.clone(),
@@ -2255,6 +2263,50 @@ mod tests {
             assert_eq!(body["plan"]["ocsf_classes"], serde_json::json!([0]));
             assert_eq!(functions_and_pipelines(&org).await, (0, 0));
             assert!(stored(&org).await.is_none_or(|s| s.pack_id.is_empty()));
+        }
+
+        #[tokio::test]
+        async fn test_a_dry_run_lists_the_stream_columns_the_pack_writes_over() {
+            let (org, user) = org_with_stream(&["GET", "POST"]).await;
+            openobserve_core::authz::fake_checker().grant_read(
+                &user,
+                &openobserve_core::authz::TypedStream {
+                    org_id: org.clone(),
+                    stream_type: StreamType::Logs,
+                    name: "fw".to_string(),
+                },
+            );
+            let fields = ["message", "severity"].map(|name| StreamField {
+                name: name.to_string(),
+                r#type: "Utf8".to_string(),
+            });
+            let created = stream::create_stream(
+                &org,
+                "fw",
+                StreamType::Logs,
+                StreamCreate {
+                    fields: fields.to_vec(),
+                    settings: StreamSettings::default(),
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(created.status(), StatusCode::OK);
+            let resp = attach_pack(
+                Path((org.clone(), "fw".to_string())),
+                as_user(&user),
+                Some(Json(AttachRequest {
+                    dry_run: true,
+                    ..entity_pack()
+                })),
+            )
+            .await;
+            let (status, body) = body_json(resp).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(
+                body["plan"]["overwrites"],
+                serde_json::json!([{"column": "severity", "moves_to": "unmapped_severity"}])
+            );
         }
 
         #[tokio::test]

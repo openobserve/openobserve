@@ -63,6 +63,7 @@ describe("threatIntel analytics", () => {
     js.create_enrichment_table.mockResolvedValue({ data: {} });
     await threatIntel.replaceList("org1", "ioc_list", [INDICATOR, INDICATOR]);
     expect(js.create_enrichment_table.mock.calls[0][3]).toBe(false);
+    expect(js.create_enrichment_table.mock.calls[0][4]).toBe(true);
     expect(analytics.track).toHaveBeenCalledWith("security_intel_indicators_uploaded", {
       count: 2,
       append: false,
@@ -78,6 +79,7 @@ describe("threatIntel analytics", () => {
   it("tracks a feed import once it succeeds", async () => {
     js.create_enrichment_table_from_url.mockResolvedValue({ data: {} });
     await threatIntel.importUrl("org1", "ioc_feed", "https://example.com/f.csv", true);
+    expect(js.create_enrichment_table_from_url.mock.calls[0][7]).toBe(true);
     expect(analytics.track).toHaveBeenCalledWith("security_intel_feed_imported", {
       append: true,
     });

@@ -1392,14 +1392,19 @@ impl UrlCsvProcessor {
     }
 }
 
-/// A guarded feed's lock token and list rules, kept across one job's batches.
+/// A guarded feed's lock token and, for a Security list, its rules, kept across one job's batches.
 #[derive(Clone)]
 struct FeedList {
     fence: super::write_lock::Fence,
     #[cfg(feature = "enterprise")]
-    rows: std::sync::Arc<
-        std::sync::Mutex<o2_enterprise::enterprise::security::intel::lists::ListRows>,
-    >,
+    rules: Option<std::sync::Arc<std::sync::Mutex<ListFeed>>>,
+}
+
+/// A Security list feed's rules and, for a replacing feed, the rows held back until it ends.
+#[cfg(feature = "enterprise")]
+struct ListFeed {
+    rows: o2_enterprise::enterprise::security::intel::lists::ListRows,
+    held_back: Option<Vec<json::Map<String, json::Value>>>,
 }
 
 impl FeedList {
@@ -1418,14 +1423,22 @@ impl FeedList {
         {
             use o2_enterprise::enterprise::security::intel::lists::ListRows;
 
+            if !super::list_marker::has_list_rules(org_id, stream_name).await? {
+                return Ok(Self { fence, rules: None });
+            }
             let stored = if appending {
                 super::snapshot::read_complete_rows(lock, org_id, stream_name).await?
             } else {
                 Vec::new()
             };
+            // A list holds at most its cap of rows, so a replacing feed can keep them all back.
+            let feed = ListFeed {
+                rows: ListRows::new(&stored),
+                held_back: (!appending).then(Vec::new),
+            };
             Ok(Self {
                 fence,
-                rows: std::sync::Arc::new(std::sync::Mutex::new(ListRows::new(&stored))),
+                rules: Some(std::sync::Arc::new(std::sync::Mutex::new(feed))),
             })
         }
         #[cfg(not(feature = "enterprise"))]
@@ -1435,35 +1448,60 @@ impl FeedList {
         }
     }
 
+    /// The rows of `batch` to write now; a replacing list's rows wait for [`Self::held_back`].
+    /// A replacing list past its cap is an error, so the stored list is never cut short.
     fn admit(
         &self,
         batch: Vec<json::Map<String, json::Value>>,
-    ) -> Vec<json::Map<String, json::Value>> {
+    ) -> Result<Vec<json::Map<String, json::Value>>> {
         #[cfg(feature = "enterprise")]
-        {
-            self.rows
+        if let Some(rules) = &self.rules {
+            use o2_enterprise::enterprise::security::intel::MAX_LIST_INDICATORS;
+
+            let mut feed = rules.lock().unwrap_or_else(|p| p.into_inner());
+            let kept = feed.rows.admit(batch);
+            let ListFeed { rows, held_back } = &mut *feed;
+            let Some(held_back) = held_back else {
+                return Ok(kept);
+            };
+            if rows.truncated > 0 {
+                return Err(anyhow!(
+                    "the feed holds more than the {MAX_LIST_INDICATORS} indicators a list may \
+                     hold; a replacing feed never cuts the list short, so it was left as it was"
+                ));
+            }
+            held_back.extend(kept);
+            return Ok(Vec::new());
+        }
+        Ok(batch)
+    }
+
+    /// The rows a replacing list kept back, to write as its one replacing batch.
+    fn held_back(&self) -> Option<Vec<json::Map<String, json::Value>>> {
+        #[cfg(feature = "enterprise")]
+        if let Some(rules) = &self.rules {
+            return rules
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
-                .admit(batch)
+                .held_back
+                .take();
         }
-        #[cfg(not(feature = "enterprise"))]
-        batch
+        None
     }
 
     /// The rows the rules left out, or an error when the feed held no valid row at all.
     fn finish(&self) -> Result<Option<String>> {
         #[cfg(feature = "enterprise")]
-        {
-            let rows = self.rows.lock().unwrap_or_else(|p| p.into_inner());
-            if rows.added + rows.duplicates == 0 {
+        if let Some(rules) = &self.rules {
+            let feed = rules.lock().unwrap_or_else(|p| p.into_inner());
+            if feed.rows.added + feed.rows.duplicates == 0 {
                 return Err(anyhow!(
                     "the feed held no valid indicator ({} invalid rows), so the list was left as it was",
-                    rows.invalid
+                    feed.rows.invalid
                 ));
             }
-            Ok(rows.feed_summary())
+            return Ok(feed.rows.feed_summary());
         }
-        #[cfg(not(feature = "enterprise"))]
         Ok(None)
     }
 }
@@ -1708,7 +1746,7 @@ async fn fetch_job_url(
 
             async move {
                 let records = match &feed {
-                    Some(feed) => feed.admit(records),
+                    Some(feed) => feed.admit(records)?,
                     None => records,
                 };
                 // A list's batch that keeps no row writes nothing, so it can never empty the list.
@@ -1859,6 +1897,14 @@ async fn fetch_job_url(
         Some(feed) => feed.finish()?,
         None => None,
     };
+    if let Some(feed) = &feed
+        && let Some((records, bytes, timestamp)) = write_held_back(org_id, table_name, feed).await?
+    {
+        saved_any.store(true, std::sync::atomic::Ordering::Relaxed);
+        total_records.fetch_add(records, std::sync::atomic::Ordering::Relaxed);
+        total_bytes.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+        last_batch_timestamp.store(timestamp, std::sync::atomic::Ordering::Relaxed);
+    }
 
     // Extract final totals
     let final_total_records = total_records.load(std::sync::atomic::Ordering::Relaxed);
@@ -1972,6 +2018,30 @@ async fn fetch_job_url(
     );
 
     Ok((final_total_records, final_total_bytes, left_out))
+}
+
+/// Writes a replacing list's held-back rows as its one replacing batch: (rows, bytes, timestamp).
+async fn write_held_back(
+    org_id: &str,
+    table_name: &str,
+    feed: &FeedList,
+) -> Result<Option<(i64, u64, i64)>> {
+    let Some(rows) = feed.held_back().filter(|rows| !rows.is_empty()) else {
+        return Ok(None);
+    };
+    let records = rows.len() as i64;
+    let bytes = rows
+        .iter()
+        .map(|r| json::estimate_json_bytes(&json::Value::Object(r.clone())) as u64)
+        .sum();
+    let (schema, timestamp) =
+        save_enrichment_batch(org_id, table_name, rows, false, true, Some(&feed.fence)).await?;
+    if schema.fields().is_empty() {
+        return Err(anyhow!(
+            "{org_id}/{table_name} - the feed's rows had no schema, cannot store enrichment table"
+        ));
+    }
+    Ok(Some((records, bytes, timestamp)))
 }
 
 /// The hold a guarded feed's step runs in; an error once another writer took the list.
@@ -2743,6 +2813,9 @@ mod tests {
             || async {
                 crate::meta_store().await;
                 let table = format!("ioc_dup_feed_{}", config::ider::generate_trace_id());
+                super::super::list_marker::mark("org1", &table)
+                    .await
+                    .unwrap();
                 let rows = ["1.2.3.4", "5.6.7.8"]
                     .map(|ip| json::Map::from_iter([("indicator".to_string(), json::json!(ip))]));
                 let saved =
@@ -2790,6 +2863,9 @@ mod tests {
             || async {
                 crate::meta_store().await;
                 let table = format!("ioc_feed_size_{}", config::ider::generate_trace_id());
+                super::super::list_marker::mark("org1", &table)
+                    .await
+                    .unwrap();
                 let row = json::Map::from_iter([("indicator".to_string(), json::json!("1.2.3.4"))]);
                 let saved = super::super::save_enrichment_data("org1", &table, vec![row], false)
                     .await
@@ -2835,6 +2911,9 @@ mod tests {
             || async {
                 crate::meta_store().await;
                 let table = format!("ioc_feed_retry_{}", config::ider::generate_trace_id());
+                super::super::list_marker::mark("org1", &table)
+                    .await
+                    .unwrap();
                 let row = json::Map::from_iter([("indicator".to_string(), json::json!("1.2.3.4"))]);
                 let saved = super::super::save_enrichment_data("org1", &table, vec![row], false)
                     .await
@@ -2875,6 +2954,99 @@ mod tests {
                     cutoff().await >= hidden_at,
                     "the retry made the committed row visible"
                 );
+            },
+        );
+    }
+
+    /// Runs a fresh replacing feed of `body` into `table` under its write lock.
+    #[cfg(feature = "enterprise")]
+    async fn replace_from(table: &str, body: String) -> Result<(i64, u64, Option<String>)> {
+        let url = serve_csv(Box::leak(body.into_boxed_str())).await;
+        let job = EnrichmentTableUrlJob::new("org1".into(), table.to_string(), url.clone(), false);
+        let processor = UrlCsvProcessor::new(url);
+        let lock = super::super::write_lock::TableWriteLock::acquire("org1", table)
+            .await
+            .unwrap();
+        let fetched = fetch_job_url("org1", table, false, &job, &processor, Some(&lock)).await;
+        lock.release().await;
+        fetched
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn an_ordinary_feed_with_an_intel_name_keeps_every_row_and_column() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::an_ordinary_feed_with_an_intel_name_keeps_every_row_and_column"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+                ("ZO_DATA_DB_DIR", "./data/openobserve/db_plain_feed/"),
+            ],
+            || async {
+                crate::meta_store().await;
+                let table = format!("ioc_plain_feed_{}", config::ider::generate_trace_id());
+                let rows: String = (0..5_010).map(|i| format!("host-{i},ops\n")).collect();
+                let (records, _, left_out) = replace_from(&table, format!("host,owner\n{rows}"))
+                    .await
+                    .unwrap();
+                assert_eq!(records, 5_010);
+                assert_eq!(left_out, None);
+            },
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_replacing_list_feed_past_the_cap_fails_and_keeps_the_list() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_replacing_list_feed_past_the_cap_fails_and_keeps_the_list"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+                ("ZO_DATA_DB_DIR", "./data/openobserve/db_cap_feed/"),
+            ],
+            || async {
+                crate::meta_store().await;
+                let table = format!("ioc_cap_feed_{}", config::ider::generate_trace_id());
+                super::super::list_marker::mark("org1", &table)
+                    .await
+                    .unwrap();
+                let stored = || async {
+                    infra::table::enrichment_tables::get_by_org_and_name("org1", &table)
+                        .await
+                        .unwrap()
+                        .iter()
+                        .map(|r| {
+                            serde_json::from_slice::<Vec<json::Value>>(&r.data)
+                                .unwrap()
+                                .len()
+                        })
+                        .sum::<usize>()
+                };
+                let (records, _, left_out) =
+                    replace_from(&table, "indicator\n1.2.3.4\nnot-an-ip\n5.6.7.8\n".into())
+                        .await
+                        .unwrap();
+                assert_eq!(records, 2, "a Security list keeps its rules");
+                assert!(left_out.unwrap_or_default().contains("1 invalid"));
+                assert_eq!(stored().await, 2);
+                let ips: String = (0..5_001)
+                    .map(|i| format!("10.0.{}.{}\n", i / 256, i % 256))
+                    .collect();
+                let err = replace_from(&table, format!("indicator\n{ips}"))
+                    .await
+                    .unwrap_err();
+                assert!(
+                    err.to_string().contains("never cuts the list short"),
+                    "{err}"
+                );
+                assert_eq!(stored().await, 2, "the stored list was left as it was");
             },
         );
     }

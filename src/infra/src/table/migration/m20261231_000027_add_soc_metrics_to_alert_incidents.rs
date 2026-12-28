@@ -14,17 +14,22 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 //! A security case's closing verdict, who closed it and when a person first acted on it, so SOC
-//! metrics read columns instead of every timeline; existing cases are filled from their timelines.
+//! metrics read columns; [`backfill_once`] fills existing cases from their timelines after the DDL.
 
 use std::collections::HashMap;
 
-use config::meta::alerts::incidents::{IncidentEvent, IncidentEventType, SYSTEM_USER_EMAIL};
-use sea_orm::{ConnectionTrait, QueryResult};
+use config::{
+    META_ORG_ID,
+    meta::alerts::incidents::{IncidentEvent, IncidentEventType, SYSTEM_USER_EMAIL},
+};
+use sea_orm::{ConnectionTrait, DatabaseConnection, QueryResult, TransactionTrait};
 use sea_orm_migration::prelude::*;
 
 const TABLE: &str = "alert_incidents";
 const RESOLVED_INDEX: &str = "alert_incidents_org_resolved_idx";
 const PAGE_SIZE: u64 = 500;
+/// The `kv_store` key under `_meta` that records the backfill finished.
+const BACKFILL_DONE_KEY: &str = "migration/soc_metrics_backfill";
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
@@ -38,11 +43,13 @@ impl MigrationTrait for Migration {
                 manager.alter_table(add_column(column)).await?;
             }
         }
-        manager.create_index(resolved_index()).await?;
-        backfill(manager.get_connection()).await
+        manager.create_index(resolved_index()).await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        let db = manager.get_connection();
+        db.execute(db.get_database_backend().build(&forget_backfill()))
+            .await?;
         manager
             .drop_index(
                 Index::drop()
@@ -88,6 +95,16 @@ enum IncidentEvents {
     OrgId,
     IncidentId,
     Events,
+}
+
+#[derive(DeriveIden)]
+enum KvStore {
+    Table,
+    OrgId,
+    Key,
+    Value,
+    CreatedAt,
+    UpdatedAt,
 }
 
 /// What a case's timeline says about its close and its first acknowledgement.
@@ -198,8 +215,29 @@ fn resolved_index() -> IndexCreateStatement {
         .to_owned()
 }
 
-/// Fills security cases page by page; a page's timelines are one read and each case one update.
-async fn backfill<C: ConnectionTrait>(db: &C) -> Result<(), DbErr> {
+/// Fills existing security cases once the migrations committed, so `alert_incidents` is locked
+/// only page by page; a finished backfill is recorded and never runs again.
+pub(crate) async fn backfill_once(db: &DatabaseConnection) -> Result<(), DbErr> {
+    let manager = SchemaManager::new(db);
+    // A history marked applied without its tables, as some tests build, has nothing to fill.
+    if !manager.has_table("kv_store").await? || !manager.has_column(TABLE, "triaged_at").await? {
+        return Ok(());
+    }
+    let backend = db.get_database_backend();
+    if db
+        .query_one(backend.build(&backfill_marker()))
+        .await?
+        .is_some()
+    {
+        return Ok(());
+    }
+    backfill(db).await?;
+    db.execute(backend.build(&record_backfill())).await?;
+    Ok(())
+}
+
+/// Fills security cases page by page, each page's updates in their own transaction.
+async fn backfill(db: &DatabaseConnection) -> Result<(), DbErr> {
     let backend = db.get_database_backend();
     let mut after = String::new();
     loop {
@@ -210,16 +248,31 @@ async fn backfill<C: ConnectionTrait>(db: &C) -> Result<(), DbErr> {
         after = last.try_get("", "id")?;
         let cases: Vec<Case> = rows.iter().filter_map(Case::from_row).collect();
         let timelines = timelines_of(db, &cases).await?;
+        let page = db.begin().await?;
         for case in &cases {
             let events = timelines
                 .get(&(case.org_id.clone(), case.id.clone()))
                 .map_or(&[][..], Vec::as_slice);
             let filled = Filled::of(case.resolved, case.acknowledged_at, events);
             if !filled.is_empty() {
-                db.execute(backend.build(&fill(case, filled))).await?;
+                page.execute(backend.build(&fill(case, filled))).await?;
             }
         }
+        page.commit().await?;
     }
+}
+
+/// An id bound as `bpchar`, the type of the `char(27)` id columns, so Postgres keeps their index.
+fn id_value(id: &str) -> SimpleExpr {
+    Func::cast_as(id, Alias::new("bpchar")).into()
+}
+
+/// The columns a case still lacks; a case the server already filled is never overwritten.
+fn unfilled() -> Condition {
+    Condition::all()
+        .add(Expr::col(AlertIncidents::Verdict).is_null())
+        .add(Expr::col(AlertIncidents::ResolvedBy).is_null())
+        .add(Expr::col(AlertIncidents::TriagedAt).is_null())
 }
 
 fn cases_after(after: &str) -> SelectStatement {
@@ -232,9 +285,25 @@ fn cases_after(after: &str) -> SelectStatement {
         ])
         .from(AlertIncidents::Table)
         .and_where(Expr::col(AlertIncidents::SecurityCase).eq(true))
-        .and_where(Expr::col(AlertIncidents::Id).gt(after))
+        .and_where(Expr::col(AlertIncidents::Id).gt(id_value(after)))
+        .cond_where(unfilled())
         .order_by(AlertIncidents::Id, Order::Asc)
         .limit(PAGE_SIZE)
+        .to_owned()
+}
+
+/// The page's timelines; ids are unique across orgs, so the org is matched when they are read.
+fn timelines_stmt(cases: &[Case]) -> SelectStatement {
+    Query::select()
+        .columns([
+            IncidentEvents::OrgId,
+            IncidentEvents::IncidentId,
+            IncidentEvents::Events,
+        ])
+        .from(IncidentEvents::Table)
+        .and_where(
+            Expr::col(IncidentEvents::IncidentId).is_in(cases.iter().map(|c| id_value(&c.id))),
+        )
         .to_owned()
 }
 
@@ -245,21 +314,7 @@ async fn timelines_of<C: ConnectionTrait>(
     if cases.is_empty() {
         return Ok(HashMap::new());
     }
-    let stmt = Query::select()
-        .columns([
-            IncidentEvents::OrgId,
-            IncidentEvents::IncidentId,
-            IncidentEvents::Events,
-        ])
-        .from(IncidentEvents::Table)
-        .and_where(
-            Expr::tuple([
-                Expr::col(IncidentEvents::OrgId).into(),
-                Expr::col(IncidentEvents::IncidentId).into(),
-            ])
-            .in_tuples(cases.iter().map(|c| (c.org_id.as_str(), c.id.as_str()))),
-        )
-        .to_owned();
+    let stmt = timelines_stmt(cases);
     let mut out = HashMap::new();
     for row in db.query_all(db.get_database_backend().build(&stmt)).await? {
         let org_id: String = row.try_get("", "org_id")?;
@@ -313,7 +368,52 @@ fn fill(case: &Case, filled: Filled) -> UpdateStatement {
             (AlertIncidents::TriagedAt, filled.triaged_at.into()),
         ])
         .and_where(Expr::col(AlertIncidents::OrgId).eq(case.org_id.as_str()))
-        .and_where(Expr::col(AlertIncidents::Id).eq(case.id.as_str()))
+        .and_where(Expr::col(AlertIncidents::Id).eq(id_value(&case.id)))
+        .cond_where(unfilled())
+        .to_owned()
+}
+
+fn backfill_marker() -> SelectStatement {
+    Query::select()
+        .column(KvStore::Key)
+        .from(KvStore::Table)
+        .and_where(Expr::col(KvStore::OrgId).eq(META_ORG_ID))
+        .and_where(Expr::col(KvStore::Key).eq(BACKFILL_DONE_KEY))
+        .to_owned()
+}
+
+fn record_backfill() -> InsertStatement {
+    let now = chrono::Utc::now().timestamp_micros();
+    Query::insert()
+        .into_table(KvStore::Table)
+        .columns([
+            KvStore::OrgId,
+            KvStore::Key,
+            KvStore::Value,
+            KvStore::CreatedAt,
+            KvStore::UpdatedAt,
+        ])
+        .values_panic([
+            META_ORG_ID.into(),
+            BACKFILL_DONE_KEY.into(),
+            b"done".to_vec().into(),
+            now.into(),
+            now.into(),
+        ])
+        .on_conflict(
+            OnConflict::columns([KvStore::OrgId, KvStore::Key])
+                .do_nothing()
+                .to_owned(),
+        )
+        .to_owned()
+}
+
+/// A rolled-back migration drops the columns, so its next `up` must fill them again.
+fn forget_backfill() -> DeleteStatement {
+    Query::delete()
+        .from_table(KvStore::Table)
+        .and_where(Expr::col(KvStore::OrgId).eq(META_ORG_ID))
+        .and_where(Expr::col(KvStore::Key).eq(BACKFILL_DONE_KEY))
         .to_owned()
 }
 
@@ -349,7 +449,19 @@ mod tests {
         )
         .await
         .unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE kv_store (org_id TEXT NOT NULL, key TEXT NOT NULL, value BLOB NOT NULL, \
+             created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, PRIMARY KEY (org_id, key))",
+        )
+        .await
+        .unwrap();
         db
+    }
+
+    /// `up`, then the backfill the server runs once every migration committed.
+    async fn migrate(db: &DatabaseConnection) {
+        Migration.up(&SchemaManager::new(db)).await.unwrap();
+        backfill_once(db).await.unwrap();
     }
 
     async fn case(
@@ -410,7 +522,7 @@ mod tests {
             vec![events.into()],
         )
         .await;
-        Migration.up(&SchemaManager::new(&db)).await.unwrap();
+        migrate(&db).await;
         assert_eq!(
             filled(&db, "mixed").await.verdict.as_deref(),
             Some("false_positive")
@@ -435,6 +547,70 @@ mod tests {
         assert_eq!(
             resolved_index().to_string(PostgresQueryBuilder),
             r#"CREATE INDEX IF NOT EXISTS "alert_incidents_org_resolved_idx" ON "alert_incidents" ("org_id", "resolved_at")"#
+        );
+        let (sql, _) = cases_after("k1").build(PostgresQueryBuilder);
+        assert!(sql.contains(r#""id" > CAST($2 AS bpchar)"#), "{sql}");
+        let case = Case {
+            id: "k1".into(),
+            org_id: "acme".into(),
+            resolved: true,
+            acknowledged_at: None,
+        };
+        let (sql, _) = timelines_stmt(std::slice::from_ref(&case)).build(PostgresQueryBuilder);
+        assert!(
+            sql.contains(r#""incident_id" IN (CAST($1 AS bpchar))"#),
+            "{sql}"
+        );
+        let (sql, _) = fill(&case, Filled::default()).build(PostgresQueryBuilder);
+        assert!(sql.contains(r#""id" = CAST($5 AS bpchar)"#), "{sql}");
+    }
+
+    #[tokio::test]
+    async fn the_backfill_runs_after_the_ddl_once_and_never_overwrites_a_filled_case() {
+        let db = cases_db().await;
+        let analyst = "a@acme.io";
+        let closed = vec![
+            at(40, IncidentEvent::comment(analyst, "looking")),
+            at(90, IncidentEvent::resolved(Some(analyst.to_string()))),
+        ];
+        case(&db, "closed", "resolved", true, closed.clone()).await;
+        case(&db, "live", "resolved", true, closed.clone()).await;
+        Migration.up(&SchemaManager::new(&db)).await.unwrap();
+        assert_eq!(
+            filled(&db, "closed").await,
+            Filled::default(),
+            "up only changes the schema"
+        );
+        exec(
+            &db,
+            "UPDATE alert_incidents SET resolved_by = 'b@acme.io' WHERE id = 'live'",
+            vec![],
+        )
+        .await;
+        backfill(&db).await.unwrap();
+        backfill(&db).await.unwrap();
+        let by_analyst = Filled {
+            verdict: None,
+            resolved_by: Some(analyst.into()),
+            triaged_at: Some(40),
+        };
+        assert_eq!(
+            filled(&db, "closed").await,
+            by_analyst,
+            "a rerun is the same"
+        );
+        assert_eq!(
+            filled(&db, "live").await.resolved_by.as_deref(),
+            Some("b@acme.io"),
+            "a case the server already filled keeps its values"
+        );
+        backfill_once(&db).await.unwrap();
+        case(&db, "later", "resolved", true, closed).await;
+        backfill_once(&db).await.unwrap();
+        assert_eq!(
+            filled(&db, "later").await,
+            Filled::default(),
+            "a recorded backfill does not run again"
         );
     }
 
@@ -477,8 +653,8 @@ mod tests {
         .await;
 
         let manager = SchemaManager::new(&db);
-        Migration.up(&manager).await.unwrap();
-        Migration.up(&manager).await.unwrap();
+        migrate(&db).await;
+        migrate(&db).await;
 
         let fp = Filled {
             verdict: Some("false_positive".into()),
@@ -516,5 +692,11 @@ mod tests {
             assert!(!manager.has_column(TABLE, name).await.unwrap(), "{name}");
         }
         assert!(!manager.has_index(TABLE, RESOLVED_INDEX).await.unwrap());
+        migrate(&db).await;
+        assert_eq!(
+            filled(&db, "closed").await,
+            fp,
+            "a rolled-back backfill runs again"
+        );
     }
 }

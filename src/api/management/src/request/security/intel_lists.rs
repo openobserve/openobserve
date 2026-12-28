@@ -77,6 +77,8 @@ pub(crate) trait ListStore: Send + Sync + 'static {
         org_id: &str,
         table: &str,
     ) -> impl Future<Output = Response> + Send;
+    /// Records the table as a Security list, so uploads to it keep the list rules.
+    fn mark(&self, org_id: &str, table: &str) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
 
 /// The enrichment-table storage the upload endpoint writes through.
@@ -163,6 +165,10 @@ impl ListStore for StoredTables {
 
     async fn reconcile(&self, lock: &TableWriteLock, org_id: &str, table: &str) -> Response {
         enrichment_data::enrichment_table::reconcile_list(lock, org_id, table).await
+    }
+
+    async fn mark(&self, org_id: &str, table: &str) -> anyhow::Result<()> {
+        enrichment_data::enrichment_table::list_marker::mark(org_id, table).await
     }
 }
 
@@ -343,7 +349,13 @@ async fn locked<S: ListStore>(store: &S, lock: &TableWriteLock, job: &Job) -> Re
         .await
         .map(|now| fingerprints(&now));
     match (written, after) {
-        (Ok(()), Ok(now)) if now == expected => MetaHttpResponse::json::<ListWriteResponse>(res),
+        (Ok(()), Ok(now)) if now == expected => match store.mark(org_id, table).await {
+            Ok(()) => MetaHttpResponse::json::<ListWriteResponse>(res),
+            Err(e) => MetaHttpResponse::service_unavailable(format!(
+                "Threat-intel list {table} was saved but not recorded as a Security list; send \
+                 it again: {e}"
+            )),
+        },
         (Err(refused), Ok(now)) if now == before => refused,
         (written, after) => {
             let why = match (written, after) {
@@ -453,6 +465,7 @@ mod tests {
         no_edit_right: AtomicBool,
         write_delay_ms: AtomicUsize,
         reconciles: AtomicUsize,
+        marked: Mutex<Vec<String>>,
     }
 
     impl Memory {
@@ -575,6 +588,11 @@ mod tests {
             self.reconciles.fetch_add(1, Ordering::SeqCst);
             MetaHttpResponse::ok("shown")
         }
+
+        async fn mark(&self, _org: &str, table: &str) -> anyhow::Result<()> {
+            self.marked.lock().unwrap().push(table.to_string());
+            Ok(())
+        }
     }
 
     fn add(values: &[&str]) -> AddIndicatorsRequest {
@@ -656,6 +674,11 @@ mod tests {
         assert_eq!(indicators(&rows), ["1.2.3.4", "5.6.7.8", "9.9.9.9"]);
         assert_eq!(rows[0]["note"], "keep me");
         assert_eq!(rows[2]["note"], "");
+        assert_eq!(
+            *store.marked.lock().unwrap(),
+            ["ioc_list"],
+            "a Security list now"
+        );
     }
 
     #[tokio::test]
@@ -800,6 +823,10 @@ mod tests {
         assert_eq!(indicators(&after), indicators(&before));
         assert_eq!(after[1]["note"], "drop me");
         assert!(!after[0].contains_key("_timestamp"));
+        assert!(
+            store.marked.lock().unwrap().is_empty(),
+            "a failed write marks nothing"
+        );
     }
 
     #[tokio::test]

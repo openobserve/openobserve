@@ -46,6 +46,7 @@ use crate::common::meta::http::HttpResponse as MetaHttpResponse;
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("table_name" = String, Path, description = "Table name"),
+        ("security_list" = Option<bool>, Query, description = "Record a threat-intel-named table as a Security list, so the list rules apply to it"),
     ),
     responses(
         (status = StatusCode::CREATED, description = "Saved enrichment table", body = MetaHttpResponse),
@@ -158,6 +159,11 @@ pub async fn save_enrichment_table(
                 None => false,
             };
 
+            let security_list = match security_list_requested(&query, &table_name) {
+                Ok(requested) => requested,
+                Err(res) => return res,
+            };
+
             // Extract multipart data using axum's Multipart
             match extract_multipart(payload, append_data).await {
                 Ok(json_record) => {
@@ -168,6 +174,7 @@ pub async fn save_enrichment_table(
                         json_record,
                         append_data,
                         authorized_existing,
+                        security_list,
                     )
                     .await
                     {
@@ -243,6 +250,7 @@ pub struct EnrichmentTableUrlRequest {
         ("org_id" = String, Path, description = "Organization name"),
         ("table_name" = String, Path, description = "Table name"),
         ("append" = Option<bool>, Query, description = "Whether to append data to existing table (default: false)"),
+        ("security_list" = Option<bool>, Query, description = "Record a threat-intel-named table as a Security list, so the list rules apply to it"),
     ),
     request_body(
         content = EnrichmentTableUrlRequest,
@@ -292,6 +300,11 @@ pub async fn save_enrichment_table_from_url(
 
     // Extract replace_failed from request body
     let replace_failed = request_body.replace_failed;
+    let security_list =
+        match security_list_requested(&query, &format_stream_name(table_name.trim().to_string())) {
+            Ok(requested) => requested,
+            Err(res) => return res,
+        };
 
     // ===== INPUT VALIDATION =====
     // We validate all inputs before doing any database operations to fail fast
@@ -634,7 +647,11 @@ pub async fn save_enrichment_table_from_url(
         Ok(lock) => lock,
         Err(res) => return res,
     };
-    let saved = save_url_jobs_as(user_id, &org_id, &table_name, &jobs, replace_existing).await;
+    let mut saved = save_url_jobs_as(user_id, &org_id, &table_name, &jobs, replace_existing).await;
+    // The feed reads the marker when it runs, so it is recorded before the job is triggered.
+    if saved.is_ok() && security_list {
+        saved = enrichment_data::enrichment_table::list_marker::mark(&org_id, &table_name).await;
+    }
     #[cfg(feature = "enterprise")]
     if let Some(lock) = lock {
         lock.release().await;
@@ -819,6 +836,22 @@ pub async fn get_all_enrichment_table_statuses(
             MetaHttpResponse::internal_error("Failed to retrieve enrichment table statuses")
         }
     }
+}
+
+/// The `security_list` flag the Security pages send, refused on a table without an intel name.
+fn security_list_requested(
+    query: &HashMap<String, String>,
+    table_name: &str,
+) -> Result<bool, Response> {
+    let requested = query
+        .get("security_list")
+        .is_some_and(|v| v.parse::<bool>().unwrap_or(false));
+    if requested && !enrichment_data::enrichment_table::write_lock::is_guarded(table_name) {
+        return Err(MetaHttpResponse::bad_request(format!(
+            "{table_name} is not a threat-intel list name"
+        )));
+    }
+    Ok(requested)
 }
 
 /// Whether the writable list (`None`: no RBAC filter) covers `table`.
