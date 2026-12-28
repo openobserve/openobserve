@@ -20,16 +20,15 @@ import MetricBreakdown from "./MetricBreakdown.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { installFakeIntersectionObserver } from "@/test/unit/helpers/intersectionObserverFake";
-import { b64DecodeUnicode } from "@/utils/zincutils";
 import { CARD_KIND, toO2Unit } from "@/utils/metrics/metricDefaults";
 import { adaptiveDecimals } from "@/utils/metrics/breakdownStats";
 import { formatUnitValue, getUnitValue } from "@/utils/dashboard/convertDataIntoUnitValue";
 
-const { fieldValues } = vi.hoisted(() => ({ fieldValues: vi.fn() }));
-vi.mock("@/services/stream", async (importOriginal) => {
-  const actual = await importOriginal<any>();
-  return { ...actual, default: { ...actual.default, fieldValues } };
-});
+const { search } = vi.hoisted(() => ({ search: vi.fn() }));
+vi.mock("@/composables/assistant/pure", async (importOriginal) => ({
+  ...(await importOriginal<any>()),
+  streamSearch: search,
+}));
 
 // The focused chart's echarts instance: the table reads series colours from it and highlights on it.
 const { fakeChart, makeChart, liveChart, getInstanceByDom } = vi.hoisted(() => {
@@ -51,21 +50,19 @@ vi.mock("echarts/core", async (importOriginal) => ({
   getInstanceByDom,
 }));
 
-/** `n` values for one label, counts descending. */
 /** `expr` kept to the 10 values of `label` with the most requests over the whole window, ranked at its end. */
 const ranked = (expr: string, label: string, window = "4m") =>
   `(${expr}) and on (${label}) topk(10, sum by (${label}) ` +
   `(increase({__name__="http_requests_total",${label}!=""}[${window}] @ end())))`;
 
-const values = (prefix: string, n: number) =>
-  Array.from({ length: n }, (_, i) => ({ zo_sql_key: `${prefix}${i}`, zo_sql_num: 1000 - i }));
+const values = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix}${i}`);
 
-const HITS = [
-  { field: "instance", values: values("pod-", 21) },
-  { field: "method", values: values("m", 3) },
-  { field: "route", values: values("/r", 6) },
-  { field: "status", values: [{ zo_sql_key: "500", zo_sql_num: 40 }] },
-];
+const VALUES: Record<string, string[]> = {
+  instance: values("pod-", 21),
+  method: values("m", 3),
+  route: values("/r", 6),
+  status: ["500"],
+};
 
 const CARD: any = {
   name: "http_requests_total",
@@ -148,18 +145,34 @@ const mountBreakdown = (props: Record<string, any> = {}) =>
     },
   });
 
-const lastRequest = () => fieldValues.mock.calls.at(-1)![0];
-const lastSql = () => b64DecodeUnicode(lastRequest().query_context);
+/** The labels whose distinct values a statement counts. */
+const countedBy = (sql: string) =>
+  [...sql.matchAll(/approx_distinct\("(\w+)"\) AS "\1"/g)].map(([, label]) => label);
+/** The one label whose values a statement lists. */
+const listedBy = (sql: string) => /^SELECT "(\w+)" AS zo_sql_key/.exec(sql)?.[1];
+
+/** Answers as the server does: every label's count in one row, or one label's values. */
+const answering =
+  (valuesOf: (label: string) => string[]) =>
+  async (_stream: unknown, { sql }: { sql: string }) => {
+    const counted = countedBy(sql);
+    const hits = counted.length
+      ? [Object.fromEntries(counted.map((label) => [label, valuesOf(label).length]))]
+      : valuesOf(listedBy(sql)!).map((value) => ({ zo_sql_key: value, zo_sql_num: 1 }));
+    return { hits };
+  };
+
+const sqls = (): string[] => search.mock.calls.map(([, request]) => request.sql);
+const countRequests = () =>
+  search.mock.calls.map(([, request]) => request).filter(({ sql }) => countedBy(sql).length);
+const lastCount = () => countRequests().at(-1)!;
 const exprs = () => runQuery.mock.calls.map(([expr]) => expr);
 const cardLabels = (wrapper: VueWrapper<any>) =>
   wrapper
     .findAll('[data-test="metrics-breakdown-grid"] > [data-test]')
     .map((c) => c.attributes("data-test")!.replace("metrics-breakdown-card-", ""));
 
-const echoFields = ({ fields }: any) =>
-  Promise.resolve({
-    data: { hits: fields.map((field: string) => ({ field, values: values(`${field}-`, 3) })) },
-  });
+const threeEach = answering((label) => values(`${label}-`, 3));
 
 describe("MetricBreakdown", () => {
   let wrapper: VueWrapper<any>;
@@ -167,7 +180,7 @@ describe("MetricBreakdown", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    fieldValues.mockResolvedValue({ data: { hits: HITS } });
+    search.mockImplementation(answering((label) => VALUES[label] ?? []));
     runQuery.mockResolvedValue(SERIES);
     fakeChart.getOption.mockReturnValue({ series: [] });
     fakeChart.getVisual.mockReturnValue(undefined);
@@ -181,20 +194,21 @@ describe("MetricBreakdown", () => {
   });
 
   describe("value counts", () => {
-    it("asks the values endpoint once, for the eligible labels of the stream the query reads", async () => {
+    it("counts the eligible labels of the stream the query reads in one search", async () => {
       wrapper = mountBreakdown();
       await flushPromises();
 
-      expect(fieldValues).toHaveBeenCalledTimes(1);
-      const req = lastRequest();
-      expect(req.stream_name).toBe("http_requests_total");
+      expect(search).toHaveBeenCalledTimes(1);
       // le and internal labels excluded, alphabetical.
-      expect(req.fields).toEqual(["instance", "method", "route", "status"]);
-      expect(req.type).toBe("metrics");
-      expect(req.size).toBe(21);
-      expect(req.no_count).toBeFalsy();
-      expect(req.start_time).toBe(1_000);
-      expect(req.end_time).toBe(2_000);
+      expect(lastCount()).toMatchObject({
+        sql:
+          'SELECT approx_distinct("instance") AS "instance", approx_distinct("method") AS "method", ' +
+          'approx_distinct("route") AS "route", approx_distinct("status") AS "status" FROM "http_requests_total"',
+        streamType: "metrics",
+        startTime: 1_000,
+        endTime: 2_000,
+        size: 1,
+      });
     });
 
     it("reads a histogram's _bucket stream and an exponential fallback's _count stream", async () => {
@@ -202,14 +216,14 @@ describe("MetricBreakdown", () => {
         card: { ...CARD, name: "lat_bucket", cardKind: CARD_KIND.CLASSIC_HISTOGRAM_BUCKETS },
       });
       await flushPromises();
-      expect(lastRequest().stream_name).toBe("lat_bucket");
+      expect(lastCount().sql).toContain('FROM "lat_bucket"');
       wrapper.unmount();
 
       wrapper = mountBreakdown({
         card: { ...CARD, name: "size_bucket", cardKind: CARD_KIND.EXP_HISTOGRAM_FALLBACK },
       });
       await flushPromises();
-      expect(lastRequest().stream_name).toBe("size_count");
+      expect(lastCount().sql).toContain('FROM "size_count"');
     });
 
     it("offers an exponential fallback the labels of the _count stream it measures", async () => {
@@ -223,8 +237,8 @@ describe("MetricBreakdown", () => {
         labelsByStream: { size_bucket: ["a", "b", "le"], size_count: ["b", "c"] },
       });
       await flushPromises();
-      expect(lastRequest().stream_name).toBe("size_count");
-      expect(lastRequest().fields).toEqual(["b", "c"]);
+      expect(lastCount().sql).toContain('FROM "size_count"');
+      expect(countedBy(lastCount().sql)).toEqual(["b", "c"]);
     });
 
     it("offers a mean pair only the labels both operands carry", async () => {
@@ -233,51 +247,65 @@ describe("MetricBreakdown", () => {
         labelsByStream: { lat_count: ["b", "c"] },
       });
       await flushPromises();
-      expect(lastRequest().stream_name).toBe("lat_sum");
-      expect(lastRequest().fields).toEqual(["b"]);
-    });
-
-    it("scopes the counts to the active filters with a full SQL statement", async () => {
-      wrapper = mountBreakdown({ filters: [{ label: "status", operator: "=", value: "500" }] });
-      await flushPromises();
-      expect(lastSql()).toBe(`SELECT * FROM "http_requests_total" WHERE "status" = '500'`);
+      expect(lastCount().sql).toContain('FROM "lat_sum"');
+      expect(countedBy(lastCount().sql)).toEqual(["b"]);
     });
 
     it("re-queries when the filters change, so the counts follow the chips", async () => {
       wrapper = mountBreakdown();
       await flushPromises();
-      expect(lastSql()).toBe(`SELECT * FROM "http_requests_total"`);
+      expect(lastCount().sql).not.toContain("WHERE");
 
       await wrapper.setProps({ filters: [{ label: "status", operator: "=", value: "500" }] });
       await flushPromises();
-      expect(fieldValues).toHaveBeenCalledTimes(2);
-      expect(lastSql()).toContain(`"status" = '500'`);
+      expect(search).toHaveBeenCalledTimes(2);
+      expect(lastCount().sql).toMatch(/ FROM "http_requests_total" WHERE "status" = '500'$/);
+    });
+
+    it("cancels the superseded count, and every read when the view closes", async () => {
+      search.mockImplementation(() => new Promise(() => {}));
+      wrapper = mountBreakdown({ selectedLabel: "method" });
+      await flushPromises();
+      const aborted = () => search.mock.calls.map(([, { signal }]) => signal.aborted);
+      expect(aborted()).toEqual([false, false]);
+
+      await wrapper.setProps({ timeRange: { start_time: 1_000, end_time: 3_000 } });
+      expect(aborted()).toEqual([true, true, false, false]);
+
+      wrapper.unmount();
+      expect(aborted()).toEqual([true, true, true, true]);
     });
 
     it("counts only the first 15 labels, in one request, even with every label on screen", async () => {
-      fieldValues.mockImplementation(echoFields);
+      search.mockImplementation(threeEach);
       wrapper = mountBreakdown({ card: WIDE });
       await flushPromises();
-      expect(fieldValues.mock.calls.map(([req]) => req.fields)).toEqual([WIDE_LABELS.slice(0, 15)]);
+      expect(sqls().map(countedBy)).toEqual([WIDE_LABELS.slice(0, 15)]);
     });
 
     it("says when the counts failed, and retries them", async () => {
-      fieldValues.mockRejectedValueOnce(new Error("values unavailable"));
+      search.mockRejectedValueOnce(new Error("values unavailable"));
       wrapper = mountBreakdown();
       await flushPromises();
       const notice = wrapper.find('[data-test="metrics-breakdown-counts-error"]');
       expect(notice.text()).toContain("values unavailable");
 
+      // A stream cut before its end holds only part of the answer.
+      search.mockResolvedValueOnce({ hits: [], interrupted: true });
       await notice.find('[data-test="metrics-breakdown-counts-retry"]').trigger("click");
       await flushPromises();
-      expect(fieldValues).toHaveBeenCalledTimes(2);
+      expect(wrapper.find('[data-test="metrics-breakdown-counts-error"]').exists()).toBe(true);
+
+      await wrapper.find('[data-test="metrics-breakdown-counts-retry"]').trigger("click");
+      await flushPromises();
+      expect(search).toHaveBeenCalledTimes(3);
       expect(wrapper.find('[data-test="metrics-breakdown-counts-error"]').exists()).toBe(false);
     });
   });
 
   describe("grid of label charts", () => {
     it("renders one card per label, every label rather than the first 15", async () => {
-      fieldValues.mockImplementation(echoFields);
+      search.mockImplementation(threeEach);
       wrapper = mountBreakdown({ card: WIDE });
       await flushPromises();
       expect(cardLabels(wrapper)).toEqual(WIDE_LABELS);
@@ -311,7 +339,7 @@ describe("MetricBreakdown", () => {
     });
 
     it("leaves a label past the count cap without a count", async () => {
-      fieldValues.mockImplementation(echoFields);
+      search.mockImplementation(threeEach);
       wrapper = mountBreakdown({ card: WIDE });
       await flushPromises();
       expect(wrapper.find('[data-test="metrics-breakdown-distinct-a00"]').exists()).toBe(true);
@@ -335,7 +363,7 @@ describe("MetricBreakdown", () => {
     });
 
     it("waits for the counts before charting a counted label: only they know whether to cap", async () => {
-      fieldValues.mockImplementation(() => new Promise(() => {}));
+      search.mockImplementation(() => new Promise(() => {}));
       wrapper = mountBreakdown();
       await flushPromises();
       expect(runQuery).not.toHaveBeenCalled();
@@ -345,7 +373,7 @@ describe("MetricBreakdown", () => {
     });
 
     it("caps a label of unknown cardinality: past the count cap, or when counts failed", async () => {
-      fieldValues.mockImplementation(echoFields);
+      search.mockImplementation(threeEach);
       wrapper = mountBreakdown({ card: WIDE });
       await flushPromises();
       expect(exprs()).toContain(
@@ -355,7 +383,7 @@ describe("MetricBreakdown", () => {
       wrapper.unmount();
 
       runQuery.mockClear();
-      fieldValues.mockRejectedValue(new Error("values unavailable"));
+      search.mockRejectedValue(new Error("values unavailable"));
       wrapper = mountBreakdown();
       await flushPromises();
       expect(exprs()).toContain(
@@ -404,7 +432,7 @@ describe("MetricBreakdown", () => {
       wrapper = mountBreakdown();
       await flushPromises();
       let answer!: (value: any) => void;
-      fieldValues.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+      search.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
 
       await wrapper.setProps({ timeRange: { start_time: 1_000, end_time: 3_000 } });
       await flushPromises();
@@ -412,9 +440,9 @@ describe("MetricBreakdown", () => {
       expect(wrapper.find('[data-test="metrics-breakdown-distinct-method"]').exists()).toBe(true);
       expect(runQuery).toHaveBeenCalledTimes(8);
 
-      answer({ data: { hits: HITS } });
+      answer({ hits: [{ instance: 21, method: 3, route: 6, status: 1 }] });
       await flushPromises();
-      expect(fieldValues).toHaveBeenCalledTimes(2);
+      expect(search).toHaveBeenCalledTimes(2);
       expect(runQuery).toHaveBeenCalledTimes(8);
       expect(wrapper.findAll('[data-test="breakdown-chart-stub"]')).toHaveLength(4);
     });
@@ -430,7 +458,7 @@ describe("MetricBreakdown", () => {
     afterEach(() => lazy.restore());
 
     it("charts a label only once its card scrolls into view", async () => {
-      fieldValues.mockImplementation(echoFields);
+      search.mockImplementation(threeEach);
       wrapper = mountBreakdown({ card: WIDE });
       await flushPromises();
       expect(runQuery).not.toHaveBeenCalled();
@@ -442,7 +470,7 @@ describe("MetricBreakdown", () => {
     });
 
     it("cancels the grid's unfinished charts when a label is selected", async () => {
-      fieldValues.mockImplementation(echoFields);
+      search.mockImplementation(threeEach);
       runQuery.mockImplementation(() => new Promise(() => {}));
       wrapper = mountBreakdown({ card: WIDE });
       await flushPromises();
@@ -542,7 +570,7 @@ describe("MetricBreakdown", () => {
     });
 
     it("caps a deep-linked label with topk(10) when its value counts failed to load", async () => {
-      fieldValues.mockRejectedValue(new Error("values unavailable"));
+      search.mockRejectedValue(new Error("values unavailable"));
       wrapper = mountBreakdown({ selectedLabel: "method" });
       await flushPromises();
 
@@ -728,19 +756,19 @@ describe("MetricBreakdown", () => {
     it("queries once per window, not again when the card is rebuilt unchanged", async () => {
       wrapper = mountBreakdown({ selectedLabel: "method" });
       await flushPromises();
-      expect(fieldValues).toHaveBeenCalledTimes(1);
+      expect(search).toHaveBeenCalledTimes(2);
       expect(runQuery).toHaveBeenCalledTimes(1);
 
       // A refresh reloads the stream list first, rebuilding every card before the window moves.
       await wrapper.setProps({ card: { ...CARD }, labelsByStream: {}, filters: [] });
       await flushPromises();
-      expect(fieldValues).toHaveBeenCalledTimes(1);
+      expect(search).toHaveBeenCalledTimes(2);
       expect(runQuery).toHaveBeenCalledTimes(1);
 
       await wrapper.setProps({ timeRange: { start_time: 3_000, end_time: 4_000 } });
       await flushPromises();
-      expect(fieldValues).toHaveBeenCalledTimes(2);
-      expect(lastRequest().start_time).toBe(3_000);
+      expect(search).toHaveBeenCalledTimes(4);
+      expect(lastCount().startTime).toBe(3_000);
       expect(runQuery).toHaveBeenCalledTimes(2);
     });
 
@@ -1228,16 +1256,15 @@ describe("MetricBreakdown", () => {
 
     describe("past the value-count cap", () => {
       it("asks for its values alone, never re-scanning the first 15", async () => {
-        fieldValues.mockImplementation(echoFields);
+        search.mockImplementation(threeEach);
         wrapper = mountBreakdown({ card: WIDE });
         await flushPromises();
-        expect(fieldValues).toHaveBeenCalledTimes(1);
+        expect(search).toHaveBeenCalledTimes(1);
         runQuery.mockClear();
 
         await wrapper.setProps({ selectedLabel: "tenant_id" });
         await flushPromises();
-        expect(fieldValues).toHaveBeenCalledTimes(2);
-        expect(lastRequest().fields).toEqual(["tenant_id"]);
+        expect(sqls().slice(1).map(listedBy)).toEqual(["tenant_id"]);
         expect(exprs()).toEqual([
           'sum by (tenant_id) (rate({__name__="http_requests_total"}[4m]))',
         ]);
@@ -1247,7 +1274,7 @@ describe("MetricBreakdown", () => {
 
         await wrapper.setProps({ selectedLabel: "a03" });
         await flushPromises();
-        expect(fieldValues).toHaveBeenCalledTimes(2);
+        expect(sqls().slice(1).map(listedBy)).toEqual(["tenant_id", "a03"]);
         expect(runQuery).toHaveBeenLastCalledWith(
           'sum by (a03) (rate({__name__="http_requests_total"}[4m]))',
           expect.any(AbortSignal),
@@ -1255,9 +1282,9 @@ describe("MetricBreakdown", () => {
       });
 
       it("caps a 20+ label from its own counts, without waiting for the first 15", async () => {
-        fieldValues.mockImplementation(({ fields }: any) =>
-          fields.length === 1
-            ? Promise.resolve({ data: { hits: [{ field: "tenant_id", values: values("t", 21) }] } })
+        search.mockImplementation((stream, request) =>
+          listedBy(request.sql)
+            ? answering(() => values("t", 21))(stream, request)
             : new Promise(() => {}),
         );
         wrapper = mountBreakdown({ card: WIDE, selectedLabel: "tenant_id" });
@@ -1269,10 +1296,10 @@ describe("MetricBreakdown", () => {
       });
 
       it("shows its failed count and retries it alone", async () => {
-        fieldValues.mockImplementation((req: any) =>
-          req.fields.length === 1
+        search.mockImplementation((stream, request) =>
+          listedBy(request.sql)
             ? Promise.reject(new Error("tenant values unavailable"))
-            : echoFields(req),
+            : threeEach(stream, request),
         );
         wrapper = mountBreakdown({ card: WIDE, selectedLabel: "tenant_id" });
         await flushPromises();
@@ -1280,14 +1307,11 @@ describe("MetricBreakdown", () => {
         const error = wrapper.find('[data-test="metrics-breakdown-values-error"]');
         expect(error.text()).toContain("tenant values unavailable");
 
-        fieldValues.mockImplementation(echoFields);
+        search.mockImplementation(threeEach);
         await error.find('[data-test="metrics-breakdown-values-retry"]').trigger("click");
         await flushPromises();
 
-        expect(fieldValues.mock.calls.map(([req]) => req.fields).slice(1)).toEqual([
-          ["tenant_id"],
-          ["tenant_id"],
-        ]);
+        expect(sqls().slice(1).map(listedBy)).toEqual(["tenant_id", "tenant_id"]);
         expect(
           wrapper.find('[data-test="metrics-breakdown-value-tenant_id-tenant_id-0"]').exists(),
         ).toBe(true);
@@ -1927,7 +1951,7 @@ describe("MetricBreakdown", () => {
     });
 
     it("waits until the chart's query is decided", async () => {
-      fieldValues.mockImplementation(() => new Promise(() => {}));
+      search.mockImplementation(() => new Promise(() => {}));
       wrapper = mountBreakdown({ selectedLabel: "method" });
       await flushPromises();
 
@@ -2002,9 +2026,7 @@ describe("MetricBreakdown", () => {
         .map((c) => c.attributes("data-test")!.replace("metrics-breakdown-outlier-method-", ""));
 
     beforeEach(() => {
-      fieldValues.mockResolvedValue({
-        data: { hits: [{ field: "method", values: values("m", 4) }] },
-      });
+      search.mockImplementation(answering(() => values("m", 4)));
       // m0 has the lowest average, from a single dip the others never share.
       runQuery.mockResolvedValue(
         byMethod(

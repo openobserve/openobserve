@@ -391,10 +391,38 @@ class TestStreamingDisabled:
         assert "hits" in body
         assert "total" in body
         assert isinstance(body["hits"], list)
-        assert body["total"] == 1
         assert len(body["hits"]) == 1
         assert body["hits"][0]["field"] == "kubernetes_container_name"
-        assert isinstance(body["hits"][0]["values"], list)
+        assert body["total"] == len(body["hits"][0]["values"])
+
+    @pytest.mark.parametrize(
+        ("fields", "message"),
+        [
+            (["kubernetes_container_name", "kubernetes_pod_name"], "one field at a time"),
+            (["no_such_field"], "No valid fields"),
+        ],
+    )
+    def test_both_values_endpoints_refuse_the_same_fields(self, streams_setup, fields, message):
+        now = int(datetime.now(UTC).timestamp() * 1_000_000)
+        window = {"start_time": now - 600_000_000, "end_time": now, "size": 10}
+        one_shot = streams_setup.get(
+            f"{ZO_BASE_URL}api/{ORG_ID}/{STREAM_NAME}/_values",
+            params={**window, "fields": ",".join(fields), "type": "logs"},
+        )
+        streamed = streams_setup.post(
+            f"{ZO_BASE_URL}api/{ORG_ID}/_values_stream",
+            json={
+                **window,
+                "fields": fields,
+                "no_count": False,
+                "stream_name": STREAM_NAME,
+                "stream_type": "logs",
+                "sql": "",
+            },
+        )
+        for resp in (one_shot, streamed):
+            assert resp.status_code == 400, resp.text
+            assert message in resp.json()["message"]
 
 
 # ===== TestStreamingEnabled — /_search_stream + SSE tests =====

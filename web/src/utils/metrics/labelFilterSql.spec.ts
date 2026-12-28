@@ -19,37 +19,49 @@ import { labelFiltersToSql } from "./labelFilterSql";
 describe("labelFiltersToSql", () => {
   it("ORs the branches of OR groups, NOT pushed down to the predicates", () => {
     expect(
-      labelFiltersToSql("m", [
-        { label: "job", value: "api" },
-        { label: "a", value: "1", group: 1 },
-        { label: "b", value: "2", group: 2, negate: true },
-      ] as any[]),
+      labelFiltersToSql(
+        "m",
+        [
+          { label: "job", value: "api" },
+          { label: "a", value: "1", group: 1 },
+          { label: "b", value: "2", group: 2, negate: true },
+        ] as any[],
+        "*",
+      ),
     ).toBe(
       `SELECT * FROM "m" WHERE ("job" = 'api' AND "a" = '1') OR ("job" = 'api' AND "b" != '2')`,
     );
   });
 
-  it("is a complete statement even with no filters — the server rejects a bare WHERE", () => {
-    expect(labelFiltersToSql("http_requests_total", [])).toBe(
-      'SELECT * FROM "http_requests_total"',
+  it("reads the given select list, whole stream when there are no filters", () => {
+    expect(labelFiltersToSql("http_requests_total", [], 'approx_distinct("a") AS "a"')).toBe(
+      'SELECT approx_distinct("a") AS "a" FROM "http_requests_total"',
     );
   });
 
   it("translates = and !=", () => {
     expect(
-      labelFiltersToSql("http_requests_total", [
-        { label: "status", value: "500" },
-        { label: "method", operator: "!=", value: "GET" },
-      ]),
+      labelFiltersToSql(
+        "http_requests_total",
+        [
+          { label: "status", value: "500" },
+          { label: "method", operator: "!=", value: "GET" },
+        ],
+        "*",
+      ),
     ).toBe(`SELECT * FROM "http_requests_total" WHERE "status" = '500' AND "method" != 'GET'`);
   });
 
   it("translates =~ and !~ to the regexp UDFs, fully anchored like PromQL", () => {
     expect(
-      labelFiltersToSql("http_requests_total", [
-        { label: "code", operator: "=~", value: "5.." },
-        { label: "route", operator: "!~", value: "/health.*" },
-      ]),
+      labelFiltersToSql(
+        "http_requests_total",
+        [
+          { label: "code", operator: "=~", value: "5.." },
+          { label: "route", operator: "!~", value: "/health.*" },
+        ],
+        "*",
+      ),
     ).toBe(
       `SELECT * FROM "http_requests_total" WHERE re_match("code", '^(?:5..)$') AND re_not_match("route", '^(?:/health.*)$')`,
     );
@@ -57,19 +69,19 @@ describe("labelFiltersToSql", () => {
 
   // re_match finds, PromQL fully matches: "prod" must not match "preprod".
   it("anchors a regex so it matches the whole value, as PromQL does", () => {
-    expect(labelFiltersToSql("m", [{ label: "env", operator: "=~", value: "prod" }])).toBe(
+    expect(labelFiltersToSql("m", [{ label: "env", operator: "=~", value: "prod" }], "*")).toBe(
       `SELECT * FROM "m" WHERE re_match("env", '^(?:prod)$')`,
     );
   });
 
   it("escapes a single quote inside an anchored regex", () => {
-    expect(labelFiltersToSql("m", [{ label: "user", operator: "=~", value: "o'b.*" }])).toBe(
+    expect(labelFiltersToSql("m", [{ label: "user", operator: "=~", value: "o'b.*" }], "*")).toBe(
       `SELECT * FROM "m" WHERE re_match("user", '^(?:o''b.*)$')`,
     );
   });
 
   it("escapes a single quote in a value by doubling it", () => {
-    expect(labelFiltersToSql("m", [{ label: "user", value: "o'brien" }])).toBe(
+    expect(labelFiltersToSql("m", [{ label: "user", value: "o'brien" }], "*")).toBe(
       `SELECT * FROM "m" WHERE "user" = 'o''brien'`,
     );
   });
