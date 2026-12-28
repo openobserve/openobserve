@@ -1784,6 +1784,55 @@ mod tests {
         );
     }
 
+    /// The built-in entries an install has before its first sync from GitHub.
+    fn seed_entries() -> Vec<CachedModelPricing> {
+        let raw: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../builtins/src/model_pricing_seed.json"))
+                .unwrap();
+        build_entries(
+            raw.iter()
+                .map(|entry| ModelPricingDefinition {
+                    name: entry["name"].as_str().unwrap().to_string(),
+                    match_pattern: entry["match_pattern"].as_str().unwrap().to_string(),
+                    enabled: true,
+                    source: PricingSource::BuiltIn,
+                    ..Default::default()
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn test_seed_resolves_claude_ids_to_their_own_entry() {
+        let entries = seed_entries();
+        for (model, entry) in [
+            ("claude-opus-5-6", "Claude Opus 5.6"),
+            ("claude-opus-5-6[1m]", "Claude Opus 5.6"),
+            ("claude-sonnet-5-6", "Claude Sonnet 5.6"),
+            ("claude-sonnet-5-6[1m]", "Claude Sonnet 5.6"),
+            ("claude-opus-5-5", "Claude Opus 5.5"),
+            ("claude-opus-5", "Claude Opus 5"),
+            ("claude-opus-5-20260224", "Claude Opus 5"),
+            ("claude-opus-5[1m]", "Claude Opus 5"),
+            ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+            ("claude-sonnet-5", "Claude Sonnet 5"),
+            ("claude-opus-4-6", "Claude Opus 4.6"),
+            ("claude-sonnet-4-6", "Claude Sonnet 4.6"),
+        ] {
+            assert_eq!(
+                best(&entries, model),
+                (entry.to_string(), MatchKind::Exact),
+                "{model}"
+            );
+        }
+        // Cloud ids carry a provider prefix no seed pattern covers; the model's price still
+        // applies.
+        assert_eq!(
+            best(&entries, "global.anthropic.claude-opus-5-6"),
+            ("Claude Opus 5.6".to_string(), MatchKind::Approximate)
+        );
+    }
+
     #[test]
     fn test_source_priority_applies_among_equal_match_kinds() {
         // Both exact: org beats built-in.

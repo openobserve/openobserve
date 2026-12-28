@@ -38,7 +38,7 @@ static LAST_SYNC_TIMESTAMP: AtomicI64 = AtomicI64::new(0);
 pub const SEED_PRICING_JSON: &str = include_str!("model_pricing_seed.json");
 
 /// Date (UTC) of the upstream `llm_pricing.json` commit that [`SEED_PRICING_JSON`] copies.
-pub const SEED_DATE: &str = "2026-10-28";
+pub const SEED_DATE: &str = "2026-12-28";
 
 /// Returns the Unix timestamp (seconds) of the last successful built-in pricing sync.
 /// Returns 0 if no sync has completed yet.
