@@ -1906,7 +1906,7 @@ export default defineComponent({
         : "none";
       if (spanKey(props.span) !== clickedSpan) return;
       if (outcome === "none") {
-        logsNotice.value = { failed: false, text: t("traces.noLogStreamForTrace") };
+        logsNotice.value = { failed: false, text: t("traces.noCorrelatedLogsFound") };
       } else if (typeof outcome === "object") {
         const cause = valueErrorCause(t, outcome.error);
         logsNotice.value = {

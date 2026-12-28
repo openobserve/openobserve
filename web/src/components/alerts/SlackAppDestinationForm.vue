@@ -365,6 +365,7 @@ async function sendTest(): Promise<void> {
   try {
     const res = await destinationService.test({
       org_identifier: org.value,
+      destination_name: props.destination?.name,
       data: buildSlackAppTest(body(values.value)),
     });
     testResult.value = {

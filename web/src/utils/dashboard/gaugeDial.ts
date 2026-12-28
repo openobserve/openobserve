@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { calculateWidthText } from "./chartDimensionUtils";
 import { getUnitValue } from "./convertDataIntoUnitValue";
 import { applyAggregation } from "./promql/shared/dataProcessor";
 import type { SeriesUnitArgs } from "./seriesOverrides";
@@ -23,6 +24,8 @@ export const GAUGE_EMPTY_GROUP_NAME = "(empty)";
 
 const NO_VALUE_TEXT = "-";
 const MIN_DETAIL_FONT = 12;
+// A value that cannot fit at the usual floor shrinks down to this, and is never shortened or cut.
+const MIN_FITTED_FONT = 6;
 const MAX_DETAIL_FONT = 72;
 const MIN_TITLE_FONT = 10;
 const MAX_TITLE_FONT = 24;
@@ -34,9 +37,12 @@ const GLYPH_WIDTH_RATIO = 0.7;
 // Typical digit width for the end labels; the bold value above needs the wider estimate.
 const LABEL_GLYPH_RATIO = 0.55;
 
-// Both ends sit 25 degrees below the centre line (startAngle 205, endAngle -25).
-const END_SIN = Math.sin((25 * Math.PI) / 180);
-const END_COS = Math.cos((25 * Math.PI) / 180);
+// The converters' default arc; a chosen shape replaces these angles.
+const DEFAULT_START_ANGLE = 205;
+const DEFAULT_END_ANGLE = -25;
+// A full circle has no gap below it for the name, so the ring leaves this many title fonts free.
+const TITLE_ROOM_RATIO = 1.3;
+const WRAPPED_LINE_HEIGHT = 1.25;
 
 export interface GaugeQueryConfig {
   range_mode?: string | null;
@@ -52,8 +58,11 @@ export interface PromQLGaugeSeries {
 export interface GaugeDialSeries {
   min?: unknown;
   max?: unknown;
+  startAngle?: number;
+  endAngle?: number;
   radius?: string;
   progress?: Record<string, unknown>;
+  pointer?: Record<string, unknown>;
   axisLine?: { lineStyle?: Record<string, unknown> };
   axisLabel?: {
     formatter?: (value: unknown) => string;
@@ -62,13 +71,36 @@ export interface GaugeDialSeries {
     distance?: number;
   };
   title?: Record<string, unknown>;
-  detail?: { fontSize?: number };
+  detail?: { fontSize?: number; width?: number; overflow?: string; lineHeight?: number };
   data?: { value?: unknown; detail?: { formatter?: (value: unknown) => string } }[];
+  // The cell the dial was last sized for, so a later shape or text change can size it again.
+  _dialSize?: { minDim: number; cellWidth: number };
 }
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
 const isBlank = (value: unknown) => value === null || value === undefined || value === "";
+
+const isMissing = (value: unknown) => isBlank(value) || String(value) === "NaN";
+
+const sinOf = (degrees: number) => Math.sin((degrees * Math.PI) / 180);
+
+const arcAngles = (gauge: GaugeDialSeries) => ({
+  start: Number(gauge.startAngle ?? DEFAULT_START_ANGLE),
+  end: Number(gauge.endAngle ?? DEFAULT_END_ANGLE),
+});
+
+const isFullCircle = (gauge: GaugeDialSeries) => {
+  const { start, end } = arcAngles(gauge);
+  return start - end >= 360;
+};
+
+/** The arc ends as shares of the radius: half the chord between them, and their depth below the centre. */
+const arcEnds = (gauge: GaugeDialSeries) => {
+  const { start, end } = arcAngles(gauge);
+  const gap = Math.max(0, 360 - (start - end));
+  return { halfChord: sinOf(gap / 2), depth: sinOf(start - 180) };
+};
 
 /** Smallest 1, 2 or 5 times a power of ten strictly above `value` (> 0). */
 const niceCeilAbove = (value: number): number => {
@@ -86,11 +118,12 @@ const endLabelsFit = (
 ) => {
   const width = (value: unknown) =>
     String(gauge.axisLabel?.formatter?.(value) ?? value).length * LABEL_GLYPH_RATIO * labelFont;
+  const { halfChord, depth } = arcEnds(gauge);
   // Each label runs inward from its end of the arc, so their full widths share the chord.
   const clearsEachOther =
-    width(gauge.min) + width(gauge.max) + labelFont / 2 <= 2 * radius * END_COS;
+    width(gauge.min) + width(gauge.max) + labelFont / 2 <= 2 * radius * halfChord;
   // Digits fill about 0.7 of the font size, so the value's lower half reaches 0.35em below centre.
-  const clearsValue = radius * END_SIN - labelFont / 2 >= detailFont * 0.35;
+  const clearsValue = radius * depth - labelFont / 2 >= detailFont * 0.35;
   return clearsEachOther && clearsValue;
 };
 
@@ -218,36 +251,106 @@ export const gaugeTextSizes = (minDim: number, text: string): { detail: number; 
   };
 };
 
-/** Sizes one dial (radius, arc, value, title and end labels) to its grid cell. */
-export const sizeGaugeDial = (gauge: GaugeDialSeries, minDim: number, cellWidth: number): void => {
+/** Largest bold font at which `line` fits `width`; text width grows in step with the font size. */
+const fittingFont = (line: string, width: number): number =>
+  Math.floor(
+    (MIN_DETAIL_FONT * width) /
+      Math.max(calculateWidthText(line, `${MIN_DETAIL_FONT}px`, "bold"), 1),
+  );
+
+/** The dial's value font, the largest at which the unit-formatted text fits the ring. */
+const fitGaugeValueText = (gauge: GaugeDialSeries, dialDim: number): number => {
   const item = gauge?.data?.[0];
   const format = item?.detail?.formatter;
-  const text = typeof format === "function" ? String(format(item?.value)) : String(item?.value);
-  const sizes = gaugeTextSizes(minDim, text);
-  gauge.radius = `${minDim / 2 - 5}px`;
-  gauge.progress = { ...gauge.progress, show: true, width: `${minDim / 6}` };
+  const text = String(typeof format === "function" ? format(item?.value) : item?.value);
+  const inner = Math.max((dialDim * 2) / 3 - 10, 0);
+  const fontFor = (line: string) =>
+    Math.min(gaugeTextSizes(dialDim, line).detail, fittingFont(line, inner));
+  const font = Math.max(fontFor(text), MIN_FITTED_FONT);
+  // A resize must not keep the wrap an earlier size chose.
+  const detail = { ...gauge.detail };
+  delete detail.width;
+  delete detail.overflow;
+  delete detail.lineHeight;
+  gauge.detail = detail;
+  if (font >= MIN_DETAIL_FONT || !item || !isMissing(item.value)) return font;
+  // No Value Replacement words may wrap at a space when two lines allow a larger font than one.
+  const words = text.trim().split(/\s+/);
+  let wrapped = 0;
+  for (let cut = 1; cut < words.length; cut++) {
+    const lines = [words.slice(0, cut).join(" "), words.slice(cut).join(" ")];
+    wrapped = Math.max(wrapped, Math.min(...lines.map(fontFor)));
+  }
+  wrapped = Math.min(wrapped, Math.floor(inner / (2 * WRAPPED_LINE_HEIGHT)));
+  if (wrapped <= font) return font;
+  // The gauge's default line height of 30 would push a second line onto the ring.
+  gauge.detail = {
+    ...detail,
+    width: inner,
+    overflow: "break",
+    lineHeight: Math.round(WRAPPED_LINE_HEIGHT * wrapped),
+  };
+  return wrapped;
+};
+
+/** Sizes one dial (radius, arc, value, title and end labels) to its grid cell. */
+export const sizeGaugeDial = (gauge: GaugeDialSeries, minDim: number, cellWidth: number): void => {
+  gauge._dialSize = { minDim, cellWidth };
+  const titleFont = gaugeTextSizes(minDim, "").title;
+  const circle = isFullCircle(gauge);
+  const dialDim = circle
+    ? Math.max(minDim - 2 * Math.ceil(titleFont * TITLE_ROOM_RATIO), 0)
+    : minDim;
+  const radius = dialDim / 2 - 5;
+  const detailFont = fitGaugeValueText(gauge, dialDim);
+  gauge.radius = `${radius}px`;
+  // ECharts draws the arc over the value unless both are off; one value per dial keeps the arc's shape.
+  gauge.progress = { ...gauge.progress, show: true, width: `${dialDim / 6}`, overlap: false };
+  gauge.pointer = { ...gauge.pointer, showAbove: false };
   gauge.axisLine = {
     ...gauge.axisLine,
-    lineStyle: { ...gauge.axisLine?.lineStyle, width: `${minDim / 6}` },
+    lineStyle: { ...gauge.axisLine?.lineStyle, width: `${dialDim / 6}` },
   };
   gauge.title = {
     ...gauge.title,
-    fontSize: sizes.title,
-    offsetCenter: [0, "70%"],
+    fontSize: titleFont,
+    offsetCenter: [0, circle ? radius + titleFont * 0.8 : "70%"],
     width: `${cellWidth}`,
     overflow: "truncate",
   };
-  gauge.detail = { ...gauge.detail, fontSize: sizes.detail };
-  sizeGaugeEndLabels(gauge, minDim);
+  gauge.detail = { ...gauge.detail, fontSize: detailFont };
+  sizeGaugeEndLabels(gauge, dialDim);
 };
 
 /** Gives every dial the smallest value font among them, so equal values never read as unequal. */
 export const alignGaugeValueFonts = (dials: GaugeDialSeries[], minDim: number): void => {
-  const sizes = dials.map((dial) => dial.detail?.fontSize).filter(Number.isFinite) as number[];
-  if (sizes.length < 2) return;
-  const shared = Math.min(...sizes);
+  const fontOf = (dial: GaugeDialSeries) => dial.detail?.fontSize;
+  const sized = dials.filter((dial) => Number.isFinite(fontOf(dial)));
+  if (sized.length < 2) return;
+  // A dial without a value shows a word, which must not shrink the numbers on the others.
+  const numbers = sized.filter((dial) => !isMissing(dial.data?.[0]?.value));
+  const shared = Math.min(...(numbers.length ? numbers : sized).map((dial) => fontOf(dial)!));
   for (const dial of dials) {
-    dial.detail = { ...dial.detail, fontSize: shared };
+    const own = fontOf(dial);
+    dial.detail = {
+      ...dial.detail,
+      fontSize: Number.isFinite(own) ? Math.min(own!, shared) : shared,
+    };
     sizeGaugeEndLabels(dial, minDim);
   }
+};
+
+/** Sizes the dials again after a shape or no-value text change, from the cells they were sized for. */
+export const resizeGaugeDials = (dials: GaugeDialSeries[]): void => {
+  let minDim: number | null = null;
+  for (const dial of dials) {
+    if (!dial._dialSize) continue;
+    minDim ??= dial._dialSize.minDim;
+    sizeGaugeDial(dial, dial._dialSize.minDim, dial._dialSize.cellWidth);
+  }
+  if (minDim !== null)
+    alignGaugeValueFonts(
+      dials.filter((dial) => dial._dialSize),
+      minDim,
+    );
 };

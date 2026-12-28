@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Dashboards laden voor geselecteerde map mislukt.",
+      "folderNotFound": "Deze map is niet gevonden. De standaardmap wordt getoond.",
       "pleaseWait": "Even wachten...",
       "copySuffix": "{title} - Kopie",
       "duplicatedSuccessfully": "Dashboard succesvol gedupliceerd.",
@@ -10019,6 +10020,9 @@
       "functionErrorChip": "Functiefout",
       "functionErrorTitle": "VRL-functie mislukt",
       "functionErrorBody": "Rijen waarvoor de functie is mislukt, worden ongetransformeerd getoond.",
+      "queryFailedChip": "{count} query mislukt | {count} query's mislukt",
+      "queryFailedTitle": "Sommige query's zijn mislukt",
+      "queryFailedBody": "De grafiek toont alleen de query's die resultaten gaven.",
       "returnLinksChip": "{count} terugkoppeling | {count} terugkoppelingen",
       "returnLinksTitle": "Lussen weergegeven als terugknooppunten",
       "returnLinksBody": "{count} koppeling loopt terug naar een eerder knooppunt en eindigt daarom bij een ↩-kopie van dat knooppunt. | {count} koppelingen lopen terug naar eerdere knooppunten en eindigen daarom elk bij een ↩-kopie van hun knooppunt.",
@@ -19058,7 +19062,6 @@
     "openInTraces": "Openen in Traces",
     "noLogsAvailableForService": "Geen logs beschikbaar voor deze service",
     "noCorrelatedLogsFound": "Geen gecorreleerde logs gevonden voor dit span",
-    "noLogStreamForTrace": "Geen enkele logstream heeft logs voor deze trace.",
     "openLogsTab": "Tabblad Logs openen",
     "findingLogsForTrace": "Logs zoeken voor deze trace…",
     "noData": {
@@ -27135,7 +27138,10 @@
       "minutes": "{count} minuut | {count} minuten",
       "hours": "{count} uur | {count} uur",
       "days": "{count} dag | {count} dagen"
-    }
+    },
+    "searchAllFoldersPlaceholder": "Zoek SLO of tag in alle mappen",
+    "searchThisFolder": "Deze map",
+    "searchAllFolders": "Alle mappen"
   },
   "solutionSwitcher": {
     "title": "Oplossing",
@@ -30542,6 +30548,11 @@
     "deviceTestDisabled": "{device} kan nu geen oproepen ontvangen, dus er is geen test verzonden",
     "deviceTestPushOff": "Oproepen via mobiele app zijn uitgeschakeld voor deze implementatie, dus er is geen test verzonden",
     "deviceTestFailed": "Kon geen test naar {device} sturen",
+    "deviceTestUnavailable": "Test niet verzonden naar {device}: de pushservice was niet bereikbaar. Probeer het over een paar minuten opnieuw. Als het blijft mislukken, vraag het dan je OpenObserve-beheerder.",
+    "deviceTestLicenseExpired": "Test niet verzonden naar {device}: de licentie van deze server voor mobiele push is verlopen. Vraag het je OpenObserve-beheerder.",
+    "deviceTestRateLimited": "Test niet verzonden naar {device}: te veel testoproepen. Wacht een minuut en stuur er dan nog een.",
+    "deviceTestTokenInvalid": "Test niet verzonden: de pushservice heeft {device} geweigerd. Sluit de OpenObserve-app op het apparaat en open deze opnieuw, en stuur dan nog een test.",
+    "deviceTestNotSent": "Test niet verzonden naar {device}: deze server kan nog geen pushes versturen. Vraag het je OpenObserve-beheerder.",
     "deviceRemove": "Verwijderen",
     "deviceRemoveAsk": "{device} verwijderen? Het apparaat ontvangt dan geen oproepen meer.",
     "deviceRemoved": "{device} verwijderd",
