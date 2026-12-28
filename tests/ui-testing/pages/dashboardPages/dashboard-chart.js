@@ -113,10 +113,8 @@ export default class ChartTypeSelector {
       .toBe(true);
   }
 
-  /** Scrolls the mouse wheel over the map and returns the image from just before the scroll. */
-  async scrollOnMap() {
-    // Hovering highlights a country, so the image must settle before it can serve as a baseline.
-    await this.mapCanvas.hover();
+  /** Returns the map image once two reads in a row match, so it is safe to use as a baseline. */
+  async getSettledMapImage() {
     let image = "";
     await expect
       .poll(async () => {
@@ -125,6 +123,14 @@ export default class ChartTypeSelector {
         return image === previous;
       }, { message: "the map never stopped repainting", intervals: [500], timeout: 15000 })
       .toBe(true);
+    return image;
+  }
+
+  /** Scrolls the mouse wheel over the map and returns the image from just before the scroll. */
+  async scrollOnMap() {
+    // Hovering highlights a country, so it must come before the baseline.
+    await this.mapCanvas.hover();
+    const image = await this.getSettledMapImage();
     await this.page.mouse.wheel(0, -300);
     return image;
   }

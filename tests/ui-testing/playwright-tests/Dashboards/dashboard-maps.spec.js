@@ -1,16 +1,16 @@
 const { test, expect, navigateToBase } = require("../utils/enhanced-baseFixtures.js");
 import {
   ingestionForMaps,
-  ingestionForMapRegions,
   ingestionForMapMetric,
   MAP_UNKNOWN_REGIONS,
 } from "./utils/dashIngestion.js";
 
-import { waitForDashboardPage, deleteDashboard, setupTestDashboard } from "./utils/dashCreation.js";
+import { waitForDashboardPage, deleteDashboard } from "./utils/dashCreation.js";
 import {
   buildPromQLPanel,
   discardAndCleanupTestDashboard,
   reopenPanelConfig,
+  setupMapRegionsPanelWithConfig,
   waitForPanelRenderSettled,
 } from "./utils/configPanelHelpers.js";
 
@@ -51,11 +51,11 @@ test.describe("dashboard maps testcases", () => {
     await page.waitForLoadState("domcontentloaded");
     pm = new PageManager(page);
     dashboardName = null;
-    stream = null;
+    stream = { name: `e2e_maps_${generateDashboardName().toLowerCase()}`, type: "logs" };
   });
 
   test.afterEach(async ({ page }) => {
-    // The latitude/longitude test deletes its own dashboard and leaves these unset.
+    // The latitude/longitude test deletes its own dashboard and leaves the name unset.
     if (!dashboardName) return;
     try {
       await discardAndCleanupTestDashboard(page, dashboardName);
@@ -63,12 +63,6 @@ test.describe("dashboard maps testcases", () => {
       await pm.apiCleanup.deleteStream(stream.name, stream.type);
     }
   });
-
-  const startMapTest = (streamType = "logs") => {
-    dashboardName = generateDashboardName();
-    stream = { name: `e2e_maps_${dashboardName.toLowerCase()}`, type: streamType };
-    return stream.name;
-  };
 
   test("Should display the correct location when entering latitude and longitude values", async ({
     page,
@@ -119,26 +113,11 @@ test.describe("dashboard maps testcases", () => {
     await deleteDashboard(page, randomDashboardName);
   });
 
-  const buildRegionsMap = async (page) => {
-    const streamName = startMapTest();
-    await ingestionForMapRegions(page, streamName);
-    await setupTestDashboard(page, pm, dashboardName);
-    await pm.dashboardCreate.addPanel();
-    await pm.chartTypeSelector.selectChartType("maps");
-    await pm.chartTypeSelector.selectStreamType("logs");
-    await pm.chartTypeSelector.selectStream(streamName);
-    await pm.chartTypeSelector.searchAndAddField("country", "x");
-    await pm.chartTypeSelector.searchAndAddField("hits", "y");
-    await pm.dashboardPanelActions.addPanelName(PANEL);
-    await pm.dashboardPanelActions.applyDashboardBtn();
-    expect(await waitForPanelRenderSettled(page, pm), "panel never finished loading").toBe(true);
-    await pm.chartTypeSelector.expectMapDrawn();
-  };
-
   test("SQL map lists only the names that match no country, in the editor and on the saved dashboard, and drops the notice on another chart type", {
     tag: ["@dashboard", "@dashboardMaps", "@P1", "@all"],
   }, async ({ page }) => {
-    await buildRegionsMap(page);
+    dashboardName = generateDashboardName();
+    await setupMapRegionsPanelWithConfig(page, pm, dashboardName, stream.name, PANEL);
 
     await pm.dashboardNotices.expectNoticeText(UNMATCHED, "3 not on the map");
     await pm.dashboardNotices.expectNoticeNames(UNMATCHED, MAP_UNKNOWN_REGIONS);
@@ -157,14 +136,15 @@ test.describe("dashboard maps testcases", () => {
   test("PromQL map zooms on scroll only while pan and zoom is on, reports the unlabeled series, and keeps pan and zoom off after save", {
     tag: ["@dashboard", "@dashboardMaps", "@P1", "@all"],
   }, async ({ page }) => {
-    const streamName = startMapTest("metrics");
+    dashboardName = generateDashboardName();
+    stream.type = "metrics";
     const configs = pm.dashboardPanelConfigs;
-    await ingestionForMapMetric(page, streamName);
+    await ingestionForMapMetric(page, stream.name);
     await buildPromQLPanel(page, pm, dashboardName, {
       chartType: "maps",
       panelName: PANEL,
-      query: streamName,
-      stream: streamName,
+      query: stream.name,
+      stream: stream.name,
     });
     await configs.openConfigPanel();
     await configs.expectMapRoam(true);
@@ -194,8 +174,9 @@ test.describe("dashboard maps testcases", () => {
   test("map is redrawn when the theme changes", {
     tag: ["@dashboard", "@dashboardMaps", "@P2", "@all"],
   }, async ({ page }) => {
-    await buildRegionsMap(page);
-    const before = await pm.chartTypeSelector.getMapImage();
+    dashboardName = generateDashboardName();
+    await setupMapRegionsPanelWithConfig(page, pm, dashboardName, stream.name, PANEL);
+    const before = await pm.chartTypeSelector.getSettledMapImage();
 
     await pm.themePage.toggleThemeMode();
     await pm.chartTypeSelector.expectMapRepainted(before);
@@ -207,7 +188,8 @@ test.describe("dashboard maps testcases", () => {
   test.skip("map is drawn after reloading a dashboard that has only maps", {
     tag: ["@dashboard", "@dashboardMaps", "@P1", "@all"],
   }, async ({ page }) => {
-    await buildRegionsMap(page);
+    dashboardName = generateDashboardName();
+    await setupMapRegionsPanelWithConfig(page, pm, dashboardName, stream.name, PANEL);
     await pm.dashboardPanelActions.savePanel();
     await pm.chartTypeSelector.expectMapDrawn();
 
