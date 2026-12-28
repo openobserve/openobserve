@@ -2439,7 +2439,6 @@ pub async fn flush_node() -> Response {
     }
 }
 
-#[cfg(feature = "enterprise")]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DrainStatus {
@@ -2452,12 +2451,14 @@ struct DrainStatus {
 }
 
 /// Whether everything on this node is uploaded and sent, so that its disk can be deleted.
-#[cfg(feature = "enterprise")]
 pub async fn drain_status() -> Response {
     let is_ingester = LOCAL_NODE.is_ingester();
     let mut pending = ingester::PendingData::default();
     if is_ingester {
+        #[cfg(feature = "enterprise")]
         let buffers = openobserve_core::pipeline::batch_execution::count_buffers_with_rows().await;
+        #[cfg(not(feature = "enterprise"))]
+        let buffers = 0;
         pending = match ingester::pending_data().await {
             Ok(pending) => pending,
             Err(e) => return MetaHttpResponse::internal_error(e),
