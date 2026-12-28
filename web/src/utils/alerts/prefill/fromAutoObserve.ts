@@ -109,6 +109,8 @@ export interface ServiceScope {
   cluster: string | null;
   namespace: string | null;
   stream: { type: string; name: string };
+  /** The fields the service's own catalogue records name it in on this stream, tried before `SERVICE_FIELDS`. */
+  serviceFields?: readonly string[];
   /** The stream's field names; scope filters use only names found here, defaults when absent. */
   schema?: string[];
   /** Each field's data type, when read with the schema. */
@@ -178,6 +180,22 @@ export const pickField = (candidates: string[], schema?: string[]): string | nul
   return candidates.find((name) => present.has(name)) ?? null;
 };
 
+/** The fields that name the service on its stream: its own that the schema has, else the analyzer's; empty when none do. */
+export const serviceFieldsIn = (
+  s: Pick<ServiceScope, "serviceFields">,
+  schema?: string[],
+): string[] => {
+  const own = (s.serviceFields ?? []).filter((f) => !schema || schema.includes(f));
+  const picked = pickField(SERVICE_FIELDS, schema);
+  return own.length ? own : picked ? [picked] : [];
+};
+
+/** The filter that keeps the service's rows; records naming it in different fields each count their own. */
+export const serviceFilter = (fields: string[], service: string): string => {
+  const matches = fields.map((f) => `${sqlField(f)} = ${sqlLiteral(service)}`);
+  return matches.length > 1 ? `(${matches.join(" OR ")})` : matches[0];
+};
+
 /** The cluster and namespace field names a stream of this type can carry. */
 export const scopeFieldsOf = (streamType?: string): { cluster: string[]; namespace: string[] } =>
   streamType === "traces"
@@ -201,15 +219,15 @@ const dedupe = (warnings: AlertPrefillWarning[]): AlertPrefillWarning[] =>
   warnings.filter((w, i) => warnings.findIndex((o) => o.key === w.key) === i);
 
 /** Service, cluster and namespace filters; cluster or namespace is skipped when the stream cannot carry it. */
-const serviceScope = (s: ServiceScope, serviceFields = SERVICE_FIELDS): Scope => {
+const serviceScope = (s: ServiceScope): Scope => {
   const warnings: AlertPrefillWarning[] = [];
   const where: string[] = [];
   const service = s.service?.trim() ?? "";
   if (!service) {
     return { where, warnings: [warn("autoobserve.noService", "blocking")], blocked: true };
   }
-  const serviceField = pickField(serviceFields, s.schema);
-  if (!serviceField) {
+  const named = serviceFieldsIn(s, s.schema);
+  if (!named.length) {
     const params = { stream: s.stream?.name ?? "", service };
     return {
       where,
@@ -217,7 +235,7 @@ const serviceScope = (s: ServiceScope, serviceFields = SERVICE_FIELDS): Scope =>
       blocked: true,
     };
   }
-  where.push(`${sqlField(serviceField)} = ${sqlLiteral(service)}`);
+  where.push(serviceFilter(named, service));
   const extra: [string | null, string[], string][] = [
     [s.cluster, scopeFieldsOf(s.stream?.type).cluster, "autoobserve.noClusterField"],
     [s.namespace, scopeFieldsOf(s.stream?.type).namespace, "autoobserve.noNamespaceField"],
@@ -500,7 +518,10 @@ export const latencyAlert = (
 /** A memory alert must match the service's own series and a node alert its cluster's, else it watches everyone's. */
 const utilizationShape = (s: ServiceScope, kind: string, scopeBy: "service" | "cluster"): Shape => {
   const utilization = /utilization/i.test(s.stream?.name ?? "");
-  const serviceFields = scopeBy === "service" ? [...SERVICE_FIELDS, ...WORKLOAD_FIELDS] : [];
+  const serviceFields =
+    scopeBy === "service"
+      ? [...(s.serviceFields ?? []), ...SERVICE_FIELDS, ...WORKLOAD_FIELDS]
+      : [];
   const { selector, matched } = promSelector(s, serviceFields);
   const warnings: AlertPrefillWarning[] = [];
   const params = { stream: s.stream?.name ?? "", service: s.service?.trim() ?? "" };

@@ -339,7 +339,9 @@ const engineRows = computed(() => liveData.source.value.rows.flatMap((r) => r.en
 const addAlert = computed(() => {
   const gaps = verdict.value?.gaps.flatMap((r) => r.engine ?? []) ?? [];
   const org = String(store.state.selectedOrganization?.identifier ?? "");
-  return gaps.length ? gapNoDataReview(t, org, engineRows.value, gaps, GAP_BATCH) : null;
+  return gaps.length
+    ? gapNoDataReview(t, org, engineRows.value, gaps, GAP_BATCH, liveData.serviceFields.value)
+    : null;
 });
 const ctaNote = computed(() => {
   if (addAlert.value) return addAlert.value.note;
