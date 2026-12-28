@@ -209,6 +209,12 @@ pub fn build_llm_trace_query(
     } else {
         "''".to_string()
     };
+    // The preview can be null for a prompt the cut finds no user text in; this flag cannot.
+    let has_input_clause = if validated.has_input_messages {
+        format!("count({column}) FILTER (WHERE {column} != '') > 0")
+    } else {
+        "false".to_string()
+    };
 
     if validated.has_gen_ai {
         // Same per-trace rule as Session Detail and Users: LLM calls, else the trace's agents.
@@ -236,6 +242,7 @@ pub fn build_llm_trace_query(
             {}, \
             array_agg(DISTINCT gen_ai_response_model) FILTER (WHERE gen_ai_response_model IS NOT NULL AND gen_ai_response_model != '') as gen_ai_response_models, \
             {first_msg_clause} as gen_ai_input_messages, \
+            {has_input_clause} as has_input_messages, \
             {extra_selects} \
             FROM {stream_ident}",
             validated.unpriced_selects()
@@ -256,6 +263,7 @@ pub fn build_llm_trace_query(
             sum(llm_usage_cost_total) as gen_ai_usage_cost_details, \
             array_agg(DISTINCT llm_model_name) FILTER (WHERE llm_model_name IS NOT NULL AND llm_model_name != '') as gen_ai_response_models, \
             {first_msg_clause} as gen_ai_input_messages, \
+            {has_input_clause} as has_input_messages, \
             {extra_selects} \
             FROM {stream_ident}"
         )
@@ -440,6 +448,9 @@ mod tests {
             );
             assert!(sql.contains(&request), "{sql}");
             assert!(!sql.contains(&format!(", {column})")), "{sql}");
+            let flag =
+                format!("count({column}) FILTER (WHERE {column} != '') > 0 as has_input_messages");
+            assert!(sql.contains(&flag), "{sql}");
         }
     }
 

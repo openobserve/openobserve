@@ -40,6 +40,8 @@ pub struct TraceResponseItem {
     gen_ai_usage_cost: f64,
     /// The request's text as a one-message prompt, cut to [`INPUT_PREVIEW_LEN`] characters.
     gen_ai_input_messages: Option<serde_json::Value>,
+    /// Whether any span stored a prompt, even one whose preview is null.
+    has_input_messages: bool,
     models: Vec<String>,
     /// Tokens of this trace's spans that no price matched; their cost is missing.
     gen_ai_unpriced_tokens: i64,
@@ -291,6 +293,10 @@ fn insert_summary(
                 item.get("gen_ai_usage_cost_details").unwrap_or_default(),
             ),
             gen_ai_input_messages: item.get("gen_ai_input_messages").and_then(input_preview),
+            has_input_messages: item
+                .get("has_input_messages")
+                .and_then(json::Value::as_bool)
+                .unwrap_or_default(),
             models: item
                 .get("gen_ai_response_models")
                 .and_then(|v| v.as_array())
@@ -454,7 +460,8 @@ mod tests {
             "first_service_name": "api", "first_operation_name": "request",
             "gen_ai_usage_details_input": 10, "gen_ai_usage_details_output": 20,
             "gen_ai_usage_details_total": 30, "gen_ai_usage_cost_details": 0.5,
-            "gen_ai_input_messages": "hello", "gen_ai_response_models": ["model", null],
+            "gen_ai_input_messages": "hello", "has_input_messages": true,
+            "gen_ai_response_models": ["model", null],
             "gen_ai_unpriced_tokens": 12, "gen_ai_unpriced_models": ["acme-internal-llm"]
         })
     }
@@ -473,6 +480,7 @@ mod tests {
                 "gen_ai_usage_input_tokens": 10, "gen_ai_usage_output_tokens": 20,
                 "gen_ai_usage_total_tokens": 30, "gen_ai_usage_cost": 0.5,
                 "gen_ai_input_messages": json::json!([{"role": "user", "content": "hello"}]).to_string(),
+                "has_input_messages": true,
                 "models": ["model"],
                 "gen_ai_unpriced_tokens": 12, "gen_ai_unpriced_models": ["acme-internal-llm"]
             })
@@ -507,6 +515,16 @@ mod tests {
             let batch = TraceBatch::from_hits(&[hit], (100, 150));
             assert_eq!(batch.traces["b"].gen_ai_input_messages, None);
         }
+        let mut hit = summary("d", 1);
+        let responses = json::json!([{"role": "user", "content": [{"type": "input_text", "text": "Find LCEL docs"}]}]);
+        hit["gen_ai_input_messages"] = responses.to_string().into();
+        let batch = TraceBatch::from_hits(&[hit], (100, 150));
+        let preview = batch.traces["d"].gen_ai_input_messages.as_ref().unwrap();
+        assert_eq!(
+            json::from_str::<json::Value>(preview.as_str().unwrap()).unwrap(),
+            json::json!([{"role": "user", "content": "Find LCEL docs"}])
+        );
+
         let mut hit = summary("c", 1);
         hit.as_object_mut().unwrap().remove("gen_ai_input_messages");
         let batch = TraceBatch::from_hits(&[hit], (100, 150));

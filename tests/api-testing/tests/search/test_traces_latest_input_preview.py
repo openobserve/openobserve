@@ -109,6 +109,30 @@ def test_list_returns_the_request_cut_to_the_preview_budget(client: OpenObserveC
         assert size < 16_384, f"{route}: three traces must not carry their prompts, got {size} bytes"
 
 
+def test_list_reads_the_text_of_an_openai_responses_request(client: OpenObserveClient, stream: str):
+    """OpenAI Responses names a user's text part `input_text`; the preview carries its text."""
+    prompt = [
+        {"role": "developer", "content": "You are a search bot."},
+        {"role": "user", "content": [{"type": "input_text", "text": "Find LCEL docs"}]},
+    ]
+    trace_id = secrets.token_hex(16)
+    spans = [_chat(trace_id, now_unix_nano() - 60 * SEC, json.dumps(prompt))]
+    resp = client.post("v1/traces", json=traces_request(spans), headers={"stream-name": stream})
+    assert resp.status_code == 200, f"Precondition: the spans must ingest, got {resp.status_code}: {resp.text[:300]}"
+
+    for route in ROUTES:
+        rows, _ = wait_until(
+            functools.partial(_list_all, client, stream, route, [trace_id]),
+            timeout=90,
+            interval=2,
+            msg=f"traces/{route} must list the trace",
+        )
+        preview = rows[trace_id]["gen_ai_input_messages"]
+        assert json.loads(preview) == [{"role": "user", "content": "Find LCEL docs"}], (
+            f"{route}: the preview must carry the input_text part, got {preview}"
+        )
+
+
 def test_list_has_no_preview_when_the_first_prompt_has_no_user_message(client: OpenObserveClient, stream: str):
     """A first prompt the cut finds no user message in gives a null preview, never the whole prompt."""
     request = "Rename the retry flag. " + _text(200_000)
@@ -135,4 +159,7 @@ def test_list_has_no_preview_when_the_first_prompt_has_no_user_message(client: O
         for shape, trace_id in trace_ids.items():
             preview = rows[trace_id].get("gen_ai_input_messages")
             assert preview is None, f"{route}: a {shape} prompt must have no preview, got {str(preview)[:300]}"
+            assert rows[trace_id].get("has_input_messages") is True, (
+                f"{route}: a {shape} prompt must still mark the trace as having a prompt"
+            )
         assert size < 16_384, f"{route}: three traces must not carry their prompts, got {size} bytes"
