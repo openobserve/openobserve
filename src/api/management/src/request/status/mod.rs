@@ -2411,36 +2411,18 @@ pub async fn enable_node(
     if !node.scheduled {
         // release all the searching files
         common::infra::wal::clean_lock_files();
-
-        #[cfg(feature = "enterprise")]
-        {
-            log::info!("[NODE] Disabling node, initiating graceful drain");
-
-            // If this is an ingester node, set draining mode and flush
-            if LOCAL_NODE.is_ingester() {
-                // Flush memory to WAL
-                if let Err(e) = ingester::flush_all().await {
-                    log::error!("[NODE] Error flushing ingester during disable: {e}");
-                    return MetaHttpResponse::internal_error(e);
-                }
-                // Set draining flag to trigger immediate S3 upload after flush memory to disk
-                o2_enterprise::enterprise::drain::set_draining(true);
-                log::info!("[NODE] Ingester flushed successfully, S3 upload will be prioritized");
-            }
-        }
-    } else {
-        #[cfg(feature = "enterprise")]
-        {
-            // Re-enabling the node
-            if LOCAL_NODE.is_ingester() {
-                o2_enterprise::enterprise::drain::set_draining(false);
-            }
+    }
+    if let Err(e) = common::infra::cluster::update_local_node(&node).await {
+        return MetaHttpResponse::internal_error(e);
+    }
+    if LOCAL_NODE.is_ingester() {
+        if !enable {
+            config::shorten_file_retention();
+        } else if let Err(e) = config::refresh_config() {
+            return MetaHttpResponse::internal_error(e);
         }
     }
-    match common::infra::cluster::update_local_node(&node).await {
-        Ok(_) => MetaHttpResponse::json(true),
-        Err(e) => MetaHttpResponse::internal_error(e),
-    }
+    MetaHttpResponse::json(true)
 }
 
 pub async fn flush_node() -> Response {
@@ -2458,10 +2440,39 @@ pub async fn flush_node() -> Response {
 }
 
 #[cfg(feature = "enterprise")]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DrainStatus {
+    is_draining: bool,
+    is_ingester: bool,
+    memory_flushed: bool,
+    ready_for_shutdown: bool,
+    #[serde(flatten)]
+    pending: ingester::PendingData,
+}
+
+/// Whether everything on this node is uploaded and sent, so that its disk can be deleted.
+#[cfg(feature = "enterprise")]
 pub async fn drain_status() -> Response {
     let is_ingester = LOCAL_NODE.is_ingester();
-    let response = o2_enterprise::enterprise::drain::get_drain_status(is_ingester);
-    MetaHttpResponse::json(response)
+    let mut pending = ingester::PendingData::default();
+    if is_ingester {
+        let buffers = openobserve_core::pipeline::batch_execution::count_buffers_with_rows().await;
+        pending = match ingester::pending_data().await {
+            Ok(pending) => pending,
+            Err(e) => return MetaHttpResponse::internal_error(e),
+        };
+        pending.pending_remote_files += buffers;
+    }
+    let scheduled =
+        config::cluster::LOCAL_NODE_SCHEDULED.load(std::sync::atomic::Ordering::Acquire);
+    MetaHttpResponse::json(DrainStatus {
+        is_draining: is_ingester && !scheduled,
+        is_ingester,
+        memory_flushed: pending.pending_memtables + pending.pending_immutables == 0,
+        ready_for_shutdown: pending == ingester::PendingData::default(),
+        pending,
+    })
 }
 
 pub async fn list_node() -> Response {

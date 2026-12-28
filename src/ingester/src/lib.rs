@@ -49,6 +49,7 @@ pub use pack::{
     get_pending_stream_stats, get_segment_index_stats, get_stream_segments, mark_segments_consumed,
     read_from_pack, read_segment,
 };
+use serde::Serialize;
 use snafu::ResultExt;
 use tokio::sync::{Mutex, mpsc};
 pub use wal::collect_wal_parquet_metrics;
@@ -105,6 +106,17 @@ impl ProcessedBatch {
     }
 }
 
+/// Rows that are only on this node: not in object storage, or not sent to a remote destination.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingData {
+    pub pending_memtables: usize,
+    pub pending_immutables: usize,
+    pub pending_parquet_files: usize,
+    pub pending_pack_segments: usize,
+    pub pending_remote_files: usize,
+}
+
 pub async fn init() -> errors::Result<()> {
     if !config::cluster::LOCAL_NODE.is_ingester() {
         return Ok(());
@@ -155,10 +167,7 @@ pub async fn init() -> errors::Result<()> {
     // start a job to flush memtable to immutable
     tokio::task::spawn(async move {
         loop {
-            tokio::time::sleep(tokio::time::Duration::from_secs(
-                config::get_config().limit.max_file_retention_time,
-            ))
-            .await;
+            config::sleep_config_secs(|| config::get_config().limit.max_file_retention_time).await;
             // check memtable ttl
             if let Err(e) = writer::check_ttl().await {
                 log::error!("memtable check ttl error: {e}");
@@ -182,6 +191,22 @@ pub async fn init() -> errors::Result<()> {
 /// not yet replayed are unsearchable until then. Always true on a node that is not an ingester.
 pub fn wal_replay_done() -> bool {
     !config::cluster::LOCAL_NODE.is_ingester() || WAL_REPLAY_DONE.load(Ordering::Acquire)
+}
+
+/// Counts in the order in which rows move, so that rows on their way are still seen.
+pub async fn pending_data() -> errors::Result<PendingData> {
+    let cfg = config::get_config();
+    // the replay turns WAL files into immutables
+    let replaying = usize::from(!wal_replay_done());
+    let parquet_dir = PathBuf::from(&cfg.common.data_wal_dir).join("files");
+    Ok(PendingData {
+        pending_memtables: writer::count_memtables_with_rows().await,
+        pending_immutables: replaying + immutable::IMMUTABLES.read().await.len(),
+        pending_parquet_files: wal::wal_scan_files(parquet_dir, "parquet").await?.len(),
+        pending_pack_segments: get_segment_index_stats().await.1,
+        pending_remote_files: wal::count_files_with_rows(&cfg.pipeline.remote_stream_wal_dir)
+            .await?,
+    })
 }
 
 async fn run() -> errors::Result<()> {

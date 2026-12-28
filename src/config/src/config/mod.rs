@@ -20,6 +20,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock as Lazy, atomic::AtomicBool},
+    time::Duration,
 };
 
 use arc_swap::ArcSwap;
@@ -586,6 +587,35 @@ pub fn refresh_config() -> Result<(), anyhow::Error> {
         log::warn!("{}", synthetics_restart_required_warning(key));
     }
     Ok(())
+}
+
+/// File retention in seconds of a disabled ingester.
+const DRAIN_FILE_RETENTION_TIME: u64 = 10;
+
+/// Loads the config with a file retention of a few seconds, so that a disabled ingester uploads
+/// and sends what is on its disk soon. [`refresh_config`] restores the configured retention.
+pub fn shorten_file_retention() {
+    let mut cfg = init();
+    for retention in [
+        &mut cfg.limit.max_file_retention_time,
+        &mut cfg.pipeline.pipeline_max_file_retention_time_seconds,
+    ] {
+        *retention = DRAIN_FILE_RETENTION_TIME.min(*retention);
+    }
+    CONFIG.store(Arc::new(cfg));
+}
+
+/// Sleeps for the seconds that `secs` returns, and notices within 10 s when they get fewer.
+pub async fn sleep_config_secs(secs: impl Fn() -> u64) {
+    const CHECK_INTERVAL: Duration = Duration::from_secs(10);
+    let start = tokio::time::Instant::now();
+    loop {
+        let left = Duration::from_secs(secs()).saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return;
+        }
+        tokio::time::sleep(left.min(CHECK_INTERVAL)).await;
+    }
 }
 
 /// How far a `ZO_SYNTHETICS_*` key gets on a config reload. A reload is silent
@@ -5707,6 +5737,24 @@ mod tests {
     }
 
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn test_sleep_config_secs_notices_a_shorter_time() {
+        let start = tokio::time::Instant::now();
+        sleep_config_secs(|| 600).await;
+        assert_eq!(start.elapsed().as_secs(), 600);
+
+        let start = tokio::time::Instant::now();
+        sleep_config_secs(|| {
+            if start.elapsed().as_secs() < 15 {
+                600
+            } else {
+                10
+            }
+        })
+        .await;
+        assert_eq!(start.elapsed().as_secs(), 20);
+    }
 
     fn domain_config(target: &str, probe: &str) -> Config {
         let mut cfg = Config::init().expect("config init");
