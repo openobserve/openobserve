@@ -941,47 +941,17 @@ describe("Variables Utils", () => {
     });
   });
 
-  describe("processVariableContent mask", () => {
+  it("processVariableContent reports each substituted variable name", () => {
+    const onSubstitute = vi.fn();
     const data = {
       values: [
-        { name: "q", type: "query_values", value: "alice" },
+        { name: "q", type: "query_values", value: "" },
         { name: "c", type: "custom", value: "logo" },
-        { name: "s", type: "custom", scope: "global", value: "g" },
-        { name: "s", type: "query_values", scope: "panels", panelId: "p1", value: "bob" },
       ],
     };
+    processVariableContent("$c ${q:percentencode} q $missing", data, undefined, { onSubstitute });
 
-    it("prints the token for masked types in every format and fills the rest", () => {
-      const options = { mask: { types: ["query_values"], token: "T" } };
-      expect(
-        processVariableContent(
-          "$q ${q:percentencode} ${q:queryparam} $c",
-          data,
-          undefined,
-          options,
-        ),
-      ).toBe("T T T logo");
-    });
-
-    it("calls onUse only when a masked placeholder is substituted", () => {
-      const onUse = vi.fn();
-      const mask = { types: ["query_values"], token: "T", onUse };
-      processVariableContent("$c q", data, undefined, { mask });
-      expect(onUse).not.toHaveBeenCalled();
-      processVariableContent("$q ${q}", data, undefined, { mask });
-      expect(onUse).toHaveBeenCalledTimes(2);
-    });
-
-    it("masks a name when any scope's variable has a masked type", () => {
-      expect(
-        processVariableContent(
-          "$s",
-          data,
-          { panelId: "p1" },
-          { mask: { types: ["query_values"], token: "T" } },
-        ),
-      ).toBe("T");
-    });
+    expect(onSubstitute.mock.calls).toEqual([["c"], ["q"]]);
   });
 
   describe("processVariableContent All and cleared values", () => {

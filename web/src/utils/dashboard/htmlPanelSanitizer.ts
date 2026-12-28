@@ -35,6 +35,7 @@ const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quo
 export const PANEL_SCOPE_PREFIX = "o2-html-panel-";
 
 type ScopableRule = CSSRule & {
+  style?: CSSStyleDeclaration;
   selectorText?: string;
   cssRules?: CSSRuleList;
   deleteRule?: (index: number) => void;
@@ -115,6 +116,14 @@ const decodeEscapedValues = (cssText: string): string =>
     name ? NAMED_ENTITIES[name] : String.fromCharCode(Number(code)),
   );
 
+// browsers move declarations written after a nested rule into a child rule that has no selector
+const keepTrailingDeclarations = (rule: ScopableRule): void => {
+  for (const child of Array.from(rule.cssRules ?? []) as ScopableRule[]) {
+    if (!rule.style || !child.style || child.selectorText !== undefined) continue;
+    rule.style.cssText = `${rule.style.cssText};${child.style.cssText}`;
+  }
+};
+
 const prefixSelectors = (rules: CSSRuleList, prefix: string): void => {
   for (const rule of Array.from(rules ?? []) as ScopableRule[]) {
     if (rule?.type === CSSRule.STYLE_RULE && rule?.selectorText) {
@@ -127,6 +136,7 @@ const prefixSelectors = (rules: CSSRuleList, prefix: string): void => {
             : `${prefix} ${trimmed}`;
         })
         .join(", ");
+      keepTrailingDeclarations(rule);
       // a nested selector is not prefixed, and & or :has() can make it match outside the panel
       for (let i = (rule.cssRules?.length ?? 0) - 1; i >= 0; i--) rule.deleteRule?.(i);
     } else if (rule?.cssRules) {

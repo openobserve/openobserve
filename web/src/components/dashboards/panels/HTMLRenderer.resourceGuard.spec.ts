@@ -184,14 +184,6 @@ describe("HTMLRenderer resource guard", () => {
     expect(out.querySelector("video")?.hasAttribute("poster")).toBe(false);
   });
 
-  it("treats a value equal to a fixed placeholder as shown", async () => {
-    const out = await render('<img src="https://x.example/${e}">', {
-      values: [{ name: "e", type: "query_values", value: "o2qv" }],
-    });
-
-    expect(out.querySelector("img")?.hasAttribute("src")).toBe(false);
-  });
-
   it("drops a static off-origin image from a panel that uses data", async () => {
     const out = await render('<p>${h}</p><img src="https://cdn.example/a.png" alt="static">');
 
@@ -287,7 +279,7 @@ describe("HTMLRenderer resource guard", () => {
     expect(out.querySelector("#i")?.hasAttribute("src")).toBe(false);
   });
 
-  it("drops a link whose host carries a value and keeps one whose query does", async () => {
+  it("keeps links whose host, path or query carries a value", async () => {
     const out = await render(
       '<a id="h" href="https://${h}.other.example/">h</a>' +
         '<a id="q" href="https://other.example/t?id=${e:percentencode}">q</a>' +
@@ -295,8 +287,8 @@ describe("HTMLRenderer resource guard", () => {
         '<svg><a id="sv" href="https://${h}.other.example/"><text>s</text></a></svg>',
     );
 
-    expect(out.querySelector("#h")?.hasAttribute("href")).toBe(false);
-    expect(out.querySelector("#sv")?.hasAttribute("href")).toBe(false);
+    expect(out.querySelector("#h")?.getAttribute("href")).toBe("https://db-1.other.example/");
+    expect(out.querySelector("#sv")?.getAttribute("href")).toBe("https://db-1.other.example/");
     expect(out.querySelector("#q")?.getAttribute("href")).toBe(
       "https://other.example/t?id=alice%40corp.example",
     );
@@ -604,6 +596,48 @@ describe("HTMLRenderer resource guard", () => {
       expect(c.querySelector("img")?.getAttribute("src")).toBe("https://evil.example/m.png");
     });
   });
+
+  it.each([
+    ["HTML", HTMLRenderer, "htmlContent"],
+    ["Markdown", MarkdownRenderer, "markdownContent"],
+  ])(
+    "leaves the mounted %s alone until its output or guard changes",
+    async (_, component, prop) => {
+      const variables = (e: string, c: string) => ({
+        values: [
+          { name: "e", type: "custom", value: e },
+          { name: "unused", type: "custom", value: c },
+        ],
+      });
+      const guardedDashboard = ref(false);
+      wrapper = mount(component as typeof HTMLRenderer, {
+        props: {
+          [prop]: "<details><summary>s</summary>${e}</details>",
+          variablesData: variables("a", "1"),
+        },
+        global: {
+          plugins: [i18n],
+          provide: { [GUARDED_DASHBOARD_KEY as symbol]: guardedDashboard },
+        },
+      });
+      await flushPromises();
+      const details = wrapper.find("details").element;
+
+      await wrapper.setProps({ variablesData: variables("a", "2") });
+      await flushPromises();
+      expect(wrapper.find("details").element).toBe(details);
+
+      await wrapper.setProps({ variablesData: variables("b", "2") });
+      await flushPromises();
+      const updated = wrapper.find("details").element;
+      expect(updated).not.toBe(details);
+      expect(updated.textContent).toContain("b");
+
+      guardedDashboard.value = true;
+      await flushPromises();
+      expect(wrapper.find("details").element).not.toBe(updated);
+    },
+  );
 
   it("keeps the https-only notice for an embed the sanitizer refuses", async () => {
     const out = await render('<iframe src="http://embed.example/"></iframe>', { values: [] });

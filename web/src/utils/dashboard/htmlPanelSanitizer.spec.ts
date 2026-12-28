@@ -143,6 +143,7 @@ describe("htmlPanelSanitizer", () => {
       expect(css).toContain("color: red");
       expect(css).toContain("#o2-html-panel-p1 .e");
       expect(css).toContain("color: green");
+      expect(css).toContain("padding: 1px");
       expect(css).not.toMatch(/:root|:has|&|\.b|\.c|\.d|\.f/);
     });
 

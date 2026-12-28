@@ -210,7 +210,11 @@ describe("MarkdownRenderer", () => {
         "# {{title}}\n\nWelcome {{userName}}!",
         { title: "Dashboard", userName: "John" },
         { panelId: undefined, tabId: undefined },
-        { allLabel: "All", escapeValue: expect.any(Function) },
+        {
+          allLabel: "All",
+          escapeValue: expect.any(Function),
+          onSubstitute: expect.any(Function),
+        },
       );
     });
 

@@ -186,7 +186,7 @@ describe("HTMLRenderer", () => {
         "<h1>{{title}}</h1><p>Welcome {{userName}}</p>",
         { title: "Dashboard", userName: "John" },
         { panelId: undefined, tabId: undefined },
-        { escapeValue: escapeHtmlValue },
+        { escapeValue: escapeHtmlValue, onSubstitute: expect.any(Function) },
       );
     });
 

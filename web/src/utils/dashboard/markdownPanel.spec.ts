@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 import { marked } from "marked";
-import { renderMarkdownPanel } from "@/utils/dashboard/markdownPanel";
+import { fillMarkdownPanel, renderMarkdownPanel } from "@/utils/dashboard/markdownPanel";
 import { sanitizeMarkdownPanel } from "@/utils/dashboard/markdownPanelSanitizer";
 
 const FORM_PAYLOAD =
@@ -28,8 +28,11 @@ const mount = (fragment: DocumentFragment): HTMLDivElement => {
   return container;
 };
 
+const renderPanel = (content: string, variablesData: unknown, guardAll?: boolean) =>
+  renderMarkdownPanel(fillMarkdownPanel(content, variablesData), guardAll);
+
 const render = (content: string, value: unknown) =>
-  mount(renderMarkdownPanel(content, { values: [{ name: "x", type: "textbox", value }] }));
+  mount(renderPanel(content, { values: [{ name: "x", type: "textbox", value }] }));
 
 describe("renderMarkdownPanel", () => {
   it("renders a URL-supplied form payload as text, not as a form", () => {
@@ -137,7 +140,7 @@ describe("renderMarkdownPanel", () => {
       '<style>.q:is(:root:has([data-test-selected-value^="a"]) *){background:url(https://other.example/q)}' +
       "@font-face{font-family:Geist;src:url(https://other.example/f.woff);unicode-range:U+61}</style>\n\n" +
       '<svg><style>.s{fill:url("https://other.example/s#f")}</style></svg>\n\n# Hi';
-    const container = mount(renderMarkdownPanel(md, { values: [] }));
+    const container = mount(renderPanel(md, { values: [] }));
 
     expect(container.querySelector("style")).toBeNull();
     expect(container.innerHTML).not.toContain("other.example");
@@ -149,7 +152,7 @@ describe("renderMarkdownPanel", () => {
       "# Hi\n\nsome text\n\n<style>body{display:none}</style>",
       "hello <style>body{display:none}</style>",
     ]) {
-      const container = mount(renderMarkdownPanel(md, {}));
+      const container = mount(renderPanel(md, {}));
 
       expect(container.querySelector("style")).toBeNull();
     }
@@ -158,7 +161,7 @@ describe("renderMarkdownPanel", () => {
 
 describe("renderMarkdownPanel resource guard", () => {
   const renderWith = (content: string, values: unknown[]) =>
-    mount(renderMarkdownPanel(content, { values }));
+    mount(renderPanel(content, { values }));
 
   const QUERY_VAR = { name: "e", type: "query_values", value: "alice@corp.example" };
 
@@ -233,14 +236,14 @@ describe("renderMarkdownPanel resource guard", () => {
     expect(out.querySelector("img")?.hasAttribute("src")).toBe(false);
   });
 
-  it("drops a link whose host carries a value and keeps one whose query does", () => {
+  it("keeps links whose host or query carries a value", () => {
     const out = renderWith(
       "[h](https://${h}.other.example/) [q](https://other.example/t?id=${e:percentencode})",
       [QUERY_VAR, { name: "h", type: "query_values", value: "db-1" }],
     );
     const [h, q] = Array.from(out.querySelectorAll("a"));
 
-    expect(h.hasAttribute("href")).toBe(false);
+    expect(h.getAttribute("href")).toBe("https://db-1.other.example/");
     expect(q.getAttribute("href")).toBe("https://other.example/t?id=alice%40corp.example");
   });
 
@@ -265,14 +268,13 @@ describe("renderMarkdownPanel resource guard", () => {
     const md = "# ${c}\n\n![s](https://cdn.example/${c}.png) [l](https://other.example/)";
 
     expect(
-      mount(renderMarkdownPanel(md, { values: [{ name: "c", type: "custom", value: "logo" }] }))
-        .innerHTML,
+      mount(renderPanel(md, { values: [{ name: "c", type: "custom", value: "logo" }] })).innerHTML,
     ).toBe(mount(sanitizeMarkdownPanel(marked(md.replaceAll("${c}", "logo")) as string)).innerHTML);
   });
 
   it("guards Markdown without data variables when its dashboard shows a query value", () => {
     const md = "![s](https://cdn.example/logo.png) [l](https://other.example/)";
-    const out = mount(renderMarkdownPanel(md, { values: [] }, undefined, { guardAll: true }));
+    const out = mount(renderPanel(md, { values: [] }, true));
 
     expect(out.querySelector("img")?.hasAttribute("src")).toBe(false);
     expect(out.querySelector("a")?.getAttribute("href")).toBe("https://other.example/");
@@ -280,7 +282,7 @@ describe("renderMarkdownPanel resource guard", () => {
 
   it("strips raw-HTML ids and classes that imitate an HTML panel scope", () => {
     const out = mount(
-      renderMarkdownPanel('<div id="o2-html-panel-p1" class="o2-html-panel-x k">t</div>', {
+      renderPanel('<div id="o2-html-panel-p1" class="o2-html-panel-x k">t</div>', {
         values: [],
       }),
     );
@@ -292,7 +294,7 @@ describe("renderMarkdownPanel resource guard", () => {
   it("renders Markdown without variables exactly as the sanitizer does, compared in an inert document", () => {
     const md = "# T\n\n![s](https://cdn.example/logo.png) [l](https://other.example/)";
 
-    expect(mount(renderMarkdownPanel(md, { values: [] })).innerHTML).toBe(
+    expect(mount(renderPanel(md, { values: [] })).innerHTML).toBe(
       mount(sanitizeMarkdownPanel(marked(md) as string)).innerHTML,
     );
   });

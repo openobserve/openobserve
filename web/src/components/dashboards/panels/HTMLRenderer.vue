@@ -60,11 +60,9 @@ import {
 } from "@/utils/dashboard/htmlPanelSanitizer";
 import {
   GUARDED_DASHBOARD_KEY,
-  fillMasked,
   guardPanelResources,
   randomHex,
-  referencesDataVariable,
-  type DataVariableMask,
+  trackDataUse,
 } from "@/utils/dashboard/panelResourceGuard";
 
 let refusedEmbedSeq = 0;
@@ -100,37 +98,38 @@ export default defineComponent({
     const guardedDashboard = inject(GUARDED_DASHBOARD_KEY, null);
     const scopeId = `${PANEL_SCOPE_PREFIX}${randomHex()}`;
 
-    const fillVariables = (mask?: DataVariableMask) =>
+    const filled = computed(() => {
+      const use = trackDataUse(props.variablesData);
       // No allLabel: html panels keep the raw sentinel so hand-built var-x=_o2_all_ links round-trip.
-      processVariableContent(
+      const html = processVariableContent(
         props.htmlContent,
         props.variablesData,
         { tabId: props.tabId, panelId: props.panelId },
-        { escapeValue: escapeHtmlValue, mask },
+        { escapeValue: escapeHtmlValue, onSubstitute: use.onSubstitute },
       );
-
-    const processedContent = computed(() => fillVariables());
+      return { html, usesData: use.usesData };
+    });
+    const processedContent = computed(() => filled.value.html);
+    const guarded = computed(() => guardedDashboard?.value === true || filled.value.usesData);
 
     // re-serializing through v-html would let CSSOM-decoded text re-parse as markup
     const renderContent = () => {
       const slots: RefusedEmbed[] = [];
       const refuse = (guarded: boolean) => (slot: HTMLElement) =>
         slots.push({ key: ++refusedEmbedSeq, slot, guarded });
-      const prefix = `#${scopeId}`;
-      const fragment = sanitizeHtmlPanel(processedContent.value ?? "", prefix, refuse(false));
+      const fragment = sanitizeHtmlPanel(
+        processedContent.value ?? "",
+        `#${scopeId}`,
+        refuse(false),
+      );
       // a style rule can read page state and toggle this panel's own loads, so a styled panel is guarded too
-      const guardAll = guardedDashboard?.value === true || hasAuthorStyle(fragment);
-      if (guardAll || referencesDataVariable(props.htmlContent, props.variablesData)) {
-        const { masked, usesData } = fillMasked(fillVariables);
-        if (guardAll || usesData)
-          guardPanelResources(fragment, sanitizeHtmlPanel(masked, prefix), refuse(true));
-      }
+      if (guarded.value || hasAuthorStyle(fragment)) guardPanelResources(fragment, refuse(true));
       contentRef.value?.replaceChildren(fragment);
       refusedEmbeds.value = slots;
     };
 
     onMounted(renderContent);
-    watch([processedContent, () => guardedDashboard?.value], renderContent, { flush: "post" });
+    watch([processedContent, guarded], renderContent, { flush: "post" });
 
     return {
       t,

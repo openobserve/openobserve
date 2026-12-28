@@ -35,15 +35,20 @@ const CSS_NEWLINE = /^[\n\r\f]$/;
 
 const CSS_WHITESPACE = /^[ \t\n\r\f]$/;
 
-// same-origin routes that fetch or redirect to a URL named in the request
+const CSS_BLOCK_ENDS: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
+
+const CSS_ATTR_NUMBER = /^\(\s*[\w-]+\s+(%|px|r?em|ch|vw|vh|deg|m?s|fr)\s*[,)]/i;
+
+const CSS_ATTR_PLAIN = /^\(\s*[\w-]+\s*[,)]/;
+
+const PERCENT_ASCII = /%([0-7][0-9a-f])/gi;
+
 const STYLE_TAG = /<style/i;
 
+// same-origin routes that fetch or redirect to a URL named in the request
 const SERVER_FETCH_PATH = /(^|\/)(proxy\/|oauth\/authorize(?![\w-]))/i;
 
-/** Mask for `processVariableContent`: data variables print `token`, and each substitution calls `onUse`. */
-export type DataVariableMask = { types: string[]; token: string; onUse: () => void };
-
-type CssToken = { start: number; end: number; value: string; quoted: boolean };
+type CssToken = { start: number; end: number; url: string | null; blank: string };
 
 type VariablesData = { values?: { name?: string; type?: string }[] } | null | undefined;
 
@@ -61,14 +66,22 @@ export const randomHex = (): string =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
 
-/** False only when no data variable's name occurs in `content`, so no data placeholder can be substituted. */
-export const referencesDataVariable = (content: string, variablesData: VariablesData): boolean =>
-  (variablesData?.values ?? []).some(
-    (variable) =>
-      DATA_VARIABLE_TYPES.includes(variable?.type ?? "") &&
-      !!variable.name &&
-      content.includes(variable.name),
+/** Records into `usesData` whether `processVariableContent` substituted a data variable, whatever its value. */
+export const trackDataUse = (variablesData: VariablesData) => {
+  // any scope's entry counts, since precedence may pick a different scope's value
+  const dataNames = new Set(
+    (variablesData?.values ?? [])
+      .filter((variable) => DATA_VARIABLE_TYPES.includes(variable?.type ?? ""))
+      .map((variable) => variable.name),
   );
+  const use = {
+    usesData: false,
+    onSubstitute: (name: string) => {
+      if (dataNames.has(name)) use.usesData = true;
+    },
+  };
+  return use;
+};
 
 /** True when the dashboard defines a data variable, whose value the app shows outside any panel, or any HTML panel has a style block, whose names and rules are page-global. */
 export const dashboardGuardsPanels = (dashboard: DashboardDefinition): boolean =>
@@ -81,40 +94,15 @@ export const dashboardGuardsPanels = (dashboard: DashboardDefinition): boolean =
     ),
   );
 
-/** Runs `fill` with data variables masked by a token random per call, so no real value can equal it; `usesData` is true once any data placeholder was substituted, whatever its value. */
-export const fillMasked = (
-  fill: (mask: DataVariableMask) => string | undefined,
-): { masked: string; usesData: boolean } => {
-  let usesData = false;
-  const masked = fill({
-    types: DATA_VARIABLE_TYPES,
-    token: `o2qv${randomHex()}`,
-    onUse: () => {
-      usesData = true;
-    },
-  });
-  return { masked: masked ?? "", usesData };
-};
-
-/** For a panel that uses a data variable: drop every off-origin automatic load, and every off-origin link whose host is not in `template` (the panel with data variables masked). */
+/** Drop every off-origin automatic load; links stay, since following one needs a click. */
 export const guardPanelResources = (
   filled: DocumentFragment,
-  template: DocumentFragment,
   onRefusedEmbed?: (slot: HTMLElement) => void,
 ): void => {
-  const linkHosts = new Set(
-    Array.from(template.querySelectorAll("a, area")).flatMap((a) =>
-      ["href", "xlink:href"].map((name) => hostOf(a.getAttribute(name))),
-    ),
-  );
-  filled.querySelectorAll("*").forEach((el) => guardElement(el, linkHosts, onRefusedEmbed));
+  filled.querySelectorAll("*").forEach((el) => guardElement(el, onRefusedEmbed));
 };
 
-const guardElement = (
-  el: Element,
-  linkHosts: Set<string | null>,
-  onRefusedEmbed?: (slot: HTMLElement) => void,
-): void => {
+const guardElement = (el: Element, onRefusedEmbed?: (slot: HTMLElement) => void): void => {
   const tag = el.localName.toLowerCase();
   if (tag === "iframe" && offOriginUrl(el.getAttribute("src") ?? "") !== null) {
     const slot = el.ownerDocument.createElement("div");
@@ -134,39 +122,23 @@ const guardElement = (
     if (guarded !== css) el.textContent = guarded;
   }
   for (const attr of Array.from(el.attributes)) {
-    guardAttribute(el, tag, attr, linkHosts);
+    guardAttribute(el, tag, attr);
   }
 };
 
-const guardAttribute = (
-  el: Element,
-  tag: string,
-  attr: Attr,
-  linkHosts: Set<string | null>,
-): void => {
+const guardAttribute = (el: Element, tag: string, attr: Attr): void => {
   const name = attr.name.toLowerCase();
-  if (LINK_TAGS.has(tag) && (name === "href" || name === "xlink:href")) {
-    // a click is needed to follow a link, but the browser may resolve its host ahead of time
-    const url = offOriginUrl(attr.value);
-    if (url !== null && !linkHosts.has(new URL(url).host)) el.removeAttribute(attr.name);
+  if (LINK_TAGS.has(tag) && (name === "href" || name === "xlink:href")) return;
+  if (URL_ATTRS.has(name)) {
+    if (offOriginUrl(attr.value) !== null) el.removeAttribute(attr.name);
   } else if (name === "style" || (el.namespaceURI === SVG_NS && attr.value.includes("("))) {
     const guarded = guardCss(attr.value);
     if (guarded !== attr.value) el.setAttribute(attr.name, guarded);
-  } else if (URL_ATTRS.has(name) && offOriginUrl(attr.value) !== null) {
-    el.removeAttribute(attr.name);
   }
 };
 
 const offOriginSrcset = (srcset: string | null): boolean =>
   srcset !== null && srcsetUrls(srcset).some((url) => offOriginUrl(url) !== null);
-
-const hostOf = (raw: string | null): string | null => {
-  try {
-    return raw === null ? null : new URL(raw.trim(), document.baseURI).host;
-  } catch {
-    return null;
-  }
-};
 
 const offOriginUrl = (raw: string): string | null => {
   try {
@@ -180,10 +152,9 @@ const offOriginUrl = (raw: string): string | null => {
 
 const reachesOtherHost = (url: URL): boolean => {
   let target = url.pathname + url.search;
-  try {
-    for (let i = 0; i < 3; i++) target = decodeURIComponent(target);
-  } catch {
-    return true;
+  // decodeURIComponent throws on a literal %, which would hide what the rest decodes to
+  for (let i = 0; i < 3; i++) {
+    target = target.replace(PERCENT_ASCII, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
   }
   return SERVER_FETCH_PATH.test(target) || target.includes("://");
 };
@@ -209,38 +180,72 @@ const srcsetUrls = (srcset: string): string[] => {
   return urls;
 };
 
-/** Empty every off-origin URL in CSS text; every CSS string counts, since @import, image-set() and url() all load from one. */
+/** Empty every off-origin URL in CSS text, including strings, since @import, image-set() and url() all load from one. */
 export const guardCss = (css: string): string => {
   let out = "";
   let last = 0;
   for (const token of findCssUrls(css)) {
-    if (offOriginUrl(token.value) === null) continue;
-    out += css.slice(last, token.start) + (token.quoted ? '""' : "url()");
+    if (token.url !== null && offOriginUrl(token.url) === null) continue;
+    out += css.slice(last, token.start) + token.blank;
     last = token.end;
   }
   return last === 0 ? css : out + css.slice(last);
 };
 
+// must split tokens exactly as browsers do: one misread token hides every URL after it
 const findCssUrls = (css: string): CssToken[] => {
   const tokens: CssToken[] = [];
+  const openBlocks: string[] = [];
+  let property = "";
+  let atDeclarationStart = true;
   let i = 0;
   while (i < css.length) {
+    const ch = css[i];
+    const block = openBlocks[openBlocks.length - 1];
+    const inDeclarations = block === undefined || block === "{";
     if (css.startsWith("/*", i)) {
       const end = css.indexOf("*/", i + 2);
       i = end < 0 ? css.length : end + 2;
-    } else if (css[i] === '"' || css[i] === "'") {
+      continue;
+    }
+    if (CSS_WHITESPACE.test(ch)) {
+      i++;
+      continue;
+    }
+    const startsDeclaration = atDeclarationStart;
+    atDeclarationStart = false;
+    if (ch === '"' || ch === "'") {
       const str = readCssString(css, i);
-      tokens.push({ start: i, end: str.end, value: str.value, quoted: true });
+      // an attribute selector and a bare content string never load
+      const isText = block === "[" || (inDeclarations && property === "content");
+      if (!isText) tokens.push({ start: i, end: str.end, url: str.value, blank: '""' });
       i = str.end;
-    } else if (isIdentChar(css[i]) || css[i] === "\\") {
+    } else if (css.startsWith("<!--", i)) {
+      i += 4;
+    } else if (ch === "#" || ch === "@") {
+      i = readCssIdent(css, i + 1).end;
+    } else if (isIdentChar(ch) || ch === "\\") {
       const ident = readCssIdent(css, i);
+      const name = ident.name.toLowerCase();
       const url =
-        ident.name.toLowerCase() === "url" && css[ident.end] === "("
-          ? readUnquotedUrl(css, ident.end + 1)
-          : null;
-      if (url) tokens.push({ start: i, end: url.end, value: url.value, quoted: false });
+        name === "url" && css[ident.end] === "(" ? readUnquotedUrl(css, ident.end + 1) : null;
+      if (url) tokens.push({ start: i, end: url.end, url: url.value, blank: "url()" });
+      if (name === "attr" && css[ident.end] === "(") {
+        const args = css.slice(ident.end);
+        const isBareContent = inDeclarations && property === "content";
+        // any other form can turn an attribute's text into an image URL this scan never sees
+        const isSafe = CSS_ATTR_NUMBER.test(args) || (isBareContent && CSS_ATTR_PLAIN.test(args));
+        if (!isSafe) tokens.push({ start: i, end: ident.end, url: null, blank: "blocked-attr" });
+      }
+      if (startsDeclaration && css[ident.end] === ":") property = name;
       i = Math.max(url?.end ?? ident.end, i + 1);
     } else {
+      if (ch in CSS_BLOCK_ENDS) openBlocks.push(ch);
+      else if (block !== undefined && ch === CSS_BLOCK_ENDS[block]) openBlocks.pop();
+      if (ch === "{" || ch === "}" || (ch === ";" && inDeclarations)) {
+        property = "";
+        atDeclarationStart = true;
+      }
       i++;
     }
   }
