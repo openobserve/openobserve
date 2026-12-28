@@ -19,7 +19,7 @@ use std::{
     collections::HashSet,
     ops::Range,
     sync::{
-        LazyLock as Lazy,
+        LazyLock as Lazy, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -46,7 +46,7 @@ use infra::errors::{Error, Result};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     auth::UserEmail,
-    authz::unavailable::{AuthzUnavailable, authz_unavailable_response},
+    authz::unavailable::{AuthzUnavailable, SITE_STREAM_CHECK, unavailable_response},
 };
 use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use serde::Serialize;
@@ -298,6 +298,10 @@ struct LookupRun<'a> {
     bounds: Option<TraceTimeRange>,
     deadline: Instant,
     resolved: Vec<AtomicBool>,
+    /// The user whose permission each hit still needs; `None` when the streams are already
+    /// checked.
+    unchecked_reader: Option<&'a str>,
+    authz_outage: OnceLock<AuthzUnavailable>,
 }
 
 impl<'a> LookupRun<'a> {
@@ -327,6 +331,8 @@ impl<'a> LookupRun<'a> {
             bounds,
             deadline: default_deadline(),
             resolved: (0..keys.len()).map(|_| AtomicBool::new(false)).collect(),
+            unchecked_reader: None,
+            authz_outage: OnceLock::new(),
         }
     }
 
@@ -336,7 +342,21 @@ impl<'a> LookupRun<'a> {
             .all(|flag| flag.load(Ordering::Relaxed))
     }
 
-    /// The bool reports whether any scanned stream lacked index coverage.
+    /// An outage reads as denied here, so the caller must look at `authz_outage` after the scan.
+    async fn may_read(&self, stream_name: &str) -> bool {
+        let Some(user_id) = self.unchecked_reader else {
+            return true;
+        };
+        match crate::traces::try_stream_permitted(self.org_id, stream_name, user_id).await {
+            Ok(permitted) => permitted,
+            Err(outage) => {
+                let _ = self.authz_outage.set(outage);
+                false
+            }
+        }
+    }
+
+    /// The bool reports whether any scan answered `None`, see [`scan_stream`].
     async fn scan(&self, stage: Range<usize>) -> Result<(Vec<LookupOutcome>, bool)> {
         let scans = futures::stream::iter(stage.map(move |stream_index| async move {
             scan_stream(&ScanParams {
@@ -900,32 +920,30 @@ async fn run_staged_lookups(
     Ok((outcomes, coverage_missing))
 }
 
-/// Only readable streams are scanned: a hit ends the search for that id in every other stream, and
-/// the affinity must not learn a stream the caller was denied.
 async fn run_org_lookups(
     org_id: &str,
     user_id: &str,
-    mut streams: Vec<String>,
+    streams: &mut [String],
     request: &LookupRequest,
 ) -> Result<std::result::Result<(Vec<TimeRangeResult>, bool), AuthzUnavailable>> {
-    let denied = match drop_unreadable(org_id, user_id, &mut streams).await {
-        Ok(denied) => denied,
-        Err(outage) => return Ok(Err(outage)),
-    };
-    let stage_one = order_by_affinity(org_id, request.kind, &mut streams);
-    let run = LookupRun::new(
+    let stage_one = order_by_affinity(org_id, request.kind, streams);
+    let mut run = LookupRun::new(
         org_id,
-        &streams,
+        streams,
         request.kind,
         &request.keys,
         request.hint_ts,
         request.bounds,
     );
+    run.unchecked_reader = Some(user_id);
     let (outcomes, coverage_missing) = run_staged_lookups(&run, stage_one).await?;
-    remember_streams(org_id, request.kind, &streams, &outcomes);
+    if let Some(outage) = run.authz_outage.get() {
+        return Ok(Err(*outage));
+    }
+    remember_streams(org_id, request.kind, streams, &outcomes);
     Ok(Ok((
-        aggregate_outcomes(&streams, request.kind, &request.keys, outcomes),
-        coverage_missing || denied,
+        aggregate_outcomes(streams, request.kind, &request.keys, outcomes),
+        coverage_missing,
     )))
 }
 
@@ -980,52 +998,8 @@ fn affinity_key(org_id: &str, kind: TimeIndexKind) -> String {
     format!("{org_id}/{}", kind.label())
 }
 
-/// Keeps the trace streams the caller may read; the bool reports whether any was dropped.
-#[cfg(feature = "enterprise")]
-async fn drop_unreadable(
-    org_id: &str,
-    user_id: &str,
-    streams: &mut Vec<String>,
-) -> std::result::Result<bool, AuthzUnavailable> {
-    use openobserve_core::authz::{
-        active_checker,
-        list::{Scope, readable_streams},
-        unavailable::SITE_STREAM_CHECK,
-    };
-
-    let candidates = streams.len();
-    let wanted = streams
-        .iter()
-        .map(|name| (StreamType::Traces, name.clone()))
-        .collect();
-    let readable = readable_streams(
-        active_checker().as_ref(),
-        SITE_STREAM_CHECK,
-        user_id,
-        org_id,
-        wanted,
-        &Scope::every(),
-    )
-    .await?;
-    if let Some(readable) = readable {
-        streams.retain(|name| readable.contains(&(StreamType::Traces, name.clone())));
-    }
-    Ok(streams.len() < candidates)
-}
-
-#[cfg(not(feature = "enterprise"))]
-async fn drop_unreadable(
-    _org_id: &str,
-    _user_id: &str,
-    _streams: &mut Vec<String>,
-) -> std::result::Result<bool, AuthzUnavailable> {
-    Ok(false)
-}
-
-/// Drives one stream's [`BatchScanner`]: asks it for windows, runs them, and
-/// feeds the rows back until the scan finishes or the deadline expires.
-/// None means the stream has no consultable coverage, so its misses are not
-/// proof.
+/// Runs one stream's [`BatchScanner`] until it finishes or the deadline expires. `None` means a
+/// miss is no proof: no consultable coverage, or a hit in a stream the caller may not read.
 async fn scan_stream(params: &ScanParams<'_>) -> Result<Option<Vec<LookupOutcome>>> {
     let result = scan_stream_inner(params).await;
     if result.is_err() {
@@ -1050,6 +1024,7 @@ async fn scan_stream_inner(params: &ScanParams<'_>) -> Result<Option<Vec<LookupO
     let mut scanner =
         BatchScanner::new(kind, run.keys.len(), bounds, run.hint_ts, &run.key_uuid_ts);
     let mut windows = 0u64;
+    let mut permitted = false;
     loop {
         if run
             .deadline
@@ -1072,7 +1047,15 @@ async fn scan_stream_inner(params: &ScanParams<'_>) -> Result<Option<Vec<LookupO
         else {
             break;
         };
-        for key in scanner.ingest(rows) {
+        let found = scanner.ingest(rows);
+        // OpenFGA is slow, so only a hit is checked, before it stops the search in other streams.
+        if !found.is_empty() && !permitted {
+            permitted = run.may_read(params.stream_name()).await;
+            if !permitted {
+                return Ok(None);
+            }
+        }
+        for key in found {
             run.resolved[key].store(true, Ordering::Relaxed);
         }
     }
@@ -1652,7 +1635,7 @@ pub async fn get_org_trace_time_range(
     };
     let request_trace_id = get_or_create_trace_id(&headers, &tracing::Span::none());
     let stream_filter = parse_id_list(params.get("streams"));
-    let (streams, partial_streams) = match resolve_org_streams(&org_id, &stream_filter).await {
+    let (mut streams, partial_streams) = match resolve_org_streams(&org_id, &stream_filter).await {
         Ok(resolved) => resolved,
         Err(e) => {
             log::error!(
@@ -1662,9 +1645,9 @@ pub async fn get_org_trace_time_range(
         }
     };
     let (results, coverage_missing) =
-        match run_org_lookups(&org_id, &user_email.user_id, streams, &request).await {
+        match run_org_lookups(&org_id, &user_email.user_id, &mut streams, &request).await {
             Ok(Ok(outcome)) => outcome,
-            Ok(Err(outage)) => return authz_unavailable_response(outage),
+            Ok(Err(outage)) => return unavailable_response(SITE_STREAM_CHECK, outage),
             Err(e) => {
                 log::error!(
                     "[trace_id {request_trace_id}] trace time index query failed for {org_id}: {e}"

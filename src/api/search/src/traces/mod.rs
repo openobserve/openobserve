@@ -42,7 +42,7 @@ pub use openobserve_core::traces::{
     agent_signals::{compare_agent_versions, get_agent_signals},
     service_graph,
 };
-use openobserve_core::{auth::UserEmail, traces};
+use openobserve_core::{auth::UserEmail, authz::unavailable::AuthzUnavailable, traces};
 use tracing::{Instrument, Span};
 
 use crate::{
@@ -88,6 +88,31 @@ pub(crate) async fn check_stream_permissions(
     {
         let _ = (org_id, stream_name, user_id);
         None
+    }
+}
+
+/// [`check_stream_permissions`] as a typed answer, for callers that filter instead of respond.
+pub(crate) async fn try_stream_permitted(
+    org_id: &str,
+    stream_name: &str,
+    user_id: &str,
+) -> Result<bool, AuthzUnavailable> {
+    #[cfg(feature = "enterprise")]
+    {
+        return openobserve_core::authz::try_check_stream_permissions(
+            stream_name,
+            org_id,
+            user_id,
+            &StreamType::Traces,
+            openobserve_core::authz::StreamPermissionResourceType::Search,
+        )
+        .await;
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org_id, stream_name, user_id);
+        Ok(true)
     }
 }
 
