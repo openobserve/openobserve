@@ -172,7 +172,14 @@ export interface RcaSummaryFields {
   previous: RcaPreviousResult | null;
   /** The completed run's one-line answer. */
   headline?: string | null;
+  /** Class of a failed run's error; absent on an older server. */
+  failure?: RunFailure;
+  /** When the run ended, µs; absent on an older server or a live run. */
+  ended_at?: number;
 }
+
+export type RunFailure =
+  "provider_out_of_credit" | "provider_unavailable" | "timed_out" | "interrupted" | "other";
 
 /** Run summary of an incident's latest run. Times are microseconds since epoch. */
 export interface RcaSummary {

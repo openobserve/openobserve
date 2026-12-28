@@ -20,6 +20,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock as Lazy, atomic::AtomicBool},
+    time::Duration,
 };
 
 use arc_swap::ArcSwap;
@@ -224,12 +225,13 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 208: secret store integration: synthetics_probe_tokens.location_id and secret_ref_validations.
 // 209: index autoresolve_runs by incident, for the runs an incident lists.
 // 210: add alert_incident_alerts.row_labels, the anchor keys of a firing's other rows.
-// 211: add alert_incidents.resolved_by, resolve_cause and resolve_note.
-// 212: add alert_incidents.opening_alert_id and repeat_key, keyed for the last 30 days.
-// 213: index alert_incidents by org with created_at, last_alert_at and resolved_at.
-// 214: add rca_runs.run_number, a run's number on its incident.
-// 215: add alert_incident_alerts.actual_value, the value that fired an alert.
-pub const DB_SCHEMA_VERSION: u64 = 215;
+// 211: service_streams.id to varchar(27), so a text-bound id uses the primary-key index.
+// 212: add alert_incidents.resolved_by, resolve_cause and resolve_note.
+// 213: add alert_incidents.opening_alert_id and repeat_key, keyed for the last 30 days.
+// 214: index alert_incidents by org with created_at, last_alert_at and resolved_at.
+// 215: add rca_runs.run_number, a run's number on its incident.
+// 216: add alert_incident_alerts.actual_value, the value that fired an alert.
+pub const DB_SCHEMA_VERSION: u64 = 216;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -590,6 +592,35 @@ pub fn refresh_config() -> Result<(), anyhow::Error> {
         log::warn!("{}", synthetics_restart_required_warning(key));
     }
     Ok(())
+}
+
+/// File retention in seconds of a disabled ingester.
+const DRAIN_FILE_RETENTION_TIME: u64 = 10;
+
+/// Loads the config with a file retention of a few seconds, so that a disabled ingester uploads
+/// and sends what is on its disk soon. [`refresh_config`] restores the configured retention.
+pub fn shorten_file_retention() {
+    let mut cfg = init();
+    for retention in [
+        &mut cfg.limit.max_file_retention_time,
+        &mut cfg.pipeline.pipeline_max_file_retention_time_seconds,
+    ] {
+        *retention = DRAIN_FILE_RETENTION_TIME.min(*retention);
+    }
+    CONFIG.store(Arc::new(cfg));
+}
+
+/// Sleeps for the seconds that `secs` returns. Reads them again every `DRAIN_FILE_RETENTION_TIME`
+/// seconds, so that it notices soon when they get fewer.
+pub async fn sleep_config_secs(secs: impl Fn() -> u64) {
+    let start = tokio::time::Instant::now();
+    loop {
+        let left = Duration::from_secs(secs()).saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return;
+        }
+        tokio::time::sleep(left.min(Duration::from_secs(DRAIN_FILE_RETENTION_TIME))).await;
+    }
 }
 
 /// How far a `ZO_SYNTHETICS_*` key gets on a config reload. A reload is silent
@@ -5711,6 +5742,24 @@ mod tests {
     }
 
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn test_sleep_config_secs_notices_a_shorter_time() {
+        let start = tokio::time::Instant::now();
+        sleep_config_secs(|| 600).await;
+        assert_eq!(start.elapsed().as_secs(), 600);
+
+        let start = tokio::time::Instant::now();
+        sleep_config_secs(|| {
+            if start.elapsed().as_secs() < 15 {
+                600
+            } else {
+                10
+            }
+        })
+        .await;
+        assert_eq!(start.elapsed().as_secs(), 20);
+    }
 
     fn domain_config(target: &str, probe: &str) -> Config {
         let mut cfg = Config::init().expect("config init");

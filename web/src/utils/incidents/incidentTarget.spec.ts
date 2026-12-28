@@ -68,6 +68,7 @@ describe("incidentTarget", () => {
     expect(
       incidentTarget({ autoobserve_finding: "x", stream_type: "logs", stream_name: "nginx" }),
     ).toEqual({ kind: "other", key: "stream_name", name: "nginx" });
+    expect(incidentTarget({ autoobserve_finding: "x", autoobserve_entity: "e1" })).toBeNull();
   });
 
   it("skips blank and unknown values", () => {

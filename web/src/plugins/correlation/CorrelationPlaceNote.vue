@@ -24,6 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </button>
         </template>
         <div ref="menu" class="flex w-62 max-w-full flex-col" data-test="correlation-place-menu">
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only listens to keys bubbling from the controls inside, which hold the focus -->
           <div
             v-if="scope.places.length > SEARCH_FROM"
             class="px-1 pb-1"

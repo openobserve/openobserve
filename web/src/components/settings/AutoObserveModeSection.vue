@@ -326,9 +326,10 @@ import {
 } from "@/services/autoobserve.queries";
 import analytics from "@/services/product_analytics";
 import { slackInstallationsQuery } from "@/services/slack.queries";
-import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatClockTime, formatOrgDay, orgTimeZone } from "@/utils/formatters";
 import { readSlackOrgConfig } from "@/utils/slackSettings";
+import { MODE_COPY } from "@/components/autoobserve/modeCopy";
 
 const props = defineProps<{
   /** The mode part of the page's last save failed with this; the edit stays unsaved. */
@@ -336,24 +337,6 @@ const props = defineProps<{
 }>();
 
 const MODES: readonly AutoObserveMode[] = ["advise", "ask", "auto", "full"];
-const MODE_COPY: Record<AutoObserveMode, { label: I18nKey; sentence: I18nKey }> = {
-  advise: {
-    label: "settings.autoobserveMode.modes.advise.label",
-    sentence: "settings.autoobserveMode.modes.advise.sentence",
-  },
-  ask: {
-    label: "settings.autoobserveMode.modes.ask.label",
-    sentence: "settings.autoobserveMode.modes.ask.sentence",
-  },
-  auto: {
-    label: "settings.autoobserveMode.modes.auto.label",
-    sentence: "settings.autoobserveMode.modes.auto.sentence",
-  },
-  full: {
-    label: "settings.autoobserveMode.modes.full.label",
-    sentence: "settings.autoobserveMode.modes.full.sentence",
-  },
-};
 const SKELETON_WIDTHS = ["w-3/5", "w-2/5", "w-1/2", "w-1/2", "w-1/3"];
 const REASON_MAX = 500;
 

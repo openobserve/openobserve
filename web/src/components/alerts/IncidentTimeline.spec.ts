@@ -61,12 +61,6 @@ describe("IncidentTimeline - rendering", () => {
     (incidentsService.getEvents as any).mockResolvedValue({ data: { events: [] } });
   });
 
-  it("renders without errors", async () => {
-    const w = await mountComp();
-    await flushPromises();
-    expect(w.exists()).toBe(true);
-  });
-
   it("shows empty state when no events", async () => {
     const w = await mountComp();
     await flushPromises();

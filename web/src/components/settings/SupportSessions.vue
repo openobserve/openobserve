@@ -53,6 +53,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :description="
           listed ? t('supportSessions.open.descEveryone') : t('supportSessions.open.descOwn')
         "
+        data-field="open_requests"
         data-test="support-sessions-open"
       >
         <template #title-suffix>
@@ -72,6 +73,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
         <OTable
           :frame="false"
+          horizontal-scroll
           :data="openRows"
           :columns="openColumns"
           row-key="id"
@@ -178,6 +180,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :description="
           listed ? t('supportSessions.closed.descEveryone') : t('supportSessions.closed.descOwn')
         "
+        data-field="closed_requests"
         data-test="support-sessions-closed"
       >
         <template #title-suffix>
@@ -203,6 +206,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
         <OTable
           :frame="false"
+          horizontal-scroll
           :data="closedRows"
           :columns="closedColumns"
           row-key="id"
@@ -464,7 +468,7 @@ const sharedColumns = computed<OTableColumnDef<any>[]>(() => [
           id: "email",
           header: t("supportSessions.column.requestedBy"),
           accessorKey: "email",
-          size: 240,
+          size: 200,
         },
       ]
     : []),
@@ -472,12 +476,14 @@ const sharedColumns = computed<OTableColumnDef<any>[]>(() => [
     id: "org",
     header: t("supportSessions.column.organization"),
     accessorKey: "org",
-    size: listed.value ? 176 : 236,
+    size: listed.value ? 150 : 236,
   },
   {
     id: "reason",
     header: t("supportSessions.column.reason"),
     accessorKey: "reason",
+    size: 96,
+    minSize: 96,
     meta: { autoWidth: true, fillRemaining: true },
   },
 ]);
@@ -485,6 +491,7 @@ const actionColumn = (size: number): OTableColumnDef<any> => ({
   id: "action",
   header: raw(""),
   size,
+  pinned: "right",
   meta: { align: "right" },
 });
 
@@ -495,9 +502,9 @@ const openColumns = computed<OTableColumnDef<SupportRequest>[]>(() => [
     id: "time",
     header: t("supportSessions.column.time"),
     accessorKey: "expires_at",
-    size: listed.value ? 220 : 236,
+    size: listed.value ? 216 : 236,
   },
-  actionColumn(listed.value ? 110 : 140),
+  actionColumn(listed.value ? 104 : 140),
 ]);
 
 const closedColumns = computed<OTableColumnDef<ClosedRequest>[]>(() => [

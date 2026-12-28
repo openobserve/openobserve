@@ -163,6 +163,14 @@ describe("useKioskRefresh", () => {
     expect(api.health.value).toEqual({ level: "warn", kind: "failing", count: 1 });
   });
 
+  it("counts a panel whose other queries drew as failing, never as an outage", async () => {
+    await setup();
+    api.registry.register("a");
+    api.registry.report("a", { message: "502 Bad Gateway", partial: true });
+    await finishLoad();
+    expect(api.health.value).toEqual({ level: "warn", kind: "failing", count: 1 });
+  });
+
   it("marks the screen stale when nothing succeeded for twice the interval", async () => {
     await setup();
     await finishLoad();

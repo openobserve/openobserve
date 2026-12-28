@@ -78,6 +78,12 @@ export function useIncidentListFilters() {
     void store.dispatch("incidents/setIncidents", saved);
   };
 
+  /** Without the nonce of a Command K pick, which has done its work once the filters are read. */
+  const ownQuery = () => {
+    const { palette_intent: _intent, ...query } = route.query;
+    return withListQuery(query, state.value);
+  };
+
   const signatureOf = (query: LocationQuery) => listSignature(parseListQuery(query));
 
   const writeUrl = async () => {
@@ -85,7 +91,7 @@ export function useIncidentListFilters() {
     const signature = listSignature(state.value);
     ownWrites.set(signature, (ownWrites.get(signature) ?? 0) + 1);
     try {
-      await router.replace({ query: withListQuery(route.query, state.value) });
+      await router.replace({ query: ownQuery() });
     } finally {
       const left = (ownWrites.get(signature) ?? 1) - 1;
       if (left) ownWrites.set(signature, left);
@@ -151,7 +157,11 @@ export function useIncidentListFilters() {
     (query) => {
       if (!active || route.name !== listRoute) return;
       const signature = signatureOf(query);
-      if (ownWrites.has(signature) || signature === listSignature(state.value)) return;
+      const picked = query.palette_intent !== undefined;
+      if (ownWrites.has(signature) || signature === listSignature(state.value)) {
+        if (picked) void writeUrl();
+        return;
+      }
       if (!hasListParams(query)) {
         void writeUrl();
         return;
@@ -159,6 +169,7 @@ export function useIncidentListFilters() {
       state.value = parseListQuery(query);
       page.value = 1;
       save();
+      if (picked) void writeUrl();
     },
     { flush: "sync" },
   );

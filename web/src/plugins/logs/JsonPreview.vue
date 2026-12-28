@@ -1,6 +1,6 @@
 <template>
   <div>
-    <div class="copy-log-btn flex justify-start px-3 pb-1">
+    <div class="copy-log-btn flex justify-start px-3 pb-1 max-md:flex-wrap">
       <AppTabs
         v-if="filteredTabs.length"
         class="border-card-glass-border rounded-default me-2 mb-1.5 h-fit overflow-hidden border-s border-e border-t border-solid"
@@ -231,16 +231,18 @@
           zIndex: 9999,
         }"
       >
-        <div
-          class="hover:bg-dropdown-item-hover-bg flex cursor-pointer items-center px-3 py-1.5 [transition:background-color_0.2s]"
+        <button
+          type="button"
+          class="hover:bg-dropdown-item-hover-bg focus-visible:ring-accent flex w-full cursor-pointer items-center px-3 py-1.5 [transition:background-color_0.2s] focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
           data-test="logs-json-preview-copy-selection-btn"
           @click="copySelectedText"
         >
           <OIcon name="content-copy" size="sm" class="me-2" />
           {{ t("logs.jsonPreview.copy") }}
-        </div>
-        <div
-          class="hover:bg-dropdown-item-hover-bg flex cursor-pointer items-center px-3 py-1.5 [transition:background-color_0.2s]"
+        </button>
+        <button
+          type="button"
+          class="hover:bg-dropdown-item-hover-bg focus-visible:ring-accent flex w-full cursor-pointer items-center px-3 py-1.5 [transition:background-color_0.2s] focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
           data-test="ai-entry-regex-field-ask-menu"
           @click="handoffSelection()"
         >
@@ -251,7 +253,7 @@
             alt=""
           />
           {{ t("logs.jsonPreview.createRegexPattern") }}
-        </div>
+        </button>
       </div>
     </div>
   </div>
@@ -418,14 +420,11 @@ export default {
     const { isDark } = useTheme();
     const activeTab = ref("flattened");
 
-    const streamSearchValue = ref<string>("");
-
     const router = useRouter();
 
     const queryEditorRef = ref<any>();
 
     const previewId = ref("");
-    const schemaToBeSearch = ref({});
     const dropdownOpenMap = reactive<Record<string, boolean>>({});
 
     const unflattendData: any = ref("");
@@ -525,9 +524,6 @@ export default {
     const showViewRelatedBtn = ref(false);
     const correlationAccess = computed(() =>
       checkFeatureAccess("correlation", buildFeatureGateContext(store.state.zoConfig)),
-    );
-    const aiAssistantAccess = computed(() =>
-      checkFeatureAccess("aiAssistant", buildFeatureGateContext(store.state.zoConfig)),
     );
     const regexPatternsAccess = computed(() =>
       checkFeatureAccess("regexPatterns", buildFeatureGateContext(store.state.zoConfig)),
@@ -916,7 +912,6 @@ export default {
       openCorrelation,
       filteredTracesStreamOptions,
       filterStreamFn,
-      streamSearchValue,
       activeTab,
       showViewTraceBtn,
       tracesLocked,
@@ -924,13 +919,11 @@ export default {
       showViewRelatedBtn,
       correlationLicense,
       correlationAccess,
-      aiAssistantAccess,
       regexPatternsAccess,
       queryEditorRef,
       previewId,
       loading,
       unflattendData,
-      schemaToBeSearch,
       filteredTabs,
       handleTabChange,
       isTracesStreamsLoading,

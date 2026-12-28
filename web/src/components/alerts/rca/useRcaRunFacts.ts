@@ -86,6 +86,13 @@ export function useRcaRunFacts(props: RcaAnalysisSource, threadView: RcaThreadVi
     return { code: "", reason: viewed.error_reason ?? "", details: null, trigger_type: null };
   });
 
+  // Only the latest run carries a failure class; an older picked run gets the generic reason.
+  const shownFailure = computed(() =>
+    props.viewedRun && props.viewedRun.run_id !== props.rca?.run_id
+      ? null
+      : (props.rca?.summary.failure ?? null),
+  );
+
   const cardRunId = computed(() => props.viewedRun?.run_id ?? props.rca?.run_id ?? "");
 
   /** The latest run is paused for an answer; a picked run never is. */
@@ -240,6 +247,7 @@ export function useRcaRunFacts(props: RcaAnalysisSource, threadView: RcaThreadVi
     findRun,
     cardState,
     cardError,
+    shownFailure,
     cardRunId,
     waitingInput,
     liveResumeStep,

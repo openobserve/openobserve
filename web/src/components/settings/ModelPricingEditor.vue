@@ -310,7 +310,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <!-- Key by INDEX to match the index-based field names — see the
                          price-row comment below for why a stable-id key breaks binding. -->
                     <div v-for="(win, winIdx) in tierWindows(tier)" :key="winIdx" class="py-0.5">
-                      <div class="flex flex-nowrap items-end gap-2">
+                      <div class="flex flex-nowrap items-end gap-2 max-md:flex-wrap">
                         <div class="w-35 shrink-0">
                           <OFormTime
                             :name="`tiers[${idx}].utc_windows[${winIdx}].start`"
@@ -431,6 +431,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="h-auto! gap-1.5! rounded-full! px-3.5! py-1.25! text-xs! font-medium!"
                       :data-test="`model-pricing-tier-template-btn-${idx}-${tpl.name.toLowerCase()}`"
                       @click="applyTemplate(idx, tpl.keys)"
+                      :aria-keyshortcuts="isTemplateActive(idx, tpl.keys) ? 'Delete' : undefined"
+                      @keydown.delete.prevent="
+                        isTemplateActive(idx, tpl.keys) && clearTemplate(idx, tpl.keys)
+                      "
                     >
                       <template #icon-left>
                         <span
@@ -439,6 +443,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         />
                       </template>
                       {{ tpl.name }}
+                      <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse target inside the button; Delete or Backspace on the focused button clears the template -->
                       <span
                         v-if="isTemplateActive(idx, tpl.keys)"
                         class="ms-0.5 text-sm leading-none opacity-75 hover:opacity-100"

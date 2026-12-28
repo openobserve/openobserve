@@ -173,7 +173,7 @@ import type { SelectModelValue, SelectOption } from "@/lib/forms/Select/OSelect.
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { IncidentAiFilter } from "@/services/incidents";
 import { incidentLabelsQuery } from "@/services/incidentInsights.queries";
-import { isOncallLinkKey } from "@/utils/incidents/findingDimensions";
+import { FINDING_ENTITY_DIMENSION, isOncallLinkKey } from "@/utils/incidents/findingDimensions";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { formatTimestampInTimezone } from "@/utils/date";
 import IncidentFilterTrigger from "./IncidentFilterTrigger.vue";
@@ -233,7 +233,9 @@ const labels = useQuery(() => ({
 }));
 const labelKeys = computed(() => labelsToKeys(props.state.labels));
 const labelOptions = computed<SelectOption[]>(() => {
-  const offered = (labels.data.value?.labels ?? []).filter(({ key }) => !isOncallLinkKey(key));
+  const offered = (labels.data.value?.labels ?? []).filter(
+    ({ key }) => !isOncallLinkKey(key) && key !== FINDING_ENTITY_DIMENSION,
+  );
   const listed = offered.map(({ key, value, count }) => ({
     label: raw(`${key}=${value}`),
     value: labelKey(key, value),

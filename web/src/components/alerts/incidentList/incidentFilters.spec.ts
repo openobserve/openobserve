@@ -73,9 +73,15 @@ describe("IncidentListFilterBar", () => {
     expect(values(wrapper, "incident-filter-label")).toEqual([labelKey("app", "api")]);
   });
 
-  it("does not offer the ids that link an incident to its on-call page", async () => {
+  it("does not offer the internal ids of an on-call page or a finding", async () => {
     labels.mockResolvedValue(
-      axiosReply({ labels: [{ key: "oncall_response_id", value: "r1", count: 1 }], cut: false }),
+      axiosReply({
+        labels: [
+          { key: "oncall_response_id", value: "r1", count: 1 },
+          { key: "autoobserve_entity", value: "e1", count: 1 },
+        ],
+        cut: false,
+      }),
     );
     const wrapper = mountBar({ view: "open" });
     select(wrapper, "incident-filter-label").vm.$emit("open");

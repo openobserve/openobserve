@@ -31,7 +31,7 @@ use tokio::time::Instant;
 
 use super::{
     plan::{TraceColumns, TraceListPlan},
-    response::TraceBatch,
+    response::{ListNotices, TraceBatch},
 };
 use crate::traces::{
     schema_compat,
@@ -92,16 +92,18 @@ impl TraceSearchContext {
         base_request: &Request,
         hits: Vec<json::Value>,
         range: (i64, i64),
-    ) -> Result<Vec<json::Value>, Error> {
+        notices: &mut ListNotices,
+    ) -> Result<(Vec<json::Value>, bool), Error> {
         let ids = sanitize_trace_ids(
             hits.iter()
                 .filter_map(|hit| hit.get("trace_id").and_then(json::Value::as_str)),
         );
         if ids.is_empty() {
-            return Ok(hits);
+            return Ok((hits, false));
         }
         let lookup_started = std::time::Instant::now();
         let indexed = self.index_ranges(&ids, range).await;
+        let mut is_partial = false;
         let lookup_took = lookup_started.elapsed();
         let scope = summary_scope(&ids, &indexed, range, plan.recompute_all());
         let summary_window = scope.as_ref().map(|(_, window)| *window);
@@ -113,8 +115,10 @@ impl TraceSearchContext {
                 let request =
                     plan.summary_request(&self.stream_name, base_request, &selected, window);
                 let summary_started = std::time::Instant::now();
-                let response = self.search(&request).await?;
+                let mut response = self.search(&request).await?;
+                notices.collect(&mut response);
                 summary_took = summary_started.elapsed();
+                is_partial = response.is_partial;
                 merge_summaries(hits, response.hits)
             }
             None => hits,
@@ -130,7 +134,7 @@ impl TraceSearchContext {
             indexed.len(),
             recomputed,
         );
-        Ok(hits)
+        Ok((hits, is_partial))
     }
 
     pub async fn fill_services(
@@ -139,12 +143,15 @@ impl TraceSearchContext {
         base_request: &Request,
         columns: &TraceColumns,
         range: (i64, i64),
+        notices: &mut ListNotices,
     ) -> Result<(), Error> {
         if batch.multi_service_ids.is_empty() {
             return Ok(());
         }
         let request = service_request(&self.stream_name, batch, base_request, columns, range);
-        let response = self.search(&request).await?;
+        let mut response = self.search(&request).await?;
+        batch.is_partial |= response.is_partial;
+        notices.collect(&mut response);
         batch.fill_services(response.hits);
         Ok(())
     }

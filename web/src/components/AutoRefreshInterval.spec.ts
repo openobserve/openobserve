@@ -63,11 +63,6 @@ describe("AutoRefreshInterval", () => {
     });
   };
 
-  it("should mount AutoRefreshInterval component", () => {
-    wrapper = createWrapper();
-    expect(wrapper).toBeTruthy();
-  });
-
   it("should have correct component name", () => {
     wrapper = createWrapper();
     expect(wrapper.vm.$options.name).toBe("AutoRefreshInterval");
@@ -77,11 +72,6 @@ describe("AutoRefreshInterval", () => {
     wrapper = createWrapper({ modelValue: 5, trigger: true });
     expect(wrapper.props("modelValue")).toBe(5);
     expect(wrapper.props("trigger")).toBe(true);
-  });
-
-  it("should render without errors", () => {
-    wrapper = createWrapper();
-    expect(wrapper.exists()).toBe(true);
   });
 
   it("should expose necessary properties from setup", () => {
@@ -463,12 +453,13 @@ describe("AutoRefreshInterval", () => {
       expect(icon()).toBe("update");
     });
 
-    it("labels the labelled trigger with its state for screen readers", async () => {
+    it("names the labelled trigger by its visible text", async () => {
       wrapper = createWrapper({ modelValue: 0 });
       const btn = () => wrapper.find('[data-test="logs-search-bar-refresh-interval-btn-dropdown"]');
-      expect(btn().attributes("aria-label")).toBe("Auto refresh off");
+      expect(btn().attributes("aria-label")).toBeUndefined();
+      expect(btn().text()).toBe("Auto: Off");
       await wrapper.setProps({ modelValue: 300 });
-      expect(btn().attributes("aria-label")).toBe("Auto refresh on, every 5m");
+      expect(btn().text()).toBe("Auto: 5m");
     });
 
     it("gives each interval button the long label while showing the short one", () => {

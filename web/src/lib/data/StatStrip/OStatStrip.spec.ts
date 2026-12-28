@@ -406,12 +406,18 @@ describe("OStatStrip filter chips (selectable)", () => {
     expect(badge(w, "Total")).not.toContain("bg-badge-primary-soft-bg");
   });
 
-  it("gives the default chip the accent only while it is active, when asked", () => {
-    const active = chip(mountChips({ accentDefault: true }), "Total");
-    expect(active.classes()).toEqual(
+  it("draws the active default chip with the accent when quietDefault is off", () => {
+    const w = mountChips({ quietDefault: false });
+    const total = chip(w, "Total");
+    expect(total.attributes("aria-pressed")).toBe("true");
+    expect(total.classes()).toEqual(
       expect.arrayContaining(["border-accent", "bg-surface-accent-hover"]),
     );
-    const other = chip(mountChips({ accentDefault: true, selectedKey: "active" }), "Total");
+    expect(badge(w, "Total")).toEqual(
+      expect.arrayContaining(["bg-badge-primary-soft-bg", "text-badge-primary-soft-text"]),
+    );
+    expect(chip(w, "Failed").classes()).toContain("border-border-default");
+    const other = chip(mountChips({ quietDefault: false, selectedKey: "active" }), "Total");
     expect(other.classes()).not.toContain("border-accent");
   });
 

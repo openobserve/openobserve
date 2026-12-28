@@ -45,10 +45,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :to="serviceRoute(service.key)"
                 class="text-accent hover:underline"
                 data-test="incident-overview-service-link"
-                ><ServiceNameLabel :service-key="service.key" :display-name="service.display"
+                ><ServiceNameLabel
+                  class="max-w-full"
+                  :service-key="service.key"
+                  :display-name="service.display"
               /></router-link>
               <ServiceNameLabel
                 v-else
+                class="max-w-full"
                 :service-key="service.key"
                 :display-name="service.display"
               /><template v-if="index < shownServices.length - 1">,</template>
@@ -79,10 +83,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :to="serviceRoute(service.key)"
                     class="text-accent hover:underline"
                     data-test="incident-overview-service-link"
-                    ><ServiceNameLabel :service-key="service.key" :display-name="service.display"
+                    ><ServiceNameLabel
+                      class="max-w-full"
+                      :service-key="service.key"
+                      :display-name="service.display"
                   /></router-link>
                   <ServiceNameLabel
                     v-else
+                    class="max-w-full"
                     :service-key="service.key"
                     :display-name="service.display"
                   />

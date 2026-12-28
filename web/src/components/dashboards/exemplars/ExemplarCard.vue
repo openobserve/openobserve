@@ -71,6 +71,15 @@ const emit = defineEmits<{
 
 const { t } = useI18nTyped();
 
+// The card must not close under the keyboard when the pointer leaves it.
+const onMouseLeave = (event: MouseEvent) => {
+  if (!(event.currentTarget as HTMLElement).querySelector(":focus-visible")) emit("leave");
+};
+
+const onFocusOut = (event: FocusEvent) => {
+  if (!(event.currentTarget as HTMLElement).matches(":hover")) emit("leave");
+};
+
 const formattedValue = computed(() =>
   formatUnitValue(
     getUnitValue(props.marker.value, props.unit ?? "", props.unitCustom ?? "", props.decimals),
@@ -130,6 +139,7 @@ const position = computed(() => {
 
 <template>
   <Teleport to="body">
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- pointer and focus only keep the card open; the buttons inside carry the actions -->
     <div
       class="o2-exemplar-card rounded-surface bg-surface-overlay border-border-subtle fixed z-9999999 flex w-80 max-w-[min(20rem,calc(100vw-1.5rem))] flex-col gap-2 overflow-x-hidden overflow-y-auto border p-3 shadow-md"
       :style="position"
@@ -138,7 +148,9 @@ const position = computed(() => {
       data-test="dashboard-panel-exemplar-tooltip"
       :data-trace-state="verdict.state"
       @mouseenter="emit('enter')"
-      @mouseleave="emit('leave')"
+      @mouseleave="onMouseLeave"
+      @focusin="emit('enter')"
+      @focusout="onFocusOut"
     >
       <div class="text-text-secondary text-2xs">{{ t("dashboard.exemplars.cardTitle") }}</div>
       <div

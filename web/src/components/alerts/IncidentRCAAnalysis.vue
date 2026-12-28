@@ -103,7 +103,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             'overflow-hidden',
             !hideThread &&
               !showsReport &&
-              'max-lg:overflow-auto lg:grid lg:grid-cols-[minmax(0,1fr)_25rem]',
+              'max-lg:overflow-auto lg:grid lg:grid-cols-[minmax(0,1fr)_25rem] lg:@max-2xl/page:flex lg:@max-2xl/page:overflow-auto',
           ]
         : 'gap-4 overflow-auto'
     "
@@ -186,6 +186,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :inert="!!refusal"
               :failed="failedAnalyses"
               :timezone="timezone"
+              :failure="shownFailure"
               :retrying="triggering"
               :start-locked-reason="startLockedReason"
               @retry="$emit('trigger-rca', { buildOnPrevious: false })"
@@ -218,6 +219,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :failed-mode="viewedRun?.mode ?? threadView.currentRun?.mode ?? null"
             :has-earlier-report="hasEarlierReport"
             :error="cardError"
+            :failure="shownFailure"
             :verdict-details="ownVerdict"
             :report-text="ownReport"
             :firing-scope="firingScope"
@@ -546,6 +548,7 @@ const facts = useRcaRunFacts(props, threadView);
 const {
   cardState,
   cardError,
+  shownFailure,
   cardRunId,
   waitingInput,
   liveResumeStep,

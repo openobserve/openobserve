@@ -359,6 +359,10 @@ export default defineComponent({
       type: Array as PropType<string[]>,
       default: () => [],
     },
+    queryFailures: {
+      type: Array as PropType<string[]>,
+      default: () => [],
+    },
     sparklineWarning: {
       type: String,
       default: "",
@@ -435,6 +439,7 @@ export default defineComponent({
           partialReasons: props.serverPartialReasons,
           interrupted: props.isPartialData && !props.isPanelLoading,
           functionErrors: props.functionErrors,
+          queryFailures: props.queryFailures,
           regionJoin: props.regionJoin,
           canEdit: props.canEdit && !props.viewOnly,
           canRefresh: props.canRefresh,

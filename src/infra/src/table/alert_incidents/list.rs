@@ -889,13 +889,13 @@ mod tests {
         let postgres = clause(DbBackend::Postgres, &filter);
         assert_eq!(
             postgres,
-            r#"(LOWER("title") LIKE LOWER(E'%100\\%\\_%') ESCAPE E'\\' OR "id" = '100%_' OR EXISTS(SELECT 1 FROM "alert_incident_alerts" WHERE "alert_incident_alerts"."incident_id" = "id" AND LOWER("alert_incident_alerts"."alert_name") LIKE LOWER(E'%100\\%\\_%') ESCAPE E'\\') OR LOWER(CAST("group_values" AS text)) LIKE LOWER(E'%100\\%\\_%') ESCAPE E'\\')"#
+            r#"(LOWER("title") LIKE LOWER(E'%100\\%\\_%') ESCAPE E'\\' OR "id" = CAST('100%_' AS bpchar) OR EXISTS(SELECT 1 FROM "alert_incident_alerts" WHERE "alert_incident_alerts"."incident_id" = "id" AND LOWER("alert_incident_alerts"."alert_name") LIKE LOWER(E'%100\\%\\_%') ESCAPE E'\\') OR LOWER(CAST("group_values" AS text)) LIKE LOWER(E'%100\\%\\_%') ESCAPE E'\\')"#
         );
         // Printing a statement misreads SQLite's one-backslash escape, so its parts are compared.
         let sqlite = filtered(DbBackend::Sqlite, &filter);
         assert!(
             sqlite.sql.ends_with(
-                r#"AND (LOWER("alert_incidents"."title") LIKE LOWER(?) ESCAPE '\' OR "alert_incidents"."id" = ? OR EXISTS(SELECT ? FROM "alert_incident_alerts" WHERE "alert_incident_alerts"."incident_id" = "alert_incidents"."id" AND LOWER("alert_incident_alerts"."alert_name") LIKE LOWER(?) ESCAPE '\') OR LOWER(CAST("alert_incidents"."group_values" AS text)) LIKE LOWER(?) ESCAPE '\')"#
+                r#"AND (LOWER("alert_incidents"."title") LIKE LOWER(?) ESCAPE '\' OR "alert_incidents"."id" = CAST(? AS bpchar) OR EXISTS(SELECT ? FROM "alert_incident_alerts" WHERE "alert_incident_alerts"."incident_id" = "alert_incidents"."id" AND LOWER("alert_incident_alerts"."alert_name") LIKE LOWER(?) ESCAPE '\') OR LOWER(CAST("alert_incidents"."group_values" AS text)) LIKE LOWER(?) ESCAPE '\')"#
             ),
             "{}",
             sqlite.sql

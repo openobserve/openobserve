@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
-  <div class="px-page-edge relative min-h-0 flex-1 overflow-y-auto pb-6">
+  <div class="px-page-edge relative min-h-0 flex-1 overflow-y-auto pb-6 wrap-anywhere">
     <IncidentActivityFilters
       v-model:shown="shown"
       v-model:newest-first="newestFirst"

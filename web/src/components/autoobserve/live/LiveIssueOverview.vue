@@ -28,8 +28,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         variant="default-soft"
         shape="rounded"
         size="sm"
-        :label="raw(name)"
-      />
+        class="max-w-full"
+      >
+        <OTruncatedText>{{ raw(name) }}</OTruncatedText>
+      </OTag>
       <OTag
         v-if="chips.more"
         variant="default-soft"
@@ -64,7 +66,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             }}</OText>
           </OCardSection>
           <OCardSection role="body" dense class="flex flex-col gap-3">
-            <p class="text-text-body text-sm" data-test="autoobserve-live-issue-why">{{ why }}</p>
+            <p class="text-text-body text-sm wrap-anywhere" data-test="autoobserve-live-issue-why">
+              {{ why }}
+            </p>
             <p
               v-if="!headline && causeNote && !flags.context"
               class="text-text-secondary -mt-2 text-xs"
@@ -109,12 +113,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               class="bg-surface-subtle rounded-surface flex flex-col gap-1.5 p-3"
             >
               <span class="text-text-body text-xs font-medium">{{ check.title }}</span>
-              <p class="text-text-heading text-sm" data-test="autoobserve-live-issue-likely">
+              <p
+                class="text-text-heading text-sm wrap-anywhere"
+                data-test="autoobserve-live-issue-likely"
+              >
                 {{ check.text }}
               </p>
             </div>
             <AoConfidenceMeter v-if="band && !stepSlot" :band="band" :reason="bandReason" />
             <IssueSignal
+              v-if="!service"
               :stream="streams[0] ?? null"
               :anchor-us="item.finding.first_seen_at"
               :end-us="issueEndUs(item)"
@@ -124,8 +132,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="autoobserve-issue-chart"
             />
             <p
-              v-if="streams.length > 1"
-              class="text-text-secondary text-xs"
+              v-if="!service && streams.length > 1"
+              class="text-text-secondary text-xs wrap-anywhere"
               data-test="autoobserve-issue-chart-note"
             >
               {{
@@ -218,7 +226,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OButton>
           </OCardSection>
         </OCard>
-        <OCard variant="glass" data-test="autoobserve-issue-blast">
+        <OCard v-if="!service" variant="glass" data-test="autoobserve-issue-blast">
           <OCardSection role="header" dense>
             <OIcon name="hub" size="sm" class="text-text-secondary" />
             <OText variant="panel-title">{{ t("autoobserve.drawer.blastRadius") }}</OText>
@@ -234,10 +242,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :variant="s.recoveredUs === null ? 'error-soft' : 'default-soft'"
                 shape="rounded"
                 size="sm"
+                class="max-w-full"
                 :title="s.recoveredUs === null ? stillOut : backText"
-                :label="raw(s.name)"
                 data-test="autoobserve-live-issue-blast-stream"
-              />
+              >
+                <OTruncatedText>{{ raw(s.name) }}</OTruncatedText>
+              </OTag>
               <span v-if="blast.more" class="text-text-secondary self-center text-xs">{{
                 blast.more
               }}</span>
@@ -262,15 +272,17 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTimeline from "@/lib/data/Timeline/OTimeline.vue";
 import OTimelineItem from "@/lib/data/Timeline/OTimelineItem.vue";
 import type { AutoObserveIncidentItem } from "@/services/autoobserve";
 import type { RcaBand } from "@/services/incidents";
-import { pagedFindingCopy } from "../insight/kindCopy";
+import { SERVICE_ERRORS_KIND, pagedFindingCopy } from "../insight/kindCopy";
 import AoConfidenceMeter from "./AoConfidenceMeter.vue";
 import CauseList from "./CauseList.vue";
 import NextStepLine from "./NextStepLine.vue";
 import { BLOCK_HEIGHT, securityBadge } from "./causeCopy";
+import { pageOutcomeCopy } from "./incidentsCopy";
 import IssueCheckSlot from "./IssueCheckSlot.vue";
 import IssueSignal from "./IssueSignal.vue";
 import { issueEndUs, type IssueStreamInfo, type IssueTimelineView } from "./issueModel";
@@ -331,6 +343,9 @@ const blast = computed(() => ({
   more: props.streams.length > BLAST_CHIPS ? more(props.streams.length - BLAST_CHIPS) : null,
 }));
 
+// The row chart and the blast radius read streams; a service finding is about its error rate.
+const service = computed(() => props.item.finding.kind === SERVICE_ERRORS_KIND);
+
 const flags = useContextFlags();
 
 const context = computed(() => (flags.value.context ? issueContextOf(props.item) : null));
@@ -372,12 +387,7 @@ const notice = computed<{
       routing: false,
     };
   const tone: NoticeTone = page.tone === "pending" ? "neutral" : page.tone;
-  const title =
-    props.item.page?.outcome === "unrouted"
-      ? t("autoobserve.issueLive.page.unrouted")
-      : props.item.page?.outcome === "failed"
-        ? t("autoobserve.issueLive.page.failed")
-        : t("autoobserve.drawer.notification");
+  const title = pageOutcomeCopy(t, props.item.page)?.title ?? t("autoobserve.drawer.notification");
   return { title, text: page.text, tone, icon: "send", routing: page.routing };
 });
 </script>

@@ -47,12 +47,6 @@ describe("SyntaxGuide.vue", () => {
     vi.clearAllMocks();
   });
 
-  // Test 1: Component mounts successfully
-  it("should mount successfully", () => {
-    wrapper = createWrapper();
-    expect(wrapper.exists()).toBe(true);
-  });
-
   // Test 2: Component has correct name
   it("should have correct component name", () => {
     wrapper = createWrapper();

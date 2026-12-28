@@ -40,7 +40,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div class="flex items-center gap-1.5">
           <template v-if="hasStats">
             <span
-              class="text-3xs rounded-default text-text-secondary bg-surface-subtle px-1.5 py-0.5 font-medium"
+              class="text-3xs rounded-default text-text-secondary bg-surface-subtle px-1.5 py-0.5 font-medium max-lg:hidden"
             >
               {{ displayTimezone }}
             </span>
@@ -167,7 +167,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
               </div>
             </div>
-            <div class="flex min-h-0 w-full flex-1 gap-2">
+            <div class="flex min-h-0 w-full flex-1 gap-2 max-md:min-h-160">
               <!--  left section(includes tabs and schema settings) -->
               <div
                 class="rounded-default bg-surface-base border-border-default flex h-full min-h-0 w-full flex-col overflow-hidden border p-2"
@@ -227,17 +227,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       data-test="schema-log-stream-mapping-title-text"
                     >
                       <div v-if="indexData.defaultFts" class="mt-3 font-normal">
-                        <label
-                          class="bg-banner-warning-bg rounded-default border-banner-warning-border text-banner-warning-text border px-4 py-1 font-semibold max-md:inline-block max-md:max-w-full"
+                        <span
+                          class="text-compact bg-banner-warning-bg rounded-default border-banner-warning-border text-banner-warning-text border px-4 py-1 font-semibold max-md:inline-block max-md:max-w-full"
                         >
                           {{ t("logStream.mapping") }}
-                          {{ t("logStream.defaultFtsKeysUsed") }}</label
+                          {{ t("logStream.defaultFtsKeysUsed") }}</span
                         >
                       </div>
                     </div>
-                    <div class="flex w-full items-center justify-between py-2">
-                      <div class="flex items-center">
-                        <div class="app-tabs-container">
+                    <div
+                      class="flex w-full items-center justify-between py-2 max-lg:flex-wrap max-lg:gap-2"
+                    >
+                      <div class="flex max-w-full items-center">
+                        <div class="app-tabs-container min-w-0">
                           <OToggleGroup
                             v-if="isSchemaUDSEnabled"
                             data-test="schema-fields-tabs"
@@ -282,12 +284,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         </div>
                       </div>
 
-                      <div class="flex items-center gap-2">
+                      <div class="flex items-center gap-2 max-lg:min-w-40 max-lg:flex-1">
                         <OSearchInput
                           data-test="schema-field-search-input"
                           v-model="filterField"
                           data-cy="schema-index-field-search-input"
-                          class="no-border o2-search-input ms-auto"
+                          class="no-border o2-search-input ms-auto max-lg:min-w-0 max-lg:flex-1"
                           :placeholder="t('logStream.searchFieldOrIndexType')"
                         />
                         <OButton
@@ -449,9 +451,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                               <OTooltip side="right" :content="sdrConflict(row)" />
                             </span>
                             <span
-                              class="text-brand-indigo cursor-pointer"
+                              class="focus-visible:ring-focus-ring-accent text-brand-indigo cursor-pointer focus-visible:ring-2 focus-visible:ring-inset"
                               :data-test="`schema-field-${row.name}-pattern-action`"
                               @click="openPatternAssociationDialog(row.name)"
+                              role="button"
+                              tabindex="0"
+                              @keydown.enter.stop.prevent="openPatternAssociationDialog(row.name)"
+                              @keydown.space.stop.prevent="openPatternAssociationDialog(row.name)"
                             >
                               {{
                                 patternAssociations[row.name]?.length
@@ -483,11 +489,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       >
                         <!-- Data Retention -->
                         <div v-if="showDataRetention" class="flex flex-col gap-1 p-3">
-                          <label class="text-compact text-text-heading font-[500]">
+                          <label
+                            for="stream-details-data-retention"
+                            class="text-compact text-text-heading font-[500]"
+                          >
                             {{ t("logStream.dataRetentionDaysLabel") }}
                           </label>
                           <OInput
                             data-test="stream-details-data-retention-input"
+                            id="stream-details-data-retention"
                             v-model="dataRetentionDays"
                             type="number"
                             min="1"
@@ -505,11 +515,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                         <!-- Max Query Range -->
                         <div class="flex flex-col gap-1 p-3">
-                          <label class="text-compact text-text-heading font-[500]">
+                          <label
+                            for="stream-details-max-query-range"
+                            class="text-compact text-text-heading font-[500]"
+                          >
                             {{ t("logStream.maxQueryRangeHoursLabel") }}
                           </label>
                           <OInput
                             data-test="stream-details-max-query-range-input"
+                            id="stream-details-max-query-range"
                             v-model="maxQueryRange"
                             type="number"
                             min="0"
@@ -521,11 +535,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                         <!-- Flatten Level -->
                         <div class="flex flex-col gap-1 p-3">
-                          <label class="text-compact text-text-heading font-[500]">
+                          <label
+                            for="stream-details-flatten-level"
+                            class="text-compact text-text-heading font-[500]"
+                          >
                             {{ t("logStream.flattenLevel") }}
                           </label>
                           <OInput
                             data-test="stream-details-flatten-level-input"
+                            id="stream-details-flatten-level"
                             v-model="flattenLevel"
                             type="number"
                             min="0"
@@ -743,9 +761,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
                   <div
                     v-if="indexData.schema.length > 0"
-                    class="flex items-center justify-between max-md:flex-wrap max-md:gap-y-1"
+                    class="flex items-center justify-between max-lg:flex-wrap max-lg:gap-y-1"
                   >
-                    <div class="flex items-center gap-2 max-md:flex-wrap">
+                    <div class="flex items-center gap-2 max-lg:flex-wrap">
                       <i18n-t
                         v-if="activeMainTab == 'schemaSettings'"
                         keypath="logStream.fieldsSelected"

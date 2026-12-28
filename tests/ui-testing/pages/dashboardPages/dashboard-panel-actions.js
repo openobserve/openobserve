@@ -1462,9 +1462,50 @@ export default class DashboardactionPage {
     return state;
   }
 
+  // A panel resize rebuilds the chart (new series model) at its root ~100 ms later, wiping a re-root clicked before it.
+  async waitForSettledSunburst(quietMs = 500, timeout = 20000) {
+    let lastKey = null;
+    let since = 0;
+    await expect
+      .poll(async () => {
+        const key = await this._withLiveCharts(this.chartRendererSelector, (findCharts, { scopeSel }) => {
+          const live = findCharts(scopeSel).find(({ chart }) => {
+            try {
+              return chart.getOption()?.series?.[0]?.type === "sunburst";
+            } catch {
+              return false;
+            }
+          });
+          if (!live) return null;
+          const { chart, host } = live;
+          if (chart.getWidth() !== host.clientWidth || chart.getHeight() !== host.clientHeight) return null;
+          const model = chart.getModel().getSeriesByIndex(0);
+          const data = model?.getData();
+          let drawn = false;
+          for (let i = 0; data && i < data.count() && !drawn; i++) drawn = !!data.getItemGraphicEl(i)?.parent;
+          if (!drawn) return null;
+          const ids = (window.__e2eSeriesModelIds ??= new WeakMap());
+          if (!ids.has(model)) ids.set(model, (window.__e2eSeriesModelSeq = (window.__e2eSeriesModelSeq ?? 0) + 1));
+          return `${ids.get(model)}@${host.clientWidth}x${host.clientHeight}`;
+        });
+        const now = Date.now();
+        if (key !== lastKey) {
+          lastKey = key;
+          since = now;
+        }
+        return key !== null && now - since >= quietMs;
+      }, {
+        timeout,
+        intervals: [100],
+        message: `sunburst never stayed drawn, at its box size and without a rebuild, for ${quietMs} ms`,
+      })
+      .toBe(true);
+    return this.getSunburstState();
+  }
+
   // The largest slice is the easiest real click target; ring 1 is the innermost ring.
   async clickLargestSunburstSlice(ringDepth = 1) {
-    const state = await this.waitForSunburst();
+    const state = await this.waitForSettledSunburst();
     const ring = state.slices.filter((slice) => slice.depth === ringDepth);
     if (!ring.length) throw new Error(`No sunburst slice drawn on ring ${ringDepth}`);
     const slice = ring.reduce((a, b) => (b.value > a.value ? b : a));

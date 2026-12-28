@@ -279,7 +279,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-model="activeTabModel"
         dense
         align="left"
-        class="min-w-0 shrink-0"
+        class="max-w-full min-w-0 shrink-0"
         data-test="trace-details-sidebar-tabs"
       >
         <!-- LLM Preview Tab (conditional - shown first for LLM traces) -->
@@ -610,6 +610,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <template #field-dropdown="{ field, value: fieldValue }">
                 <ul class="m-0 flex list-none flex-col p-0">
+                  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the button inside is the keyboard control and its click bubbles here -->
                   <li
                     v-for="action in filterActions"
                     :key="action.operator"
@@ -669,6 +670,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <AttributeValueCell :field="row.field" :value="row.value">
                   <template #dropdown="{ field, value: fieldValue }">
                     <ul class="m-0 flex list-none flex-col p-0">
+                      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the button inside is the keyboard control and its click bubbles here -->
                       <li
                         v-for="action in filterActions"
                         :key="action.operator"
@@ -799,7 +801,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="trace-details-sidebar-no-events"
           />
         </OTabPanel>
-        <OTabPanel name="error" class="h-full">
+        <OTabPanel name="error" class="@container/error-tab h-full">
           <TraceErrorTab
             :span="span"
             :search-query="searchQuery"
@@ -996,17 +998,15 @@ import {
   unref,
 } from "vue";
 import { useStore } from "vuex";
-import useTheme from "@/composables/useTheme";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { valueErrorCause } from "@/lib/data/Value/valueErrorCause";
-import { formatTimeWithSuffix, convertTimeFromNsToUs, getImageURL } from "@/utils/zincutils";
+import { formatTimeWithSuffix, convertTimeFromNsToUs } from "@/utils/zincutils";
 import { buildSpanAiPayload } from "@/plugins/traces/utils/traceAiPayload";
 import useTraces from "@/composables/useTraces";
 import { useRouter } from "vue-router";
 import { useTraceNavigate } from "@/plugins/traces/composables/useTraceNavigation";
-import LogsHighLighting from "@/components/logs/LogsHighLighting.vue";
 import JsonPreview from "@/components/JsonPreview.vue";
 import CorrelatedLogsTable from "@/plugins/correlation/CorrelatedLogsTable.vue";
 import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
@@ -1033,10 +1033,8 @@ import {
   parseCostDetails,
   formatTokens,
   formatCost,
-  getObservationTypeColor,
   formatModelParameters,
 } from "@/utils/llmUtils";
-import { escapeHtml } from "@/utils/html";
 import EqualIcon from "@/components/icons/EqualIcon.vue";
 import NotEqualIcon from "@/components/icons/NotEqualIcon.vue";
 import AttributeValueCell from "@/components/AttributeValueCell.vue";
@@ -1219,7 +1217,6 @@ export default defineComponent({
     OTruncatedText,
     OCollapsible,
     OEmptyState,
-    LogsHighLighting,
     JsonPreview,
     LLMContentRenderer,
     OTable,
@@ -1237,10 +1234,7 @@ export default defineComponent({
     StepJudgeScores: defineAsyncComponent(
       () => import("@/enterprise/components/onlineEvals/StepJudgeScores.vue"),
     ),
-    EqualIcon,
-    NotEqualIcon,
     AttributeValueCell,
-    DeployedCode,
     DbSpanDetails,
     TraceErrorTab,
     OSpinner,
@@ -1385,9 +1379,6 @@ export default defineComponent({
       },
     });
 
-    const navigateToError = () => {
-      activeTabModel.value = "error";
-    };
     const tags: Ref<{ [key: string]: string }> = ref({});
 
     // Ref for fullscreen container (parent container with both Input and Output)
@@ -1402,63 +1393,9 @@ export default defineComponent({
       emit("close");
     };
 
-    const pagination: any = ref({
-      rowsPerPage: 0,
-    });
     const { buildQueryDetails, navigateToLogs, navigateToCorrelatedLogs, searchObj } = useTraces();
     const router = useRouter();
     const navigate = useTraceNavigate();
-
-    const highlightTextMatch = (text: string, query: string): string => {
-      if (!query) return escapeHtml(text);
-      try {
-        // Escape special regex characters
-        const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const regex = new RegExp(`(${escapedQuery})`, "gi");
-        return escapeHtml(text).replace(
-          regex,
-          (match) => `<span class="trace-sidebar-highlight">${match}</span>`,
-        );
-      } catch (e) {
-        return escapeHtml(text);
-      }
-    };
-
-    // Emits class names only — the colours live in the style block below, driven
-    // by the registered --color-json-* tokens, so the output themes itself.
-    const highlightedJSON = (value: Record<string, unknown>) => {
-      const attrs = value;
-      const query = props.searchQuery;
-
-      const formatValue = (value: any): string => {
-        if (value === null) {
-          return `<span class="trace-json-null">${highlightTextMatch("null", query)}</span>`;
-        } else if (typeof value === "boolean") {
-          return `<span class="trace-json-boolean">${highlightTextMatch(String(value), query)}</span>`;
-        } else if (typeof value === "number") {
-          return `<span class="trace-json-number">${highlightTextMatch(String(value), query)}</span>`;
-        } else if (typeof value === "string") {
-          return `<span class="trace-json-string">"${highlightTextMatch(value, query)}"</span>`;
-        } else if (typeof value === "object") {
-          return `<span class="trace-json-object">"${highlightTextMatch(JSON.stringify(value), query)}"</span>`;
-        }
-        return highlightTextMatch(String(value), query);
-      };
-
-      const lines: string[] = [];
-      lines.push('<span class="trace-json-punct">{</span>');
-
-      const entries = Object.entries(attrs);
-      entries.forEach(([key, value], index) => {
-        const keyHtml = `<span class="trace-json-key">"${escapeHtml(key)}"</span>`;
-        const valueHtml = formatValue(value);
-        const comma = index < entries.length - 1 ? '<span class="trace-json-punct">,</span>' : "";
-        lines.push(`  ${keyHtml}<span class="trace-json-punct">:</span> ${valueHtml}${comma}`);
-      });
-
-      lines.push('<span class="trace-json-punct">}</span>');
-      return lines.join("\n");
-    };
 
     const store = useStore();
     const loadedOrg = useLoadedOrg(
@@ -1608,30 +1545,6 @@ export default defineComponent({
       },
     );
 
-    const tagColumns = [
-      {
-        name: "field",
-        label: t("traces.traceDetailsSidebar.field"),
-        field: "field",
-        align: "left" as const,
-        headerClasses: "text-left!",
-      },
-      {
-        name: "value",
-        label: t("traces.traceDetailsSidebar.value"),
-        field: "value",
-        align: "left" as const,
-        headerClasses: "text-left!",
-      },
-    ];
-
-    const getTagRows = computed(() => {
-      return Object.entries(tags.value).map(([key, value]) => ({
-        field: key,
-        value: typeof value === "string" ? value : JSON.stringify(value),
-      }));
-    });
-
     const getDuration = computed(() => formatTimeWithSuffix(props.span.duration));
 
     const getTTFT = computed(() => {
@@ -1650,9 +1563,6 @@ export default defineComponent({
     onBeforeMount(() => {
       spanDetails.value = getFormattedSpanDetails();
     });
-
-    // Get current theme via the sanctioned dark-mode seam
-    const { isDark: isDarkMode } = useTheme();
 
     // Check if View Logs button should be disabled
     // Busy is shown by the button itself; the native disabled attribute would drop its focus.
@@ -1686,30 +1596,6 @@ export default defineComponent({
       // Default enabled state
       return t("traces.viewLogs");
     });
-
-    const eventColumns = ref([
-      {
-        name: "@timestamp",
-        field: "@timestamp",
-        prop: (row: any) =>
-          timestampToTimezoneDate(
-            row[store.state.zoConfig.timestamp_column] / 1000000,
-            store.state.timezone,
-            HUMAN_TZ_FORMAT,
-          ),
-        label: t("traces.traceDetailsSidebar.timestamp"),
-        align: "left" as const,
-        sortable: true,
-      },
-      {
-        name: "source",
-        field: "source",
-        prop: (row: any) => JSON.stringify(row),
-        label: "source",
-        align: "left" as const,
-        sortable: true,
-      },
-    ]);
 
     const eventsWrap = ref(false);
 
@@ -2020,7 +1906,7 @@ export default defineComponent({
         : "none";
       if (spanKey(props.span) !== clickedSpan) return;
       if (outcome === "none") {
-        logsNotice.value = { failed: false, text: t("traces.noLogStreamForTrace") };
+        logsNotice.value = { failed: false, text: t("traces.noCorrelatedLogsFound") };
       } else if (typeof outcome === "object") {
         const cause = valueErrorCause(t, outcome.error);
         logsNotice.value = {
@@ -2477,15 +2363,6 @@ export default defineComponent({
     const copySpanId = () => {
       copyToClipboard(props.span?.span_id || "", t, {
         successMessage: t("traces.traceDetailsSidebar.spanIdCopied"),
-      });
-    };
-
-    const copyAttributesToClipboard = () => {
-      const attributes = props.span?.attributes || {};
-      const attributesText = JSON.stringify(attributes, null, 2);
-
-      copyToClipboard(attributesText, t, {
-        successMessage: t("traces.traceDetailsSidebar.attributesCopied"),
       });
     };
 
@@ -3046,7 +2923,6 @@ export default defineComponent({
     return {
       t,
       raw,
-      correlationAccess,
       correlationLicenseLocked,
       correlationLockedReason,
       correlationTabLocked,
@@ -3059,15 +2935,12 @@ export default defineComponent({
       spanIssues,
       filterActions,
       closeSidebar,
-      eventColumns,
       eventsWrap,
       eventsTableColumns,
       eventsRowsWithKey,
       eventsTableRef,
       focusEvent,
       expandedEventIds,
-      spanEventMarkers,
-      eventMarkerLabel,
       onEventMarkerClick,
       eventTimelineRef,
       onEventTimelineResize,
@@ -3075,22 +2948,16 @@ export default defineComponent({
       clusterLabel,
       clusterAriaLabel,
       SEVERITY_MARKER_CLASS,
-      pagination,
       spanDetails,
-      store,
-      tags,
       hasExceptionEvents,
       hasSpanError,
       spanDoor,
       spanHttpResendCount,
-      navigateToError,
       getDuration,
-      operationPercentile,
       headerFacts,
       askAiAboutSpan,
       spanProfileMatch,
       viewSpanProfile,
-      getTTFT,
       viewSpanLogs,
       evaluateSpan,
       addSpanToDataset,
@@ -3101,21 +2968,15 @@ export default defineComponent({
       spanSourceStream,
       getStartTime,
       copySpanId,
-      copyAttributesToClipboard,
-      openReferenceTrace,
       spanLinks,
       linkTableColumns,
       linkRows,
       openLinkRow,
-      getTagRows,
-      tagColumns,
       getFilterValue,
       attributesForDisplay,
       attributesViewMode,
       attributesTableColumns,
       attributesTableRows,
-      highlightTextMatch,
-      highlightedJSON,
       // Correlation
       correlationLoading,
       correlationError,
@@ -3145,7 +3006,6 @@ export default defineComponent({
       llmMetrics,
       copyContent,
       formatModelParams,
-      getObservationTypeColor,
       hasContent,
       sysInstrOpen,
       modelParamsOpen,
@@ -3153,7 +3013,6 @@ export default defineComponent({
       ioContainerRef,
       isFullscreen,
       toggleFullscreen,
-      isDarkMode,
       isViewLogsDisabled,
       viewLogsTooltipContent,
       logsLocked,
@@ -3163,7 +3022,6 @@ export default defineComponent({
       viewLogsSpinner,
       logsNotice,
       openLogsTab,
-      getImageURL,
       copyContentToClipboard,
     };
   },
@@ -3174,43 +3032,6 @@ export default defineComponent({
 /* keep(complex-state): Deliberate CSS — generated content the template can't class up,
    child-component internals reached with :deep(), :fullscreen chains, and
    scrollbar rails. */
-
-/* generated-content — highlightedJSON()/highlightTextMatch() build these spans
-   as HTML strings, so scoped classes can't reach them; colours come from the
-   registered --color-json-* tokens and flip with the theme on their own. */
-.trace-details-sidebar {
-  :deep(.trace-json-key) {
-    color: var(--color-json-key);
-  }
-
-  :deep(.trace-json-string) {
-    color: var(--color-json-string);
-  }
-
-  :deep(.trace-json-number) {
-    color: var(--color-json-number);
-  }
-
-  :deep(.trace-json-boolean) {
-    color: var(--color-json-boolean);
-  }
-
-  :deep(.trace-json-null) {
-    color: var(--color-json-null);
-  }
-
-  :deep(.trace-json-object) {
-    color: var(--color-json-object);
-  }
-
-  :deep(.trace-json-punct) {
-    color: var(--color-text-label);
-  }
-
-  :deep(.trace-sidebar-highlight) {
-    background-color: var(--color-table-highlight-bg);
-  }
-}
 
 /* .trace-detail-tab-table is also worn by TraceErrorTab.vue's table, which only
    ever renders inside this sidebar — anchoring under the root keeps both
@@ -3235,10 +3056,12 @@ export default defineComponent({
   th {
   }
 
-  th:first-child,
-  td:first-child {
-    width: 12.5rem;
-    min-width: 12.5rem;
+  @container error-tab (min-width: 40rem) {
+    th:first-child,
+    td:first-child {
+      width: 12.5rem;
+      min-width: 12.5rem;
+    }
   }
 
   th:nth-child(2),
@@ -3350,10 +3173,6 @@ export default defineComponent({
 }
 
 .traces-correlated-metrics-container {
-  :deep(.dimension-sidebar) {
-    padding-left: 0.25rem;
-  }
-
   :deep(.dimension-sidebar-search-container) {
     padding: 0.375rem 0.2rem !important;
   }
@@ -3361,9 +3180,5 @@ export default defineComponent({
 
 .traces-correlated-logs-container :deep(.logs-table-container .o2-scroll-container) {
   height: 100% !important;
-}
-
-.traces-events-table-container :deep(.table-container) {
-  border-radius: 0 !important;
 }
 </style>

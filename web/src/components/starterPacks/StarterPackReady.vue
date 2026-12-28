@@ -280,6 +280,7 @@ const scope = computed(() => (pack.clusterScoped ? packScope(t, props.clusters) 
         class="border-border-default rounded-default overflow-hidden border"
         :data-test="`starter-pack-view-group-${group.id}`"
       >
+        <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut for the expand button inside -->
         <div
           :class="[
             'flex items-center gap-3 px-3 py-2.5',

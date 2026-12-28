@@ -38,7 +38,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ t(view.label) }}
       </OToggleGroupItem>
     </OToggleGroup>
-    <span class="flex min-w-0 flex-1 max-md:min-w-40 md:min-w-48">
+    <span class="flex min-w-0 flex-1 max-md:min-w-32 md:min-w-40">
       <OSearchInput
         :model-value="state.q"
         class="w-full min-w-0"
@@ -63,7 +63,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :unavailable-reason="unsupported ? t(`${LIST}.unsupportedShort`) : undefined"
       :selected-keys="state.severity"
       default-key="total"
-      accent-default
+      :quiet-default="false"
       class="max-md:order-last"
       data-test="incident-list-summary"
       @update:selected-keys="chooseSeverity"

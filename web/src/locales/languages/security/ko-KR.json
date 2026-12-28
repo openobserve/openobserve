@@ -182,7 +182,6 @@
       "addSource": "스트림을 소스로 추가",
       "removeSource": "소스에서 제거",
       "autoSource": "자동 선택됨: {label}, {n}% 일치",
-      "nameSource": "이름이 보안 소스로 보여 선택됨",
       "autoTag": "자동",
       "suggested": "제안됨",
       "suggestedSource": "{label}처럼 보임 ({n}% 일치)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "타임라인과 심각도 분석은 빌더 필터를 따릅니다. 이 검색에 대한 결과를 보려면 빌더로 다시 전환하세요.",
       "noStreamTitle": "검색할 스트림이 없습니다",
       "noStreamHint": "보안 로그를 수집하여 헌팅을 시작하세요. 데이터가 도착하면 스트림이 여기에 표시됩니다.",
-      "showingOf": "최신 {total}개 이벤트 중 {shown}개 표시 중",
       "count": "{n}개 이벤트 | {n}개 이벤트",
       "hideTimeline": "타임라인 숨기기",
       "showTimeline": "타임라인 보기",
@@ -233,7 +231,6 @@
       "searchFailed": "검색 실패",
       "cancel": "취소",
       "cancelled": "검색 취소됨",
-      "latestCount": "최근 일치 이벤트 {n}개 | 최근 일치 이벤트 {n}개",
       "sql": "SQL",
       "invertFilter": "포함과 제외 간 전환",
       "timeColumnAlwaysShown": "항상 시간 열로 표시됩니다",
@@ -385,7 +382,6 @@
         "evaluation": "평가 소요 시간",
         "windowRange": "평가 기간",
         "group": "그룹",
-        "error": "오류",
         "evaluatedAt": "평가 시각"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "케이스",
       "subtitle": "판정으로 트리아지된 상관 발생",
       "eyebrow": "케이스",
-      "search": "제목, ID, 담당자 또는 엔터티로 이 페이지 필터링",
       "refresh": "새로 고침",
       "loadError": "케이스를 불러올 수 없습니다",
       "openError": "케이스를 열 수 없습니다",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "우선순위",
         "title": "케이스",
-        "entity": "엔터티",
         "status": "상태",
         "alerts": "알림",
         "assignee": "담당자",
@@ -639,7 +633,6 @@
         "loadFailed": "케이스 설정을 불러오지 못했습니다",
         "saveFailed": "케이스 설정을 저장하지 못했습니다",
         "wholeNumber": "정수를 입력하세요",
-        "range": "0부터 {max} 사이의 값을 입력하세요",
         "quietAfterHours": "다음 시간 후 “새 알림 없음” 표시",
         "quietAfterHoursHint": "케이스에 이 기간 동안 알림이 없으면 마지막 확인 시각이 “새 알림 없음 · N일”로 표시됩니다. 상태는 변경되지 않으며, 다음 알림이 오면 이 표시가 사라집니다.",
         "autoCloseLowPriorityDays": "다음 기간 후 알림이 없는 P3/P4 케이스 종료",
@@ -736,7 +729,6 @@
         "error": "유사 알림을 억제할 수 없습니다",
         "noEntity": "유사 항목 억제를 사용할 수 없습니다: 이 케이스에는 호스트, 사용자, 주소가 없습니다"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "무해로 종료하고 억제",
       "moreActions": "추가 작업",
       "noEvidence": "이 발생에 해당하는 이벤트를 찾지 못했습니다.",
@@ -1111,7 +1103,6 @@
         "hours": "{n}시간 전",
         "days": "{n}일 전"
       },
-      "firingsError": "발생 기록을 불러올 수 없습니다",
       "firingsErrorBanner": "발생 횟수를 사용할 수 없습니다: {reason}",
       "validation": {
         "positive": "1분 이상이어야 합니다",
@@ -1616,8 +1607,7 @@
       "stat": {
         "critical": "심각 위험",
         "high": "높은 위험",
-        "medium": "중간 위험",
-        "all": "분석된 사용자"
+        "medium": "중간 위험"
       },
       "signal": {
         "volume": "이벤트량 급증",
@@ -1673,7 +1663,6 @@
       "currentPartial": "현재 기간의 데이터가 일부만 반환되어 집계가 낮을 수 있습니다.",
       "limited": "{stream}: {window} 및 해당 {baseline} 기준선에 약 {rows}개 행이 있습니다. 마지막 {slice}와 기간 이전의 {slice}만 읽으므로 최초 발견, 신규 IP, 비정상 시간대 시그널은 평가되지 않으며, 해당 사용자의 볼륨 및 실패율 시그널도 평가되지 않습니다.",
       "limitedMany": "대형 소스 {n}개는 전체 {baseline} 기준선이 아니라 {window}의 마지막 {slice}와 그 이전 {slice}만 읽으므로, 해당 소스의 최초 발견, 신규 IP, 비정상 시간대 시그널은 평가되지 않으며, 해당 소스 사용자의 볼륨 및 실패율 시그널도 평가되지 않습니다: {streams}",
-      "provisional": "아직 소스를 읽는 중입니다. 모든 소스가 응답하면 최초 발견, 신규 IP, 비정상 시간대 시그널이 표시됩니다.",
       "limitedTag": "최근 {slice}",
       "limitedTagHint": "이 사용자의 일부 이벤트는 전체 기간에 비해 너무 큰 소스에서 오며, 해당 이벤트는 마지막 {slice}에서만 집계됩니다.",
       "excluded": "제외됨(두 기간 모두에서 데이터를 읽을 수 없음): {streams}.",
@@ -1860,7 +1849,6 @@
     },
     "sources": {
       "title": "데이터 소스",
-      "comingSoon": "OCSF 정규화 템플릿을 사용한 안내형 온보딩이 곧 제공됩니다. 그때까지는 보안 로그를 일반 스트림처럼 수집하세요. 이벤트 페이지에서 자동으로 식별하고 정규화합니다.",
       "subtitle": "수집 시 스트림을 정규화하려면 OCSF 팩을 연결하거나, 그대로 보안 소스로 포함하세요.",
       "colStream": "스트림",
       "colSourceType": "소스 유형",

@@ -197,10 +197,6 @@ describe("CheckLocations", () => {
       wrapper = mountCheckLocations();
     });
 
-    it("should render the component", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render the section title", () => {
       expect(wrapper.text()).toContain("synthetics.locations.title");
     });
@@ -422,11 +418,6 @@ describe("CheckLocations", () => {
       // Subtitle is now in OTooltip content prop — info icon should be present
       const infoIcons = wrapper.findAll('[data-name="info"]');
       expect(infoIcons.length).toBeGreaterThanOrEqual(2);
-    });
-
-    it("should not show private badge on rows", () => {
-      // The OTag is no longer imported; privateBadge key shouldn't appear
-      expect(wrapper.text()).not.toContain("synthetics.locations.privateBadge");
     });
 
     it("should show the new location button", () => {

@@ -299,11 +299,6 @@ describe("General", () => {
   });
 
   describe("Component mounting", () => {
-    it("should mount successfully", () => {
-      const wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("names the org in the Theme line by its listed name when the selection has no label", () => {
       const listed = mockStore.state.organizations;
       mockStore.state.organizations = [{ identifier: "test-org", name: "Test Org" } as any];

@@ -45,6 +45,7 @@ const NEVER_A_TARGET = new Set([
   ...SCOPES,
   "alert-id",
   "autoobserve-finding",
+  "autoobserve-entity",
   "stream-type",
   "severity",
   "env",

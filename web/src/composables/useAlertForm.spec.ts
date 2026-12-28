@@ -19,6 +19,7 @@ import {
   applyPromqlPrefill,
   canSeedSqlTab,
   defaultAlertValue,
+  newAlertMode,
   formForecastOf,
   promqlQueryStream,
   sqlTabSeed,
@@ -280,5 +281,19 @@ describe("promqlQueryStream", () => {
     ["sum(rate(http_server_duration_count[5m]))", "http_server_duration_count", "other_bucket"],
   ])("%s reads %j", (promql, stream, current = "") => {
     expect(promqlQueryStream(promql, [...streams, "d_sum", "d_count"], current)).toBe(stream);
+  });
+});
+
+describe("newAlertMode", () => {
+  it("opens a new alert as real time, composite or scheduled by the requested type", () => {
+    expect(newAlertMode("realTime", true)).toBe(true);
+    expect(newAlertMode("composite", true)).toBe("composite");
+    expect(newAlertMode("scheduled", true)).toBe(false);
+    expect(newAlertMode("all", true)).toBe(false);
+    expect(newAlertMode(undefined, true)).toBe(false);
+  });
+
+  it("falls back to scheduled for composite where the build offers no composite alerts", () => {
+    expect(newAlertMode("composite", false)).toBe(false);
   });
 });

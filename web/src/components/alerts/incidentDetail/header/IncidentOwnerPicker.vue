@@ -29,6 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTooltip :content="ownerTooltip" />
       </OButton>
     </template>
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only moves focus between the menu items inside, which are the keyboard targets -->
     <div
       class="flex w-72 max-w-[calc(100vw-1.5rem)] flex-col"
       data-test="incident-owner-menu"

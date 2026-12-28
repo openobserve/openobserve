@@ -15,8 +15,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <!-- One row at any width: the subtitle truncates first, then Ask drops to an icon, then the run
-       label truncates. -->
+  <!-- One row, except the incident page on phones, where the subtitle wraps below. When space runs
+       out the subtitle truncates first, then Ask drops to an icon, then the run label truncates. -->
   <div
     data-test="rca-analysis-bar"
     class="@container flex flex-nowrap items-center gap-2.5"
@@ -68,6 +68,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <span
       data-test="rca-analysis-subtitle"
       class="text-text-secondary min-w-0 flex-1 truncate text-xs"
+      :class="$slots['view-switch'] ? 'max-md:order-last max-md:basis-full' : ''"
     >
       {{ subtitle }}
     </span>

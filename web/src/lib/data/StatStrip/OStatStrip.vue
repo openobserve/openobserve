@@ -53,8 +53,8 @@ const props = withDefaults(
      * reset tile is a button that never looks pressed.
      */
     defaultKey?: string | null;
-    /** The default chip takes the accent while it is active, for a strip where "All" must read as chosen. */
-    accentDefault?: boolean;
+    /** Keeps the pressed default tile unaccented (the default); false draws it like any selected tile. */
+    quietDefault?: boolean;
     /**
      * Narrows the tile width for strips of short-labelled tiles (filter counts,
      * buckets), so five to seven fit one row. Leave off for long labels.
@@ -90,7 +90,7 @@ const props = withDefaults(
     multiple: false,
     selectedKeys: () => [],
     defaultKey: null,
-    accentDefault: false,
+    quietDefault: true,
     compact: false,
     resetKey: undefined,
     compactValues: false,
@@ -401,6 +401,7 @@ const clear = () => {
       data-test="o-stat-strip-chip-row"
     >
       <!-- The padding keeps the chips' focus outline inside the scroll box, which clips both axes. -->
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only handles Escape and the arrow keys from the chips inside, which hold the focus -->
       <div
         ref="scrollRef"
         :role="roving ? 'toolbar' : 'group'"
@@ -425,7 +426,7 @@ const clear = () => {
           :loading="showSkeleton"
           :compact-value="item.compactValue ?? compactValues"
           :selected="isPressed(item)"
-          :quiet="item.key === defaultKey && !(accentDefault && isPressed(item))"
+          :quiet="item.key === defaultKey && (quietDefault || !isPressed(item))"
           :hint="chipHint(item)"
           :description="item.description"
           :hide-value="hideValues"

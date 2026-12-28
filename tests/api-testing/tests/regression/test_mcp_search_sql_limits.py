@@ -57,7 +57,7 @@ def _search_sql(mcp: OpenObserveClient, sql: str, size: int, **extra: Any) -> di
 
 
 def _assert_capped_in_partition_mode(body: dict[str, Any]) -> None:
-    # Partition mode reports the capped page size and only the capped warning; plain _search adds a partial-data one.
+    # Every search mode reports the capped page size and only the capped warning.
     assert len(body["hits"]) == DEFAULT_LIMIT, len(body["hits"])
     assert body["is_partial"] is True, body.get("function_error")
     assert body["size"] == DEFAULT_LIMIT, f"size {body['size']}: not the partition-mode page of {DEFAULT_LIMIT}"

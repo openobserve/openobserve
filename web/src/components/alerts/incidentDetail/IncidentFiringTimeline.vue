@@ -58,6 +58,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <!-- Time runs left to right in every language, as it does on the app's charts. -->
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- dragging a range is a mouse shortcut; the marks and range edges inside are the keyboard targets -->
       <div
         ref="plot"
         dir="ltr"

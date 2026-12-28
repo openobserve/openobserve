@@ -79,8 +79,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OCardSection
         role="body"
         dense
-        class="grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] items-start gap-3 max-xl:grid-cols-[minmax(0,1fr)]"
+        class="grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] items-start gap-3 max-xl:grid-cols-[minmax(0,1fr)] @max-4xl/page:grid-cols-[minmax(0,1fr)]"
       >
+        <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events -- hover only marks the firing on the timeline; selecting its row does the same -->
         <IncidentFiringsTable
           class="min-w-0"
           :rows="shownRows"

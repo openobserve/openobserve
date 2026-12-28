@@ -64,12 +64,6 @@ describe("Okta.vue", () => {
   };
 
   describe("rendering", () => {
-    it("should render the component", () => {
-      const wrapper = mountComponent();
-
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render CredentialCodeBlock component", () => {
       const wrapper = mountComponent();
 

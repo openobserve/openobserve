@@ -32,7 +32,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="metrics-progress-line"
           />
         </div>
-        <div class="grid grid-cols-3 gap-3 max-lg:grid-cols-2 max-md:grid-cols-1">
+        <div
+          class="grid grid-cols-3 gap-3 max-lg:grid-cols-2 max-md:grid-cols-1 md:@max-4xl/page:grid-cols-2"
+        >
           <div
             v-for="slot in PENDING_TILES"
             :key="slot"
@@ -226,13 +228,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <div class="p-2">
           <OBanner
-            v-if="activeCounts.failed"
+            v-if="activeValues.status === 'error'"
             variant="error-soft"
             dense
             inline-actions
             :content="
               t('metrics.explorer.detail.breakdown.countsFailed', {
-                error: raw(activeCounts.error),
+                error: raw(activeValues.error),
               })
             "
             data-test="metrics-breakdown-values-error"
@@ -250,7 +252,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OBanner>
 
           <OSkeleton
-            v-else-if="!activeCounts.ready"
+            v-else-if="activeValues.status === 'loading'"
             class="h-16"
             animation="wave"
             data-test="metrics-breakdown-values-loading"
@@ -415,7 +417,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <div class="relative" :aria-busy="gridBusy ? 'true' : undefined">
         <div
-          class="grid grid-cols-3 gap-3 max-lg:grid-cols-2 max-md:grid-cols-1"
+          class="grid grid-cols-3 gap-3 max-lg:grid-cols-2 max-md:grid-cols-1 md:@max-4xl/page:grid-cols-2"
           data-test="metrics-breakdown-grid"
         >
           <MetricChartTile
@@ -526,8 +528,9 @@ import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { formatUnitValue, getUnitValue } from "@/utils/dashboard/convertDataIntoUnitValue";
-import streamService from "@/services/stream";
-import { b64EncodeUnicode } from "@/utils/zincutils";
+import useHttpStreaming from "@/composables/useStreamingSearch";
+import { streamSearch } from "@/composables/assistant/pure";
+import { generateTraceContext } from "@/utils/zincutils";
 import { parseSearchError } from "@/utils/query/searchError";
 import {
   baseNameOf,
@@ -574,14 +577,18 @@ const VALUES_SIZE = 21;
 /** Series kept for a label with "20+" values — beyond it the chart is a smear. Also the heatmaps shown. */
 const TOPK = 10;
 
-interface LabelCounts {
-  /** Its counts have answered, or will never be asked for. */
+interface LabelCount {
+  /** Its count has answered, or will never be asked for. */
   ready: boolean;
-  /** Its values were requested; past `BREAKDOWN_LABEL_LIMIT` only the selected label's are. */
-  counted: boolean;
-  failed: boolean;
+  /** `null` when unknown: past `BREAKDOWN_LABEL_LIMIT` and not selected, or the count failed. */
+  distinct: number | null;
+}
+
+interface LabelValues {
+  label: string | null;
+  status: "loading" | "done" | "error";
+  values: string[];
   error: string;
-  values: any[];
 }
 
 /**
@@ -645,14 +652,8 @@ export interface BreakdownFailures {
 /** Placeholder tiles while the labels are unknown: one grid row. */
 const PENDING_TILES = [0, 1, 2];
 
-const PENDING: LabelCounts = { ready: false, counted: true, failed: false, error: "", values: [] };
-const UNCOUNTED: LabelCounts = {
-  ready: true,
-  counted: false,
-  failed: false,
-  error: "",
-  values: [],
-};
+const PENDING: LabelCount = { ready: false, distinct: null };
+const UNKNOWN: LabelCount = { ready: true, distinct: null };
 
 // Async: the folder picker and its icon set load with the detail view, not with Explore.
 const AddToDashboard = defineAsyncComponent(() => import("../AddToDashboard.vue"));
@@ -812,94 +813,104 @@ export default defineComponent({
       return known ? props.filters.filter((f) => known.includes(String(f.label))) : props.filters;
     });
 
+    const streaming = useHttpStreaming();
+
+    /** Rows of one search over the stream the query reads, under the active filters. */
+    const readRows = async (select: string, tail: string, size: number, signal: AbortSignal) => {
+      const { hits, interrupted } = await streamSearch(
+        streaming,
+        {
+          org: store.state.selectedOrganization?.identifier,
+          sql: labelFiltersToSql(valuesStream.value, applicableFilters.value, select) + tail,
+          streamType: "metrics",
+          startTime: props.timeRange.start_time,
+          endTime: props.timeRange.end_time,
+          size,
+          signal,
+        },
+        generateTraceContext().traceId,
+      );
+      if (interrupted) throw new Error();
+      return hits as Record<string, unknown>[];
+    };
+
     const headLoaded = ref(false);
     const headError = ref("");
-    const headCounts = ref<{ fields: string[]; hits: any[] } | null>(null);
-    let headGeneration = 0;
+    const headCounts = ref<Record<string, number>>({});
+    let headRead: AbortController | undefined;
 
     const headLabels = computed(() => labels.value.slice(0, BREAKDOWN_LABEL_LIMIT));
 
-    // Counted on a request of its own, so selecting it never re-scans the labels under the cap.
-    const pastCapLabel = computed(() =>
-      activeLabel.value && !headLabels.value.includes(activeLabel.value) ? activeLabel.value : null,
-    );
-    const extraCounts = ref<{
-      label: string;
-      status: "loading" | "done" | "error";
-      values: any[];
-      error: string;
-    }>({ label: "", status: "done", values: [], error: "" });
-    let extraGeneration = 0;
-
-    const fetchValues = (fields: string[]) =>
-      streamService.fieldValues({
-        org_identifier: store.state.selectedOrganization?.identifier,
-        stream_name: valuesStream.value,
-        fields,
-        size: VALUES_SIZE,
-        start_time: props.timeRange.start_time,
-        end_time: props.timeRange.end_time,
-        type: "metrics",
-        query_context:
-          b64EncodeUnicode(labelFiltersToSql(valuesStream.value, applicableFilters.value)) ?? "",
-      });
-
     /** `keep`: only the window moved, so the counts shown stay up until the new ones land. */
     const loadHead = async (keep = false) => {
-      const generation = ++headGeneration;
-      const fields = headLabels.value;
+      headRead?.abort();
+      headRead = new AbortController();
+      const { signal } = headRead;
+
+      const counted = headLabels.value;
       if (!keep || headError.value) {
         headError.value = "";
         headLoaded.value = false;
       }
-      if (!fields.length) {
-        headCounts.value = { fields, hits: [] };
+      if (!counted.length) {
+        headCounts.value = {};
         headLoaded.value = true;
         return;
       }
+
       try {
-        const response = await fetchValues(fields);
-        if (generation !== headGeneration) return;
-        headCounts.value = { fields, hits: response?.data?.hits ?? [] };
+        const select = counted.map((label) => `approx_distinct("${label}") AS "${label}"`);
+        const [row] = await readRows(select.join(", "), "", 1, signal);
+        if (signal.aborted) return;
+        headCounts.value = Object.fromEntries(
+          counted.map((label) => [label, Number(row?.[label] ?? 0)]),
+        );
       } catch (error: any) {
-        if (generation !== headGeneration) return;
-        headCounts.value = null;
+        if (signal.aborted) return;
         headError.value = parseSearchError(error).message;
-      } finally {
-        if (generation === headGeneration) headLoaded.value = true;
       }
+      headLoaded.value = true;
     };
 
-    const loadExtra = async (keep = false) => {
-      const generation = ++extraGeneration;
-      const label = pastCapLabel.value;
+    const labelValues = ref<LabelValues>({ label: null, status: "done", values: [], error: "" });
+    let valuesRead: AbortController | undefined;
+
+    const loadValues = async (keep = false) => {
+      valuesRead?.abort();
+      valuesRead = new AbortController();
+      const { signal } = valuesRead;
+
+      const label = activeLabel.value;
       if (!label) {
-        extraCounts.value = { label: "", status: "done", values: [], error: "" };
+        labelValues.value = { label, status: "done", values: [], error: "" };
         return;
       }
-      if (!keep || extraCounts.value.status !== "done")
-        extraCounts.value = { label, status: "loading", values: [], error: "" };
+      if (!keep || labelValues.value.status !== "done")
+        labelValues.value = { label, status: "loading", values: [], error: "" };
+
       try {
-        const response = await fetchValues([label]);
-        if (generation !== extraGeneration) return;
-        const hits: any[] = response?.data?.hits ?? [];
-        const values = hits.find((hit) => hit?.field === label)?.values ?? [];
-        extraCounts.value = { label, status: "done", values, error: "" };
+        // Not aliased `value`: a metrics stream has that column, and GROUP BY would pick it.
+        // Rows without the label are left out, as `approx_distinct` leaves them out of the count.
+        const rows = await readRows(
+          `"${label}" AS zo_sql_key, count(*) AS zo_sql_num`,
+          ` GROUP BY zo_sql_key HAVING zo_sql_key IS NOT NULL ORDER BY zo_sql_num DESC, zo_sql_key ASC LIMIT ${VALUES_SIZE}`,
+          VALUES_SIZE,
+          signal,
+        );
+        if (signal.aborted) return;
+        const values = rows.map((row) => String(row.zo_sql_key));
+        labelValues.value = { label, status: "done", values, error: "" };
       } catch (error: any) {
-        if (generation !== extraGeneration) return;
-        extraCounts.value = {
-          label,
-          status: "error",
-          values: [],
-          error: parseSearchError(error).message,
-        };
+        if (signal.aborted) return;
+        const { message } = parseSearchError(error);
+        labelValues.value = { label, status: "error", values: [], error: message };
       }
     };
 
     /** Repeats only the failed request. */
     const retryCounts = () => {
       if (headError.value) loadHead();
-      if (extraCounts.value.status === "error") loadExtra();
+      if (labelValues.value.status === "error") loadValues();
     };
 
     /** A window-only change keeps the shown counts, so a refresh does not blank every chart. */
@@ -917,40 +928,39 @@ export default defineComponent({
       (now, before) => loadHead(windowOnly(now, before)),
       { immediate: true },
     );
-    watch([pastCapLabel, ...countSources], (now, before) => loadExtra(windowOnly(now, before)), {
+    watch([activeLabel, ...countSources], (now, before) => loadValues(windowOnly(now, before)), {
       immediate: true,
     });
 
-    const countsFor = (label: string): LabelCounts => {
-      if (label === pastCapLabel.value) {
-        const extra = extraCounts.value;
-        if (extra.label !== label || extra.status === "loading") return PENDING;
-        return {
-          ready: true,
-          counted: true,
-          failed: extra.status === "error",
-          error: extra.error,
-          values: extra.values,
-        };
+    const activeValues = computed<LabelValues>(() =>
+      labelValues.value.label === activeLabel.value
+        ? labelValues.value
+        : { label: activeLabel.value, status: "loading", values: [], error: "" },
+    );
+
+    const countOf = (label: string): LabelCount => {
+      if (headLabels.value.includes(label)) {
+        if (!headLoaded.value) return PENDING;
+        if (!headError.value) return { ready: true, distinct: headCounts.value[label] ?? 0 };
       }
-      if (!headLabels.value.includes(label)) return UNCOUNTED;
-      if (!headLoaded.value) return PENDING;
-      if (headError.value)
-        return { ready: true, counted: true, failed: true, error: headError.value, values: [] };
-      const values = headCounts.value?.hits.find((hit) => hit?.field === label)?.values ?? [];
-      return { ready: true, counted: true, failed: false, error: "", values };
+
+      // Past the cap, or when the head count failed, only the selected label is counted, by its values.
+      if (label !== activeLabel.value) return UNKNOWN;
+      const { status, values } = activeValues.value;
+      if (status === "loading") return PENDING;
+      return status === "error" ? UNKNOWN : { ready: true, distinct: values.length };
     };
 
     const countsByLabel = computed(() =>
-      Object.fromEntries(labels.value.map((label) => [label, countsFor(label)])),
+      Object.fromEntries(labels.value.map((label) => [label, countOf(label)])),
     );
 
-    // Without counts a label's cardinality is unknown, so it gets the conservative cap.
+    // Without a count a label's cardinality is unknown, so it gets the conservative cap.
     const topkByLabel = computed<Record<string, boolean>>(() =>
       Object.fromEntries(
-        Object.entries(countsByLabel.value).map(([label, c]) => [
+        Object.entries(countsByLabel.value).map(([label, { ready, distinct }]) => [
           label,
-          c.ready && (!c.counted || c.failed || c.values.length >= VALUES_SIZE),
+          ready && (distinct === null || distinct >= VALUES_SIZE),
         ]),
       ),
     );
@@ -1028,23 +1038,12 @@ export default defineComponent({
     );
 
     const distinctText = (label: string) => {
-      const c = countsByLabel.value[label];
-      if (!c?.ready || !c.counted || c.failed) return null;
-      return c.values.length >= VALUES_SIZE
+      const distinct = countsByLabel.value[label]?.distinct ?? null;
+      if (distinct === null) return null;
+      return distinct >= VALUES_SIZE
         ? t("metrics.explorer.detail.breakdown.distinctMany", { count: VALUES_SIZE - 1 })
-        : t(
-            "metrics.explorer.detail.breakdown.distinctCount",
-            { count: c.values.length },
-            c.values.length,
-          );
+        : t("metrics.explorer.detail.breakdown.distinctCount", { count: distinct }, distinct);
     };
-
-    const activeCounts = computed(() =>
-      activeLabel.value ? countsByLabel.value[activeLabel.value] : PENDING,
-    );
-    const activeValues = computed(() =>
-      activeCounts.value.values.slice(0, VALUES_SIZE - 1).map((v) => String(v?.zo_sql_key ?? "")),
-    );
 
     /** The focused chart's fetched series: the table summarises them rather than querying again. */
     const focused = ref<{
@@ -1227,7 +1226,7 @@ export default defineComponent({
         rowSort.value === "outlying" && label && stats.size
           ? outlierScores(seriesPointsByValue(focused.value.results, label))
           : null;
-      const values = [...activeValues.value];
+      const values = activeValues.value.values.slice(0, VALUES_SIZE - 1);
       for (const value of [...stats.keys(), ...heatmapStats.value.keys()])
         if (!values.includes(value)) values.push(value);
 
@@ -1384,8 +1383,8 @@ export default defineComponent({
       emit("add-filter", { label: raw(label), operator, value });
 
     onBeforeUnmount(() => {
-      headGeneration += 1;
-      extraGeneration += 1;
+      headRead?.abort();
+      valuesRead?.abort();
       cancelAnimationFrame(colorFrame);
       if (boundChart && !boundChart.isDisposed()) boundChart.off("finished", readColors);
     });
@@ -1507,7 +1506,7 @@ export default defineComponent({
       queriesByLabel,
       focusedQueries,
       distinctText,
-      activeCounts,
+      activeValues,
       STAT_COLUMNS,
       focusedFailure,
       focused,

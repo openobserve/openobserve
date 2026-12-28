@@ -3732,34 +3732,6 @@ export default defineComponent({
       }
     };
 
-    // Get color class for error rate card
-    const getErrorRateClass = (): string => {
-      const errorRateStr = serviceMetrics.value.errorRate;
-      if (errorRateStr === "N/A") return "status-unknown";
-
-      const errorRate = parseFloat(errorRateStr);
-      if (errorRate < 1) return "status-healthy";
-      if (errorRate < 5) return "status-warning";
-      return "status-critical";
-    };
-
-    // Get color class for latency card
-    const getLatencyClass = (latencyStr: string): string => {
-      if (latencyStr === "N/A") return "status-unknown";
-
-      // Parse latency value (could be "125ms" or "1.5s")
-      let latencyMs = 0;
-      if (latencyStr.endsWith("ms")) {
-        latencyMs = parseFloat(latencyStr);
-      } else if (latencyStr.endsWith("s")) {
-        latencyMs = parseFloat(latencyStr) * 1000;
-      }
-
-      if (latencyMs < 100) return "status-healthy";
-      if (latencyMs < 500) return "status-warning";
-      return "status-critical";
-    };
-
     const isDurationColumn = (column: string) => {
       return ["p99", "p95", "p75"].includes(column);
     };
@@ -3814,9 +3786,6 @@ export default defineComponent({
       panelWidthPct,
       serviceNameField,
       streamFieldSet,
-      formatNumber,
-      getErrorRateClass,
-      getLatencyClass,
       handleClose,
       viewRelatedTraces,
       viewRelatedLogs,
@@ -3851,7 +3820,6 @@ export default defineComponent({
       DEFAULT_SORT_BY,
       compareDrawer,
       versionsEnabled,
-      selectedTimeObj,
       currentTimeObj,
       loadDashboard,
       // DataZoom filters
@@ -3868,7 +3836,6 @@ export default defineComponent({
       loadingOperations,
       recentOperations,
       operationsTableColumns,
-      operationsTableRows,
       navigateToTraces,
       operationRowCaller,
       // Dynamic resource tabs (OTEL platforms)
@@ -3885,7 +3852,6 @@ export default defineComponent({
       buildEntityTableColumns,
       buildResourceTableRows,
       // Workload Field Discovery
-      resolvedWorkloadFields,
       selectedWorkloadFields,
       toggleWorkloadField,
       // Metrics Tab

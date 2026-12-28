@@ -9,6 +9,7 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
 import { useStore } from "vuex";
 import { useRoute, useRouter } from "vue-router";
+import { watchPaletteAdd, watchPaletteOption } from "@/utils/paletteIntent";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -43,6 +44,7 @@ import SecurityIntelAddDialog from "@/components/security/SecurityIntelAddDialog
 import SecurityIntelImportDialog from "@/components/security/SecurityIntelImportDialog.vue";
 import SecurityNotices, { type SecurityNotice } from "@/components/security/SecurityNotices.vue";
 import SecurityAccessLock from "@/components/security/SecurityAccessLock.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { failedRequests, viewDenial } from "@/composables/useAccessStore";
 import threatIntel, {
   INTEL_READ_LIMIT,
@@ -84,7 +86,7 @@ const router = useRouter();
 const { confirm } = useConfirmDialog();
 const queryClient = useQueryClient();
 // Adding and importing indicators is authoring (POST); removing one is admin (DELETE). The sweep only reads.
-const { canAuthor, canAdmin } = useSecurityAccess();
+const { loaded: accessLoaded, canAuthor, canAdmin } = useSecurityAccess();
 const orgId = computed(() => store.state.selectedOrganization?.identifier ?? "");
 
 const RANGES = [
@@ -122,6 +124,8 @@ const unreadTables = ref<string[]>([]);
 const incompleteTables = ref<string[]>([]);
 /** The list inventory is loaded; while it loads or after it failed, every write is off. */
 const inventoryReady = computed(() => !loading.value && !loadError.value && !loadRefusal.value);
+/** True once a list read has settled, so a Command K pick does not judge the not-yet-started page ready. */
+const inventoryLoaded = ref(false);
 /** Tables whose stored rows or feed status are not known in full, so nothing may be written to them. */
 const unwritableTables = computed(() => [
   ...new Set([
@@ -217,7 +221,10 @@ async function loadIndicators(): Promise<boolean> {
     else loadError.value = e?.response?.data?.message ?? e?.message ?? t("siem.intel.loadFailed");
     return false;
   } finally {
-    if (mySeq === loadSeq) loading.value = false;
+    if (mySeq === loadSeq) {
+      loading.value = false;
+      inventoryLoaded.value = true;
+    }
   }
   return true;
 }
@@ -430,6 +437,16 @@ watch(tab, (value) => {
   syncUrl();
   analytics.track("security_tab_switched", { view: "intel", tab: value });
 });
+// A Command K pick of another tab changes only the URL while this page stays mounted.
+watchPaletteOption(
+  router,
+  () => route.query,
+  "tab",
+  (value) => {
+    tab.value = value === "indicators" || value === "coverage" ? value : "matches";
+  },
+  { routeName: () => route.name },
+);
 
 const TYPE_ICON: Record<IndicatorType, IconName> = {
   ip: "lan",
@@ -916,8 +933,48 @@ watch(indicators, (list) => {
   if (found) openIndicator(found);
 });
 
+const { isMobile } = useBreakpoint();
 const showAdd = ref(false);
 const importMode = ref<"file" | "url" | null>(null);
+
+// The buttons are off until the lists and the access grant are read, so a pick waits for both.
+const palettePick = ref<"add" | "file" | "url" | null>(null);
+const palette = { routeName: () => route.name };
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (palettePick.value = "add"),
+  palette,
+);
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (palettePick.value = "file"),
+  {
+    ...palette,
+    action: "import",
+  },
+);
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (palettePick.value = "url"),
+  {
+    ...palette,
+    action: "importFeed",
+  },
+);
+watch(
+  [palettePick, inventoryLoaded, loading, accessLoaded],
+  ([wanted, loaded, busy, granted]) => {
+    if (!wanted || !loaded || busy || !granted) return;
+    palettePick.value = null;
+    if (!canAuthor.value || !inventoryReady.value) return;
+    if (wanted === "add") showAdd.value = true;
+    else importMode.value = wanted;
+  },
+  { immediate: true },
+);
 async function onSaved() {
   await refresh();
 }
@@ -943,6 +1000,7 @@ async function onSaved() {
           </OToggleGroupItem>
         </OToggleGroup>
         <OButton
+          v-if="!isMobile"
           variant="outline"
           size="sm"
           icon-left="radar"
@@ -953,7 +1011,7 @@ async function onSaved() {
         >
           {{ t("siem.intel.runSweep") }}
         </OButton>
-        <ODropdown>
+        <ODropdown v-if="!isMobile">
           <template #trigger>
             <OButton
               variant="outline"
@@ -996,6 +1054,39 @@ async function onSaved() {
           <OTooltip v-else-if="!inventoryReady" :content="t('siem.intel.listsNotLoaded')" />
         </OButton>
       </div>
+    </template>
+    <template v-if="isMobile" #actions-overflow>
+      <OButton
+        variant="outline"
+        size="sm"
+        icon-left="radar"
+        :loading="sweep.running.value"
+        :disabled="!liveIndicators.length"
+        data-test="security-intel-run-sweep"
+        @click="runSweep"
+      >
+        {{ t("siem.intel.runSweep") }}
+      </OButton>
+      <OButton
+        variant="outline"
+        size="sm"
+        icon-left="file-import"
+        :disabled="!canAuthor || !inventoryReady"
+        data-test="security-intel-import-file-item"
+        @click="importMode = 'file'"
+      >
+        {{ t("siem.intel.importFile") }}
+      </OButton>
+      <OButton
+        variant="outline"
+        size="sm"
+        icon-left="link"
+        :disabled="!canAuthor || !inventoryReady"
+        data-test="security-intel-import-url-item"
+        @click="importMode = 'url'"
+      >
+        {{ t("siem.intel.importFeed") }}
+      </OButton>
     </template>
 
     <SecurityAccessLock
@@ -1109,14 +1200,14 @@ async function onSaved() {
         @row-click="(r: MatchRow) => openIndicator(r.match.indicator)"
       >
         <template #toolbar>
-          <div class="flex flex-1 items-center gap-2">
+          <div class="flex flex-1 flex-wrap items-center gap-2 max-md:contents">
             <OSearchInput
               v-model="search"
               :placeholder="t('siem.intel.search')"
-              class="max-w-80 flex-1"
+              class="max-w-80 min-w-32 flex-1"
               data-test="security-intel-search"
             />
-            <div class="w-44 shrink-0">
+            <div class="w-44 shrink-0 max-md:w-28">
               <OSelect
                 :aria-label="t('siem.aria.indicatorType')"
                 v-model="typeFilter"
@@ -1124,7 +1215,7 @@ async function onSaved() {
                 data-test="security-intel-type-filter"
               />
             </div>
-            <span v-if="sweep.lastRunAt.value" class="text-text-secondary text-xs">
+            <span v-if="sweep.lastRunAt.value" class="text-text-secondary text-xs max-md:order-1">
               {{
                 t(
                   "siem.intel.sweptAcross",
@@ -1258,14 +1349,14 @@ async function onSaved() {
         @row-click="(r: IndicatorRow) => openIndicator(r.indicator)"
       >
         <template #toolbar>
-          <div class="flex flex-1 items-center gap-2">
+          <div class="flex flex-1 flex-wrap items-center gap-2 max-md:contents">
             <OSearchInput
               v-model="search"
               :placeholder="t('siem.intel.search')"
-              class="max-w-80 flex-1"
+              class="max-w-80 min-w-32 flex-1"
               data-test="security-intel-indicator-search"
             />
-            <div class="w-44 shrink-0">
+            <div class="w-44 shrink-0 max-md:w-28">
               <OSelect
                 :aria-label="t('siem.aria.indicatorType')"
                 v-model="typeFilter"
@@ -1277,6 +1368,7 @@ async function onSaved() {
               :variant="expiryFilter ? 'outline-primary' : 'outline'"
               size="sm"
               icon-left="schedule"
+              class="max-md:order-1"
               data-test="security-intel-expiring-filter"
               @click="expiryFilter = !expiryFilter"
             >

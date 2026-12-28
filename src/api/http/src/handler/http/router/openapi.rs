@@ -24,7 +24,6 @@ use openobserve_api_management::request::{
     service_versions, short_url, status, stream, synthetics,
 };
 use openobserve_api_pipelines::request::{enrichment_table, functions, pipeline, pipelines};
-use openobserve_api_search::search::patterns;
 use openobserve_mcp::tools::{McpExtension, ToolClass};
 use utoipa::{
     Modify, OpenApi,
@@ -781,6 +780,7 @@ struct SearchDashboardPaths;
     openobserve_api_management::request::alerts::destinations::update_destination,
     openobserve_api_management::request::alerts::destinations::delete_destination,
     openobserve_api_management::request::alerts::destinations::jira_setup,
+    openobserve_api_management::request::alerts::destinations::named_jira_setup,
     kv::get,
     kv::set,
     kv::delete,
@@ -858,7 +858,6 @@ struct AlertPaths;
     openobserve_api_search::search::search_job::retry_job,
     openobserve_api_search::search::search_stream::search_stream,
     openobserve_api_search::search::search_stream::values_stream,
-    patterns::extract_patterns,
     openobserve_core::traces::service_graph::api::get_current_topology,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_databases,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_queries,
@@ -1023,6 +1022,7 @@ struct SyntheticsRumPaths;
     openobserve_api_management::request::alerts::destinations::delete_destination_bulk,
     openobserve_api_management::request::alerts::destinations::list_prebuilt_destinations,
     openobserve_api_management::request::alerts::destinations::test_destination,
+    openobserve_api_management::request::alerts::destinations::test_named_destination,
     openobserve_api_management::request::alerts::destinations::test_send,
     openobserve_api_management::request::alerts::external_events::ingest_events,
     openobserve_api_management::request::alerts::external_events::ingest_events_url_token,
@@ -1479,6 +1479,7 @@ struct EnterpriseOnCallPaths;
     openobserve_api_pipelines::request::re_pattern::save,
     openobserve_api_pipelines::request::re_pattern::test,
     openobserve_api_pipelines::request::re_pattern::update,
+    openobserve_api_search::search::patterns::extract_patterns,
     openobserve_api_search::search::query_manager::cancel_query,
     openobserve_api_search::search::query_manager::query_status,
     openobserve_api_search::search::search_inspector::get_search_profile,
@@ -2301,6 +2302,7 @@ mod tests {
         let operations = operations();
         for id in [
             "GenerateSql",
+            #[cfg(feature = "enterprise")]
             "ExtractPatterns",
             "ProfilesMerge",
             "DowntimeValues",

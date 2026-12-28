@@ -128,6 +128,22 @@ describe("useIncidentListFilters", () => {
     expect(filters.page.value).toBe(1);
   });
 
+  it("applies a Command K status pick and drops its nonce, on arrival and while open", async () => {
+    await open("/incidents?status=open&palette_intent=n1&org_identifier=default");
+    expect(filters.state.value.view).toBe("open");
+    expect(query()).toEqual({ status: "open", org_identifier: "default" });
+
+    await router.push("/incidents?status=resolved&palette_intent=n2&org_identifier=default");
+    await flushPromises();
+    expect(filters.state.value.view).toBe("resolved");
+    expect(query()).toEqual({ status: "resolved", org_identifier: "default" });
+
+    await router.push("/incidents?status=resolved&palette_intent=n3&org_identifier=default");
+    await flushPromises();
+    expect(filters.state.value.view).toBe("resolved");
+    expect(query()).toEqual({ status: "resolved", org_identifier: "default" });
+  });
+
   it("keeps the filters when the same page is opened without any", async () => {
     await open("/incidents?q=disk");
     await router.push("/incidents");

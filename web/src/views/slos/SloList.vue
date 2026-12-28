@@ -119,7 +119,7 @@
                will not shrink below its content width without it, which is
                how a long placeholder pushes the toolbar wider than the table.
                Same wrapper the Alerts toolbar uses. -->
-          <div class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48">
+          <div class="min-w-0 flex-1 max-md:min-w-32 md:min-w-48">
             <OSearchInput
               v-model="search"
               class="w-full"
@@ -1038,6 +1038,11 @@ function onFolderChange(folderId: string) {
   });
   load(org.value, folderId);
 }
+
+// A link that changes ?folder= while the list is open reads that folder; the rail's own switch has read it already.
+watch(activeFolderId, (folderId) => {
+  if (folderId !== readFolder.value) load(org.value, folderId);
+});
 
 function openMove(targets: SloListItem[]) {
   if (!targets.length) return;

@@ -94,6 +94,7 @@ import {
   type SeverityTone,
 } from "@/utils/security/severity";
 import { matchesAnyKey } from "@/utils/filterKeys";
+import { watchPaletteOption } from "@/utils/paletteIntent";
 
 const { t, te } = useI18nTyped();
 const translatedOr = (key: string, fallback: string) => (te(key) ? t(key) : raw(fallback));
@@ -107,6 +108,16 @@ const { canAuthor } = useSecurityAccess();
 type ContentTab = "rules" | "sources";
 const tab = ref<ContentTab>(route.query.tab === "sources" ? "sources" : "rules");
 watch(tab, (value) => router.replace({ query: { ...route.query, tab: value } }));
+// A Command K pick of the other tab changes only the URL while this page stays mounted.
+watchPaletteOption(
+  router,
+  () => route.query,
+  "tab",
+  (value) => {
+    tab.value = value === "sources" ? "sources" : "rules";
+  },
+  { routeName: () => route.name },
+);
 
 const {
   rows: alertRows,
@@ -998,7 +1009,7 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
         >
           {{ t("siem.content.logsources") }}
         </span>
-        <ul class="flex flex-col">
+        <ul role="group" class="flex flex-col">
           <li
             role="button"
             tabindex="0"
@@ -1110,7 +1121,7 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
       >
         <template #toolbar>
           <div class="contents">
-            <div class="w-40 shrink-0">
+            <div class="w-40 shrink-0 max-md:w-28">
               <OSelect
                 :aria-label="t('siem.aria.severityFilter')"
                 :model-value="ruleLevel"
@@ -1123,7 +1134,7 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
             </div>
             <OSearchInput
               v-model="ruleSearch"
-              class="min-w-0 flex-1 md:min-w-48"
+              class="min-w-0 flex-1 max-md:min-w-32 md:min-w-48"
               :placeholder="t('siem.content.searchRules')"
               data-test="security-content-search-rules"
             />
@@ -1144,6 +1155,7 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
               variant="outline"
               size="sm"
               icon-left="check-box"
+              class="max-md:order-1"
               :disabled="installPending || checksLoading || !ruleCounts.ready"
               data-test="security-content-select-runnable"
               @click="selectRunnable"
@@ -1278,7 +1290,7 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
         <template #toolbar>
           <OSearchInput
             v-model="sourceSearch"
-            class="min-w-0 flex-1 md:min-w-48"
+            class="min-w-0 flex-1 max-md:min-w-32 md:min-w-48"
             :placeholder="t('siem.content.searchSources')"
             data-test="security-content-search-sources"
           />
@@ -1626,7 +1638,11 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
           icon="rule"
           :title="t('siem.content.noRulesForSource')"
         />
-        <ul v-else class="border-border-default rounded-surface overflow-hidden border">
+        <ul
+          v-else
+          role="group"
+          class="border-border-default rounded-surface overflow-hidden border"
+        >
           <li
             v-for="rule in sourceRulesList"
             :key="rule.key"

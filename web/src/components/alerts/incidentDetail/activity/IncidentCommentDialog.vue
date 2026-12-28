@@ -25,6 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @click:primary="submit"
     @click:secondary="open = false"
   >
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only catches the send shortcut bubbling from the text field inside -->
     <div class="flex flex-col gap-1.5" @keydown.enter="onEnter">
       <OTextarea
         ref="field"

@@ -24,6 +24,7 @@
     </div>
 
     <!-- Separator -->
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- a focusable separator is a widget: it takes focus and the arrow keys resize it -->
     <div
       v-if="separator !== false"
       :class="[

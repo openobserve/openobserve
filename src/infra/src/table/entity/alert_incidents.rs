@@ -6,7 +6,7 @@ use sea_orm::entity::prelude::*;
 #[sea_orm(table_name = "alert_incidents")]
 pub struct Model {
     /// KSUID (27 chars)
-    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(primary_key, auto_increment = false, save_as = "bpchar")]
     pub id: String,
     pub org_id: String,
 
