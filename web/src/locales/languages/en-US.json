@@ -21507,7 +21507,7 @@
           "dimensionNoneCompared": "Nothing compared",
           "dimensionNoneComparedHint": "No row was measured on both sides. A row that ran in only one experiment has nothing to move from, so it counts toward no direction.",
           "noHealthyThreshold": "None of these scores has a healthy threshold, so no row can be judged regressed or improved.",
-          "noHealthyThresholdDescription": "A threshold applies to scores recorded under the score config version that has it, so run the experiments again after you set one.",
+          "noHealthyThresholdDescription": "A threshold applies only to scores recorded under the score config version that has it. After you set one, save the scorers that use it so they record the new version, then run the experiments again.",
           "noHealthyThresholdAction": "Set a healthy threshold"
         },
         "rowDrawer": {

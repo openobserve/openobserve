@@ -421,7 +421,6 @@ const comparisonColumns = computed<OTableColumnDef<ExperimentComparisonRow>[]>((
         counts: dimensionMovementCounts(comparison.value.rows, dimension),
       }),
     accessorKey: dimensionColumnId(dimension),
-    // Wide enough for a score config name and its counts; longer names wrap.
     size: 200,
     minSize: 140,
   })),

@@ -21509,7 +21509,7 @@
           "dimensionNoneCompared": "Không có gì được so sánh",
           "dimensionNoneComparedHint": "Không có hàng nào được đo ở cả hai phía. Một hàng chỉ chạy trong một thử nghiệm thì không có điểm xuất phát để so sánh, nên nó không được tính theo bất kỳ hướng nào.",
           "noHealthyThreshold": "Không điểm nào trong số này có ngưỡng khỏe mạnh, nên không hàng nào có thể được đánh giá là giảm sút hay cải thiện.",
-          "noHealthyThresholdDescription": "Ngưỡng áp dụng cho các điểm được ghi theo phiên bản cấu hình điểm có ngưỡng đó, vì vậy hãy chạy lại các thử nghiệm sau khi đặt ngưỡng.",
+          "noHealthyThresholdDescription": "Ngưỡng chỉ áp dụng cho các điểm được ghi theo phiên bản cấu hình điểm có ngưỡng đó. Sau khi đặt ngưỡng, hãy lưu các bộ chấm điểm dùng cấu hình này để chúng ghi phiên bản mới, rồi chạy lại các thử nghiệm.",
           "noHealthyThresholdAction": "Đặt ngưỡng khỏe mạnh"
         },
         "rowDrawer": {

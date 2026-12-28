@@ -21509,7 +21509,7 @@
           "dimensionNoneCompared": "比較対象なし",
           "dimensionNoneComparedHint": "両側で測定された行はありません。片方の実験でのみ実行された行には、移動元となるものがないため、どの方向にもカウントされません。",
           "noHealthyThreshold": "これらのスコアには健全しきい値がないため、どの行も悪化・改善を判定できません。",
-          "noHealthyThresholdDescription": "しきい値は、それを含むスコア設定バージョンで記録されたスコアに適用されます。設定後に実験を再実行してください。",
+          "noHealthyThresholdDescription": "しきい値は、それを含むスコア設定バージョンで記録されたスコアにのみ適用されます。設定後、そのスコア設定を使うスコアラーを保存して新しいバージョンで記録されるようにしてから、実験を再実行してください。",
           "noHealthyThresholdAction": "健全しきい値を設定"
         },
         "rowDrawer": {

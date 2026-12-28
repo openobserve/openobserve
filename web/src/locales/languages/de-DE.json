@@ -21509,7 +21509,7 @@
           "dimensionNoneCompared": "Nichts verglichen",
           "dimensionNoneComparedHint": "Keine Zeile wurde auf beiden Seiten gemessen. Eine Zeile, die nur in einem Experiment lief, hat keine Bezugsbasis und zählt daher in keine Richtung.",
           "noHealthyThreshold": "Keiner dieser Scores hat einen Gesundheitsschwellenwert, daher kann keine Zeile als verschlechtert oder verbessert bewertet werden.",
-          "noHealthyThresholdDescription": "Ein Schwellenwert gilt für Scores, die mit der Score-Config-Version erfasst wurden, die ihn enthält. Führen Sie die Experimente daher erneut aus, nachdem Sie ihn gesetzt haben.",
+          "noHealthyThresholdDescription": "Ein Schwellenwert gilt nur für Scores, die mit der Score-Config-Version erfasst wurden, die ihn enthält. Speichern Sie danach die Scorer, die sie verwenden, damit sie die neue Version erfassen, und führen Sie die Experimente erneut aus.",
           "noHealthyThresholdAction": "Gesundheitsschwellenwert festlegen"
         },
         "rowDrawer": {

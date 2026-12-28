@@ -34,10 +34,11 @@ function mountNotice(scoreConfigIds: string[]) {
 describe("ExperimentNoHealthyThresholdNotice", () => {
   beforeEach(() => mockPush.mockReset());
 
-  it("says why no row gets a verdict and that existing scores keep their version", () => {
+  it("says why no row gets a verdict and that scorers must pick up the new version", () => {
     const text = mountNotice(["recall"]).text();
 
     expect(text).toContain("None of these scores has a healthy threshold");
+    expect(text).toContain("save the scorers that use it");
     expect(text).toContain("run the experiments again");
   });
 

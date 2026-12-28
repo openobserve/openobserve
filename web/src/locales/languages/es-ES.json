@@ -21509,7 +21509,7 @@
           "dimensionNoneCompared": "Nada comparado",
           "dimensionNoneComparedHint": "Ninguna fila fue medida en ambos lados. Una fila que se ejecutó solo en un experimento no tiene de dónde partir, por lo que no cuenta para ninguna dirección.",
           "noHealthyThreshold": "Ninguna de estas puntuaciones tiene un umbral saludable, así que ninguna fila puede juzgarse como empeorada o mejorada.",
-          "noHealthyThresholdDescription": "Un umbral se aplica a las puntuaciones registradas con la versión de la configuración de puntuación que lo incluye, así que vuelve a ejecutar los experimentos después de definirlo.",
+          "noHealthyThresholdDescription": "Un umbral solo se aplica a las puntuaciones registradas con la versión de la configuración de puntuación que lo incluye. Después de definirlo, guarda los evaluadores que la usan para que registren la nueva versión y vuelve a ejecutar los experimentos.",
           "noHealthyThresholdAction": "Definir un umbral saludable"
         },
         "rowDrawer": {

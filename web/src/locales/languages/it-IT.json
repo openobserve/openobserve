@@ -21509,7 +21509,7 @@
           "dimensionNoneCompared": "Nessun confronto",
           "dimensionNoneComparedHint": "Nessuna riga è stata misurata su entrambi i lati. Una riga eseguita in un solo esperimento non ha un valore di partenza, quindi non viene conteggiata in nessuna direzione.",
           "noHealthyThreshold": "Nessuno di questi punteggi ha una soglia di salute, quindi nessuna riga può essere giudicata peggiorata o migliorata.",
-          "noHealthyThresholdDescription": "Una soglia si applica ai punteggi registrati con la versione della configurazione del punteggio che la contiene, quindi riesegui gli esperimenti dopo averla impostata.",
+          "noHealthyThresholdDescription": "Una soglia si applica solo ai punteggi registrati con la versione della configurazione del punteggio che la contiene. Dopo averla impostata, salva i valutatori che la usano affinché registrino la nuova versione, poi riesegui gli esperimenti.",
           "noHealthyThresholdAction": "Imposta una soglia di salute"
         },
         "rowDrawer": {
