@@ -94,6 +94,7 @@ import {
   type SeverityTone,
 } from "@/utils/security/severity";
 import { matchesAnyKey } from "@/utils/filterKeys";
+import { watchPaletteOption } from "@/utils/paletteIntent";
 
 const { t, te } = useI18nTyped();
 const translatedOr = (key: string, fallback: string) => (te(key) ? t(key) : raw(fallback));
@@ -107,6 +108,16 @@ const { canAuthor } = useSecurityAccess();
 type ContentTab = "rules" | "sources";
 const tab = ref<ContentTab>(route.query.tab === "sources" ? "sources" : "rules");
 watch(tab, (value) => router.replace({ query: { ...route.query, tab: value } }));
+// A Command K pick of the other tab changes only the URL while this page stays mounted.
+watchPaletteOption(
+  router,
+  () => route.query,
+  "tab",
+  (value) => {
+    tab.value = value === "sources" ? "sources" : "rules";
+  },
+  { routeName: () => route.name },
+);
 
 const {
   rows: alertRows,

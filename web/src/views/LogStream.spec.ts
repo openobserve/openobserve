@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
+import { describe, expect, it, beforeAll, beforeEach, vi, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import LogStream from "@/views/LogStream.vue";
 import i18n from "@/locales";
@@ -774,6 +774,153 @@ describe("LogStream Component", () => {
 
       expect(mockStreamService.delete).toHaveBeenCalledTimes(3);
       expect(analytics.track).not.toHaveBeenCalledWith("stream_deleted", expect.anything());
+    });
+  });
+
+  describe("stream type from the URL", () => {
+    // The first navigation lazy-loads the layout around this route; load it here so no single test pays for it.
+    beforeAll(async () => {
+      const layout = router.options.routes.find((r) => r.path === "/")?.component;
+      if (typeof layout === "function") await (layout as () => Promise<unknown>)();
+    }, 30000);
+
+    afterEach(async () => {
+      store.state.zoConfig.features = {};
+      store.state.zoConfig.profiling_enabled = false;
+      await router.replace({ name: "logstreams", query: {} });
+    });
+
+    it("opens on the type named by ?type=", async () => {
+      resetListViewState();
+      await router.replace({ name: "logstreams", query: { type: "traces" } });
+      const seeded = mountLogStream();
+      await flushPromises();
+      expect(seeded.vm.selectedStreamType).toBe("traces");
+      expect(seeded.vm.streamActiveTab).toBe("traces");
+      seeded.unmount();
+    });
+
+    it("ignores an unknown ?type=", async () => {
+      resetListViewState();
+      await router.replace({ name: "logstreams", query: { type: "bogus" } });
+      const unknown = mountLogStream();
+      await flushPromises();
+      expect(unknown.vm.selectedStreamType).toBe("logs");
+      unknown.unmount();
+    });
+
+    it("switches type when ?type= changes while the page is open", async () => {
+      resetListViewState();
+      await router.replace({ name: "logstreams", query: {} });
+      const open = mountLogStream();
+      await flushPromises();
+      await router.replace({ name: "logstreams", query: { type: "metadata" } });
+      await flushPromises();
+      expect(open.vm.selectedStreamType).toBe("metadata");
+      expect(open.vm.streamActiveTab).toBe("metadata");
+      open.unmount();
+    });
+
+    it("re-applies a repeat pick whose URL already names the type, then drops the nonce", async () => {
+      resetListViewState();
+      await router.replace({ name: "logstreams", query: { type: "traces" } });
+      const open = mountLogStream();
+      await flushPromises();
+      open.vm.filterLogStreamByTab("metrics");
+      await flushPromises();
+      expect(open.vm.selectedStreamType).toBe("metrics");
+      await router.replace({ name: "logstreams", query: { type: "traces", palette_intent: "a" } });
+      await flushPromises();
+      expect(open.vm.selectedStreamType).toBe("traces");
+      expect(router.currentRoute.value.query).toEqual({ type: "traces" });
+      open.unmount();
+    });
+
+    it("never opens Profiles while profiling is off or the license locks it", async () => {
+      resetListViewState();
+      store.state.zoConfig.profiling_enabled = false;
+      await router.replace({ name: "logstreams", query: { type: "profiles" } });
+      const off = mountLogStream();
+      await flushPromises();
+      expect(off.vm.selectedStreamType).toBe("logs");
+      off.unmount();
+
+      resetListViewState();
+      store.state.zoConfig.profiling_enabled = true;
+      store.state.zoConfig.features = { continuous_profiling: "locked" };
+      const locked = mountLogStream();
+      await flushPromises();
+      expect(locked.vm.selectedStreamType).toBe("logs");
+      locked.unmount();
+    });
+  });
+
+  describe("New stream from Command K", () => {
+    beforeAll(async () => {
+      const layout = router.options.routes.find((r) => r.path === "/")?.component;
+      if (typeof layout === "function") await (layout as () => Promise<unknown>)();
+    }, 30000);
+
+    afterEach(async () => {
+      store.state.zoConfig.user_defined_schemas_enabled = false;
+      await router.replace({ name: "logstreams", query: {} });
+    });
+
+    const pick = (intent: string) =>
+      router.replace({
+        name: "logstreams",
+        query: { action: "add", palette_intent: intent },
+      });
+
+    it("opens the create dialog for a pick that arrives with the page, and drops the params", async () => {
+      store.state.zoConfig.user_defined_schemas_enabled = true;
+      resetListViewState();
+      await pick("a");
+      const arrived = mountLogStream();
+      await flushPromises();
+      expect(arrived.vm.addStreamDialog.show).toBe(true);
+      expect(router.currentRoute.value.query).toEqual({});
+      arrived.unmount();
+    });
+
+    it("opens the dialog again on a repeat pick after it was closed", async () => {
+      store.state.zoConfig.user_defined_schemas_enabled = true;
+      resetListViewState();
+      await router.replace({ name: "logstreams", query: {} });
+      const open = mountLogStream();
+      await flushPromises();
+      await pick("a");
+      await flushPromises();
+      expect(open.vm.addStreamDialog.show).toBe(true);
+      open.vm.addStreamDialog.show = false;
+      await pick("b");
+      await flushPromises();
+      expect(open.vm.addStreamDialog.show).toBe(true);
+      open.unmount();
+    });
+
+    it("ignores a pick that carries the page to another one, and leaves that page's URL alone", async () => {
+      store.state.zoConfig.user_defined_schemas_enabled = true;
+      resetListViewState();
+      await router.replace({ name: "logstreams", query: {} });
+      const page = mountLogStream();
+      await flushPromises();
+      await router.replace({ name: "about", query: { action: "add", palette_intent: "a" } });
+      await flushPromises();
+      expect(page.vm.addStreamDialog.show).toBe(false);
+      expect(router.currentRoute.value.query).toEqual({ action: "add", palette_intent: "a" });
+      page.unmount();
+    });
+
+    it("opens nothing where the org has no user-defined streams", async () => {
+      store.state.zoConfig.user_defined_schemas_enabled = false;
+      resetListViewState();
+      await pick("a");
+      const denied = mountLogStream();
+      await flushPromises();
+      expect(denied.vm.addStreamDialog.show).toBe(false);
+      expect(router.currentRoute.value.query).toEqual({});
+      denied.unmount();
     });
   });
 });

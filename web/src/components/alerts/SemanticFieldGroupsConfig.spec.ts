@@ -357,6 +357,15 @@ describe("SemanticFieldGroupsConfig - import drawer", () => {
     expect((w.vm as any).showImportDrawer).toBe(true);
   });
 
+  it("exposes openImport so the settings page can open the drawer for a Command K pick", async () => {
+    const w = await mountComp();
+    const drawer = () => w.findComponent({ name: "ImportSemanticGroupsDrawer" });
+    expect(drawer().props("open")).toBe(false);
+    (w.vm as unknown as { openImport: () => void }).openImport();
+    await flushPromises();
+    expect(drawer().props("open")).toBe(true);
+  });
+
   it("ImportSemanticGroupsDrawer receives open=true after navigateToImport", async () => {
     const w = await mountComp();
     (w.vm as any).navigateToImport();
