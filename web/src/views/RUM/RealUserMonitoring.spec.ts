@@ -165,6 +165,15 @@ describe("RealUserMonitoring tabs", () => {
     });
   });
 
+  it("titles the no-RUM empty state with the page's only h1", async () => {
+    streams._rumdata = undefined;
+    streams._sessionreplay = undefined;
+    await mountAt("/rum/sessions");
+    const h1s = wrapper!.findAll("h1");
+    expect(h1s).toHaveLength(1);
+    expect(h1s[0].text()).toBe("Monitor your users with Real User Monitoring");
+  });
+
   it("keeps Performance as the default landing tab", async () => {
     await mountAt("/rum");
     expect(router.currentRoute.value.name).toBe("rumPerformanceSummary");

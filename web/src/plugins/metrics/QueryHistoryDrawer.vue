@@ -28,6 +28,7 @@ import { metricsRestore } from "@/utils/queryHistory/metrics";
 import { openRecentOnItsPage } from "@/utils/queryHistory/routes";
 import type { RestoreTime } from "@/utils/queryHistory/recentSearches";
 import RecentSearchesDrawer from "@/components/queryHistory/RecentSearchesDrawer.vue";
+import { useRecentSearchesIntent } from "@/composables/queryHistory/recentSearchesIntent";
 
 const emit = defineEmits<{
   load: [entry: { metricsData: string; timeRange: SelectedDate; run: boolean }];
@@ -50,6 +51,7 @@ const restore = (entry: QueryHistoryEntry, when: RestoreTime, run: boolean) => {
 };
 
 const show = (status: HistoryStatus | null = null) => drawerRef.value?.show(status);
+useRecentSearchesIntent(router, show);
 
 defineExpose({ show, restore });
 </script>

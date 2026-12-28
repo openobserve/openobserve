@@ -167,6 +167,19 @@ describe("SecurityContent", () => {
   });
 });
 
+describe("SecurityContent opened from the command palette", () => {
+  it("follows the tab a pick puts in the URL while the page stays open", async () => {
+    const w = await mountView();
+    expect(w.find('[data-test="security-content-sources-table"]').exists()).toBe(false);
+    await router.push({ query: { tab: "sources" } });
+    await flushPromises();
+    expect(w.find('[data-test="security-content-sources-table"]').exists()).toBe(true);
+    await router.push({ query: {} });
+    await flushPromises();
+    expect(w.find('[data-test="security-content-sources-table"]').exists()).toBe(false);
+  });
+});
+
 describe("SecurityContent authoring access", () => {
   const openRootRule = async () => {
     const w = await mountView();

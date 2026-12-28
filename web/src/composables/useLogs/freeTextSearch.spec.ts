@@ -262,6 +262,24 @@ describe("freeTextWhereByStream and filterForParsing", () => {
     ]);
   });
 
+  it("keeps rendering per stream once the first run has rewritten the text in the editor", () => {
+    const streams = [fts("app"), fts("api")];
+    const obj = makeSearchObj("timeout", streams);
+    const first = freeTextWhereByStream(obj, zoConfig);
+    obj.data.query = rewrittenFilter(obj, buildFilterContext(obj, zoConfig)) ?? "";
+    expect(obj.data.query).toBe("match_all('timeout')");
+    expect(freeTextWhereByStream(obj, zoConfig)).toEqual(first);
+  });
+
+  it.each([
+    ["a plain SQL filter", "level='x'", [fts("app"), fts("api")]],
+    ["match_all only quoted as a value", "level='match_all(''x'')'", [fts("app"), fts("api")]],
+    ["a rewritten text on one stream", "match_all('x')", [fts("app")]],
+    ["a stream that cannot search text", "match_all('x')", [fts("app"), noFts("raw")]],
+  ])("leaves %s to the typed query", (_label, raw, streams) => {
+    expect(freeTextWhereByStream(makeSearchObj(raw, streams), zoConfig)).toBeNull();
+  });
+
   it.each([
     "status=500 -404 AND is_error",
     "status=500 -debug AND is_error",

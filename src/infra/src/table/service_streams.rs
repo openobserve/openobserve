@@ -20,8 +20,8 @@
 //! Streams are split into four typed columns.
 
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter, Set,
-    entity::prelude::*, sea_query::Expr,
+    ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter, QuerySelect, Set,
+    TryIntoModel, entity::prelude::*, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use svix_ksuid::KsuidLike;
@@ -30,6 +30,10 @@ use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
     errors::{self, DbError, Error},
 };
+
+/// A put that changes nothing else rewrites last_seen only once the stored value lags this much;
+/// staleness readers work in hours, and every node re-puts each service every flush.
+const LAST_SEEN_REFRESH_MICROS: i64 = 10 * 60 * 1_000_000;
 
 /// Service Streams Table — v2 ORM entity
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
@@ -165,6 +169,24 @@ impl ServiceRecord {
     }
 }
 
+/// A row of the put's service and set, flagged when the database finds its disambiguation equal.
+struct Candidate {
+    model: Model,
+    exact: bool,
+    /// The disambiguation exactly as stored, which legacy rows may not reserialize to.
+    stored: String,
+}
+
+impl FromQueryResult for Candidate {
+    fn from_query_result(res: &sea_orm::QueryResult, pre: &str) -> Result<Self, DbErr> {
+        Ok(Self {
+            model: Model::from_query_result(res, pre)?,
+            exact: res.try_get(pre, "exact")?,
+            stored: res.try_get(pre, "stored")?,
+        })
+    }
+}
+
 /// Upsert a service record.
 /// Looks up by (org_id, service_name, disambiguation). If found: union stream name. If not: insert.
 /// Normalize a `serde_json::Value` object so its keys are in sorted order.
@@ -202,16 +224,16 @@ pub async fn put_with<C: sea_orm::ConnectionTrait>(
     record.disambiguation = normalize_json_object(record.disambiguation);
     record.org_id = org_id.to_owned();
 
-    // Look up the exact row via (org_id, service_name, set_id, disambiguation).
-    // Scoping by set_id ensures records from different identity sets never merge.
-    let existing = Entity::find()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::ServiceName.eq(&record.service_name))
-        .filter(Column::SetId.eq(&record.set_id))
-        .filter(Expr::col(Column::Disambiguation).eq(record.disambiguation.clone()))
-        .one(client)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    // One read serves the exact match, the upgrade match and orphan cleanup.
+    let mut existing = None;
+    let mut candidates = Vec::new();
+    for row in read_candidates(client, &record).await? {
+        if row.exact && existing.is_none() {
+            existing = Some(row.model);
+        } else {
+            candidates.push(row);
+        }
+    }
 
     // Build incoming disambiguation map once — used in both branches for orphan cleanup.
     let incoming_map: std::collections::HashMap<String, String> = record
@@ -248,25 +270,12 @@ pub async fn put_with<C: sea_orm::ConnectionTrait>(
         if let Some(fnm) = merged_fnm {
             set_if_dirty(&mut active.field_name_mapping, Some(fnm), &mut dirty);
         }
-        active.last_seen = Set(record.last_seen);
-
-        let updated = active
-            .update(client)
-            .await
-            .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+        let updated = update_unless_fresh(client, active, dirty, record.last_seen).await?;
 
         // Delete any orphaned rows that are strict subsets of the row we just updated.
         // These accumulate when a record with fewer disambiguation fields was written before
         // the richer variant existed.
-        let orphans = delete_subset_orphans(
-            client,
-            org_id,
-            &record.service_name,
-            &record.set_id,
-            &incoming_map,
-            &kept_id,
-        )
-        .await?;
+        let orphans = delete_subset_orphans(client, candidates, &incoming_map, &kept_id).await?;
         let changed = dirty || !orphans.is_empty();
         Ok(PutOutcome {
             orphans,
@@ -280,20 +289,13 @@ pub async fn put_with<C: sea_orm::ConnectionTrait>(
         // (all existing key-value pairs match in the incoming map, incoming may have more).
         // This merges e.g. {} → {"k8s-cluster": "prod"} or
         // {"k8s-cluster": "prod"} → {"k8s-cluster": "prod", "k8s-namespace": "ecommerce"}.
-        let candidates = Entity::find()
-            .filter(Column::OrgId.eq(org_id))
-            .filter(Column::ServiceName.eq(&record.service_name))
-            .filter(Column::SetId.eq(&record.set_id))
-            .all(client)
-            .await
-            .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
-
         // Find a compatible row in either direction:
         //   Case A: existing ⊆ incoming → upgrade (adopt incoming's richer disambiguation)
         //   Case B: incoming ⊆ existing → match (keep existing's richer disambiguation)
         // In both cases the matching values for shared keys must be equal.
-        let upgradeable = candidates.into_iter().find(|row| {
+        let upgradeable = candidates.iter().find(|row| {
             let existing_map: std::collections::HashMap<String, String> = row
+                .model
                 .disambiguation
                 .as_object()
                 .map(|m| {
@@ -312,6 +314,7 @@ pub async fn put_with<C: sea_orm::ConnectionTrait>(
                 .all(|(k, v)| existing_map.get(k).map(|ev| ev == v).unwrap_or(false));
             existing_subset_of_incoming || incoming_subset_of_existing
         });
+        let upgradeable = upgradeable.map(|row| row.model.clone());
 
         if let Some(existing_model) = upgradeable {
             let kept_id = existing_model.id.clone();
@@ -360,23 +363,10 @@ pub async fn put_with<C: sea_orm::ConnectionTrait>(
             if let Some(fnm) = merged_fnm {
                 set_if_dirty(&mut active.field_name_mapping, Some(fnm), &mut dirty);
             }
-            active.last_seen = Set(record.last_seen);
-
-            let updated = active
-                .update(client)
-                .await
-                .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+            let updated = update_unless_fresh(client, active, dirty, record.last_seen).await?;
 
             // Clean up any other orphaned subset rows for this service (same set_id)
-            let orphans = delete_subset_orphans(
-                client,
-                org_id,
-                &record.service_name,
-                &record.set_id,
-                richer_map,
-                &kept_id,
-            )
-            .await?;
+            let orphans = delete_subset_orphans(client, candidates, richer_map, &kept_id).await?;
             let changed = dirty || !orphans.is_empty();
             let replaced_disambiguation = (updated.disambiguation != previous_disambiguation)
                 .then_some(previous_disambiguation);
@@ -428,29 +418,81 @@ pub async fn put_with<C: sea_orm::ConnectionTrait>(
     }
 }
 
-/// Delete rows for `service_name` that are strict subsets of `richer_map`, excluding `keep_id`.
+/// Every row of the record's service and set. The database judges exactness, keeping jsonb
+/// equality on Postgres and text equality on SQLite.
+async fn read_candidates<C: sea_orm::ConnectionTrait>(
+    client: &C,
+    record: &ServiceRecord,
+) -> Result<Vec<Candidate>, errors::Error> {
+    Entity::find()
+        .filter(Column::OrgId.eq(&record.org_id))
+        .filter(Column::ServiceName.eq(&record.service_name))
+        .filter(Column::SetId.eq(&record.set_id))
+        .column_as(
+            Expr::col(Column::Disambiguation).eq(record.disambiguation.clone()),
+            "exact",
+        )
+        .column_as(stored_disambiguation(), "stored")
+        .into_model::<Candidate>()
+        .all(client)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+}
+
+/// Writes `active` unless only last_seen would move and the stored value is within
+/// [`LAST_SEEN_REFRESH_MICROS`] of the incoming one; last_seen never moves backwards.
+async fn update_unless_fresh<C: sea_orm::ConnectionTrait>(
+    client: &C,
+    active: ActiveModel,
+    dirty: bool,
+    incoming_last_seen: i64,
+) -> Result<Model, errors::Error> {
+    let db_err = |e: DbErr| Error::DbError(DbError::SeaORMError(e.to_string()));
+    let model = active.clone().try_into_model().map_err(db_err)?;
+    if !dirty && model.last_seen >= incoming_last_seen.saturating_sub(LAST_SEEN_REFRESH_MICROS) {
+        return Ok(model);
+    }
+    // Compared against the row's current value, so a concurrent newer write is never undone.
+    let last_seen = Expr::case(Column::LastSeen.lt(incoming_last_seen), incoming_last_seen)
+        .finally(Expr::col(Column::LastSeen));
+    let update = Entity::update_many()
+        .set(active)
+        .col_expr(Column::LastSeen, last_seen.into())
+        .filter(Column::Id.eq(model.id.clone()));
+    // Without RETURNING (this build's SQLite) the written row is re-read, as active.update() does.
+    let written = if client.support_returning() {
+        update
+            .exec_with_returning(client)
+            .await
+            .map_err(db_err)?
+            .pop()
+    } else if update.exec(client).await.map_err(db_err)?.rows_affected > 0 {
+        Entity::find_by_id(model.id)
+            .one(client)
+            .await
+            .map_err(db_err)?
+    } else {
+        None
+    };
+    written.ok_or_else(|| db_err(DbErr::RecordNotUpdated))
+}
+
+/// Delete the `candidates` that are strict subsets of `richer_map`, excluding `keep_id`.
 /// Called after a successful put/upgrade to clean up orphaned lower-specificity rows.
 ///
 /// Returns the `disambiguation` JSON of each deleted row so callers can evict the
 /// corresponding cache entries (F19).
 async fn delete_subset_orphans<C: sea_orm::ConnectionTrait>(
     client: &C,
-    org_id: &str,
-    service_name: &str,
-    set_id: &str,
+    candidates: Vec<Candidate>,
     richer_map: &std::collections::HashMap<String, String>,
     keep_id: &str,
 ) -> Result<Vec<serde_json::Value>, errors::Error> {
-    let candidates = Entity::find()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::ServiceName.eq(service_name))
-        .filter(Column::SetId.eq(set_id))
-        .all(client)
-        .await
-        .map_err(|e| errors::Error::DbError(errors::DbError::SeaORMError(e.to_string())))?;
-
     let mut deleted: Vec<serde_json::Value> = Vec::new();
-    for row in candidates {
+    for Candidate {
+        model: row, stored, ..
+    } in candidates
+    {
         if row.id == keep_id {
             continue;
         }
@@ -468,12 +510,17 @@ async fn delete_subset_orphans<C: sea_orm::ConnectionTrait>(
             .iter()
             .all(|(k, v)| richer_map.get(k).map(|rv| rv == v).unwrap_or(false));
         if is_subset && row_map.len() < richer_map.len() {
-            let disambiguation = row.disambiguation.clone();
-            Entity::delete_by_id(row.id)
+            // The candidates were read before this put's UPDATE; a row a concurrent put has since
+            // given another identity must survive.
+            let result = Entity::delete_many()
+                .filter(Column::Id.eq(row.id))
+                .filter(Expr::expr(stored_disambiguation()).eq(stored))
                 .exec(client)
                 .await
                 .map_err(|e| errors::Error::DbError(errors::DbError::SeaORMError(e.to_string())))?;
-            deleted.push(disambiguation);
+            if result.rows_affected > 0 {
+                deleted.push(row.disambiguation);
+            }
         }
     }
     Ok(deleted)
@@ -482,6 +529,11 @@ async fn delete_subset_orphans<C: sea_orm::ConnectionTrait>(
 /// Default cap on streams tracked per telemetry type, matching the enterprise
 /// `StreamMergePolicy` default. Used by callers that have no config access.
 pub const DEFAULT_MAX_STREAMS_PER_TYPE: usize = 2000;
+
+/// The disambiguation column as the text the database holds.
+fn stored_disambiguation() -> sea_orm::sea_query::SimpleExpr {
+    Expr::col(Column::Disambiguation).cast_as(sea_orm::sea_query::Alias::new("text"))
+}
 
 /// The row's logs, traces, metrics and profiles streams with the record's added.
 fn merge_streams(
@@ -761,11 +813,20 @@ pub async fn list_distinct_orgs() -> Result<Vec<String>, errors::Error> {
 
 /// Delete stale records (last_seen older than threshold)
 pub async fn delete_stale(org_id: &str, older_than_micros: i64) -> Result<u64, errors::Error> {
-    let client = get_orm_client_rw().await;
+    delete_stale_with(get_orm_client_rw().await, org_id, older_than_micros).await
+}
 
+/// [`delete_stale`] against a caller-supplied connection.
+pub async fn delete_stale_with<C: ConnectionTrait>(
+    client: &C,
+    org_id: &str,
+    older_than_micros: i64,
+) -> Result<u64, errors::Error> {
+    // A stored last_seen trails the last sighting by up to the refresh age; never delete earlier.
+    let cutoff = older_than_micros.saturating_sub(LAST_SEEN_REFRESH_MICROS);
     let result = Entity::delete_many()
         .filter(Column::OrgId.eq(org_id))
-        .filter(Column::LastSeen.lt(older_than_micros))
+        .filter(Column::LastSeen.lt(cutoff))
         .exec(client)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
@@ -981,7 +1042,7 @@ mod tests {
 
     // The fix must compare serde_json::Value equality, not JSON text: prod enables preserve_order.
 
-    // last_seen is always Set (out of scope), so an UPDATE still occurs; data columns must not.
+    // A repeat never Sets a data column, whether or not last_seen is refreshed.
     #[tokio::test]
     async fn exact_repeat_call_sets_no_data_columns() {
         let db = db().await;
@@ -1467,9 +1528,9 @@ mod tests {
         );
     }
 
-    // Guards "never writes last_seen" only; the same-value guard is in the partial-change test.
+    // No data change: nothing is written within the refresh age, past it only last_seen is Set.
     #[tokio::test]
-    async fn last_seen_always_updates_even_when_nothing_else_changed() {
+    async fn last_seen_only_put_waits_for_the_refresh_age_and_never_goes_back() {
         let db = db().await;
         let disambiguation = serde_json::json!({"k8s-cluster": "prod"});
         let first = service_record(disambiguation.clone(), 1_000);
@@ -1478,16 +1539,27 @@ mod tests {
             .await
             .unwrap();
 
-        let second = service_record(disambiguation, 2_000);
-        let _ = put_with(&db, "org1", second, DEFAULT_MAX_STREAMS_PER_TYPE)
+        let fresh = 1_000 + LAST_SEEN_REFRESH_MICROS;
+        let stale = fresh + 1;
+        // (incoming last_seen, last_seen writes so far, stored last_seen after the put)
+        for (incoming, writes, stored) in [(fresh, 0, 1_000), (stale, 1, stale), (1_000, 1, stale)]
+        {
+            let outcome = put_with(
+                &db,
+                "org1",
+                service_record(disambiguation.clone(), incoming),
+                DEFAULT_MAX_STREAMS_PER_TYPE,
+            )
             .await
             .unwrap();
-
-        assert_eq!(
-            set_clause_count(&db, &first_id, "last_seen").await,
-            1,
-            "last_seen changed, so it must actually have been Set(_)"
-        );
+            assert!(!outcome.changed, "last_seen alone never counts as changed");
+            assert_eq!(outcome.stored.last_seen, stored, "incoming {incoming}");
+            assert_eq!(
+                set_clause_count(&db, &first_id, "last_seen").await,
+                writes,
+                "incoming {incoming}"
+            );
+        }
         for col in [
             "disambiguation",
             "all_dimensions",
@@ -1502,12 +1574,54 @@ mod tests {
                 "{col} did not change and must stay Unchanged(_) even though last_seen updated"
             );
         }
-        let row = Entity::find_by_id(first_id)
+
+        // A late flush that brings data still must not move last_seen backwards.
+        let mut late = service_record(disambiguation.clone(), 1_000);
+        late.logs_streams = serde_json::json!(["checkout-service-logs-v2"]);
+        let outcome = put_with(&db, "org1", late, DEFAULT_MAX_STREAMS_PER_TYPE)
+            .await
+            .unwrap();
+        assert!(outcome.changed);
+        assert_eq!(fresh_read(&db, &first_id).await["last_seen"], stale);
+
+        // A write built on a snapshot older than a concurrent newer write keeps the newer value.
+        let snapshot = Entity::find_by_id(&first_id)
             .one(&db)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(row.last_seen, 2_000);
+        let newer = stale + LAST_SEEN_REFRESH_MICROS + 1;
+        let mut record = service_record(disambiguation, newer);
+        record.metrics_streams = serde_json::json!(["checkout-service-metrics-v2"]);
+        let _ = put_with(&db, "org1", record, DEFAULT_MAX_STREAMS_PER_TYPE)
+            .await
+            .unwrap();
+        let mut active: ActiveModel = snapshot.into();
+        active.logs_streams = Set(serde_json::json!(["checkout-service-logs-v3"]));
+        let written = update_unless_fresh(&db, active, true, stale).await.unwrap();
+        assert_eq!(fresh_read(&db, &first_id).await["last_seen"], newer);
+        let stored = Entity::find_by_id(&first_id).one(&db).await.unwrap();
+        assert_eq!(Some(written), stored, "the returned row is the one stored");
+    }
+
+    // A skipped put's sighting decides staleness as base did: kept at the cutoff, gone past it.
+    #[tokio::test]
+    async fn stale_cleanup_counts_a_sighting_inside_the_refresh_age() {
+        let db = db().await;
+        let disambiguation = serde_json::json!({"k8s-cluster": "prod"});
+        let sighting = 1_000 + LAST_SEEN_REFRESH_MICROS;
+        for last_seen in [1_000, sighting] {
+            let record = service_record(disambiguation.clone(), last_seen);
+            let _ = put_with(&db, "org1", record, DEFAULT_MAX_STREAMS_PER_TYPE)
+                .await
+                .unwrap();
+        }
+
+        assert_eq!(delete_stale_with(&db, "org1", sighting).await.unwrap(), 0);
+        assert_eq!(
+            delete_stale_with(&db, "org1", sighting + 1).await.unwrap(),
+            1
+        );
     }
 
     // Raw incoming differs but union(stored, subset) == stored: the fix must compare the merge.
@@ -1550,8 +1664,8 @@ mod tests {
         }
         assert_eq!(
             set_clause_count(&db, &first_id, "last_seen").await,
-            1,
-            "last_seen is always written, in or out of the no-op set"
+            0,
+            "last_seen is within the refresh age, so the no-op runs no UPDATE"
         );
         let row = Entity::find_by_id(first_id)
             .one(&db)
@@ -1591,8 +1705,8 @@ mod tests {
         );
         assert_eq!(
             set_clause_count(&db, &first_id, "last_seen").await,
-            1,
-            "last_seen is always written, in or out of the no-op set"
+            0,
+            "last_seen is unchanged, so the no-op runs no UPDATE"
         );
         let row = Entity::find_by_id(first_id)
             .one(&db)
@@ -1804,8 +1918,9 @@ mod tests {
             .await
             .unwrap();
 
-        // last_seen differs so a mutant deriving changed from its delta cannot survive here.
-        let subset = service_record(serde_json::json!({"k8s-cluster": "prod"}), 2_000);
+        // last_seen is past the refresh age, so a mutant deriving changed from it cannot survive.
+        let stale = 1_000 + LAST_SEEN_REFRESH_MICROS + 1;
+        let subset = service_record(serde_json::json!({"k8s-cluster": "prod"}), stale);
         let outcome = put_with(&db, "org1", subset, DEFAULT_MAX_STREAMS_PER_TYPE)
             .await
             .unwrap();
@@ -1820,7 +1935,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(
-            row.last_seen, 2_000,
+            row.last_seen, stale,
             "changed=false must not mean the UPDATE was skipped — last_seen still persists"
         );
         assert!(
@@ -1977,8 +2092,8 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(
-            row.last_seen, 2_000,
-            "the upgrade-branch no-op must still persist last_seen"
+            row.last_seen, 1_000,
+            "within the refresh age the kept row is not rewritten, yet the orphan still dies"
         );
         assert!(
             outcome.changed,
@@ -2017,6 +2132,12 @@ mod tests {
             last_seen: Set(500),
         };
         Entity::insert(orphan).exec(&db).await.unwrap();
+        // Legacy text that does not reserialize byte for byte must still be found and deleted.
+        db.execute_unprepared(
+            r#"UPDATE service_streams SET disambiguation = '{ "k8s-cluster": "prod" }' WHERE disambiguation = '{"k8s-cluster":"prod"}'"#,
+        )
+        .await
+        .unwrap();
 
         let outcome = put_with(
             &db,
@@ -2035,6 +2156,55 @@ mod tests {
         assert!(
             outcome.changed,
             "a row was deleted, so caches must evict its key even though the kept row was a no-op"
+        );
+    }
+
+    // A candidate read as a subset but re-identified by a concurrent put before the DELETE.
+    #[tokio::test]
+    async fn orphan_cleanup_spares_a_candidate_whose_identity_changed() {
+        let db = db().await;
+        let kept = service_record(
+            serde_json::json!({"k8s-cluster": "prod", "k8s-namespace": "ecommerce"}),
+            1_000,
+        );
+        let kept_id = kept.id.clone();
+        let other = service_record(
+            serde_json::json!({"k8s-cluster": "prod", "k8s-namespace": "payments"}),
+            1_000,
+        );
+        let other_id = other.id.clone();
+        for record in [kept, other] {
+            let _ = put_with(&db, "org1", record, DEFAULT_MAX_STREAMS_PER_TYPE)
+                .await
+                .unwrap();
+        }
+
+        let mut snapshot = Entity::find_by_id(&other_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        snapshot.disambiguation = serde_json::json!({"k8s-cluster": "prod"});
+        let richer = std::collections::HashMap::from([
+            ("k8s-cluster".to_owned(), "prod".to_owned()),
+            ("k8s-namespace".to_owned(), "ecommerce".to_owned()),
+        ]);
+        let stale = Candidate {
+            model: snapshot,
+            exact: false,
+            stored: r#"{"k8s-cluster":"prod"}"#.to_owned(),
+        };
+        let deleted = delete_subset_orphans(&db, vec![stale], &richer, &kept_id)
+            .await
+            .unwrap();
+
+        assert!(deleted.is_empty());
+        assert!(
+            Entity::find_by_id(other_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .is_some()
         );
     }
 
@@ -2162,5 +2332,140 @@ mod tests {
             fresh_read(&db, &id).await
         );
         assert_eq!(outcome.replaced_disambiguation, None);
+    }
+
+    async fn row_version(db: &sea_orm::DatabaseConnection, id: &str) -> String {
+        let stmt = sea_orm::Statement::from_sql_and_values(
+            sea_orm::DatabaseBackend::Postgres,
+            "SELECT xmin::text AS v FROM service_streams WHERE id = $1",
+            [id.into()],
+        );
+        let row = db.query_one(stmt).await.unwrap().unwrap();
+        row.try_get("", "v").unwrap()
+    }
+
+    // The jsonb `exact` flag, UPDATE ... RETURNING and the text-cast orphan guard run only here.
+    #[tokio::test]
+    async fn postgres_put_paths_on_the_migrated_schema() {
+        use futures::FutureExt;
+        use sea_orm::{ConnectOptions, Database};
+
+        let dsn = std::env::var("ZO_META_POSTGRES_DSN").unwrap_or_default();
+        if dsn.trim().is_empty() {
+            eprintln!("skipped: needs ZO_META_POSTGRES_DSN");
+            return;
+        }
+        let schema = format!(
+            "svc_streams_put_{}",
+            svix_ksuid::Ksuid::new(None, None)
+                .to_string()
+                .to_ascii_lowercase()
+        );
+        let admin = Database::connect(&dsn).await.unwrap();
+        admin
+            .execute_unprepared(&format!(r#"CREATE SCHEMA "{schema}""#))
+            .await
+            .unwrap();
+        let mut options = ConnectOptions::new(dsn);
+        options
+            .max_connections(1)
+            .set_schema_search_path(schema.clone());
+        let db = Database::connect(options).await.unwrap();
+        let result = std::panic::AssertUnwindSafe(postgres_put_paths(&db))
+            .catch_unwind()
+            .await;
+        db.close().await.unwrap();
+        admin
+            .execute_unprepared(&format!(r#"DROP SCHEMA "{schema}" CASCADE"#))
+            .await
+            .unwrap();
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    async fn postgres_put_paths(db: &sea_orm::DatabaseConnection) {
+        crate::table::migration::create_service_streams_for_test(db)
+            .await
+            .unwrap();
+        let orphan = service_record(serde_json::json!({"zone": "eu"}), 500);
+        let orphan_id = orphan.id.clone();
+        let kept = service_record(
+            serde_json::json!({"zone": "eu", "k8s-cluster": "prod"}),
+            1_000,
+        );
+        let id = kept.id.clone();
+        insert_for_tests(db, &[orphan, kept.clone()]).await.unwrap();
+        let exact: std::collections::HashMap<_, _> = read_candidates(db, &kept)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.model.id, row.exact))
+            .collect();
+        assert_eq!(
+            exact,
+            std::collections::HashMap::from([(orphan_id, false), (id.clone(), true)])
+        );
+
+        let refresh = 1_000 + LAST_SEEN_REFRESH_MICROS;
+        // (incoming logs stream, last_seen, writes the row, orphans deleted, changed)
+        for (logs, last_seen, writes, orphans, changed) in [
+            ("checkout-service-logs", refresh, false, 1, true),
+            ("checkout-service-logs-v2", 2_000, true, 0, true),
+            ("checkout-service-logs", refresh + 1, false, 0, false),
+            ("checkout-service-logs", refresh + 2_001, true, 0, false),
+        ] {
+            let mut record = service_record(
+                serde_json::json!({"k8s-cluster": "prod", "zone": "eu"}),
+                last_seen,
+            );
+            record.logs_streams = serde_json::json!([logs]);
+            let before = row_version(db, &id).await;
+            let outcome = put_with(db, "org1", record, DEFAULT_MAX_STREAMS_PER_TYPE)
+                .await
+                .unwrap();
+            let case = format!("{logs} at {last_seen}");
+            assert_eq!(row_version(db, &id).await != before, writes, "{case}");
+            assert_eq!(outcome.orphans.len(), orphans, "{case}");
+            assert_eq!(outcome.changed, changed, "{case}");
+            assert_eq!(outcome.stored.id, id, "{case}");
+            assert_eq!(
+                serde_json::to_value(&outcome.stored).unwrap(),
+                fresh_read(db, &id).await,
+                "{case}"
+            );
+        }
+        let stored = fresh_read(db, &id).await;
+        assert_eq!(stored["last_seen"], refresh + 2_001);
+        assert_eq!(
+            stored["logs_streams"],
+            serde_json::json!(["checkout-service-logs", "checkout-service-logs-v2"])
+        );
+        assert_eq!(Entity::find().count(db).await.unwrap(), 1);
+
+        // A candidate whose stored text no longer matches the row was re-identified since the read.
+        let moved = service_record(serde_json::json!({"zone": "us"}), 500);
+        let moved_id = moved.id.clone();
+        insert_for_tests(db, &[moved]).await.unwrap();
+        let mut snapshot = Entity::find_by_id(&moved_id)
+            .one(db)
+            .await
+            .unwrap()
+            .unwrap();
+        snapshot.disambiguation = serde_json::json!({"zone": "eu"});
+        let stale = Candidate {
+            model: snapshot,
+            exact: false,
+            stored: r#"{"zone": "eu"}"#.to_owned(),
+        };
+        let richer = std::collections::HashMap::from([
+            ("k8s-cluster".to_owned(), "prod".to_owned()),
+            ("zone".to_owned(), "eu".to_owned()),
+        ]);
+        let deleted = delete_subset_orphans(db, vec![stale], &richer, &id)
+            .await
+            .unwrap();
+        assert!(deleted.is_empty());
+        assert_eq!(Entity::find().count(db).await.unwrap(), 2);
     }
 }
