@@ -1323,15 +1323,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         == o2_enterprise::enterprise::llm_evaluations::eval_jobs::search::SearchScope::LocalCluster;
                     let mut req = Request::new(request.sql, request.start_time, request.end_time)
                         .with_from(request.from as i64)
-                        .with_size(
-                            if request.size
-                                == o2_enterprise::enterprise::llm_evaluations::eval_jobs::search::ALL_ROWS
-                            {
-                                config::QUERY_WITH_NO_LIMIT
-                            } else {
-                                request.size as i64
-                            },
-                        )
+                        .with_size(request.size as i64)
                         .with_track_total_hits(request.track_total_hits);
                     // `local` is what the super-cluster router reads as "this cluster only".
                     if local {

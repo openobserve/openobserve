@@ -21,23 +21,23 @@ use config::{
     utils::time::now_micros,
 };
 
-/// Indexes `field` and lets the compactor merge small days into one file, unless the stream says
-/// otherwise.
+/// Indexes `field`; a stream indexed here for the first time also lets the compactor merge small
+/// days into one file, unless it chose its own partition level.
 pub(super) async fn ensure_run_lookup_settings(
     org_id: &str,
     stream_name: &str,
     stream_type: StreamType,
     field: &str,
 ) -> Result<()> {
-    let mut settings = infra::schema::get_settings(org_id, stream_name, stream_type)
-        .await
-        .map(|settings| (*settings).clone())
-        .unwrap_or_default();
-    let indexed = add_index_field(&mut settings, field, now_micros());
-    let dynamic = enable_dynamic_partition(stream_type, &mut settings);
-    if indexed || dynamic {
-        schema::save_stream_settings(org_id, stream_name, stream_type, settings).await?;
+    // The save replaces every setting, so they come from the DB: a stale cache would revert edits.
+    let stored = infra::schema::get_from_db(org_id, stream_name, stream_type).await?;
+    let mut settings = infra::schema::unwrap_stream_settings(&stored).unwrap_or_default();
+    if !add_index_field(&mut settings, field, now_micros()) {
+        return Ok(());
     }
+    // Only with the index: the API stores a switch turned back off to the env default as unset.
+    enable_dynamic_partition(stream_type, &mut settings);
+    schema::save_stream_settings(org_id, stream_name, stream_type, settings).await?;
     Ok(())
 }
 
@@ -53,17 +53,16 @@ fn add_index_field(settings: &mut StreamSettings, field: &str, now: i64) -> bool
 }
 
 /// Turns the partition classifier on for a stream that made no partition choice of its own.
-fn enable_dynamic_partition(stream_type: StreamType, settings: &mut StreamSettings) -> bool {
+fn enable_dynamic_partition(stream_type: StreamType, settings: &mut StreamSettings) {
     let level = &settings.partition_time_level;
     // A switch or a level someone set is theirs; an env that already enables it needs no copy.
     if level.dynamic.is_some()
         || !level.changes.is_empty()
         || infra::schema::get_stream_setting_dynamic_partition(stream_type, None)
     {
-        return false;
+        return;
     }
     settings.partition_time_level.dynamic = Some(true);
-    true
 }
 
 #[cfg(test)]
@@ -88,19 +87,12 @@ mod tests {
     #[test]
     fn the_classifier_is_turned_on_only_where_nobody_chose_a_partition_level() {
         let mut untouched = StreamSettings::default();
-        assert!(enable_dynamic_partition(StreamType::Traces, &mut untouched));
+        enable_dynamic_partition(StreamType::Traces, &mut untouched);
         assert_eq!(untouched.partition_time_level.dynamic, Some(true));
-        assert!(!enable_dynamic_partition(
-            StreamType::Traces,
-            &mut untouched
-        ));
 
         let mut switched_off = StreamSettings::default();
         switched_off.partition_time_level.dynamic = Some(false);
-        assert!(!enable_dynamic_partition(
-            StreamType::Logs,
-            &mut switched_off
-        ));
+        enable_dynamic_partition(StreamType::Logs, &mut switched_off);
         assert_eq!(switched_off.partition_time_level.dynamic, Some(false));
 
         let mut pinned_hourly = StreamSettings::default();
@@ -111,10 +103,7 @@ mod tests {
                 since: 0,
                 level: PartitionTimeLevel::Hourly,
             });
-        assert!(!enable_dynamic_partition(
-            StreamType::Logs,
-            &mut pinned_hourly
-        ));
+        enable_dynamic_partition(StreamType::Logs, &mut pinned_hourly);
         assert_eq!(pinned_hourly.partition_time_level.dynamic, None);
     }
 }

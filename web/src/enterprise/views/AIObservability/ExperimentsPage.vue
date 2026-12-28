@@ -49,6 +49,7 @@
           :datasets="datasets"
           cancellable
           shortcut-id="aiExperimentsRefresh"
+          :refresh-count="shortcutRefreshes"
           @new="openCreate"
           @refresh="refresh(true)"
           @cancel="cancel"
@@ -131,12 +132,15 @@ onBeforeUnmount(cancel);
 
 // Bumped by every refresh and by Cancel, so only the latest refresh lands.
 let refreshRun = 0;
+const shortcutRefreshes = ref(0);
 
 useShortcuts([
   {
     id: "aiExperimentsRefresh",
     handler: () => {
-      if (!isInputFocused()) refresh(true);
+      if (isInputFocused()) return;
+      shortcutRefreshes.value += 1;
+      refresh(true);
     },
   },
 ]);

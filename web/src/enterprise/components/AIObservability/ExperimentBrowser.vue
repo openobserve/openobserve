@@ -614,6 +614,8 @@ const props = withDefaults(
     cancellable?: boolean;
     /** The host page binds the key; the browser only shows it in the tooltip. */
     shortcutId?: string;
+    /** Bumped by the host's Refresh key, which reloads the page without the button. */
+    refreshCount?: number;
   }>(),
   {
     fixedDatasetId: "",
@@ -623,6 +625,7 @@ const props = withDefaults(
     lastUpdatedAt: null,
     cancellable: false,
     shortcutId: undefined,
+    refreshCount: 0,
   },
 );
 
@@ -1046,7 +1049,7 @@ function requestRefresh() {
 }
 const sharedCases = ref(new Map<string, SharedCaseComparison>());
 watch(
-  [() => props.orgId, sharedCasePairsKey, refreshes],
+  [() => props.orgId, sharedCasePairsKey, refreshes, () => props.refreshCount],
   async ([orgId], _, onCleanup) => {
     let stale = false;
     onCleanup(() => (stale = true));

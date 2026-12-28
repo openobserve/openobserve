@@ -939,6 +939,22 @@ describe("ExperimentBrowser", () => {
       vi.useRealTimers();
     });
 
+    it("asks again for a failed pair when the page's Refresh key reloads", async () => {
+      compareExperiments.mockReset().mockRejectedValueOnce(new Error("timeout"));
+      compareExperiments.mockResolvedValue(answer);
+      const wrapper = mountBrowser([base, newer("solo", 2)]);
+      await flushPromises();
+      expect(compareExperiments).toHaveBeenCalledTimes(1);
+
+      await wrapper.setProps({ refreshCount: 1 });
+      await flushPromises();
+
+      expect(compareExperiments).toHaveBeenCalledTimes(2);
+      expect(wrapper.get('[data-test="ai-experiment-outcome-solo"]').text()).toContain(
+        "experimentsAtScale.outcome.unchanged",
+      );
+    });
+
     it("asks for a fold's earlier re-runs only once the fold is opened", async () => {
       const wrapper = mountBrowser([base, newer("r2", 3, "303cfc8"), newer("r1", 2, "303cfc8")]);
       await flushPromises();
