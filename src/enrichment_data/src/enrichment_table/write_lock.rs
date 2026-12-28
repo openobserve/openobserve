@@ -68,8 +68,7 @@ impl TableWriteLock {
         }
     }
 
-    /// False once the distributed lock expired or passed to another holder, asked of the lock
-    /// store itself, since the keep-alive's lost signal can lag a takeover.
+    /// False once the distributed lock expired or its keep-alive found another holder.
     pub async fn is_held(&self) -> bool {
         match &self.held {
             Held::Local(_) | Held::Distributed(None, _) => true,
