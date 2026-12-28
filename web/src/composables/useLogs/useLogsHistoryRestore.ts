@@ -17,6 +17,7 @@ import type { Router } from "vue-router";
 
 import { isStreamPick } from "@/components/commandPalette/streamPick";
 import { changedParams, VIEW_STATE_PARAMS } from "@/composables/useLogs/useLogsUrl";
+import { trackHistoryPops } from "@/utils/trackHistoryPops";
 
 /** Calls `onRestore` when Back/Forward, or a link to a stream Logs does not show, changes the search. */
 export function useLogsHistoryRestore(
@@ -24,13 +25,9 @@ export function useLogsHistoryRestore(
   onRestore: () => void,
   shownStreams: () => string = () => "",
 ): () => void {
-  let popPending = false;
-  const stopListen = router.options.history.listen((_to, _from, info) => {
-    popPending = info.type === "pop";
-  });
+  const pops = trackHistoryPops(router);
   const stopAfter = router.afterEach((to, from, failure) => {
-    const isPop = popPending;
-    popPending = false;
+    const isPop = pops.takePop();
     if (failure || to.name !== "logs" || from.name !== "logs") return;
     if (!isPop) {
       // A typed target and the stream explorer's exit have their own handlers in Logs.
@@ -46,7 +43,7 @@ export function useLogsHistoryRestore(
     }
   });
   return () => {
-    stopListen();
+    pops.stop();
     stopAfter();
   };
 }

@@ -15,6 +15,8 @@
 
 import type { LocationQueryRaw, Router } from "vue-router";
 
+import { trackHistoryPops } from "@/utils/trackHistoryPops";
+
 // The URL keys that name a search; columns, rows and the open trace are view state a step keeps.
 const SEARCH_PARAMS = [
   "stream",
@@ -50,20 +52,16 @@ export function ranSearchEntry(
 
 /** Calls `onRestore` when Back or Forward moves between two Traces entries that hold different searches. */
 export function useTracesHistoryRestore(router: Router, onRestore: () => void): () => void {
-  let popPending = false;
-  const stopListen = router.options.history.listen((_to, _from, info) => {
-    popPending = info.type === "pop";
-  });
+  const pops = trackHistoryPops(router);
   const stopAfter = router.afterEach((to, from, failure) => {
-    const isPop = popPending;
-    popPending = false;
+    const isPop = pops.takePop();
     if (!isPop || failure || to.name !== "traces" || from.name !== "traces") return;
     if (SEARCH_PARAMS.some((key) => valueOf(to.query, key) !== valueOf(from.query, key))) {
       onRestore();
     }
   });
   return () => {
-    stopListen();
+    pops.stop();
     stopAfter();
   };
 }
