@@ -2442,19 +2442,14 @@ pub async fn flush_node() -> Response {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DrainStatus {
-    is_draining: bool,
-    is_ingester: bool,
-    memory_flushed: bool,
     ready_for_shutdown: bool,
-    #[serde(flatten)]
     pending: ingester::PendingData,
 }
 
 /// Whether everything on this node is uploaded and sent, so that its disk can be deleted.
 pub async fn drain_status() -> Response {
-    let is_ingester = LOCAL_NODE.is_ingester();
     let mut pending = ingester::PendingData::default();
-    if is_ingester {
+    if LOCAL_NODE.is_ingester() {
         #[cfg(feature = "enterprise")]
         let buffers = openobserve_core::pipeline::batch_execution::count_buffers_with_rows().await;
         #[cfg(not(feature = "enterprise"))]
@@ -2465,12 +2460,7 @@ pub async fn drain_status() -> Response {
         };
         pending.pending_remote_files += buffers;
     }
-    let scheduled =
-        config::cluster::LOCAL_NODE_SCHEDULED.load(std::sync::atomic::Ordering::Acquire);
     MetaHttpResponse::json(DrainStatus {
-        is_draining: is_ingester && !scheduled,
-        is_ingester,
-        memory_flushed: pending.pending_memtables + pending.pending_immutables == 0,
         ready_for_shutdown: pending == ingester::PendingData::default(),
         pending,
     })
