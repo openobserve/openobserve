@@ -2166,7 +2166,8 @@ fn content_value_to_text(value: &json::Value) -> Option<String> {
         }
         json::Value::Object(value) => {
             if let Some(part_type) = value.get("type").and_then(|value| value.as_str()) {
-                if part_type == "text" {
+                // OpenAI Responses names a user's text part `input_text`.
+                if part_type == "text" || part_type == "input_text" {
                     return value
                         .get("content")
                         .or_else(|| value.get("text"))
