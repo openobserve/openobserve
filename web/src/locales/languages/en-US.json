@@ -19258,7 +19258,6 @@
       "turnFailedBy": "{name} failed: {error}",
       "noErrorText": "No error text",
       "moreFailedCalls": "+{n} more failed call | +{n} more failed calls",
-      "failedCallsLoadFailed": "Could not load the failed calls",
       "noUserMessage": "No user message captured for this turn.",
       "spansFailed": "This turn's spans failed to load.",
       "turnLoadFailed": "Couldn't load this turn",

@@ -19260,7 +19260,6 @@
       "turnFailedBy": "فشل {name}: {error}",
       "noErrorText": "لا يوجد نص خطأ",
       "moreFailedCalls": "+{n} استدعاء فاشل آخر | +{n} استدعاءات فاشلة أخرى",
-      "failedCallsLoadFailed": "تعذر تحميل الاستدعاءات الفاشلة",
       "noUserMessage": "لم يتم التقاط رسالة مستخدم في هذا الدور.",
       "spansFailed": "تعذّر تحميل امتدادات هذه الجولة.",
       "turnLoadFailed": "تعذّر تحميل هذا الدور",

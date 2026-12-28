@@ -19,10 +19,7 @@ import {
   byTrace,
   failedCallName,
   failedSpansSql,
-  lastCallStatusSql,
-  sessionPredicate,
   toFailedSpan,
-  traceIdsPredicate,
   turnFailures,
   type FailedSpan,
 } from "./turnFailures";
@@ -174,7 +171,7 @@ describe("failed span queries", () => {
   ]);
 
   it("reads only failed spans, with the shared error text, earliest first", () => {
-    const sql = failedSpansSql("llm", traceIdsPredicate(["a", "b'c"]), all);
+    const sql = failedSpansSql("llm", ["a", "b'c"], all);
     expect(sql).toContain(`FROM "llm"`);
     expect(sql).toContain("WHERE span_status = 'ERROR' AND trace_id IN ('a','b''c')");
     expect(sql).toContain(`${spanErrorTextSql(all)} AS error_text`);
@@ -185,27 +182,12 @@ describe("failed span queries", () => {
   });
 
   it("names no column the stream lacks", () => {
-    const sql = failedSpansSql("llm", "trace_id = 'a'", new Set());
+    const sql = failedSpansSql("llm", ["a"], new Set());
     for (const column of ["reference_parent_span_id", "gen_ai_tool_name", "status_message"]) {
       expect(sql).not.toContain(`${column} AS`);
       expect(sql).not.toContain(`(${column}`);
     }
     expect(sql).toContain("0 AS is_root");
     expect(sql).toContain("'' AS error_text");
-  });
-
-  it("reads each trace's last non-root LLM call, and nothing without an operation column", () => {
-    const sql = lastCallStatusSql("llm", "gen_ai_conversation_id = 's1'", all)!;
-    expect(sql).toContain(
-      "FIRST_VALUE(span_status ORDER BY end_time DESC, span_id DESC) FILTER (WHERE gen_ai_operation_name IN ('chat', 'text_completion', 'generate_content', 'embeddings') AND NOT (reference_parent_span_id IS NULL OR reference_parent_span_id = ''))",
-    );
-    expect(sql).toContain("GROUP BY trace_id");
-    expect(lastCallStatusSql("llm", "x", new Set(["reference_parent_span_id"]))).toBeNull();
-  });
-
-  it("matches a session by the column the Sessions list groups by", () => {
-    expect(sessionPredicate(all, "s'1")).toBe("gen_ai_conversation_id = 's''1'");
-    expect(sessionPredicate(new Set(["llm_session_id"]), "s1")).toBe("llm_session_id = 's1'");
-    expect(sessionPredicate(new Set(), "s1")).toBeNull();
   });
 });

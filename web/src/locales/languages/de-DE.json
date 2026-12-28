@@ -19260,7 +19260,6 @@
       "turnFailedBy": "{name} fehlgeschlagen: {error}",
       "noErrorText": "Kein Fehlertext",
       "moreFailedCalls": "+{n} weiterer fehlgeschlagener Aufruf | +{n} weitere fehlgeschlagene Aufrufe",
-      "failedCallsLoadFailed": "Die fehlgeschlagenen Aufrufe konnten nicht geladen werden",
       "noUserMessage": "Für diesen Spielzug wurde keine Benutzernachricht erfasst.",
       "spansFailed": "Die Spans dieses Turns konnten nicht geladen werden.",
       "turnLoadFailed": "Dieser Turn konnte nicht geladen werden",

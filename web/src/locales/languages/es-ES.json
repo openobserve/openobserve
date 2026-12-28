@@ -19260,7 +19260,6 @@
       "turnFailedBy": "{name} falló: {error}",
       "noErrorText": "Sin texto de error",
       "moreFailedCalls": "+{n} llamada fallida más | +{n} llamadas fallidas más",
-      "failedCallsLoadFailed": "No se pudieron cargar las llamadas fallidas",
       "noUserMessage": "No se capturó ningún mensaje de usuario para este turno.",
       "spansFailed": "No se pudieron cargar los spans de este turno.",
       "turnLoadFailed": "No se pudo cargar este turno",

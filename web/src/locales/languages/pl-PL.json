@@ -19260,7 +19260,6 @@
       "turnFailedBy": "{name} nie powiodło się: {error}",
       "noErrorText": "Brak tekstu błędu",
       "moreFailedCalls": "+{n} kolejne nieudane wywołanie | +{n} kolejnych nieudanych wywołań",
-      "failedCallsLoadFailed": "Nie udało się wczytać nieudanych wywołań",
       "noUserMessage": "Nie przechwycono wiadomości użytkownika dla tej tury.",
       "spansFailed": "Nie udało się wczytać spanów tej tury.",
       "turnLoadFailed": "Nie udało się wczytać tej tury",

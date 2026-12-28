@@ -19255,7 +19255,6 @@
       "turnFailedBy": "{name} 失敗：{error}",
       "noErrorText": "無錯誤文字",
       "moreFailedCalls": "另有 {n} 個失敗的呼叫 | 另有 {n} 個失敗的呼叫",
-      "failedCallsLoadFailed": "無法載入失敗的呼叫",
       "noUserMessage": "此輪次未擷取到使用者訊息。",
       "spansFailed": "此回合的 Span 載入失敗。",
       "turnLoadFailed": "無法載入此輪次",

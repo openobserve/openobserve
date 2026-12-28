@@ -19260,7 +19260,6 @@
       "turnFailedBy": "{name} 失败：{error}",
       "noErrorText": "无错误文本",
       "moreFailedCalls": "另有 {n} 个失败的调用 | 另有 {n} 个失败的调用",
-      "failedCallsLoadFailed": "无法加载失败的调用",
       "noUserMessage": "本回合未捕获任何用户消息。",
       "spansFailed": "此轮次的 Span 加载失败。",
       "turnLoadFailed": "无法加载此轮次",

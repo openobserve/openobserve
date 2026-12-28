@@ -19260,7 +19260,6 @@
       "turnFailedBy": "{name} 실패: {error}",
       "noErrorText": "오류 텍스트 없음",
       "moreFailedCalls": "실패한 호출 {n}개 더 | 실패한 호출 {n}개 더",
-      "failedCallsLoadFailed": "실패한 호출을 불러올 수 없습니다",
       "noUserMessage": "이번 턴에 대한 사용자 메시지는 캡처되지 않았습니다.",
       "spansFailed": "이 턴의 스팬을 불러오지 못했습니다.",
       "turnLoadFailed": "이 턴을 불러올 수 없습니다",

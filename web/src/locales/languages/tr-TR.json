@@ -19260,7 +19260,6 @@
       "turnFailedBy": "{name} başarısız: {error}",
       "noErrorText": "Hata metni yok",
       "moreFailedCalls": "+{n} başarısız çağrı daha | +{n} başarısız çağrı daha",
-      "failedCallsLoadFailed": "Başarısız çağrılar yüklenemedi",
       "noUserMessage": "Bu tur için kullanıcı mesajı alınmadı.",
       "spansFailed": "Bu turun span'ları yüklenemedi.",
       "turnLoadFailed": "Bu tur yüklenemedi",

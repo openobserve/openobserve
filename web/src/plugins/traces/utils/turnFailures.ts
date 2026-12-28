@@ -51,20 +51,10 @@ const ROOT_SQL = "(reference_parent_span_id IS NULL OR reference_parent_span_id 
 const column = (columns: ReadonlySet<string>, name: string, alias = name) =>
   columns.has(name) ? `${name} AS ${alias}` : `'' AS ${alias}`;
 
-/** The turns' spans by trace id. */
-export const traceIdsPredicate = (traceIds: string[]) =>
-  `trace_id IN (${traceIds.map(sqlLiteral).join(",")})`;
-
-/** The session's spans by the column the Sessions list groups by; null when the stream has neither. */
-export function sessionPredicate(columns: ReadonlySet<string>, sessionId: string): string | null {
-  const sessionColumn = ["gen_ai_conversation_id", "llm_session_id"].find((c) => columns.has(c));
-  return sessionColumn ? `${sessionColumn} = ${sqlLiteral(sessionId)}` : null;
-}
-
-/** The failed spans matching `predicate`, earliest first; `columns` are the stream's text columns. */
+/** The failed spans of the given turns, earliest first; `columns` are the stream's text columns. */
 export function failedSpansSql(
   stream: string,
-  predicate: string,
+  traceIds: string[],
   columns: ReadonlySet<string>,
 ): string {
   const errorText = spanErrorTextSql(columns) ?? "''";
@@ -79,28 +69,9 @@ export function failedSpansSql(
       ${column(columns, "gen_ai_operation_name")},
       ${errorText} AS error_text
     FROM ${quoteStream(stream)}
-    WHERE span_status = 'ERROR' AND ${predicate}
+    WHERE span_status = 'ERROR' AND trace_id IN (${traceIds.map(sqlLiteral).join(",")})
     ORDER BY start_time ASC
     LIMIT ${FAILED_SPANS_LIMIT}
-  `);
-}
-
-/** Each trace's last LLM-call status, which tells a retried LLM error from the one that failed the turn. */
-export function lastCallStatusSql(
-  stream: string,
-  predicate: string,
-  columns: ReadonlySet<string>,
-): string | null {
-  if (!columns.has("gen_ai_operation_name")) return null;
-  const ops = [...LLM_CALL_OPS].map(sqlLiteral).join(", ");
-  const notRoot = columns.has("reference_parent_span_id") ? ` AND NOT ${ROOT_SQL}` : "";
-  return compactSql(`
-    SELECT trace_id,
-      FIRST_VALUE(span_status ORDER BY end_time DESC, span_id DESC)
-        FILTER (WHERE gen_ai_operation_name IN (${ops})${notRoot}) AS last_call_status
-    FROM ${quoteStream(stream)}
-    WHERE ${predicate}
-    GROUP BY trace_id
   `);
 }
 

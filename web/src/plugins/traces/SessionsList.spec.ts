@@ -30,7 +30,6 @@ const mockAgentsLoaded = ref(false);
 const mockAgentsError = ref<"forbidden" | "failed" | null>(null);
 const mockAgentsOrg = ref<string | null>(null);
 const mockFetchPage = vi.fn();
-const mockFetchSessionFailedCalls = vi.fn();
 const mockCancelAll = vi.fn();
 const mockListAgents = vi.fn();
 const mockRouterPush = vi.fn();
@@ -59,7 +58,6 @@ vi.mock("./composables/useSessions", () => ({
     agentsError: mockAgentsError,
     agentsOrg: mockAgentsOrg,
     fetchPage: mockFetchPage,
-    fetchSessionFailedCalls: mockFetchSessionFailedCalls,
     cancelAll: mockCancelAll,
   })),
 }));
@@ -1175,20 +1173,6 @@ describe("SessionsList — AI Observability columns", () => {
     expect(ids).not.toContain("sessionId");
   });
 
-  // 1024px leaves 696px for the table; the pinned copy action takes 80 of it.
-  it("keeps User through Cost clear of the pinned action at 1024px", async () => {
-    const wrapper = await mountAi([]);
-    const columns = wrapper.findComponent({ name: "OTable" }).props("columns") as {
-      id: string;
-      size: number;
-      minSize?: number;
-      meta?: { flex?: boolean };
-    }[];
-    const through = columns.slice(0, columns.findIndex((c) => c.id === "cost") + 1);
-    const width = through.reduce((sum, c) => sum + (c.meta?.flex ? (c.minSize ?? 0) : c.size), 0);
-    expect(width).toBeLessThanOrEqual(696 - 80);
-  });
-
   it("keeps the classic column set outside AI Observability", async () => {
     mockRouteQuery = { type: "stream" };
     const wrapper = await mountComponent();
@@ -1207,56 +1191,14 @@ describe("SessionsList — AI Observability columns", () => {
     const badge = wrapper.get('[data-test="sessions-list-status-s-ok"]');
     expect(badge.text()).toBe("Ok");
     expect(badge.classes().join(" ")).toContain("badge-success");
-    const okCalls = wrapper.get('[data-test="sessions-list-failed-calls-s-ok"]');
-    expect(okCalls.text()).toBe("4");
-    expect(okCalls.attributes("aria-label")).toBe("4 failed calls");
+    expect(wrapper.get('[data-test="sessions-list-failed-calls-s-ok"]').text()).toBe(
+      "4 failed calls",
+    );
     expect(wrapper.get('[data-test="sessions-list-status-s-fail"]').text()).toBe("Failed");
-    expect(
-      wrapper.get('[data-test="sessions-list-failed-calls-s-fail"]').attributes("aria-label"),
-    ).toBe("1 failed call");
+    expect(wrapper.get('[data-test="sessions-list-failed-calls-s-fail"]').text()).toBe(
+      "1 failed call",
+    );
     expect(wrapper.find('[data-test="sessions-list-failed-calls-s-clean"]').exists()).toBe(false);
-  });
-
-  it("reads a session's failed calls once, when its count is first hovered", async () => {
-    mockFetchSessionFailedCalls.mockResolvedValue([
-      {
-        traceId: "t1",
-        spanId: "sp1",
-        parentSpanId: "r",
-        isRoot: false,
-        toolName: "bash",
-        operationName: "execute_tool bash",
-        operation: "execute_tool",
-        errorText: "Tests 1 failed · exit 1",
-        endTime: 1,
-      },
-    ]);
-    const wrapper = await mountAi([
-      {
-        sessionId: "s-ok",
-        failedCalls: 1,
-        firstSeenNanos: 1_700_000_000_000_000_000,
-        lastSeenNanos: 1_700_000_001_000_000_000,
-      },
-    ]);
-    const card = wrapper.findComponent({ name: "FailedCallsChip" });
-    const tooltip = card.findComponent({ name: "OTooltip" });
-    tooltip.vm.$emit("update:open", true);
-    tooltip.vm.$emit("update:open", true);
-    await flushPromises();
-
-    expect(mockFetchSessionFailedCalls).toHaveBeenCalledTimes(1);
-    const [, sessionId, start, end] = mockFetchSessionFailedCalls.mock.calls[0];
-    expect([sessionId, start, end]).toEqual(["s-ok", 1_699_999_999_999_999, 1_700_000_001_000_001]);
-    expect(card.props("calls")).toEqual([
-      expect.objectContaining({
-        spanId: "sp1",
-        name: "bash",
-        errorText: "Tests 1 failed · exit 1",
-      }),
-    ]);
-    tooltip.vm.$emit("update:open", true);
-    expect(mockFetchSessionFailedCalls).toHaveBeenCalledTimes(1);
   });
 
   it("shows the first message, or the title when there is none", async () => {

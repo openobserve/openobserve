@@ -19260,7 +19260,6 @@
       "turnFailedBy": "{name} mislukt: {error}",
       "noErrorText": "Geen fouttekst",
       "moreFailedCalls": "+{n} andere mislukte aanroep | +{n} andere mislukte aanroepen",
-      "failedCallsLoadFailed": "De mislukte aanroepen konden niet worden geladen",
       "noUserMessage": "Er is geen gebruikersbericht vastgelegd voor deze beurt.",
       "spansFailed": "De spans van deze turn konden niet worden geladen.",
       "turnLoadFailed": "Deze beurt kon niet worden geladen",

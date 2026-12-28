@@ -19260,7 +19260,6 @@
       "turnFailedBy": "{name} lỗi: {error}",
       "noErrorText": "Không có nội dung lỗi",
       "moreFailedCalls": "+{n} lệnh gọi lỗi khác | +{n} lệnh gọi lỗi khác",
-      "failedCallsLoadFailed": "Không thể tải các lệnh gọi lỗi",
       "noUserMessage": "Không có tin nhắn người dùng nào được ghi lại cho lượt này.",
       "spansFailed": "Không tải được các span của lượt này.",
       "turnLoadFailed": "Không thể tải lượt này",

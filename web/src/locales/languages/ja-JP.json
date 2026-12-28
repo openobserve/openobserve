@@ -19260,7 +19260,6 @@
       "turnFailedBy": "{name} が失敗: {error}",
       "noErrorText": "エラーテキストなし",
       "moreFailedCalls": "ほか {n} 件の失敗した呼び出し | ほか {n} 件の失敗した呼び出し",
-      "failedCallsLoadFailed": "失敗した呼び出しを読み込めませんでした",
       "noUserMessage": "このターンのユーザーメッセージはキャプチャされませんでした。",
       "spansFailed": "このターンのスパンを読み込めませんでした。",
       "turnLoadFailed": "このターンを読み込めませんでした",

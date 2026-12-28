@@ -19260,7 +19260,6 @@
       "turnFailedBy": "{name} a échoué : {error}",
       "noErrorText": "Aucun texte d'erreur",
       "moreFailedCalls": "+{n} autre appel en échec | +{n} autres appels en échec",
-      "failedCallsLoadFailed": "Impossible de charger les appels en échec",
       "noUserMessage": "Aucun message utilisateur n'a été enregistré pour ce tour.",
       "spansFailed": "Les spans de ce tour n'ont pas pu être chargés.",
       "turnLoadFailed": "Impossible de charger ce tour",

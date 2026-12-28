@@ -24,16 +24,7 @@ import { isCancelledRequest, useLLMStreamQuery } from "./useLLMStreamQuery";
 import { compactSql } from "../config/llmInsightsPanels";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import { unpricedFields } from "../llmDataTrust.utils";
-import {
-  byTrace,
-  failedSpansSql,
-  lastCallStatusSql,
-  sessionPredicate,
-  toFailedSpan,
-  traceIdsPredicate,
-  turnFailures,
-  type FailedSpan,
-} from "../utils/turnFailures";
+import { failedSpansSql, toFailedSpan, type FailedSpan } from "../utils/turnFailures";
 
 export interface SessionDetail {
   sessionId: string;
@@ -692,34 +683,9 @@ export function useSessions() {
     columns: ReadonlySet<string>,
   ): Promise<FailedSpan[]> {
     if (!streamName || !traceIds.length || !startTime || !endTime) return [];
-    const sql = failedSpansSql(streamName, traceIdsPredicate(traceIds), columns);
+    const sql = failedSpansSql(streamName, traceIds, columns);
     const rows = await executeQuery(sql, startTime, endTime);
     return (rows || []).map(toFailedSpan);
-  }
-
-  /** A listed session's failed calls, read when its failed-calls chip opens. */
-  async function fetchSessionFailedCalls(
-    streamName: string,
-    sessionId: string,
-    startTime: number,
-    endTime: number,
-    columns: ReadonlySet<string>,
-  ): Promise<FailedSpan[]> {
-    const predicate = sessionPredicate(columns, sessionId);
-    if (!streamName || !predicate || !startTime || !endTime) return [];
-    const lastCallSql = lastCallStatusSql(streamName, predicate, columns);
-    const [rows, lastCalls] = await Promise.all([
-      executeQuery(failedSpansSql(streamName, predicate, columns), startTime, endTime),
-      lastCallSql ? executeQuery(lastCallSql, startTime, endTime) : Promise.resolve([]),
-    ]);
-    const lastCallFailed = new Set(
-      (lastCalls || [])
-        .filter((row: Record<string, unknown>) => row.last_call_status === "ERROR")
-        .map((row: Record<string, unknown>) => String(row.trace_id)),
-    );
-    return [...byTrace((rows || []).map(toFailedSpan))].flatMap(
-      ([traceId, spans]) => turnFailures(spans, lastCallFailed.has(traceId)).calls,
-    );
   }
 
   /** Cancels the list fetch and every request of this instance; the list keeps its previous rows. */
@@ -752,7 +718,6 @@ export function useSessions() {
     fetchTurnDetail,
     fetchSessionSpans,
     fetchTurnFailedSpans,
-    fetchSessionFailedCalls,
     cancelAll: cancelAllSessionStreams,
   };
 }
