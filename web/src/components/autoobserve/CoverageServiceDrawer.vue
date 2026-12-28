@@ -654,9 +654,13 @@ watch(
 );
 // The CTA counts only drafts the stream fields allow, so it never promises a list of alerts it can't build.
 const cant = shallowRef<Set<BulkKind>>(new Set());
-const cantKey = computed(() =>
-  state.value === "gap" ? `${orgId.value}|${props.row.service}` : "",
-);
+// The service's own name fields can arrive after the row, and they change what can be built.
+const cantKey = computed(() => {
+  const own = props.row.identity?.streams.map((s) => s.serviceFields ?? []);
+  return state.value === "gap"
+    ? `${orgId.value}|${props.row.service}|${JSON.stringify(own ?? [])}`
+    : "";
+});
 watch(
   cantKey,
   async (key) => {
