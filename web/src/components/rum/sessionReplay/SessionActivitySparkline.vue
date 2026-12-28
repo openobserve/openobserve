@@ -130,8 +130,8 @@ const startFetch = () => {
   load();
 };
 
-// True lazy loading: the table's virtualizer over-renders far beyond the
-// viewport (overscan 100), so mounting is NOT visibility — only fetch when
+// True lazy loading: the table's virtualizer renders rows beyond the
+// viewport, so mounting is NOT visibility — only fetch when
 // the cell actually scrolls into view. Disconnect after the first trigger;
 // the composable's cache makes re-entering rows instant.
 const observe = () => {

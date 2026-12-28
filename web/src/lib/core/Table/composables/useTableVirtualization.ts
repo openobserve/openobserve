@@ -18,7 +18,7 @@ export interface VirtualizationOptions {
   rowHeight?: MaybeRefOrGetter<number>;
   /** Custom height estimator for expanded rows */
   expandedRowHeights?: Ref<Record<number, number>>;
-  overscan?: number;
+  overscan?: MaybeRefOrGetter<number>;
   /**
    * Variable-height mode: measure every data row from the DOM, not just expanded
    * rows, so wrapped content of differing heights lays out correctly. `rowHeight`
@@ -96,7 +96,7 @@ export function useTableVirtualization(options: VirtualizationOptions) {
         }
         return estimate;
       },
-      overscan,
+      overscan: toValue(overscan),
       // Reads the element's `data-index` and returns its measured height for
       // expanded rows and, in variable-height mode, every data row.
       measureElement:

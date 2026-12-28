@@ -2388,6 +2388,55 @@ describe("OTable", () => {
     });
   });
 
+  describe("rows drawn beyond the visible window", { timeout: 15000 }, () => {
+    beforeEach(() => {
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+        this: Element,
+      ) {
+        return new DOMRect(0, 0, 600, this.hasAttribute("data-index") ? 54 : 400);
+      });
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    // A 400 px box shows 8 rows of 54 px; at the top only the rows below it are spare.
+    it.each([
+      ["a list over 100 rows draws 20 spare rows", 101, {}, 20, 40],
+      ["a list of 100 rows is drawn whole, so find-in-page reaches every row", 100, {}, 100, 100],
+      [
+        "expandable rows that are not measured keep the wide margin",
+        150,
+        { expansion: "multiple" },
+        101,
+        125,
+      ],
+      [
+        "expandable rows that are measured draw 20 spare rows",
+        150,
+        { expansion: "multiple", measureExpandedRows: true },
+        20,
+        40,
+      ],
+      ["an explicit overscan wins", 150, { overscan: 5 }, 5, 19],
+    ])("%s", async (_name, count, extra, atLeast, atMost) => {
+      wrapper = mount(OTable, {
+        props: {
+          data: makeRows(count),
+          columns: makeColumns().slice(0, 1),
+          virtualScroll: true,
+          pagination: "none",
+          ...extra,
+        },
+        slots: { expansion: "<div>detail</div>" },
+      });
+      await nextTick();
+      const drawn = wrapper.findAll(`tbody tr[data-test^="o2-table-row-"]`).length;
+      expect(drawn).toBeGreaterThanOrEqual(atLeast);
+      expect(drawn).toBeLessThanOrEqual(atMost);
+    });
+  });
+
   // ── Column Management ──────────────────────────────────────
 
   describe("bounded elastic (fillRemaining) column width", () => {

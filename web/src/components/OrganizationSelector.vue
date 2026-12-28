@@ -19,10 +19,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   ────────────────────
   Trigger button + searchable, virtualized organization menu.
 
-  Why a custom virtualized list instead of OTable: OTable's virtualizer
-  hardcodes overscan:100, so a few hundred orgs mount ~200 heavy rows at
-  once and the menu hangs. Here we drive @tanstack/vue-virtual directly
-  with a small overscan and plain markup.
+  Why a custom virtualized list instead of OTable: the menu needs a small
+  overscan and plain markup, so it drives @tanstack/vue-virtual directly.
 
   Styling is pure Tailwind ( prefix) + semantic design tokens — selected
   / hover states reuse the same select-item-* tokens as OSelect so the menu
