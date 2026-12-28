@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <OEmptyState illustration="radar" size="hero" :hide-action="true">
+  <OEmptyState illustration="radar" size="hero" :hide-action="true" :heading-tag="headingTag">
     <template #title>{{ t("rum.emptyState.title") }}</template>
     <template #description>{{ t("rum.emptyState.description") }}</template>
 
@@ -61,12 +61,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
+import { computed, inject } from "vue";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import EmptyStateIngestionCard from "@/lib/core/EmptyState/EmptyStateIngestionCard.vue";
 import EmptyStateIngestionChip from "@/lib/core/EmptyState/EmptyStateIngestionChip.vue";
+import { PAGE_HEADING_OWNED_KEY } from "@/lib/core/PageHeader/pageHeading";
+
+const pageHeadingOwned = inject(PAGE_HEADING_OWNED_KEY, null);
+const headingTag = computed(() => (pageHeadingOwned?.value ? "h2" : "h1"));
 
 const { t } = useI18nTyped();
 const router = useRouter();
