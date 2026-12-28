@@ -44,6 +44,7 @@ use db::enrichment_table;
 use error_utils::map_error_to_http_response;
 use hashbrown::HashMap;
 use http::HeaderMap;
+use infra::errors::ErrorCodes;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
@@ -63,7 +64,7 @@ use tracing::{Instrument, Span};
 use usage_reporting::{http_report_metrics, report_request_usage_stats};
 #[cfg(feature = "enterprise")]
 use utils::check_stream_permissions;
-use utils::{StreamPermissionResourceType, get_list_from_request};
+use utils::{StreamPermissionResourceType, enrich_field_error, get_list_from_request};
 
 use crate::common::{
     meta::http::HttpResponse as MetaHttpResponse,
@@ -218,7 +219,7 @@ pub async fn search(
         Err(err) => {
             // swap the engine's pruned valid-fields list for the real schema
             // so the error response can carry useful suggestions
-            let err = utils::enrich_field_error(err, org_id, stream_type, &stream_names).await;
+            let err = enrich_field_error(err, org_id, stream_type, &stream_names).await;
             let search_type = search_type.map(|t| t.to_string()).unwrap_or("".to_string());
             http_report_metrics(
                 start,
@@ -566,9 +567,9 @@ pub(crate) async fn prepare_values(
     ctx: &SearchCtx,
     values_req: ValuesRequest,
 ) -> Result<(SearchInput, String, usize), Refusal> {
-    if values_req.fields.len() > 1 {
+    if values_req.fields.len() != 1 {
         return Err(Refusal::bad_request(
-            "values are read one field at a time, send a request for each field",
+            "values are read one field at a time, send one field per request",
         ));
     }
 
@@ -618,7 +619,8 @@ pub(crate) async fn prepare_values(
     }
 
     let Some((req, field)) = search else {
-        return Err(Refusal::bad_request("No valid fields to process"));
+        let err = missing_field_error(ctx, &values_req).await;
+        return Err(Refusal::error(err, &ctx.trace_id));
     };
     Ok((ctx.search_input(req, cache), field, from as usize))
 }
@@ -642,6 +644,13 @@ pub(crate) fn reshape_values_page(res: &mut SearchResponse, field: &str, from: u
 
     res.total = values.len();
     res.hits = vec![json::json!({ "field": field, "values": values })];
+}
+
+/// The error a SQL search gives for an unknown field: clients tell it from a failed search by code.
+async fn missing_field_error(ctx: &SearchCtx, req: &ValuesRequest) -> infra::errors::Error {
+    let err = ErrorCodes::SearchFieldNotFound(format!("No field named {}.", req.fields[0]));
+    let streams = std::slice::from_ref(&req.stream_name);
+    enrich_field_error(err.into(), &ctx.org_id, ctx.stream_type, streams).await
 }
 
 /// The `_values` URL parameters as the request body `_values_stream` takes.
@@ -1490,7 +1499,7 @@ mod tests {
     // Enterprise `authorize` checks real grants, which the test account has none of.
     #[cfg(not(feature = "enterprise"))]
     #[tokio::test]
-    async fn prepare_values_checks_the_time_when_the_stream_has_none_of_the_fields() {
+    async fn prepare_values_checks_the_time_before_it_refuses_a_missing_field() {
         let user = UserEmail {
             user_id: "user@example.com".to_string(),
         };
@@ -1505,13 +1514,27 @@ mod tests {
         .await
         .ok()
         .unwrap();
-        let url = HashMap::from([("fields".to_string(), "missing".to_string())]);
-        let values_req = values_request_from_url(&url, "logs", StreamType::Logs)
-            .ok()
-            .unwrap();
+        let mut url = HashMap::from([("fields".to_string(), "missing".to_string())]);
+        for (param, refused) in [
+            ("start_time", "start_time is empty"),
+            ("end_time", "end_time is empty"),
+            ("", "unknown field 'missing'"),
+        ] {
+            let values_req = values_request_from_url(&url, "logs", StreamType::Logs)
+                .ok()
+                .unwrap();
+            let refusal = prepare_values(&ctx, values_req).await.err().unwrap();
+            assert_eq!(refusal.response.status(), StatusCode::BAD_REQUEST);
 
-        let refusal = prepare_values(&ctx, values_req).await.err().unwrap();
-        assert_eq!(refusal.response.status(), StatusCode::BAD_REQUEST);
+            let body = axum::body::to_bytes(refusal.response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: json::Value = json::from_slice(&body).unwrap();
+            assert_eq!(body["message"], refused);
+            let missing_field = body["code"] == 20004;
+            assert_eq!(missing_field, param.is_empty(), "{body}");
+            url.insert(param.to_string(), "10".to_string());
+        }
     }
 
     #[test]

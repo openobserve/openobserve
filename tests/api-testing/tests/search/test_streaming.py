@@ -396,13 +396,15 @@ class TestStreamingDisabled:
         assert body["total"] == len(body["hits"][0]["values"])
 
     @pytest.mark.parametrize(
-        ("fields", "message"),
+        ("fields", "code", "message"),
         [
-            (["kubernetes_container_name", "kubernetes_pod_name"], "one field at a time"),
-            (["no_such_field"], "No valid fields"),
+            (["kubernetes_container_name", "kubernetes_pod_name"], 400, "one field at a time"),
+            (["no_such_field"], 20004, "unknown field 'no_such_field'"),
         ],
     )
-    def test_both_values_endpoints_refuse_the_same_fields(self, streams_setup, fields, message):
+    def test_both_values_endpoints_refuse_the_same_fields(
+        self, streams_setup, fields, code, message
+    ):
         now = int(datetime.now(UTC).timestamp() * 1_000_000)
         window = {"start_time": now - 600_000_000, "end_time": now, "size": 10}
         one_shot = streams_setup.get(
@@ -422,6 +424,7 @@ class TestStreamingDisabled:
         )
         for resp in (one_shot, streamed):
             assert resp.status_code == 400, resp.text
+            assert resp.json()["code"] == code
             assert message in resp.json()["message"]
 
 

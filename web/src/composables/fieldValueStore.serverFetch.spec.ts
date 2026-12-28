@@ -365,14 +365,18 @@ describe("fieldValuesUnavailable — telling a failure from an empty answer", ()
     await store.requestFieldValues(ctx, "region");
     expect(store.fieldValuesUnavailable(ctx, "region")).toBe(false);
 
-    vi.mocked(streamService.fieldValues).mockRejectedValue({ response: { status: 400 } });
+    vi.mocked(streamService.fieldValues).mockRejectedValue({
+      response: { status: 400, data: { code: 20004 } },
+    });
     await expect(store.requestFieldValues(ctx, "no_such_label")).resolves.toEqual([]);
     expect(store.fieldValuesUnavailable(ctx, "no_such_label")).toBe(false);
   });
 
   it("is true after a failed request, and stays true through the cooldown", async () => {
     const store = await freshStore();
-    vi.mocked(streamService.fieldValues).mockRejectedValue({ response: { status: 500 } });
+    vi.mocked(streamService.fieldValues).mockRejectedValue({
+      response: { status: 400, data: { code: 400, message: "no querier node online" } },
+    });
     await store.requestFieldValues(ctx, "region");
     expect(store.fieldValuesUnavailable(ctx, "region")).toBe(true);
     await expect(store.requestFieldValues(ctx, "region")).resolves.toEqual([]);

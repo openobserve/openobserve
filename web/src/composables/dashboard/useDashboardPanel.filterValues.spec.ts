@@ -39,8 +39,8 @@
 // measured against a running server:
 //
 //   fields: [null]        400  SerdeJsonError# invalid type: null, expected a string
-//   fields: []            400  No valid fields to process
-//   stream_name: ""       400  No valid fields to process
+//   fields: []            400  values are read one field at a time, send one field per request
+//   stream_name: ""       400  unknown field
 //   stream_name absent    400  SerdeJsonError# missing field `stream_name`
 //   start_time: null      400  IoError# start_time is empty
 //

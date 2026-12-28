@@ -518,8 +518,9 @@ export const requestFieldValues = async (
         return values;
       },
       (error: any) => {
-        // A 400 is a field the stream does not have, so it has no values; the lookup did not fail.
-        if (error?.response?.status === 400) failedKeys.delete(key);
+        // 20004: the stream lacks this field, so it has no values and nothing failed.
+        // The status alone cannot tell, a failed search can be a 400 too.
+        if (error?.response?.data?.code === 20004) failedKeys.delete(key);
         else failedKeys.add(key);
         suppressedUntil.set(key, Date.now() + VALUES_RETRY_COOLDOWN_MS);
         return [] as string[];
