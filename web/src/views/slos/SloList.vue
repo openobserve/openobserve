@@ -68,7 +68,12 @@
          so `type="alerts"` is not a copy-paste slip — it is what makes a
          "payments" folder hold that team's alerts and its SLOs together. -->
     <template v-if="!anomalyLocked" #sidebar>
-      <FolderList type="alerts" :drawer-on-mobile="false" @update:activeFolderId="onFolderChange" />
+      <FolderList
+        type="alerts"
+        :drawer-on-mobile="false"
+        @vue:mounted="onFolderListMounted"
+        @update:activeFolderId="onFolderChange"
+      />
     </template>
 
     <OTable
@@ -1095,8 +1100,12 @@ async function load(orgId?: string | null, folderId?: string, force = false) {
   }
 }
 
-// FolderList emits the route's folder once on mount; only later emits are user clicks.
+// FolderList emits the route's folder once per mount (the mobile drawer remounts it); only later emits are user clicks.
 let folderListSettled = false;
+
+function onFolderListMounted() {
+  folderListSettled = false;
+}
 
 function onFolderChange(folderId: string) {
   if (!folderListSettled) {

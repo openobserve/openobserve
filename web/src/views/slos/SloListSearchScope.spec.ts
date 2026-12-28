@@ -115,6 +115,15 @@ describe("SloList search scope toggle", () => {
     expect(wrapper.vm.searchAcrossFolders).toBe(true);
   });
 
+  it("keeps All folders when the mobile drawer remounts FolderList", async () => {
+    await mountList({ realFolderList: true });
+    wrapper.vm.searchAcrossFolders = true;
+    wrapper.vm.onFolderListMounted();
+    wrapper.vm.onFolderChange(wrapper.vm.activeFolderId);
+    await flushPromises();
+    expect(wrapper.vm.searchAcrossFolders).toBe(true);
+  });
+
   it("returns to the folder scope on a click on the open folder", async () => {
     await mountList({ realFolderList: true });
     await wrapper.find('[data-test="slos-slolist-search-all-folders"]').trigger("click");
