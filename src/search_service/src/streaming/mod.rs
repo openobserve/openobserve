@@ -110,9 +110,12 @@ impl<'a> PartitionedSearch<'a> {
         let (trace_id, req) = (&input.trace_id, &input.req);
 
         let window = (req.query.start_time, req.query.end_time);
-        let res = self.search(trace_id, req, None).await?;
+        let mut res = self.search(trace_id, req, None).await?;
         self.usage.add(window, &res);
 
+        if let Some(cap) = self.row_cap {
+            apply_row_cap(&mut res, cap, 0);
+        }
         self.send_chunk(res, window).await?;
         Ok(())
     }
