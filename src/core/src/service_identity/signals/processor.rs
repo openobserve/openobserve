@@ -538,15 +538,19 @@ async fn trace_rows(
         }
         None => {
             let folded = match sql::build_t2_folded_sql(stream, start, end, cols, sql::T2_TOP_N) {
-                Some(folded) => {
-                    Some(query(org, StreamType::Traces, Some(folded), start, end).await.map_err(source_read)?)
-                }
+                Some(folded) => Some(
+                    query(org, StreamType::Traces, Some(folded), start, end)
+                        .await
+                        .map_err(source_read)?,
+                ),
                 None => None,
             };
             let t3 = sql::build_t3_sql(stream, start, end, cols);
             (
                 folded,
-                query(org, StreamType::Traces, t3, start, end).await.map_err(source_read)?,
+                query(org, StreamType::Traces, t3, start, end)
+                    .await
+                    .map_err(source_read)?,
             )
         }
     };
