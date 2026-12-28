@@ -288,6 +288,20 @@ describe("Dashboards.vue unknown folder in the URL", () => {
     expect(notify.warning).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the page the user came from in history when the missing folder was opened from a row", async () => {
+    wrapper = await mountAt(router, store, { folder: "payments" });
+    const push = vi.spyOn(router, "push");
+    const replace = vi.spyOn(router, "replace");
+    wrapper.findComponent({ name: "FolderList" }).vm.$emit("update:activeFolderId", "deleted");
+    await flushPromises();
+
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({ query: expect.objectContaining({ folder: "default" }) }),
+    );
+    expect(replace).not.toHaveBeenCalled();
+  });
+
   describe("while the folder list is re-read", () => {
     let settle: (fail?: boolean) => void = () => {};
 

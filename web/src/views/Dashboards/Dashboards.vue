@@ -1183,7 +1183,8 @@ export default defineComponent({
           if (gone && activeFolderId.value === folderId) {
             fellBack = true;
             showWarningNotification(t("dashboard.dashboards.folderNotFound"));
-            replaceFolderRoute = true;
+            // Opened from a row, the folder never reached the URL; replacing would drop the page the user came from.
+            replaceFolderRoute = route.query.folder === folderId;
             activeFolderId.value = "default";
             return;
           }
