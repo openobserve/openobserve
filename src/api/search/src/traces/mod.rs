@@ -370,7 +370,7 @@ pub async fn get_latest_traces(
     tag = "Traces",
     operation_id = "GetLatestTracesStream",
     summary = "Stream recent trace data",
-    description = "Streams the most recent trace data from a specific stream within a time range using HTTP/2 server-sent events. Check is_partial in search_response_metadata events. Once a trace search, summary or service breakdown returns incomplete data, the flag stays true for subsequent pages. A final empty page can report a partial result before the stream ends. With sort_by=duration, ranking across partitions is approximate; each page is sorted by full trace duration.",
+    description = "Streams the most recent trace data from a specific stream within a time range using HTTP/2 server-sent events. Check is_partial in search_response_metadata events. Once a trace search, summary or service breakdown returns incomplete data, the flag stays true for subsequent pages. If a query fails part way, each reason is in the function_error field of one page. A final empty page can report a partial result or a failure before the stream ends. With sort_by=duration, ranking across partitions is approximate; each page is sorted by full trace duration.",
     security(
         ("Authorization"= [])
     ),

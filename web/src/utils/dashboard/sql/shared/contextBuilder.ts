@@ -215,7 +215,9 @@ export function buildSQLContext(
       return (
         (keepNullXRows || xAxisKeys.every((key: string) => !isMissing(getDataValue(item, key)))) &&
         // some, not every: one null y must not erase the row, its x category and the other series
+        // A gauge draws a NULL row as an empty dial with the no-value text.
         (!yAxisKeys.length ||
+          panelSchema?.type === "gauge" ||
           yAxisKeys.some((key: string) => !isMissing(getDataValue(item, key)))) &&
         breakDownKeys.every((key: string) => !isMissing(getDataValue(item, key)))
       );

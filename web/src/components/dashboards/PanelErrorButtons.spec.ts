@@ -654,6 +654,18 @@ describe("PanelErrorButtons", () => {
       wrapper.unmount();
     });
 
+    it("shows a failed query's message in an error chip beside the chart (o2-enterprise#4381)", async () => {
+      const wrapper = mountAttached({ queryFailures: ["invalid promql query"] });
+      const chip = wrapper.find('[data-test="panel-notice-chip-query-failed"]');
+      expect(chip.text()).toBe("1 query failed");
+      expect(chip.classes().join(" ")).toContain("badge-error-soft");
+      await openTooltip(chip.element);
+      expect(inBubble("panel-notice-detail-query-failed")?.textContent).toContain(
+        "invalid promql query",
+      );
+      wrapper.unmount();
+    });
+
     it("opens a tooltip with the explanation and the editor actions for editors", async () => {
       const wrapper = mountAttached({
         seriesLimit: { shown: 100, total: 342, cap: 100 },

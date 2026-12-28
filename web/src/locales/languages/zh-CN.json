@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "加载所选文件夹的仪表盘失败。",
+      "folderNotFound": "未找到此文件夹，正在显示默认文件夹。",
       "pleaseWait": "请稍候...",
       "copySuffix": "{title} - 副本",
       "duplicatedSuccessfully": "仪表盘复制成功。",
@@ -10019,6 +10020,9 @@
       "functionErrorChip": "函数错误",
       "functionErrorTitle": "VRL 函数失败",
       "functionErrorBody": "函数处理失败的行将以未转换的形式显示。",
+      "queryFailedChip": "{count} 个查询失败 | {count} 个查询失败",
+      "queryFailedTitle": "部分查询失败",
+      "queryFailedBody": "图表仅显示返回了结果的查询。",
       "returnLinksChip": "{count} 条返回链接 | {count} 条返回链接",
       "returnLinksTitle": "循环显示为返回节点",
       "returnLinksBody": "{count} 条链接回到之前的节点，因此终止于该节点的 ↩ 副本。 | {count} 条链接回到之前的节点，因此各自终止于其节点的 ↩ 副本。",
@@ -19058,7 +19062,6 @@
     "openInTraces": "在追踪中打开",
     "noLogsAvailableForService": "此服务没有可用的日志",
     "noCorrelatedLogsFound": "未找到此 span 的相关日志",
-    "noLogStreamForTrace": "没有日志数据流包含此追踪的日志。",
     "openLogsTab": "打开日志标签页",
     "findingLogsForTrace": "正在查找此追踪的日志…",
     "noData": {
@@ -27135,7 +27138,10 @@
       "minutes": "{count} 分钟 | {count} 分钟",
       "hours": "{count} 小时 | {count} 小时",
       "days": "{count} 天 | {count} 天"
-    }
+    },
+    "searchAllFoldersPlaceholder": "在所有文件夹中搜索 SLO 或标签",
+    "searchThisFolder": "此文件夹",
+    "searchAllFolders": "所有文件夹"
   },
   "solutionSwitcher": {
     "title": "解决方案",
@@ -30542,6 +30548,11 @@
     "deviceTestDisabled": "{device} 当前无法接收呼叫，因此未发送测试",
     "deviceTestPushOff": "此部署已关闭移动应用呼叫，因此未发送测试",
     "deviceTestFailed": "无法向 {device} 发送测试",
+    "deviceTestUnavailable": "未向 {device} 发送测试：无法连接到推送服务。请几分钟后重试。如果持续失败，请联系您的 OpenObserve 管理员。",
+    "deviceTestLicenseExpired": "未向 {device} 发送测试：此服务器的移动推送许可证已过期。请联系您的 OpenObserve 管理员。",
+    "deviceTestRateLimited": "未向 {device} 发送测试：测试寻呼过多。请等待一分钟后再发送。",
+    "deviceTestTokenInvalid": "未发送测试：推送服务拒绝了 {device}。请在其上关闭并重新打开 OpenObserve 应用，然后再次发送测试。",
+    "deviceTestNotSent": "未向 {device} 发送测试：此服务器尚无法发送推送。请联系您的 OpenObserve 管理员。",
     "deviceRemove": "移除",
     "deviceRemoveAsk": "移除 {device}？它将不再接收呼叫。",
     "deviceRemoved": "{device} 已移除",
