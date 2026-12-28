@@ -1810,6 +1810,9 @@
     "histogramTitleWithScan": "แสดง {start} ถึง {end} จาก {total} เหตุการณ์ ใช้เวลา {took} ms ({scanLabel}: {scanSize})",
     "recordsChip": "{start} ถึง {end} จาก {total} เหตุการณ์",
     "recordsChipShort": "{start}–{end} จาก {total}",
+    "hiddenRowsChip": "ไม่ได้แสดง {count} แถว | ไม่ได้แสดง {count} แถว",
+    "rowsDroppedByVrl": "ฟังก์ชัน VRL ตัด {count} แถวออก หากต้องการให้แสดงเต็มหน้า ให้กรองใน SQL WHERE แทน | ฟังก์ชัน VRL ตัด {count} แถวออก หากต้องการให้แสดงเต็มหน้า ให้กรองใน SQL WHERE แทน",
+    "rowsAllNull": "{count} แถวมีเฉพาะค่า NULL | {count} แถวมีเฉพาะค่า NULL",
     "tookChip": "{took} ms",
     "scanSize": "ขนาดที่สแกน",
     "deltaScanSize": "ขนาดที่สแกนส่วนต่าง",
@@ -23308,7 +23311,8 @@
     "vrlEmptyPage": {
       "title": "ไม่มีแถวเหลืออยู่ในหน้านี้",
       "description": "ฟังก์ชัน VRL ตัดแถวทั้งหมดในหน้านี้ออก หน้าอื่นอาจยังมีแถวอยู่",
-      "singlePageDescription": "ฟังก์ชัน VRL ตัดแถวทั้งหมดในหน้านี้ออก"
+      "singlePageDescription": "ฟังก์ชัน VRL ตัดแถวทั้งหมดในหน้านี้ออก",
+      "allNullDescription": "ทุกแถวในหน้านี้มีเฉพาะค่า NULL"
     },
     "chunkedContent": {
       "loadMore": "โหลดเพิ่ม ({loaded}KB / {total}KB)",

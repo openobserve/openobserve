@@ -228,8 +228,13 @@ describe("useHistogram Composable", () => {
       mockState.searchObj.data.queryResults.took = 42;
     });
 
-    it("includes the resolved scan label and size in logs mode", () => {
+    it("includes the scan size and the hidden rows in logs mode", () => {
       mockState.searchObj.meta.logsVisualizeToggle = "logs";
+      Object.assign(mockState.searchObj.data.queryResults, {
+        hits: [{}],
+        dropped_rows: 7,
+        null_rows: 3,
+      });
 
       expect(wrapper.vm.getHistogramTitleParts()).toEqual({
         start: 1,
@@ -238,11 +243,17 @@ describe("useHistogram Composable", () => {
         took: 42,
         scanLabel: "Scan Size",
         scanSize: "0 MB",
+        hiddenRows: { dropped: 7, allNull: 3 },
       });
+
+      // A page with no rows left explains itself in the table.
+      mockState.searchObj.data.queryResults.hits = [];
+      expect(wrapper.vm.getHistogramTitleParts()?.hiddenRows).toBeUndefined();
     });
 
-    it("omits the scan fields outside logs mode", () => {
+    it("omits the scan fields and the hidden rows outside logs mode", () => {
       mockState.searchObj.meta.logsVisualizeToggle = "visualize";
+      Object.assign(mockState.searchObj.data.queryResults, { dropped_rows: 7, null_rows: 3 });
 
       expect(wrapper.vm.getHistogramTitleParts()).toEqual({
         start: 1,

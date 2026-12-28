@@ -1810,6 +1810,9 @@
     "histogramTitleWithScan": "Zeige {start} bis {end} von {total} Ereignissen in {took} ms. ({scanLabel}: {scanSize})",
     "recordsChip": "{start} bis {end} von {total} Ereignissen",
     "recordsChipShort": "{start}–{end} von {total}",
+    "hiddenRowsChip": "{count} Zeile nicht angezeigt | {count} Zeilen nicht angezeigt",
+    "rowsDroppedByVrl": "{count} Zeile wurde von der VRL-Funktion verworfen. Filtern Sie stattdessen im SQL-WHERE, um volle Seiten zu erhalten. | {count} Zeilen wurden von der VRL-Funktion verworfen. Filtern Sie stattdessen im SQL-WHERE, um volle Seiten zu erhalten.",
+    "rowsAllNull": "{count} Zeile enthielt nur NULL-Werte. | {count} Zeilen enthielten nur NULL-Werte.",
     "tookChip": "{took} ms",
     "scanSize": "Scan-Größe",
     "deltaScanSize": "Delta-Scan-Größe",
@@ -23310,7 +23313,8 @@
     "vrlEmptyPage": {
       "title": "Keine Zeilen mehr auf dieser Seite",
       "description": "Die VRL-Funktion hat alle Zeilen dieser Seite verworfen. Andere Seiten können noch Zeilen enthalten.",
-      "singlePageDescription": "Die VRL-Funktion hat alle Zeilen dieser Seite verworfen."
+      "singlePageDescription": "Die VRL-Funktion hat alle Zeilen dieser Seite verworfen.",
+      "allNullDescription": "Alle Zeilen dieser Seite enthielten nur NULL-Werte."
     },
     "chunkedContent": {
       "loadMore": "Mehr laden ({loaded}KB / {total}KB)",

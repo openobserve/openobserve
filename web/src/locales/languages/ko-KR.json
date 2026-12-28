@@ -1810,6 +1810,9 @@
     "histogramTitleWithScan": "총 {total}개 이벤트 중 {start}~{end}을(를) {took} ms에 표시 중입니다. ({scanLabel}: {scanSize})",
     "recordsChip": "총 {total}개 이벤트 중 {start}~{end}",
     "recordsChipShort": "{total}개 중 {start}–{end}",
+    "hiddenRowsChip": "{count}개 행 표시 안 됨 | {count}개 행 표시 안 됨",
+    "rowsDroppedByVrl": "VRL 함수가 {count}개 행을 제외했습니다. 페이지를 가득 채우려면 대신 SQL WHERE에서 필터링하세요. | VRL 함수가 {count}개 행을 제외했습니다. 페이지를 가득 채우려면 대신 SQL WHERE에서 필터링하세요.",
+    "rowsAllNull": "{count}개 행에 NULL 값만 있었습니다. | {count}개 행에 NULL 값만 있었습니다.",
     "tookChip": "{took} ms",
     "scanSize": "스캔 크기",
     "deltaScanSize": "델타 스캔 크기",
@@ -23310,7 +23313,8 @@
     "vrlEmptyPage": {
       "title": "이 페이지에 남은 행이 없습니다",
       "description": "VRL 함수가 이 페이지의 모든 행을 제외했습니다. 다른 페이지에는 행이 남아 있을 수 있습니다.",
-      "singlePageDescription": "VRL 함수가 이 페이지의 모든 행을 제외했습니다."
+      "singlePageDescription": "VRL 함수가 이 페이지의 모든 행을 제외했습니다.",
+      "allNullDescription": "이 페이지의 모든 행에 NULL 값만 있었습니다."
     },
     "chunkedContent": {
       "loadMore": "더 불러오기 ({loaded}KB / {total}KB)",

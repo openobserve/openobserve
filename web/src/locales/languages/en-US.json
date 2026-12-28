@@ -1810,6 +1810,9 @@
     "histogramTitleWithScan": "Showing {start} to {end} out of {total} events in {took} ms. ({scanLabel}: {scanSize})",
     "recordsChip": "{start} to {end} out of {total} events",
     "recordsChipShort": "{start}–{end} of {total}",
+    "hiddenRowsChip": "{count} row not shown | {count} rows not shown",
+    "rowsDroppedByVrl": "{count} row was dropped by the VRL function. To get full pages, filter in the SQL WHERE instead. | {count} rows were dropped by the VRL function. To get full pages, filter in the SQL WHERE instead.",
+    "rowsAllNull": "{count} row had only NULL values. | {count} rows had only NULL values.",
     "tookChip": "{took} ms",
     "scanSize": "Scan Size",
     "deltaScanSize": "Delta Scan Size",
@@ -23308,7 +23311,8 @@
     "vrlEmptyPage": {
       "title": "No rows left on this page",
       "description": "The VRL function dropped every row on this page. Other pages may still have rows.",
-      "singlePageDescription": "The VRL function dropped every row on this page."
+      "singlePageDescription": "The VRL function dropped every row on this page.",
+      "allNullDescription": "Every row on this page had only NULL values."
     },
     "chunkedContent": {
       "loadMore": "Load more ({loaded}KB / {total}KB)",
