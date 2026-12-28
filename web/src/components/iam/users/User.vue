@@ -336,6 +336,7 @@ import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef, OTableRowAction } from "@/lib/core/Table/OTable.types";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import config from "@/aws-exports";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
@@ -433,6 +434,7 @@ export default defineComponent({
       isEnterprise.value = config.isEnterprise == "true";
       // A failed member load must not skip role loading, or Retry recovers rows with empty role pickers.
       await Promise.all([getOrgMembers().catch(() => {}), getVerifiedDomains()]);
+      inviteWhenRoleKnown = false;
       updateUserActions();
       await getRoles();
       await getCustomRoles();
@@ -1545,6 +1547,24 @@ export default defineComponent({
       if (config.isCloud !== "true") addRoutePush({});
       else if (canInvite.value) openInviteDialog();
     };
+
+    // The caller's role arrives with the member list, so a cloud pick that came first waits for it.
+    let inviteWhenRoleKnown = false;
+    watchPaletteAdd(
+      router,
+      () => router.currentRoute.value.query,
+      () => {
+        if (config.isCloud !== "true") addUser({}, false);
+        else if (currentUserRole.value) openAddFlow();
+        else inviteWhenRoleKnown = true;
+      },
+      { routeName: () => router.currentRoute.value.name },
+    );
+    watch(currentUserRole, (role) => {
+      if (!role || !inviteWhenRoleKnown) return;
+      inviteWhenRoleKnown = false;
+      openAddFlow();
+    });
 
     const clearFilters = () => {
       filterQuery.value = "";

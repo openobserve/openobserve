@@ -69,14 +69,15 @@ import { useStore } from "vuex";
 import config from "@/aws-exports";
 import { useRouter, useRoute, RouterView } from "vue-router";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
-import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
-import { featureState, menuState } from "@/utils/featureGate";
+import { iamSectionAccess } from "@/utils/iamAccess";
+import { useFieldFocus } from "@/composables/useFieldFocus";
 
 const store = useStore();
 const { t } = useI18nTyped();
 const router = useRouter();
 const route = useRoute();
 const { isMetaOrg } = useIsMetaOrg();
+useFieldFocus("iam");
 
 const orgQuery = computed(() => ({
   org_identifier: store.state.selectedOrganization?.identifier,
@@ -119,18 +120,11 @@ const retryConfig = async () => {
 };
 
 const sectionGroups = computed<SectionHubGroup[]>(() => {
-  const isCloud = config.isCloud == "true";
-  const meta = isMetaOrg.value;
-  const svc = store.state.zoConfig.service_account_enabled ?? true;
-  const rbacAccess = checkFeatureAccess("rbac", buildFeatureGateContext(store.state.zoConfig));
-  const rbacLicense = featureState(store.state.zoConfig?.features, "rbac");
-  const syntheticsLicense = menuState(
-    store.state.zoConfig?.features,
-    "synthetics",
-    store.state.zoConfig?.synthetics_enabled !== false,
-  );
-  const mcpLicense = featureState(store.state.zoConfig?.features, "mcp");
-  const ratelimitLicense = featureState(store.state.zoConfig?.features, "ratelimit");
+  const access = iamSectionAccess({
+    zoConfig: store.state.zoConfig,
+    isCloud: config.isCloud == "true",
+    isMeta: isMetaOrg.value,
+  });
 
   const groups: SectionHubGroup[] = [
     {
@@ -138,6 +132,7 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
       items: [
         {
           key: "users",
+          ...access.users,
           label: t("iam.basicUsers"),
           description: t("iam.usersDesc"),
           icon: "person",
@@ -146,15 +141,16 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
         },
         {
           key: "serviceAccounts",
+          ...access.serviceAccounts,
           label: t("iam.serviceAccounts"),
           description: t("iam.serviceAccountsDesc"),
           icon: "manage-accounts",
           to: { name: "serviceAccounts", query: orgQuery.value },
-          visible: svc,
           dataTest: "iam-service-accounts-tab",
         },
         {
           key: "ingestionTokens",
+          ...access.ingestionTokens,
           label: t("iam.ingestionTokens"),
           description: t("iam.ingestionTokensDesc"),
           icon: "key",
@@ -163,32 +159,29 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
         },
         {
           key: "syntheticsTokens",
+          ...access.syntheticsTokens,
           label: t("iam.syntheticsTokens"),
           description: t("iam.syntheticsTokensDesc"),
           icon: "key",
           to: { name: "syntheticsTokens", query: orgQuery.value },
-          visible: syntheticsLicense !== "hidden",
-          licenseLocked: syntheticsLicense === "locked",
           dataTest: "iam-synthetics-tokens-tab",
         },
         {
           key: "mcpServer",
+          ...access.mcpServer,
           label: t("iam.mcpServerLabel"),
           description: t("iam.mcpServerDesc", { product: raw("Model Context Protocol") }),
           icon: "mcp",
           to: { name: "mcpServer", query: orgQuery.value },
-          // No edition gate (every edition serves MCP); only a hidden license removes it.
-          visible: mcpLicense !== "hidden",
-          licenseLocked: mcpLicense === "locked",
           dataTest: "iam-mcp-server-tab",
         },
         {
           key: "invitations",
+          ...access.invitations,
           label: t("iam.invitations"),
           description: t("iam.invitationsDesc"),
           icon: "mail",
           to: { name: "invitations", query: orgQuery.value },
-          visible: isCloud,
           dataTest: "iam-invitations-tab",
         },
       ],
@@ -198,43 +191,29 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
       items: [
         {
           key: "groups",
+          ...access.groups,
           label: t("iam.groups"),
           description: t("iam.groupsDesc"),
           icon: "group",
           to: { name: "groups", query: orgQuery.value },
-          visible: rbacAccess.visible && rbacLicense !== "hidden",
-          locked: !rbacAccess.allowed,
-          lockedMessage: rbacAccess.message,
-          lockedShowUpgradeCta: rbacAccess.ctaRelevant,
-          licenseLocked: rbacLicense === "locked",
           dataTest: "iam-groups-tab",
         },
         {
           key: "roles",
+          ...access.roles,
           label: t("iam.roles"),
           description: t("iam.rolesDesc"),
           icon: "shield",
           to: { name: "roles", query: orgQuery.value },
-          visible: rbacAccess.visible && rbacLicense !== "hidden",
-          locked: !rbacAccess.allowed,
-          lockedMessage: rbacAccess.message,
-          lockedShowUpgradeCta: rbacAccess.ctaRelevant,
-          licenseLocked: rbacLicense === "locked",
           dataTest: "iam-roles-tab",
         },
         {
           key: "quota",
+          ...access.quota,
           label: t("iam.quota"),
           description: t("iam.quotaDesc"),
           icon: "speed",
           to: { name: "quota", query: orgQuery.value },
-          // Meta-org is a cluster-topology restriction, not an edition
-          // upsell — stays a hide, not a lock.
-          visible: meta && rbacAccess.visible && ratelimitLicense !== "hidden",
-          locked: !rbacAccess.allowed,
-          lockedMessage: rbacAccess.message,
-          lockedShowUpgradeCta: rbacAccess.ctaRelevant,
-          licenseLocked: ratelimitLicense === "locked",
           dataTest: "iam-quota-tab",
         },
       ],
@@ -244,6 +223,7 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
       items: [
         {
           key: "organizations",
+          ...access.organizations,
           label: t("iam.organizations"),
           description: t("iam.organizationsDesc"),
           icon: "corporate-fare",

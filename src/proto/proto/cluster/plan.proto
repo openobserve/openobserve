@@ -96,6 +96,8 @@ message SearchInfo {
     reserved 10;  // was sampling_config (row-group sampling, removed)
     reserved "sampling_config";
     bool                      clear_cache = 11;
+    // Days since 1970-01-01 of the file at the same index in file_id_list, 0 when unknown.
+    repeated int32          file_day_list = 12;
 }
 
 message IndexInfo {

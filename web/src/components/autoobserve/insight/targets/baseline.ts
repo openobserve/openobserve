@@ -17,6 +17,7 @@ import useHttpStreaming, { type StreamEnd } from "@/composables/useStreamingSear
 import { buildFieldValuesRequest } from "@/components/common/fieldPanel/fieldValuesRequest";
 import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
 import { searchFailed } from "@/utils/searchComplete";
+import { createStreamingHits, mergeHits } from "@/utils/traces/streamingHits";
 
 /** The window a usual level is measured over. */
 export const BASELINE_LOOKBACK_US = 7 * 24 * 3_600_000_000;
@@ -135,6 +136,7 @@ export const readPartialHits = (
     );
     let hits: Hit[] = [];
     let partial = false;
+    const step = createStreamingHits();
     void fetchQueryDataWithHttpStream(
       {
         queryReq: {
@@ -156,10 +158,8 @@ export const readPartialHits = (
       {
         data: (_payload: unknown, res: any) => {
           if (searchFailed(res?.content?.results)) partial = true;
-          if (res?.type !== "search_response_hits") return;
-          const chunk: Hit[] = res.content?.results?.hits ?? [];
-          // A streamed aggregate resends its running total, so only the latest chunk counts.
-          hits = res.content?.streaming_aggs ? chunk : [...hits, ...chunk];
+          // A streamed aggregate resends its running total each partition, flagged on its metadata reply.
+          hits = mergeHits(hits, res?.content?.results?.hits ?? [], step(res));
         },
         error: () => resolve(null),
         // A body cut before the server's end marker counted only part of the rows.

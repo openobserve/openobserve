@@ -1547,6 +1547,33 @@ describe("SearchResult Component", () => {
       expect(wrapper.find('[data-test="logs-result-records-chip"] .sr-only').text()).toBe(
         "(3,000)",
       );
+      expect(wrapper.find('[data-test="logs-result-hidden-rows-chip"]').exists()).toBe(false);
+    });
+
+    it("says how many rows of the page are not shown, and why", async () => {
+      const histogram = landed();
+      histogram.chartParams.titleParts = {
+        ...parts,
+        hiddenRows: { dropped: 7, allNull: 1 },
+      } as any;
+      await runUntilHistogramLands(histogram);
+      chart().vm.$emit("painted");
+      await flushPromises();
+
+      const chip = wrapper.find('[data-test="logs-result-hidden-rows-chip"]');
+      expect(chip.text()).toContain("8 rows not shown");
+      expect(chip.find(".sr-only").text()).toBe(
+        "(7 rows were dropped by the VRL function. To get full pages, filter in the SQL WHERE instead. 1 row had only NULL values.)",
+      );
+
+      // A page with no rows left says why in the table.
+      const rows = wrapper.vm.searchObj.meta.resultGrid.rowsPerPage;
+      const empty = (nulls: number) => {
+        wrapper.vm.searchObj.data.queryResults = { hits: [], fetched_rows: rows, null_rows: nulls };
+        return wrapper.vm.emptyPageDescription;
+      };
+      expect(empty(rows)).toBe("Every row on this page had only NULL values.");
+      expect(empty(1)).toBe("The VRL function dropped every row on this page.");
     });
 
     it("leaves the records chip without an exact total when the label is already exact", async () => {

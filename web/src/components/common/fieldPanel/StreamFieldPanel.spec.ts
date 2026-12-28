@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { ref } from "vue";
+import { defineComponent, h, nextTick, ref } from "vue";
 import { createStore } from "vuex";
 import StreamFieldPanel from "./StreamFieldPanel.vue";
 import FieldListPagination from "@/components/common/FieldListPagination.vue";
@@ -515,6 +515,95 @@ describe("StreamFieldPanel", () => {
       const regions = liveRegions(skeleton.element);
       expect(regions).toHaveLength(1);
       expect(regions[0].textContent).toBe("Loading");
+    });
+  });
+
+  describe("counts status", () => {
+    const withStatus = (statuses: Record<string, string>) => {
+      const source = makeSource([header("g"), field("alpha"), field("beta"), field("zeta")]);
+      const state = ref(statuses);
+      source.expandedFields.value = Object.keys(statuses);
+      source.valuesStatus = (row) => (state.value[row.name] as never) ?? null;
+      wrapper = mountPanel(CAPS, source);
+      return { source, state };
+    };
+    const announced = () => wrapper.get('[data-test="stream-field-panel-counts-announcement"]');
+
+    it("announces in one region how many fields have old counts or failed", async () => {
+      const { state } = withStatus({ alpha: "stale", beta: "stale", zeta: "failed" });
+      expect(announced().attributes("role")).toBe("status");
+      expect(announced().text()).toBe(
+        "2 fields have counts from an earlier run. Counts could not be updated for 1 field",
+      );
+      state.value = { alpha: "refreshing", beta: "stale" };
+      await nextTick();
+      expect(announced().text()).toBe("1 field has counts from an earlier run");
+      expect(rows().flatMap((row) => liveRegions(row.element))).toEqual([]);
+      state.value = {};
+      await nextTick();
+      expect(announced().text()).toBe("");
+    });
+
+    it("has no such region on a page without a counts status", () => {
+      wrapper = mountPanel();
+      expect(wrapper.find('[data-test="stream-field-panel-counts-announcement"]').exists()).toBe(
+        false,
+      );
+    });
+
+    it("shows a field's search text again when its row comes back", async () => {
+      const source = makeSource([header("g"), field("alpha"), field("beta")]);
+      const term = ref("");
+      source.searchValues = (_name, text) => (term.value = text);
+      source.valueSearchTerm = () => term.value;
+      source.fieldValues.value = {
+        alpha: { isLoading: false, values: [{ key: "a", count: 1 }], hasMore: false, errMsg: "" },
+      };
+      source.expandedFields.value = ["alpha"];
+      wrapper = mountPanel(CAPS, source);
+      const box = () => wrapper.find('[data-test="field-values-panel-container"] input');
+      vi.useFakeTimers();
+      try {
+        await box().setValue("abc");
+        vi.advanceTimersByTime(400);
+        await nextTick();
+        expect(term.value).toBe("abc");
+        source.setSearch("beta");
+        await nextTick();
+        expect(box().exists()).toBe(false);
+        source.setSearch("");
+        await nextTick();
+        expect((box().element as HTMLInputElement).value).toBe("abc");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("gives a self-loading expansion its status and passes on what it reports", async () => {
+      const source = makeSource([header("g"), field("alpha")]);
+      const Body = defineComponent({
+        props: ["status"],
+        emits: ["load-state"],
+        setup: (props, { emit }) => {
+          return () =>
+            h(
+              "i",
+              { class: "body", onClick: () => emit("load-state", { isLoading: true, errMsg: "" }) },
+              props.status,
+            );
+        },
+      });
+      source.expansionOverride = () => Body;
+      source.valuesStatus = () => "stale";
+      source.onExpansionLoad = vi.fn();
+      source.expandedFields.value = ["alpha"];
+      wrapper = mountPanel(CAPS, source);
+      expect(wrapper.get(".body").text()).toBe("stale");
+      await wrapper.get(".body").trigger("click");
+      expect(source.onExpansionLoad).toHaveBeenCalledWith("alpha", {
+        isLoading: true,
+        errMsg: "",
+      });
     });
   });
 

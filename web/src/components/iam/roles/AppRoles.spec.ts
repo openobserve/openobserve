@@ -188,6 +188,32 @@ describe("AppRoles - start-from deep link", () => {
     expect((wrapper.vm as any).deepLinkStartFrom).toBe("soc_analyst");
     expect(router.currentRoute.value.query.startFrom).toBeUndefined();
   });
+
+  it("takes a Command K pick made on the page itself, and again for the same preset after closing", async () => {
+    await router.push({ name: "roles", query: { org_identifier: "default" } });
+    const wrapper = await mountAppRoles();
+    await flushPromises();
+    expect((wrapper.vm as any).showAddGroup).toBe(false);
+    for (const preset of ["dbm", "dbm", "k8s"]) {
+      await router.push({
+        name: "roles",
+        query: { org_identifier: "default", startFrom: preset },
+      });
+      await flushPromises();
+      expect((wrapper.vm as any).showAddGroup).toBe(true);
+      expect((wrapper.vm as any).deepLinkStartFrom).toBe(preset);
+      expect(router.currentRoute.value.query.startFrom).toBeUndefined();
+      (wrapper.vm as any).showAddGroup = false;
+      await flushPromises();
+    }
+  });
+
+  it("leaves the dialog closed when the pick carries no preset", async () => {
+    await router.push({ name: "roles", query: { org_identifier: "default", startFrom: "" } });
+    const wrapper = await mountAppRoles();
+    await flushPromises();
+    expect((wrapper.vm as any).showAddGroup).toBe(false);
+  });
 });
 
 // 4. editRole

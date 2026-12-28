@@ -26,13 +26,24 @@ import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import { beginDraftSignOut, cancelDraftSignOut } from "@/utils/drafts/draftSession";
 
 const identitySave = vi.hoisted(() => vi.fn());
-
-vi.mock("vue-router", () => ({
-  useRoute: () => ({ params: {}, query: {} }),
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
-  onBeforeRouteLeave: vi.fn(),
-  onBeforeRouteUpdate: vi.fn(),
+const openImport = vi.hoisted(() => vi.fn());
+const routerReplace = vi.hoisted(() => vi.fn());
+const mockRoute = vi.hoisted(() => ({
+  name: "correlationSettings",
+  params: {} as Record<string, string>,
+  query: {} as Record<string, string>,
 }));
+
+vi.mock("vue-router", async () => {
+  const { reactive } = await import("vue");
+  mockRoute.query = reactive(mockRoute.query);
+  return {
+    useRoute: () => mockRoute,
+    useRouter: () => ({ push: vi.fn(), replace: routerReplace }),
+    onBeforeRouteLeave: vi.fn(),
+    onBeforeRouteUpdate: vi.fn(),
+  };
+});
 
 vi.mock("@/services/service_streams", () => ({
   default: {
@@ -77,6 +88,9 @@ vi.mock("@/components/alerts/SemanticFieldGroupsConfig.vue", () => ({
     template: '<div data-test="semantic-field-groups-config" />',
     props: ["semanticFieldGroups", "scrollToGroupId"],
     emits: ["update:semanticFieldGroups"],
+    setup(_props: unknown, { expose }: { expose: (_api: object) => void }) {
+      expose({ openImport });
+    },
   },
 }));
 
@@ -390,6 +404,53 @@ describe("CorrelationSettings", () => {
       } finally {
         cancelDraftSignOut();
       }
+    });
+  });
+
+  describe("Command K import pick", () => {
+    const pick = (intent: string) =>
+      Object.assign(mockRoute.query, { action: "import", palette_intent: intent });
+
+    afterEach(() => {
+      for (const key of Object.keys(mockRoute.query)) delete mockRoute.query[key];
+      routerReplace.mockClear();
+      openImport.mockClear();
+    });
+
+    it("opens the import drawer for a pick that arrives with the page, and drops the params", async () => {
+      pick("a");
+      wrapper = mountComponent();
+      await flushPromises();
+      expect(openImport).toHaveBeenCalledTimes(1);
+      expect(routerReplace).toHaveBeenCalledWith({ query: {} });
+    });
+
+    it("opens the drawer again on a repeat pick made while the page is open", async () => {
+      wrapper = mountComponent();
+      await flushPromises();
+      pick("a");
+      await flushPromises();
+      pick("b");
+      await flushPromises();
+      expect(openImport).toHaveBeenCalledTimes(2);
+    });
+
+    it("opens nothing while the alerts license locks the field aliases", async () => {
+      pick("a");
+      wrapper = mountComponent(
+        createStore({
+          state: { ...mockStore.state, zoConfig: { features: { alerts: "locked" } } },
+        }),
+      );
+      await flushPromises();
+      expect(openImport).not.toHaveBeenCalled();
+    });
+
+    it("opens nothing for a link without a nonce", async () => {
+      Object.assign(mockRoute.query, { action: "import" });
+      wrapper = mountComponent();
+      await flushPromises();
+      expect(openImport).not.toHaveBeenCalled();
     });
   });
 });
