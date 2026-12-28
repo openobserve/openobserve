@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<bom xmlns="http://cyclonedx.org/schema/bom/1.3" serialNumber="urn:uuid:69f266e4-fb3c-4012-8c18-73edb8869428" version="1">
+<bom xmlns="http://cyclonedx.org/schema/bom/1.3" serialNumber="urn:uuid:06d234dd-c3ae-4c81-aee0-a24cca67166c" version="1">
   <metadata>
-    <timestamp>2026-12-21T08:05:52.180499273Z</timestamp>
+    <timestamp>2026-12-28T08:05:58.242098931Z</timestamp>
     <tools>
       <tool>
         <vendor>CycloneDX</vendor>
@@ -2295,19 +2295,19 @@
         </reference>
       </externalReferences>
     </component>
-    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#async-nats@0.47.0">
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#async-nats@0.53.0">
       <author>Tomasz Pietrek &lt;tomasz@nats.io>, Casper Beyer &lt;caspervonb@pm.me></author>
       <name>async-nats</name>
-      <version>0.47.0</version>
+      <version>0.53.0</version>
       <description>A async Rust NATS client</description>
       <scope>required</scope>
       <hashes>
-        <hash alg="SHA-256">07d6f157065c3461096d51aacde0c326fa49f3f6e0199e204c566842cdaa5299</hash>
+        <hash alg="SHA-256">486635b3139935dcea5b88d219c5998aefa3c5b99e9a204312b93ac3aa10b30f</hash>
       </hashes>
       <licenses>
         <expression>Apache-2.0</expression>
       </licenses>
-      <purl>pkg:cargo/async-nats@0.47.0</purl>
+      <purl>pkg:cargo/async-nats@0.53.0</purl>
       <externalReferences>
         <reference type="documentation">
           <url>https://docs.rs/async-nats</url>
@@ -17559,6 +17559,25 @@
         </reference>
       </externalReferences>
     </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#sha1_smol@1.0.1">
+      <author>Armin Ronacher &lt;armin.ronacher@active-4.com></author>
+      <name>sha1_smol</name>
+      <version>1.0.1</version>
+      <description>Minimal dependency-free implementation of SHA1 for Rust.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d</hash>
+      </hashes>
+      <licenses>
+        <expression>BSD-3-Clause</expression>
+      </licenses>
+      <purl>pkg:cargo/sha1_smol@1.0.1</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/mitsuhiko/sha1-smol</url>
+        </reference>
+      </externalReferences>
+    </component>
     <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#sha256@1.6.0">
       <author>baoyachi &lt;liaoymxsdl@gmail.com></author>
       <name>sha256</name>
@@ -19705,18 +19724,18 @@
         </reference>
       </externalReferences>
     </component>
-    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#tokio-websockets@0.10.1">
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#tokio-websockets@0.13.4">
       <name>tokio-websockets</name>
-      <version>0.10.1</version>
+      <version>0.13.4</version>
       <description>High performance, strict, tokio-util based WebSockets implementation</description>
       <scope>required</scope>
       <hashes>
-        <hash alg="SHA-256">f591660438b3038dd04d16c938271c79e7e06260ad2ea2885a4861bfb238605d</hash>
+        <hash alg="SHA-256">9c0b2bf81da5942ea4a3754b29770ad29a37c37b87de363977814d1c8773cee8</hash>
       </hashes>
       <licenses>
         <expression>MIT</expression>
       </licenses>
-      <purl>pkg:cargo/tokio-websockets@0.10.1</purl>
+      <purl>pkg:cargo/tokio-websockets@0.13.4</purl>
       <externalReferences>
         <reference type="vcs">
           <url>https://github.com/Gelbpunkt/tokio-websockets/</url>
@@ -23112,6 +23131,7 @@
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#parquet@60.2.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#pin-project-lite@0.2.17" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#prometheus@0.14.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#promql-parser@0.11.0" />
       <dependency ref="path+file:///home/runner/work/openobserve/openobserve/src/proto#0.1.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rand@0.10.4" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#regex@1.13.1" />
@@ -23153,7 +23173,7 @@
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#argon2@0.5.3" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#arrow@60.2.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#arrow-schema@60.2.0" />
-      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#async-nats@0.47.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#async-nats@0.53.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#async-trait@0.1.91" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#aws-sdk-sns@1.107.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#axum@0.8.9" />
@@ -23297,7 +23317,6 @@
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.151" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio@1.54.1" />
       <dependency ref="path+file:///home/runner/work/openobserve/openobserve/src/transform#0.1.0" />
-      <dependency ref="path+file:///home/runner/work/openobserve/openobserve/src/usage_reporting#0.1.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#vrl@0.31.0" />
     </dependency>
     <dependency ref="path+file:///home/runner/work/openobserve/openobserve/src/enterprise/o2_openfga#0.1.0" />
@@ -23317,15 +23336,17 @@
     </dependency>
     <dependency ref="path+file:///home/runner/work/openobserve/openobserve/src/infra#0.1.0">
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#aes-siv@0.7.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#aho-corasick@1.1.5" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#anyhow@1.0.104" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#arc-swap@1.9.2" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#arrow@60.2.0" />
-      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#async-nats@0.47.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#async-nats@0.53.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#async-recursion@1.1.1" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#async-trait@0.1.91" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#aws-config@1.10.1" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#aws-credential-types@1.3.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#aws-sdk-sts@1.110.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#aws-smithy-http-client@1.2.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#aws-smithy-types@1.6.1" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#base64@0.22.1" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#bytes@1.12.1" />
@@ -24063,7 +24084,7 @@
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#event-listener-strategy@0.5.4" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#pin-project-lite@0.2.17" />
     </dependency>
-    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#async-nats@0.47.0">
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#async-nats@0.53.0">
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#aws-lc-rs@1.18.1" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#base64@0.22.1" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#bytes@1.12.1" />
@@ -24073,7 +24094,7 @@
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#nuid@0.5.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#pin-project@1.1.13" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#portable-atomic@1.14.0" />
-      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rand@0.8.7" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rand@0.10.4" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#regex@1.13.1" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rustls-native-certs@0.8.4" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rustls-pki-types@1.15.1" />
@@ -24082,13 +24103,13 @@
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.151" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_nanos@0.1.4" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_repr@0.1.21" />
-      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#thiserror@1.0.69" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#thiserror@2.0.21" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#time@0.3.55" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio@1.54.1" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio-rustls@0.26.4" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio-stream@0.1.19" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio-util@0.7.19" />
-      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio-websockets@0.10.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio-websockets@0.13.4" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tracing@0.1.44" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tryhard@0.5.2" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#url@2.5.9" />
@@ -27992,6 +28013,7 @@
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cpufeatures@0.3.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#digest@0.11.3" />
     </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#sha1_smol@1.0.1" />
     <dependency ref="registry+https://github.com/rust-lang/crates.io-index#sha256@1.6.0">
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#async-trait@0.1.91" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#bytes@1.12.1" />
@@ -28582,20 +28604,18 @@
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#pin-project-lite@0.2.17" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio@1.54.1" />
     </dependency>
-    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio-websockets@0.10.1">
-      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#aws-lc-rs@1.18.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio-websockets@0.13.4">
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#base64@0.22.1" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#bytes@1.12.1" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#futures-core@0.3.33" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#futures-sink@0.3.33" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#http@1.5.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#httparse@1.10.1" />
-      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rand@0.8.7" />
-      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rustls-pki-types@1.15.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rand@0.10.4" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#sha1_smol@1.0.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#simdutf8@0.1.5" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio@1.54.1" />
-      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio-rustls@0.26.4" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio-util@0.7.19" />
-      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#webpki-roots@0.26.11" />
     </dependency>
     <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio@1.54.1">
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#bytes@1.12.1" />
