@@ -383,34 +383,6 @@ impl OnlineEvalJob {
         })
     }
 
-    /// Names the first set condition this version cannot parse; an unparsed filter would match all.
-    pub fn unreadable_condition(&self) -> Option<&'static str> {
-        let end_signal = |signal: Option<&serde_json::Value>| {
-            signal.is_some_and(|signal| !is_readable_condition(signal))
-        };
-        if !is_readable_condition(&self.filter_condition) {
-            Some("filter condition")
-        } else if end_signal(
-            self.trace_config
-                .as_ref()
-                .and_then(|c| c.end_signal.as_ref()),
-        ) || end_signal(
-            self.session_config
-                .as_ref()
-                .and_then(|c| c.end_signal.as_ref()),
-        ) {
-            Some("end signal")
-        } else if self
-            .span_selectors
-            .iter()
-            .any(|selector| !is_readable_condition(&selector.filter_condition))
-        {
-            Some("span selector filter")
-        } else {
-            None
-        }
-    }
-
     pub fn validate_for_activation(&self) -> Result<(), &'static str> {
         self.validate()?;
         if !matches!(self.target_scope, TargetScope::Trace) {
@@ -941,7 +913,6 @@ mod tests {
         job.span_selectors[0].filter_condition = with_operator("re_match");
         job.span_selectors[0].filter_condition["conditions"]["conditions"][0]["case_insensitive"] =
             serde_json::json!(true);
-        assert_eq!(job.unreadable_condition(), None);
         assert!(job.validate().is_ok());
     }
 
@@ -955,14 +926,12 @@ mod tests {
         ] {
             job.filter_condition = unset;
             assert!(job.validate().is_ok());
-            assert_eq!(job.unreadable_condition(), None);
         }
         job.filter_condition = end_signal();
         assert!(job.validate().is_ok());
 
         job.filter_condition = future_operator(end_signal());
         assert!(job.validate().is_err());
-        assert_eq!(job.unreadable_condition(), Some("filter condition"));
 
         job.filter_condition = serde_json::json!({"filterType": "group", "logicalOperator": "AND",
             "conditions": [{"filterType": "condition", "column": "span_id",
@@ -972,20 +941,6 @@ mod tests {
         job.filter_condition =
             serde_json::json!({"type": "condition", "field": "span_id", "operator": "exists"});
         assert!(job.validate().is_err());
-    }
-
-    #[test]
-    fn test_unreadable_end_signal_and_selector_filters_are_named() {
-        let mut model = make_model();
-        model.target_scope = "trace".to_string();
-        model.trace_config = Some(serde_json::json!({"endSignal": future_operator(end_signal())}));
-        let job = OnlineEvalJob::from(model);
-        assert_eq!(job.unreadable_condition(), Some("end signal"));
-
-        let mut job = trace_job_with_selector();
-        assert_eq!(job.unreadable_condition(), None);
-        job.span_selectors[0].filter_condition = future_operator(end_signal());
-        assert_eq!(job.unreadable_condition(), Some("span selector filter"));
     }
 
     #[test]

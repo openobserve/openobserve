@@ -631,7 +631,7 @@ mod tests {
     }
 
     #[cfg(feature = "enterprise")]
-    async fn stored_archived_job(id: &str) -> infra::table::online_eval_jobs::OnlineEvalJob {
+    async fn stored_job(id: &str, status: &str) -> infra::table::online_eval_jobs::OnlineEvalJob {
         use infra::table::online_eval_jobs::{self as jobs, OnlineEvalJob};
 
         jobs::create_table().await.unwrap();
@@ -653,7 +653,7 @@ mod tests {
             budget: None,
             sampling_mode: "all".to_string(),
             sampling_value: serde_json::json!(1),
-            status: "archived".to_string(),
+            status: status.to_string(),
             version: 1,
             pipeline_id: None,
             created_at: 1,
@@ -675,7 +675,7 @@ mod tests {
     #[tokio::test]
     async fn an_invalid_activation_from_a_denied_user_gets_the_transition_400() {
         openobserve_core::authz::fake_checker();
-        let job = stored_archived_job("activate-plain-job").await;
+        let job = stored_job("activate-plain-job", "archived").await;
         let resp =
             activate_eval_job(Path((job.org_id.clone(), job.id.clone())), denied_user()).await;
         assert_eq!(resp.status().as_u16(), 400);
@@ -693,9 +693,79 @@ mod tests {
     #[tokio::test]
     async fn an_invalid_resume_from_a_denied_user_gets_the_transition_400() {
         openobserve_core::authz::fake_checker();
-        let job = stored_archived_job("resume-plain-job").await;
+        let job = stored_job("resume-plain-job", "archived").await;
         let resp = resume_eval_job(Path((job.org_id.clone(), job.id.clone())), denied_user()).await;
         assert_eq!(resp.status().as_u16(), 400);
+        infra::table::online_eval_jobs::delete(&job.id)
+            .await
+            .unwrap();
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn getting_a_running_trace_job_returns_its_stored_scheduler_health() {
+        use config::meta::eval_job_health::{
+            EvalJobHealth, EvalJobSchedulerFacts, EvalJobState, EvalJobStateUpdate,
+        };
+        use infra::table::entity::{eval_job_state_transitions, eval_job_states};
+        use sea_orm::{ConnectionTrait, Schema};
+
+        let job = stored_job("get-health-trace-job", "active").await;
+        let conn = infra::db::get_orm_client_rw().await;
+        let backend = conn.get_database_backend();
+        let schema = Schema::new(backend);
+        for mut table in [
+            schema.create_table_from_entity(eval_job_states::Entity),
+            schema.create_table_from_entity(eval_job_state_transitions::Entity),
+        ] {
+            conn.execute(backend.build(table.if_not_exists()))
+                .await
+                .unwrap();
+        }
+        let state = EvalJobState {
+            job_id: job.id.clone(),
+            org_id: job.org_id.clone(),
+            health: EvalJobHealth::CatchingUp,
+            since: 100,
+            evaluated_at: 200,
+            recent_runs: 0,
+            recent_errors: 0,
+            scores_24h: 0,
+            last_success_at: None,
+            last_error: None,
+            scheduler: EvalJobSchedulerFacts {
+                cursor_at: Some(8_000),
+                skipped_from: Some(1_000),
+                skipped_to: Some(2_000),
+                scheduler_error: Some("search timed out".to_string()),
+            },
+        };
+        infra::table::eval_job_states::persist_with(
+            conn,
+            &[EvalJobStateUpdate {
+                state,
+                transition: None,
+            }],
+        )
+        .await
+        .unwrap();
+
+        let resp = get_eval_job(Path((job.org_id.clone(), job.id.clone()))).await;
+        assert_eq!(resp.status().as_u16(), 200);
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let health = &body["health"];
+        assert_eq!(health["state"], "catching_up");
+        assert_eq!(health["cursorAt"], 8_000);
+        assert_eq!(health["skippedFrom"], 1_000);
+        assert_eq!(health["skippedTo"], 2_000);
+        assert_eq!(health["schedulerError"], "search timed out");
+
+        infra::table::eval_job_states::delete_by_job(&job.id)
+            .await
+            .unwrap();
         infra::table::online_eval_jobs::delete(&job.id)
             .await
             .unwrap();

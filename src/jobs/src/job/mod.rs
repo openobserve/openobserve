@@ -1341,7 +1341,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
         );
 
         o2_enterprise::enterprise::llm_evaluations::eval_jobs::async_executor::start_eval_task_consumers();
-        o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::start_eval_scheduler();
+        o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::start_health_pass();
         if LOCAL_NODE.is_scheduler()
             && o2_enterprise::enterprise::common::config::get_config()
                 .llm_eval_config

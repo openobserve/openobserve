@@ -244,7 +244,7 @@ fn deployment_enabled() -> bool {
 /// An unreadable claim runs the job: a lane runs only where startup won the election.
 #[cfg(feature = "enterprise")]
 async fn claim_held_elsewhere() -> Option<String> {
-    o2_enterprise::enterprise::telemetry_advisor::claim_held_elsewhere()
+    o2_enterprise::enterprise::super_cluster::kv::scheduler::claim_held_elsewhere()
         .await
         .unwrap_or_else(|e| {
             log::warn!("[telemetry_advisor] could not read the scheduler claim: {e}");

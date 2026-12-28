@@ -314,14 +314,24 @@ pub async fn rearm_claim_in_transaction<C: ConnectionTrait>(
 /// [strong: one fenced update]
 pub async fn write_claim_data(claim: &Trigger, data: &str) -> Result<bool> {
     let conn = crate::db::get_orm_client_rw().await;
+    Ok(write_claim_data_in_transaction(conn, claim.id, claim.claim_epoch, data).await?)
+}
+
+/// Writes `data` on a claimed job in the caller's transaction, only while `claim_epoch` owns it.
+pub async fn write_claim_data_in_transaction<C: ConnectionTrait>(
+    conn: &C,
+    job_id: i64,
+    claim_epoch: i64,
+    data: &str,
+) -> std::result::Result<bool, sea_orm::DbErr> {
     let sql = "UPDATE scheduled_jobs SET data = ? WHERE id = ? AND claim_epoch = ? AND status = ?";
     let values = [
         data.into(),
-        claim.id.into(),
-        claim.claim_epoch.into(),
+        job_id.into(),
+        claim_epoch.into(),
         (TriggerStatus::Processing as i32).into(),
     ];
-    Ok(claim_statement(conn, sql, values).await?)
+    claim_statement(conn, sql, values).await
 }
 
 /// Deletes a claimed job inside the caller's transaction, only while `claim_epoch` still owns it.
@@ -922,6 +932,57 @@ mod tests {
         assert!(!delete_claim_in_transaction(&db, 2, 3).await.unwrap());
         assert!(delete_claim_in_transaction(&db, 2, 4).await.unwrap());
         assert!(!delete_claim_in_transaction(&db, 2, 4).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn claim_data_is_written_only_by_the_owning_epoch_of_a_running_job() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE scheduled_jobs (id BIGINT PRIMARY KEY, claim_epoch BIGINT NOT NULL, \
+             status INT NOT NULL, data TEXT NOT NULL)",
+        )
+        .await
+        .unwrap();
+        db.execute_unprepared(&format!(
+            "INSERT INTO scheduled_jobs (id, claim_epoch, status, data) VALUES \
+             (1, 4, {}, 'old'), (2, 4, {}, 'old')",
+            TriggerStatus::Processing as i32,
+            TriggerStatus::Waiting as i32
+        ))
+        .await
+        .unwrap();
+        let conn = &db;
+        let data = move |id: i64| async move {
+            conn.query_one(sea_orm::Statement::from_string(
+                sea_orm::DatabaseBackend::Sqlite,
+                format!("SELECT data FROM scheduled_jobs WHERE id = {id}"),
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get::<String>("", "data")
+            .unwrap()
+        };
+
+        assert!(
+            !write_claim_data_in_transaction(&db, 1, 3, "stale")
+                .await
+                .unwrap()
+        );
+        assert_eq!(data(1).await, "old");
+        assert!(
+            write_claim_data_in_transaction(&db, 1, 4, "new")
+                .await
+                .unwrap()
+        );
+        assert_eq!(data(1).await, "new");
+        assert!(
+            !write_claim_data_in_transaction(&db, 2, 4, "new")
+                .await
+                .unwrap(),
+            "not running"
+        );
+        assert_eq!(data(2).await, "old");
     }
 
     #[tokio::test]
