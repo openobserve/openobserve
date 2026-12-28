@@ -1504,6 +1504,7 @@
     "shareLink": "リンクを共有",
     "downloadTable": "現在のページをダウンロード",
     "patternsPartialResult": "パターンは選択した期間の一部から作成されました。",
+    "patternsVrlIgnored": "VRL 関数は適用されません。パターンは元のログから作成されます。",
     "customRange": "カスタム範囲の結果をダウンロード",
     "initialNumber": "初期番号",
     "range": "レコード数",
@@ -1815,6 +1816,9 @@
     "histogramTitleWithScan": "{start} から {end} まで、{total} 件のイベント中 {took} ms で表示しています。（{scanLabel}: {scanSize}）",
     "recordsChip": "{start} から {end} まで（{total} イベント中）",
     "recordsChipShort": "{start}–{end} / {total} 件",
+    "hiddenRowsChip": "{count} 行が非表示 | {count} 行が非表示",
+    "rowsDroppedByVrl": "VRL 関数により {count} 行が除外されました。ページ全体に行を表示するには、代わりに SQL の WHERE で絞り込んでください。 | VRL 関数により {count} 行が除外されました。ページ全体に行を表示するには、代わりに SQL の WHERE で絞り込んでください。",
+    "rowsAllNull": "{count} 行は NULL 値のみでした。 | {count} 行は NULL 値のみでした。",
     "tookChip": "{took} ms",
     "scanSize": "スキャンサイズ",
     "deltaScanSize": "デルタスキャンサイズ",
@@ -23315,7 +23319,8 @@
     "vrlEmptyPage": {
       "title": "このページに表示できる行はありません",
       "description": "VRL 関数によりこのページのすべての行が除外されました。他のページには行が残っている可能性があります。",
-      "singlePageDescription": "VRL 関数によりこのページのすべての行が除外されました。"
+      "singlePageDescription": "VRL 関数によりこのページのすべての行が除外されました。",
+      "allNullDescription": "このページのすべての行が NULL 値のみでした。"
     },
     "chunkedContent": {
       "loadMore": "さらに読み込む ({loaded}KB / {total}KB)",

@@ -63,7 +63,7 @@ import {
 } from "@/services/oncall.queries";
 import type { DeviceView } from "@/ts/interfaces/oncall";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { pairingRefusalOf } from "@/utils/oncall";
+import { deviceTestResultKey, pairingRefusalOf } from "@/utils/oncall";
 
 const { t } = useI18nTyped();
 const store = useStore();
@@ -83,8 +83,11 @@ async function sendTest(device: DeviceView) {
   const name = raw(device.device_name);
   testing.value = device.install_id;
   try {
-    await testWrite.mutateAsync(device.install_id);
-    toast({ variant: "success", message: t("oncall.deviceTestSent", { device: name }) });
+    const { data } = await testWrite.mutateAsync(device.install_id);
+    toast({
+      variant: data.relay_status === "accepted" ? "success" : "error",
+      message: t(deviceTestResultKey(data.relay_status), { device: name }),
+    });
   } catch (err: unknown) {
     const refusal = pairingRefusalOf(err);
     const message =

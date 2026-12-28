@@ -1504,6 +1504,7 @@
     "shareLink": "Chia sẻ liên kết",
     "downloadTable": "Tải trang hiện tại",
     "patternsPartialResult": "Các mẫu được xây dựng từ một phần của khoảng thời gian đã chọn.",
+    "patternsVrlIgnored": "Hàm VRL không được áp dụng. Các mẫu được xây dựng từ nhật ký gốc.",
     "customRange": "Tải xuống kết quả cho phạm vi tùy chỉnh",
     "initialNumber": "Số bắt đầu",
     "range": "Số bản ghi",
@@ -1815,6 +1816,9 @@
     "histogramTitleWithScan": "Hiển thị {start} đến {end} trong tổng số {total} sự kiện trong {took} ms. ({scanLabel}: {scanSize})",
     "recordsChip": "{start} đến {end} trong tổng số {total} sự kiện",
     "recordsChipShort": "{start}–{end} trong {total}",
+    "hiddenRowsChip": "{count} hàng không hiển thị | {count} hàng không hiển thị",
+    "rowsDroppedByVrl": "Hàm VRL đã loại bỏ {count} hàng. Để có trang đầy đủ, hãy lọc trong SQL WHERE. | Hàm VRL đã loại bỏ {count} hàng. Để có trang đầy đủ, hãy lọc trong SQL WHERE.",
+    "rowsAllNull": "{count} hàng chỉ có giá trị NULL. | {count} hàng chỉ có giá trị NULL.",
     "tookChip": "{took} ms",
     "scanSize": "Kích thước quét",
     "deltaScanSize": "Kích thước quét Delta",
@@ -23315,7 +23319,8 @@
     "vrlEmptyPage": {
       "title": "Không còn hàng nào trên trang này",
       "description": "Hàm VRL đã loại bỏ tất cả các hàng trên trang này. Các trang khác có thể vẫn còn hàng.",
-      "singlePageDescription": "Hàm VRL đã loại bỏ tất cả các hàng trên trang này."
+      "singlePageDescription": "Hàm VRL đã loại bỏ tất cả các hàng trên trang này.",
+      "allNullDescription": "Tất cả các hàng trên trang này chỉ có giá trị NULL."
     },
     "chunkedContent": {
       "loadMore": "Tải thêm ({loaded}KB / {total}KB)",

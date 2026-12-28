@@ -1701,6 +1701,7 @@ fn untyped_success_bodies_have_a_reason() {
     );
 }
 
+#[cfg(feature = "enterprise")]
 #[test]
 fn a_serde_json_value_body_is_untyped_and_a_named_type_is_not() {
     let spec = published_spec();

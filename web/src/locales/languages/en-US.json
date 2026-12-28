@@ -1504,6 +1504,7 @@
     "shareLink": "Share Link",
     "downloadTable": "Download current page",
     "patternsPartialResult": "Patterns were built from part of the selected time range.",
+    "patternsVrlIgnored": "The VRL function is not applied. Patterns are built from the original logs.",
     "customRange": "Download results for custom range",
     "initialNumber": "Initial Number",
     "range": "No of Records",
@@ -1815,6 +1816,9 @@
     "histogramTitleWithScan": "Showing {start} to {end} out of {total} events in {took} ms. ({scanLabel}: {scanSize})",
     "recordsChip": "{start} to {end} out of {total} events",
     "recordsChipShort": "{start}–{end} of {total}",
+    "hiddenRowsChip": "{count} row not shown | {count} rows not shown",
+    "rowsDroppedByVrl": "{count} row was dropped by the VRL function. To get full pages, filter in the SQL WHERE instead. | {count} rows were dropped by the VRL function. To get full pages, filter in the SQL WHERE instead.",
+    "rowsAllNull": "{count} row had only NULL values. | {count} rows had only NULL values.",
     "tookChip": "{took} ms",
     "scanSize": "Scan Size",
     "deltaScanSize": "Delta Scan Size",
@@ -23313,7 +23317,8 @@
     "vrlEmptyPage": {
       "title": "No rows left on this page",
       "description": "The VRL function dropped every row on this page. Other pages may still have rows.",
-      "singlePageDescription": "The VRL function dropped every row on this page."
+      "singlePageDescription": "The VRL function dropped every row on this page.",
+      "allNullDescription": "Every row on this page had only NULL values."
     },
     "chunkedContent": {
       "loadMore": "Load more ({loaded}KB / {total}KB)",
@@ -30535,6 +30540,11 @@
     "deviceTestDisabled": "{device} cannot get pages right now, so no test was sent",
     "deviceTestPushOff": "Mobile app paging is turned off for this deployment, so no test was sent",
     "deviceTestFailed": "Could not send a test to {device}",
+    "deviceTestUnavailable": "Test not sent to {device}: could not reach the push service. Try again in a few minutes. If it keeps failing, ask your OpenObserve admin.",
+    "deviceTestLicenseExpired": "Test not sent to {device}: this server's license for mobile push has expired. Ask your OpenObserve admin.",
+    "deviceTestRateLimited": "Test not sent to {device}: too many test pages. Wait a minute, then send another.",
+    "deviceTestTokenInvalid": "Test not sent: the push service refused {device}. Close and reopen the OpenObserve app on it, then send another test.",
+    "deviceTestNotSent": "Test not sent to {device}: this server can't send pushes yet. Ask your OpenObserve admin.",
     "deviceRemove": "Remove",
     "deviceRemoveAsk": "Remove {device}? It stops getting pages.",
     "deviceRemoved": "{device} removed",
