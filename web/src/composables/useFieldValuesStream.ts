@@ -37,6 +37,8 @@ export interface FieldValuesState {
   values: FieldValueEntry[];
   hasMore: boolean;
   errMsg: string;
+  /** True while an expansion that loads itself shows numbers, which never reach `values`. */
+  hasValues?: boolean;
   /** The field's latest fetch; every per-stream request of one fetch shares it. */
   generation?: number;
   /** The latest fetch whose every request completed or failed; equal to `generation` once nothing is in flight. */
@@ -141,6 +143,7 @@ const useFieldValuesStream = (t: TranslateFn) => {
     generations[fieldName] = (generations[fieldName] ?? 0) + 1;
     inFlight[fieldName] = new Set();
     delete loadMoreBase[fieldName];
+    delete staleValues[fieldName];
     const state = fieldValues.value[fieldName];
     if (!state) return;
     state.isLoading = false;
@@ -200,7 +203,10 @@ const useFieldValuesStream = (t: TranslateFn) => {
       hasMore: false,
       errMsg: "",
       generation: generations[fieldName],
-      settled: fieldValues.value[fieldName]?.settled,
+      // With nothing in flight the latest fetch has ended, even when its state was dropped since.
+      settled: isFetchSettled(fieldName)
+        ? generations[fieldName]
+        : fieldValues.value[fieldName]?.settled,
     };
     streamFieldValues.value[fieldName] = {};
     delete fieldValuesFinalizedValues.value[fieldName];
@@ -284,6 +290,11 @@ const useFieldValuesStream = (t: TranslateFn) => {
 
   const forgetUnfiltered = (key: string) => {
     delete unfiltered[key];
+  };
+
+  /** Drops what each stream answered, for a caller that put an older list back: the next page would add it in. */
+  const forgetStreamParts = (key: string) => {
+    delete streamFieldValues.value[key];
   };
 
   const sendFieldValues = (payload: FieldValuesRequest, key: string, generation: number) => {
@@ -509,6 +520,7 @@ const useFieldValuesStream = (t: TranslateFn) => {
     rememberUnfiltered,
     restoreUnfiltered,
     forgetUnfiltered,
+    forgetStreamParts,
     cancelFieldStream,
     cancelAllFieldStreams,
     resetFieldValues,

@@ -16,6 +16,7 @@
 use std::{collections::HashMap as stdHashMap, sync::LazyLock as Lazy};
 
 use async_trait::async_trait;
+use chrono::NaiveDate;
 use config::{
     get_config,
     meta::{
@@ -188,7 +189,7 @@ pub trait FileList: Sync + Send + 'static {
     ) -> Result<Vec<FileKey>>;
     async fn query_by_ids(
         &self,
-        ids: &[i64],
+        ids: &[FileId],
         time_range: Option<(i64, i64)>,
     ) -> Result<Vec<FileKey>>;
     async fn query_ids(
@@ -598,7 +599,7 @@ pub async fn query_for_bloom(
 
 #[inline]
 #[tracing::instrument(name = "infra:file_list:query_db_by_ids", skip_all)]
-pub async fn query_by_ids(ids: &[i64], time_range: Option<(i64, i64)>) -> Result<Vec<FileKey>> {
+pub async fn query_by_ids(ids: &[FileId], time_range: Option<(i64, i64)>) -> Result<Vec<FileKey>> {
     if ids.is_empty() {
         return Ok(Vec::default());
     }
@@ -924,6 +925,17 @@ pub async fn local_cache_gc() -> Result<()> {
     Ok(())
 }
 
+/// Days since 1970-01-01 of a `YYYY/MM/DD/HH` date key, 0 when it has another format.
+pub fn date_key_to_day(date: &str) -> i32 {
+    match date.rsplit_once('/') {
+        // the lookup by day reads `date >= day/00`, which a shorter key would miss
+        Some((day, hour)) if day.len() == 10 && hour >= "00" => {
+            NaiveDate::parse_from_str(day, "%Y/%m/%d").map_or(0, |day| day.to_epoch_days())
+        }
+        _ => 0,
+    }
+}
+
 /// `{org}/{type}/{name}` as file list dumps key it, `{org}/file_list/{name}_{type}`.
 fn dump_stream_key(stream: &str) -> Option<String> {
     let mut parts = stream.splitn(3, '/');
@@ -1185,6 +1197,9 @@ pub struct FileId {
     pub original_size: i64,
     #[sqlx(default)]
     pub deleted: bool,
+    /// Days since 1970-01-01 of the file's `date`, 0 when unknown.
+    #[sqlx(default)]
+    pub day: i32,
 }
 
 #[derive(Clone, Debug, Default, sqlx::FromRow)]
@@ -1213,6 +1228,26 @@ mod tests {
             assert_eq!(dump_stream_key(live).as_deref(), dumped);
         }
         assert_eq!(day_start_key("2026/01/02/13"), "2026/01/02/00");
+    }
+
+    #[test]
+    fn test_date_key_to_day() {
+        for (date, day) in [
+            ("1970/01/02/00", 1),
+            ("2024/02/29/23", 19782),
+            ("2024/03/01/00", 19783),
+            ("2025/12/31/23", 20453),
+            ("2026/01/01/00", 20454),
+            // unknown, the lookup falls back to the whole time range
+            ("", 0),
+            ("2026/01/01", 0),
+            ("2026/01/01/", 0),
+            ("2026/1/1/00", 0),
+            ("2026/02/30/00", 0),
+            ("2026-01-01/00", 0),
+        ] {
+            assert_eq!(date_key_to_day(date), day, "{date}");
+        }
     }
 
     #[test]

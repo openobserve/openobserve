@@ -5,6 +5,7 @@
       :org-id="orgId"
       :mode="formPage.mode"
       :row="formPage.row"
+      :provider-type="formPage.providerType"
       @saved="leaveForm"
       @cancel="leaveForm"
     />
@@ -175,6 +176,8 @@ const { t } = useI18nTyped();
 const store = useStore();
 const route = useRoute();
 const router = useRouter();
+// A kept-alive page still sees the query of the page it was left for.
+const ownRoute = route.name;
 
 const viewState = useListViewState("llm-providers", {
   searchQuery: "",
@@ -199,7 +202,11 @@ watch([searchQuery, pageSize, currentPage, sortBy, sortOrder], () => {
     sortOrder: sortOrder.value,
   });
 });
-const formPage = ref<{ mode: "create" | "edit"; row: Provider | null } | null>(null);
+const formPage = ref<{
+  mode: "create" | "edit";
+  row: Provider | null;
+  providerType?: string;
+} | null>(null);
 
 const confirmDeleteOpen = ref(false);
 const pendingDeleteRow = ref<Provider | null>(null);
@@ -323,8 +330,10 @@ onBeforeMount(async () => {
 });
 
 watch(
-  () => [route.query.action, route.query.id],
-  () => syncFromRoute(),
+  () => [route.query.action, route.query.id, route.query.palette_intent],
+  () => {
+    if (route.name === ownRoute) syncFromRoute();
+  },
 );
 
 // The mount read is the query's own; only an explicit refresh forces the server.
@@ -347,7 +356,18 @@ function clearRouteAction() {
   const query: Record<string, any> = { ...route.query };
   delete query.action;
   delete query.id;
+  delete query.provider_type;
+  delete query.palette_intent;
   router.replace({ name: route.name as string, query }).catch(() => {});
+}
+
+// A picked type is read once; leaving it in the URL would seed every later Add the same way.
+function consumePickedType(): string | undefined {
+  const type = route.query.provider_type;
+  if (type === undefined && route.query.palette_intent === undefined) return undefined;
+  const { provider_type: _type, palette_intent: _intent, ...rest } = route.query;
+  router.replace({ name: route.name as string, query: rest }).catch(() => {});
+  return typeof type === "string" ? type : undefined;
 }
 
 function openCreate() {
@@ -375,10 +395,16 @@ function syncFromRoute() {
   const action = route.query.action;
   const id = route.query.id;
 
+  // A pick made while the form is open must not reset what has been typed.
+  if (action === "add" && formPage.value) {
+    consumePickedType();
+    return;
+  }
+
   formPage.value = null;
 
   if (action === "add") {
-    formPage.value = { mode: "create", row: null };
+    formPage.value = { mode: "create", row: null, providerType: consumePickedType() };
     return;
   }
 

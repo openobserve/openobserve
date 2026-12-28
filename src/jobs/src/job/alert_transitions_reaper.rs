@@ -111,7 +111,7 @@ fn retention_paused() -> bool {
 }
 
 /// Lowest-uuid online scheduler leads, the ledger reaper's rule.
-fn elect(nodes: Option<Vec<Node>>, local_uuid: &str) -> bool {
+pub(super) fn elect(nodes: Option<Vec<Node>>, local_uuid: &str) -> bool {
     match nodes {
         Some(nodes) if !nodes.is_empty() => nodes
             .iter()

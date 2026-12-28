@@ -1321,11 +1321,16 @@ impl RunEnd {
             TurnResult::Persisted => self.turn_error.is_some(),
             TurnResult::Cancelled | TurnResult::Deleted => false,
         };
-        let code = broke.then_some(self.turn_error.as_deref()).flatten()?;
-        Some(match self.turn_message.as_deref() {
-            Some(message) => format!("turn: {code}: {message}"),
-            None => format!("turn: {code}"),
-        })
+        if !broke {
+            return None;
+        }
+        // A provider's message can arrive without a code; it alone says why the run failed.
+        match (self.turn_error.as_deref(), self.turn_message.as_deref()) {
+            (Some(code), Some(message)) => Some(format!("turn: {code}: {message}")),
+            (Some(code), None) => Some(format!("turn: {code}")),
+            (None, Some(message)) => Some(format!("turn: {message}")),
+            (None, None) => None,
+        }
     }
 
     /// The final stats and summary counts, written with the run's end.
@@ -4943,6 +4948,20 @@ mod tests {
         assert_eq!(run.state, RunState::Failed);
         assert_eq!(run.error.unwrap().code, ERROR_AGENT_ERROR);
         assert_eq!(without_report_total(&org), 1);
+
+        // A turn that ended on a message without a code keeps the message.
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let mut failed = ending(&org, &run_id, &events).await;
+        failed.turn_message = Some("provider_error: Insufficient Balance".to_string());
+        assert!(failed.end(TurnResult::Error, "turn-1", None).await);
+        let error = stored(&org, &run_id).await.error.unwrap();
+        let details = Some("turn: provider_error: Insufficient Balance");
+        assert_eq!(error.details.as_deref(), details);
+        assert_eq!(
+            config::meta::alerts::rca_runs::RunFailure::classify(&error.code, details),
+            config::meta::alerts::rca_runs::RunFailure::ProviderOutOfCredit
+        );
 
         let (org, inc) = new_incident(None).await;
         let run_id = start(&org, &inc, RunTrigger::Manual).await;

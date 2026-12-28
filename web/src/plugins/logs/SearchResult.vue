@@ -88,6 +88,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
               </OTag>
               <OTag
+                v-if="hiddenRowsChip"
+                type="logsResultChip"
+                value="note"
+                class="tabular-nums max-md:hidden"
+                data-test="logs-result-hidden-rows-chip"
+              >
+                {{ hiddenRowsChip.label }}
+                <OTooltip>
+                  <template #content>
+                    <div class="flex flex-col gap-2">
+                      <span v-for="reason in hiddenRowsChip.reasons" :key="reason">{{
+                        reason
+                      }}</span>
+                    </div>
+                  </template>
+                </OTooltip>
+                <span class="sr-only">({{ hiddenRowsChip.reasons.join(" ") }})</span>
+              </OTag>
+              <OTag
                 type="logsResultChip"
                 value="info"
                 class="tabular-nums max-md:hidden"
@@ -611,13 +630,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       size="hero"
                       :hide-action="true"
                       :title="emptyPage === 'cancelled' ? undefined : t('logs.vrlEmptyPage.title')"
-                      :description="
-                        emptyPage === 'dropped'
-                          ? searchObj.data.queryResults.pagination?.length > 1
-                            ? t('logs.vrlEmptyPage.description')
-                            : t('logs.vrlEmptyPage.singlePageDescription')
-                          : undefined
-                      "
+                      :description="emptyPageDescription"
                       data-test="logs-search-result-empty-page"
                     />
                   </template>
@@ -1011,7 +1024,7 @@ import { copyToClipboard } from "@/utils/clipboard";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
 import { useLocalWrapContent } from "../../utils/zincutils";
 import { formatLargeNumber } from "@/utils/formatters";
@@ -1457,6 +1470,19 @@ export default defineComponent({
         // Label is already translated, the size is data — joined so the pair reads like the title.
         scan: parts.scanLabel != null ? raw(`${parts.scanLabel}: ${parts.scanSize}`) : null,
       };
+    });
+
+    const hiddenRowsChip = computed(() => {
+      const hidden = summaryView.value.parts?.hiddenRows;
+      if (!hidden) return null;
+
+      const { dropped, allNull } = hidden;
+      const count = dropped + allNull;
+      const reasons: I18nText[] = [];
+      if (dropped) reasons.push(t("search.rowsDroppedByVrl", { count: dropped }, dropped));
+      if (allNull) reasons.push(t("search.rowsAllNull", { count: allNull }, allNull));
+
+      return { label: t("search.hiddenRowsChip", { count }, count), reasons };
     });
 
     // Derives structured chip data for patterns mode from raw stats.
@@ -2747,7 +2773,16 @@ export default defineComponent({
       if (searchObj.meta.runCancelled?.logs) return "cancelled";
 
       const { fetched_rows: fetched, null_rows: nulls } = searchObj.data.queryResults;
-      return fetched > (nulls ?? 0) ? "dropped" : "empty";
+      if (fetched > (nulls ?? 0)) return "dropped";
+      return fetched > 0 ? "allNull" : "empty";
+    });
+    const emptyPageDescription = computed(() => {
+      if (emptyPage.value === "allNull") return t("logs.vrlEmptyPage.allNullDescription");
+      if (emptyPage.value !== "dropped") return undefined;
+
+      return searchObj.data.queryResults.pagination?.length > 1
+        ? t("logs.vrlEmptyPage.description")
+        : t("logs.vrlEmptyPage.singlePageDescription");
     });
     // First paint has nothing to show, so the skeleton is right; once rows exist we switch to `streaming` so partial results stay on screen.
     const isResultsSkeleton = computed(() => searchObj.loading && !hasResultRows.value);
@@ -3382,7 +3417,9 @@ export default defineComponent({
       noOfRecordsTitle,
       patternSummaryText,
       recordsChips,
+      hiddenRowsChip,
       emptyPage,
+      emptyPageDescription,
       patternChips,
       rowsPerPageOptions,
       pageNumberInput,
