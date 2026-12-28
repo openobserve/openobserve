@@ -135,7 +135,13 @@ export interface LiveIdentity {
   serviceName: string;
   cluster: string | null;
   namespace: string | null;
-  streams: { type: string; name: string; learning_until?: number | null }[];
+  streams: {
+    type: string;
+    name: string;
+    learning_until?: number | null;
+    /** The fields the service's own records name it in on this stream. */
+    serviceFields?: readonly string[];
+  }[];
   /** Events an hour over the service's own streams; null or absent when unknown. */
   trafficPerHour?: number | null;
 }
