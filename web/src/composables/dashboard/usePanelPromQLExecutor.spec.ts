@@ -44,6 +44,7 @@ const makeState = () => ({
   isPartialData: false,
   loadingProgressPercentage: 0,
   errorDetail: { message: "", code: "" },
+  queryFailures: [] as string[],
 });
 
 const makeStore = (maxSeries = 100) => ({
@@ -596,6 +597,68 @@ describe("streaming PromQL errors reach the user as sentences", () => {
       content: { code: 500, message: "Server Internal Error", error_detail: "x".repeat(400) },
     });
     expect(detail.message).toBe(`${"x".repeat(300)} …`);
+  });
+});
+
+describe("one failed query among several (o2-enterprise#4381)", () => {
+  const twoQueries = async () => {
+    const panelSchema = makePanelSchema([
+      { query: "sum(vector(1)) +", config: {} },
+      { query: "vector(75)", config: {} },
+    ]);
+    const { ctx, state, fetchQueryDataWithHttpStream, saveCurrentStateToCache } = makeCtx({
+      panelSchema,
+    });
+    const handlers: any[] = [];
+    (fetchQueryDataWithHttpStream as any).mockImplementation((_payload: any, h: any) => {
+      handlers.push(h);
+    });
+    const { executePromQL } = usePanelPromQLExecutor(ctx as any);
+    await executePromQL(0, 300_000_000, null);
+    const fail = (index: number, message = "invalid promql query") =>
+      handlers[index].error({}, { content: { message, code: 400 } });
+    const succeed = (index: number) => {
+      handlers[index].data(
+        {},
+        { type: "promql_response", content: { results: { result: [{ metric: {} }] } } },
+      );
+      handlers[index].complete({}, {});
+    };
+    return { state, fail, succeed, saveCurrentStateToCache };
+  };
+
+  it("keeps the other query's data and reports the failure when the error comes first", async () => {
+    const { state, fail, succeed, saveCurrentStateToCache } = await twoQueries();
+
+    fail(0);
+    succeed(1);
+
+    expect(state.errorDetail.message).toBe("");
+    expect(state.queryFailures).toEqual(["invalid promql query"]);
+    expect(state.data[1].result).toHaveLength(1);
+    expect(state.loading).toBe(false);
+    expect(saveCurrentStateToCache).not.toHaveBeenCalled();
+  });
+
+  it("does the same when the error comes after the other query's data", async () => {
+    const { state, fail, succeed } = await twoQueries();
+
+    succeed(1);
+    fail(0);
+
+    expect(state.errorDetail.message).toBe("");
+    expect(state.queryFailures).toEqual(["invalid promql query"]);
+  });
+
+  it("shows the error over the panel when every query fails", async () => {
+    const { state, fail } = await twoQueries();
+
+    fail(0);
+    fail(1, "unknown function");
+
+    expect(state.errorDetail).toEqual({ message: "unknown function", code: 400 });
+    expect(state.queryFailures).toEqual([]);
+    expect(state.loading).toBe(false);
   });
 });
 

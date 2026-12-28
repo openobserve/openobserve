@@ -142,7 +142,16 @@ describe("summarizePanelDiagnostics", () => {
       rowsCapped: false,
       partialReasons: [],
       functionErrors: [],
+      queryFailures: [],
     });
+  });
+
+  it("passes on the errors of queries that failed beside others", () => {
+    const summary = summarizePanelDiagnostics({
+      resultMetaData: [],
+      queryFailures: ["invalid promql query", ""],
+    });
+    expect(summary.queryFailures).toEqual(["invalid promql query"]);
   });
 
   it("marks the panel rows capped when the server hit its row limit", () => {
