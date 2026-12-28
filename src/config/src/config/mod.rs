@@ -605,9 +605,10 @@ pub fn shorten_file_retention() {
     CONFIG.store(Arc::new(cfg));
 }
 
-/// Sleeps for the seconds that `secs` returns, and notices within 10 s when they get fewer.
+/// Sleeps for the seconds that `secs` returns. Reads them again every `DRAIN_FILE_RETENTION_TIME`
+/// seconds, so that it notices soon when they get fewer.
 pub async fn sleep_config_secs(secs: impl Fn() -> u64) {
-    const CHECK_INTERVAL: Duration = Duration::from_secs(10);
+    const CHECK_INTERVAL: Duration = Duration::from_secs(DRAIN_FILE_RETENTION_TIME);
     let start = tokio::time::Instant::now();
     loop {
         let left = Duration::from_secs(secs()).saturating_sub(start.elapsed());
