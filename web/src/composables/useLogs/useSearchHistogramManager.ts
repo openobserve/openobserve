@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { searchFoundRows } from "@/utils/logs/searchOutcome";
 import { isExplainQuery } from "@/utils/query/sqlUtils";
 import { searchState } from "@/composables/useLogs/searchState";
 import type { TranslateFn } from "@/types/i18n";
@@ -68,11 +69,9 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
       resetHistogramWithError(errMsg, -1);
     }
 
-    if (!searchObj.data.queryResults?.hits?.length) {
-      return;
-    }
+    if (!searchFoundRows(searchObj)) return;
 
-    const isFromZero = queryReq.query.from == 0 && searchObj.data.queryResults.hits?.length > 0;
+    const isFromZero = queryReq.query.from == 0;
 
     const _shouldShowHistogram = shouldShowHistogram(parsedSQL);
 
@@ -81,45 +80,42 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
 
     if (_shouldShowHistogram) {
       searchObj.meta.refreshHistogram = false;
-      if (searchObj.data.queryResults.hits?.length > 0) {
-        searchObjDebug["histogramStartTime"] = performance.now();
-        resetHistogramError();
+      searchObjDebug["histogramStartTime"] = performance.now();
+      resetHistogramError();
 
-        searchObj.loadingHistogram = true;
-        searchObj.loadingHistogramProgressPercentage = 0;
+      searchObj.loadingHistogram = true;
+      searchObj.loadingHistogramProgressPercentage = 0;
 
-        await generateHistogramSkeleton();
+      await generateHistogramSkeleton();
 
-        const payload = buildWebSocketPayload(
-          searchObj.data.histogramQuery,
-          false,
-          "histogram",
-          {},
-          meta?.clear_cache,
-        );
+      const payload = buildWebSocketPayload(
+        searchObj.data.histogramQuery,
+        false,
+        "histogram",
+        {},
+        meta?.clear_cache,
+      );
 
-        if (callbacks) {
-          payload.onData = callbacks.onData;
-          payload.onError = callbacks.onError;
-          payload.onComplete = callbacks.onComplete;
-        }
-
-        payload.queryReq.query.sql = searchObj.data.histogramQuery.query.sql.replace(
-          "[INTERVAL]",
-          searchObj.meta.resultGrid.chartInterval,
-        );
-
-        payload.meta = {
-          isHistogramOnly: searchObj.meta.histogramDirtyFlag,
-          is_ui_histogram: true,
-        };
-        if (generationId !== null && generationId !== undefined)
-          payload.generationId = generationId;
-
-        initializeSearchConnection(payload);
-
-        addTraceId(payload.traceId);
+      if (callbacks) {
+        payload.onData = callbacks.onData;
+        payload.onError = callbacks.onError;
+        payload.onComplete = callbacks.onComplete;
       }
+
+      payload.queryReq.query.sql = searchObj.data.histogramQuery.query.sql.replace(
+        "[INTERVAL]",
+        searchObj.meta.resultGrid.chartInterval,
+      );
+
+      payload.meta = {
+        isHistogramOnly: searchObj.meta.histogramDirtyFlag,
+        is_ui_histogram: true,
+      };
+      if (generationId !== null && generationId !== undefined) payload.generationId = generationId;
+
+      initializeSearchConnection(payload);
+
+      addTraceId(payload.traceId);
     } else if (searchObj.meta.sqlMode && isLimitQuery(parsedSQL)) {
       resetHistogramWithError(t("search.histogramUnavailableForQueries"), -1);
       searchObj.meta.histogramDirtyFlag = false;
@@ -191,6 +187,8 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
       queryReq.query.size = 0;
       delete queryReq.query.from;
       delete queryReq.query.quick_mode;
+      // The VRL is written for log rows, so it could drop or change the count row.
+      delete queryReq.query.query_fn;
       if (queryReq.query.action_id) delete queryReq.query.action_id;
 
       queryReq.query.track_total_hits = true;
@@ -231,6 +229,8 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
   const shouldGetPageCount = (queryReq: any, parsedSQL: any): boolean => {
     // The count request would re-run an EXPLAIN ANALYZE scan.
     if (searchObj.meta.sqlMode && isExplainQuery(searchObj.data.query)) return false;
+    // Without a pager the rows shown are all there are, so there is nothing to count.
+    if (searchObj.meta.resultGrid.showPagination === false) return false;
     return shouldShowHistogram(parsedSQL) || (searchObj.meta.sqlMode && isLimitQuery(parsedSQL))
       ? false
       : true;
