@@ -39,6 +39,7 @@ import {
   type LiveCheck,
   type Signal,
 } from "../aoTypes";
+import { serviceFieldKey } from "../insight/bulk/bulkTargets";
 import { say, type Msg, type Request, type RequestCopy } from "../v2/requestTypes";
 import type { LookKind } from "../v2/changes";
 import { TIER_HINT, TIER_LABEL } from "@/components/alert_calibration/format";
@@ -67,7 +68,7 @@ import {
   type InsightParts,
   type InsightToday,
 } from "../insight/insightCopy";
-import { GAP_GROUP_AT, HIDDEN_KINDS, type CtaContext } from "../insight/kindCopy";
+import { GAP_GROUP_AT, HIDDEN_KINDS, discoveryCounts, type CtaContext } from "../insight/kindCopy";
 
 export type SourceStatus = "loading" | "error" | "ready";
 
@@ -370,6 +371,7 @@ const toRow = (
   service: string,
   minutes: number | null,
   locale: string,
+  serviceFields?: ReadonlyMap<string, readonly string[]>,
 ): CoverageRow => {
   const cells = Object.fromEntries(
     SIGNALS.map((signal) => {
@@ -409,7 +411,10 @@ const toRow = (
       serviceName: row.service_name,
       cluster: row.cluster,
       namespace: row.namespace,
-      streams: row.streams ?? [],
+      streams: (row.streams ?? []).map((stream) => {
+        const own = serviceFields?.get(serviceFieldKey(row.service_name, stream));
+        return own ? { ...stream, serviceFields: own } : stream;
+      }),
       trafficPerHour: row.traffic_per_hour ?? null,
     },
     status: { state, label: coverageWord(t, state) },
@@ -461,6 +466,7 @@ export const toCoverageSource = (
   state: SourceState,
   locale: string,
   now = Date.now(),
+  serviceFields?: ReadonlyMap<string, readonly string[]>,
 ): CoverageSource => {
   const base = { busy: false, failure: null, detail: raw(""), stale: null, ...state };
   if (!data)
@@ -474,7 +480,7 @@ export const toCoverageSource = (
     };
   const names = placeLabels(t, data.rows.map(placeOf));
   const minutes = minutesSince(data.pass_at, now);
-  const rows = data.rows.map((row, i) => toRow(t, row, names[i], minutes, locale));
+  const rows = data.rows.map((row, i) => toRow(t, row, names[i], minutes, locale, serviceFields));
   const planned = new Set(data.rows.flatMap((row, i) => (cannotWatch(row) ? [names[i]] : [])));
   return {
     ...base,
@@ -688,17 +694,20 @@ const alertParts = (
   };
 };
 
-const partsFor = (t: TranslateFn, zone: Zone, s: AutoObserveSuggestion, nowMs?: number): Parts => {
+const partsFor = (
+  t: TranslateFn,
+  zone: Zone,
+  s: AutoObserveSuggestion,
+  ctx: CtaContext,
+  nowMs?: number,
+): Parts => {
   const { locale, timeZone } = zone;
   if (isAlertFindingKind(s.kind)) return alertParts(t, locale, s, nowMs);
   if (s.kind === "blind_guardrail") return blindParts(t, zone, s);
   if (s.kind === "silent_coverage") return silentParts(t, locale, s);
   if (s.kind === "discovery_unusable")
     return {
-      headline: t("autoobserveLive.suggestions.body.discovery", {
-        good: num(s.evidence.good) ?? 0,
-        active: num(s.evidence.active) ?? 0,
-      }),
+      headline: t("autoobserveLive.suggestions.body.discovery", discoveryCounts(s, ctx.quality)),
       why: null,
       body: {
         key: "autoobserveLive.suggestions.detail.quality",
@@ -816,7 +825,8 @@ export const insightOf = (
   s: AutoObserveSuggestion,
   nowMs = Date.now(),
   ctx: CtaContext = {},
-): InsightParts => insightCopy(t, zone, s, todayOf(t, s, partsFor(t, zone, s, nowMs)), nowMs, ctx);
+): InsightParts =>
+  insightCopy(t, zone, s, todayOf(t, s, partsFor(t, zone, s, ctx, nowMs)), nowMs, ctx);
 
 const requestOf = (
   t: TranslateFn,
@@ -825,7 +835,7 @@ const requestOf = (
   nowMs: number,
   ctx: CtaContext,
 ): LiveRequest => {
-  const parts = partsFor(t, zone, s, nowMs);
+  const parts = partsFor(t, zone, s, ctx, nowMs);
   const insight = insightCopy(t, zone, s, todayOf(t, s, parts), nowMs, ctx);
   return {
     insight,
@@ -941,7 +951,7 @@ export const toSuggestionRows = (
   ctx: CtaContext = {},
 ): SuggestionRow[] =>
   firstOfEachId(suggestions).map((s) => {
-    const parts = partsFor(t, zone, s);
+    const parts = partsFor(t, zone, s, ctx);
     const insight = insightCopy(t, zone, s, todayOf(t, s, parts), nowMs, ctx);
     return {
       id: s.id,
