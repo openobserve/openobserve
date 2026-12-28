@@ -94,6 +94,7 @@ const MCP_FORM_KEYS = new Set([
   "allowed_tools",
   "blocked_tools",
   "write_tools",
+  "destructive_tools",
   "tools_verified_at",
   "write_headers",
   "write_header_names",
@@ -122,6 +123,7 @@ export const makeToolsetFormSchema = (t: Translate, options: ToolsetSchemaOption
         allowed_tools: z.array(z.string()).nullable(),
         blocked_tools: z.array(z.string()).nullable(),
         write_tools: z.array(z.string()).nullable(),
+        destructive_tools: z.array(z.string()).nullable(),
         extra: z.record(z.string(), z.any()),
         /** AutoResolve's write credential; the server never returns its values. */
         writeHeaders: z.array(secretRow).default([]),
@@ -290,6 +292,7 @@ export const toolsetFormDefaults = (): ToolsetFormValues => ({
     allowed_tools: [],
     blocked_tools: null,
     write_tools: null,
+    destructive_tools: null,
     extra: {},
     writeHeaders: [],
   },
@@ -341,6 +344,7 @@ export function toolsetFormOf(record: unknown, mergeSecrets: boolean): ToolsetFo
       allowed_tools: list(data.allowed_tools),
       blocked_tools: list(data.blocked_tools),
       write_tools: list(data.write_tools),
+      destructive_tools: list(data.destructive_tools),
       extra: extraOf(data),
       writeHeaders: writeRowsOf(data.write_header_names),
     };
@@ -463,6 +467,8 @@ function mcpDataOf(
   if (mcp.blocked_tools !== null) data.blocked_tools = mcp.blocked_tools;
   // An empty list would let every tool run on read-only turns, so an unknown one stays absent.
   if (mcp.write_tools !== null) data.write_tools = mcp.write_tools;
+  // Absent makes every write destructive, so a toolset never listed asks for each one.
+  if (mcp.destructive_tools !== null) data.destructive_tools = mcp.destructive_tools;
   if (writeHeaders) data.write_headers = secretMap(mcp.writeHeaders, true);
   return data;
 }

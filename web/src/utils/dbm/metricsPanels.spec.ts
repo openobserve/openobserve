@@ -21,6 +21,7 @@ import type { MetricStream } from "@/utils/metrics/metricFamily";
 import {
   buildDbmLoadPanelSchema,
   buildDbmMetricsSections,
+  DBM_LOAD_BREAKDOWNS,
   dbmLoadNoDataText,
   dbmMetricPrefixOf,
   dbmMetricSystemOf,
@@ -31,6 +32,7 @@ import {
   injectPromqlSelector,
   panelErrorIsForbidden,
   panelErrorIsStreamMissing,
+  type DbmLoadBreakdown,
 } from "./metricsPanels";
 
 /** Key-echoing stub — the assertions read the KEY, not real copy. */
@@ -380,6 +382,72 @@ describe("buildDbmLoadPanelSchema", () => {
     // One scan feeds both the session counts and the poll denominator — a
     // second WHERE would mean the self-join (and its 2x scan) crept back.
     expect(q.split("o2_dbm_instance = 'db-1'")).toHaveLength(2);
+  });
+});
+
+describe("buildDbmLoadPanelSchema — the stream's known columns", () => {
+  const SCOPE = { system: "postgresql", instance: "db-1", namespace: "orders" };
+  const OPTIONAL_COLUMNS = [
+    "o2_dbm_session_state",
+    "o2_dbm_wait_event",
+    "o2_dbm_activity_query",
+    "o2_dbm_fingerprint",
+    "o2_dbm_database",
+    "o2_dbm_session_user",
+    "o2_dbm_engine",
+    "o2_dbm_instance",
+  ];
+  const UNGATED_SQL =
+    "SELECT ts, segment, SUM(cnt) * 1.0 / MAX(polls) AS sessions FROM " +
+    "(SELECT ts, segment, cnt, MAX(rnk) OVER (PARTITION BY ts) AS polls FROM " +
+    "(SELECT ts, segment, poll, cnt, DENSE_RANK() OVER (PARTITION BY ts ORDER BY poll) AS rnk FROM " +
+    "(SELECT histogram(_timestamp) AS ts, COALESCE(o2_dbm_wait_event, 'CPU') AS segment, " +
+    "o2_dbm_timestamp AS poll, COUNT(*) AS cnt " +
+    "FROM \"_o2_dbm_server\" WHERE o2_dbm_kind = 'activity' AND " +
+    "(o2_dbm_session_state IS NULL OR o2_dbm_session_state NOT LIKE 'idle%') AND " +
+    "o2_dbm_engine = 'postgresql' AND o2_dbm_instance = 'db-1' AND o2_dbm_database = 'orders' " +
+    "GROUP BY histogram(_timestamp), COALESCE(o2_dbm_wait_event, 'CPU'), o2_dbm_timestamp) AS b) AS w) AS x " +
+    "GROUP BY ts, segment ORDER BY ts ASC LIMIT 30000";
+
+  const loadSql = (
+    columns: ReadonlySet<string> | null,
+    breakdown: DbmLoadBreakdown = "waitEvent",
+  ) => buildDbmLoadPanelSchema(SCOPE, {}, breakdown, columns).queries[0].query;
+
+  it("reads a typed NULL in place of the columns the stream lacks, and keeps the load-bearing ones", () => {
+    // Neither state nor wait event, and not the kind or poll columns either: those two are never rewritten.
+    const q = loadSql(new Set(["o2_dbm_engine", "o2_dbm_instance", "o2_dbm_database"]));
+    expect(q).not.toContain("o2_dbm_session_state");
+    expect(q).not.toContain("o2_dbm_wait_event");
+    expect(q).toContain(
+      "(CAST(NULL AS VARCHAR) IS NULL OR CAST(NULL AS VARCHAR) NOT LIKE 'idle%')",
+    );
+    expect(q).toContain("COALESCE(CAST(NULL AS VARCHAR), 'CPU') AS segment");
+    expect(q).toContain("o2_dbm_kind = 'activity'");
+    expect(q).toContain("o2_dbm_timestamp AS poll");
+    expect(q).toContain("o2_dbm_engine = 'postgresql'");
+  });
+
+  it.each(OPTIONAL_COLUMNS)(
+    "swaps only %s, at each of its use sites, when the stream lacks it",
+    (absent) => {
+      const known = new Set(OPTIONAL_COLUMNS.filter((column) => column !== absent));
+      for (const breakdown of DBM_LOAD_BREAKDOWNS) {
+        const today = buildDbmLoadPanelSchema(SCOPE, {}, breakdown).queries[0].query;
+        expect(loadSql(known, breakdown)).toBe(today.replaceAll(absent, "CAST(NULL AS VARCHAR)"));
+      }
+    },
+  );
+
+  it("leaves the SQL byte-identical while the columns are unknown", () => {
+    expect(buildDbmLoadPanelSchema(SCOPE).queries[0].query).toBe(UNGATED_SQL);
+    expect(loadSql(null)).toBe(UNGATED_SQL);
+    expect(loadSql(new Set())).toBe(UNGATED_SQL);
+    for (const breakdown of DBM_LOAD_BREAKDOWNS) {
+      const today = buildDbmLoadPanelSchema(SCOPE, {}, breakdown).queries[0].query;
+      expect(loadSql(null, breakdown)).toBe(today);
+      expect(loadSql(new Set(), breakdown)).toBe(today);
+    }
   });
 });
 

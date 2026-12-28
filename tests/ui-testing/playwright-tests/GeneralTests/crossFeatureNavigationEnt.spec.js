@@ -4,10 +4,13 @@ const { test, expect } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const { collectConsoleErrors } = require('../utils/console-errors.js');
 const { NavRailPage, NAV_ROUTES, tileLink } = require('../../pages/generalPages/navRailPage.js');
+const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 
 const TAGS = ['@crossFeatureNavEnt', '@navigation', '@enterprise', '@all'];
 // The shard sets no on-call, AutoResolve, synthetics or ZO_EXPERIMENTAL flag.
-const FLAG_GATED = ['onCallRouting', 'onCallMine', 'autoresolve', 'synthetics', 'autoobserve'];
+const FLAG_GATED = ['onCallResponses', 'onCallTeams', 'onCallRouting', 'onCallMine', 'autoresolve', 'synthetics', 'autoobserve'];
+// Cloud runs with workflows off, and the nav gates Fleet and the Incident Map on isEnterprise, not isCloud.
+if (isCloudEnvironment()) FLAG_GATED.push('workflows', 'fleet', 'incidentMap');
 
 test.describe('Cross-feature navigation (enterprise)', () => {
   let rail;
@@ -36,10 +39,11 @@ test.describe('Cross-feature navigation (enterprise)', () => {
 
   for (const group of ['reliability', 'data', 'infra', 'experience']) {
     test(`${group} flyout lists its enterprise children`, { tag: [...TAGS, '@P2'] }, async () => {
+      const expected = ENT_CHILDREN.filter(([, r]) => r.group === group).map(([, r]) => r.child);
+      test.skip(isCloudEnvironment() && expected.length === 0, `every ${group} enterprise child is off on cloud`);
       test.setTimeout(180000);
       await rail.gotoWithRetry('/');
       const present = await rail.flyoutChildren(group);
-      const expected = ENT_CHILDREN.filter(([, r]) => r.group === group).map(([, r]) => r.child);
       expect(expected.length, `${group} has enterprise children to check`).toBeGreaterThan(0);
       for (const child of expected) expect(present, `${group} flyout lists ${child}`).toContain(child);
     });

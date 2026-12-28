@@ -34,6 +34,7 @@ const stream = {
     keyword: string = "",
     sort: string = "",
     asc: boolean = false,
+    requestConfig?: AxiosRequestConfig,
   ) => {
     let url = `/api/${segment(org_identifier)}/streams`;
 
@@ -56,7 +57,7 @@ const stream = {
     if (schema) {
       url += url.indexOf("?") > 0 ? "&fetchSchema=" + schema : "?fetchSchema=" + schema;
     }
-    return http().get(url);
+    return requestConfig ? http().get(url, requestConfig) : http().get(url);
   },
 
   schema: (

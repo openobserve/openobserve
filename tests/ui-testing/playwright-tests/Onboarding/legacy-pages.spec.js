@@ -1,7 +1,7 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
-const { getAuthHeaders, getOrgIdentifier } = require('../utils/cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, getUserEmail } = require('../utils/cloud-auth.js');
 
 // Legacy guides render CredentialCodeBlock (OCodeBlock, code-masked) instead of CopyContent.
 const LEGACY_PAGES = [
@@ -13,7 +13,7 @@ const LEGACY_PAGES = [
 ];
 
 const baseUrl = () => process.env.ZO_BASE_URL.replace(/\/$/, '');
-const basicForm = (secret) => Buffer.from(`${process.env.ZO_ROOT_USER_EMAIL}:${secret}`).toString('base64');
+const basicForm = (secret) => Buffer.from(`${getUserEmail()}:${secret}`).toString('base64');
 
 // Every credential the page could substitute: the org passcode and each enabled ingestion token.
 async function orgSecrets(request, orgId) {

@@ -30,13 +30,10 @@ import {
   formatPue,
   formatRatioPct,
   formatTokensPerMwh,
-  isMoneyMissing,
-  moneyMissingCodes,
   NOT_MEASURED,
   shareOf,
   sumStates,
   withUnit,
-  worstStateOf,
 } from "./format";
 
 const states = (fault = 0, throttled = 0, idle = 0, productive = 0) => ({
@@ -117,13 +114,6 @@ describe("aiFactory format · freshness", () => {
 });
 
 describe("aiFactory format · states", () => {
-  it("finds the worst state present", () => {
-    expect(worstStateOf(states(0, 0, 3, 5))).toBe("idle");
-    expect(worstStateOf(states(1, 4, 0, 0))).toBe("fault");
-    expect(worstStateOf(states())).toBeNull();
-    expect(worstStateOf(null)).toBeNull();
-  });
-
   it("sums and shares states", () => {
     expect(sumStates(states(1, 2, 3, 4))).toBe(10);
     expect(shareOf(5, 10)).toBe(50);
@@ -133,13 +123,6 @@ describe("aiFactory format · states", () => {
 });
 
 describe("aiFactory format · missing and checks", () => {
-  it("detects the reasons that withhold money", () => {
-    expect(isMoneyMissing(["site_meter"])).toBe(false);
-    expect(isMoneyMissing(["site_meter", "rate_cards"])).toBe(true);
-    expect(isMoneyMissing(undefined)).toBe(false);
-    expect(moneyMissingCodes(["slas", "site_meter", "rate_cards"])).toEqual(["rate_cards", "slas"]);
-  });
-
   it("classes a check by its pass share", () => {
     expect(checkTone(99.8)).toBe("pass");
     expect(checkTone(98.9)).toBe("fail");

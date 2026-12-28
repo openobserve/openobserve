@@ -59,6 +59,8 @@ async fn add(msg: Message) -> Result<()> {
         );
         return Err(e);
     }
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::support_session::user_added(&user.email).await;
     let _ = put_into_db_coordinator(&msg.key, Bytes::new(), true, None).await;
     // The origin's sign-up pairs can land before this row, cached with no row id until reloaded.
     if let Err(e) = db::sso_binding::account_created(&user.email).await {

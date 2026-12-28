@@ -1,5 +1,5 @@
 const { expect } = require('@playwright/test');
-const { getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
+const { getOrgIdentifier, isCloudEnvironment } = require('../../playwright-tests/utils/cloud-auth.js');
 import { selectOSelectOption } from '../alertsPages/oselectHelpers.js';
 
 const PAGE_TIMEOUT_MS = 30000;
@@ -54,7 +54,10 @@ class SecurityPage {
   }
 
   async expectSolution(label) {
-    await expect(this.page.locator(this.switcher)).toHaveText(label, { timeout: PAGE_TIMEOUT_MS });
+    // Cloud marks Security with an Alpha badge inside the switcher button.
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const expected = isCloudEnvironment() ? new RegExp(`^\\s*${escaped}\\s*(Alpha)?\\s*$`) : label;
+    await expect(this.page.locator(this.switcher)).toHaveText(expected, { timeout: PAGE_TIMEOUT_MS });
   }
 
   async expectSwitcherHidden() {

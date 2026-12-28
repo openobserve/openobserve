@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { reactive, computed, watch, onBeforeMount } from "vue";
-import type { TranslateFn } from "@/types/i18n";
+import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { useStore } from "vuex";
 import useNotifications from "../useNotifications";
 import { b64EncodeUnicode, isStreamingEnabled } from "@/utils/zincutils";
@@ -29,6 +29,10 @@ import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity"
 import { validatePanel } from "@/utils/dashboard/panelValidation";
 import { CUSTOM_QUERY_CHART_TYPES } from "@/utils/dashboard/constants";
 import { collapseBoxplotSummaryColumns } from "@/utils/dashboard/boxplotStats";
+import {
+  getCustomQueryColumnNames,
+  isCustomQueryColumnMissing,
+} from "@/utils/dashboard/customQueryColumns";
 import useStreams from "../useStreams";
 import useValuesWebSocket from "./useValuesWebSocket";
 import queryService from "@/services/search";
@@ -1117,6 +1121,28 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
     );
   };
 
+  /** Columns the current custom SQL query returns; empty when unknown (not parsed yet, or `SELECT *`). */
+  const currentCustomQueryColumnNames = computed((): string[] => {
+    const query = dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex];
+    if (dashboardPanelData.data.queryType !== "sql" || !query?.customQuery) return [];
+    return getCustomQueryColumnNames(
+      dashboardPanelData.meta.stream.customQueryFields,
+      dashboardPanelData.data.type,
+    );
+  });
+
+  /** Why a mapped field of the current query is invalid in custom SQL mode, or "" when its column exists. */
+  const getCustomQueryColumnError = (field: any): I18nText =>
+    isCustomQueryColumnMissing(field, currentCustomQueryColumnNames.value)
+      ? t("dashboard.utils.customQueryColumnMissing", { column: field.alias })
+      : raw("");
+
+  /** Same as getCustomQueryColumnError, for the single-field slot `key` (e.g. "latitude", "source"). */
+  const getCustomQueryFieldErrorByKey = (key: string): I18nText =>
+    getCustomQueryColumnError(
+      dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex]?.fields?.[key],
+    );
+
   const validateQuery = (query: any, variables: any) => {
     // Helper to test one replacement (string or number)
     const testReplacement = (q: any, varName: any, replacement: any) => {
@@ -1698,6 +1724,8 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
     cleanupDraggingFields,
     getDefaultQueries,
     validatePanel: validatePanelWrapper,
+    getCustomQueryColumnError,
+    getCustomQueryFieldErrorByKey,
     makeAutoSQLQuery,
     regenerateOtherBuilderQueries,
     currentXLabel,

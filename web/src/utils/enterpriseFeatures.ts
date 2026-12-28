@@ -31,6 +31,7 @@ export type FeatureKey =
   | "regexPatterns"
   | "domainManagement"
   | "passwordPolicy"
+  | "supportSessions"
   | "pipelineDestinations"
   | "storageSettings"
   | "queryManagement"
@@ -40,7 +41,6 @@ export type FeatureKey =
   | "llmProviders"
   | "genAiAgentMapping"
   | "incidents"
-  | "workflows"
   | "oncall"
   | "logPatterns"
   | "correlation"
@@ -164,6 +164,11 @@ const FEATURE_GATES: Record<FeatureKey, FeatureGateDefinition> = {
     labelKey: "settings.passwordPolicy",
     cloudOffers: false,
   },
+  supportSessions: {
+    predicate: (c) => c.isEnterprise,
+    labelKey: "supportSessions.title",
+    cloudOffers: false,
+  },
   pipelineDestinations: {
     predicate: (c) => c.isEnterprise,
     labelKey: "pipeline_destinations.header",
@@ -207,11 +212,6 @@ const FEATURE_GATES: Record<FeatureKey, FeatureGateDefinition> = {
     labelKey: "menu.incidents",
     pitchKey: "enterpriseFeature.pitch.incidents",
   },
-  workflows: {
-    predicate: (c) => c.isEnterprise || c.isCloud,
-    labelKey: "menu.workflows",
-    pitchKey: "enterpriseFeature.pitch.workflows",
-  },
   oncall: {
     predicate: (c) => c.isEnterprise || c.isCloud,
     labelKey: "menu.onCall",
@@ -237,7 +237,7 @@ const FEATURE_GATES: Record<FeatureKey, FeatureGateDefinition> = {
   // The AI assistant family (header chat panel, query-editor "Ask AI" bar).
   // Cloud is always built with isEnterprise=true too, so `isEnterprise ||
   // isCloud` matches today's real-world behavior while following the same
-  // dual-predicate convention as rbac/workflows/oncall above.
+  // dual-predicate convention as rbac/oncall above.
   aiAssistant: {
     predicate: (c) => c.isEnterprise || c.isCloud,
     labelKey: "menu.aiAssistant",
@@ -250,7 +250,7 @@ const FEATURE_GATES: Record<FeatureKey, FeatureGateDefinition> = {
     cloudOffers: false,
   },
   // The AI Observability rail's Monitor/Annotate/Experiment/Evaluate sections
-  // beyond LLM Insights + Sessions — same dual predicate as workflows/oncall
+  // beyond LLM Insights + Sessions — same dual predicate as incidents/oncall
   // since Cloud offers the whole module, not just the OSS-shipped half (see
   // `sectionItems` in enterprise/views/AIObservability/Index.vue).
   agentGraph: {
@@ -304,7 +304,7 @@ const FEATURE_GATES: Record<FeatureKey, FeatureGateDefinition> = {
     pitchKey: "enterpriseFeature.pitch.evaluations",
   },
   // The Logs search bar's "Scheduled Search" menu (create/list queries that
-  // re-run on a schedule) — same dual predicate as workflows/oncall, no
+  // re-run on a schedule) — same dual predicate as incidents/oncall, no
   // existing label of its own to borrow so it carries its own pitch.
   scheduledSearch: {
     predicate: (c) => c.isEnterprise || c.isCloud,

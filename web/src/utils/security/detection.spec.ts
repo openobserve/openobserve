@@ -13,7 +13,6 @@ import {
   detectionAlertName,
   detectionName,
   detectionSql,
-  isSiemDetection,
   preferServerSql,
   sigmaMetadata,
   whereOfDetectionSql,
@@ -305,13 +304,13 @@ describe("detectionMetaOf", () => {
   });
 
   it("treats an ordinary alert as not a detection", () => {
-    expect(isSiemDetection({ name: "disk full", context_attributes: {} })).toBe(false);
-    expect(isSiemDetection({ name: "disk full" })).toBe(false);
-    expect(isSiemDetection(null)).toBe(false);
+    expect(detectionMetaOf({ name: "disk full", context_attributes: {} }).isSiem).toBe(false);
+    expect(detectionMetaOf({ name: "disk full" }).isSiem).toBe(false);
+    expect(detectionMetaOf(null).isSiem).toBe(false);
   });
 
   it("accepts the marker as a real boolean, which the API may return", () => {
-    expect(isSiemDetection({ context_attributes: { siem: true } })).toBe(true);
+    expect(detectionMetaOf({ context_attributes: { siem: true } }).isSiem).toBe(true);
   });
 
   it("survives attributes edited by hand into the wrong shape", () => {

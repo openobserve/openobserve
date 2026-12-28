@@ -29,8 +29,6 @@ export const NAMED_PEOPLE = 3;
 /** The server keeps at most this many refused sign-ins per domain. */
 export const REFUSED_CAP = 1000;
 
-export type TileKey = "people" | "none" | "refused" | `method:${string}` | `only:${string}`;
-
 export const formatCount = (n: number, locale: string) => n.toLocaleString(locale);
 
 export const personName = (person: Pick<SignInPerson, "name" | "email">) =>

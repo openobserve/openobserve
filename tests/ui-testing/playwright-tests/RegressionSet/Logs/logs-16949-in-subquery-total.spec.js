@@ -5,6 +5,7 @@ const {
 } = require("../../utils/enhanced-baseFixtures.js");
 const testLogger = require("../../utils/test-logger.js");
 const PageManager = require("../../../pages/page-manager.js");
+const { decodeSearchSql } = require("../../utils/auto-run-helpers.js");
 
 const ORG = process.env.ORGNAME || "default";
 const SUFFIX = Date.now().toString(36);
@@ -69,19 +70,22 @@ test.describe("Regression: IN (subquery) filter keeps the total to the matching 
       tag: ["@bug-16949", "@P1", "@regression", "@logsRegression"],
     },
     async ({ page }) => {
+      await pm.logsPage.selectStream(OUTER);
+      // With auto-run on (Cloud), the pick itself runs SELECT * FROM OUTER and its histogram, which is not under test.
+      await pm.logsPage.waitForPickedStreamSettled(OUTER);
       const histogramRequests = [];
       page.on("request", (req) => {
         if (
           req.url().includes("_search") &&
-          req.url().includes("is_ui_histogram=true")
+          req.url().includes("is_ui_histogram=true") &&
+          decodeSearchSql(req.postDataJSON()).includes(INNER)
         )
           histogramRequests.push(req.url());
       });
-      await pm.logsPage.selectStream(OUTER);
-      await pm.logsPage.clearAndFillQueryEditor(
+      await pm.logsPage.fillSqlQueryAndWaitForSqlMode(
         `SELECT * FROM "${OUTER}" WHERE seq IN (SELECT seq FROM "${INNER}" WHERE seq < 4)`,
       );
-      await pm.logsPage.clickRefreshButton();
+      await pm.logsPage.runQueryAndWaitForSearchEnd(INNER);
       await pm.logsPage.expectResultsGridSettledWithRows();
 
       await expect

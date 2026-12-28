@@ -207,12 +207,6 @@ export const updateAliasMutation = (org: string) =>
     retry: false,
     meta: aliasMeta(org),
   });
-export const deleteAliasMutation = (org: string) =>
-  mutationOptions({
-    mutationFn: async (aliasKey: string) => (await service.deleteAlias(org, aliasKey)).data,
-    retry: false,
-    meta: aliasMeta(org),
-  });
 export const bulkAliasesMutation = (org: string) =>
   mutationOptions({
     mutationFn: async (body: BulkAliasRequest) => (await service.bulkAliases(org, body)).data,

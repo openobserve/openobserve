@@ -17,6 +17,7 @@ export interface MergeCandidate {
   /** Shown beside the title, so cases with the same title can be told apart. */
   entity?: string;
   priority?: string;
+  status?: string;
   /** Microseconds. */
   createdAt?: number;
   alertCount?: number;
@@ -34,8 +35,23 @@ const emit = defineEmits<{ "update:open": [open: boolean] }>();
 const { t } = useI18nTyped();
 const FORM_ID = "security-case-merge-form";
 const schema = makeCaseMergeSchema(t);
+const PRIORITY_RANK: Record<string, number> = { P1: 1, P2: 2, P3: 3, P4: 4 };
+const rank = (c: MergeCandidate) => PRIORITY_RANK[c.priority?.toUpperCase() ?? ""] ?? 5;
+/** A case the server keeps: an unresolved one; an unread one may be resolved, so it is not. */
+const keepable = (c: MergeCandidate) => !!c.status && c.status !== "resolved";
+/** The case kept by default: the most urgent keepable one, then the oldest. */
+const keptByDefault = computed(
+  () =>
+    props.cases
+      .filter(keepable)
+      .sort(
+        (a, b) =>
+          rank(a) - rank(b) ||
+          (a.createdAt ?? Number.MAX_SAFE_INTEGER) - (b.createdAt ?? Number.MAX_SAFE_INTEGER),
+      )[0],
+);
 const defaults = computed<CaseMergeValues>(() => ({
-  target: props.cases[0]?.id ?? "",
+  target: keptByDefault.value?.id ?? "",
   reason: "",
 }));
 const targetOptions = computed(() =>
@@ -52,6 +68,7 @@ const targetOptions = computed(() =>
       c.alertCount ?? 0,
     ),
     value: c.id,
+    disabled: c.status === "resolved",
     searchText: `${c.title ?? ""} ${c.entity ?? ""} ${c.id}`,
   })),
 );

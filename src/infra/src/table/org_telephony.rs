@@ -16,7 +16,7 @@
 //! One telephony account per org, replicated to every region and sealed under each region's key.
 
 use config::utils::encryption::Algorithm;
-use sea_orm::{ConnectionTrait, EntityTrait, Set, sea_query::OnConflict};
+use sea_orm::{ConnectionTrait, EntityTrait, QuerySelect, Set, sea_query::OnConflict};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -48,12 +48,38 @@ pub async fn put(org_id: &str, account: &StoredAccount, now: i64) -> Result<(), 
     put_in(get_orm_client_rw().await, org_id, account, &dek, now).await
 }
 
+/// [`put`] on the caller's connection, so a secret ref check and the write share one transaction.
+pub async fn put_on<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    account: &StoredAccount,
+    now: i64,
+) -> Result<(), errors::Error> {
+    require_encryption(cipher::is_encrypting())?;
+    let dek = cipher::get_dek(org_id).await?;
+    put_in(conn, org_id, account, &dek, now).await
+}
+
 /// Reads and decrypts the org's account; an unreadable row is an error.
 pub async fn get(org_id: &str) -> Result<Option<StoredAccount>, errors::Error> {
-    get_in(get_orm_client_rw().await, org_id, async || {
-        cipher::get_dek(org_id).await
-    })
-    .await
+    get_on(get_orm_client_rw().await, org_id).await
+}
+
+/// [`get`] on the caller's connection.
+pub async fn get_on<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+) -> Result<Option<StoredAccount>, errors::Error> {
+    get_in(conn, org_id, false, async || cipher::get_dek(org_id).await).await
+}
+
+/// [`get_on`] with the row locked until the caller's transaction ends, so a check its write
+/// depends on cannot read a row another save is about to replace.
+pub async fn get_for_update_on<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+) -> Result<Option<StoredAccount>, errors::Error> {
+    get_in(conn, org_id, true, async || cipher::get_dek(org_id).await).await
 }
 
 /// Removes the org's account; false means there was none. [strong]
@@ -109,9 +135,14 @@ async fn put_in<C: ConnectionTrait>(
 async fn get_in<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
+    lock: bool,
     dek: impl AsyncFnOnce() -> Result<Vec<u8>, errors::Error>,
 ) -> Result<Option<StoredAccount>, errors::Error> {
-    let Some(row) = Entity::find_by_id(org_id).one(conn).await? else {
+    let mut query = Entity::find_by_id(org_id);
+    if lock {
+        query = query.lock_exclusive();
+    }
+    let Some(row) = query.one(conn).await? else {
         return Ok(None);
     };
     let dek = dek().await?;
@@ -239,7 +270,7 @@ mod tests {
             .await
             .unwrap();
 
-        let got = get_in(&db, ORG, async || Ok(dek(7)))
+        let got = get_in(&db, ORG, false, async || Ok(dek(7)))
             .await
             .unwrap()
             .unwrap();
@@ -250,7 +281,7 @@ mod tests {
     #[tokio::test]
     async fn test_get_without_a_row_is_none_and_never_asks_for_the_dek() {
         let db = db().await;
-        let got = get_in(&db, ORG, async || {
+        let got = get_in(&db, ORG, false, async || {
             Err(errors::Error::Message("secrets are off".into()))
         })
         .await
@@ -265,9 +296,9 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(get_in(&db, ORG, async || Ok(dek(8))).await.is_err());
+        assert!(get_in(&db, ORG, false, async || Ok(dek(8))).await.is_err());
         assert!(
-            get_in(&db, ORG, async || {
+            get_in(&db, ORG, false, async || {
                 Err(errors::Error::Message("secrets are off".into()))
             })
             .await
@@ -288,7 +319,7 @@ mod tests {
 
         let stored = row(&db).await.unwrap();
         assert_eq!((stored.created_at, stored.updated_at), (100, 200));
-        let got = get_in(&db, ORG, async || Ok(dek(7)))
+        let got = get_in(&db, ORG, false, async || Ok(dek(7)))
             .await
             .unwrap()
             .unwrap();

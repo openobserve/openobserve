@@ -46,7 +46,6 @@ document.body.appendChild(node);
 // Mock the sqlUtils module
 vi.mock("@/utils/query/sqlUtils", () => ({
   isExplainQuery: vi.fn(() => false),
-  buildSqlQuery: vi.fn(),
   getFieldsFromQuery: vi.fn(),
   extractWhereClause: vi.fn(async () => "level = 'ERROR'"),
   isSimpleSelectAllQuery: vi.fn((query) => {
@@ -591,6 +590,11 @@ describe("Logs Index", async () => {
       expect(wrapper.find('[data-test="logs-no-fts-panel"]').text()).toContain(
         "Full-text search fields are not configured for nofts_b",
       );
+
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "drilldown";
+      await flushPromises();
+      expect(wrapper.find('[data-test="logs-no-fts-panel"]').exists()).toBe(true);
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
       wrapper.vm.searchObj.data.freeTextBlocked = null;
     });
 
@@ -1422,257 +1426,6 @@ describe("Logs Index", async () => {
   });
 
   /**
-   * VRL Visualization Support Tests - Index.vue
-   * PR Reference: https://github.com/openobserve/openobserve/pull/9295
-   *
-   * Tests for VRL function query propagation and visualization handling:
-   * 1. VRL function query encoding with b64EncodeUnicode
-   * 2. Force table chart type when VRL functions present
-   * 3. Enable table_dynamic_columns for VRL table charts
-   * 4. shouldUseHistogramQuery excludes VRL function queries
-   */
-  describe("VRL Visualization Support", () => {
-    describe("VRL function query propagation", () => {
-      it("should encode VRL function content when transformType is function", () => {
-        // Set up VRL function content
-        wrapper.vm.searchObj.data.tempFunctionContent = ".parsed = parse_json!(.message)";
-        wrapper.vm.searchObj.data.transformType = "function";
-
-        // Verify the VRL content is set
-        expect(wrapper.vm.searchObj.data.tempFunctionContent).toBe(
-          ".parsed = parse_json!(.message)",
-        );
-        expect(wrapper.vm.searchObj.data.transformType).toBe("function");
-
-        // The actual encoding happens in the component during visualization toggle
-        // Here we test the condition that triggers encoding
-        const shouldEncodeVrl =
-          wrapper.vm.searchObj.data.tempFunctionContent &&
-          wrapper.vm.searchObj.data.transformType === "function";
-
-        expect(shouldEncodeVrl).toBe(true);
-      });
-
-      it("should not encode VRL when tempFunctionContent is empty", () => {
-        wrapper.vm.searchObj.data.tempFunctionContent = "";
-        wrapper.vm.searchObj.data.transformType = "function";
-
-        const shouldEncodeVrl =
-          wrapper.vm.searchObj.data.tempFunctionContent &&
-          wrapper.vm.searchObj.data.transformType === "function";
-
-        expect(shouldEncodeVrl).toBeFalsy();
-      });
-
-      it("should not encode VRL when transformType is not function", () => {
-        wrapper.vm.searchObj.data.tempFunctionContent = "some code";
-        wrapper.vm.searchObj.data.transformType = "action";
-
-        const shouldEncodeVrl =
-          wrapper.vm.searchObj.data.tempFunctionContent &&
-          wrapper.vm.searchObj.data.transformType === "function";
-
-        expect(shouldEncodeVrl).toBe(false);
-      });
-    });
-
-    describe("Force table chart type for VRL", () => {
-      it("should identify when table chart should be forced for VRL", () => {
-        wrapper.vm.searchObj.data.tempFunctionContent = ".field = 1";
-        wrapper.vm.searchObj.data.transformType = "function";
-        const shouldAutoSelectChartType = true;
-
-        // Logic that forces table chart
-        const shouldForceTable =
-          wrapper.vm.searchObj.data.tempFunctionContent &&
-          wrapper.vm.searchObj.data.transformType === "function" &&
-          shouldAutoSelectChartType;
-
-        expect(shouldForceTable).toBe(true);
-      });
-
-      it("should not force table when auto-select is disabled", () => {
-        wrapper.vm.searchObj.data.tempFunctionContent = ".field = 1";
-        wrapper.vm.searchObj.data.transformType = "function";
-        const shouldAutoSelectChartType = false;
-
-        const shouldForceTable =
-          wrapper.vm.searchObj.data.tempFunctionContent &&
-          wrapper.vm.searchObj.data.transformType === "function" &&
-          shouldAutoSelectChartType;
-
-        expect(shouldForceTable).toBe(false);
-      });
-    });
-
-    describe("Dynamic columns for VRL table charts", () => {
-      it("should identify when dynamic columns should be enabled", () => {
-        wrapper.vm.searchObj.data.tempFunctionContent = ".new_field = 1";
-        wrapper.vm.searchObj.data.transformType = "function";
-        const chartType = "table";
-
-        // Logic that enables dynamic columns
-        const shouldEnableDynamicColumns =
-          wrapper.vm.searchObj.data.tempFunctionContent &&
-          wrapper.vm.searchObj.data.transformType === "function" &&
-          chartType === "table";
-
-        expect(shouldEnableDynamicColumns).toBe(true);
-      });
-
-      it("should not enable dynamic columns for non-table charts", () => {
-        wrapper.vm.searchObj.data.tempFunctionContent = ".new_field = 1";
-        wrapper.vm.searchObj.data.transformType = "function";
-        const chartType = "line";
-
-        const shouldEnableDynamicColumns =
-          wrapper.vm.searchObj.data.tempFunctionContent &&
-          wrapper.vm.searchObj.data.transformType === "function" &&
-          chartType === "table";
-
-        expect(shouldEnableDynamicColumns).toBe(false);
-      });
-    });
-
-    describe("shouldUseHistogramQuery with VRL functions", () => {
-      it("should return false when VRL function is present", () => {
-        wrapper.vm.searchObj.data.tempFunctionContent = ".field = 1";
-        wrapper.vm.searchObj.data.transformType = "function";
-        const chartType = "line";
-        const extractedFields = { group_by: [] };
-
-        // New logic: hasVrlFunction check
-        const hasVrlFunction =
-          wrapper.vm.searchObj.data.tempFunctionContent &&
-          wrapper.vm.searchObj.data.transformType === "function";
-
-        const shouldUseHistogramQuery =
-          chartType !== "table" &&
-          !(extractedFields?.group_by && extractedFields.group_by.length) &&
-          !hasVrlFunction;
-
-        expect(hasVrlFunction).toBe(true);
-        expect(shouldUseHistogramQuery).toBe(false);
-      });
-
-      it("should return true when no VRL function and conditions met", () => {
-        wrapper.vm.searchObj.data.tempFunctionContent = "";
-        wrapper.vm.searchObj.data.transformType = "";
-        const chartType = "line";
-        const extractedFields = { group_by: [] };
-
-        const hasVrlFunction =
-          wrapper.vm.searchObj.data.tempFunctionContent &&
-          wrapper.vm.searchObj.data.transformType === "function";
-
-        const shouldUseHistogramQuery =
-          chartType !== "table" &&
-          !(extractedFields?.group_by && extractedFields.group_by.length) &&
-          !hasVrlFunction;
-
-        expect(hasVrlFunction).toBeFalsy();
-        expect(shouldUseHistogramQuery).toBe(true);
-      });
-
-      it("should return false for table chart type regardless of VRL", () => {
-        wrapper.vm.searchObj.data.tempFunctionContent = "";
-        wrapper.vm.searchObj.data.transformType = "";
-        const chartType = "table";
-        const extractedFields = { group_by: [] };
-
-        const hasVrlFunction =
-          wrapper.vm.searchObj.data.tempFunctionContent &&
-          wrapper.vm.searchObj.data.transformType === "function";
-
-        const shouldUseHistogramQuery =
-          chartType !== "table" &&
-          !(extractedFields?.group_by && extractedFields.group_by.length) &&
-          !hasVrlFunction;
-
-        expect(shouldUseHistogramQuery).toBe(false);
-      });
-
-      it("should return false when group_by fields exist", () => {
-        wrapper.vm.searchObj.data.tempFunctionContent = "";
-        wrapper.vm.searchObj.data.transformType = "";
-        const chartType = "line";
-        const extractedFields = { group_by: ["service", "level"] };
-
-        const hasVrlFunction =
-          wrapper.vm.searchObj.data.tempFunctionContent &&
-          wrapper.vm.searchObj.data.transformType === "function";
-
-        const shouldUseHistogramQuery =
-          chartType !== "table" &&
-          !(extractedFields?.group_by && extractedFields.group_by.length) &&
-          !hasVrlFunction;
-
-        expect(shouldUseHistogramQuery).toBe(false);
-      });
-    });
-  });
-
-  describe("AI Chat Query Navigation (ai_chat_query type)", () => {
-    it("should recognize ai_chat_query type as a valid navigation type", () => {
-      // The watcher should treat ai_chat_query same as search_history_re_apply
-      const validTypes = ["search_history_re_apply", "ai_chat_query"];
-      validTypes.forEach((type) => {
-        expect(type === "search_history_re_apply" || type === "ai_chat_query").toBe(true);
-      });
-    });
-
-    it("should use absolute time when ai_chat_query type has from/to params", () => {
-      const type = "ai_chat_query";
-      const queryParams = {
-        type,
-        from: "1700000000000",
-        to: "1700003600000",
-      };
-
-      // Simulate the logic from the watcher
-      let datetimeType = "relative";
-      if (type === "ai_chat_query" && queryParams.from && queryParams.to) {
-        datetimeType = "absolute";
-      }
-
-      expect(datetimeType).toBe("absolute");
-    });
-
-    it("should fall back to relative time when ai_chat_query lacks from/to", () => {
-      const type = "ai_chat_query";
-      const queryParams = {
-        type,
-        period: "15m",
-      };
-
-      let datetimeType = "relative";
-      if (type === "ai_chat_query" && (queryParams as any).from && (queryParams as any).to) {
-        datetimeType = "absolute";
-      }
-
-      expect(datetimeType).toBe("relative");
-    });
-
-    it("should use relative time for search_history_re_apply type", () => {
-      const type = "search_history_re_apply";
-      const queryParams = {
-        type,
-        period: "30m",
-        from: "1700000000000",
-        to: "1700003600000",
-      };
-
-      // search_history_re_apply always uses relative, even when from/to present
-      let datetimeType = "relative";
-      if (type === "ai_chat_query" && queryParams.from && queryParams.to) {
-        datetimeType = "absolute";
-      }
-
-      expect(datetimeType).toBe("relative");
-    });
-  });
-
-  /**
    * Build Query Page Support Tests - Index.vue
    * PR Reference: https://github.com/openobserve/openobserve/pull/10305
    *
@@ -1874,11 +1627,14 @@ describe("Logs Index", async () => {
       searchObj.data.stream.streamLists = [{ label: "stream1", value: "stream1" }];
       searchObj.data.query = "";
       searchObj.meta.searchApplied = false;
+      searchObj.meta.resultGrid.showPagination = true;
 
       await wrapper.vm.extractPatternsForCurrentQuery();
       await flushPromises();
 
       expect(searchObj.meta.searchApplied).toBe(true);
+      // A Search run still loading reads this flag to lay out its pages.
+      expect(searchObj.meta.resultGrid.showPagination).toBe(true);
     });
 
     it("consumes the clear-cache flag so the next Search run keeps its cache", async () => {
@@ -2038,7 +1794,10 @@ describe("Logs Index", async () => {
       searchObj.data.streamResults = { list: [] };
       searchObj.loading = true;
       await flushPromises();
-      searchObj.data.queryResults = { hits: withHits ? hits : [] };
+      searchObj.data.queryResults = {
+        hits: withHits ? hits : [],
+        fetched_rows: withHits ? hits.length : 0,
+      };
       searchObj.data.errorMsg = errorMsg;
       searchObj.data.filterErrMsg = filterErrMsg;
       searchObj.meta.searchApplied = searchApplied;
@@ -2545,7 +2304,6 @@ describe("Logs Index", async () => {
       it.each([
         ["the page sent another filter", { pageQuery: "level = 'info'" }],
         ["it covers another range", { query: histogramQuery({ end_time: END + 1 }) }],
-        ["a function reshapes its rows", { query: histogramQuery({ query_fn: "Lg==" }) }],
         ["it failed", { data: histogramData({ errorMsg: "boom" }) }],
       ])("hands nothing over when %s", async (_, options) => {
         await search(options);
@@ -2775,6 +2533,30 @@ describe("Logs Index", async () => {
         true,
       );
       expect(wrapper.find('[data-test="logs-drill-down-apply-search-text"]').exists()).toBe(false);
+
+      // The VRL emptied the page, but the search did find rows.
+      const { searchObj } = wrapper.vm;
+      searchObj.loading = true;
+      await flushPromises();
+      searchObj.data.queryResults = { hits: [], fetched_rows: 50 };
+      searchObj.loading = false;
+      await flushPromises();
+      expect(dashboard().exists()).toBe(true);
+
+      // It stays mounted while the search runs again.
+      searchObj.loading = true;
+      searchObj.data.queryResults = {};
+      await flushPromises();
+      expect(dashboard().exists()).toBe(true);
+
+      // A stream switch empties the results but keeps the page number.
+      searchObj.data.resultGrid.currentPage = 2;
+      searchObj.data.queryResults = { hits: [] };
+      searchObj.loading = false;
+      await flushPromises();
+      expect(dashboard().exists()).toBe(false);
+      expect(wrapper.find('[data-test="logs-drill-down-apply-search-text"]').exists()).toBe(true);
+      searchObj.data.resultGrid.currentPage = 1;
     });
 
     it("shows Search cancelled, not no-events, when the run was cancelled before any rows", async () => {

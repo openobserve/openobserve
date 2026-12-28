@@ -6,10 +6,6 @@ import {
   outcomeBucket,
   outcomeLabel,
   shouldShowRunOutcome,
-  levelRank,
-  isFiringLevel,
-  mostSevereLevel,
-  shouldShowLevel,
   conditionSummary,
 } from "@/utils/alerts/runOutcome";
 
@@ -130,48 +126,6 @@ describe("runOutcome classification", () => {
       expect(shouldShowRunOutcome(true, "firing")).toBe(true);
       expect(shouldShowRunOutcome(true, "normal")).toBe(true);
     });
-  });
-});
-
-describe("alert level classification", () => {
-  it("ranks severity, not storage id", () => {
-    // no_data persists as 3 but must rank BELOW warning.
-    expect(levelRank("ok")).toBe(0);
-    expect(levelRank("no_data")).toBe(1);
-    expect(levelRank("warning")).toBe(2);
-    expect(levelRank("critical")).toBe(3);
-    expect(levelRank("no_data")).toBeLessThan(levelRank("warning"));
-  });
-
-  it("treats unknown levels as unrecognised", () => {
-    expect(levelRank("banana")).toBe(-1);
-    expect(levelRank(null)).toBe(-1);
-    expect(levelRank(undefined)).toBe(-1);
-  });
-
-  it("counts warning and critical as firing levels", () => {
-    expect(isFiringLevel("critical")).toBe(true);
-    expect(isFiringLevel("warning")).toBe(true);
-    expect(isFiringLevel("ok")).toBe(false);
-    // no_data notifies only under an explicit policy — not firing by itself.
-    expect(isFiringLevel("no_data")).toBe(false);
-  });
-
-  it("picks the most severe level for a rollup", () => {
-    expect(mostSevereLevel(["ok", "warning", "critical"])).toBe("critical");
-    expect(mostSevereLevel(["ok", "no_data"])).toBe("no_data");
-    expect(mostSevereLevel(["ok"])).toBe("ok");
-    expect(mostSevereLevel([])).toBeNull();
-    expect(mostSevereLevel(["banana", "nonsense"])).toBeNull();
-  });
-
-  it("hides the level badge for disabled or never-classified alerts", () => {
-    // A disabled alert freezes its level; showing it would advertise
-    // "Critical" forever on something that is not running.
-    expect(shouldShowLevel(false, "critical")).toBe(false);
-    expect(shouldShowLevel(true, null)).toBe(false);
-    expect(shouldShowLevel(true, "banana")).toBe(false);
-    expect(shouldShowLevel(true, "critical")).toBe(true);
   });
 });
 

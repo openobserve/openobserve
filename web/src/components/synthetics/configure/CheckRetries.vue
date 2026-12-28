@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, useId } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import type { BrowserCheck } from "@/types/synthetics";
 import OInput from "@/lib/forms/Input/OInput.vue";
@@ -27,6 +27,8 @@ const props = defineProps<{
 const emit = defineEmits<{ "update:check": [value: BrowserCheck] }>();
 
 const { t } = useI18nTyped();
+const retriesId = useId();
+const retryDelayId = useId();
 
 /**
  * Retry ceiling for this check's type, mirroring the server's
@@ -80,10 +82,11 @@ const retryDelaySecs = computed({
     </div>
     <div class="flex flex-col gap-3 px-3 py-2">
       <div class="flex flex-nowrap items-center gap-2">
-        <label class="text-text-body w-32 text-sm font-medium whitespace-nowrap">{{
+        <label :for="retriesId" class="text-text-body w-32 text-sm font-medium whitespace-nowrap">{{
           t("synthetics.scheduleAlert.retriesOnFailure")
         }}</label>
         <OInput
+          :id="retriesId"
           v-model="retries"
           type="number"
           min="0"
@@ -107,10 +110,13 @@ const retryDelaySecs = computed({
         }}
       </p>
       <div class="flex flex-nowrap items-center gap-2">
-        <label class="text-text-body w-32 text-sm font-medium whitespace-nowrap">{{
-          t("synthetics.scheduleAlert.retryDelay")
-        }}</label>
+        <label
+          :for="retryDelayId"
+          class="text-text-body w-32 text-sm font-medium whitespace-nowrap"
+          >{{ t("synthetics.scheduleAlert.retryDelay") }}</label
+        >
         <OInput
+          :id="retryDelayId"
           v-model="retryDelaySecs"
           type="number"
           class="w-25!"

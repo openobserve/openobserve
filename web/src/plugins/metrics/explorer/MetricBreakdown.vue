@@ -32,7 +32,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="metrics-progress-line"
           />
         </div>
-        <div class="grid grid-cols-3 gap-3 max-lg:grid-cols-2 max-md:grid-cols-1">
+        <div
+          class="grid grid-cols-3 gap-3 max-lg:grid-cols-2 max-md:grid-cols-1 md:@max-4xl/page:grid-cols-2"
+        >
           <div
             v-for="slot in PENDING_TILES"
             :key="slot"
@@ -415,7 +417,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <div class="relative" :aria-busy="gridBusy ? 'true' : undefined">
         <div
-          class="grid grid-cols-3 gap-3 max-lg:grid-cols-2 max-md:grid-cols-1"
+          class="grid grid-cols-3 gap-3 max-lg:grid-cols-2 max-md:grid-cols-1 md:@max-4xl/page:grid-cols-2"
           data-test="metrics-breakdown-grid"
         >
           <MetricChartTile
@@ -1461,7 +1463,7 @@ export default defineComponent({
       { immediate: true },
     );
     // While the page announces a range change for every chart, this grid adds no words of its own.
-    const gridRegion = useRegionLoading({
+    useRegionLoading({
       busy: () => gridBusy.value && props.announces,
       noun: "charts",
       // A failed grid is said once, by its own alert or the page's, never as "Charts loaded".
@@ -1473,8 +1475,6 @@ export default defineComponent({
       PENDING_TILES,
       onTileBusy,
       onTileFailed,
-      gridFailure,
-      gridRegion,
       gridBusy,
       focusedBusy,
       statsFailed,

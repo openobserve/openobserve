@@ -76,5 +76,3 @@ export const DBM_STATUS_TONES = {
   warning: "bg-status-warning-bg text-status-warning-text",
   neutral: "bg-surface-subtle text-text-secondary",
 } as const;
-
-export type DbmStatusTone = keyof typeof DBM_STATUS_TONES;

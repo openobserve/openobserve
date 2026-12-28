@@ -25,6 +25,7 @@ import {
   defaultAnnotationSourceColor,
   pruneBlankAnnotationConditions,
 } from "@/utils/dashboard/annotationSources";
+import { stableStringify } from "@/utils/drafts/editorDraftStore";
 import { getUUID } from "@/utils/zincutils";
 
 /** A row of the panel picker: a time-series panel, or a tab heading when the dashboard has several. */
@@ -176,6 +177,21 @@ export const annotationSourceToFormValues = (
   panels: source.panels ?? [],
   panelsAll: !Array.isArray(source.panels),
 });
+
+/** The form as comparable text, without what a save ignores: the filter tree's generated ids, a builder source's SQL and the panels' order. */
+export const annotationFormKey = (values: AnnotationSourceFormValues): string =>
+  stableStringify(
+    JSON.parse(
+      JSON.stringify(
+        {
+          ...values,
+          query: values.mode === "sql" ? values.query : "",
+          panels: values.panelsAll ? [] : [...values.panels].sort(),
+        },
+        (key, value) => (key === "id" || key === "groupId" ? undefined : value),
+      ),
+    ),
+  );
 
 /** The saved source: explicit keys, empty optionals dropped, and no panel list meaning every panel. */
 export const formValuesToAnnotationSource = (

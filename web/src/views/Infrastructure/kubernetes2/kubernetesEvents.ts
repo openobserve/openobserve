@@ -15,8 +15,8 @@
 
 import { escapeSingleQuotes } from "@/utils/zincutils";
 import type { I18nKey } from "@/types/i18n";
-import { EVENTS_STREAM, KIND_INFO, type DetailKind } from "./kubernetesQueries";
-import { col, selectAs, selectObject } from "./kubernetesFlatten";
+import { KIND_INFO, quoteStream, type DetailKind } from "./kubernetesQueries";
+import { col, selectAs, selectObject, withStreamColumns } from "./kubernetesFlatten";
 import { inScope, type Inventory, type PodRow, type WarningEvent } from "./kubernetesModel";
 
 export interface InvolvedObject {
@@ -100,7 +100,21 @@ const LENS_POD_ISSUE = (pod: PodRow) =>
 
 export const detailKindOf = (kind: string): DetailKind | null => KIND_BY_NAME.get(kind) ?? null;
 
-export function warningSql(scope: EventScope, kind: string | null, namespaced: boolean) {
+export function warningSql(
+  scope: EventScope,
+  kind: string | null,
+  namespaced: boolean,
+  stream: string,
+) {
+  return withStreamColumns(stream, () => buildWarningSql(scope, kind, namespaced, stream));
+}
+
+function buildWarningSql(
+  scope: EventScope,
+  kind: string | null,
+  namespaced: boolean,
+  stream: string,
+) {
   const nsFilter = namespaced ? eventNsFilter(scope.namespaces) : "";
   const kindFilter = kind ? ` AND ${REGARDING("kind")} = ${q(kind)}` : "";
   return (
@@ -111,17 +125,21 @@ export function warningSql(scope: EventScope, kind: string | null, namespaced: b
     `${REGARDING("namespace")} AS namespace, ${REGARDING("uid")} AS uid, ` +
     `${selectAs(col(["reason"]), "reason")}, ${selectAs(col(["note"]), "note")}, _timestamp AS last_seen, ` +
     `ROW_NUMBER() OVER (PARTITION BY ${EK()} ORDER BY _timestamp DESC) AS rn ` +
-    `FROM "${EVENTS_STREAM}" WHERE ${KIND_IS_EVENT()} AND ${col(["type"])} = 'Warning'` +
+    `FROM ${quoteStream(stream)} WHERE ${KIND_IS_EVENT()} AND ${col(["type"])} = 'Warning'` +
     `${clusterTerm(scope.cluster)}${nsFilter}${kindFilter}` +
     ") WHERE rn = 1 GROUP BY kind, name, namespace, uid ORDER BY last_seen DESC"
   );
 }
 
-export function eventCountsSql(cluster: string) {
+export function eventCountsSql(cluster: string, stream: string) {
+  return withStreamColumns(stream, () => buildEventCountsSql(cluster, stream));
+}
+
+function buildEventCountsSql(cluster: string, stream: string) {
   return (
     "SELECT count(*) AS total, count(CASE WHEN type = 'Warning' THEN 1 END) AS warnings FROM (" +
     `SELECT ${selectAs(col(["type"]), "type")}, ROW_NUMBER() OVER (PARTITION BY ${EK()} ORDER BY _timestamp DESC) AS rn ` +
-    `FROM "${EVENTS_STREAM}" WHERE ${KIND_IS_EVENT()}${clusterTerm(cluster)}` +
+    `FROM ${quoteStream(stream)} WHERE ${KIND_IS_EVENT()}${clusterTerm(cluster)}` +
     ") WHERE rn = 1"
   );
 }
@@ -134,23 +152,51 @@ export function parseEventCounts(
   return { total: Number(hit.total) || 0, warnings: Number(hit.warnings) || 0 };
 }
 
-export function eventsSql(scope: EventScope, limit: number) {
-  return eventsQuery(`${clusterTerm(scope.cluster)}${eventNsFilter(scope.namespaces)}`, limit);
+export function eventsSql(scope: EventScope, limit: number, stream: string) {
+  return withStreamColumns(stream, () =>
+    eventsQuery(`${clusterTerm(scope.cluster)}${eventNsFilter(scope.namespaces)}`, limit, stream),
+  );
 }
 
 export function detailEventsSql(
   cluster: string | null,
   target: { kind: DetailKind; namespace: string; name: string; uid: string | null },
+  stream: string,
+) {
+  return withStreamColumns(stream, () => buildDetailEventsSql(cluster, target, stream));
+}
+
+function buildDetailEventsSql(
+  cluster: string | null,
+  target: { kind: DetailKind; namespace: string; name: string; uid: string | null },
+  stream: string,
 ) {
   const info = KIND_INFO[target.kind];
   let terms = `${clusterTerm(cluster)} AND ${REGARDING("kind")} = ${q(info.kind)} AND ${REGARDING("name")} = ${q(target.name)}`;
   if (info.namespaced) terms += ` AND ${REGARDING("namespace")} = ${q(target.namespace)}`;
   if (target.uid) terms += ` AND ${REGARDING("uid")} = ${q(target.uid)}`;
-  return eventsQuery(terms, 100);
+  return eventsQuery(terms, 100, stream);
 }
 
-export function clusterFallbackSql() {
-  return `SELECT DISTINCT k8s_cluster AS c FROM "${EVENTS_STREAM}"`;
+export function clusterFallbackSql(stream: string) {
+  return `SELECT DISTINCT k8s_cluster AS c FROM ${quoteStream(stream)}`;
+}
+
+/** Each cluster of one events stream with its newest row, so a cluster in two streams resolves to the live one. */
+export function eventClustersSql(stream: string) {
+  return (
+    `SELECT k8s_cluster AS c, max(_timestamp) AS last_seen FROM ${quoteStream(stream)} ` +
+    "WHERE k8s_cluster IS NOT NULL GROUP BY k8s_cluster"
+  );
+}
+
+export function parseEventClusters(hits: any[] | undefined): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const h of hits ?? []) {
+    const cluster = String(h.c ?? "");
+    if (cluster) out.set(cluster, Number(h.last_seen) || 0);
+  }
+  return out;
 }
 
 export function parseWarnings(
@@ -306,11 +352,11 @@ function keepPodEvent(event: WarningEvent, podsByName: Map<string, PodRow[]>) {
   return !!pod && LENS_POD_ISSUE(pod);
 }
 
-function eventsQuery(terms: string, limit: number) {
+function eventsQuery(terms: string, limit: number, stream: string) {
   return (
     `SELECT * FROM (SELECT ${eventColumns()}, ` +
     `ROW_NUMBER() OVER (PARTITION BY ${EK()} ORDER BY _timestamp DESC) AS rn ` +
-    `FROM "${EVENTS_STREAM}" WHERE ${KIND_IS_EVENT()}${terms}` +
+    `FROM ${quoteStream(stream)} WHERE ${KIND_IS_EVENT()}${terms}` +
     `) WHERE rn = 1 ORDER BY _timestamp DESC LIMIT ${limit}`
   );
 }

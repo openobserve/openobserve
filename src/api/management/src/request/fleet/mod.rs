@@ -46,7 +46,8 @@ use openobserve_api_common::extractors::ValidatedJson;
 use crate::service::{
     auth::{UserEmail, try_check_permissions},
     authz::unavailable::{
-        AuthzUnavailable, SITE_PERMISSION_CHECK, require_permission, unavailable_response,
+        AuthzUnavailable, SITE_PERMISSION_CHECK, require_permission, unavailable,
+        unavailable_response,
     },
     fleet::FLEETS,
 };
@@ -909,11 +910,7 @@ pub async fn list_tokens(
         match o2_enterprise::enterprise::fleet::service::list_tokens(&org_id, fleets).await {
             Ok(list) => {
                 let (total, mut items) = page.page(list.items);
-                if let Err(err) =
-                    withhold_token_values(&org_id, &user_email.user_id, &mut items).await
-                {
-                    return unavailable_response(SITE_PERMISSION_CHECK, err);
-                }
+                withhold_token_values(&org_id, &user_email.user_id, &mut items).await;
                 MetaHttpResponse::json(config::meta::fleet::TokenList { total, items })
             }
             Err(e) => to_response(e),
@@ -2196,12 +2193,13 @@ async fn permitted_fleets(
 }
 
 /// An enrollment token ingests into the org, so only a caller who may change its fleet sees it.
+/// An unanswered check withholds the token: the outage is counted, the list still answers.
 #[cfg(feature = "enterprise")]
 async fn withhold_token_values(
     org_id: &str,
     user_id: &str,
     items: &mut [config::meta::fleet::EnrollmentToken],
-) -> Result<(), AuthzUnavailable> {
+) {
     use futures::StreamExt;
 
     let mut fleets: Vec<String> = items
@@ -2209,30 +2207,46 @@ async fn withhold_token_values(
         .filter(|t| t.token.is_some())
         .map(|t| t.fleet.id.clone())
         .collect();
-    if fleets.is_empty() || allowed_on(FLEETS, org_id, user_id, "PUT").await? {
-        return Ok(());
+    if fleets.is_empty() {
+        return;
     }
-    fleets.sort_unstable();
-    fleets.dedup();
-    let answers: Vec<Result<Option<String>, AuthzUnavailable>> = futures::stream::iter(fleets)
-        .map(|fleet| async move {
-            fleet_allowed(org_id, user_id, &fleet, "PUT")
-                .await
-                .map(|writable| writable.then_some(fleet))
-        })
-        .buffer_unordered(FLEET_CHECK_CONCURRENCY)
-        .collect()
-        .await;
     let mut writable = HashSet::new();
-    for answer in answers {
-        writable.extend(answer?);
+    match allowed_on(FLEETS, org_id, user_id, "PUT").await {
+        Ok(true) => return,
+        Err(err) => {
+            unavailable(SITE_PERMISSION_CHECK, err);
+        }
+        Ok(false) => {
+            fleets.sort_unstable();
+            fleets.dedup();
+            let answers: Vec<_> = futures::stream::iter(fleets)
+                .map(|fleet| async move {
+                    let answer = fleet_allowed(org_id, user_id, &fleet, "PUT").await;
+                    (fleet, answer)
+                })
+                .buffer_unordered(FLEET_CHECK_CONCURRENCY)
+                .collect()
+                .await;
+            let mut outage = None;
+            for (fleet, answer) in answers {
+                match answer {
+                    Ok(true) => {
+                        writable.insert(fleet);
+                    }
+                    Ok(false) => {}
+                    Err(err) => outage = Some(err),
+                }
+            }
+            if let Some(err) = outage {
+                unavailable(SITE_PERMISSION_CHECK, err);
+            }
+        }
     }
     for item in items.iter_mut() {
         if !writable.contains(&item.fleet.id) {
             item.token = None;
         }
     }
-    Ok(())
 }
 
 /// Draft save (PUT) and publish (POST) write the YAML back, so masking it would erase credentials.
@@ -2900,9 +2914,7 @@ mod tests {
             token("t4", "f", None),
         ];
         openfga_on(&[("fleets:f", "PUT"), ("fleets:g", "GET")], None);
-        withhold_token_values(ORG, custom, &mut items)
-            .await
-            .unwrap();
+        withhold_token_values(ORG, custom, &mut items).await;
         let values: Vec<_> = items.iter().map(|t| t.token.as_deref()).collect();
         assert_eq!(values, vec![Some("o2ft_f1"), None, None, None]);
         assert_eq!(
@@ -2917,14 +2929,46 @@ mod tests {
 
         let mut items = vec![token("t1", "f", Some("o2ft_f1"))];
         openfga_on(&[(FLEETS, "PUT")], None);
-        withhold_token_values(ORG, custom, &mut items)
-            .await
-            .unwrap();
+        withhold_token_values(ORG, custom, &mut items).await;
         assert_eq!(items[0].token.as_deref(), Some("o2ft_f1"));
         assert_eq!(
             asked(),
             vec![("fleets".to_string(), "PUT".to_string())],
             "an org-wide writer needs no per-fleet check"
+        );
+        openfga_off();
+        forget(custom, ORG);
+    }
+
+    #[tokio::test]
+    async fn an_outage_withholds_every_unchecked_token_value_and_still_lists() {
+        use config::meta::fleet::{CollectorFleet, EnrollmentToken};
+
+        let custom = "tokens-down@fleet-fleets-handlers.test";
+        seed_member(custom, config::meta::user::UserRole::User, ORG);
+        let token = |id: &str, fleet: &str| EnrollmentToken {
+            id: id.to_string(),
+            name: id.to_string(),
+            prefix: "o2ft_abcd".to_string(),
+            created_at: 1,
+            expires_at: None,
+            uses: 0,
+            max_uses: None,
+            fleet: CollectorFleet {
+                id: fleet.to_string(),
+                name: None,
+            },
+            revoked: false,
+            token: Some(format!("o2ft_{id}")),
+        };
+        let mut items = vec![token("t1", "f"), token("t2", "g")];
+        openfga_on(&[("fleets:f", "PUT"), ("fleets:g", "PUT")], None);
+        openfga_down();
+        withhold_token_values(ORG, custom, &mut items).await;
+        assert_eq!(items.len(), 2, "an outage keeps every row listed");
+        assert!(
+            items.iter().all(|t| t.token.is_none()),
+            "a fleet grant OpenFGA could not confirm never reveals its token"
         );
         openfga_off();
         forget(custom, ORG);

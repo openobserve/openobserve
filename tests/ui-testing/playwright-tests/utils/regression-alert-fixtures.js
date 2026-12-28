@@ -4,6 +4,7 @@
 
 const { api, baseUrl, ingestUrl, orgId } = require('./oncall-seed.js');
 const { ingestBase } = require('./ingest-url.js');
+const { ingestWithRetry, INGEST_OUTAGE_BUDGET_MS } = require('./ingest-retry.js');
 
 const v1 = () => `${baseUrl()}/api/${orgId()}`;
 const v2 = () => `${baseUrl()}/api/v2/${orgId()}`;
@@ -55,7 +56,7 @@ async function readOrgConfig(page) {
 }
 
 async function ingestLogs(page, stream, rows) {
-  return api(page, 'post', `${ingestBase(ingestUrl())}/api/${orgId()}/${stream}/_json`, rows);
+  return ingestWithRetry(() => api(page, 'post', `${ingestBase(ingestUrl())}/api/${orgId()}/${stream}/_json`, rows), { label: `ingest ${stream}`, deadline: Date.now() + INGEST_OUTAGE_BUDGET_MS });
 }
 
 async function deleteLogStream(page, stream) {

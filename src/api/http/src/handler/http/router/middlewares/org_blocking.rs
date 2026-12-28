@@ -56,10 +56,11 @@ fn check_blocked(org_id: &str) -> Option<&'static str> {
 }
 
 pub async fn blocked_orgs_middleware(request: Request, next: Next) -> Response {
+    const SYSTEM_PREFIXES: &[&str] = &["organizations", "invites", "proxy"];
+
     let path = routed_path(request.uri().path());
 
     // Skip the check for known non-org top-level path prefixes that share this router.
-    const SYSTEM_PREFIXES: &[&str] = &["organizations", "invites", "proxy"];
     let org_id = extract_org_id(path);
 
     if !org_id.is_empty()

@@ -255,6 +255,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OFormSection>
 
       <OFormSection
+        v-if="isMetaOrg"
         variant="plain"
         :title="t('settings.signInMethods.tab')"
         :description="t('settings.signInMethods.sectionDesc')"
@@ -434,6 +435,7 @@ import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+import useIsMetaOrg from "@/composables/useIsMetaOrg";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
@@ -517,6 +519,7 @@ const pendingRemoveEmail = ref<{
 const shownRemoveEmail = ref({ email: "", blocked: false });
 const store = useStore();
 const router = useRouter();
+const { isMetaOrg } = useIsMetaOrg();
 const logsLock = useLicenseLock("logs");
 
 // Domain settings live on the meta org, not the selected one.

@@ -19,6 +19,7 @@ import { ingestion } from "../../Dashboards/utils/dashIngestion.js";
 import { waitForDashboardPage, deleteDashboard } from "../../Dashboards/utils/dashCreation.js";
 const { safeWaitForHidden, safeWaitForNetworkIdle } = require("../../utils/wait-helpers.js");
 const testLogger = require("../../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../../utils/dashboard-seed-api.js");
 
 // =============================================================================
 // Bug #11134: Same-dashboard drilldown URL clobbering
@@ -34,6 +35,14 @@ const testLogger = require("../../utils/test-logger.js");
 // var-* watcher in ViewDashboard.vue prevent the clobber and update variables
 // in-place without a full reload.
 // =============================================================================
+
+// Each try/finally starts only after the panel setup, so a failure before it would leak the dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
 
 test.describe(
   "Dashboard Regression Bugs",
@@ -61,7 +70,7 @@ test.describe(
 
         const pm = new PageManager(page);
         const scopedVars = new DashboardVariablesScoped(page);
-        const dashboardName = `Dashboard_SameDash_Custom_${Date.now()}`;
+        dashboardName = `Dashboard_SameDash_Custom_${Date.now()}`;
         const variableName = `sd_var_${Date.now()}`;
         const drilldownVarValue = "kube-system";
 
@@ -193,7 +202,7 @@ test.describe(
 
         const pm = new PageManager(page);
         const scopedVars = new DashboardVariablesScoped(page);
-        const dashboardName = `Dashboard_SameDash_PassAll_${Date.now()}`;
+        dashboardName = `Dashboard_SameDash_PassAll_${Date.now()}`;
         const variableName = `pav_var_${Date.now()}`;
 
         // ── 1. Create dashboard ──────────────────────────────────────────────
@@ -314,7 +323,7 @@ test.describe(
 
         const pm = new PageManager(page);
         const scopedVars = new DashboardVariablesScoped(page);
-        const dashboardName = `Dashboard_SameDash_Tab_${Date.now()}`;
+        dashboardName = `Dashboard_SameDash_Tab_${Date.now()}`;
         const variableName = `tab_var_${Date.now()}`;
         const secondTabName = "Analytics Tab";
 

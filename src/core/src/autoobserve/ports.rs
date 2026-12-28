@@ -44,16 +44,23 @@ use o2_enterprise::enterprise::autoobserve::{
     job::MODULE_KEY,
     names::streams::STREAM_PRESENCE,
     ports::{
-        AiPermit, AiUsagePort, ContextReadPort, DbmColumns, DbmPort, HourRecords, KvWritePort,
-        OssSource, Ports, QueryRejected, SearchPage, SearchPort, StreamHistory, StreamSinkPort,
-        StreamStat, StreamStatsPort, TriggerPort, stats_refresh_us,
+        AiPermit, AiUsagePort, ContextReadPort, DbmColumns, DbmEvent, DbmPort, DbmProbes,
+        HourRecords, KvWritePort, OssSource, Ports, QueryRejected, SearchPage, SearchPort,
+        StreamHistory, StreamSinkPort, StreamStat, StreamStatsPort, TriggerPort, stats_refresh_us,
     },
     stream_silence::PRESENCE_RETENTION_DAYS,
 };
-use search_service::{grpc_search::grpc_search, input::SearchInput};
+use search_service::{
+    grpc_search::grpc_search,
+    input::{CacheMode, SearchInput},
+};
 use serde_json::Value;
 
 use crate::db_monitoring::{server_vantage, views};
+
+tokio::task_local! {
+    static CLOSED_RANGES_CACHED: ();
+}
 
 /// The stream types the engine reads; the rest are internal bookkeeping.
 const STREAM_TYPES: [StreamType; 6] = [
@@ -353,6 +360,15 @@ impl StreamStatsPort for StreamStatsAdapter {
             .collect())
     }
 
+    // The schema now, never the pass's index, so a stream made or deleted since the pass counts.
+    async fn live_streams(&self, org: &str) -> anyhow::Result<Vec<(String, String)>> {
+        Ok(org_streams_now(org)
+            .await
+            .into_iter()
+            .map(|(stream_type, name)| (stream_type.as_str().to_string(), name))
+            .collect())
+    }
+
     async fn refresh_us(&self) -> Option<i64> {
         // Other roles never reload the stats cache, so their counts never move.
         let reloads = LOCAL_NODE.is_ingester()
@@ -603,24 +619,55 @@ impl DbmPort for DbmViews {
         views::build_dbm_instances_sql_at(stream, None, &cols.canonical, anchor_us)
     }
 
-    fn deadlock_sql(&self, stream: &str, cols: &DbmColumns) -> Vec<String> {
-        let raw = views::RawDeadlockFallback {
+    fn probes_sql(&self, stream: &str, cols: &DbmColumns) -> Option<DbmProbes> {
+        // A stream written before canonicalization has no kind column to name.
+        let canonical = |kind: &str| {
+            cols.canonical
+                .contains(server_vantage::O2_DBM_KIND)
+                .then(|| views::canonical_kind_predicate(kind))
+        };
+        let deadlock = views::RawDeadlockFallback {
             present: cols.raw_deadlock.clone(),
         };
-        canonical_probe(stream, cols, server_vantage::KIND_DEADLOCK)
-            .into_iter()
-            .chain(views::build_raw_deadlock_minutes_sql(stream, &raw))
-            .collect()
-    }
-
-    fn blocking_sql(&self, stream: &str, cols: &DbmColumns) -> Vec<String> {
-        let raw = views::RawBlockingFallback {
+        let blocking = views::RawBlockingFallback {
             present: cols.raw_blocking.clone(),
         };
-        canonical_probe(stream, cols, server_vantage::KIND_BLOCKING)
-            .into_iter()
-            .chain(views::build_raw_blocking_minutes_sql(stream, &raw))
-            .collect()
+        let probes: Vec<(String, String, DbmEvent)> = [
+            (
+                "deadlock_canonical",
+                canonical(server_vantage::KIND_DEADLOCK),
+                DbmEvent::Deadlock,
+            ),
+            (
+                "deadlock_raw",
+                views::raw_deadlock_predicate(&deadlock),
+                DbmEvent::Deadlock,
+            ),
+            (
+                "blocking_canonical",
+                canonical(server_vantage::KIND_BLOCKING),
+                DbmEvent::Blocking,
+            ),
+            (
+                "blocking_raw",
+                views::raw_blocking_predicate(&blocking),
+                DbmEvent::Blocking,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(column, predicate, event)| Some((column.to_string(), predicate?, event)))
+        .collect();
+        let pairs: Vec<(String, String)> = probes
+            .iter()
+            .map(|(column, predicate, _)| (column.clone(), predicate.clone()))
+            .collect();
+        Some(DbmProbes {
+            sql: views::build_probe_minutes_sql(stream, &pairs)?,
+            counts: probes
+                .into_iter()
+                .map(|(column, _, e)| (column, e))
+                .collect(),
+        })
     }
 
     fn table_health_sql(&self, stream: &str, cols: &DbmColumns, limit: usize) -> Option<String> {
@@ -647,6 +694,12 @@ pub fn ports() -> Ports {
         triggers: Arc::new(EngineTrigger),
         context: Arc::new(ContextReads),
     }
+}
+
+/// Runs `read` with its streamed searches of ranges that can no longer gain rows asking for the
+/// result cache.
+pub async fn with_closed_ranges_cached<F: std::future::Future>(read: F) -> F::Output {
+    CLOSED_RANGES_CACHED.scope((), read).await
 }
 
 pub(crate) async fn org_streams_now(org: &str) -> Vec<(StreamType, String)> {
@@ -689,7 +742,8 @@ async fn streamed_within(
     };
     let reader = engine_reader(sql)?;
     let req = streamed_request(sql, range, size, timeout, reach);
-    let read = search_streamed(&trace_id, org, stream_type, req, reach);
+    let cache = cache_for(range.1, config::utils::time::now_micros());
+    let read = search_streamed(&trace_id, org, stream_type, req, reach, cache);
     let read = tokio::time::timeout(timeout, read);
     let read = match reader {
         Some(reader) => as_reader(reader, read).await,
@@ -712,11 +766,21 @@ async fn search_streamed(
     stream_type: StreamType,
     req: Request,
     reach: Reach,
+    cache: CacheMode,
 ) -> Result<SearchPage, InfraError> {
-    let resp = grpc_search(SearchInput::internal(trace_id, org, stream_type, req))
-        .await?
-        .into_response()?;
+    let input = SearchInput::internal(trace_id, org, stream_type, req).with_cache(cache);
+    let resp = grpc_search(input).await?.into_response()?;
     streamed_page(resp, reach)
+}
+
+/// Only a read inside [with_closed_ranges_cached] whose range ingestion can no longer add to.
+fn cache_for(end: i64, now: i64) -> CacheMode {
+    let scoped = CLOSED_RANGES_CACHED.try_with(|_| ()).is_ok();
+    if scoped && end <= now - search_service::cache::settle_micros() {
+        CacheMode::Use
+    } else {
+        CacheMode::Skip
+    }
 }
 
 fn streamed_request(
@@ -799,13 +863,6 @@ fn stream_type_of(s: &str) -> anyhow::Result<StreamType> {
         .into_iter()
         .find(|t| t.as_str() == s)
         .ok_or_else(|| QueryRejected(format!("unknown stream type {s}")).into())
-}
-
-/// The kind column is canonical, so a stream written before canonicalization cannot name it.
-fn canonical_probe(stream: &str, cols: &DbmColumns, kind: &str) -> Option<String> {
-    cols.canonical
-        .contains(server_vantage::O2_DBM_KIND)
-        .then(|| views::build_canonical_minutes_sql(stream, kind))
 }
 
 /// Leaves an operator's explicit retention and partitions alone; returns whether it changed any.
@@ -1012,6 +1069,24 @@ mod tests {
         assert_eq!(req.timeout, 1, "zero would mean the querier's default");
     }
 
+    #[tokio::test]
+    async fn only_a_scoped_read_of_a_closed_range_asks_for_the_result_cache() {
+        let now = 1_000 * DAY_US;
+        let closed = now - search_service::cache::settle_micros();
+        for (scoped, end, want) in [
+            (true, closed, CacheMode::Use),
+            (true, closed + 1, CacheMode::Skip),
+            (false, closed, CacheMode::Skip),
+        ] {
+            let got = if scoped {
+                with_closed_ranges_cached(async { cache_for(end, now) }).await
+            } else {
+                cache_for(end, now)
+            };
+            assert_eq!(got, want, "scoped {scoped}, end {end}");
+        }
+    }
+
     #[test]
     fn engine_streams_get_a_bounded_retention_and_an_org_partition_unless_set() {
         let mut unset = StreamSettings::default();
@@ -1201,6 +1276,31 @@ mod tests {
             "every org from one visit per key"
         );
         assert_eq!(index.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn live_streams_read_the_schema_not_the_passs_index() {
+        let org = format!("ao_live_{}", config::utils::time::now_micros());
+        let (old, new) = (format!("{org}/logs/old"), format!("{org}/logs/new"));
+        infra::schema::STREAM_SCHEMAS_LATEST
+            .write()
+            .await
+            .insert(old.clone(), SchemaCache::new(Schema::empty()));
+        let adapter = StreamStatsAdapter::default();
+        adapter.begin_pass().await;
+        {
+            let mut w = infra::schema::STREAM_SCHEMAS_LATEST.write().await;
+            w.remove(&old);
+            w.insert(new.clone(), SchemaCache::new(Schema::empty()));
+        }
+        assert_eq!(
+            adapter.live_streams(&org).await.unwrap(),
+            vec![("logs".to_string(), "new".to_string())]
+        );
+        infra::schema::STREAM_SCHEMAS_LATEST
+            .write()
+            .await
+            .remove(&new);
     }
 
     /// A stream with no retention of its own keeps data as long as its org's default says.
@@ -1456,6 +1556,7 @@ mod tests {
             action: ActionKind::Investigate,
             signal_at: 1,
             peers: Vec::new(),
+            details: std::collections::BTreeMap::new(),
         };
         let e = port.start(&request).await.unwrap_err();
         // ENT defaults incidents on; then the request passes the gate into the incident path.

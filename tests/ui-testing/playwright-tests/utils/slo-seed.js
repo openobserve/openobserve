@@ -42,6 +42,10 @@ const BAD_PATCH_HOURS = 3;
 
 const SERVICES = ['checkout', 'search', 'payments'];
 
+const ALERT_SWEEP_PAGE_SIZE = 200;
+// Stops the walk if the server ever ignores page_idx and keeps returning one full page.
+const ALERT_SWEEP_MAX_PAGES = 50;
+
 function baseUrl() {
   const url = process.env.INGESTION_URL || process.env.ZO_BASE_URL || '';
   return url.endsWith('/') ? url.slice(0, -1) : url;
@@ -806,18 +810,24 @@ async function deleteFixturesByPrefix(page, prefix) {
   // advancing past the first day-chunk and the measurement specs timed out.
   // Leaving alerts behind therefore breaks later runs, not just tidiness.
   try {
-    const res = await page.request.get(
-      `${base}/api/v2/${org}/alerts?folder=default&page_size=200`, { headers },
-    );
-    if (res.ok()) {
-      const body = await res.json().catch(() => ({}));
-      for (const a of body?.list ?? []) {
-        if (typeof a?.name === 'string' && a.name.startsWith(prefix)) {
-          const id = a.alert_id ?? a.id;
-          if (id) await tryDelete(`${base}/api/v2/${org}/alerts/${id}`);
-        }
+    // A shared org holds more than one page of alerts; collect every page before deleting so no index shifts under the walk.
+    const alertIds = [];
+    for (let pageIdx = 0; pageIdx < ALERT_SWEEP_MAX_PAGES; pageIdx++) {
+      const res = await page.request.get(
+        `${base}/api/v2/${org}/alerts?folder=default&alert_name_substring=${encodeURIComponent(prefix)}&page_size=${ALERT_SWEEP_PAGE_SIZE}&page_idx=${pageIdx}`, { headers },
+      );
+      if (!res.ok()) {
+        testLogger.warn('alert sweep list failed; later pages are not swept', { prefix, pageIdx, status: res.status() });
+        break;
       }
+      const list = (await res.json().catch(() => ({})))?.list ?? [];
+      for (const a of list) {
+        const id = a?.alert_id ?? a?.id;
+        if (id && typeof a?.name === 'string' && a.name.startsWith(prefix) && !alertIds.includes(id)) alertIds.push(id);
+      }
+      if (list.length < ALERT_SWEEP_PAGE_SIZE) break;
     }
+    for (const id of alertIds) await tryDelete(`${base}/api/v2/${org}/alerts/${id}`);
   } catch { /* best effort */ }
 
   // Destinations before templates: a template in use by a destination cannot be

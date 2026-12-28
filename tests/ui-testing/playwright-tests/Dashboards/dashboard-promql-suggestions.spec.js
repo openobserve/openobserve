@@ -29,6 +29,7 @@ const {
 import PageManager from "../../pages/page-manager";
 import { waitForDashboardPage, deleteDashboard } from "./utils/dashCreation.js";
 const testLogger = require("../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 const { ensureMetricsIngested } = require("../utils/shared-metrics-setup.js");
 
 // ---------------------------------------------------------------------------
@@ -41,9 +42,6 @@ const generateUniqueDashboardName = () =>
 /**
  * Open a freshly-created dashboard, add a panel, switch the panel to PromQL
  * Custom Query mode and return the page-object handle to the PromQL editor.
- *
- * Returns `null` if the PromQL toggle isn't available in this build — the
- * caller should skip the test in that case.
  */
 async function openPromqlPanel(page, pm, dashboardName, panelPrefix) {
   const panelName =
@@ -60,14 +58,7 @@ async function openPromqlPanel(page, pm, dashboardName, panelPrefix) {
   await pm.chartTypeSelector.selectChartType("line");
   await pm.chartTypeSelector.selectStreamType("metrics");
 
-  const promqlAvailable =
-    await pm.dashboardPromQLEditor.isPromqlAvailable();
-  if (!promqlAvailable) {
-    testLogger.warn("PromQL query type button is not visible");
-    await pm.dashboardPromQLEditor.discardPanelIfVisible();
-    await deleteDashboard(page, dashboardName).catch(() => {});
-    return null;
-  }
+  await pm.dashboardPromQLEditor.expectPromqlAvailable();
 
   await pm.dashboardPromQLEditor.switchToPromql();
   await pm.dashboardPromQLEditor.switchToCustomQuery();
@@ -103,6 +94,14 @@ async function cleanupDashboard(page, pm, dashboardName) {
 
 test.describe.configure({ mode: "parallel" });
 
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
+
 test.describe("Dashboard PromQL Query Editor Suggestions", () => {
   // Ensure metric data is ingested once before any test runs.
   test.beforeAll(async () => {
@@ -116,20 +115,16 @@ test.describe("Dashboard PromQL Query Editor Suggestions", () => {
   test("should display label name suggestions when typing inside curly braces metric{}", async ({
     page,
   }) => {
-    const dashboardName = generateUniqueDashboardName();
+    dashboardName = generateUniqueDashboardName();
     const pm = new PageManager(page);
     const editor = pm.dashboardPromQLEditor;
 
-    const panelName = await openPromqlPanel(
+    await openPromqlPanel(
       page,
       pm,
       dashboardName,
       "promql-label-suggest",
     );
-    if (!panelName) {
-      test.skip(true, "PromQL button not available");
-      return;
-    }
 
     // Type 'cpu_usage{}' and position the cursor between the braces, then
     // trigger label-name suggestions for the cpu_usage metric.
@@ -157,20 +152,16 @@ test.describe("Dashboard PromQL Query Editor Suggestions", () => {
   test("should display label VALUE suggestions when typing metric{label_name=}", async ({
     page,
   }) => {
-    const dashboardName = generateUniqueDashboardName();
+    dashboardName = generateUniqueDashboardName();
     const pm = new PageManager(page);
     const editor = pm.dashboardPromQLEditor;
 
-    const panelName = await openPromqlPanel(
+    await openPromqlPanel(
       page,
       pm,
       dashboardName,
       "promql-label-value",
     );
-    if (!panelName) {
-      test.skip(true, "PromQL button not available");
-      return;
-    }
 
     // Build cpu_usage{service_name=} with the cursor immediately after '='
     // so suggestions are the VALUE candidates for service_name.
@@ -199,20 +190,16 @@ test.describe("Dashboard PromQL Query Editor Suggestions", () => {
   test("should display filtered label VALUE suggestions when typing partial value", async ({
     page,
   }) => {
-    const dashboardName = generateUniqueDashboardName();
+    dashboardName = generateUniqueDashboardName();
     const pm = new PageManager(page);
     const editor = pm.dashboardPromQLEditor;
 
-    const panelName = await openPromqlPanel(
+    await openPromqlPanel(
       page,
       pm,
       dashboardName,
       "promql-value-filter",
     );
-    if (!panelName) {
-      test.skip(true, "PromQL button not available");
-      return;
-    }
 
     // Build cpu_usage{service_name=} and open suggestions, then type 'a'
     // to filter — verify the filtered list still surfaces at least one item.
@@ -244,20 +231,16 @@ test.describe("Dashboard PromQL Query Editor Suggestions", () => {
   test("should select label name then show VALUE suggestions after typing =", async ({
     page,
   }) => {
-    const dashboardName = generateUniqueDashboardName();
+    dashboardName = generateUniqueDashboardName();
     const pm = new PageManager(page);
     const editor = pm.dashboardPromQLEditor;
 
-    const panelName = await openPromqlPanel(
+    await openPromqlPanel(
       page,
       pm,
       dashboardName,
       "promql-name-then-value",
     );
-    if (!panelName) {
-      test.skip(true, "PromQL button not available");
-      return;
-    }
 
     // Stage 1: trigger label NAME suggestions inside cpu_usage{}
     //

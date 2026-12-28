@@ -79,6 +79,8 @@ pub struct CredentialFieldConfig {
     pub field_type: String,
     #[serde(default)]
     pub required: bool,
+    #[serde(rename = "defaultValue", default)]
+    pub default_value: Option<String>,
     #[serde(default)]
     pub hint: String,
 }
@@ -163,6 +165,34 @@ fn find_template(config: &PrebuiltDestinationsConfig, prebuilt_type: &str) -> Op
 /// Get the revision number of the prebuilt configuration
 pub fn get_prebuilt_revision() -> u32 {
     load_prebuilt_config().revision
+}
+
+/// Shipped defaults for `{credential_<key>}` metadata tokens, keyed by prebuilt type.
+pub fn credential_metadata_defaults(prebuilt_type: &str) -> &'static [(String, String)] {
+    static DEFAULTS: std::sync::OnceLock<HashMap<String, Vec<(String, String)>>> =
+        std::sync::OnceLock::new();
+    DEFAULTS
+        .get_or_init(|| {
+            load_prebuilt_config()
+                .destinations
+                .iter()
+                .map(|destination| {
+                    let defaults: Vec<(String, String)> = destination
+                        .credential_fields
+                        .iter()
+                        .filter_map(|field| {
+                            let value = field.default_value.as_deref()?.trim();
+                            (!value.is_empty())
+                                .then(|| (format!("credential_{}", field.key), value.to_string()))
+                        })
+                        .collect();
+                    (destination.id.clone(), defaults)
+                })
+                .collect()
+        })
+        .get(prebuilt_type)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
 }
 
 /// Convert TemplateConfig to Template
@@ -503,6 +533,16 @@ mod tests {
                 d.id
             );
         }
+    }
+
+    #[test]
+    fn credential_metadata_defaults_come_from_the_shipped_opsgenie_priority() {
+        let defaults = credential_metadata_defaults("opsgenie");
+        assert_eq!(
+            defaults,
+            &[("credential_priority".to_string(), "P3".to_string())]
+        );
+        assert!(credential_metadata_defaults("slack").is_empty());
     }
 
     #[test]

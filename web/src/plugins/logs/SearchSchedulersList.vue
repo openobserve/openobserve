@@ -339,7 +339,7 @@ import {
 } from "vue";
 import { useListViewState } from "@/composables/useListViewState";
 import { b64EncodeUnicode, b64DecodeUnicode } from "@/utils/zincutils";
-import { useRouter, useRoute } from "vue-router";
+import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { searchState } from "@/composables/useLogs/searchState";
 import searchService from "@/services/search";
@@ -406,7 +406,6 @@ export default defineComponent({
   },
   setup() {
     const router = useRouter();
-    const route = useRoute();
     const store = useStore();
     const { t } = useI18nTyped();
     const confirmDelete = ref(false);
@@ -460,10 +459,6 @@ export default defineComponent({
         icon: "info",
       },
     ]);
-
-    // onMounted(async ()=>{
-    //   await fetchSearchHistory();
-    // })
 
     // Columns are a fixed schema (not derived from the response), so they can be
     // built up front — the table needs them present during loading to render the
@@ -871,22 +866,6 @@ export default defineComponent({
           return "help"; // Icon for unknown
       }
     };
-    // OIcon doesn't accept a `color` prop; map status → Tailwind text-color class
-    // applied via :class on the OIcon instead.
-    const getStatusColorClass = (status) => {
-      switch (status) {
-        case 0:
-          return "text-status-warning-text"; // Pending
-        case 1:
-          return "text-status-info-text"; // Running
-        case 2:
-          return "text-status-positive"; // Finished
-        case 3:
-          return "text-status-error-text"; // Cancelled
-        default:
-          return "text-text-muted"; // Unknown
-      }
-    };
     const getStatusColor = (status) => {
       switch (status) {
         case 0:
@@ -928,9 +907,7 @@ export default defineComponent({
       columnsToBeRendered,
       columnVisibility,
       setColumnVisibility,
-      config,
       t,
-      route,
       isLoading,
       forbidden,
       pageSize,
@@ -950,7 +927,6 @@ export default defineComponent({
       getStatusText,
       getStatusIcon,
       getStatusColor,
-      getStatusColorClass,
       showSearchResults,
       fetchSearchResults,
       cancelSearchJob,
@@ -968,7 +944,6 @@ export default defineComponent({
       confirmCancel,
       calculateDuration,
       convertUnixToDateFormat,
-      router,
     };
     // Watch the searchObj for changes
   },

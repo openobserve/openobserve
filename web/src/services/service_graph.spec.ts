@@ -116,6 +116,22 @@ describe("service_graph service", () => {
       );
     });
 
+    it("should send subject only when an incident is named", async () => {
+      mockHttpInstance.get.mockResolvedValue({ data: {} });
+
+      await serviceGraphService.getCurrentTopology("test-org", {
+        incidents: true,
+        subject: "inc-1",
+      });
+      expect(mockHttpInstance.get).toHaveBeenLastCalledWith(
+        "/api/test-org/traces/service_graph/topology/current",
+        { params: { incidents: "true", subject: "inc-1" } },
+      );
+
+      await serviceGraphService.getCurrentTopology("test-org", { incidents: true });
+      expect(mockHttpInstance.get.mock.calls.at(-1)![1].params).not.toHaveProperty("subject");
+    });
+
     it("should include end_time param when endTime is provided", async () => {
       mockHttpInstance.get.mockResolvedValue({ data: {} });
 

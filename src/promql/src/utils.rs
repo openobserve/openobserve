@@ -460,8 +460,9 @@ mod tests {
 
     #[test]
     fn test_apply_matchers_unknown_field_is_skipped() {
-        let (df, _) = make_df();
         use promql_parser::label::{MatchOp, Matcher};
+
+        let (df, _) = make_df();
         let matchers = Matchers::new(vec![Matcher {
             op: MatchOp::Equal,
             name: "unknown_col".to_string(),
@@ -473,8 +474,9 @@ mod tests {
 
     #[test]
     fn test_apply_matchers_timestamp_col_is_skipped() {
-        let (df, _) = make_df();
         use promql_parser::label::{MatchOp, Matcher};
+
+        let (df, _) = make_df();
         let matchers = Matchers::new(vec![Matcher {
             op: MatchOp::Equal,
             name: "_timestamp".to_string(),

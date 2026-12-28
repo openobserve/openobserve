@@ -140,6 +140,7 @@ export const blockLine = (t: TranslateFn, row: ReviewRow, all: ReviewRow[] = [ro
   if (block.code === "noMatch") return noMatchLine(t, row.stream.name, serviceLabel(t, row, all));
   if (block.code === "noBaseline") {
     if (row.timedOut) return t("insight.threshold.timedOut");
+    if (row.quietDay) return t("insight.threshold.quietDay");
     return t(`insight.threshold.${block.kind}Reason`, { service: serviceLabel(t, row, all) });
   }
   return t(`insight.bulk.block.noField.${block.part}`, {
@@ -151,8 +152,12 @@ export const blockLine = (t: TranslateFn, row: ReviewRow, all: ReviewRow[] = [ro
 const kindOf = (kind: BulkKind, row: ReviewRow): BulkKind => row.row.kind ?? kind;
 
 /** "traces · default", so a stream named like a folder still reads as a stream. */
-export const streamLabel = (row: ReviewRow): I18nText =>
-  raw(`${row.stream.type} · ${row.stream.name}`);
+/** The draft filters its stream to the service and its place, so the row names that scope, not a bare stream. */
+export const streamLabel = (t: TranslateFn, row: ReviewRow): I18nText =>
+  t("insight.bulk.streamScope", {
+    stream: raw(`${row.stream.type} · ${row.stream.name}`),
+    scope: raw([row.service, row.cluster, row.namespace].filter(Boolean).join(" · ")),
+  });
 
 // The alert compares against the exact threshold, so it is grouped like Usually but never rounded.
 const exact = (locale: string, value: number): string =>
@@ -196,10 +201,11 @@ export const usuallyOf = (
       ? t("insight.bulk.usually", { rate: level(locale, row.usual) })
       : t("insight.bulk.usuallyLatency", { value: number(locale, row.usual) });
   }
-  // The service's traffic, rounded as its suggestion card shows it.
-  return row.row.usually === null
-    ? raw("")
-    : t("insight.bulk.usually", { rate: formatLargeNumber(Math.round(row.row.usually)) });
+  // A scope's own count can be under 10 an hour, so small rates keep a decimal.
+  const usually = row.row.usually;
+  if (usually === null) return raw("");
+  const rate = usually < 10 ? level(locale, usually) : formatLargeNumber(Math.round(usually));
+  return t("insight.bulk.usually", { rate });
 };
 
 /** "Owner: ingest", "No owner yet", a folder name or a cluster. */
@@ -374,15 +380,20 @@ export const existsLine = (t: TranslateFn, row: ReviewRow): I18nText | null => {
   return block?.code === "existsFailed" ? t("insight.bulk.block.existsFailed") : null;
 };
 
-/** The footer while ticked rows still wait, which is why Add is off: "Measuring 2 of 3 alerts…". */
-export const waitingFooter = (t: TranslateFn, ticked: ReviewRow[]): I18nText | null => {
+/** The footer while ticked rows still wait: "Measuring 1 of 3 alerts…", and when others are ready, that Add skips the rest. */
+export const waitingFooter = (t: TranslateFn, ticked: ReviewRow[], ready = 0): I18nText | null => {
   const checking = ticked.filter((r) => r.block?.code === "checking").length;
   const measuring = ticked.filter((r) => r.block?.code === "measuring").length;
   const count = ticked.length;
-  if (checking && measuring) return t("insight.bulk.waiting.both", { checking, measuring, count });
   if (!checking && !measuring) return null;
   const step = checking ? "checking" : "measuring";
-  return t(`insight.bulk.waiting.${step}`, { waiting: checking || measuring, count }, count);
+  const line =
+    checking && measuring
+      ? t("insight.bulk.waiting.both", { checking, measuring, count })
+      : t(`insight.bulk.waiting.${step}`, { waiting: checking || measuring, count }, count);
+  if (!ready) return line;
+  const waiting = checking + measuring;
+  return raw(`${line} ${t("insight.bulk.waiting.skip", { count: waiting }, waiting)}`);
 };
 
 /** The footer's first line while some rows can't be added until the user sets their threshold. */

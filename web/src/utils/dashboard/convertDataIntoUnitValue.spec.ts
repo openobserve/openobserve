@@ -14,7 +14,11 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { getUnitValue, formatUnitValue } from "@/utils/dashboard/convertDataIntoUnitValue";
+import {
+  clampDecimals,
+  getUnitValue,
+  formatUnitValue,
+} from "@/utils/dashboard/convertDataIntoUnitValue";
 import {
   isTimeSeries,
   isTimeStamp,
@@ -114,7 +118,37 @@ describe("Dashboard Data Conversion Utils", () => {
     vi.clearAllMocks();
   });
 
+  describe("clampDecimals", () => {
+    it.each([
+      [undefined, 2],
+      [null, 2],
+      ["", 2],
+      ["abc", 2],
+      [0, 0],
+      [3.9, 3],
+      ["7", 7],
+      [100, 100],
+      [101, 100],
+      [500, 100],
+      [-1, 0],
+    ])("clamps %j to %j", (input, expected) => {
+      expect(clampDecimals(input)).toBe(expected);
+    });
+  });
+
   describe("getUnitValue", () => {
+    it("formats with at most 100 decimals instead of throwing for an out-of-range value", () => {
+      const units = ["bytes", "custom", "percent", "percent-1", "celsius", "default"];
+      for (const unit of [...units, "currency-dollar", "locale:en-US"]) {
+        expect(() => getUnitValue(1.5, unit, "x", 101)).not.toThrow();
+        expect(() => getUnitValue(1.5, unit, "x", -1)).not.toThrow();
+      }
+      for (const unit of units) {
+        expect(getUnitValue(1, unit, "", 500).value).toMatch(/\.0{100}$/);
+        expect(getUnitValue(1.5, unit, "", -1).value).not.toContain(".");
+      }
+    });
+
     it("should convert bytes to appropriate unit", () => {
       expect(getUnitValue(1024, "bytes")).toEqual({
         value: "1.00",
@@ -2154,28 +2188,6 @@ describe("Dashboard Data Conversion Utils", () => {
       const errors = [];
       validatePanel(gt, panelData, errors, true, [], "dashboard", mockStore, checkTimestampAlias);
       // Should use "First Column" as label
-      expect(errors).toContain("Add at least one field on First Column or Other Columns");
-    });
-
-    it("should handle table chart for currentYLabel calculation", () => {
-      // Test to cover line 1096-1100 for table type currentYLabel calculation
-      const panelData = {
-        data: {
-          type: "table",
-          queries: [
-            {
-              fields: {
-                x: [],
-                y: [],
-              },
-            },
-          ],
-        },
-        layout: { currentQueryIndex: 0 },
-      };
-      const errors = [];
-      validatePanel(gt, panelData, errors, true, [], "dashboard", mockStore, checkTimestampAlias);
-      // Should use "Other Columns" as label - this is covered by the error message
       expect(errors).toContain("Add at least one field on First Column or Other Columns");
     });
 

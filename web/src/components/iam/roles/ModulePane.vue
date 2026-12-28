@@ -152,6 +152,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :disabled="loading || lockedByWiderScope(row.node, row.resource, action, row.depth)"
             :title="checkboxHint(row.node, row.resource, action, row.depth)"
             :data-test="checkboxTest(row, action)"
+            :class="{
+              'dark:opacity-100':
+                !loading && lockedByWiderScope(row.node, row.resource, action, row.depth),
+            }"
             @update:model-value="(value) => change(row.node, action, !!value)"
           />
           <!-- A dash, not a disabled box: a disabled box already means "granted by a wider scope". -->

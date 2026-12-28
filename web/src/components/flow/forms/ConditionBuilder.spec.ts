@@ -60,7 +60,7 @@ function createWrapper(props: Record<string, unknown> = {}) {
 const submit = () => (wrapper!.vm as any).submit();
 const builder = () => wrapper!.findComponent({ name: "FilterBuilder" });
 
-describe("ConditionBuilder (pipeline + workflow host of the shared FilterBuilder)", () => {
+describe("ConditionBuilder (pipeline host of the shared FilterBuilder)", () => {
   describe("saved rules round-trip unchanged when untouched", () => {
     const fixtures: Record<string, unknown> = {
       "V2 with nested group, lowercase operator and ignore_case": v2(
@@ -92,7 +92,7 @@ describe("ConditionBuilder (pipeline + workflow host of the shared FilterBuilder
 
     for (const [name, saved] of Object.entries(fixtures)) {
       it(`pipeline: ${name}`, async () => {
-        createWrapper({ initialConditions: saved, profile: "pipeline" });
+        createWrapper({ initialConditions: saved });
         await flushPromises();
         const payload = await submit();
         expect(JSON.stringify(payload.conditions)).toBe(JSON.stringify(saved));
@@ -105,7 +105,6 @@ describe("ConditionBuilder (pipeline + workflow host of the shared FilterBuilder
     it("pipeline: an edited V1 rule is converted and sent as V2", async () => {
       createWrapper({
         initialConditions: { and: [{ column: "level", operator: "=", value: "error" }] },
-        profile: "pipeline",
       });
       await flushPromises();
       const next = v2(leaf("level", "warn"));
@@ -114,31 +113,6 @@ describe("ConditionBuilder (pipeline + workflow host of the shared FilterBuilder
       const payload = await submit();
       expect(payload.version).toBe(2);
       expect(payload.conditions).toEqual(next);
-    });
-
-    it("workflow: an untouched V1 rule keeps its shape and is complete", async () => {
-      const saved = { or: [{ column: "meta_alert_name", operator: "=", value: "cpu" }] };
-      createWrapper({
-        initialConditions: saved,
-        profile: "workflow",
-        optional: true,
-        normalizeColumnNames: true,
-      });
-      const payload = await submit();
-      expect(payload).toEqual({ conditions: saved, complete: true });
-    });
-
-    it("workflow: keeps an underscore rule byte-identical", async () => {
-      const saved = v2(leaf("meta_alert_name", "cpu"));
-      createWrapper({
-        initialConditions: saved,
-        profile: "workflow",
-        optional: true,
-        normalizeColumnNames: true,
-      });
-      const payload = await submit();
-      expect(JSON.stringify(payload.conditions)).toBe(JSON.stringify(saved));
-      expect(payload.complete).toBe(true);
     });
   });
 
@@ -149,8 +123,8 @@ describe("ConditionBuilder (pipeline + workflow host of the shared FilterBuilder
     expect(builder().props("profile")).toBe("pipeline");
   });
 
-  it("shows a flattened workflow column by its dotted label on the chip, as the picker does", () => {
-    createWrapper({ initialConditions: v2(leaf("meta_alert_name", "cpu")), profile: "workflow" });
+  it("shows a column by its dotted label on the chip, as the picker does", () => {
+    createWrapper({ initialConditions: v2(leaf("meta_alert_name", "cpu")) });
     expect(wrapper!.find('[data-test="condition-builder-chip-meta_alert_name-field"]').text()).toBe(
       "meta.alert_name",
     );
@@ -162,21 +136,6 @@ describe("ConditionBuilder (pipeline + workflow host of the shared FilterBuilder
       { name: "level", label: "level", type: "string" },
       { name: "meta_alert_name", label: "meta.alert_name", type: "string" },
     ]);
-  });
-
-  it("leaves group headings out of the builder's fields", () => {
-    createWrapper({
-      fields: [
-        { label: "Alert", value: "__kind_fields__", type: "", header: true },
-        ...fields,
-        { label: "HTTP request", value: "__http_fields__", type: "", header: true },
-      ],
-    });
-    expect(
-      builder()
-        .props("fields")
-        .map((f: { name: string }) => f.name),
-    ).toEqual(["level", "meta_alert_name"]);
   });
 
   it("pipeline: an empty rule blocks save and says why", async () => {
@@ -195,66 +154,11 @@ describe("ConditionBuilder (pipeline + workflow host of the shared FilterBuilder
     expect(wrapper!.find('[data-test="add-condition-error"]').exists()).toBe(true);
   });
 
-  it("workflow: never blocks, flags an unfinished rule incomplete", async () => {
-    createWrapper({
-      initialConditions: v2(leaf("level", "")),
-      profile: "workflow",
-      optional: true,
-    });
-    const payload = await submit();
-    expect(payload.complete).toBe(false);
-    expect(payload.conditions.conditions[0].column).toBe("level");
-  });
-
-  it("workflow: an unset rule saves as the backend's pass-through rule, flagged incomplete", async () => {
-    createWrapper({ profile: "workflow", optional: true });
-    const payload = await submit();
-    expect(payload.complete).toBe(false);
-    expect(payload.conditions.conditions).toEqual([
-      expect.objectContaining({ column: "", operator: "=", value: "" }),
-    ]);
-  });
-
-  it("writes the builder's edits back and normalizes dotted columns on submit", async () => {
-    createWrapper({ profile: "workflow", optional: true, normalizeColumnNames: true });
-    const edited = v2(leaf("meta.alert_name", ["a", "b"], "in"));
-    builder().vm.$emit("update:modelValue", edited);
-    await flushPromises();
-    const payload = await submit();
-    expect(payload.conditions.conditions[0]).toMatchObject({
-      column: "meta_alert_name",
-      operator: "in",
-      value: ["a", "b"],
-    });
-    expect(edited.conditions[0]).toMatchObject({ column: "meta.alert_name" });
-  });
-
   it("exposes the live value for the drawer's discard check", async () => {
     createWrapper({ initialConditions: v2(leaf("level", "error")) });
     const next = v2(leaf("level", "warn"));
     builder().vm.$emit("update:modelValue", next);
     await flushPromises();
     expect((wrapper!.vm as any).conditionGroup).toEqual(next);
-  });
-
-  describe("unknown-column warning (workflows)", () => {
-    it("warns for a column the payload cannot resolve, with a suggestion", () => {
-      createWrapper({
-        profile: "workflow",
-        optional: true,
-        normalizeColumnNames: true,
-        initialConditions: v2(leaf("alert_name", "x")),
-      });
-      const warning = wrapper!.find('[data-test="condition-builder-unknown-column-warning"]');
-      expect(warning.text()).toContain("alert_name");
-      expect(warning.text()).toContain("meta.alert_name");
-    });
-
-    it("stays inert without normalizeColumnNames (pipelines)", () => {
-      createWrapper({ initialConditions: v2(leaf("alert_name", "x")) });
-      expect(wrapper!.find('[data-test="condition-builder-unknown-column-warning"]').exists()).toBe(
-        false,
-      );
-    });
   });
 });

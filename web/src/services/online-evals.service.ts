@@ -205,6 +205,8 @@ export interface ScorerTestPayload {
     params?: Record<string, any>;
   };
   inputVariables: Record<string, any>;
+  /** The saved scorer under edit, so its kept refs need no new use right. */
+  entityId?: string;
 }
 
 export interface ScorerTestResult {

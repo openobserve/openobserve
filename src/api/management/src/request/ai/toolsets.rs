@@ -33,9 +33,12 @@ use config::{
         time::now_micros,
     },
 };
-use infra::table::{
-    ai_memory::{ToolsetDelete, ToolsetRename},
-    org_ai_toolsets::{Edit, HealthOutcome, OrgToolset, STATE_FAILING},
+use infra::{
+    redact::Redactor,
+    table::{
+        ai_memory::{ToolsetDelete, ToolsetRename},
+        org_ai_toolsets::{Edit, HealthOutcome, OrgToolset, STATE_FAILING},
+    },
 };
 use o2_enterprise::enterprise::{
     ai::{
@@ -45,9 +48,10 @@ use o2_enterprise::enterprise::{
             ToolsetCreateRequest, ToolsetKind, ToolsetListResponse, ToolsetResponse, ToolsetState,
             ToolsetStatus, ToolsetUpdateRequest, drop_write_header_names,
             keep_stored_write_headers, merge_update_data, needs_credentials,
-            oauth::{TokenError, admit_oauth_url, tokens},
+            oauth::{AccessToken, TokenError, admit_oauth_url, tokens},
             oauth_code::{self, CodeError},
             push::{agent_names, normalize_tool_name, rename_needed},
+            secrets::{resolve_turn, validate_saved, validate_unsaved},
             shared_app::{
                 self, SharedAppError, SharedAppInput, SharedAppsSettings, SharedAppsView,
                 ToolsetRefusal,
@@ -59,6 +63,7 @@ use o2_enterprise::enterprise::{
         auditor::{AuditMessage, Protocol, ResponseMeta},
         config::get_config as get_o2_config,
     },
+    secret_store::SecretError,
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
@@ -69,6 +74,7 @@ use openobserve_core::{
         unavailable::{AuthzUnavailable, SITE_PERMISSION_CHECK, unavailable_response},
     },
 };
+use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};
 use svix_ksuid::{Ksuid, KsuidLike};
 use utoipa::ToSchema;
@@ -99,6 +105,7 @@ const URL_UNRESOLVED: &str = "The toolset URL's host can't be resolved";
 const TOKEN_URL_REFUSED: &str = "`auth.token_url` must not reach a loopback, link-local or \
                                  metadata address, or a private one the operator has not allowed";
 const TOKEN_URL_UNRESOLVED: &str = "`auth.token_url`'s host can't be resolved";
+const TEST_SECRET: &str = "A secret the toolset names could not be used";
 
 static LAST_TEST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
 static LAST_HEALTH: LazyLock<Mutex<HealthWrites>> = LazyLock::new(Mutex::default);
@@ -133,6 +140,22 @@ impl ToolsetTestError {
         Self {
             code: code.to_string(),
             message: message.to_string(),
+        }
+    }
+}
+
+/// Why a test's MCP call failed: a 401, which may be a revoked sign-in token, or anything else.
+#[derive(Debug, PartialEq)]
+enum TestFailure {
+    Unauthorized,
+    Other(ToolsetTestError),
+}
+
+impl From<TestFailure> for ToolsetTestError {
+    fn from(failure: TestFailure) -> Self {
+        match failure {
+            TestFailure::Unauthorized => Self::new("failed", TEST_FAILED),
+            TestFailure::Other(error) => error,
         }
     }
 }
@@ -281,6 +304,21 @@ impl DiscoverFailure {
         }
     }
 
+    fn secret(error: SecretError) -> Self {
+        Self {
+            status: secret_status(error),
+            code: "secret_refused",
+            message: secret_message(error),
+        }
+    }
+
+    fn redacted(self, redactor: &Redactor) -> Self {
+        Self {
+            message: redactor.redact(&self.message),
+            ..self
+        }
+    }
+
     fn into_response(self) -> Response {
         (
             self.status,
@@ -342,6 +380,24 @@ impl From<DiscoverError> for DiscoverFailure {
     }
 }
 
+/// Why a checked save wrote nothing.
+enum SaveError {
+    Secret(SecretError),
+    Db(infra::errors::Error),
+}
+
+impl From<infra::errors::Error> for SaveError {
+    fn from(e: infra::errors::Error) -> Self {
+        Self::Db(e)
+    }
+}
+
+impl From<sea_orm::DbErr> for SaveError {
+    fn from(e: sea_orm::DbErr) -> Self {
+        Self::Db(e.into())
+    }
+}
+
 /// One toolset as the agent may see it: an allowlist, so a field added to the stored config can't
 /// reach the model unless it is added here too.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -363,7 +419,7 @@ pub struct AgentToolset {
     /// Tool name globs never offered, even when allowed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked_tools: Option<Vec<String>>,
-    /// Tool name globs that may change things; absent means every tool not marked read-only.
+    /// Tool name globs that may change things; absent means every tool, an empty list none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub write_tools: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -552,9 +608,10 @@ struct UpdatedData {
                    a new MCP toolset's may not be the first word of one of the AI assistant's own \
                    tools. The `data` field is encrypted at rest using per-org envelope encryption. \
                    An MCP toolset's `data` may limit what the agent calls: `allowed_tools`, \
-                   `blocked_tools` and `write_tools` (tool name globs, `*` = any characters); \
-                   an omitted key keeps the agent's default, so an omitted `allowed_tools` means \
-                   `[\"*\"]`; `blocked_tools` always wins. Its `auth` is `{\"type\": \"headers\"}` \
+                   `blocked_tools`, `write_tools` and `destructive_tools` (tool name globs, `*` = \
+                   any characters); an omitted key keeps the agent's default, so an omitted \
+                   `allowed_tools` means `[\"*\"]` and an omitted `destructive_tools` makes every \
+                   write tool destructive; `blocked_tools` always wins. Its `auth` is `{\"type\": \"headers\"}` \
                    (the default) or `{\"type\": \"oauth_client_credentials\", \"token_url\", \
                    \"client_id\", \"client_secret\", \"scope\"?, \"extra_params\"?, \
                    \"client_auth\": \"basic\" | \"body\"}`: O2 then sends the access token as \
@@ -568,7 +625,8 @@ struct UpdatedData {
     security(("Authorization" = [])),
     responses(
         (status = 200, description = "Toolset created", content_type = "application/json", body = ToolsetResponse),
-        (status = 400, description = "Invalid request", content_type = "application/json"),
+        (status = 400, description = "Invalid request, or a `{{secrets.NAME}}` reference the store refuses (`secret_error` names the code)", content_type = "application/json"),
+        (status = 403, description = "No use of a referenced secret, or the secret store is off (`secret_error`: `use_denied`, `store_disabled`)", content_type = "application/json"),
         (status = 409, description = "A toolset with this name, or one that normalizes to it, already exists", content_type = "application/json"),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
@@ -647,15 +705,18 @@ pub(crate) async fn create_toolset(
 
     let id = entry.id.clone();
     let clash = |names: &[String]| normalized_clash(names, &body.name).map(str::to_string);
-    match infra::table::org_ai_toolsets::add_checked(entry, clash).await {
+    match insert_checked(user_id, entry, clash).await {
         Ok(None) => {}
+        Err(SaveError::Secret(e)) => return secret_refused(e),
         Ok(Some(existing)) => {
             return MetaHttpResponse::conflict(name_clash(&existing, &body.name));
         }
-        Err(infra::errors::Error::DbError(infra::errors::DbError::UniqueViolation)) => {
+        Err(SaveError::Db(infra::errors::Error::DbError(
+            infra::errors::DbError::UniqueViolation,
+        ))) => {
             return MetaHttpResponse::conflict(name_taken(&body.name));
         }
-        Err(e) => return MetaHttpResponse::internal_error(e),
+        Err(SaveError::Db(e)) => return MetaHttpResponse::internal_error(e),
     }
 
     let primary = infra::db::get_orm_client_rw().await;
@@ -926,8 +987,10 @@ pub async fn list_for_agent(
                    `auth.token_url` or `auth.client_id` does, and when a `headers` entry is added or removed next to a \
                    kept `***` (400 `invalid_request`, `error_code: destination_changed`, `fields`). \
                    `auth` is replaced whole when sent. A merge update that omits the MCP \
-                   limits (`allowed_tools`, `blocked_tools`, `write_tools`) keeps the stored ones; \
-                   send `null` to clear one. A `\"schema\": 2` replacement drops every limit it omits, so it must \
+                   limits (`allowed_tools`, `blocked_tools`, `write_tools`, `destructive_tools`) \
+                   keeps the stored ones; send `null` to clear one. Sending `write_tools` without \
+                   `destructive_tools` clears the stored `destructive_tools`, so every write tool \
+                   is destructive. A `\"schema\": 2` replacement drops every limit it omits, so it must \
                    resend any it wants to keep. A dropped `allowed_tools` means `[\"*\"]`, and \
                    `blocked_tools` still wins over it. \
                    Only available in enterprise deployments.",
@@ -943,7 +1006,8 @@ pub async fn list_for_agent(
     security(("Authorization" = [])),
     responses(
         (status = 200, description = "Toolset updated", content_type = "application/json", body = ToolsetResponse),
-        (status = 400, description = "Invalid request, or a `***` secret kept while the URL, the OAuth app or a `headers` entry changed (`invalid_request`, `error_code: destination_changed`, `fields`)", content_type = "application/json"),
+        (status = 400, description = "Invalid request, a `***` secret kept while the URL, the OAuth app or a `headers` entry changed (`invalid_request`, `error_code: destination_changed`, `fields`), or a `{{secrets.NAME}}` reference the store refuses (`secret_error` names the code)", content_type = "application/json"),
+        (status = 403, description = "No use of a referenced secret, or the secret store is off (`secret_error`: `use_denied`, `store_disabled`)", content_type = "application/json"),
         (status = 404, description = "Toolset not found", content_type = "application/json"),
         (status = 409, description = "`base_updated_at` no longer matches the stored toolset's `updated_at`", content_type = "application/json"),
     ),
@@ -959,11 +1023,18 @@ pub async fn update(
         return manage_refused();
     }
 
-    let (updated, previous_name) =
-        match write_update(&org_id, &id, body.update, body.base_updated_at).await {
-            Ok(t) => t,
-            Err(resp) => return resp,
-        };
+    let (updated, previous_name) = match write_update(
+        &org_id,
+        &id,
+        &user_email.user_id,
+        body.update,
+        body.base_updated_at,
+    )
+    .await
+    {
+        Ok(t) => t,
+        Err(resp) => return resp,
+    };
     tokens().forget(&org_id, &id);
     match previous_name {
         Some(previous_name) => db::ai_toolsets::published_rename(&updated, &previous_name).await,
@@ -1033,6 +1104,15 @@ pub async fn patch(
     }
 }
 
+/// Names what blocked a Test: this toolset's own recent one, or the caller's of another toolset.
+fn test_wait_message(blocked: &capabilities::TestWait) -> &'static str {
+    if blocked.by_user {
+        "You tested a toolset moments ago; please wait"
+    } else {
+        "This toolset was tested moments ago; please wait"
+    }
+}
+
 pub async fn test(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1046,13 +1126,10 @@ pub async fn test(
         &user_email.user_id,
         Instant::now(),
     );
-    if let Err(wait) = admitted {
-        return AiErrorEnvelope::new(
-            AiErrorCode::RateLimited,
-            "This toolset was tested moments ago; please wait",
-        )
-        .retry_after(Some(wait.as_secs().max(1)))
-        .into_response();
+    if let Err(blocked) = admitted {
+        return AiErrorEnvelope::new(AiErrorCode::RateLimited, test_wait_message(&blocked))
+            .retry_after(Some(blocked.wait.as_secs().max(1)))
+            .into_response();
     }
     let toolset = match infra::table::org_ai_toolsets::get(&org_id, &id).await {
         Ok(Some(t)) => t,
@@ -1132,7 +1209,7 @@ pub async fn discover(
         return refused;
     }
     let target = discover_target(&body);
-    let result = run_discovery(&org_id, body).await;
+    let result = run_discovery(&org_id, &user_email.user_id, body).await;
     let (status, outcome, count) = match &result {
         Ok(tools) => (StatusCode::OK, "ok", Some(tools.len())),
         Err(f) => (f.status, f.code, None),
@@ -1368,6 +1445,7 @@ fn oauth_status(error: &CodeError) -> (StatusCode, &'static str) {
         CodeError::ReconnectRequired => (StatusCode::BAD_REQUEST, "reconnect_required"),
         CodeError::NotConnected => (StatusCode::BAD_REQUEST, "not_connected"),
         CodeError::NotSetUp => (StatusCode::BAD_REQUEST, "not_set_up"),
+        CodeError::OverrideDisabled => (StatusCode::BAD_REQUEST, "override_disabled"),
         CodeError::Renewing | CodeError::BackingOff => {
             (StatusCode::SERVICE_UNAVAILABLE, "renewing")
         }
@@ -1715,6 +1793,7 @@ fn name_clash(existing: &str, name: &str) -> String {
 async fn write_update(
     org_id: &str,
     id: &str,
+    user_id: &str,
     body: ToolsetUpdateRequest,
     base_updated_at: Option<i64>,
 ) -> Result<(OrgToolset, Option<String>), Response> {
@@ -1767,6 +1846,17 @@ async fn write_update(
             ..existing
         };
         if let Some(name) = rename {
+            let checked = validate_saved(
+                primary,
+                &updated.org,
+                user_id,
+                &updated.id,
+                &updated.kind,
+                updated.data.as_deref(),
+            );
+            if let Err(e) = checked.await {
+                return Err(secret_refused(e));
+            }
             let clash = |names: &[String]| normalized_clash(names, name).map(str::to_string);
             match ::db::ai_memory::rename_toolset(&updated, read_updated_at, clash, agent_names)
                 .await
@@ -1788,27 +1878,25 @@ async fn write_update(
                 Err(e) => return Err(MetaHttpResponse::internal_error(e)),
             }
         }
-        // Under the row lock, so a token renewal between the read and this write is not lost.
-        let written = infra::table::org_ai_toolsets::edit_locked(org_id, id, |locked| {
-            if locked.updated_at != read_updated_at {
-                return Edit::Keep(None);
+        match write_checked(user_id, org_id, id, read_updated_at, &updated).await {
+            Ok(Some(Some((saved, dropped)))) => {
+                // As Disconnect does: the old connection's health says nothing of a toolset
+                // nobody has connected.
+                if dropped
+                    && let Err(e) = infra::table::org_ai_toolsets::clear_health(org_id, id).await
+                {
+                    log::warn!("[org_id:{org_id}] toolset {id} health not cleared: {e}");
+                }
+                return Ok((saved, None));
             }
-            let next = OrgToolset {
-                data: with_locked_connection(locked, updated.data),
-                ..updated
-            };
-            Edit::Write(Box::new(next.clone()), Some(next))
-        })
-        .await;
-        match written {
-            Ok(Some(Some(saved))) => return Ok((saved, None)),
             Ok(Some(None)) => continue,
             Ok(None) => {
                 return Err(MetaHttpResponse::not_found(format!(
                     "toolset '{id}' not found"
                 )));
             }
-            Err(e) => return Err(MetaHttpResponse::internal_error(e)),
+            Err(SaveError::Secret(e)) => return Err(secret_refused(e)),
+            Err(SaveError::Db(e)) => return Err(MetaHttpResponse::internal_error(e)),
         }
     }
     Err(MetaHttpResponse::conflict(format!(
@@ -1816,18 +1904,119 @@ async fn write_update(
     )))
 }
 
-/// `data` with the locked row's server-owned connection fields when it is the same connection.
-fn with_locked_connection(locked: &OrgToolset, data: Option<String>) -> Option<String> {
-    let raw = data?;
+/// `data` with the locked row's server-owned connection fields when it is the same connection, and
+/// whether the update dropped a connection the locked row held.
+fn with_locked_connection(locked: &OrgToolset, data: Option<String>) -> (Option<String>, bool) {
+    let Some(raw) = data else {
+        return (None, false);
+    };
     let Ok(mut next) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return Some(raw);
+        return (Some(raw), false);
     };
     let locked = locked
         .data
         .as_deref()
         .and_then(|d| serde_json::from_str::<serde_json::Value>(d).ok());
-    oauth_code::keep_locked_auth(locked.as_ref(), &mut next);
-    Some(next.to_string())
+    let dropped = oauth_code::keep_locked_auth(locked.as_ref(), &mut next);
+    (Some(next.to_string()), dropped)
+}
+
+/// Inserts a new toolset after its secret refs pass the save-time check in the same transaction.
+async fn insert_checked(
+    user_id: &str,
+    entry: OrgToolset,
+    clash: impl FnMut(&[String]) -> Option<String>,
+) -> Result<Option<String>, SaveError> {
+    let sealed = infra::table::org_ai_toolsets::seal(&entry).await?;
+    let txn = infra::db::get_orm_client_rw().await.begin().await?;
+    let (org, id) = (entry.org.clone(), entry.id.clone());
+    let checked = validate_saved(&txn, &org, user_id, &id, &entry.kind, entry.data.as_deref());
+    if let Err(e) = checked.await {
+        txn.rollback().await?;
+        return Err(SaveError::Secret(e));
+    }
+    let clashed = infra::table::org_ai_toolsets::add_checked_in(&txn, entry, sealed, clash).await?;
+    if clashed.is_some() {
+        txn.rollback().await?;
+    } else {
+        txn.commit().await?;
+    }
+    Ok(clashed)
+}
+
+/// Writes under the row lock if `read_updated_at` still holds and the secret refs pass; `None`
+/// when the row is gone. The flag says the edit dropped a connection the locked row held.
+async fn write_checked(
+    user_id: &str,
+    org: &str,
+    id: &str,
+    read_updated_at: i64,
+    entry: &OrgToolset,
+) -> Result<Option<Option<(OrgToolset, bool)>>, SaveError> {
+    let dek = infra::table::cipher::get_dek(org).await?;
+    let txn = infra::db::get_orm_client_rw().await.begin().await?;
+    let checked = validate_saved(&txn, org, user_id, id, &entry.kind, entry.data.as_deref());
+    if let Err(e) = checked.await {
+        txn.rollback().await?;
+        return Err(SaveError::Secret(e));
+    }
+    // Under the row lock, so a token renewal between the read and this write is not lost.
+    let edited = infra::table::org_ai_toolsets::edit_locked_in(&txn, &dek, org, id, |locked| {
+        if locked.updated_at != read_updated_at {
+            return Edit::Keep(None);
+        }
+        let (data, dropped) = with_locked_connection(locked, entry.data.clone());
+        let next = OrgToolset {
+            data,
+            ..entry.clone()
+        };
+        Edit::Write(Box::new(next.clone()), Some((next, dropped)))
+    })
+    .await;
+    match edited? {
+        Some((saved, true)) => {
+            txn.commit().await?;
+            Ok(Some(saved))
+        }
+        Some((saved, false)) => {
+            txn.rollback().await?;
+            Ok(Some(saved))
+        }
+        None => {
+            txn.rollback().await?;
+            Ok(None)
+        }
+    }
+}
+
+/// A refused secret ref: no use right or no store is 403, a failed read 502, every other code 400.
+fn secret_refused(error: SecretError) -> Response {
+    let status = secret_status(error);
+    let code = if status == StatusCode::FORBIDDEN {
+        AiErrorCode::PermissionDenied
+    } else {
+        AiErrorCode::InvalidRequest
+    };
+    AiErrorEnvelope::new(code, secret_message(error))
+        .status(status)
+        .with("secret_error", error.as_str())
+        .into_response()
+}
+
+pub(crate) fn secret_status(error: SecretError) -> StatusCode {
+    match error {
+        SecretError::UseDenied | SecretError::StoreDisabled => StatusCode::FORBIDDEN,
+        SecretError::FetchFailedDenied
+        | SecretError::FetchFailedMissing
+        | SecretError::FetchFailedThrottled
+        | SecretError::FetchFailedUnavailable
+        | SecretError::FetchFailedInvalid => StatusCode::BAD_GATEWAY,
+        _ => StatusCode::BAD_REQUEST,
+    }
+}
+
+fn secret_message(error: SecretError) -> String {
+    format!("a {{{{secrets.NAME}}}} reference can't be used here ({error})")
 }
 
 /// Sets each toolset's agent name, and flags the ones an older toolset's name pushed to a
@@ -1964,6 +2153,7 @@ fn update_refused(org_id: &str, id: &str, refusal: impl Into<UpdateRefusal>) -> 
 
 async fn run_discovery(
     org_id: &str,
+    user_id: &str,
     body: DiscoverRequest,
 ) -> Result<Vec<DiscoveredTool>, DiscoverFailure> {
     let stored = match body.id.as_deref() {
@@ -1983,33 +2173,92 @@ async fn run_discovery(
         }
         None => None,
     };
-    let (mut entry, auth) = discover_entry(stored.as_ref(), body)?;
-    authorize_discovery(&mut entry, &auth, stored.as_ref()).await?;
+    let object_id = body.id.clone().unwrap_or_default();
+    let (mut entry, mut auth) = discover_entry(stored.as_ref(), body)?;
+    // The form's text was never saved, so it passes the save-time check before it is resolved.
+    validate_unsaved(
+        org_id,
+        user_id,
+        &object_id,
+        &entry.url,
+        &entry.headers,
+        &auth,
+    )
+    .await
+    .map_err(DiscoverFailure::secret)?;
+    let redactor = resolve_turn(
+        org_id,
+        &object_id,
+        &entry.url,
+        &mut entry.headers,
+        &mut auth,
+    )
+    .await
+    .map_err(DiscoverFailure::secret)?;
+    let sent = authorize_discovery(&mut entry, &auth, stored.as_ref(), &redactor).await?;
     let client = get_agent_client().ok_or_else(|| {
         DiscoverFailure::from(DiscoverError::Unavailable(
             "the agent client is not initialized".to_string(),
         ))
     })?;
-    client
-        .discover_toolset(org_id, &entry)
-        .await
-        .map_err(DiscoverFailure::from)
+    let (Some(sent), McpAuth::OauthAuthorizationCode(code), Some(row)) =
+        (sent, &auth, stored.as_ref())
+    else {
+        return client
+            .discover_toolset(org_id, &entry)
+            .await
+            .map_err(|e| DiscoverFailure::from(redacted_discover_error(e, &redactor)));
+    };
+    let (client, url, redactor) = (&client, &entry.url, &redactor);
+    let discover = |token: AccessToken| {
+        let mut entry = entry.clone();
+        entry.authorize(&token);
+        async move {
+            client
+                .discover_toolset(org_id, &entry)
+                .await
+                .map_err(|e| DiscoverFailure::from(redacted_discover_error(e, redactor)))
+        }
+    };
+    let renew = |sent: AccessToken| async move {
+        mark_refused(org_id, &row.id, &sent).await;
+        oauth_code::discover_token(row, code, url, TEST_TIMEOUT)
+            .await
+            .map_err(|e| DiscoverFailure::from(e).redacted(redactor))
+    };
+    once_more_after_401(sent, discover, refused_token, renew).await
 }
 
-/// Gives the discovery request the credential the saved toolset would use.
+/// The AI service scrubs plain values; `redactor` also hides their encoded forms.
+fn redacted_discover_error(error: DiscoverError, redactor: &Redactor) -> DiscoverError {
+    match error {
+        DiscoverError::Refused { code, message } => DiscoverError::Refused {
+            code,
+            message: redactor.redact(&message),
+        },
+        DiscoverError::Unavailable(detail) => DiscoverError::Unavailable(redactor.redact(&detail)),
+        other => other,
+    }
+}
+
+/// Gives the discovery request the credential the saved toolset would use; `Some` is a sign-in
+/// token.
 async fn authorize_discovery(
     entry: &mut McpEntry,
     auth: &McpAuth,
     stored: Option<&OrgToolset>,
-) -> Result<(), DiscoverFailure> {
+    redactor: &Redactor,
+) -> Result<Option<AccessToken>, DiscoverFailure> {
     match (auth, stored) {
         (McpAuth::OauthClientCredentials(oauth_client), _) => {
             // Past the cache: this is the form's connection test.
-            entry.authorize(&tokens().fresh(oauth_client).await?);
+            let token = tokens().fresh(oauth_client).await;
+            entry.authorize(&token.map_err(|e| DiscoverFailure::from(e).redacted(redactor))?);
         }
         (McpAuth::OauthAuthorizationCode(code), Some(row)) => {
             let token = oauth_code::discover_token(row, code, &entry.url, TEST_TIMEOUT).await?;
             entry.authorize(&token);
+            return Ok(Some(token));
         }
         (McpAuth::OauthAuthorizationCode(_), None) => {
             return Err(DiscoverFailure::refused(
@@ -2018,7 +2267,40 @@ async fn authorize_discovery(
         }
         (McpAuth::Headers, _) => {}
     }
-    Ok(())
+    Ok(None)
+}
+
+/// o2-ai's discovery failure for an MCP server that answered 401.
+fn refused_token(failure: &DiscoverFailure) -> bool {
+    failure.code == "discovery_failed" && oauth_code::says_401(&failure.message)
+}
+
+/// On a 401, `renew` gives the token for one more `call`, whose answer stands.
+/// Plain closures: async ones leave a handler's future unprovably `Send`.
+async fn once_more_after_401<K: Clone, T, E, Call, Renewed>(
+    token: K,
+    call: impl Fn(K) -> Call,
+    is_401: impl Fn(&E) -> bool,
+    renew: impl FnOnce(K) -> Renewed,
+) -> Result<T, E>
+where
+    Call: Future<Output = Result<T, E>>,
+    Renewed: Future<Output = Result<K, E>>,
+{
+    match call(token.clone()).await {
+        Err(error) if is_401(&error) => {
+            let token = renew(token).await?;
+            call(token).await
+        }
+        answer => answer,
+    }
+}
+
+/// The sign-in token `sent` got a 401, so the next request for one renews it.
+async fn mark_refused(org_id: &str, id: &str, sent: &AccessToken) {
+    if let Err(e) = oauth_code::token_rejected(org_id, id, sent).await {
+        log::warn!("[org_id:{org_id}] toolset {id}: refused token not marked: {e}");
+    }
 }
 
 /// The config to list: the body's own, or the saved row with `overrides` merged as a `PUT` would.
@@ -2258,33 +2540,64 @@ async fn check_toolset(toolset: &OrgToolset) -> Option<ToolsetTestError> {
     }
     match kind {
         ToolsetKind::Mcp => match data.and_then(|d| serde_json::from_value::<McpData>(d).ok()) {
-            Some(mut mcp) => match authorize_test(toolset, &mut mcp).await {
-                Ok(()) => list_mcp_tools(&mcp).await.err(),
-                Err(error) => Some(error),
-            },
+            Some(mcp) => test_mcp(toolset, mcp).await.err(),
             None => invalid(),
         },
         ToolsetKind::Skill | ToolsetKind::Generic => None,
     }
 }
 
+/// The toolset's secret refs resolved as a turn resolves them, then its OAuth token; lists the
+/// tools, and a sign-in token the server answers 401 to is renewed and tried once more.
+async fn test_mcp(toolset: &OrgToolset, mut mcp: McpData) -> Result<(), ToolsetTestError> {
+    let resolved = resolve_turn(
+        &toolset.org,
+        &toolset.id,
+        &mcp.url,
+        &mut mcp.headers,
+        &mut mcp.auth,
+    )
+    .await;
+    if let Err(e) = resolved {
+        log::info!("[toolset test] secret not resolved: {e}");
+        return Err(ToolsetTestError::new(
+            "secret_failed",
+            &format!("{TEST_SECRET} ({e})"),
+        ));
+    }
+    let Some(sent) = authorize_test(toolset, &mut mcp).await? else {
+        return Ok(list_mcp_tools(&mcp).await?);
+    };
+    let list = |token: AccessToken| {
+        let mut mcp = mcp.clone();
+        with_bearer(&mut mcp, &token);
+        async move { list_mcp_tools(&mcp).await }
+    };
+    let renew = |sent: AccessToken| async move {
+        mark_refused(&toolset.org, &toolset.id, &sent).await;
+        oauth_code::row_token(toolset, TEST_TIMEOUT)
+            .await
+            .map_err(|e| TestFailure::Other(token_test_error(e)))
+    };
+    let unauthorized = |failure: &TestFailure| *failure == TestFailure::Unauthorized;
+    Ok(once_more_after_401(sent, list, unauthorized, renew).await?)
+}
+
 /// An OAuth toolset is tested with the token a turn would send; a refused token fails the test.
-async fn authorize_test(toolset: &OrgToolset, mcp: &mut McpData) -> Result<(), ToolsetTestError> {
+/// `Some` is a sign-in token.
+async fn authorize_test(
+    toolset: &OrgToolset,
+    mcp: &mut McpData,
+) -> Result<Option<AccessToken>, ToolsetTestError> {
     let client = match &mcp.auth {
-        McpAuth::Headers => return Ok(()),
+        McpAuth::Headers => return Ok(None),
         McpAuth::OauthClientCredentials(client) => client,
         McpAuth::OauthAuthorizationCode(_) => {
             let token = oauth_code::row_token(toolset, TEST_TIMEOUT)
                 .await
-                .map_err(|e| {
-                    log::info!("[toolset test] token not available: {}", e.reason());
-                    token_test_error(e)
-                })?;
-            mcp.headers
-                .retain(|name, _| !name.trim().eq_ignore_ascii_case("authorization"));
-            mcp.headers
-                .insert("Authorization".to_string(), token.bearer());
-            return Ok(());
+                .map_err(token_test_error)?;
+            with_bearer(mcp, &token);
+            return Ok(Some(token));
         }
     };
     let token = tokens()
@@ -2294,11 +2607,15 @@ async fn authorize_test(toolset: &OrgToolset, mcp: &mut McpData) -> Result<(), T
             log::info!("[toolset test] token request failed: {}", e.reason());
             ToolsetTestError::new("failed", TEST_FAILED)
         })?;
+    with_bearer(mcp, &token);
+    Ok(None)
+}
+
+fn with_bearer(mcp: &mut McpData, token: &AccessToken) {
     mcp.headers
         .retain(|name, _| !name.trim().eq_ignore_ascii_case("authorization"));
     mcp.headers
         .insert("Authorization".to_string(), token.bearer());
-    Ok(())
 }
 
 /// Test error codes for a state the background refresh records itself.
@@ -2306,6 +2623,7 @@ const REFRESH_OWNED: [&str; 2] = ["refreshing", "refresh_failed"];
 
 /// A Test's result for an authorization-code token it did not get.
 fn token_test_error(e: CodeError) -> ToolsetTestError {
+    log::info!("[toolset test] token not available: {}", e.reason());
     match e {
         CodeError::ReconnectRequired => ToolsetTestError::new("reconnect_required", e.reason()),
         CodeError::NotConnected => ToolsetTestError::new("not_connected", e.reason()),
@@ -2324,8 +2642,8 @@ fn records_health(error: Option<&ToolsetTestError>) -> bool {
 }
 
 /// [`list_tools_with`] after the SSRF policy admits the URL; private addresses need the allowlist.
-async fn list_mcp_tools(mcp: &McpData) -> Result<(), ToolsetTestError> {
-    let failed = || ToolsetTestError::new("failed", TEST_FAILED);
+async fn list_mcp_tools(mcp: &McpData) -> Result<(), TestFailure> {
+    let failed = || TestFailure::Other(ToolsetTestError::new("failed", TEST_FAILED));
     if let Err(e) = SsrfGuard::validate_destination_url_with_config_async(&mcp.url).await {
         log::info!("[toolset test] URL refused: {e}");
         return Err(failed());
@@ -2340,7 +2658,7 @@ async fn list_mcp_tools(mcp: &McpData) -> Result<(), ToolsetTestError> {
 }
 
 /// `initialize` then `tools/list` on the toolset's URL with its stored headers.
-async fn list_tools_with(client: &reqwest::Client, mcp: &McpData) -> Result<(), ToolsetTestError> {
+async fn list_tools_with(client: &reqwest::Client, mcp: &McpData) -> Result<(), TestFailure> {
     let initialize = serde_json::json!({
         "jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {
@@ -2361,7 +2679,7 @@ async fn mcp_call(
     mcp: &McpData,
     session: Option<&str>,
     request: &serde_json::Value,
-) -> Result<Option<String>, ToolsetTestError> {
+) -> Result<Option<String>, TestFailure> {
     let mut builder = client
         .post(&mcp.url)
         .header(
@@ -2375,7 +2693,7 @@ async fn mcp_call(
     if let Some(session) = session {
         builder = builder.header("mcp-session-id", session);
     }
-    let failed = || ToolsetTestError::new("failed", TEST_FAILED);
+    let failed = || TestFailure::Other(ToolsetTestError::new("failed", TEST_FAILED));
     let response = builder.send().await.map_err(|e| {
         log::info!("[toolset test] MCP request failed: {e}");
         failed()
@@ -2389,7 +2707,11 @@ async fn mcp_call(
     let body = response.text().await.unwrap_or_default();
     if !status.is_success() || !has_jsonrpc_result(&body) {
         log::info!("[toolset test] MCP server answered {status}");
-        return Err(failed());
+        return Err(if status == reqwest::StatusCode::UNAUTHORIZED {
+            TestFailure::Unauthorized
+        } else {
+            failed()
+        });
     }
     Ok(session)
 }
@@ -3015,22 +3337,22 @@ mod tests {
         };
 
         for id in [oldest, github] {
-            let result = write_update(&org, id, rename("datadog-eu"), None).await;
+            let result = write_update(&org, id, "tester", rename("datadog-eu"), None).await;
             assert_eq!(refused(result), Some(StatusCode::BAD_REQUEST));
         }
-        let same = write_update(&org, oldest, rename("datadog-prod"), None).await;
+        let same = write_update(&org, oldest, "tester", rename("datadog-prod"), None).await;
         assert_eq!(same.ok().map(|(_, previous)| previous), Some(None));
         for (name, status) in [
             ("Datadog_EU", StatusCode::BAD_REQUEST),
             ("datadog-prod", StatusCode::CONFLICT),
             ("github", StatusCode::CONFLICT),
         ] {
-            let result = write_update(&org, later, rename(name), None).await;
+            let result = write_update(&org, later, "tester", rename(name), None).await;
             assert_eq!(refused(result), Some(status), "{name}");
         }
         assert!(memory_db::get(&numbered).await.unwrap().is_some());
 
-        let (renamed, previous) = write_update(&org, later, rename("datadog-eu"), None)
+        let (renamed, previous) = write_update(&org, later, "tester", rename("datadog-eu"), None)
             .await
             .ok()
             .unwrap();
@@ -3584,6 +3906,189 @@ mod tests {
         )
     }
 
+    #[tokio::test]
+    async fn a_test_whose_secret_ref_does_not_resolve_fails_before_any_request() {
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, licensed, local_secret, meta_store,
+        };
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("tr_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "CLIENT", "client-1234").await;
+        local_secret(&org, "KEY", "key-1234").await;
+        let mut oauth = stored_oauth();
+        oauth.data = oauth
+            .data
+            .map(|d| d.replace("stored-secret", "{{secrets.CLIENT}}"));
+        let headers = row(
+            "mcp",
+            json!({"url": "https://dt.example.com/mcp", "headers": {"K": "{{secrets.KEY}}"}}),
+        );
+        // The store is off in tests; the message names its code.
+        let message = format!("{TEST_SECRET} (store_disabled)");
+        for mut toolset in [oauth, headers] {
+            toolset.org = org.clone();
+            toolset.id = config::ider::ksuid();
+            // Recorded as an admin's save would; unrecorded ref text goes out literally.
+            let saved = validate_saved(
+                infra::db::get_orm_client_rw().await,
+                &org,
+                "owner@example.com",
+                &toolset.id,
+                &toolset.kind,
+                toolset.data.as_deref(),
+            );
+            licensed(as_admin(saved)).await.unwrap();
+            let error = check_toolset(&toolset).await.unwrap();
+            assert_eq!(
+                (error.code.as_str(), error.message.as_str()),
+                ("secret_failed", message.as_str())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_secret_ref_names_the_store_code_and_never_a_value() {
+        let cases = [
+            (SecretError::UseDenied, StatusCode::FORBIDDEN),
+            (SecretError::StoreDisabled, StatusCode::FORBIDDEN),
+            (SecretError::RefNotAllowed, StatusCode::BAD_REQUEST),
+            (SecretError::InsecureTransport, StatusCode::BAD_REQUEST),
+            (SecretError::FetchFailedUnavailable, StatusCode::BAD_GATEWAY),
+            (SecretError::FetchFailedDenied, StatusCode::BAD_GATEWAY),
+        ];
+        for (error, status) in cases {
+            let response = secret_refused(error);
+            assert_eq!(response.status(), status, "{error}");
+            let body = body_of(response).await;
+            assert_eq!(body["secret_error"], error.as_str());
+        }
+    }
+
+    #[test]
+    fn a_discover_error_hides_encoded_forms_of_a_resolved_value() {
+        let redactor = Redactor::for_attempt(["key-1234"]);
+        let refused = DiscoverError::Refused {
+            code: "unauthorized".into(),
+            message: "token a2V5LTEyMzQ= rejected".into(),
+        };
+        let DiscoverError::Refused { message, .. } = redacted_discover_error(refused, &redactor)
+        else {
+            panic!("a refusal stays a refusal");
+        };
+        assert_eq!(message, "token [REDACTED] rejected");
+        let down = DiscoverError::Unavailable("echo 6b65792d31323334".into());
+        let DiscoverError::Unavailable(detail) = redacted_discover_error(down, &redactor) else {
+            panic!("unavailable stays unavailable");
+        };
+        assert!(!detail.contains("1234"), "{detail}");
+    }
+
+    /// A toolset of a fresh org whose header names `secret`; the store fixture must be up.
+    fn ref_row(org: &str, url: &str, secret: &str) -> OrgToolset {
+        let data = json!({"url": url, "headers": {"X-Key": format!("{{{{secrets.{secret}}}}}")}});
+        OrgToolset {
+            id: config::ider::ksuid(),
+            org: org.to_string(),
+            ..row("mcp", data)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_save_with_a_refused_ref_writes_nothing_and_answers_the_store_code() {
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, as_member, licensed, local_secret, meta_store,
+        };
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("ts_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "MCP_KEY", "key-1234").await;
+        let entry = ref_row(&org, "https://mcp.example.com/mcp", "MCP_KEY");
+        let stored = || infra::table::org_ai_toolsets::get(&org, &entry.id);
+
+        let denied = licensed(as_member(insert_checked("u", entry.clone(), |_| None))).await;
+        let Err(SaveError::Secret(e)) = denied else {
+            panic!("a member without use is refused");
+        };
+        let response = secret_refused(e);
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(body_of(response).await["secret_error"], "use_denied");
+        assert!(stored().await.unwrap().is_none(), "rolled back");
+
+        let unknown = ref_row(&org, "https://mcp.example.com/mcp", "NOPE");
+        let missing = licensed(as_admin(insert_checked("u", unknown, |_| None))).await;
+        assert!(matches!(
+            missing,
+            Err(SaveError::Secret(SecretError::SecretNotFound))
+        ));
+
+        let saved = licensed(as_admin(insert_checked("u", entry.clone(), |_| None))).await;
+        assert!(matches!(saved, Ok(None)));
+        let before = stored().await.unwrap().unwrap();
+
+        let http = OrgToolset {
+            updated_at: before.updated_at + 1,
+            ..ref_row(&org, "http://mcp.example.com/mcp", "MCP_KEY")
+        };
+        let http = OrgToolset {
+            id: entry.id.clone(),
+            ..http
+        };
+        let refused = licensed(as_admin(write_checked(
+            "u",
+            &http.org,
+            &http.id,
+            before.updated_at,
+            &http,
+        )))
+        .await;
+        let Err(SaveError::Secret(e)) = refused else {
+            panic!("a ref over http is refused");
+        };
+        let response = secret_refused(e);
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body_of(response).await["secret_error"],
+            "insecure_transport"
+        );
+        assert_eq!(stored().await.unwrap().unwrap().data, before.data);
+    }
+
+    #[tokio::test]
+    async fn discover_checks_unsaved_refs_for_the_caller_before_resolving_them() {
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, as_member, fetch_audits, licensed, local_secret, meta_store,
+        };
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("ts_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "MCP_KEY", "key-1234").await;
+        let body = || DiscoverRequest {
+            name: Some("vault".into()),
+            url: Some("https://mcp.example.com/mcp".into()),
+            headers: Some(json!({"X-Key": "{{secrets.MCP_KEY}}"})),
+            ..Default::default()
+        };
+        let (denied, audits) =
+            licensed(fetch_audits(as_member(run_discovery(&org, "u", body())))).await;
+        let denied = denied.unwrap_err();
+        assert_eq!(
+            (denied.status, denied.code),
+            (StatusCode::FORBIDDEN, "secret_refused")
+        );
+        assert!(denied.message.contains("use_denied"), "{}", denied.message);
+        assert!(audits.is_empty(), "nothing is fetched for a refused caller");
+
+        let (listed, audits) =
+            licensed(fetch_audits(as_admin(run_discovery(&org, "u", body())))).await;
+        // Tests run without the AI service, so a checked and resolved config stops there.
+        assert_eq!(listed.unwrap_err().code, "ai_service_unavailable");
+        assert_eq!(audits.len(), 1, "{audits:?}");
+    }
+
     fn client_of(auth: McpAuth) -> o2_enterprise::enterprise::ai::toolsets::oauth::OAuthClient {
         match auth {
             McpAuth::OauthClientCredentials(client) => client,
@@ -3606,15 +4111,42 @@ mod tests {
             json!({"url": "https://mcp.example.com/mcp", "auth": auth})
         };
         let locked = row("mcp", auth("c", Some("renewed")));
-        let kept = with_locked_connection(&locked, Some(auth("c", None).to_string())).unwrap();
-        let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+        let (kept, dropped) = with_locked_connection(&locked, Some(auth("c", None).to_string()));
+        assert!(!dropped, "nothing connection-related changed");
+        let kept: serde_json::Value = serde_json::from_str(&kept.unwrap()).unwrap();
         assert_eq!(kept["auth"]["access_token"], "renewed");
         assert_eq!(kept["auth"]["connected_as"], "bot");
-        let forged =
+        let (forged, dropped) =
             with_locked_connection(&locked, Some(auth("other", Some("forged")).to_string()));
+        assert!(
+            dropped,
+            "a changed client drops the connection and so its health"
+        );
         let forged: serde_json::Value = serde_json::from_str(&forged.unwrap()).unwrap();
         assert!(forged["auth"].get("access_token").is_none(), "{forged}");
-        assert_eq!(with_locked_connection(&locked, None), None);
+        assert_eq!(with_locked_connection(&locked, None), (None, false));
+        // A scope change drops it too; an unconnected row has nothing to drop.
+        let mut scoped = auth("c", None);
+        scoped["auth"]["scope"] = "admin".into();
+        assert!(with_locked_connection(&locked, Some(scoped.to_string())).1);
+        let never = row("mcp", auth("c", None));
+        assert!(!with_locked_connection(&never, Some(scoped.to_string())).1);
+    }
+
+    #[test]
+    fn a_refused_test_says_whether_the_toolset_or_the_caller_was_tested() {
+        let blocked = |by_user| capabilities::TestWait {
+            wait: Duration::from_secs(3),
+            by_user,
+        };
+        assert_eq!(
+            test_wait_message(&blocked(false)),
+            "This toolset was tested moments ago; please wait"
+        );
+        assert_eq!(
+            test_wait_message(&blocked(true)),
+            "You tested a toolset moments ago; please wait"
+        );
     }
 
     #[test]
@@ -3979,10 +4511,12 @@ mod tests {
         assert_eq!(list_tools_with(&client, &mcp(&ok)).await, Ok(()));
         let refused = mcp_server(vec![REFUSED]).await;
         let error = list_tools_with(&client, &mcp(&refused)).await.unwrap_err();
+        assert_eq!(error, TestFailure::Unauthorized);
+        let error = ToolsetTestError::from(error);
         let gone = list_tools_with(&client, &mcp("http://127.0.0.1:9/mcp"))
             .await
             .unwrap_err();
-        assert_eq!(error, gone);
+        assert_eq!(error, gone.into());
         assert_eq!(
             (error.code.as_str(), error.message.as_str()),
             ("failed", TEST_FAILED)
@@ -3999,6 +4533,133 @@ mod tests {
         );
     }
 
+    /// Answers every request: a result to `Bearer {good}`, else a 401.
+    async fn mcp_server_for(good: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 8192];
+                let read = socket.read(&mut buf).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..read]).to_lowercase();
+                let signed_in = request.contains(&format!("authorization: bearer {good}\r\n"));
+                let reply = if signed_in { RESULT } else { REFUSED };
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        url
+    }
+
+    /// The Test's retry, as `test_mcp` runs it, with `renewed` as what a renewal gives.
+    async fn test_signed_in(
+        url: &str,
+        renewed: Result<&'static str, ToolsetTestError>,
+    ) -> (Result<(), ToolsetTestError>, usize) {
+        let client = reqwest::Client::new();
+        let renewals = std::sync::atomic::AtomicUsize::new(0);
+        let client = &client;
+        let list = |token: String| {
+            let mut mcp = mcp(url);
+            mcp.headers
+                .insert("Authorization".to_string(), format!("Bearer {token}"));
+            async move { list_tools_with(client, &mcp).await }
+        };
+        let renew = |sent: String| {
+            assert_eq!(sent, "tok-old");
+            renewals.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::future::ready(renewed.map(str::to_string).map_err(TestFailure::Other))
+        };
+        let unauthorized = |failure: &TestFailure| *failure == TestFailure::Unauthorized;
+        let answer = once_more_after_401("tok-old".to_string(), list, unauthorized, renew).await;
+        (answer.map_err(Into::into), renewals.into_inner())
+    }
+
+    #[tokio::test]
+    async fn a_test_renews_a_sign_in_token_the_server_refuses_once() {
+        let url = mcp_server_for("tok-new").await;
+        assert_eq!(test_signed_in(&url, Ok("tok-new")).await, (Ok(()), 1));
+        let failed = ToolsetTestError::new("failed", TEST_FAILED);
+        assert_eq!(
+            test_signed_in(&url, Ok("tok-also-refused")).await,
+            (Err(failed), 1)
+        );
+        let reconnect = ToolsetTestError::new("reconnect_required", "reconnect required");
+        assert_eq!(
+            test_signed_in(&url, Err(reconnect.clone())).await,
+            (Err(reconnect), 1)
+        );
+        let accepted = mcp_server_for("tok-old").await;
+        assert_eq!(test_signed_in(&accepted, Ok("tok-new")).await, (Ok(()), 0));
+    }
+
+    #[tokio::test]
+    async fn a_test_renews_nothing_on_a_403_or_a_failed_connection() {
+        const FORBIDDEN: &str =
+            "HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n";
+        let forbidden = mcp_server(vec![FORBIDDEN]).await;
+        let failed = ToolsetTestError::new("failed", TEST_FAILED);
+        for url in [forbidden.as_str(), "http://127.0.0.1:9/mcp"] {
+            assert_eq!(
+                test_signed_in(url, Ok("tok-new")).await,
+                (Err(failed.clone()), 0),
+                "{url}"
+            );
+        }
+    }
+
+    /// Discover's retry, as `run_discovery` runs it, against o2-ai answering `answers` by token.
+    async fn discover_signed_in(
+        answers: impl Fn(&str) -> Result<(), DiscoverError>,
+        renewed: Result<&'static str, CodeError>,
+    ) -> (Result<(), DiscoverFailure>, usize) {
+        let renewals = std::sync::atomic::AtomicUsize::new(0);
+        let discover = |token: String| {
+            std::future::ready(answers(token.as_str()).map_err(DiscoverFailure::from))
+        };
+        let renew = |_: String| {
+            renewals.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::future::ready(renewed.map(str::to_string).map_err(DiscoverFailure::from))
+        };
+        let answer =
+            once_more_after_401("tok-old".to_string(), discover, refused_token, renew).await;
+        (answer, renewals.into_inner())
+    }
+
+    #[tokio::test]
+    async fn discover_renews_a_sign_in_token_the_server_refuses_once() {
+        let failed = |message: &str| DiscoverError::Refused {
+            code: "discovery_failed".to_string(),
+            message: message.to_string(),
+        };
+        let only_new = |token: &str| match token {
+            "tok-new" => Ok(()),
+            _ => Err(failed("vendor answered HTTP 401")),
+        };
+        assert_eq!(
+            discover_signed_in(only_new, Ok("tok-new")).await,
+            (Ok(()), 1)
+        );
+        let (again, renewals) = discover_signed_in(only_new, Ok("tok-other")).await;
+        assert_eq!(renewals, 1);
+        assert!(again.unwrap_err().message.contains("HTTP 401"));
+        let (reconnect, renewals) =
+            discover_signed_in(only_new, Err(CodeError::ReconnectRequired)).await;
+        assert_eq!(renewals, 1);
+        let reconnect = reconnect.unwrap_err();
+        assert_eq!(
+            (reconnect.code, reconnect.message.as_str()),
+            ("discovery_failed", "reconnect required")
+        );
+        let forbidden = |_: &str| Err(failed("vendor answered HTTP 403"));
+        let (refused, renewals) = discover_signed_in(forbidden, Ok("tok-new")).await;
+        assert_eq!(renewals, 0);
+        assert!(refused.unwrap_err().message.contains("HTTP 403"));
+        let down = |_: &str| Err(DiscoverError::Unavailable("HTTP 401".to_string()));
+        assert_eq!(discover_signed_in(down, Ok("tok-new")).await.1, 0);
+    }
+
     #[tokio::test]
     async fn a_test_never_reaches_a_private_or_metadata_address() {
         let local = mcp_server(vec![RESULT, RESULT]).await;
@@ -4010,7 +4671,7 @@ mod tests {
             "http://[fd00::1]/mcp",
             "http://localhost:5080/mcp",
         ] {
-            let error = list_mcp_tools(&mcp(url)).await.unwrap_err();
+            let error = ToolsetTestError::from(list_mcp_tools(&mcp(url)).await.unwrap_err());
             assert_eq!(error.code, "failed", "{url}");
         }
     }
@@ -4395,6 +5056,12 @@ mod tests {
                 "the connection settings changed; save them and connect again",
             ),
             (
+                CodeError::OverrideDisabled,
+                StatusCode::BAD_REQUEST,
+                "override_disabled",
+                "this installation's operator requires the shared app for this preset",
+            ),
+            (
                 CodeError::Token(TokenError::TimedOut),
                 StatusCode::BAD_REQUEST,
                 "token_request_failed",
@@ -4483,9 +5150,10 @@ mod tests {
         };
         let (mut entry, auth) = discover_entry(None, body).unwrap();
         assert!(matches!(auth, McpAuth::OauthAuthorizationCode(_)));
-        let refused = authorize_discovery(&mut entry, &auth, None)
+        let refused = authorize_discovery(&mut entry, &auth, None, &Redactor::for_attempt([]))
             .await
-            .unwrap_err();
+            .err()
+            .unwrap();
         assert_eq!(refused.status, StatusCode::BAD_REQUEST);
         assert_eq!(refused.code, "discovery_failed");
         assert!(refused.message.contains("connect it"));
@@ -4519,9 +5187,11 @@ mod tests {
         };
         let (mut entry, auth) = discover_entry(Some(&row), body).unwrap();
         assert_eq!(entry.url, "https://elsewhere.example.com/mcp");
-        let refused = authorize_discovery(&mut entry, &auth, Some(&row))
-            .await
-            .unwrap_err();
+        let refused =
+            authorize_discovery(&mut entry, &auth, Some(&row), &Redactor::for_attempt([]))
+                .await
+                .err()
+                .unwrap();
         assert_eq!(refused.code, "discovery_failed");
         assert!(refused.message.contains("connection settings changed"));
         assert!(

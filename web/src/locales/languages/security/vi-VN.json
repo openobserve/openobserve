@@ -182,7 +182,6 @@
       "addSource": "Thêm một stream làm nguồn",
       "removeSource": "Xóa khỏi nguồn",
       "autoSource": "Tự động chọn: {label}, khớp {n}%",
-      "nameSource": "Được chọn vì tên của nó giống nguồn bảo mật",
       "autoTag": "tự động",
       "suggested": "Đề xuất",
       "suggestedSource": "Có vẻ là {label} (khớp {n}%)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "Dòng thời gian và phân tích mức độ nghiêm trọng theo bộ lọc của trình dựng. Chuyển về Trình dựng để xem chúng cho tìm kiếm này.",
       "noStreamTitle": "Không có stream để tìm kiếm",
       "noStreamHint": "Tiếp nhận nhật ký bảo mật để bắt đầu săn tìm. Stream sẽ xuất hiện ở đây ngay khi dữ liệu đến.",
-      "showingOf": "Đang hiển thị {shown} sự kiện mới nhất trong {total} sự kiện",
       "count": "{n} sự kiện | {n} sự kiện",
       "hideTimeline": "Ẩn dòng thời gian",
       "showTimeline": "Hiện dòng thời gian",
@@ -233,7 +231,6 @@
       "searchFailed": "Tìm kiếm thất bại",
       "cancel": "Hủy",
       "cancelled": "Đã hủy tìm kiếm",
-      "latestCount": "{n} sự kiện khớp mới nhất | {n} sự kiện khớp mới nhất",
       "sql": "SQL",
       "invertFilter": "Chuyển đổi giữa bao gồm và loại trừ",
       "timeColumnAlwaysShown": "Luôn hiển thị dưới dạng cột Thời gian",
@@ -246,7 +243,7 @@
       "excludeFailed": "Không thể xóa {name} khỏi Bảo mật",
       "hunt": {
         "title": "Tìm trong tất cả nguồn bảo mật cùng lúc",
-        "hint": "Nhập địa chỉ IP, người dùng hoặc máy chủ. Mỗi nguồn được tìm theo các cột riêng, và mỗi hàng cho biết nó đến từ nguồn nào.",
+        "hint": "Nhập địa chỉ IP hoặc mạng, người dùng hoặc máy chủ. IP được đối chiếu ở nguồn, đích và trong văn bản thông điệp hoặc đường dẫn. Mỗi hàng cho biết nó đến từ nguồn nào.",
         "noMatches": "Không có kết quả khớp trong khoảng này",
         "noMatchesHint": "Hãy mở rộng khoảng thời gian hoặc tìm trong bất kỳ trường nào thay vì chỉ một loại.",
         "noFields": "Các trường khác nhau tùy nguồn. Hãy chọn một nguồn để duyệt các trường của nguồn đó.",
@@ -263,7 +260,7 @@
         "placeholder": {
           "any": "Địa chỉ IP, người dùng, máy chủ hoặc văn bản",
           "user": "dave, ACME\\dave hoặc dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 hoặc 185.220.101.0/24",
           "host": "Tên máy chủ"
         },
         "column": {
@@ -271,10 +268,12 @@
           "source": "Nguồn",
           "user": "Người dùng",
           "ip": "IP nguồn",
+          "dstIp": "IP đích",
           "host": "Máy chủ",
           "action": "Hành động",
           "outcome": "Kết quả",
-          "message": "Thông điệp"
+          "message": "Thông điệp",
+          "url": "URL hoặc đường dẫn"
         }
       }
     },
@@ -383,7 +382,6 @@
         "evaluation": "Thời gian đánh giá",
         "windowRange": "Cửa sổ đã đánh giá",
         "group": "Nhóm",
-        "error": "Lỗi",
         "evaluatedAt": "Đánh giá lúc"
       },
       "tab": {
@@ -469,7 +467,6 @@
       "title": "Vụ việc",
       "subtitle": "Các lần kích hoạt tương quan, được phân loại để đưa ra kết luận",
       "eyebrow": "Vụ việc",
-      "search": "Lọc trang này theo tiêu đề, id, người phụ trách hoặc thực thể",
       "refresh": "Làm mới",
       "loadError": "Không thể tải vụ việc",
       "openError": "Không thể mở vụ việc",
@@ -487,7 +484,6 @@
       "column": {
         "priority": "Mức ưu tiên",
         "title": "Vụ việc",
-        "entity": "Thực thể",
         "status": "Trạng thái",
         "alerts": "Cảnh báo",
         "assignee": "Người phụ trách",
@@ -637,7 +633,6 @@
         "loadFailed": "Không thể tải cài đặt vụ việc",
         "saveFailed": "Không thể lưu cài đặt vụ việc",
         "wholeNumber": "Nhập một số nguyên",
-        "range": "Nhập giá trị từ 0 đến {max}",
         "quietAfterHours": "Hiển thị “Không có cảnh báo mới” sau",
         "quietAfterHoursHint": "Lần cuối thấy sẽ hiển thị “Không có cảnh báo mới · N d” khi vụ việc không có cảnh báo trong khoảng thời gian này. Trạng thái không thay đổi; cảnh báo tiếp theo sẽ xóa nó đi.",
         "autoCloseLowPriorityDays": "Đóng các vụ việc P3/P4 im lặng sau",
@@ -734,7 +729,6 @@
         "error": "Không thể chặn các cảnh báo tương tự",
         "noEntity": "Không thể chặn các mục tương tự: vụ việc này không nêu máy chủ, người dùng hay địa chỉ nào"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Đóng là vô hại và chặn",
       "moreActions": "Thao tác khác",
       "noEvidence": "Không tìm thấy sự kiện khớp với lần kích hoạt này.",
@@ -747,7 +741,8 @@
         "showingAll": "Đang hiện tất cả các dòng, gồm {n} dòng về thực thể khác | Đang hiện tất cả các dòng, gồm {n} dòng về thực thể khác",
         "showAll": "Hiện tất cả các dòng",
         "onlyEntity": "Chỉ thực thể của vụ việc này",
-        "noneForEntity": "Không có dòng nào trong lần kích hoạt này nêu thực thể của vụ việc"
+        "noneForEntity": "Không có dòng nào trong lần kích hoạt này nêu thực thể của vụ việc",
+        "noneInCase": "Không có sự kiện nào trong khoảng thời gian của hồ sơ này"
       },
       "entityCount": {
         "ip": "{n} IP nguồn | {n} IP nguồn",
@@ -1108,7 +1103,6 @@
         "hours": "{n} giờ trước",
         "days": "{n} ngày trước"
       },
-      "firingsError": "Không thể tải lịch sử kích hoạt",
       "firingsErrorBanner": "Không thể lấy số lần kích hoạt: {reason}",
       "validation": {
         "positive": "Phải ít nhất 1 phút",
@@ -1121,6 +1115,10 @@
       "notifyFailingHint": "Quy tắc này đã kích hoạt nhưng thông báo gần nhất không gửi được. Hãy kiểm tra các đích nhận trong Lịch sử.",
       "correlationWindow": "Được xác định bởi khoảng thời gian của tương quan",
       "createForbidden": "Tạo phát hiện cần quyền Bảo mật",
+      "columnsForbidden": "Thêm các cột mà quy tắc này đọc cần quyền tác giả Bảo mật, trên một nguồn Bảo mật mà bạn có thể đọc",
+      "columnsFailed": "Không thể thêm các cột mà quy tắc này đọc",
+      "columnsRefused": "Không thể thêm các cột mà quy tắc này đọc: {reason}",
+      "unseenNotSource": "{stream} không phải là nguồn Bảo mật, nên không thể thêm các cột mà quy tắc này đọc ({fields}). Hãy đưa luồng vào nguồn Bảo mật trước.",
       "preview": {
         "run": "Xem trước trên lịch sử",
         "hint": "Chạy quy tắc trên khoảng đã chọn theo cách bộ lập lịch thực hiện và cho biết những gì sẽ được kích hoạt",
@@ -1609,8 +1607,7 @@
       "stat": {
         "critical": "Rủi ro nghiêm trọng",
         "high": "Rủi ro cao",
-        "medium": "Rủi ro trung bình",
-        "all": "Người dùng được phân tích"
+        "medium": "Rủi ro trung bình"
       },
       "signal": {
         "volume": "Lưu lượng tăng đột biến",
@@ -1666,7 +1663,6 @@
       "currentPartial": "Khoảng thời gian hiện tại trả về dữ liệu một phần; số đếm có thể thấp.",
       "limited": "{stream}: ~{rows} dòng trong {window} và đường cơ sở {baseline} của nó. Chỉ đọc {slice} gần nhất và {slice} trước khoảng thời gian, nên các tín hiệu lần đầu xuất hiện, IP mới và giờ bất thường không được đánh giá, cũng như tín hiệu khối lượng và tỷ lệ lỗi cho người dùng của nó.",
       "limitedMany": "{n} nguồn lớn chỉ được đọc trong {slice} gần nhất của {window} và {slice} trước đó, không phải toàn bộ đường cơ sở {baseline}, nên các tín hiệu lần đầu xuất hiện, IP mới và giờ bất thường không được đánh giá cho chúng, cũng như tín hiệu khối lượng và tỷ lệ lỗi cho người dùng của chúng: {streams}",
-      "provisional": "Vẫn đang đọc các nguồn: tín hiệu lần đầu xuất hiện, IP mới và giờ bất thường sẽ xuất hiện khi mọi nguồn đã phản hồi.",
       "limitedTag": "{slice} gần nhất",
       "limitedTagHint": "Một số sự kiện của người dùng này đến từ một nguồn quá lớn so với toàn bộ khoảng thời gian; chúng chỉ được đếm trong {slice} gần nhất.",
       "excluded": "Bị loại trừ (không thể đọc dữ liệu của chúng trong cả hai khoảng thời gian): {streams}.",
@@ -1768,12 +1764,12 @@
       "remove": {
         "action": "Xóa",
         "title": "Xóa chỉ báo",
-        "message": "Xóa {indicator} khỏi {table}? Danh sách được đọc và ghi lại mà không có nó, giữ nguyên mọi hàng khác như đã lưu. Thao tác này không nguyên tử: các chỉ báo do người khác thêm vào {table} trong khi thao tác này chạy sẽ bị mất.",
+        "message": "Xóa {indicator} khỏi {table}? Máy chủ sẽ xóa mọi hàng chứa nó và giữ lại mọi hàng và cột khác. Các chỉnh sửa đối với {table} được thực hiện lần lượt từng cái một, và nếu xóa thất bại, danh sách sẽ được khôi phục lại.",
         "confirm": "Xóa",
         "done": "Đã xóa {indicator} | Đã xóa {n} hàng chứa {indicator}",
         "failed": "Không thể xóa chỉ báo",
-        "tooLarge": "{table} có {n} hàng, nhiều hơn mức trang này có thể đọc, nên không thể ghi lại một cách an toàn. Hãy chỉnh sửa trên trang Enrichment Tables.",
         "feedHint": "Danh sách này được làm mới từ feed; hãy xóa chỉ báo tại feed.",
+        "feedUnknown": "Không thể kiểm tra xem danh sách này có được nạp từ URL hay không. Hãy tải lại trang để xóa các chỉ báo.",
         "notFound": "{indicator} không còn trong {table}; có thể nó đã bị xóa trước đó."
       },
       "form": {
@@ -1812,6 +1808,7 @@
         "defaultSeverity": "Mức độ nghiêm trọng cho các hàng không có",
         "append": "Thêm vào danh sách thay vì thay thế nó",
         "noIndicatorColumn": "Tệp không có cột chỉ báo",
+        "notVerified": "{table} không thể được kiểm tra đầy đủ, vì vậy chưa thể thêm bất cứ thứ gì vào đó. Hãy tải lại trang và thử lại.",
         "noValidRows": "Không có hàng nào trong tệp là chỉ báo được nhận diện",
         "feedTitle": "Đăng ký một feed",
         "feedSubtitle": "Máy chủ tải CSV trong nền và giữ danh sách đồng bộ với nó.",
@@ -1823,7 +1820,6 @@
         "allPresent": "Mọi chỉ báo đều đã có trong {table}",
         "addedSkippedDupes": "Đã thêm {n} chỉ báo vào {table}; {dupes} đã có sẵn | Đã thêm {n} chỉ báo vào {table}; {dupes} đã có sẵn",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} không có cột indicator, ioc hoặc value, nên không thể thêm chỉ báo vào đó. Hãy chọn danh sách khác.",
         "replaceTitle": "Thay thế danh sách",
         "replaceMessage": "Nhập với chế độ nối thêm đã tắt sẽ thay thế toàn bộ {table}: mọi hàng hiện có, các cột và cài đặt của nó đều bị xóa và chỉ còn các chỉ báo của tệp này.",
         "replaceConfirm": "Thay thế",
@@ -1833,6 +1829,8 @@
       },
       "importCsv": "Nhập CSV",
       "unreadTables": "Không thể đọc {lists}; các chỉ báo của nó không được hiển thị hoặc quét. | Không thể đọc {lists}; các chỉ báo của nó không được hiển thị hoặc quét.",
+      "listsNotLoaded": "Các danh sách chưa được tải, vì vậy chưa thể thêm hoặc nhập bất cứ thứ gì. Hãy tải lại trang và thử lại.",
+      "incompleteTables": "{lists} chỉ được đọc một phần; một số chỉ báo của nó có thể bị thiếu ở đây và trong lượt quét. | {lists} chỉ được đọc một phần; một số chỉ báo của nó có thể bị thiếu ở đây và trong lượt quét.",
       "noIndicatorColumn": "{lists} không có cột indicator, nên không có hàng nào của nó được sử dụng. | {lists} không có cột indicator, nên không có hàng nào của nó được sử dụng.",
       "skippedRows": "Các hàng không được nhận diện là chỉ báo đã bị bỏ qua: {detail}.",
       "unreadStreams": "Không thể đọc lược đồ của {streams}, nên nó không được tìm kiếm. | Không thể đọc lược đồ của {streams}, nên nó không được tìm kiếm.",
@@ -1851,7 +1849,6 @@
     },
     "sources": {
       "title": "Nguồn dữ liệu",
-      "comingSoon": "Quy trình thiết lập có hướng dẫn với các mẫu chuẩn hóa OCSF sắp ra mắt. Trong thời gian đó, hãy tiếp nhận nhật ký bảo mật như bất kỳ stream nào; trang Sự kiện sẽ tự động nhận diện và chuẩn hóa chúng.",
       "subtitle": "Đính kèm gói OCSF để chuẩn hóa stream khi tiếp nhận, hoặc đưa nó vào làm nguồn bảo mật nguyên trạng.",
       "colStream": "stream",
       "colSourceType": "Loại nguồn",

@@ -20,6 +20,7 @@ use config::meta::{
     destinations::{Destination, DestinationType, Module, Template},
 };
 use db::alerts::destinations::DestinationError;
+use infra::redact::Redactor;
 
 use super::{
     NotificationContext,
@@ -27,7 +28,9 @@ use super::{
     jira,
     org_default::{EffectiveTemplate, TemplateSource, resolve_effective_template_for},
     platform::{self, NOTHING_TO_CLOSE, Platform, PlatformRejected, platform_of},
+    secret_headers,
     send::{SendError, Subject, send_to_destination},
+    servicenow::SignInRefused,
 };
 use crate::alerts::{alert::send_http_notification, destinations, slack_publish};
 
@@ -86,13 +89,30 @@ impl NotifyError {
             Some(SendError::Blocked(m)) => NotifyError::Blocked(m.clone()),
             Some(SendError::Rejected { status, body }) => NotifyError::Rejected {
                 status: status.as_u16(),
-                body: body.clone().unwrap_or_default(),
+                body: SignInRefused::text(&e)
+                    .or_else(|| body.clone())
+                    .unwrap_or_default(),
             },
             Some(SendError::NoOrgMemberRecipient(_)) => {
                 NotifyError::Skipped(SkipReason::NoOrgMemberRecipient)
             }
             Some(SendError::Render(m)) => NotifyError::Render(m.clone()),
             None => NotifyError::Transport(e.to_string()),
+        }
+    }
+
+    /// The same error with every value `redactor` covers hidden from its text.
+    fn redacted(self, redactor: &Redactor) -> Self {
+        let hide = |text: String| redactor.redact(&text);
+        match self {
+            NotifyError::Render(m) => NotifyError::Render(hide(m)),
+            NotifyError::Blocked(m) => NotifyError::Blocked(hide(m)),
+            NotifyError::Transport(m) => NotifyError::Transport(hide(m)),
+            NotifyError::Rejected { status, body } => NotifyError::Rejected {
+                status,
+                body: hide(body),
+            },
+            other => other,
         }
     }
 }
@@ -183,7 +203,7 @@ pub async fn send(
     subject: Option<&str>,
     ctx: &mut NotificationContext,
 ) -> Result<SendOutcome, NotifyError> {
-    let result = send_routed(org_id, resolved, subject, ctx).await;
+    let result = send_with_secrets(org_id, resolved, subject, ctx).await;
     log_send(resolved, ctx, &result);
     result
 }
@@ -263,6 +283,48 @@ fn legacy_body(resolved: &Resolved, ctx: &NotificationContext) -> Option<serde_j
     use_legacy.then(|| legacy.build())
 }
 
+/// [`send_routed`] with the destination's header refs resolved and their values hidden in the
+/// answer; a destination without refs is sent as it is.
+async fn send_with_secrets(
+    org_id: &str,
+    resolved: &Resolved,
+    subject: Option<&str>,
+    ctx: &mut NotificationContext,
+) -> Result<SendOutcome, NotifyError> {
+    // A send that is skipped or refused fetches nothing, so a store outage cannot change its
+    // answer.
+    route(resolved, ctx)?;
+    let name = resolved.destination.name.as_str();
+    ctx.secret_metadata = secret_headers::secret_metadata_keys(&resolved.destination_type);
+    let secrets = secret_headers::resolve_send_type(org_id, name, &resolved.destination_type).await;
+    let (destination_type, values) = match secrets {
+        Ok(None) => return send_routed(org_id, resolved, subject, ctx).await,
+        Ok(Some(found)) => found,
+        Err(refused) if refused.is_retryable() => {
+            return Err(NotifyError::Transport(refused.to_string()));
+        }
+        Err(refused) => return Err(NotifyError::Blocked(refused.to_string())),
+    };
+    let with_values = Resolved {
+        destination_type,
+        ..resolved.clone()
+    };
+    let values = std::sync::Arc::new(values);
+    let redactor = values.redactor();
+    let sent = send_routed(org_id, &with_values, subject, ctx);
+    let sent = secret_headers::scoped(&values, sent).await;
+    // Resolved metadata must not outlive its send: the caller may render this ctx again.
+    ctx.metadata.clear();
+    ctx.secret_metadata.clear();
+    match sent {
+        Ok(mut outcome) => {
+            outcome.response = redactor.redact(&outcome.response);
+            Ok(outcome)
+        }
+        Err(e) => Err(e.redacted(redactor)),
+    }
+}
+
 async fn send_routed(
     org_id: &str,
     resolved: &Resolved,
@@ -327,9 +389,11 @@ fn resolve_answer(platform: Platform, e: anyhow::Error) -> Result<String, Notify
         }
         Some(r) => Err(NotifyError::Rejected {
             status: r.status.as_u16(),
-            body: r.body.clone().unwrap_or_default(),
+            body: SignInRefused::text(&e)
+                .or_else(|| r.body.clone())
+                .unwrap_or_default(),
         }),
-        None => Err(NotifyError::Transport(e.to_string())),
+        None => Err(NotifyError::from_send(e)),
     }
 }
 
@@ -493,6 +557,27 @@ mod tests {
         ctx.event = NotificationEvent::Firing;
         assert!(matches!(
             route(&r, &ctx),
+            Err(NotifyError::Skipped(SkipReason::PlatformNotForKind))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_skipped_platform_send_resolves_no_secret_first() {
+        let mut dest_type = http("servicenow", None);
+        if let DestinationType::Http(endpoint) = &mut dest_type {
+            endpoint.headers = Some(
+                [(
+                    "Authorization".to_string(),
+                    "Basic {{secrets.sn_token}}".to_string(),
+                )]
+                .into(),
+            );
+        }
+        let r = resolved_for(dest_type, TemplateSource::Compiled);
+        let mut ctx = anomaly_ctx(NotificationEvent::Informational);
+        ctx.kind = NotificationKind::Synthetics;
+        assert!(matches!(
+            send("acme", &r, None, &mut ctx).await,
             Err(NotifyError::Skipped(SkipReason::PlatformNotForKind))
         ));
     }

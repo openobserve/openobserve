@@ -340,11 +340,6 @@ export type RecorderCommand =
     }
   | { action: "stopReplay" };
 
-export interface RecorderCommandEnvelope {
-  type: "synthetics-command";
-  command: RecorderCommand;
-}
-
 // Real `getStatus` payload from the extension (see
 // ../playwright-crx/examples/synthetics-recorder/src/background.ts). There is no
 // `installed` field — reachability is inferred from getting any reply back.
@@ -483,10 +478,6 @@ export interface RecorderPortMessage {
 /** Anything the extension can post over the port (data push + command acks). */
 export type RecorderPortInbound =
   RecorderPortMessage | { type: "synthetics-response"; response: unknown };
-
-// ---- Bridge transport types (content-script relay, replaces chrome.runtime.*) ----
-
-export type BridgeStatusMessage = { type: "bridge-disconnected" };
 
 /**
  * Check types creatable from the UI. Only types both the control plane and the
@@ -629,13 +620,6 @@ export interface SyntheticsDevice {
   label: I18nText;
   width: number;
   height: number;
-}
-
-// Shape returned by GET /api/{org}/synthetics/locations (repurposed as capabilities)
-export interface SyntheticsCapabilities {
-  locations: SyntheticsLocation[];
-  browsers: string[];
-  devices: SyntheticsDevice[];
 }
 
 export interface BrowserCheck {

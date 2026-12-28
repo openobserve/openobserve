@@ -48,7 +48,7 @@ export const usePagination = () => {
     fnParsedSQL,
     hasAggregation,
     isLimitQuery,
-    getOuterLimit,
+    getSqlPageSize,
     isDistinctQuery,
     isWithQuery,
     addTraceId,
@@ -85,9 +85,6 @@ export const usePagination = () => {
         showCancelSearchNotification(t);
         return;
       }
-      // if (searchObj.meta.jobId != "") {
-      //   searchObj.meta.resultGrid.rowsPerPage = queryReq.query.size;
-      // }
       const parsedSQL: any = fnParsedSQL(searchObj.data.query);
 
       if (isInitialRequest) {
@@ -102,14 +99,9 @@ export const usePagination = () => {
         }
         //if the query has limit then we need to set the size to the limit and we are doing it as we also don't support pagination for limit
         if (isLimitQuery(parsedSQL)) {
-          const limit: any = getOuterLimit(parsedSQL);
-          queryReq.query.size = limit.value[0].value;
+          queryReq.query.size = getSqlPageSize(parsedSQL);
           searchObj.meta.resultGrid.showPagination = false;
           //searchObj.meta.resultGrid.rowsPerPage = queryReq.query.size;
-
-          if (limit.separator == "offset") {
-            queryReq.query.from = limit.value[1].value || 0;
-          }
           delete queryReq.query.track_total_hits;
         }
 
@@ -216,12 +208,10 @@ export const usePagination = () => {
             //partitionTotal = [2,-1]
           }
 
-          searchAggData.total = 0;
           searchAggData.hasAggregation = false;
 
           if (isAggregation) {
             if (queryReq.query?.streaming_output) {
-              searchAggData.total = res.data.total;
               searchAggData.hasAggregation = true;
             }
             searchObj.meta.resultGrid.showPagination = false;
@@ -391,14 +381,6 @@ export const usePagination = () => {
           }
 
           await processPostPaginationData();
-
-          // searchObj.data.functionError = "";
-          // if (
-          //   res.data.hasOwnProperty("function_error") &&
-          //   res.data.function_error
-          // ) {
-          //   searchObj.data.functionError = res.data.function_error;
-          // }
 
           searchObj.loading = false;
           searchObjDebug["paginatedDataReceivedEndTime"] = performance.now();
@@ -804,7 +786,6 @@ export const usePagination = () => {
     getPaginatedData,
     refreshPartitionPagination,
     refreshJobPagination,
-    sortResponse,
   };
 };
 

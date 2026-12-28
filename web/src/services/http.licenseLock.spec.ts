@@ -80,7 +80,7 @@ const denialToasts = () => vi.mocked(toast).mock.calls.filter(([o]) => o.variant
 // Record-store view of the error toasts only; the denial warning also lands there.
 const errorRecords = () => toastRecords.filter((r) => r.variant === "error");
 
-const feature = ref<string | null>("workflows");
+const feature = ref<string | null>("synthetics");
 let wrapper: VueWrapper | undefined;
 
 let now = 0;
@@ -99,7 +99,7 @@ afterEach(() => {
 
 describe("http on a license-locked page", () => {
   beforeEach(() => {
-    feature.value = "workflows";
+    feature.value = "synthetics";
     wrapper = mount(
       defineComponent({
         setup() {
@@ -111,7 +111,7 @@ describe("http on a license-locked page", () => {
   });
 
   it("keeps a denial of the locked feature without a denial toast and out of error toasts", async () => {
-    await failAndToast(denial("workflows", "Workflows is not in your license"));
+    await failAndToast(denial("synthetics", "Synthetics is not in your license"));
     expect(errorRecords()).toHaveLength(0);
     expect(denialToasts()).toHaveLength(0);
   });
@@ -130,32 +130,32 @@ describe("http on a license-locked page", () => {
   });
 
   it("keeps a denial naming the locked feature and another without a denial toast", async () => {
-    await failAndToast(denial("workflows, oncall", "Not in your license"));
+    await failAndToast(denial("synthetics, oncall", "Not in your license"));
     expect(denialToasts()).toHaveLength(0);
   });
 });
 
 describe("http with no page locked", () => {
   it("shows one denial warning and drops the catch site's generic toast", async () => {
-    await failAndToast(denial("workflows", "Workflows needs a license"));
+    await failAndToast(denial("synthetics", "Synthetics needs a license"));
     expect(denialToasts()).toHaveLength(1);
     expect(denialToasts()[0][0].variant).toBe("warning");
     expect(errorRecords()).toHaveLength(0);
   });
 
   it("warns once per feature set until the page changes, and again for a different set", async () => {
-    await failAndToast(denial("workflows", "Workflows needs a license"));
-    await failAndToast(denial("workflows", "Workflows needs a license"));
+    await failAndToast(denial("synthetics", "Synthetics needs a license"));
+    await failAndToast(denial("synthetics", "Synthetics needs a license"));
     expect(denialToasts()).toHaveLength(1);
     await failAndToast(denial("oncall", "Oncall needs a license"));
     expect(denialToasts()).toHaveLength(2);
     navigate();
-    await failAndToast(denial("workflows", "Workflows needs a license"));
+    await failAndToast(denial("synthetics", "Synthetics needs a license"));
     expect(denialToasts()).toHaveLength(3);
   });
 
   it("toasts again once the denial's window has passed", async () => {
-    await failAndToast(denial("workflows", "Workflows needs a license"));
+    await failAndToast(denial("synthetics", "Synthetics needs a license"));
     vi.setSystemTime(Date.now() + 2000);
     genericToast();
     expect(errorRecords()).toHaveLength(1);
@@ -169,7 +169,7 @@ describe("http with no page locked", () => {
   });
 
   it("keeps a denial of a request the previous page started without a denial toast, and out of error toasts", async () => {
-    await failAndToast(denial("workflows", "Workflows needs a license"), navigate);
+    await failAndToast(denial("synthetics", "Synthetics needs a license"), navigate);
     expect(denialToasts()).toHaveLength(0);
     expect(errorRecords()).toHaveLength(0);
   });

@@ -18,9 +18,6 @@ import { GPU_STATES, type ByState, type Freshness, type GpuState } from "@/servi
 /** What every unmeasured value (`null`) renders as — never 0. */
 export const NOT_MEASURED = "—";
 
-/** Reasons in `missing` that mean money cannot be shown. */
-export const MONEY_MISSING_CODES = ["rate_cards", "slas", "energy_price"] as const;
-
 const SI_PREFIXES = ["", "k", "M", "G", "T", "P"];
 
 const isNum = (value: number | null | undefined): value is number =>
@@ -128,12 +125,6 @@ export const formatDateTime = (micros: number | null | undefined): string => {
   return new Date(micros / 1000).toLocaleString();
 };
 
-/** The worst state present in `byState` (fault > throttled > idle > productive). */
-export const worstStateOf = (byState: ByState | null | undefined): GpuState | null => {
-  if (!byState) return null;
-  return GPU_STATES.find((state) => (byState[state] ?? 0) > 0) ?? null;
-};
-
 export const sumStates = (byState: ByState | null | undefined): number =>
   byState ? GPU_STATES.reduce((acc, state) => acc + (byState[state] ?? 0), 0) : 0;
 
@@ -147,14 +138,6 @@ export const STATE_COLOR_TOKEN: Record<GpuState, `--${string}`> = {
 
 /** CSS colour of a state for HTML elements; follows the theme because it is a token reference. */
 export const stateColorVar = (state: GpuState): string => `var(${STATE_COLOR_TOKEN[state]})`;
-
-/** True when the response names a reason that makes money unavailable. */
-export const isMoneyMissing = (missing: string[] | null | undefined): boolean =>
-  (missing ?? []).some((code) => (MONEY_MISSING_CODES as readonly string[]).includes(code));
-
-/** The money-related reasons actually present, in a stable order. */
-export const moneyMissingCodes = (missing: string[] | null | undefined): string[] =>
-  MONEY_MISSING_CODES.filter((code) => (missing ?? []).includes(code));
 
 /** A check passes when the server-reported share is at least this. */
 export const CHECK_PASS_PCT = 99;

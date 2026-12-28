@@ -6,6 +6,13 @@
 //   - OrgStorageEditor     (storage provider connection fields)
 //   - DomainManagement     (domain restriction input)
 
+const { getAuthHeaders, getOrgIdentifier, sessionFetch } = require('../../playwright-tests/utils/cloud-auth.js');
+
+// Server defaults (default_trace_id_field_name / default_span_id_field_name in src/common/src/meta/organization.rs).
+const DEFAULT_ORG_ID_FIELDS = { trace_id_field_name: 'trace_id', span_id_field_name: 'span_id' };
+// Values this spec saves; finding one as the "original" means an earlier run never restored the org.
+const LEFTOVER_FIELD = /_fv_\d+$/;
+
 export class SettingsFormValidationPage {
     /**
      * @param {import('@playwright/test').Page} page
@@ -169,6 +176,44 @@ export class SettingsFormValidationPage {
 
     getSpanIdErrorLocator() {
         return this.page.locator(this.spanIdInputError).first();
+    }
+
+    orgSettingsApiUrl() {
+        const base = (process.env.ZO_BASE_URL || 'http://localhost:5080').replace(/\/$/, '');
+        return `${base}/api/${getOrgIdentifier() || process.env.ORGNAME || 'default'}/settings`;
+    }
+
+    /** The org's trace/span id field names to restore later, with a leftover from an earlier run mapped to the server default. */
+    async readOrgIdFieldsToRestore() {
+        const res = await sessionFetch(this.orgSettingsApiUrl(), { headers: getAuthHeaders() });
+        if (!res.ok) throw new Error(`Reading org settings failed: HTTP ${res.status}`);
+        const { data = {} } = await res.json();
+        const restore = {};
+        for (const [key, fallback] of Object.entries(DEFAULT_ORG_ID_FIELDS)) {
+            const value = data[key];
+            restore[key] = !value || LEFTOVER_FIELD.test(value) ? fallback : value;
+        }
+        return restore;
+    }
+
+    /** Resets only empty or leftover trace/span id fields to the defaults; returns whether it wrote anything. */
+    async resetLeftoverOrgIdFields() {
+        const res = await sessionFetch(this.orgSettingsApiUrl(), { headers: getAuthHeaders() });
+        if (!res.ok) throw new Error(`Reading org settings failed: HTTP ${res.status}`);
+        const { data = {} } = await res.json();
+        const stale = Object.keys(DEFAULT_ORG_ID_FIELDS).filter((key) => !data[key] || LEFTOVER_FIELD.test(data[key]));
+        if (!stale.length) return false;
+        await this.restoreOrgIdFields(Object.fromEntries(stale.map((key) => [key, DEFAULT_ORG_ID_FIELDS[key]])));
+        return true;
+    }
+
+    async restoreOrgIdFields(fields) {
+        const res = await sessionFetch(this.orgSettingsApiUrl(), {
+            method: 'POST',
+            headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+            body: JSON.stringify(fields),
+        });
+        if (!res.ok) throw new Error(`Restoring org trace/span id fields failed: HTTP ${res.status}`);
     }
 
     // ── General Settings helpers ─────────────────────────────────────────────

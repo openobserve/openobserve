@@ -134,7 +134,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <!-- ms-auto keeps the actions on the end edge when a narrowed page wraps them to a second line. -->
-      <div class="ms-auto flex shrink-0 items-center gap-2 max-md:gap-1">
+      <div
+        class="ms-auto flex shrink-0 items-center gap-2 max-md:gap-1"
+        :class="mode === 'visualize' ? 'max-md:contents' : ''"
+      >
         <OPageHeaderStatus />
         <!-- Explore keeps Apply: a date change there re-queries the whole card grid. -->
         <DateTimePickerDashboard
@@ -289,7 +292,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            prefix/suffix/type); Workspace is a read-only lens viewer, so it shows
            just the grid (with the Views rail), no facets. -->
       <aside
-        v-if="isExplore"
+        v-if="isExplore && (!isMobile || railsOpen)"
         class="border-border-default flex min-h-0 w-60 flex-none flex-col border-e max-md:h-52 max-md:w-full max-md:border-e-0 max-md:border-b"
         :aria-label="t('metrics.explorer.railsAriaLabel')"
       >
@@ -438,6 +441,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="border-border-default @container/metrics-toolbar flex flex-wrap items-center gap-2 gap-y-1 border-b px-3 py-2"
           data-test="metrics-explorer-search-row"
         >
+          <OButton
+            v-if="isMobile && isExplore"
+            variant="outline"
+            size="icon-sm"
+            icon-left="filter-list"
+            :active="railsOpen"
+            :aria-label="t('metrics.explorer.railsAriaLabel')"
+            :aria-expanded="railsOpen"
+            data-test="metrics-explorer-rails-toggle"
+            @click="railsOpen = !railsOpen"
+          />
           <!-- The scope toggle lives INSIDE the field, the way the dashboard
                list's folder scope does: it is a property of the search — which
                metrics you are looking through — not another control beside it. -->
@@ -448,7 +462,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :debounce="200"
             :placeholder="t('metrics.explorer.searchPlaceholder')"
             data-test="metrics-explorer-search"
-            class="min-w-auto flex-1 max-md:basis-full"
+            class="min-w-auto flex-1 max-md:basis-3/4"
             :input-attrs="SEARCH_INPUT_ATTRS"
           >
             <template #icon-right>
@@ -543,6 +557,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OToggleGroup
             v-model="sortModel"
             type="single"
+            mobile-dropdown="narrow"
             class="@max-[24rem]/metrics-toolbar:max-w-full @max-[24rem]/metrics-toolbar:overflow-x-auto"
             data-test="metrics-explorer-sort"
           >
@@ -681,7 +696,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="metrics-workspace-empty-grid"
           />
 
-          <!-- Every card checked so far is empty but candidates remain: not a verdict, so no remedies, just Show more below. -->
+          <div
+            v-else-if="!gridItems.length && grid.hasMore.value && grid.showingMore.value"
+            class="flex h-3/5 flex-col items-center justify-center gap-2.5 opacity-80"
+            data-test="metrics-explorer-scanning"
+          >
+            <OSpinner size="lg" />
+            <span>{{ t("metrics.explorer.scanning") }}</span>
+          </div>
+
+          <!-- Every card checked so far is empty but candidates remain and no look-ahead walk is running: not a verdict, so no remedies, just Show more below. -->
           <OEmptyState
             v-else-if="!gridItems.length && grid.hasMore.value"
             size="block"
@@ -1153,7 +1177,6 @@ export default defineComponent({
         ? total.toLocaleString()
         : `${shown.toLocaleString()} of ${total.toLocaleString()}`;
     };
-    const resultCountLabel = computed(() => countText(grid.filteredCards.value.length));
     // Written once per settled sweep, never decremented card by card; the total is unknown, not 0, until the list first loads.
     const listSettled = ref(grid.cards.value.length > 0);
     watch(
@@ -1359,6 +1382,7 @@ export default defineComponent({
     };
 
     const { isMobile } = useBreakpoint();
+    const railsOpen = ref(false);
     const modeOptions = computed(
       () =>
         [
@@ -2845,7 +2869,6 @@ export default defineComponent({
     return {
       raw,
       t,
-      store,
       grid,
       scrollRef,
       dateTimePickerRef,
@@ -2856,7 +2879,6 @@ export default defineComponent({
       rowsOfCards,
       virtualizer,
       onDataScope,
-      visibleCards,
       gridItems,
       gridVisible,
       settledCount,
@@ -2871,12 +2893,10 @@ export default defineComponent({
       detailSchemasPending,
       onDetailOverviewStatus,
       showLoading,
-      resultCountLabel,
       rails,
       selectRail,
       railHasSelection,
       clearActiveRail,
-      onClearAllFilters,
       selectedTypesArray,
       onSelectedTypesChange,
       typeSearch,
@@ -2901,9 +2921,9 @@ export default defineComponent({
       isGridMode,
       setMode,
       isMobile,
+      railsOpen,
       modeOptions,
       currentModeOption,
-      noDataHiddenLabel,
       noMatchDescription,
       noMatchActions,
       onEmptyStateAction,

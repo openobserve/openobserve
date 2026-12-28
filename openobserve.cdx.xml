@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<bom xmlns="http://cyclonedx.org/schema/bom/1.3" serialNumber="urn:uuid:9b0a3a85-3e0a-4398-834c-937311243379" version="1">
+<bom xmlns="http://cyclonedx.org/schema/bom/1.3" serialNumber="urn:uuid:e5e2da52-9e33-4f92-8c16-f5199a986122" version="1">
   <metadata>
-    <timestamp>2026-12-16T13:42:09.318205000Z</timestamp>
+    <timestamp>2026-12-21T08:05:52.906553232Z</timestamp>
     <tools>
       <tool>
         <vendor>CycloneDX</vendor>
@@ -16574,54 +16574,54 @@
         </reference>
       </externalReferences>
     </component>
-    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web-impl@11.4.1">
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web-impl@11.5.1">
       <name>rust-embed-for-web-impl</name>
-      <version>11.4.1</version>
+      <version>11.5.1</version>
       <description>The proc-macro implementation of rust-embed-for-web.</description>
       <scope>required</scope>
       <hashes>
-        <hash alg="SHA-256">8527f04d3f734ff9ebab526fcc3e03d61d66386975b2cf898d6b2a221f7dee29</hash>
+        <hash alg="SHA-256">804cb53a09b20ac25be1ea14d7ae1f5647ad868b789f0349ac7be57a0f3c58dd</hash>
       </hashes>
       <licenses>
         <expression>MIT</expression>
       </licenses>
-      <purl>pkg:cargo/rust-embed-for-web-impl@11.4.1</purl>
+      <purl>pkg:cargo/rust-embed-for-web-impl@11.5.1</purl>
       <externalReferences>
         <reference type="vcs">
           <url>https://github.com/SeriousBug/rust-embed-for-web</url>
         </reference>
       </externalReferences>
     </component>
-    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web-utils@11.4.1">
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web-utils@11.5.1">
       <name>rust-embed-for-web-utils</name>
-      <version>11.4.1</version>
+      <version>11.5.1</version>
       <description>Utilities for rust-embed-for-web</description>
       <scope>required</scope>
       <hashes>
-        <hash alg="SHA-256">d05939009fc97b73cd5ccee07f5af565b2e3f676a60de30fe8c29419dd33b2c2</hash>
+        <hash alg="SHA-256">b4c6bd59bd773394a56a20cdb9f6ab2ace8eb0c0138928738b039dc09ce65736</hash>
       </hashes>
       <licenses>
         <expression>MIT</expression>
       </licenses>
-      <purl>pkg:cargo/rust-embed-for-web-utils@11.4.1</purl>
+      <purl>pkg:cargo/rust-embed-for-web-utils@11.5.1</purl>
       <externalReferences>
         <reference type="vcs">
           <url>https://github.com/SeriousBug/rust-embed-for-web</url>
         </reference>
       </externalReferences>
     </component>
-    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web@11.4.1">
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web@11.5.1">
       <name>rust-embed-for-web</name>
-      <version>11.4.1</version>
+      <version>11.5.1</version>
       <description>Rust Macro which embeds files into your executable. A fork of `rust-embed` with a focus on usage on web servers.</description>
       <scope>required</scope>
       <hashes>
-        <hash alg="SHA-256">cc9de9fc1c7cb74c76c770e9ae5454c050aead66420ad59cdad7544e1a5d85fc</hash>
+        <hash alg="SHA-256">52c77b02e0e17f68e7a63d7206fa669037afb117e96e4ad1684362167b57271a</hash>
       </hashes>
       <licenses>
         <expression>MIT</expression>
       </licenses>
-      <purl>pkg:cargo/rust-embed-for-web@11.4.1</purl>
+      <purl>pkg:cargo/rust-embed-for-web@11.5.1</purl>
       <externalReferences>
         <reference type="documentation">
           <url>https://docs.rs/rust-embed-for-web</url>
@@ -23677,7 +23677,6 @@
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#pin-project-lite@0.2.17" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#prometheus@0.14.0" />
       <dependency ref="path+file:///home/runner/work/openobserve/openobserve/src/proto#0.1.0" />
-      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#psl@2.1.223" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rand@0.10.4" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#regex@1.13.1" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#reqwest@0.13.4" />
@@ -23856,6 +23855,7 @@
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rayon@1.12.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#reqwest@0.13.4" />
       <dependency ref="path+file:///home/runner/work/openobserve/openobserve/src/schema#0.1.0" />
+      <dependency ref="path+file:///home/runner/work/openobserve/openobserve/src/search#0.1.0" />
       <dependency ref="path+file:///home/runner/work/openobserve/openobserve/src/search_service#0.1.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde@1.0.229" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.151" />
@@ -24358,7 +24358,7 @@
     <dependency ref="path+file:///home/runner/work/openobserve/openobserve/src/web#0.1.0">
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#axum@0.8.9" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#mime_guess@2.0.5" />
-      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web@11.4.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web@11.5.1" />
     </dependency>
     <dependency ref="registry+https://github.com/rust-lang/crates.io-index#ab_glyph@0.2.32">
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#ab_glyph_rasterizer@0.1.10" />
@@ -28337,18 +28337,18 @@
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#subtle@2.6.1" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#zeroize@1.9.0" />
     </dependency>
-    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web-impl@11.4.1">
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web-impl@11.5.1">
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#brotli@8.0.4" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#flate2@1.1.9" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#globset@0.4.20" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#proc-macro2@1.0.107" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#quote@1.0.47" />
-      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web-utils@11.4.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web-utils@11.5.1" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#shellexpand@3.1.2" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#syn@2.0.119" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#walkdir@2.5.0" />
     </dependency>
-    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web-utils@11.4.1">
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web-utils@11.5.1">
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#base85rs@0.1.3" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#chrono@0.4.45" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#globset@0.4.20" />
@@ -28356,9 +28356,9 @@
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#sha2@0.11.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#walkdir@2.5.0" />
     </dependency>
-    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web@11.4.1">
-      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web-impl@11.4.1" />
-      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web-utils@11.4.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web@11.5.1">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web-impl@11.5.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-for-web-utils@11.5.1" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#walkdir@2.5.0" />
     </dependency>
     <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rust-embed-impl@8.12.0">

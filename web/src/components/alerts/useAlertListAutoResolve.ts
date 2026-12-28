@@ -13,16 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { computed, reactive, ref } from "vue";
-import { useStore } from "vuex";
-import { useQuery } from "@tanstack/vue-query";
-import config from "@/aws-exports";
-import { useOrgId } from "@/composables/query/useOrgId";
-import { autoresolveErrorStatus, type AutoResolveSaved } from "@/services/autoresolve";
-import { autoresolveSavedQuietListQuery } from "@/services/autoresolve.queries";
+import { reactive, ref } from "vue";
+import type { AutoResolveSaved } from "@/services/autoresolve";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
-import { savedByAlert } from "@/utils/autoresolve/alertAutoResolve";
 import { andList } from "@/utils/autoresolve/autoresolveText";
+import { useAutoResolveSavedList } from "@/components/alerts/useAutoResolveSavedList";
 
 /** What the alert list's AutoResolve mounts read of one of its rows. */
 export interface AlertListAutoResolveRow {
@@ -34,11 +29,12 @@ export interface AlertListAutoResolveRow {
   folder_name?: { id?: string };
 }
 
-/** The drawer the wrench and the count chip open, as `AlertAutoResolveDrawer` takes it. */
+/** The drawer the wrench, the count chip and a triage entry open, as `AlertAutoResolveDrawer` takes it. */
 export interface AlertListAutoResolveDrawer {
   open: boolean;
   alert: { id: string; name: string; folderId?: string; unsupported: boolean };
   canAct: boolean;
+  start: "list" | "triage";
 }
 
 const NONE: readonly AutoResolveSaved[] = [];
@@ -52,23 +48,7 @@ export function useAlertListAutoResolve(
   lockedReason: { readonly value: I18nText },
 ) {
   const { t } = useI18nTyped();
-  const store = useStore();
-  const orgId = useOrgId();
-
-  // The gate of the incident drawer's AutoResolve section.
-  const enabled = computed(
-    () => config.isEnterprise == "true" && store.state.zoConfig?.autoresolve_enabled === true,
-  );
-  const list = useQuery(() =>
-    Object.assign(autoresolveSavedQuietListQuery(orgId.value), {
-      enabled: enabled.value && !!orgId.value,
-    }),
-  );
-  // No access to AutoResolve, or a server without it: the list draws nothing of it. The wrench
-  // waits for the answer, so it does not show and then leave for a person without access.
-  const refused = computed(() => [403, 404].includes(autoresolveErrorStatus(list.error.value)));
-  const shown = computed(() => enabled.value && !list.isPending.value && !refused.value);
-  const byAlert = computed(() => savedByAlert(shown.value ? (list.data.value ?? []) : NONE));
+  const saved = useAutoResolveSavedList();
 
   const unsupported = (row: AlertListAutoResolveRow) =>
     !!row.is_real_time || row.alert_type === "Composite";
@@ -76,19 +56,19 @@ export function useAlertListAutoResolve(
   const drawer = ref<AlertListAutoResolveDrawer | null>(null);
 
   const namesOf = (alertId: string | undefined) =>
-    (alertId ? (byAlert.value.get(alertId) ?? NONE) : NONE).map((saved) => saved.name);
+    (alertId ? saved.savedFor(alertId) : NONE).map((one) => one.name);
 
   return reactive({
-    shown,
+    ...saved,
     drawer,
-    savedFor: (alertId: string) => byAlert.value.get(alertId) ?? NONE,
     /** The props of `AlertListAutoResolveAction` for a row. */
     action: (row: AlertListAutoResolveRow) => ({
       name: row.name,
       unsupported: unsupported(row),
       lockedReason: locked(row) ? lockedReason.value : undefined,
     }),
-    open: (row: AlertListAutoResolveRow) => {
+    /** `triage` opens the drawer on the box that starts one run on the alert now. */
+    open: (row: AlertListAutoResolveRow, start: "list" | "triage" = "list") => {
       drawer.value = {
         open: true,
         alert: {
@@ -98,6 +78,7 @@ export function useAlertListAutoResolve(
           unsupported: unsupported(row),
         },
         canAct: !locked(row),
+        start,
       };
     },
     setOpen: (open: boolean) => {

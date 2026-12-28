@@ -193,21 +193,14 @@ describe("IncidentServiceMapTab", () => {
   });
 
   describe("an incident with no service", () => {
-    const mountNoService = (group_values?: Record<string, string>) =>
-      mountTab({ incident: incident({ group_values }) });
-
     it.each([undefined, {}, { alert_id: "a1" }, { service: "" }])(
-      "says it cannot be placed on the graph, with no list, no link and no map, for %j",
+      "still mounts the map, asking about the incident itself, for %j",
       (group_values) => {
-        mountNoService(group_values as never);
+        mountTab({ incident: incident({ group_values }) });
 
-        expect(wrapper.get('[data-test="incident-service-map-no-service"]').text()).toBe(
-          "This incident has no service, so it cannot be placed on the service graph.",
-        );
-        expect(wrapper.find('[data-test="incident-map-not-on-graph"]').exists()).toBe(false);
-        expect(wrapper.find("button").exists()).toBe(false);
-        expect(map().exists()).toBe(false);
-        expect(wrapper.find('[data-test="incident-service-map"]').exists()).toBe(false);
+        expect(wrapper.find('[data-test="incident-service-map-no-service"]').exists()).toBe(false);
+        expect(wrapper.find('[data-test="incident-service-map"]').exists()).toBe(true);
+        expect(map().props("subject")).toMatchObject({ incident: { id: "inc" }, around: [] });
       },
     );
   });

@@ -8,8 +8,10 @@ test.describe('Regression: Scroll Retention on Logs page (#9044)', () => {
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
-    await navigateToBase(page);
     pm = new PageManager(page);
+    // Alpha has auto-run on, and its extra search re-renders the rows after the test has scrolled them.
+    await pm.logsPage.setAutoRunBeforeLoad(false);
+    await navigateToBase(page);
 
     await page.goto(`${logData.logsUrl}?org_identifier=${process.env['ORGNAME']}`);
     await page.waitForLoadState('domcontentloaded');
@@ -22,6 +24,7 @@ test.describe('Regression: Scroll Retention on Logs page (#9044)', () => {
     await page.waitForTimeout(500);
     await pm.logsPage.selectRunQuery();
     await pm.logsPage.waitForResultsLoaded();
+    await pm.logsPage.expectNoQueryInFlight(60000);
 
     testLogger.info('Scroll retention test setup completed');
   });

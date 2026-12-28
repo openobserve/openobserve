@@ -1729,11 +1729,7 @@ async fn gather_incident(
 /// The alerts of an incident, each once.
 #[cfg(feature = "enterprise")]
 async fn incident_alert_ids(incident_id: &str) -> Result<Vec<String>, AckError> {
-    let mut ids: Vec<String> = infra::table::alert_incidents::get_incident_alerts(incident_id)
-        .await?
-        .into_iter()
-        .map(|a| a.alert_id)
-        .collect();
+    let mut ids = infra::table::alert_incidents::incident_alert_ids(incident_id).await?;
     ids.sort();
     ids.dedup();
     Ok(ids)

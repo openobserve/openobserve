@@ -152,16 +152,16 @@ export default class DashboardPointExplorerPage {
     await this.rightClickBarIn(SEL.viewPanelChart, "View Panel", expectedItem);
   }
 
-  /** Page position of the largest drawn bar in the scope's chart, once ECharts has a shape under it. */
-  async barCentreIn(scopeSelector) {
-    return this.panelActions._withLiveCharts(scopeSelector, (findCharts, { scopeSel }) => {
+  /** Page position of the largest drawn bar in the scope's chart (of `seriesName` when given), once ECharts has a shape under it. */
+  async barCentreIn(scopeSelector, seriesName = null) {
+    return this.panelActions._withLiveCharts(scopeSelector, (findCharts, { scopeSel, seriesName }) => {
       const found = findCharts(scopeSel);
       if (found.length !== 1) return { error: `${found.length} charts in scope` };
       const { chart } = found[0];
       const model = chart.getModel();
       let best = null;
       model.eachSeries((series) => {
-        if (series.subType !== "bar") return;
+        if (series.subType !== "bar" || (seriesName !== null && series.name !== seriesName)) return;
         const data = series.getData();
         for (let i = 0; i < data.count(); i++) {
           const rect = data.getItemLayout(i);
@@ -178,7 +178,24 @@ export default class DashboardPointExplorerPage {
       if (!chart.getZr().findHover(best.x, best.y)?.target) return { error: "bar not painted yet" };
       const rect = chart.getDom().getBoundingClientRect();
       return { x: rect.left + best.x, y: rect.top + best.y };
-    });
+    }, { seriesName });
+  }
+
+  /** Left-click the bar of one named series in a dashboard panel, which opens the panel's drilldown menu. */
+  async clickBarOfSeries(title, seriesName) {
+    const scope = this.panelActions.panelChartScope(title);
+    let point = null;
+    await expect
+      .poll(
+        async () => {
+          point = await this.barCentreIn(scope, seriesName);
+          return point.error ?? "ready";
+        },
+        { timeout: 30000, message: `no clickable bar for series "${seriesName}" in panel "${title}"` },
+      )
+      .toBe("ready");
+    await this.page.mouse.move(point.x, point.y);
+    await this.page.mouse.click(point.x, point.y);
   }
 
   /** Right-click the centre of one drawn bar in the scope's chart, read from the live ECharts layout. */

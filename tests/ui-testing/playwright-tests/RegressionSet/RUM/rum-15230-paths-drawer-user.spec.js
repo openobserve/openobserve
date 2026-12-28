@@ -28,11 +28,15 @@ test.describe('Product Analytics Paths sessions drawer shows the user (#15230)',
   test.describe.configure({ mode: 'parallel' });
   test.use({ timezoneId: 'UTC' });
   let seed = null;
+  // An absolute window around the seed: a 7d preset over the shared Cloud _rumdata outlasts the 30 s load wait.
+  let range = null;
 
   test.beforeAll(async ({ browser }) => {
     const page = await browser.newPage();
     try {
-      seed = await seedBuilt(page, buildDrawerUsersSeed(runAppId('pa-15230'), Date.now()));
+      const now = Date.now();
+      seed = await seedBuilt(page, buildDrawerUsersSeed(runAppId('pa-15230'), now), { nowMs: now });
+      range = { from: (now - 5 * HOUR_MS) * 1000, to: now * 1000 };
     } finally {
       await page.close();
     }
@@ -46,7 +50,7 @@ test.describe('Product Analytics Paths sessions drawer shows the user (#15230)',
     tag: TAGS,
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('paths', { app: seed.appId, period: '7d', anchor: encodeDef(['p', '/web/a']), inc: 'pages' });
+    await pa.goto('paths', { app: seed.appId, ...range, anchor: encodeDef(['p', '/web/a']), inc: 'pages' });
     await pa.expectFlowRendered();
     await pa.clickPathsBand('/web/a', '/web/b', 1, MAX_DEPTH);
     await expect(pa.branchDrawer).toBeVisible({ timeout: 30000 });
@@ -60,7 +64,7 @@ test.describe('Product Analytics Paths sessions drawer shows the user (#15230)',
     tag: TAGS,
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('funnels', { app: seed.appId, period: '7d', funnel: funnelParam([['p', '/web/a'], ['p', '/web/c']]) });
+    await pa.goto('funnels', { app: seed.appId, ...range, funnel: funnelParam([['p', '/web/a'], ['p', '/web/c']]) });
     await pa.expectFunnelCounts([seed.sessions, 0]);
     await pa.openDropoff(0);
     await pa.openDroppedSessionsPaths();

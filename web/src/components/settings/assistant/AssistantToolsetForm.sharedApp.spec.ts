@@ -234,6 +234,25 @@ describe("AssistantToolsetForm with a shared OAuth app", () => {
     expect(w.find('[data-test="ai-toolset-oauth-redirect-uri"]').exists()).toBe(true);
   });
 
+  it.each([true, false])(
+    "disconnects a sign-in whose shared app was removed, own apps allowed: %s",
+    async (allowOwn) => {
+      available(allowOwn, []);
+      vi.mocked(aiToolsets.get).mockResolvedValue({
+        data: {
+          ...SHARED_TOOLSET,
+          status: { state: "failing", since: 1, connection: "app_changed" },
+        },
+      } as never);
+      vi.mocked(aiToolsets.oauthDisconnect).mockResolvedValue({ data: {} } as never);
+      const w = (wrapper = await mountForm({ editId: "ts_1" }));
+      expect(w.find('[data-test="ai-toolset-oauth-not-connected"]').exists()).toBe(true);
+      await w.find('[data-test="ai-toolset-oauth-disconnect"]').trigger("click");
+      await settle();
+      expect(aiToolsets.oauthDisconnect).toHaveBeenCalledWith("acme", "ts_1");
+    },
+  );
+
   it("shows the backend's override_disabled refusal in words", async () => {
     vi.mocked(aiToolsets.create).mockRejectedValue({
       response: { status: 400, data: { code: "override_disabled" } },

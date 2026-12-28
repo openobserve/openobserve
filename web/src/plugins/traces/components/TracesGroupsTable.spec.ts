@@ -134,7 +134,7 @@ const mountTable = async (props: Record<string, unknown> = {}) => {
         OSparkline: { name: "OSparkline", props: ["points"], template: "<i />" },
         QueryErrorState: {
           name: "QueryErrorState",
-          props: ["errorMsg", "errorCode", "errorDetail"],
+          props: ["errorMsg", "errorCode", "errorDetail", "filter"],
           template: "<div />",
         },
       },
@@ -282,6 +282,7 @@ describe("TracesGroupsTable", () => {
     expect(errorState.props("errorMsg")).toBe("Search SQL execute error");
     expect(errorState.props("errorCode")).toBe(20008);
     expect(errorState.props("errorDetail")).toBe("bad column");
+    expect(errorState.props("filter")).toBe("duration > 10");
     expect(mockSearch).toHaveBeenCalledTimes(1);
   });
 

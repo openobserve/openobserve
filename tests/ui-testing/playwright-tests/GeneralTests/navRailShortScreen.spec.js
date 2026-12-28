@@ -2,6 +2,7 @@
 
 const { test, expect } = require('../utils/enhanced-baseFixtures.js');
 const { NavRailPage } = require('../../pages/generalPages/navRailPage.js');
+const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 
 const SHORT = [
   [1000, 600],
@@ -28,6 +29,8 @@ test.describe('nav rail on short screens', () => {
         expect(s.contentScrollTop).toBe(0);
         expect(s.maxScrollTop).toBeGreaterThan(0);
         expect(s.scrollTop).toBeGreaterThan(0);
+        // Cloud adds config-driven tiles after first paint, so only there can the rail still be scrolling the active tile into view.
+        if (isCloudEnvironment()) await expect.poll(() => rail.isClearOfFade(rail.tile(link)), { message: `${link} tile must sit clear of the fade` }).toBe(true);
         expect(await rail.isClearOfFade(rail.tile(link))).toBe(true);
       });
     }

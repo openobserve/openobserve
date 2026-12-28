@@ -110,6 +110,9 @@ pub const METRICS_HASH_EXCLUDED_LABELS: &[&str] = &[
     crate::INDEX_FIELD_NAME_FOR_ALL,
 ];
 
+/// Hashed labels a metric cannot lose: its name, and the ones a distribution's series hang on.
+pub const METRICS_STRUCTURAL_LABELS: &[&str] = &[NAME_LABEL, BUCKET_LABEL, QUANTILE_LABEL];
+
 /// The stream that holds `metric`'s exemplars.
 pub fn exemplars_stream_name(metric: &str) -> String {
     format!("{metric}{EXEMPLARS_STREAM_SUFFIX}")

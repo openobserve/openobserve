@@ -4,11 +4,8 @@
  * Proves the full RUM pipeline using the REAL browser SDK (not synthetic POSTs):
  *   1. Create / read a RUM token from the token API (mirrors the Ingestion UI).
  *   2. Serve the committed `fixtures/rum/cdn-sample` app, templated with that
- *      token, loading the CDN bundles from browsersdk.openobserve.ai. Version
- *      resolution is BEST-EFFORT (utils/rum-sdk-version.js): candidates are
- *      probed against the CDN and anything unavailable falls back to the
- *      version pinned in the committed sample HTML — a CDN publishing gap
- *      must never fail this suite.
+ *      token, loading the CDN bundles from browsersdk.openobserve.ai.
+ *      The version is the sample's pin unless utils/rum-sdk-version.js picks another.
  *   3. Load it in a real browser, drive deterministic interactions, and let the
  *      SDK emit genuine beacons.
  *   4. Verify data flow in THREE layers:
@@ -44,7 +41,7 @@ const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 const { startFixtureServer } = require('../../fixtures/rum/serve.js');
 const { getOrCreateRumToken } = require('../utils/rum-token-api.js');
-const { resolveCdnSdkVersion } = require('../utils/rum-sdk-version.js');
+const { resolveCdnSdkVersion, recordTestedCdnSdk } = require('../utils/rum-sdk-version.js');
 const { waitForStreamRows } = require('../utils/rum-stream-verify.js');
 const {
   driveRumSampleInteractions,
@@ -98,6 +95,8 @@ test.describe('RUM CDN Data Flow', () => {
     const page = await browser.newPage();
     rumToken = await getOrCreateRumToken(page);
     sdkVersion = await resolveCdnSdkVersion(page);
+    // Reset here so a retry never keeps an earlier attempt's "verified".
+    recordTestedCdnSdk(sdkVersion, false);
     await page.close();
     expect(rumToken, 'RUM token should be available').toBeTruthy();
 
@@ -294,6 +293,7 @@ test.describe('RUM CDN Data Flow', () => {
 
     expect(hits.length, `_sessionreplay should contain segments for session ${sessionId}`)
       .toBeGreaterThan(0);
+    recordTestedCdnSdk(sdkVersion, true);
   });
 
   // ==========================================================================

@@ -15,11 +15,7 @@
 
 //! Cuts time-ordered row queries (`PartitionMode::ByTime`) into partitions, on the row cache grid.
 
-use config::{
-    get_config,
-    meta::{search::RawStreams, sql::OrderBy},
-    utils::time::{now_micros, second_micros},
-};
+use config::{get_config, meta::sql::OrderBy, utils::time::now_micros};
 
 use crate::{
     cache::rows::RowsCacheKey, input::SearchInput, partition::sql_context::PartitionSqlContext,
@@ -78,14 +74,13 @@ pub(crate) async fn time_ordered_partitions(
     trace_id: &str,
     ctx: &PartitionSqlContext,
     planned: Option<&SearchInput>,
-    raw_streams: &RawStreams,
     step: i64,
 ) -> (Vec<RowsPartition>, Option<RowsCacheKey>) {
     let (window, order) = (ctx.sql.time_range, ctx.sql_order_by);
     let lookup = match planned {
         Some(planned) => {
             let is_descending = order == OrderBy::Desc;
-            RowsCacheKey::lookup(&ctx.sql, is_descending, planned, raw_streams, step).await
+            RowsCacheKey::lookup(&ctx.sql, is_descending, planned, step).await
         }
         None => None,
     };
@@ -94,9 +89,7 @@ pub(crate) async fn time_ordered_partitions(
     };
 
     // Ingestion takes rows this far in the past, and a cached cell must not miss them.
-    let limit = &get_config().limit;
-    let settle = second_micros(limit.cache_delay_secs).max(limit.ingest_allowed_upto_micro);
-    let cacheable_before = now_micros() - settle;
+    let cacheable_before = now_micros() - crate::cache::settle_micros();
     let parts = row_partitions(window, step, order, Some((&cached, cacheable_before)));
     let hits = parts
         .iter()

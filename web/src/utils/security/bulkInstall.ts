@@ -11,6 +11,7 @@ import { raw, type I18nText } from "@/types/i18n";
 
 import { blockedReason } from "./compileText";
 import { buildDetectionAlert } from "./detection";
+import type { DetectionSaveStep } from "./detectionFolder";
 
 export interface BulkTarget {
   rule: CatalogRule;
@@ -59,8 +60,15 @@ export interface BulkDeps {
   create: (payload: Record<string, any>, folderId: string) => Promise<void>;
   /** Names already taken in the org; a detection never reuses one. */
   takenNames: Set<string>;
-  failureReason: (error: unknown) => I18nText;
-  messages: { duplicate: (name: string) => I18nText; correlationBlocked: I18nText };
+  failureReason: (error: unknown, step: DetectionSaveStep) => I18nText;
+  /** Whether the stream is a Security source; a rule needing new columns elsewhere fails early. */
+  isSource?: (stream: string) => Promise<boolean>;
+  messages: {
+    duplicate: (name: string) => I18nText;
+    correlationBlocked: I18nText;
+    /** For a rule whose unseen columns cannot be added because its stream is not a source. */
+    notSource: (stream: string, fields: string) => I18nText;
+  };
   concurrency?: number;
 }
 
@@ -77,6 +85,7 @@ async function installOne(
     stream: target.stream,
     name: "",
   };
+  let step: DetectionSaveStep = "create";
   try {
     const schema = await schemaOf(target.stream);
     const res = await deps.compile({
@@ -122,23 +131,38 @@ async function installOne(
     if (deps.takenNames.has(name)) {
       return { ...base, name, status: "skipped", reason: deps.messages.duplicate(name) };
     }
-    deps.takenNames.add(name);
     const unseen = compiled.unseenFields ?? [];
-    if (unseen.length && deps.addColumns) await deps.addColumns(target.stream, unseen);
-    const failure = await deps.validate(payload.query_condition.sql);
-    if (failure) {
-      deps.takenNames.delete(name);
-      return { ...base, name, status: "failed", reason: raw(failure) };
+    // The server adds columns only to a Security source, so the refusal is known before any call.
+    if (unseen.length && deps.isSource && !(await deps.isSource(target.stream))) {
+      const fields = unseen.map((f) => f.name).join(", ");
+      return {
+        ...base,
+        name,
+        status: "failed",
+        reason: deps.messages.notSource(target.stream, fields),
+      };
     }
+    deps.takenNames.add(name);
     try {
+      if (unseen.length && deps.addColumns) {
+        step = "columns";
+        await deps.addColumns(target.stream, unseen);
+        step = "create";
+      }
+      const failure = await deps.validate(payload.query_condition.sql);
+      if (failure) {
+        deps.takenNames.delete(name);
+        return { ...base, name, status: "failed", reason: raw(failure) };
+      }
       await deps.create(payload, settings.folderId);
     } catch (e) {
+      // Nothing was created, so another target in the batch may still take the name.
       deps.takenNames.delete(name);
       throw e;
     }
     return { ...base, name, status: "installed", reason: raw("") };
   } catch (e) {
-    return { ...base, status: "failed", reason: deps.failureReason(e) };
+    return { ...base, status: "failed", reason: deps.failureReason(e, step) };
   }
 }
 

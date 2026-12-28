@@ -1355,6 +1355,7 @@ async fn count_series(org_id: &str, metric: &str, (start, end): (i64, i64)) -> u
 mod tests {
     use std::collections::BTreeMap;
 
+    use CheckState::*;
     use config::{
         meta::alerts::{
             AggFunction, Aggregation, Condition, Operator, QueryType, TriggerEvalResults,
@@ -1532,7 +1533,6 @@ mod tests {
             .map(|(i, n)| (T0 + i as i64 * step, count(*n, 1.0)))
             .collect();
         let resp = run(&alert, results).await;
-        use CheckState::*;
         let held = Some(HeldBy::NotifyAtMostEvery);
         assert_eq!(
             states(&resp),
@@ -1628,7 +1628,6 @@ mod tests {
             ),
         ];
         let resp = run(&alert, results).await;
-        use CheckState::*;
         assert_eq!(
             states(&resp),
             vec![
@@ -1683,7 +1682,6 @@ mod tests {
         times.insert(2, T0 + 2 * step);
         let deadline = tokio::time::Instant::now() + DEADLINE;
         let resp = evaluate(&alert, false, times, false, &Fixed(results), deadline).await;
-        use CheckState::*;
         assert_eq!(
             states(&resp),
             vec![

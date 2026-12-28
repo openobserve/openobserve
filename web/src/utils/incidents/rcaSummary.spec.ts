@@ -24,7 +24,6 @@ import {
   rcaEvidenceNumbers,
   rcaEvidenceStep,
   rcaEvidenceTitle,
-  rcaHypothesisGroupTitle,
   rcaHypothesisStatusLabel,
   rcaStatusHistoryLine,
   rcaUtcRange,
@@ -101,13 +100,6 @@ describe("rcaSummary helpers", () => {
           group.items.map((h) => h.status),
         ),
       ).toEqual(["root_cause", "contributing", "blocked", "ruled_out"]);
-    });
-
-    it("group titles follow the redesign; the open group reads Being tested while live", () => {
-      expect(rcaHypothesisGroupTitle("explains", false)).toBe("Explains the incident");
-      expect(rcaHypothesisGroupTitle("open", false)).toBe("Not confirmed");
-      expect(rcaHypothesisGroupTitle("open", true)).toBe("Being tested");
-      expect(rcaHypothesisGroupTitle("out", false)).toBe("Ruled out");
     });
   });
 

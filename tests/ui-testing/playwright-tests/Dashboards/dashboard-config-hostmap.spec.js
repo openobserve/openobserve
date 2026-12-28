@@ -12,6 +12,7 @@ import {
   reopenPanelConfig,
 } from "./utils/configPanelHelpers.js";
 const testLogger = require("../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 
 const CELL_COUNT = HOSTMAP_HOSTS.length;
 // Natural order puts hm-host-2 before hm-host-10, where a plain string sort would not.
@@ -28,6 +29,14 @@ const SCALE_COOL_FILL = "rgb(0, 128, 0)";
 
 test.describe.configure({ mode: "parallel" });
 
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
+
 test.describe("ConfigPanel — Host Map", () => {
   test.beforeEach(async ({ page }) => {
     await navigateToBase(page);
@@ -37,7 +46,7 @@ test.describe("ConfigPanel — Host Map", () => {
     const pm = new PageManager(page);
     const configs = pm.dashboardPanelConfigs;
     const actions = pm.dashboardPanelActions;
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupHostmapPanelWithConfig(page, pm, dashboardName);
     await actions.waitForChartToRender();
@@ -80,7 +89,7 @@ test.describe("ConfigPanel — Host Map", () => {
     const pm = new PageManager(page);
     const configs = pm.dashboardPanelConfigs;
     const actions = pm.dashboardPanelActions;
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupHostmapPanelWithConfig(page, pm, dashboardName);
     await actions.waitForChartToRender();
@@ -108,7 +117,7 @@ test.describe("ConfigPanel — Host Map", () => {
     const pm = new PageManager(page);
     const configs = pm.dashboardPanelConfigs;
     const actions = pm.dashboardPanelActions;
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupHostmapPanelWithConfig(page, pm, dashboardName);
     await actions.waitForChartToRender();
@@ -156,7 +165,7 @@ test.describe("ConfigPanel — Host Map", () => {
   test("Breakdown takes at most two group levels", { tag: ["@dashboards", "@hostmapConfig", "@P1"] }, async ({ page }) => {
     const pm = new PageManager(page);
     const actions = pm.dashboardPanelActions;
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupHostmapPanelWithConfig(page, pm, dashboardName);
     // The same field is checked on both sides, so only the second level filling Breakdown can disable it.

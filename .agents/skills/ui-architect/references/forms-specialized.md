@@ -1,6 +1,6 @@
 # Forms — Container, Validation & Specialized Inputs
 
-The `OForm` container + `useOForm` composable own field registration, validation timing, and submit; each specialized control ships as a headless `OX.vue` (bind `v-model` yourself) and a form-bound `OFormX.vue` wrapper (reads/writes the field by `name`, renders label/error/required for you).
+The `OForm` container + `useOForm` composable own field registration, validation timing, and submit; each specialized control ships as a headless `OX.vue` (bind `v-model` yourself) and a form-bound `OFormX.vue` wrapper (reads/writes the field by `name`, renders label/error/required for you). `ORange` and `OSlider` ship headless only.
 
 ## Table of contents
 
@@ -421,7 +421,7 @@ Both are numeric track controls with identical `min`/`max`/`step` semantics — 
 
 **Import:** `@/lib/forms/Range/ORange.vue`
 **Use when:** Selecting a numeric span (a low/high pair) with two draggable thumbs.
-**Don't use for:** A single value — use `OSlider`. Inside an `OForm`, use `OFormRange`.
+**Don't use for:** A single value — use `OSlider`.
 **Key props:** `modelValue` (`{ min: number; max: number }`), `min` (`number`, default 0), `max` (`number`, default 100), `step` (`number`, default 1), `size` (`"sm" | "md" | "lg"`, default `"md"`), `showValue` (`boolean`, default `false`), `formatValue` (`(value: number) => string`), `disabled` (`boolean`, default `false`), `required` (`boolean`), `vertical` (`boolean`, default `false`), `reverse` (`boolean`, default `false`), `labelAlways` (`boolean`, default `false` — always show value next to each thumb), `markers` (`boolean`, default `false` — tick marks), `markerLabels` (`{ value: number; label: string }[]`), `label`, `helpText`, `errorMessage`, `error` (`boolean`), `id`, `name`.
 **Slots:** `label`, `tooltip`.
 **Emits:** `update:modelValue` (`RangeValue`), `change` (`RangeValue`), `blur`, `focus`.
@@ -438,25 +438,13 @@ Both are numeric track controls with identical `min`/`max`/`step` semantics — 
 />
 ```
 
-**Family:** Headless sibling `ORange`; form-bound wrapper `OFormRange`. Single-value counterpart: `OSlider`.
-
-### OFormRange
-
-**Import:** `@/lib/forms/Range/OFormRange.vue`
-**Use when:** A dual-thumb range field inside `<OForm>`.
-**Key props:** `name` (`string`, required) plus every `ORange` prop except `modelValue`.
-**Slots:** `label`. **Emits:** none.
-**Example:**
-
-```vue
-<OFormRange name="scoreRange" :min="0" :max="100" label="Score range" />
-```
+**Family:** Single-value counterpart: `OSlider`.
 
 ### OSlider
 
 **Import:** `@/lib/forms/Slider/OSlider.vue`
 **Use when:** Selecting a single numeric value on a track (one thumb).
-**Don't use for:** A low/high span — use `ORange`. Inside an `OForm`, use `OFormSlider`.
+**Don't use for:** A low/high span — use `ORange`.
 **Key props:** `modelValue` (`number`), `min` (`number`, default 0), `max` (`number`, default 100), `step` (`number`, default 1), `size` (`"sm" | "md" | "lg"`, default `"md"`), `showValue` (`boolean`, default `false`), `formatValue` (`(value: number) => string`), `disabled` (`boolean`, default `false`), `required` (`boolean`), `label`, `helpText`, `errorMessage`, `error` (`boolean`), `id`, `name`.
 **Slots:** `label`, `tooltip`.
 **Emits:** `update:modelValue` (number), `change` (number), `blur`, `focus`.
@@ -473,25 +461,7 @@ Both are numeric track controls with identical `min`/`max`/`step` semantics — 
 />
 ```
 
-**Family:** Headless sibling `OSlider`; form-bound wrapper `OFormSlider`. Dual-thumb counterpart: `ORange`.
-
-### OFormSlider
-
-**Import:** `@/lib/forms/Slider/OFormSlider.vue`
-**Use when:** A single-value slider field inside `<OForm>`.
-**Key props:** `name` (`string`, required) plus every `OSlider` prop except `modelValue`.
-**Slots:** `label`. **Emits:** none.
-**Example:**
-
-```vue
-<OFormSlider
-  name="threshold"
-  :min="0"
-  :max="100"
-  show-value
-  label="Threshold"
-/>
-```
+**Family:** Dual-thumb counterpart: `ORange`.
 
 ---
 

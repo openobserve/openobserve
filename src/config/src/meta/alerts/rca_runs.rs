@@ -186,6 +186,55 @@ string_enum! {
     }
 }
 
+string_enum! {
+    /// Class of a failed run's error, read from its code and details.
+    RunFailure {
+        ProviderOutOfCredit => "provider_out_of_credit",
+        ProviderUnavailable => "provider_unavailable",
+        TimedOut => "timed_out",
+        Interrupted => "interrupted",
+        Other => "other",
+    }
+}
+
+impl RunFailure {
+    /// Provider text reaches us only inside `details` ("turn: provider_error: <message>").
+    pub fn classify(code: &str, details: Option<&str>) -> Self {
+        const OUT_OF_CREDIT: [&str; 5] = [
+            "insufficient balance",
+            "insufficient_quota",
+            "credit balance",
+            "billing",
+            "out of credit",
+        ];
+        const UNAVAILABLE: [&str; 2] = ["unavailable", "overloaded"];
+        const STATUS: [&str; 4] = ["502", "503", "504", "529"];
+        // Codes are core's `rca_runs::ERROR_*` values; config cannot import core. Only the agent
+        // codes blame the provider, so a timeout keeping a stale turn error stays a timeout.
+        let provider = details
+            .and_then(|d| d.split_once("provider_error:"))
+            .map_or(String::new(), |(_, text)| text.to_ascii_lowercase());
+        // The turn writes `turn: <code>[: <message>]`; its own code is matched whole.
+        let turn_code = details
+            .and_then(|d| d.strip_prefix("turn: "))
+            .map(|rest| rest.split_once(':').map_or(rest, |(code, _)| code).trim());
+        let credit = OUT_OF_CREDIT.iter().any(|p| provider.contains(p));
+        let busy = turn_code == Some("agent_unavailable")
+            || UNAVAILABLE.iter().any(|p| provider.contains(p))
+            || provider
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|token| STATUS.contains(&token));
+        match code {
+            "timeout" => Self::TimedOut,
+            "interrupted" => Self::Interrupted,
+            "agent_error" | "agent_unavailable" if credit => Self::ProviderOutOfCredit,
+            "agent_unavailable" => Self::ProviderUnavailable,
+            "agent_error" if busy => Self::ProviderUnavailable,
+            _ => Self::Other,
+        }
+    }
+}
+
 /// `rca_runs.error` of a `failed` run.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ToSchema)]
 pub struct RunError {
@@ -253,6 +302,12 @@ pub struct RunSummaryFields {
     /// Who cancelled the latest run (display only).
     pub cancelled_by: Option<String>,
     pub previous: Option<PreviousResult>,
+    /// Why a failed run stopped, so the UI never shows raw provider text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<RunFailure>,
+    /// When the run reached a terminal state, µs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
 }
 
 impl Default for RunSummaryFields {
@@ -270,6 +325,8 @@ impl Default for RunSummaryFields {
             deadline_at: None,
             cancelled_by: None,
             previous: None,
+            failure: None,
+            ended_at: None,
         }
     }
 }

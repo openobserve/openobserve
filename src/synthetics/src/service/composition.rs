@@ -914,6 +914,8 @@ pub(crate) mod tests {
             schema.create_table_from_entity(infra::table::entity::synthetics_refs::Entity),
             schema.create_table_from_entity(infra::table::entity::synthetics_variables::Entity),
             schema.create_table_from_entity(infra::table::entity::synthetics_environments::Entity),
+            // An enterprise build drops the check's ref records in the save transaction.
+            schema.create_table_from_entity(infra::table::entity::secret_ref_validations::Entity),
         ] {
             db.execute(backend.build(&statement)).await.unwrap();
         }

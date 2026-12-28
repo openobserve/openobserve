@@ -528,7 +528,7 @@ export class AlertFormSectionsPage {
     }
 
     async openCommandPaletteWithShortcut() {
-        await this.page.keyboard.press('Control+k');
+        await this.page.keyboard.press('ControlOrMeta+k');
         await expect(this.page.locator(this.l.commandPalette)).toBeVisible({ timeout: 10000 });
     }
 

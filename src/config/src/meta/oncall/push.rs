@@ -556,6 +556,8 @@ mod tests {
     /// A6-R3, A8-R2: counts per device, stale ones included, and the earliest sign-out.
     #[test]
     fn test_push_summary_table() {
+        type Rows = Vec<(PushDevice, Option<i64>)>;
+
         let day = 24 * 60 * 60 * 1_000_000;
         let now = 100 * day;
         let quiet = PushDevice {
@@ -578,7 +580,6 @@ mod tests {
             stale,
             signs_out_at,
         };
-        type Rows = Vec<(PushDevice, Option<i64>)>;
         let cases: &[(&str, Rows, PushSummary)] = &[
             ("no devices", vec![], summary(0, 0, 0, 0, 0, None)),
             (

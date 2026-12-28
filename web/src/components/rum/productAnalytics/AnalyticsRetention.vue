@@ -26,7 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OCard v-else variant="outlined" class="rounded-surface flex flex-col">
       <div class="border-border-default flex flex-wrap items-center gap-2 border-b px-4 py-2">
         <span
-          class="flex min-w-0 flex-1 flex-wrap items-center gap-2"
+          class="flex min-w-0 flex-1 flex-wrap items-center gap-2 max-lg:basis-full @max-4xl/page:basis-full"
           data-test="rum-analytics-retention-identity"
         >
           <OTag

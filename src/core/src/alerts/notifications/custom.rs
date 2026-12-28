@@ -134,6 +134,8 @@ pub(crate) fn apply_custom_template_plain(
             v.to_string()
         }
     };
+    let (masked, secret_values) = mask_secret_metadata(tpl, ctx, is_email);
+    let tpl = masked.as_str();
     // D20: only an anomaly send owns `{chart_url}`; another kind keeps the literal token.
     let charted;
     let tpl = if ctx.kind == NotificationKind::Anomaly {
@@ -192,9 +194,8 @@ pub(crate) fn apply_custom_template_plain(
         )
         .replace("{recovery_reason}", &esc(&ctx.recovery_reason))
         // Feature 2 (PT-4 / PT-9). Scope is DESTINATION TEMPLATES ONLY (D25):
-        // incident notifications build custom JSON and workflows carry
-        // hard-coded metadata; neither is wired here in v1. Unset priority and
-        // empty tags render as "" rather than "P0"/"null", so a template that
+        // incident notifications build custom JSON and are not wired here in v1.
+        // Unset priority and empty tags render as "" rather than "P0"/"null", so a template that
         // interpolates them unconditionally still produces clean output.
         .replace("{alert_priority}", &esc(&ctx.alert_priority))
         .replace("{alert_tags}", &esc(&ctx.alert_tags))
@@ -360,7 +361,9 @@ pub(crate) fn apply_custom_template_plain(
     // Substitute endpoint metadata variables (e.g., credential_assignmentGroup,
     // credential_priority)
     for (key, value) in ctx.metadata.iter() {
-        resp = resp.replace(&format!("{{{}}}", key), value);
+        if !ctx.secret_metadata.contains(key) {
+            resp = resp.replace(&format!("{{{}}}", key), value);
+        }
     }
 
     // ── Group variables, LAST (M-4) ─────────────────────────────────────────
@@ -378,7 +381,7 @@ pub(crate) fn apply_custom_template_plain(
         }
     }
 
-    resp
+    unmask_secret_metadata(resp, &secret_values)
 }
 
 /// Stringify one row value exactly the way `get_row_column_map` always has.
@@ -614,6 +617,41 @@ impl VarValue<'_> {
             }
         }
     }
+}
+
+/// `tpl` with its own `{key}` placeholders of store-filled metadata swapped for random markers
+/// first, so an inserted `{key}` stays literal; the pairs give each marker's (escaped) value.
+fn mask_secret_metadata(
+    tpl: &str,
+    ctx: &NotificationContext,
+    is_email: bool,
+) -> (String, Vec<(String, String)>) {
+    let json = !is_email && looks_like_json(tpl);
+    let mut masked = tpl.to_string();
+    let mut filled = Vec::new();
+    for (key, value) in &ctx.metadata {
+        let placeholder = format!("{{{key}}}");
+        if !ctx.secret_metadata.contains(key) || !masked.contains(&placeholder) {
+            continue;
+        }
+        let value = if json {
+            json_string_contents(value)
+        } else {
+            value.clone()
+        };
+        let marker = format!("o2secret{}", config::ider::random_uuid().replace('-', ""));
+        masked = masked.replace(&placeholder, &marker);
+        filled.push((marker, value));
+    }
+    (masked, filled)
+}
+
+/// Puts the store values in last, so no later pass re-scans a value for template variables.
+fn unmask_secret_metadata(mut text: String, filled: &[(String, String)]) -> String {
+    for (marker, value) in filled {
+        text = text.replace(marker, value);
+    }
+    text
 }
 
 /// format_variable_value leaves some control characters raw, which breaks a JSON body.
@@ -977,6 +1015,60 @@ mod golden {
         let out =
             apply_custom_template(r#"{"ch":"{channel}","env":"{env}"}"#, &fixture_ctx(), false);
         assert_eq!(out, GOLDEN_META);
+    }
+
+    #[test]
+    fn a_store_value_is_escaped_in_json_and_plain_metadata_keeps_its_raw_insert() {
+        let mut ctx = fixture_ctx();
+        ctx.metadata = vec![
+            ("routing_key".into(), "pd\"key-1234".into()),
+            ("team".into(), r#"{"lead":"ann"}"#.into()),
+        ];
+        ctx.secret_metadata = vec!["routing_key".into()];
+        // Plain metadata stays raw because a template may place a JSON fragment outside quotes.
+        let tpl = r#"{"routing_key":"{routing_key}","team":{team}}"#;
+        let out = apply_custom_template(tpl, &ctx, false);
+        assert_eq!(
+            out,
+            r#"{"routing_key":"pd\"key-1234","team":{"lead":"ann"}}"#
+        );
+        serde_json::from_str::<Value>(&out).expect("valid JSON");
+        let text = apply_custom_template("key {routing_key}", &ctx, false);
+        assert_eq!(
+            text, "key pd\"key-1234",
+            "a text body gets the value as written"
+        );
+    }
+
+    #[test]
+    fn an_inserted_placeholder_never_pulls_in_a_store_value() {
+        let mut ctx = fixture_ctx();
+        ctx.alert_name = "x {routing_key}".into();
+        ctx.row_columns = vec![("path".into(), vec!["GET /{routing_key}".into()])];
+        ctx.context_attributes = vec![("env".into(), "{routing_key}".into())];
+        ctx.metadata = vec![("routing_key".into(), "key-1234".into())];
+        ctx.secret_metadata = vec!["routing_key".into()];
+        let tpl = r#"{"k":"{routing_key}","a":"{alert_name}","p":"{path}","e":"{env}"}"#;
+        let out = apply_custom_template(tpl, &ctx, false);
+        assert_eq!(out.matches("key-1234").count(), 1, "{out}");
+        assert!(out.contains(r#""k":"key-1234""#), "{out}");
+        assert_eq!(out.matches("{routing_key}").count(), 3, "{out}");
+    }
+
+    #[test]
+    fn a_store_value_is_never_scanned_for_template_variables() {
+        let mut ctx = fixture_ctx();
+        ctx.alert_name = "cpu high".into();
+        ctx.row_columns = vec![("host".into(), vec!["web1".into()])];
+        ctx.metadata = vec![("routing_key".into(), "k-{alert_name}-{host}-{rows}".into())];
+        ctx.secret_metadata = vec!["routing_key".into()];
+        let out = apply_custom_template(r#"{"k":"{routing_key}","a":"{alert_name}"}"#, &ctx, false);
+        assert_eq!(
+            out,
+            r#"{"k":"k-{alert_name}-{host}-{rows}","a":"cpu high"}"#
+        );
+        let text = apply_custom_template("key {routing_key} for {host}", &ctx, false);
+        assert_eq!(text, "key k-{alert_name}-{host}-{rows} for web1");
     }
 
     /// Diagnostic companion to `golden_scalars`: proves JSON escaping is alive

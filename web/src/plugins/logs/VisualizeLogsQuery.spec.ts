@@ -211,7 +211,6 @@ vi.mock("@/utils/query/sqlUtils", () => {
       return selectAllPattern.test(normalizedQuery);
     }),
     // Add other functions that might be needed
-    buildSqlQuery: vi.fn(),
     getFieldsFromQuery: vi.fn(),
     extractFields: vi.fn(),
     addLabelsToSQlQuery: vi.fn(),

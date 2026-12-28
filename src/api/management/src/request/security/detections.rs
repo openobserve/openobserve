@@ -265,7 +265,7 @@ pub async fn update_detection(
     audit::mark();
     let conn = infra::db::get_orm_client_rw().await;
     match openobserve_core::alerts::alert::update(conn, &org_id, None, alert).await {
-        Ok(saved) => MetaHttpResponse::json(UpdatedDetection {
+        Ok((saved, _)) => MetaHttpResponse::json(UpdatedDetection {
             id: alert_id,
             name: saved.name,
             stream: saved.stream_name,

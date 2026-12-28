@@ -58,7 +58,7 @@ describe("bulkCopy — header and footer", () => {
   it("titles one and many alerts", () => {
     expect(titleOf(t, "no_data", 12)).toBe("Add 12 no-data alerts");
     expect(titleOf(t, "no_data", 1)).toBe("Add 1 no-data alert");
-    expect(t("insight.bulk.create")).toBe("Add alerts");
+    expect(t("insight.bulk.createCount", { count: 1 }, 1)).toBe("Add 1 alert");
   });
 
   it("states the rule and that nothing is saved before Create", () => {
@@ -210,6 +210,8 @@ describe("bulkCopy — rows and groups", () => {
     expect(firesWhenOf(t, "en-US", "no_data", ingestB)).toBe("no rows for 15 min");
     expect(firesWhenOf(t, "en-US", "no_data", j)).toBe("no spans for 15 min");
     expect(usuallyOf(t, "en-US", ingestB)).toBe("2.4K an hour");
+    const quiet = { ...ingestB, row: { ...ingestB.row, usually: 0.25 } };
+    expect(usuallyOf(t, "en-US", quiet)).toBe("0.3 an hour");
     const bursty = rows.find((r) => r.key === "a-none")!;
     expect(firesWhenOf(t, "en-US", "no_data", bursty)).toBe("no rows for 3 hours");
   });

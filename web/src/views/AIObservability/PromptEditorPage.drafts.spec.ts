@@ -362,4 +362,134 @@ describe("PromptEditorPage drafts", () => {
     expect(router.currentRoute.value.query.base_version).toBeUndefined();
     expect(form().state.values.textPayload).toBe("Edited");
   });
+
+  describe("while the saved version is loading", () => {
+    const EDIT = "/ai/prompts/prompt-a/versions/new";
+    const body = () => byTest("prompt-editor-form-body")!;
+    const saveButton = () => byTest("prompt-editor-submit-btn")!;
+    const testButton = () => byTest("prompt-editor-test-btn") as HTMLButtonElement;
+    const hold = (request: unknown) => {
+      let settle!: { resolve: (value: unknown) => void; reject: (reason: unknown) => void };
+      vi.mocked(request as () => Promise<unknown>).mockReturnValue(
+        new Promise((resolve, reject) => (settle = { resolve, reject })),
+      );
+      return settle;
+    };
+    const expectLocked = () => {
+      expect(body().hasAttribute("inert")).toBe(true);
+      expect(body().getAttribute("aria-busy")).toBe("true");
+      expect(saveButton().getAttribute("aria-disabled")).toBe("true");
+    };
+    const expectUnlocked = () => {
+      expect(body().hasAttribute("inert")).toBe(false);
+      expect(body().hasAttribute("aria-busy")).toBe(false);
+      expect(saveButton().getAttribute("aria-disabled")).not.toBe("true");
+    };
+
+    it("locks the fields and Save through both requests, then opens with the saved version", async () => {
+      const head = hold(llmPromptsService.get);
+      const version = hold(llmPromptsService.getVersion);
+      await mountEditor(EDIT);
+      expectLocked();
+      for (const field of ["prompt-editor-text", "prompt-editor-commit-message"])
+        expect(body().contains(byTest(field)!)).toBe(true);
+      for (const button of ["prompt-editor-back-btn", "prompt-editor-cancel-btn"])
+        expect(byTest(button)!.closest("[inert]")).toBeNull();
+
+      head.resolve(savedPrompt);
+      await flushPromises();
+      expect(llmPromptsService.getVersion).toHaveBeenCalledTimes(1);
+      expectLocked();
+
+      await fillValid();
+      click("prompt-editor-submit-btn");
+      await flushPromises();
+      expect(llmPromptsService.match).not.toHaveBeenCalled();
+      expect(testButton().disabled).toBe(true);
+
+      version.resolve(savedVersion);
+      await flushPromises();
+      expectUnlocked();
+      expect(testButton().disabled).toBe(false);
+      expect(form().state.values).toMatchObject({
+        name: "triage",
+        textPayload: savedVersion.payload,
+        commitMessage: "",
+      });
+      await fillField("prompt-editor-commit-message", "third");
+      click("prompt-editor-submit-btn");
+      await vi.waitFor(() => expect(llmPromptsService.createVersion).toHaveBeenCalledTimes(1));
+      expect(llmPromptsService.create).not.toHaveBeenCalled();
+    });
+
+    it("creates no new prompt when the form is submitted before the saved one loads", async () => {
+      hold(llmPromptsService.get);
+      await mountEditor(EDIT);
+      await fillValid();
+      await form().handleSubmit();
+      await flushPromises();
+      expect(llmPromptsService.match).not.toHaveBeenCalled();
+      expect(llmPromptsService.create).not.toHaveBeenCalled();
+    });
+
+    it("stays locked until the newest base version lands, whatever order they answer in", async () => {
+      const first = hold(llmPromptsService.getVersion);
+      await mountEditor(EDIT);
+      const second = hold(llmPromptsService.getVersion);
+      await router.push(`${EDIT}?base_version=1`);
+      await flushPromises();
+      expect(llmPromptsService.getVersion).toHaveBeenCalledTimes(2);
+
+      first.resolve(savedVersion);
+      await flushPromises();
+      expectLocked();
+      second.resolve({ ...savedVersion, version: 1, payload: "First body" });
+      await flushPromises();
+      expectUnlocked();
+      expect(form().state.values.textPayload).toBe("First body");
+    });
+
+    it.each([403, 404, 500])("unlocks when the prompt fails to load with %i", async (status) => {
+      const head = hold(llmPromptsService.get);
+      await mountEditor(EDIT);
+      expectLocked();
+      // The page goes back to the list on a failure, so keep it here to see that the lock opened.
+      const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+      head.reject({ response: { status, data: {} } });
+      await flushPromises();
+      expect(push).toHaveBeenCalledTimes(1);
+      expectUnlocked();
+    });
+
+    it("keeps the draft dialog usable and unlocks with the draft in the form", async () => {
+      const { chatContent: _chatContent, ...values } = promptEditorDefaults();
+      writeEditorDraft(versionScope, {
+        data: { values: { ...values, name: "triage", textPayload: "Draft body" }, messages: [] },
+      });
+      await mountEditor(EDIT);
+      expect(byTest("editor-draft-restore-dialog")!.closest("[inert]")).toBeNull();
+      expectLocked();
+      click("editor-draft-continue");
+      await flushPromises();
+      expectUnlocked();
+      expect(form().state.values.textPayload).toBe("Draft body");
+    });
+
+    it("Cancel leaves without asking", async () => {
+      hold(llmPromptsService.get);
+      await mountEditor(EDIT);
+      expectLocked();
+      click("prompt-editor-cancel-btn");
+      await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("aiPrompts"));
+      expect(byTest("editor-draft-leave-dialog")).toBeNull();
+    });
+
+    it("never locks a new prompt", async () => {
+      const { chatContent: _chatContent, ...values } = promptEditorDefaults();
+      writeEditorDraft(newScope, { data: { values: { ...values, name: "kept" }, messages: [] } });
+      await mountEditor();
+      expect(byTest("editor-draft-restore-dialog")).not.toBeNull();
+      expectUnlocked();
+    });
+  });
 });

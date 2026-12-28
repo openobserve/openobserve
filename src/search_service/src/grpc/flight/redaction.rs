@@ -24,6 +24,8 @@ use config::meta::stream::StreamType;
 use infra::errors::Error;
 
 use crate::datafusion::physical_optimizer::sdr_redact::redacted_columns;
+#[cfg(feature = "enterprise")]
+use crate::datafusion::physical_optimizer::sdr_redact::search_protection;
 
 /// What the scanning node redacts for the one stream it reads.
 #[derive(Debug, Default)]
@@ -54,8 +56,7 @@ impl ScanRedaction {
         let manager = get_pattern_manager().await.map_err(|e| {
             Error::ResourceError(format!("search-time redaction is unavailable: {e}"))
         })?;
-        let Some(protection) = manager
-            .search_protection(org_id, stream_type, stream_name)
+        let Some(protection) = search_protection(manager, org_id, stream_type, stream_name)
             .map_err(|e| Error::ResourceError(e.to_string()))?
         else {
             return Ok(Self::default());
@@ -115,7 +116,7 @@ impl ScanRedaction {
 #[cfg(all(test, feature = "enterprise"))]
 mod tests {
     use arrow_schema::{DataType, Field};
-    use config::meta::stream::PatternAssociation;
+    use config::meta::stream::{ALL_STREAM_TYPES, PatternAssociation};
     use infra::table::re_pattern::PatternEntry;
     use o2_enterprise::enterprise::re_patterns::{PATTERN_MANAGER, PatternManager};
 
@@ -123,7 +124,7 @@ mod tests {
 
     const ORG: &str = "sdr_scan_raw";
 
-    fn protect_msg() {
+    fn protect_msg(stream_type: StreamType) {
         if PATTERN_MANAGER.get().is_none() {
             let _ = PATTERN_MANAGER.set(PatternManager::empty());
         }
@@ -140,7 +141,7 @@ mod tests {
         });
         mgr.update_associations(
             ORG,
-            StreamType::Logs,
+            stream_type,
             "app",
             vec![],
             vec![PatternAssociation {
@@ -156,7 +157,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_raw_stream_is_scanned_as_unprotected() {
-        protect_msg();
+        protect_msg(StreamType::Logs);
         let schema = Schema::new(vec![Field::new("msg", DataType::Utf8, true)]);
 
         let redacted = ScanRedaction::load(ORG, StreamType::Logs, "app", &schema, false)
@@ -171,5 +172,27 @@ mod tests {
         assert!(!raw.is_protected());
         assert!(raw.udfs().is_empty());
         assert!(raw.redacted_columns().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_association_on_an_unsupported_stream_type_does_not_redact_its_scan() {
+        let schema = Schema::new(vec![Field::new("msg", DataType::Utf8, true)]);
+
+        for stream_type in ALL_STREAM_TYPES {
+            protect_msg(stream_type);
+            let scan = ScanRedaction::load(ORG, stream_type, "app", &schema, false)
+                .await
+                .unwrap();
+            assert_eq!(
+                scan.is_protected(),
+                stream_type.support_sdr(),
+                "{stream_type}"
+            );
+            assert_eq!(
+                scan.udfs().is_empty(),
+                !stream_type.support_sdr(),
+                "{stream_type}"
+            );
+        }
     }
 }

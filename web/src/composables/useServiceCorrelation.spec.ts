@@ -27,7 +27,6 @@ const {
   mockGetIdentityConfig,
   mockExtractSemanticDimensions,
   mockGenerateCorrelationQueries,
-  mockFindMatchingService,
   mockFilterDimensionsForCorrelation,
 } = vi.hoisted(() => ({
   mockGetSemanticGroups: vi.fn(),
@@ -35,7 +34,6 @@ const {
   mockGetIdentityConfig: vi.fn(),
   mockExtractSemanticDimensions: vi.fn(),
   mockGenerateCorrelationQueries: vi.fn(),
-  mockFindMatchingService: vi.fn(),
   mockFilterDimensionsForCorrelation: vi.fn(),
 }));
 
@@ -60,7 +58,6 @@ vi.mock("@/services/service_streams", () => ({
 vi.mock("@/utils/telemetryCorrelation", () => ({
   extractSemanticDimensions: mockExtractSemanticDimensions,
   generateCorrelationQueries: mockGenerateCorrelationQueries,
-  findMatchingService: mockFindMatchingService,
   filterDimensionsForCorrelation: mockFilterDimensionsForCorrelation,
 }));
 
@@ -517,24 +514,6 @@ describe("useServiceCorrelation", () => {
       const result = await findRelatedTelemetry(mockContext as any, "traces", 5, "traces");
 
       expect(result!.correlationData).toEqual(MOCK_CORRELATION_RESPONSE);
-    });
-  });
-
-  // ─── semanticGroups computed ──────────────────────────────────────────────
-
-  describe("semanticGroups computed", () => {
-    it("reflects groups for the current org after loading", async () => {
-      mockGetSemanticGroups.mockResolvedValue({ data: MOCK_GROUPS });
-      const { loadSemanticGroups, semanticGroups } = useServiceCorrelation();
-
-      await loadSemanticGroups();
-
-      expect(semanticGroups.value).toEqual(MOCK_GROUPS);
-    });
-
-    it("returns empty array when nothing has been loaded yet", () => {
-      const { semanticGroups } = useServiceCorrelation();
-      expect(semanticGroups.value).toEqual([]);
     });
   });
 

@@ -649,6 +649,22 @@ pub async fn handle_mcp_get(
         .unwrap()
 }
 
+/// Lets a cancelled or abandoned MCP read stop its search on every querier.
+#[cfg(feature = "enterprise")]
+pub fn register_search_cancel() {
+    openobserve_mcp::cancel::set_search_cancel(cancel_search);
+}
+
+#[cfg(feature = "enterprise")]
+fn cancel_search(org_id: String, trace_id: String) -> futures_util::future::BoxFuture<'static, ()> {
+    Box::pin(async move {
+        use openobserve_api_search::search::query_manager::cancel_in_cluster;
+        if let Err(e) = cancel_in_cluster(&org_id, &trace_id).await {
+            log::warn!("[trace_id {trace_id}] MCP cancel did not stop the search: {e}");
+        }
+    })
+}
+
 /// Handler for OAuth 2.0 Authorization Server Metadata (Enterprise)
 /// RFC 8414: https://datatracker.ietf.org/doc/html/rfc8414
 /// Public (no auth) — describes the Dex authorization server, 404 when Dex is off.

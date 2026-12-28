@@ -132,7 +132,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :version-b="armBMeta?.version ?? selectedB"
         class="mb-2.5"
       />
-      <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+      <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2 xl:@max-4xl/page:grid-cols-1">
         <LLMPanelCard
           v-for="chart in charts"
           :key="chart.key"

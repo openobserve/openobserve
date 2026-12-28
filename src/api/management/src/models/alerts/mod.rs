@@ -164,11 +164,6 @@ pub struct Alert {
     #[serde(default)]
     pub creates_incident: bool,
 
-    /// workflows to trigger when alert triggers
-    #[serde(default)]
-    #[schema(example = json!(["abcde12345"]))]
-    pub workflows: Vec<String>,
-
     /// Priority 1..=5 (P1 = most urgent), Feature 2 / PT-1.
     ///
     /// Mutable configuration; display + propagation only — it does not affect
@@ -653,7 +648,6 @@ impl From<(meta_alerts::alert::Alert, Option<Trigger>)> for Alert {
             updated_at: alert.updated_at.map(|t| t.timestamp()),
             last_edited_by: alert.last_edited_by,
             creates_incident: alert.creates_incident,
-            workflows: alert.workflows,
             priority: alert.priority,
             tags: alert.tags,
             oncall_team: alert.oncall_team,
@@ -868,7 +862,6 @@ impl From<Alert> for meta_alerts::alert::Alert {
         alert.tz_offset = value.tz_offset;
         alert.owner = value.owner;
         alert.creates_incident = value.creates_incident;
-        alert.workflows = value.workflows;
         alert.priority = value.priority;
         alert.tags = value.tags;
         // An empty string is how a form clears a select; it must mean the same

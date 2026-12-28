@@ -592,16 +592,6 @@ export default defineComponent({
       return filtered;
     };
 
-    const routeTo = (name: string) => {
-      router.push({
-        name: name,
-        query: {
-          action: "add",
-          org_identifier: store.state.selectedOrganization.identifier,
-        },
-      });
-    };
-
     const visibleRows = computed(() => {
       if (!filterQuery.value) return destinations.value || [];
       return filterData(destinations.value || [], filterQuery.value);
@@ -729,7 +719,6 @@ export default defineComponent({
       sortBy,
       sortOrder,
       oTableRef,
-      filterData,
       editingDestination,
       templates,
       toggleDestinationEditor,
@@ -739,10 +728,6 @@ export default defineComponent({
       deleteDestination,
       cancelDeleteDestination,
       confirmDelete,
-      routeTo,
-      store,
-      getTemplates,
-      updateRoute,
       getDestinationByName,
       resetEditingDestination,
       visibleRows,

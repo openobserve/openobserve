@@ -82,8 +82,11 @@ export interface PresetDiff {
 
 export type PresetBadge = "updated" | "retired";
 
+/** The URL a template makes; empty until every parameter has a value, so no half-built URL shows. */
 export function renderUrl(template: string, params: Record<string, string>): string {
-  return template.replace(/\{(\w+)\}/g, (_, name) => params[name] ?? "");
+  const names = [...template.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
+  if (names.some((name) => !params[name])) return "";
+  return template.replace(/\{(\w+)\}/g, (_, name) => params[name]);
 }
 
 /** The template's values read back from a saved URL; `null` when the URL doesn't fit it. */

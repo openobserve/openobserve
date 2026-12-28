@@ -44,6 +44,8 @@
 //!   for a count SLI and an absence of measurement for a time-slice one.
 //! * **Ingest-boundary validation**, so non-finite values never reach a slice.
 
+use std::collections::HashSet;
+
 use super::SliType;
 
 /// One row of the `slo_slices` stream.
@@ -177,7 +179,6 @@ pub fn fill_gaps(
         return observed;
     }
 
-    use std::collections::HashSet;
     let present: HashSet<(String, i64)> = observed
         .iter()
         .map(|r| (r.group_key.clone(), r.slice_start))

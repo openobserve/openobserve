@@ -172,6 +172,14 @@ impl BloomWriter {
     /// share an identical `num_blocks` (= `bytes.len() / 32`); otherwise
     /// `WriteError::NonUniformBlocks` is returned.
     pub fn serialize(blooms: Vec<FieldBloom>) -> Result<Vec<u8>, WriteError> {
+        struct FieldSection {
+            name: String,
+            num_blocks: u32,
+            body_offset: u64,
+            file_ids: Vec<u64>,
+            n_items: Vec<u32>,
+        }
+
         // Group by field, preserving first-seen order.
         let mut field_order: Vec<String> = Vec::new();
         let mut by_field: hashbrown::HashMap<String, Vec<FieldBloom>> = hashbrown::HashMap::new();
@@ -207,13 +215,6 @@ impl BloomWriter {
         out.extend_from_slice(MAGIC);
         out.push(VERSION);
 
-        struct FieldSection {
-            name: String,
-            num_blocks: u32,
-            body_offset: u64,
-            file_ids: Vec<u64>,
-            n_items: Vec<u32>,
-        }
         let mut sections: Vec<FieldSection> = Vec::with_capacity(field_order.len());
 
         for field in &field_order {

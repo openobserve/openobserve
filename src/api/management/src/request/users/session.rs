@@ -43,8 +43,6 @@ static LEGACY_SWAPS: LazyLock<Mutex<HashMap<String, (String, i64)>>> =
 /// What a sign-in proved, so the session can be dropped if that proof stops holding.
 pub enum Credential<'a> {
     Password(&'a str),
-    /// A presigned link's derived credential, its `request_time` and its lifetime in seconds.
-    Link(&'a str, &'a str, i64),
 }
 
 impl Credential<'_> {
@@ -52,9 +50,6 @@ impl Credential<'_> {
     fn parts(&self) -> (&str, Option<(&str, i64)>) {
         match self {
             Credential::Password(secret) => (secret, None),
-            Credential::Link(secret, request_time, expires_in) => {
-                (secret, Some((request_time, *expires_in)))
-            }
         }
     }
 }
@@ -114,19 +109,6 @@ pub async fn cookie_expiry() -> time::OffsetDateTime {
         + time::Duration::seconds(db::password_policy::cookie_max_age_secs().await)
 }
 
-/// When a login link's session ends: with a timed link, `expires_in` seconds after its
-/// `request_time`, however long the browser keeps the cookie; else `expires_in` from now.
-pub fn link_session_expiry(
-    request_time_secs: i64,
-    expires_in: i64,
-) -> Option<time::OffsetDateTime> {
-    if request_time_secs == 0 {
-        time::OffsetDateTime::now_utc().checked_add(time::Duration::seconds(expires_in))
-    } else {
-        time::OffsetDateTime::from_unix_timestamp(request_time_secs.saturating_add(expires_in)).ok()
-    }
-}
-
 fn session_cookie(session_id: &str, expires_at: time::OffsetDateTime) -> Cookie<'static> {
     let cfg = get_config();
     let tokens = json::to_string(&AuthTokens {
@@ -157,7 +139,7 @@ async fn mint(
     expires_at: time::OffsetDateTime,
 ) -> Option<String> {
     let (secret, link) = credential.parts();
-    // Only the account's password or link counts: a token keeps the narrower legacy check.
+    // Only the account's password counts: a token keeps the narrower legacy check.
     let holder = credential_holder(email, secret, link).await?;
     mint_for(email, &holder, credential, login_at, expires_at).await
 }
@@ -193,10 +175,7 @@ async fn mint_for(
 #[cfg(test)]
 mod tests {
     use config::meta::user::DBUser;
-    use openobserve_core::{
-        auth::{generate_presigned_url, get_hash},
-        session::login_at,
-    };
+    use openobserve_core::{auth::get_hash, session::login_at};
 
     use super::*;
 
@@ -315,39 +294,17 @@ mod tests {
         assert!(swap_legacy_cookie(&swapped).await.is_none());
     }
 
-    #[tokio::test]
-    async fn presigned_login_session_expires_with_the_link() {
-        let email = "session-link@example.com";
-        seed_user(email).await;
-        let salt = config::get_ext_auth_salt();
-        let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        let expires_in = 300;
-        // (seconds since the link was made, whether its session is still live)
-        for (age, live) in [(240, true), (301, false)] {
-            let request_time = now - age;
-            let url = generate_presigned_url(
-                email,
-                PASSWORD,
-                &salt,
-                "http://o2",
-                expires_in,
-                request_time,
-            );
-            let auth = url.split("auth=").nth(1).unwrap();
-            let (_, credential) = get_user_details(base64::decode(auth).unwrap()).unwrap();
-            let link_end = link_session_expiry(request_time, expires_in).unwrap();
-            let request_time = request_time.to_string();
-            let link = Credential::Link(&credential, &request_time, expires_in);
-            let cookie = sign_in(&HeaderMap::new(), email, link, now_micros(), link_end)
-                .await
-                .unwrap();
-            assert_eq!(cookie.expires_datetime(), Some(link_end), "{age}");
-            let session_id = session_of(&cookie);
-            assert_eq!(get_session(&session_id).await.is_some(), live, "{age}");
-            if live {
-                let row = db::session::get_record(&session_id).await.unwrap().unwrap();
-                assert_eq!(row.expires_at, link_end.unix_timestamp() * 1_000_000);
-            }
-        }
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn enterprise_cookie_equals_the_session_cookie() {
+        let expires_secs = 1_900_000_000;
+        let expires_at = time::OffsetDateTime::from_unix_timestamp(expires_secs).unwrap();
+        assert_eq!(
+            o2_enterprise::enterprise::support_session::session_cookie(
+                "sid-1",
+                expires_secs * 1_000_000
+            ),
+            session_cookie("sid-1", expires_at).to_string()
+        );
     }
 }

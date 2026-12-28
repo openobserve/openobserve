@@ -245,8 +245,13 @@ const mockSpanList = [
   },
 ];
 
-function mountTraceTree(extraProps: Record<string, unknown> = {}, storePlugin = mockStore) {
+function mountTraceTree(
+  extraProps: Record<string, unknown> = {},
+  storePlugin = mockStore,
+  attachTo?: HTMLElement,
+) {
   return mount(TraceTree, {
+    attachTo,
     props: {
       spans: mockSpans,
       isCollapsed: false,
@@ -279,10 +284,6 @@ describe("TraceTree", () => {
   afterEach(() => {
     wrapper.unmount();
     vi.clearAllMocks();
-  });
-
-  it("should mount TraceTree component", () => {
-    expect(wrapper.exists()).toBe(true);
   });
 
   it("should render all spans", () => {
@@ -1148,15 +1149,6 @@ describe("TraceTree", () => {
   // ─── New tests covering functionality added after Oct 06 2025 ───────────────
 
   describe("isSidebarOpen prop", () => {
-    it("should hide span-block area when isSidebarOpen is true", async () => {
-      await wrapper.setProps({ isSidebarOpen: true });
-      await flushPromises();
-
-      // When isSidebarOpen is true the right-hand SpanBlock column is hidden via v-if
-      const spanBlocks = wrapper.findAllComponents({ name: "span-block" });
-      expect(spanBlocks.length).toBe(0);
-    });
-
     it("should show span-block area when isSidebarOpen is false", async () => {
       await wrapper.setProps({ isSidebarOpen: false });
       await flushPromises();
@@ -1545,33 +1537,20 @@ describe("TraceTree", () => {
     });
   });
 
-  describe("collapse badge title tooltip", () => {
-    // collapseMapping[id]=true means the span is currently collapsed (children hidden)
-    // The title describes what clicking WILL DO (action), not the current state
-    it("should show 'expand' title when span is currently collapsed (collapseMapping=true)", async () => {
-      await wrapper.setProps({
-        collapseMapping: { d9603ec7f76eb499: true },
-      });
+  describe("collapse badge", () => {
+    // collapseMapping[id] = true means the span is open (TraceDetails walks its children).
+    it.each([
+      [true, "collapse"],
+      [false, "expand"],
+    ])("reports open=%s and offers to %s", async (open, action) => {
+      await wrapper.setProps({ collapseMapping: { d9603ec7f76eb499: open } });
       await flushPromises();
 
-      const badge = wrapper.find(
+      const badge = wrapper.get(
         '[data-test="trace-tree-span-badge-collapse-btn-d9603ec7f76eb499"]',
       );
-      expect(badge.exists()).toBe(true);
-      expect(badge.findComponent({ name: "OTooltip" }).props("content")).toContain("expand");
-    });
-
-    it("should show 'collapse' title when span is currently expanded (collapseMapping=false)", async () => {
-      await wrapper.setProps({
-        collapseMapping: { d9603ec7f76eb499: false },
-      });
-      await flushPromises();
-
-      const badge = wrapper.find(
-        '[data-test="trace-tree-span-badge-collapse-btn-d9603ec7f76eb499"]',
-      );
-      expect(badge.exists()).toBe(true);
-      expect(badge.findComponent({ name: "OTooltip" }).props("content")).toContain("collapse");
+      expect(badge.attributes("aria-expanded")).toBe(String(open));
+      expect(badge.findComponent({ name: "OTooltip" }).props("content")).toContain(action);
     });
   });
 
@@ -1904,5 +1883,41 @@ describe("TraceTree span event count badge", () => {
     expect(badges(wrapper)[0].findComponent({ name: "OTooltip" }).props("content")).toBe(
       "2 events",
     );
+  });
+});
+
+describe("TraceTree — keyboard", () => {
+  const [first, second] = mockSpans.map((span) => span.spanId);
+  const selectKey = (wrapper: any, id: string) =>
+    wrapper.get(`[data-test="trace-tree-span-select-key-${id}"]`);
+  let wrapper: any;
+
+  afterEach(() => wrapper.unmount());
+
+  it("selects a span once through its row button", async () => {
+    wrapper = mountTraceTree();
+    const button = selectKey(wrapper, second);
+    expect(button.element.tagName).toBe("BUTTON");
+    await button.trigger("click");
+    expect(wrapper.emitted("selectSpan")).toEqual([[second]]);
+  });
+
+  it.each(["Enter", " "])("toggles the children from the badge with %j", async (key) => {
+    wrapper = mountTraceTree();
+    await wrapper
+      .get(`[data-test="trace-tree-span-badge-collapse-btn-${first}"]`)
+      .trigger("keydown", { key });
+    expect(wrapper.emitted("toggleCollapse")).toEqual([[first]]);
+    expect(wrapper.emitted("selectSpan")).toBeUndefined();
+  });
+
+  it("moves focus with the selection only while a row holds focus", async () => {
+    wrapper = mountTraceTree({ selectedSpanId: first }, mockStore, document.body);
+    await wrapper.setProps({ selectedSpanId: second });
+    expect(document.activeElement).toBe(document.body);
+
+    selectKey(wrapper, second).element.focus();
+    await wrapper.setProps({ selectedSpanId: first });
+    expect(document.activeElement).toBe(selectKey(wrapper, first).element);
   });
 });

@@ -39,7 +39,7 @@ const MAX_REASON_CHARS: usize = 1_000;
 pub type StreamSet = HashSet<(StreamType, String)>;
 
 /// `page` counts from 1.
-#[derive(Clone, Debug, Default, Deserialize, utoipa::IntoParams)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct PageParams {
     pub page: Option<usize>,
@@ -47,14 +47,14 @@ pub struct PageParams {
 }
 
 /// A list's direction; without one, names sort ascending and figures descending.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SortOrder {
     Asc,
     Desc,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Page<T> {
     pub total: usize,
     pub page: usize,
@@ -63,7 +63,7 @@ pub struct Page<T> {
 }
 
 /// The run summary a page shows, as the facts stream stores it.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct LastRun {
     #[serde(alias = "_timestamp")]
     pub finished_at: i64,
@@ -85,7 +85,7 @@ pub struct LastRun {
     pub pattern_days: Option<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct IgnoreView {
     pub id: String,
     pub reason: Option<String>,
@@ -104,7 +104,7 @@ impl From<&Ignore> for IgnoreView {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FindingView {
     pub stream_type: StreamType,
     pub stream_name: String,
@@ -115,7 +115,7 @@ pub struct FindingView {
 }
 
 /// Which judgments a list shows: the open ones by default.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IgnoreState {
     #[default]
@@ -124,7 +124,7 @@ pub enum IgnoreState {
     All,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FindingGroup {
     IndexAdvice,
@@ -146,20 +146,16 @@ impl FindingGroup {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, utoipa::IntoParams)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct FindingParams {
     pub kind: Option<FindingKind>,
-    #[param(inline)]
     pub group: Option<FindingGroup>,
     pub stream_type: Option<StreamType>,
     /// One stream's judgments, for its detail page.
     pub stream_name: Option<String>,
-    #[param(inline)]
     pub state: IgnoreState,
-    #[param(inline)]
     pub sort: FindingSort,
-    #[param(inline)]
     pub order: Option<SortOrder>,
     pub page: Option<usize>,
     pub page_size: Option<usize>,
@@ -174,7 +170,7 @@ impl FindingParams {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FindingSort {
     Kind,
@@ -183,7 +179,7 @@ pub enum FindingSort {
     Volume,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct StreamView {
     pub stream_type: StreamType,
     pub stream_name: String,
@@ -195,16 +191,14 @@ pub struct StreamView {
     pub unused: bool,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, utoipa::IntoParams)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct StreamParams {
     pub stream_type: Option<StreamType>,
     /// Part of the stream name.
     pub q: Option<String>,
     pub unused: Option<bool>,
-    #[param(inline)]
     pub sort: StreamSort,
-    #[param(inline)]
     pub order: Option<SortOrder>,
     pub page: Option<usize>,
     pub page_size: Option<usize>,
@@ -219,7 +213,7 @@ impl StreamParams {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StreamSort {
     Name,
@@ -232,13 +226,13 @@ pub enum StreamSort {
     Open,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DayQueries {
     pub day: i64,
     pub queries: u64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct UsageView {
     pub window_days: i32,
     pub days: Vec<DayQueries>,
@@ -251,7 +245,7 @@ pub struct UsageView {
 }
 
 /// A field's use over the window and, once the stream is sampled, what the sample measured.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct FieldView {
     pub name: String,
     pub data_type: String,
@@ -271,10 +265,12 @@ pub struct FieldView {
     pub sensitive: bool,
     /// Patterns its sampled values matched often enough to count.
     pub patterns: Vec<SensitiveHits>,
+    /// A metric label the merge analysis accepts.
+    pub mergeable: bool,
 }
 
 /// The field table; the sample's figures come from the stream's latest sample, if any.
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FieldsView {
     pub sampled: bool,
     pub sample: Option<StreamSample>,
@@ -285,7 +281,7 @@ pub struct FieldsView {
 }
 
 /// Fields with few values in the latest sample, the candidates for the value distribution.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct ValueFieldsView {
     pub sampled: bool,
     pub sample: Option<StreamSample>,
@@ -293,12 +289,12 @@ pub struct ValueFieldsView {
 }
 
 /// An Analyse request that was accepted; the sample is written when it finishes.
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AnalyseView {
     pub status: String,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FieldFlag {
     #[default]
@@ -308,7 +304,7 @@ pub enum FieldFlag {
 }
 
 /// Size first once sampled; until then, how often searches use the field.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FieldSort {
     Size,
@@ -323,16 +319,13 @@ pub enum FieldSort {
     Selected,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, utoipa::IntoParams)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct FieldParams {
     /// Part of the field name.
     pub q: Option<String>,
-    #[param(inline)]
     pub flag: FieldFlag,
-    #[param(inline)]
     pub sort: Option<FieldSort>,
-    #[param(inline)]
     pub order: Option<SortOrder>,
     pub page: Option<usize>,
     pub page_size: Option<usize>,
@@ -345,6 +338,13 @@ impl FieldParams {
             page_size: self.page_size,
         }
     }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct LabelMergeParams {
+    /// Labels to merge, comma-separated.
+    pub labels: String,
 }
 
 /// One stream's latest sample, as its rows read back.
@@ -409,7 +409,7 @@ impl FieldFlags {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct SummaryView {
     pub last_run: Option<LastRun>,
     pub window_days: i32,
@@ -421,7 +421,7 @@ pub struct SummaryView {
     pub streams_sampled: BTreeMap<String, u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IgnoreRequest {
     pub kind: FindingKind,
@@ -762,6 +762,7 @@ pub fn field_views(
                             .collect()
                     })
                     .unwrap_or_default(),
+                mergeable: false,
             }
         })
         .filter(|view| match params.flag {

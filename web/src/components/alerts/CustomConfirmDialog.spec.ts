@@ -97,12 +97,6 @@ describe("CustomConfirmDialog", () => {
   // ── Renders with minimum props ────────────────────────────────────────────
 
   describe("renders with minimum props", () => {
-    it("mounts without error", () => {
-      wrapper = buildWrapper();
-
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("has the component name 'CustomConfirmDialog'", () => {
       wrapper = buildWrapper();
 

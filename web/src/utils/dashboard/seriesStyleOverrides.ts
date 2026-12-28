@@ -40,6 +40,8 @@ const DEFAULT_POINT_SIZE = 6;
 // ECharts lines sit at z 3 and annotation bands at 4, so 3.5 lifts a line over its twin but not over the bands.
 const RAISED_LINE_Z = 3.5;
 const RIGHT_AXIS_LABEL_GAP = 12;
+// Never typed by a user, so a stack kept apart on another axis cannot meet a user's group name.
+const AXIS_STACK_SUFFIX = { right: "\u0000right", hidden: "\u0000hidden" } as const;
 
 const DRAW_TYPES = { line: "line", bars: "bar", points: "scatter" } as const;
 
@@ -145,12 +147,18 @@ const hideFromTooltip = (options: any, names: Set<string>) => {
   };
 };
 
+// A point is a bare value, an [x, y] pair, or an object whose value is either.
+const yValueOf = (point: any): unknown => {
+  const value = isPlainObject(point) ? point.value : point;
+  return Array.isArray(value) ? value[1] : value;
+};
+
 const widestLabel = (series: any[], formatter: unknown): number => {
   if (typeof formatter !== "function") return 0;
   let widest = 0;
   for (const s of series) {
     for (const point of s.data) {
-      const value = Array.isArray(point) ? point[1] : isPlainObject(point) ? point.value : point;
+      const value = yValueOf(point);
       if (value === null || value === undefined) continue;
       widest = Math.max(widest, calculateWidthText(String(formatter(value))));
     }
@@ -160,20 +168,29 @@ const widestLabel = (series: any[], formatter: unknown): number => {
 
 // A trellis or multi-grid chart keeps one value axis per grid, so a second axis has no place there.
 const pointValues = (series: any[]): number[] =>
-  series.flatMap((s) =>
-    s.data
-      .map((point: any) =>
-        Number(Array.isArray(point) ? point[1] : isPlainObject(point) ? point.value : point),
-      )
-      .filter((value: number) => Number.isFinite(value)),
-  );
+  series.flatMap((s) => s.data.flatMap((point: any) => toFinite(yValueOf(point)) ?? []));
 
-// The left axis bound was widened by every series' data, so the right one starts again from the user's value.
-const rightAxisBound = (configured: unknown, values: number[], isMax: boolean) => {
+// The converter widened the soft bound by every series' data, so each axis starts again from the user's value.
+const softAxisBound = (configured: unknown, values: number[], isMax: boolean) => {
   const bound = toFinite(configured);
   if (bound === null) return undefined;
   if (!values.length) return bound;
   return isMax ? Math.max(bound, ...values) : Math.min(bound, ...values);
+};
+
+// ECharts stacks by stack name across axes, so a stack moved to another axis is kept apart from the left one.
+const keepStacksOnAxis = (series: any[], side: keyof typeof AXIS_STACK_SUFFIX) => {
+  for (const s of series) if (s.stack) s.stack = `${s.stack}${AXIS_STACK_SUFFIX[side]}`;
+};
+
+const refitLeftAxis = (options: any, moved: Set<any>, config: any) => {
+  const left = options.yAxis;
+  if (!moved.size || !isPlainObject(left) || left.type !== "value") return;
+  const values = pointValues(options.series.filter((s: any) => isStyledSeries(s) && !moved.has(s)));
+  const min = softAxisBound(config?.y_axis_min, values, false);
+  const max = softAxisBound(config?.y_axis_max, values, true);
+  if (min !== undefined) left.min = min;
+  if (max !== undefined) left.max = max;
 };
 
 const moveToRightAxis = (options: any, series: any[], config: any) => {
@@ -184,12 +201,13 @@ const moveToRightAxis = (options: any, series: any[], config: any) => {
     ...left,
     position: "right",
     name: "",
-    min: rightAxisBound(config?.y_axis_min, values, false),
-    max: rightAxisBound(config?.y_axis_max, values, true),
+    min: softAxisBound(config?.y_axis_min, values, false),
+    max: softAxisBound(config?.y_axis_max, values, true),
     splitLine: { ...left.splitLine, show: false },
   };
   options.yAxis = [left, right];
   for (const s of series) s.yAxisIndex = 1;
+  keepStacksOnAxis(series, "right");
   const grid = options.grid;
   if (!isPlainObject(grid) || grid.containLabel === true) return;
   const width = widestLabel(series, right.axisLabel?.formatter);
@@ -213,6 +231,7 @@ const moveToHiddenAxis = (options: any, series: any[]) => {
   });
   options.yAxis = axes;
   for (const s of series) s.yAxisIndex = axes.length - 1;
+  keepStacksOnAxis(series, "hidden");
 };
 
 /** Applies line style, width, fill, points, draw style, stack group, y-axis side and hide flags from series overrides to the final options. */
@@ -257,6 +276,7 @@ export const applySeriesStyleOverrides = (options: any, panelSchema: any): void 
       series.tooltip = { ...series.tooltip, show: false };
     }
   }
+  refitLeftAxis(options, new Set([...rightSeries, ...hiddenAxisSeries]), panelSchema?.config);
   moveToRightAxis(options, rightSeries, panelSchema?.config);
   moveToHiddenAxis(options, hiddenAxisSeries);
   hideFromChart(options, hidden.chart);

@@ -48,7 +48,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{
-    AutoResolveError, ConnectionRefusal, MAX_GOAL_CHARS, after_transition,
+    AutoResolveError, ConnectionRefusal, MAX_GOAL_CHARS, RunSubject, after_transition,
     alert_reader::AlertReader,
     analysis_wait::{self, AUTORESOLVE_DELETED, LINK_PAUSED, LINK_REMOVED},
     approve::{self, ApproveError, Approver, Seams},
@@ -107,7 +107,8 @@ pub struct SavedTrigger {
     /// Who switched this link off, and when; null while it is on or when nobody is recorded.
     pub paused_by: Option<String>,
     pub paused_at_us: Option<i64>,
-    /// The newest run this alert's firings started; null for an `incident` link and before one.
+    /// The newest run on this alert, started by a firing or by a person; null for an `incident`
+    /// link and before one.
     pub last_run: Option<TriggerLastRun>,
     /// The caller may not read the alert, so its name, its switch and its last run are withheld.
     pub alert_hidden: bool,
@@ -157,6 +158,14 @@ pub struct SavedDetail {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct SavedList {
     pub autoresolve: Vec<SavedView>,
+}
+
+/// A saved AutoResolve as a delete read it. The delete lands only while the row is as read, so
+/// no alert or MCP added since escapes the caller's checks.
+pub struct DeleteTarget {
+    row: AutoResolveRow,
+    /// Each linked alert once; the caller must be allowed to update every one.
+    pub alert_ids: BTreeSet<String>,
 }
 
 /// Why a saved AutoResolve was not changed; every message but `Db` is one sentence a person reads.
@@ -410,7 +419,7 @@ pub async fn add_trigger(
     view_of(org, id, reader).await
 }
 
-/// Pauses one link, or resumes it; a link nobody approved takes the caller's approval.
+/// Pauses one link, or resumes it as the caller's approval.
 pub async fn set_trigger_enabled(
     org: &str,
     email: &str,
@@ -427,12 +436,12 @@ pub async fn set_trigger_enabled(
 /// Removes one link; the AutoResolve and its other links stay.
 pub async fn remove_trigger(
     org: &str,
+    email: &str,
     id: &str,
     trigger_id: &str,
     reader: &dyn AlertReader,
 ) -> Result<SavedView, SavedError> {
-    let db = infra::db::get_orm_client_rw().await;
-    remove_trigger_with(db, org, id, trigger_id).await?;
+    remove_trigger_with(&SavedSeams::live().await, org, email, id, trigger_id).await?;
     view_of(org, id, reader).await
 }
 
@@ -443,18 +452,29 @@ pub async fn trigger_alert_id(org: &str, id: &str, trigger_id: &str) -> Result<S
     link.map(|l| l.alert_id).ok_or(SavedError::NotFound)
 }
 
-/// Deletes the AutoResolve with its links and its corrections, which no other AutoResolve reads.
-pub async fn delete(org: &str, id: &str) -> Result<(), SavedError> {
-    delete_with(infra::db::get_orm_client_rw().await, org, id).await
+/// What a delete is checked against. The row is read first: a link attached after it changes
+/// the row, which the delete then refuses.
+pub async fn delete_target(org: &str, id: &str) -> Result<DeleteTarget, SavedError> {
+    let row = table::get(org, id).await?.ok_or(SavedError::NotFound)?;
+    let links = links::list_for_autoresolves(org, &[id.to_string()]).await?;
+    Ok(DeleteTarget {
+        row,
+        alert_ids: links.into_iter().map(|link| link.alert_id).collect(),
+    })
 }
 
-/// Starts a run of the AutoResolve as the caller; on an incident, it is the incident's one live
-/// run. `approval` is Slack when the caller clicked Run on a Slack proposal.
+/// Deletes the AutoResolve with its links and its corrections, which no other AutoResolve reads.
+pub async fn delete(org: &str, email: &str, target: DeleteTarget) -> Result<(), SavedError> {
+    delete_with(&SavedSeams::live().await, org, email, target.row).await
+}
+
+/// Starts a run of the AutoResolve as the caller; on an incident or an alert it is the one live
+/// run that subject takes of it. `approval` is Slack when the caller clicked Run in Slack.
 pub async fn run_saved(
     org: &str,
     email: &str,
     id: &str,
-    incident_id: Option<String>,
+    subject: RunSubject,
     approval: ApprovalChannel,
 ) -> Result<String, SavedError> {
     let row = table::get(org, id).await?.ok_or(SavedError::NotFound)?;
@@ -466,14 +486,13 @@ pub async fn run_saved(
     if let Some(c) = first_unlisted(org, &connections, permitted.as_deref()) {
         return Err(SavedError::NotListable(c.clone()));
     }
-    let context = match &incident_id {
-        Some(incident) => Some(
-            super::triggers::incident_context(org, incident)
-                .await
-                .map_err(SavedError::Run)?,
-        ),
-        None => None,
-    };
+    let subject = subject.at_home(org).await.map_err(SavedError::Run)?;
+    let mut context = subject.context(org).await.map_err(SavedError::Run)?;
+    subject
+        .scope(org, &mut context)
+        .await
+        .map_err(SavedError::Run)?;
+    let (incident_id, alert_id) = subject.into_ids();
     let started = start_run_for(
         org,
         &row.goal,
@@ -486,12 +505,12 @@ pub async fn run_saved(
         autoresolve_runs::new_run_id(),
         Some(row.id),
         incident_id,
-        None,
+        alert_id,
     )
     .await
     .map_err(SavedError::Run)?;
     // The key is new and the incident's refusal is an error, so only the index that allows one
-    // live run no alert started per AutoResolve can refuse the insert here.
+    // live run per AutoResolve and alert can refuse the insert here.
     started.ok_or(SavedError::RunInProgress)
 }
 
@@ -725,19 +744,28 @@ pub(crate) async fn set_trigger_enabled_with(
 
 /// Removes the link, and ends the run its alert started that still waits for its analysis.
 pub(crate) async fn remove_trigger_with(
-    db: &DatabaseConnection,
+    seams: &SavedSeams<'_>,
     org: &str,
+    email: &str,
     id: &str,
     trigger_id: &str,
 ) -> Result<(), SavedError> {
+    let db = seams.approve.db;
+    let row = table::get_with(db, org, id)
+        .await?
+        .ok_or(SavedError::NotFound)?;
     let link = links::get_with(db, org, id, trigger_id)
         .await?
         .ok_or(SavedError::NotFound)?;
+    let connections = remaining_connections(seams, org, &row).await?;
+    require_approve(seams, org, email, &connections).await?;
+    let now = now_micros();
     let txn = db.begin().await?;
+    write_unchanged(&txn, org, &row, touched(now)).await?;
     if !links::remove_with(&txn, org, id, trigger_id).await? {
         return Err(SavedError::NotFound);
     }
-    let ended = analysis_wait::end_link_wait_with(&txn, &link, LINK_REMOVED, now_micros()).await;
+    let ended = analysis_wait::end_link_wait_with(&txn, &link, LINK_REMOVED, now).await;
     let ended = ended.map_err(SavedError::Run)?;
     txn.commit().await?;
     if let Some(run_id) = ended {
@@ -746,20 +774,25 @@ pub(crate) async fn remove_trigger_with(
     Ok(())
 }
 
-/// Deletes the row, its links and its corrections, and ends its run that still waits for an
-/// analysis: that run would otherwise start for an AutoResolve that is gone.
+/// Deletes `row` as it was read, with its links and its corrections, and ends its run that
+/// still waits for an analysis: that run would otherwise start for an AutoResolve that is gone.
 pub(crate) async fn delete_with(
-    db: &DatabaseConnection,
+    seams: &SavedSeams<'_>,
     org: &str,
-    id: &str,
+    email: &str,
+    row: AutoResolveRow,
 ) -> Result<(), SavedError> {
+    let (db, id) = (seams.approve.db, row.id.as_str());
+    let connections = remaining_connections(seams, org, &row).await?;
+    require_approve(seams, org, email, &connections).await?;
+    let now = now_micros();
     let txn = db.begin().await?;
+    write_unchanged(&txn, org, &row, touched(now)).await?;
     if !table::delete_with(&txn, org, id).await? {
         return Err(SavedError::NotFound);
     }
     links::delete_for_autoresolve_with(&txn, org, id).await?;
     autoresolve_corrections::delete_for_autoresolve_with(&txn, org, id).await?;
-    let now = now_micros();
     let ended = analysis_wait::end_autoresolve_wait_with(&txn, org, id, AUTORESOLVE_DELETED, now);
     let ended = ended.await.map_err(SavedError::Run)?;
     txn.commit().await?;
@@ -769,8 +802,8 @@ pub(crate) async fn delete_with(
     Ok(())
 }
 
-/// A link someone approved resumes for anyone who may update its alert, because the goal and
-/// MCPs change only through a checked save; a link nobody approved takes the caller's approval.
+/// A resumed link starts runs again, so resuming is an approval: the caller must be allowed to
+/// make changes through every MCP and becomes the link's approver.
 async fn resume(
     seams: &SavedSeams<'_>,
     org: &str,
@@ -786,15 +819,10 @@ async fn resume(
     }
     // An MCP removed since the save could not run, so the link stays off for anyone.
     let connections = stored_connections(seams, org, row).await?;
-    if link.approved_by.is_some() {
-        links::resume_with(db, org, &link.id, None, now).await?;
-        return Ok(());
-    }
     require_approve(seams, org, email, &connections).await?;
     let txn = db.begin().await?;
     write_unchanged(&txn, org, row, touched(now)).await?;
-    let approved = Some((email.trim(), now));
-    links::resume_with(&txn, org, &link.id, approved, now).await?;
+    links::resume_with(&txn, org, &link.id, email.trim(), now).await?;
     Ok(txn.commit().await?)
 }
 
@@ -957,6 +985,27 @@ async fn stored_connections(
     Ok(validate_connections(seams.approve.connections, org, &ids, &known).await?)
 }
 
+/// The row's connections the org still has. Delete and unlink check only these: nobody holds
+/// rights on a removed MCP, and an edit that drops it needs no more.
+async fn remaining_connections(
+    seams: &SavedSeams<'_>,
+    org: &str,
+    row: &AutoResolveRow,
+) -> Result<Vec<AutoResolveConnectionRef>, SavedError> {
+    let mut remaining = Vec::new();
+    for id in stored_ids(&row.connection_ids)? {
+        let toolset = seams.approve.connections.toolset(org, &id).await;
+        if let Some((name, _)) = toolset.map_err(SavedError::Db)? {
+            remaining.push(AutoResolveConnectionRef {
+                id,
+                name,
+                removed: false,
+            });
+        }
+    }
+    Ok(remaining)
+}
+
 async fn require_approve(
     seams: &SavedSeams<'_>,
     org: &str,
@@ -1091,7 +1140,7 @@ async fn linked_alerts(
     Ok(rows.into_iter().map(|a| (a.id.clone(), facts(a))).collect())
 }
 
-/// The newest run each alert started for each of the AutoResolves `ids`, in one read.
+/// The newest run on each alert for each of the AutoResolves `ids`, in one read.
 async fn last_runs(org: &str, ids: &[String]) -> Result<LastRuns, SavedError> {
     let mut out = LastRuns::new();
     for run in autoresolve_runs::last_by_alert(org, ids).await? {
@@ -1110,7 +1159,7 @@ async fn last_runs(org: &str, ids: &[String]) -> Result<LastRuns, SavedError> {
 }
 
 /// Each AutoResolve's links, in the order read, each with its alert from `alerts` and the
-/// newest run that alert started; an alert outside `readable` is hidden, with no run.
+/// newest run on that alert; an alert outside `readable` is hidden, with no run.
 fn saved_triggers(
     links: Vec<TriggerRow>,
     alerts: &HashMap<String, AlertFacts>,
@@ -1351,8 +1400,13 @@ mod tests {
     }
 
     fn denied_on_c2(got: &Result<AutoResolveRow, SavedError>, _links: &[TriggerRow]) -> bool {
-        matches!(got, Err(SavedError::NoPermission { connection, approvers })
-            if connection.name == "k8s" && !approvers.is_empty())
+        lacks_k8s(got)
+    }
+
+    /// The `no_mcp_rights` refusal, naming k8s and who may approve through it.
+    fn lacks_k8s<T>(got: &Result<T, SavedError>) -> bool {
+        matches!(got, Err(e @ SavedError::NoPermission { connection, approvers })
+            if connection.name == "k8s" && !approvers.is_empty() && e.reason() == Some("no_mcp_rights"))
     }
 
     fn on_by_ada(link: &TriggerRow) -> bool {
@@ -1550,35 +1604,105 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_link_pauses_for_anyone_and_resumes_without_approval_once_someone_approved_it() {
+    async fn a_link_pauses_for_anyone_and_resumes_only_as_the_resumers_approval() {
+        // Alice may change through github alone, so she resumes only the AutoResolve over it.
+        let cases: [(&str, &[&str], bool); 2] = [
+            ("github alone", &["c1"], true),
+            ("github and k8s", &["c1", "c2"], false),
+        ];
+        for (case, connections, alice_resumes) in cases {
+            let db = memory_db().await;
+            let (org, turns) = (Org::default(), RecordingTurns::default());
+            let seams = seams(&db, &turns, &org);
+            let flow = save_with(&seams, ORG, ADA, input(true, connections)).await;
+            let flow = flow.unwrap();
+            let link = links_of(&db, &flow.id).await.remove(0);
+            let switch = |who: &'static str, on: bool| {
+                let (seams, flow, link) = (&seams, &flow.id, &link.id);
+                async move { set_trigger_enabled_with(seams, ORG, who, flow, link, on).await }
+            };
+
+            let paused = switch(ALICE, false).await.unwrap();
+            assert!(!paused.enabled && paused.approved_by.as_deref() == Some(ADA));
+            assert!(paused.paused_by.as_deref() == Some(ALICE) && paused.paused_at_us.is_some());
+            let again = switch(ADA, false).await.unwrap();
+            assert_eq!(again, paused, "{case}: a second pause keeps the first");
+
+            let resumed = switch(ALICE, true).await;
+            if !alice_resumes {
+                assert!(lacks_k8s(&resumed), "{case}: {resumed:?}");
+                let kept = links_of(&db, &flow.id).await.remove(0);
+                assert_eq!(kept, paused, "{case}: still paused, under Ada's approval");
+                continue;
+            }
+            let resumed = resumed.unwrap();
+            assert!(resumed.enabled, "{case}: {resumed:?}");
+            assert_eq!(resumed.approved_by.as_deref(), Some(ALICE), "{case}");
+            assert!(resumed.approved_at_us > paused.approved_at_us, "{case}");
+            assert_eq!((&resumed.paused_by, resumed.paused_at_us), (&None, None));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_link_is_removed_only_by_someone_who_may_change_through_every_mcp() {
         let db = memory_db().await;
         let (org, turns) = (Org::default(), RecordingTurns::default());
         let seams = seams(&db, &turns, &org);
         let flow = save_with(&seams, ORG, ADA, input(true, &["c1", "c2"])).await;
         let flow = flow.unwrap();
         let link = links_of(&db, &flow.id).await.remove(0);
-        let switch = |who: &'static str, on: bool| {
-            let (seams, flow, link) = (&seams, &flow.id, &link.id);
-            async move { set_trigger_enabled_with(seams, ORG, who, flow, link, on).await }
-        };
 
-        let paused = switch(ALICE, false).await.unwrap();
-        assert!(!paused.enabled && paused.approved_by.as_deref() == Some(ADA));
-        assert!(paused.paused_by.as_deref() == Some(ALICE) && paused.paused_at_us.is_some());
-        let again = switch(ADA, false).await.unwrap();
-        assert_eq!(again, paused, "a second pause keeps the first");
-        let resumed = switch(ALICE, true).await.unwrap();
-        assert!(on_by_ada(&resumed), "Ada's approval stands: {resumed:?}");
-        assert_eq!((&resumed.paused_by, resumed.paused_at_us), (&None, None));
-
-        let unknown = set_trigger_enabled_with(&seams, ORG, ADA, &flow.id, "nope", false).await;
+        let alice = remove_trigger_with(&seams, ORG, ALICE, &flow.id, &link.id).await;
+        assert!(lacks_k8s(&alice), "{alice:?}");
+        assert_eq!(links_of(&db, &flow.id).await.len(), 1, "the link stays");
+        let unknown = remove_trigger_with(&seams, ORG, ADA, &flow.id, "nope").await;
         assert!(matches!(unknown, Err(SavedError::NotFound)), "{unknown:?}");
-        remove_trigger_with(&db, ORG, &flow.id, &link.id)
+
+        // Nobody holds rights on an MCP the org removed, so it stops no one from unlinking.
+        let without_k8s = Org {
+            removed: Some("c2"),
+        };
+        let later = self::seams(&db, &turns, &without_k8s);
+        remove_trigger_with(&later, ORG, ALICE, &flow.id, &link.id)
             .await
             .unwrap();
         assert!(links_of(&db, &flow.id).await.is_empty());
-        let again = remove_trigger_with(&db, ORG, &flow.id, &link.id).await;
+        let again = remove_trigger_with(&seams, ORG, ADA, &flow.id, &link.id).await;
         assert!(matches!(again, Err(SavedError::NotFound)), "{again:?}");
+    }
+
+    #[tokio::test]
+    async fn an_autoresolve_is_deleted_only_by_someone_who_may_change_through_every_mcp() {
+        let db = memory_db().await;
+        let (org, turns) = (Org::default(), RecordingTurns::default());
+        let seams = seams(&db, &turns, &org);
+        let flow = save_with(&seams, ORG, ADA, input(true, &["c1", "c2"])).await;
+        let flow = flow.unwrap();
+        let kept = || async {
+            let rows = AutoResolve::find().count(&db).await.unwrap();
+            (rows, links_of(&db, &flow.id).await.len())
+        };
+
+        let alice = delete_with(&seams, ORG, ALICE, flow.clone()).await;
+        assert!(lacks_k8s(&alice), "{alice:?}");
+        assert_eq!(kept().await, (1, 1), "nothing is deleted");
+
+        // An alert attached since the delete read the row is not among those it checked.
+        let other = attach(OTHER_ALERT, TriggerKind::Alert);
+        let added = add_trigger_with(&seams, ORG, ADA, &flow.id, other).await;
+        added.unwrap();
+        let stale = delete_with(&seams, ORG, ADA, flow.clone()).await;
+        assert!(matches!(stale, Err(SavedError::Changed)), "{stale:?}");
+        assert_eq!(kept().await, (1, 2), "nothing is deleted");
+
+        // Nobody holds rights on an MCP the org removed, so it stops no one from deleting.
+        let without_k8s = Org {
+            removed: Some("c2"),
+        };
+        let later = self::seams(&db, &turns, &without_k8s);
+        let read = table::get_with(&db, ORG, &flow.id).await.unwrap().unwrap();
+        delete_with(&later, ORG, ALICE, read).await.unwrap();
+        assert_eq!(kept().await, (0, 0));
     }
 
     #[tokio::test]
@@ -1841,7 +1965,7 @@ mod tests {
                         "pause" => set_trigger_enabled_with(seams, ORG, ADA, flow, &link, false)
                             .await
                             .map(|_| ()),
-                        _ => remove_trigger_with(seams.approve.db, ORG, flow, &link).await,
+                        _ => remove_trigger_with(seams, ORG, ADA, flow, &link).await,
                     }
                 }
             };
@@ -1898,7 +2022,7 @@ mod tests {
             }
         };
 
-        delete_with(&db, ORG, &gone.id).await.unwrap();
+        delete_with(&seams, ORG, ADA, gone.clone()).await.unwrap();
 
         let ended = ("failed".to_string(), Some(AUTORESOLVE_DELETED.to_string()));
         assert_eq!(run("gone").await, ended);
@@ -1906,7 +2030,7 @@ mod tests {
         assert_eq!(run("kept").await.0, "waiting_analysis");
         assert!(links_of(&db, &gone.id).await.is_empty());
         assert_eq!(links_of(&db, &kept.id).await.len(), 1);
-        let again = delete_with(&db, ORG, &gone.id).await;
+        let again = delete_with(&seams, ORG, ADA, gone.clone()).await;
         assert!(matches!(again, Err(SavedError::NotFound)), "{again:?}");
     }
 

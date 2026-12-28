@@ -53,7 +53,6 @@ function createWrapper(props: Record<string, any> = {}) {
         OSwitch: OSwitchStub,
         CreateDestinationForm: {
           name: "CreateDestinationForm",
-          props: ["forcedType"],
           emits: ["created", "cancel"],
           template: '<div class="create-destination-stub" />',
         },
@@ -145,24 +144,6 @@ describe("DestinationPicker", () => {
     expect(payload.org_id).toBeDefined();
   });
 
-  // `optional` (Workflows placeholder): an empty selection is ALLOWED — submit()
-  // resolves an empty destination_name instead of null, and no required check runs.
-  it("optional: submit resolves an empty destination_name when nothing is selected", async () => {
-    const wrapper = createWrapper({ optional: true });
-    await flushPromises();
-    const payload = await (wrapper.vm as any).submit();
-    expect(payload).not.toBeNull();
-    expect(payload.destination_name).toBe("");
-    expect(payload.org_id).toBeDefined();
-  });
-
-  it("optional: still resolves the selected destination when one is chosen", async () => {
-    const wrapper = createWrapper({ initialName: "sink-a", optional: true });
-    await flushPromises();
-    const payload = await (wrapper.vm as any).submit();
-    expect(payload.destination_name).toBe("sink-a");
-  });
-
   it("emits expand when toggling create mode", async () => {
     const wrapper = createWrapper();
     await flushPromises();
@@ -171,8 +152,7 @@ describe("DestinationPicker", () => {
   });
 
   // ── Ported from ExternalDestination.spec ──────────────────────────────────
-  // These behaviours moved here when pipelines and workflows were put back on
-  // this one shared body; the drawer spec now only covers its own chrome.
+  // The drawer spec only covers its own chrome.
 
   it("fetches with the full expected API parameters", async () => {
     createWrapper();
@@ -244,15 +224,6 @@ describe("DestinationPicker", () => {
     });
   });
 
-  it("forwards forcedType to the inline create form", async () => {
-    const wrapper = createWrapper({ forcedType: "custom" });
-    await flushPromises();
-    await wrapper.find(".o-switch").trigger("click"); // into create mode
-    expect(wrapper.findComponent({ name: "CreateDestinationForm" }).props("forcedType")).toBe(
-      "custom",
-    );
-  });
-
   it("refetches when toggling out of create mode", async () => {
     const wrapper = createWrapper();
     await flushPromises();
@@ -263,106 +234,17 @@ describe("DestinationPicker", () => {
     expect(mockList).toHaveBeenCalled();
   });
 
-  // ── forcedType="custom" narrows the list (Workflows) ──────────────────────
-  // The pipeline endpoint returns every destination type, but a workflow node can
-  // only execute a custom webhook.
-
-  const mixedResponse = {
-    data: [
-      { name: "webhook", url: "http://w.example.com", destination_type_name: "custom" },
-      { name: "splunk-hec", url: "http://s.example.com", destination_type_name: "splunk" },
-      { name: "dd-events", url: "http://d.example.com", destination_type: "datadog" },
-      { name: "legacy", url: "http://l.example.com" }, // no type at all
-    ],
-  };
-
-  it("forcedType custom: drops only prebuilt provider destinations", async () => {
-    mockList.mockResolvedValueOnce(mixedResponse);
-    const wrapper = createWrapper({ forcedType: "custom" });
-    await flushPromises();
-    expect((wrapper.vm as any).destinationOptions.map((o: any) => o.value)).toEqual([
-      "webhook",
-      "legacy",
-    ]);
-  });
-
-  // The bug this guards: `destination_type_name` is optional on the backend and omitted
-  // from the JSON when unset, so every destination made through the plain API is untyped.
-  // Treating untyped as "not custom" hid them all from the workflow picker.
-  it("forcedType custom: an untyped destination is listed", async () => {
-    mockList.mockResolvedValueOnce(mixedResponse);
-    const wrapper = createWrapper({ forcedType: "custom" });
-    await flushPromises();
-    const values = (wrapper.vm as any).destinationOptions.map((o: any) => o.value);
-    expect(values).toContain("legacy");
-  });
-
-  it("forcedType custom: untyped pipeline destinations are all listed", async () => {
+  it("lists every destination type the pipeline endpoint returns", async () => {
     mockList.mockResolvedValueOnce({
       data: [
-        { name: "audit", url: "http://127.0.0.1:9099/audit" },
-        { name: "pagerduty", url: "http://127.0.0.1:9099/pagerduty" },
-        { name: "slack", url: "http://127.0.0.1:9099/slack" },
-        {
-          name: "wf_probe_custom",
-          url: "http://127.0.0.1:9099/probe2",
-          destination_type_name: "custom",
-        },
+        { name: "webhook", url: "http://w.example.com", destination_type_name: "custom" },
+        { name: "splunk-hec", url: "http://s.example.com", destination_type_name: "splunk" },
+        { name: "dd-events", url: "http://d.example.com", destination_type: "datadog" },
+        { name: "legacy", url: "http://l.example.com" },
       ],
     });
-    const wrapper = createWrapper({ forcedType: "custom" });
-    await flushPromises();
-    expect((wrapper.vm as any).destinationOptions.map((o: any) => o.value)).toEqual([
-      "audit",
-      "pagerduty",
-      "slack",
-      "wf_probe_custom",
-    ]);
-  });
-
-  it("without forcedType: every destination is listed (pipelines are unaffected)", async () => {
-    mockList.mockResolvedValueOnce(mixedResponse);
     const wrapper = createWrapper();
     await flushPromises();
     expect((wrapper.vm as any).destinationOptions).toHaveLength(4);
-  });
-
-  it("matches the type case-insensitively", async () => {
-    mockList.mockResolvedValueOnce({
-      data: [{ name: "shouty", url: "http://x.example.com", destination_type_name: " CUSTOM " }],
-    });
-    const wrapper = createWrapper({ forcedType: "custom" });
-    await flushPromises();
-    expect((wrapper.vm as any).destinationOptions.map((o: any) => o.value)).toEqual(["shouty"]);
-  });
-
-  // The important one: a node saved before the filter existed must not silently
-  // lose its destination when the drawer reopens.
-  it("keeps an already-saved non-custom destination in the list, flagged", async () => {
-    mockList.mockResolvedValueOnce(mixedResponse);
-    const wrapper = createWrapper({ forcedType: "custom", initialName: "splunk-hec" });
-    await flushPromises();
-    const opts = (wrapper.vm as any).destinationOptions;
-    expect(opts.map((o: any) => o.value)).toEqual(["splunk-hec", "webhook", "legacy"]);
-    expect(opts[0].subLabel).toBe("Unsupported type — workflows support custom destinations only");
-  });
-
-  it("still resolves the retained non-custom destination on submit", async () => {
-    mockList.mockResolvedValueOnce(mixedResponse);
-    const wrapper = createWrapper({ forcedType: "custom", initialName: "splunk-hec" });
-    await flushPromises();
-    await expect((wrapper.vm as any).submit()).resolves.toMatchObject({
-      destination_name: "splunk-hec",
-    });
-  });
-
-  it("does not duplicate an already-saved custom destination", async () => {
-    mockList.mockResolvedValueOnce(mixedResponse);
-    const wrapper = createWrapper({ forcedType: "custom", initialName: "webhook" });
-    await flushPromises();
-    expect((wrapper.vm as any).destinationOptions.map((o: any) => o.value)).toEqual([
-      "webhook",
-      "legacy",
-    ]);
   });
 });

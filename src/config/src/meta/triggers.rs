@@ -225,6 +225,10 @@ pub struct ScheduledTriggerData {
     /// level routed elsewhere owes every destination its own content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notified_destinations_level: Option<i32>,
+    /// The last firing's notification is still owed: a retry follows its failed send, or it
+    /// reached nobody. The next firing only retries it, and AutoResolve starts no run on that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retrying_delivery: bool,
     /// Scheduled pipelines only: destination streams written for a window not yet advanced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub written_destinations: Option<WindowLedger>,
@@ -290,6 +294,13 @@ impl ScheduledTriggerData {
         self.delivery_silenced_until = None;
         self.last_notified_level = None;
         self.notified_destinations.clear();
+        self.retrying_delivery = false;
+    }
+
+    /// Whether the evaluation that starts now only retries a notification still owed. Reading
+    /// clears the mark, so only a send that leaves it owed again keeps the next firing a retry.
+    pub fn take_retrying_delivery(&mut self) -> bool {
+        std::mem::take(&mut self.retrying_delivery)
     }
 
     pub fn to_json_string(&self) -> String {
@@ -558,6 +569,35 @@ mod tests {
     }
 
     #[test]
+    fn a_firing_is_a_retry_only_until_its_notification_reaches_someone() {
+        // What the scheduler row carries from one evaluation to the node that runs the next.
+        let next = |data: &ScheduledTriggerData| {
+            ScheduledTriggerData::from_json_string(&data.to_json_string()).unwrap()
+        };
+        let mut first = ScheduledTriggerData::default();
+        assert!(!first.take_retrying_delivery(), "a first firing is new");
+        first.retrying_delivery = true;
+
+        let mut retry = next(&first);
+        assert!(retry.take_retrying_delivery(), "its send reached nobody");
+        let mut after_delivery = next(&retry);
+        assert!(
+            !after_delivery.take_retrying_delivery(),
+            "the retry landed or the alert cleared, so the next firing is new"
+        );
+        assert!(!after_delivery.to_json_string().contains("retrying"));
+
+        let mut re_enabled = next(&first);
+        re_enabled.clear_delivery();
+        assert!(!re_enabled.take_retrying_delivery(), "a re-enabled alert");
+
+        // A query that kept failing checked no firing, so what it resets leaves the send owed.
+        let mut query_failed = next(&first);
+        query_failed.reset();
+        assert!(next(&query_failed).take_retrying_delivery());
+    }
+
+    #[test]
     fn test_scheduled_trigger_data_reset_preserves_last_satisfied_at() {
         let mut data = ScheduledTriggerData {
             period_end_time: Some(1000),
@@ -570,6 +610,7 @@ mod tests {
             last_notified_level: None,
             notified_destinations: vec![],
             notified_destinations_level: None,
+            retrying_delivery: false,
             written_destinations: None,
             chart_id: None,
             #[cfg(feature = "enterprise")]
@@ -641,6 +682,7 @@ mod tests {
             last_notified_level: None,
             notified_destinations: vec![],
             notified_destinations_level: None,
+            retrying_delivery: false,
             written_destinations: None,
             chart_id: None,
             #[cfg(feature = "enterprise")]
@@ -841,6 +883,7 @@ mod tests {
             last_notified_level: None,
             notified_destinations: vec![],
             notified_destinations_level: None,
+            retrying_delivery: false,
             written_destinations: None,
             chart_id: None,
             #[cfg(feature = "enterprise")]

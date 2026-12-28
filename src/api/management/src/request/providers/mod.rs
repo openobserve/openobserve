@@ -103,6 +103,7 @@ pub async fn list_providers(
 )]
 pub async fn create_provider(
     Path(org_id): Path<String>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
     axum::Json(body): axum::Json<ProviderRequestBody>,
 ) -> Response {
     let mut provider: infra::table::providers::Provider = body.into();
@@ -111,7 +112,11 @@ pub async fn create_provider(
     provider.created_at = now;
     provider.updated_at = now;
 
-    match providers::save_provider(&org_id, provider).await {
+    #[cfg(feature = "enterprise")]
+    let user_id = user_email.user_id.as_str();
+    #[cfg(not(feature = "enterprise"))]
+    let user_id = "";
+    match providers::save_provider(&org_id, user_id, provider).await {
         Ok(p) => {
             let resp: ProviderResponseBody = p.into();
             MetaHttpResponse::json(resp)
@@ -177,13 +182,18 @@ pub async fn get_provider(Path((org_id, provider_id)): Path<(String, String)>) -
 )]
 pub async fn update_provider(
     Path((org_id, provider_id)): Path<(String, String)>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
     axum::Json(body): axum::Json<ProviderRequestBody>,
 ) -> Response {
     let mut provider: infra::table::providers::Provider = body.into();
     provider.org_id = org_id.clone();
     provider.updated_at = chrono::Utc::now().timestamp_millis();
 
-    match providers::update_provider(&org_id, &provider_id, provider).await {
+    #[cfg(feature = "enterprise")]
+    let user_id = user_email.user_id.as_str();
+    #[cfg(not(feature = "enterprise"))]
+    let user_id = "";
+    match providers::update_provider(&org_id, user_id, &provider_id, provider).await {
         Ok(p) => {
             let resp: ProviderResponseBody = p.into();
             MetaHttpResponse::json(resp)
@@ -263,6 +273,10 @@ pub async fn test_provider_config(
     }
 
     let mut provider: infra::table::providers::Provider = body.into();
+    provider.org_id = org_id.clone();
+    if let Some(provider_id) = provider_id {
+        provider.id = provider_id.to_string();
+    }
     if provider_auth_is_blank(&provider.auth_config)
         && let Some(provider_id) = provider_id
     {
@@ -274,6 +288,17 @@ pub async fn test_provider_config(
             return MetaHttpResponse::bad_request(providers::SAVED_KEY_TARGET_CHANGED_MESSAGE);
         }
         provider.auth_config = stored.auth_config;
+    }
+    #[cfg(feature = "enterprise")]
+    if let Err(e) =
+        o2_enterprise::enterprise::llm_evaluations::providers::secret_refs::validate_unsaved(
+            &org_id,
+            &user.user_id,
+            &(&provider).into(),
+        )
+        .await
+    {
+        return ProviderError::SecretRef(e.as_str()).into();
     }
     let (tested, target) = test_provider_connection_config(provider).await;
     let res = match tested {
@@ -306,6 +331,10 @@ fn provider_auth_is_blank(auth_config: &serde_json::Value) -> bool {
 }
 
 fn provider_test_error_response(error: ProviderError) -> Response {
+    #[cfg(feature = "enterprise")]
+    if matches!(error, ProviderError::SecretRef(_)) {
+        return error.into();
+    }
     log::warn!("[Provider] connection test failed: {error}");
     MetaHttpResponse::bad_request(PROVIDER_TEST_FAILURE_MESSAGE)
 }
@@ -316,17 +345,25 @@ async fn test_provider_connection_config(
 ) -> (Result<String, ProviderError>, Option<OutboundTarget>) {
     #[cfg(feature = "enterprise")]
     {
+        use o2_enterprise::enterprise::secret_store::SecretError;
         let prepared =
-            match o2_enterprise::enterprise::llm_evaluations::providers::PreparedProvider::parse(
+            match o2_enterprise::enterprise::llm_evaluations::providers::PreparedProvider::prepare(
+                &provider.org_id,
                 (&provider).into(),
-            ) {
+            )
+            .await
+            {
                 Ok(prepared) => prepared,
                 Err(e) => {
                     let target = provider
                         .endpoint
                         .as_deref()
                         .map(|url| OutboundTarget::new(url, OutboundOutcome::NotSent));
-                    return (Err(ProviderError::InvalidConfig(e.to_string())), target);
+                    let error = match e.downcast_ref::<SecretError>() {
+                        Some(code) => ProviderError::SecretRef(code.as_str()),
+                        None => ProviderError::InvalidConfig(e.to_string()),
+                    };
+                    return (Err(error), target);
                 }
             };
         let tested = prepared
@@ -380,6 +417,19 @@ mod tests {
             body["message"].as_str(),
             Some(PROVIDER_TEST_FAILURE_MESSAGE)
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_refused_store_key_keeps_its_secret_code() {
+        let response =
+            provider_test_error_response(ProviderError::SecretRef("fetch_failed:throttled"));
+        assert_eq!(response.status().as_u16(), 502);
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["secret_error"], "fetch_failed:throttled");
     }
 
     #[test]

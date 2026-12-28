@@ -189,7 +189,7 @@ async fn disable_unbuildable_pipeline(
         _ => return Err(ReconcileError::Other(error.to_string())),
     };
     match crate::pipeline::enable_pipeline(&job.org_id, pipeline_id, false, false).await {
-        Ok(()) | Err(PipelineError::NotFound(_)) => Ok(pipeline_id.to_string()),
+        Ok(_) | Err(PipelineError::NotFound(_)) => Ok(pipeline_id.to_string()),
         Err(e) => Err(e.into()),
     }
 }

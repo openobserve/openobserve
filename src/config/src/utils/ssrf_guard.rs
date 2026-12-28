@@ -626,6 +626,12 @@ pub fn build_floored_destination_client(
     build_guarded_client(builder, FlooredDestinationResolver, redirect)
 }
 
+/// The client every send of a rendered URL slot uses: a redirect or a `Referer` would hand the
+/// URL's path or query values to another host.
+pub fn build_url_slot_client(builder: reqwest::ClientBuilder) -> reqwest::Result<reqwest::Client> {
+    build_secret_bearing_client(builder.referer(false), RedirectMode::Deny)
+}
+
 /// [`build_safe_client`] that never follows redirects, for requests whose body carries
 /// credentials: reqwest re-sends the body on a 307/308 to whatever host the server names.
 pub fn build_safe_client_no_redirects(
@@ -1409,6 +1415,25 @@ mod tests {
         let client = build_floored_destination_client(builder).unwrap();
         let response = client
             .get(format!("http://{origin}/"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::FOUND);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(connections.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn test_url_slot_client_stops_before_redirect_target() {
+        let (target, connections) =
+            response_server("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".into()).await;
+        let (origin, _) = response_server(redirect_to(&format!("http://{target}/"))).await;
+        let builder = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5));
+        let client = build_url_slot_client(builder).unwrap();
+        let response = client
+            .get(format!("http://{origin}/hooks/T1?token=x"))
             .send()
             .await
             .unwrap();

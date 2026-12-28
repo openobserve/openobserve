@@ -162,7 +162,6 @@ describe("FilterBuilder", () => {
     it.each([
       "alert",
       "pipeline",
-      "workflow",
       "eval",
       "annotation",
       "logs",
@@ -456,9 +455,6 @@ describe("FilterBuilder", () => {
     it("requires a condition where the page does", async () => {
       const state = mountBuilder("pipeline", null);
       expect(state.valid.at(-1)).toBe(false);
-      wrapper!.unmount();
-      // A workflow saves an empty rule anyway, but flags the node incomplete as before.
-      expect(mountBuilder("workflow", null).valid.at(-1)).toBe(false);
       wrapper!.unmount();
       const optional = mountBuilder("alert", null);
       expect(optional.valid.at(-1)).toBe(true);

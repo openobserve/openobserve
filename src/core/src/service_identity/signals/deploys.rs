@@ -491,19 +491,25 @@ pub(super) async fn detect(
     current_pods: &[PodRow],
     ownership: &Ownership<'_>,
 ) -> anyhow::Result<Ring> {
-    let conn = infra::db::get_orm_client_rw().await;
-    ownership.check().await?;
-    let epoch = if current_rows.is_empty() {
-        infra::db::get_db()
-            .await
-            .get_with_revision(&format!("/service_signals/epoch/{org}"))
-            .await?
-            .map(|(value, _)| Ok::<_, anyhow::Error>(std::str::from_utf8(&value)?.parse::<i64>()?))
-            .transpose()?
-            .unwrap_or(end - interval)
-    } else {
-        epoch(org, end - interval).await?
-    };
+    let (conn, epoch) = measured(SignalStep::DetectMeta, async {
+        let conn = infra::db::get_orm_client_rw().await;
+        ownership.check().await?;
+        let epoch = if current_rows.is_empty() {
+            infra::db::get_db()
+                .await
+                .get_with_revision(&format!("/service_signals/epoch/{org}"))
+                .await?
+                .map(|(value, _)| {
+                    Ok::<_, anyhow::Error>(std::str::from_utf8(&value)?.parse::<i64>()?)
+                })
+                .transpose()?
+                .unwrap_or(end - interval)
+        } else {
+            epoch(org, end - interval).await?
+        };
+        Ok::<_, anyhow::Error>((conn, epoch))
+    })
+    .await?;
     let live = Live::of(current_rows, current_pods);
     let rows = measured(
         SignalStep::DetectRead,
@@ -552,7 +558,7 @@ pub(super) async fn detect(
             serving: serving.clone(),
             current: current.as_ref().map(transition).transpose()?,
             history,
-            first_seen: first_seen(org, &display, place).await?,
+            first_seen: measured(SignalStep::DetectMeta, first_seen(org, &display, place)).await?,
             pod_entries: pod_entries(&ring, key, place, &anchors),
         };
         let result = deploys::detect(&input);
@@ -578,30 +584,33 @@ pub(super) async fn detect(
                 .collect();
             updates.push(model(&entry, &full)?);
         }
-        put_scope_updates(updates, |updates| async move {
-            ownership.check().await?;
-            let updates = table::put_fenced_batch(
-                conn,
-                org,
-                &config::get_cluster_name(),
-                ownership.generation,
-                updates,
-            )
-            .await?;
-            db::service_identity_sync::publish_chunked(
-                updates
-                    .iter()
-                    .map(serde_json::to_value)
-                    .collect::<Result<Vec<_>, _>>()?,
-                524_288,
-                |rows| config::meta::service_identity::ServiceIdentityMessage::DeployPut {
-                    org_id: org.into(),
-                    rows,
-                },
-            )
-            .await;
-            Ok(())
-        })
+        measured(
+            SignalStep::DetectMeta,
+            put_scope_updates(updates, |updates| async move {
+                ownership.check().await?;
+                let updates = table::put_fenced_batch(
+                    conn,
+                    org,
+                    &config::get_cluster_name(),
+                    ownership.generation,
+                    updates,
+                )
+                .await?;
+                db::service_identity_sync::publish_chunked(
+                    updates
+                        .iter()
+                        .map(serde_json::to_value)
+                        .collect::<Result<Vec<_>, _>>()?,
+                    524_288,
+                    |rows| config::meta::service_identity::ServiceIdentityMessage::DeployPut {
+                        org_id: org.into(),
+                        rows,
+                    },
+                )
+                .await;
+                Ok(())
+            }),
+        )
         .await?;
     }
     Ok(ring)
@@ -2875,62 +2884,5 @@ mod tests {
                 )));
             }
         }
-    }
-
-    /// Spec 6.4 `bench_presence_history`: 1,000 identities over 288 buckets, 100 pods a window.
-    /// `BENCH_BUCKETS` lowers the bucket count for a debug build.
-    #[test]
-    #[ignore = "benchmark; run alone with --ignored --test-threads=1"]
-    fn bench_presence_history() {
-        let interval = 300_000_000;
-        let now = 1_800_000_000_000_000;
-        let buckets: i64 = std::env::var("BENCH_BUCKETS")
-            .ok()
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(288);
-        let identity = |i: i64, window_start| K1Observation {
-            source_stream: "metrics/kube_pod_container_info".into(),
-            window_start,
-            namespace: format!("ns{}", i % 10),
-            pod: format!("pod{i}"),
-            container: format!("c{}", i % 50),
-            k8s_cluster: "k".into(),
-            version: format!("v{}", i % 7),
-            image: None,
-            image_ref: None,
-        };
-        let images: Vec<K1Observation> = (0..buckets)
-            .flat_map(|b| (0..1_000).map(move |i| identity(i, now - (b + 1) * interval)))
-            .collect();
-        let pods: Vec<PodRow> = (0..buckets)
-            .flat_map(|b| {
-                (0..100).map(move |j| {
-                    let i = (b * 100 + j) % 1_000;
-                    PodRow {
-                        timestamp: now - (b + 1) * interval,
-                        k8s_cluster: "k".into(),
-                        k8s_namespace: format!("ns{}", i % 10),
-                        k8s_pod: format!("pod{i}"),
-                        k8s_container: format!("c{}", i % 50),
-                        service: format!("svc{}", i % 50),
-                        where_key: "env:prod".into(),
-                        version: format!("v{}", i % 7),
-                        spans: 5,
-                        ..Default::default()
-                    }
-                })
-            })
-            .collect();
-        let started = std::time::Instant::now();
-        let (history, peak) =
-            super::super::bench_alloc::peak_bytes(|| presence_history(&images, &pods, now));
-        println!(
-            "bench_presence_history: buckets={buckets} observations={} pods={} keys={} elapsed_ms={} peak_heap_bytes={peak}",
-            images.len(),
-            pods.len(),
-            history.len(),
-            started.elapsed().as_millis()
-        );
-        assert!(!history.is_empty());
     }
 }

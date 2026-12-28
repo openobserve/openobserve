@@ -16,10 +16,8 @@
 // Condition.vue is CHROME ONLY: the drawer + Save/Cancel/Delete + addNode + the
 // pipeline stream-field loading. The condition tree itself (FilterGroup, the
 // V0/V1 -> V2 conversion, the zod schema and its validation matrix) is the
-// SHARED ConditionBuilder — covered in
-// components/flow/forms/ConditionBuilder.spec.ts, which the workflow Condition
-// node exercises through the very same component. Here we drive the builder via
-// a stub and assert only this drawer's own responsibilities.
+// ConditionBuilder — covered in components/flow/forms/ConditionBuilder.spec.ts.
+// Here we drive the builder via a stub and assert only this drawer's own responsibilities.
 
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { ref } from "vue";

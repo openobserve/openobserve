@@ -455,6 +455,7 @@ const triggerClasses = computed(() => [
               type="number"
               min="1"
               :disabled="isDisabled"
+              :aria-label="t('common.timeAmount')"
               class="rounded-default border-datepicker-border bg-datepicker-bg text-datepicker-text focus:border-datepicker-focus-border h-7 w-16 border px-2 text-xs tabular-nums outline-none disabled:opacity-50"
               data-test="datetimerange-custom-amount"
               @keydown.enter="applyCustomRelative"
@@ -462,6 +463,7 @@ const triggerClasses = computed(() => [
             <select
               v-model="customUnit"
               :disabled="isDisabled"
+              :aria-label="t('common.timeUnit')"
               class="rounded-default border-datepicker-border bg-datepicker-bg text-datepicker-text focus:border-datepicker-focus-border h-7 flex-1 border px-2 text-xs outline-none disabled:opacity-50"
               data-test="datetimerange-custom-unit"
             >
@@ -506,6 +508,7 @@ const triggerClasses = computed(() => [
                 v-model="tzSearch"
                 type="text"
                 :placeholder="t('components.dateTimeRange.searchTimezonePlaceholder')"
+                :aria-label="t('components.dateTimeRange.searchTimezonePlaceholder')"
                 autofocus
                 class="bg-datepicker-bg text-datepicker-text border-datepicker-inner-border focus:border-datepicker-focus-border placeholder:text-datepicker-placeholder h-7 w-full border-b px-2 text-xs outline-none"
                 data-test="datetimerange-timezone-search"
@@ -708,6 +711,7 @@ const triggerClasses = computed(() => [
                 v-model="tzSearch"
                 type="text"
                 :placeholder="t('components.dateTimeRange.searchTimezonePlaceholder')"
+                :aria-label="t('components.dateTimeRange.searchTimezonePlaceholder')"
                 autofocus
                 class="bg-datepicker-bg text-datepicker-text border-datepicker-inner-border focus:border-datepicker-focus-border placeholder:text-datepicker-placeholder h-9 w-full border-b px-3 text-sm outline-none"
                 data-test="datetimerange-timezone-search"

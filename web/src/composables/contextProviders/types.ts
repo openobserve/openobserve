@@ -94,7 +94,7 @@ export interface PageTimeRange {
 }
 
 export interface ActiveFolder {
-  type: "alerts" | "reports" | "workflows" | "synthetics" | "downtimes" | "prompts";
+  type: "alerts" | "reports" | "synthetics" | "downtimes" | "prompts";
   id: string;
 }
 

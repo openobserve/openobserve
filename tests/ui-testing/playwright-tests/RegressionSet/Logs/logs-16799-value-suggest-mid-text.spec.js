@@ -1,7 +1,7 @@
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
-const { ingestRows, waitForSearchable } = require('../../utils/auto-run-helpers.js');
+const { ingestRows, waitForSearchable, deleteStreamIfPresent } = require('../../utils/auto-run-helpers.js');
 const { getOrgIdentifier } = require('../../utils/cloud-auth.js');
 
 const ORG = getOrgIdentifier() || 'default';
@@ -28,6 +28,10 @@ test.describe('Logs value suggestions match mid-text (#16799)', () => {
     data.push({ _timestamp: now - 90 * 1_000_000, job_id: HIT, message: 'rare' });
     await ingestRows(request, ORG, STREAM, data);
     await waitForSearchable(request, ORG, STREAM, data.length);
+  });
+
+  test.afterAll(async ({ request }) => {
+    await deleteStreamIfPresent(request, ORG, STREAM);
   });
 
   test.beforeEach(async ({ page }, testInfo) => {

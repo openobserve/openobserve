@@ -94,7 +94,8 @@ test.describe('Database Monitoring — filter matrix', () => {
       // Baseline from the API, so "did the filter empty it" is answered
       // against what the backend holds rather than a number written months ago.
       const unfiltered = await dbm.apiCount(endpoint, {});
-      test.skip(!unfiltered, `${endpoint} has no rows in this window`);
+      expect(unfiltered, `${endpoint} unfiltered count read failed`).not.toBeNull();
+      test.skip(unfiltered === 0, `${endpoint} has no rows in this window`);
 
       await dbm.navigate(tab);
       await dbm.expectLoaded();
@@ -115,12 +116,8 @@ test.describe('Database Monitoring — filter matrix', () => {
         }
 
         const apiFiltered = await dbm.apiCount(endpoint, { [dim]: value, system: scope.engine });
-        // A null read is UNKNOWN, never zero — treating a failed request as an
-        // empty answer is how a broken backend passes as a correctly-empty tab.
-        if (apiFiltered === null) {
-          testLogger.info(`${tab}: ${dim} read failed — not asserting on an unknown`);
-          continue;
-        }
+        // A null read is UNKNOWN, never zero, and an unknown must fail rather than drop the dimension.
+        expect(apiFiltered, `${tab}: ${dim}=${value} count read failed`).not.toBeNull();
 
         await dbm.navigateWithScope(tab, { [dim]: value, system: scope.engine });
         await dbm.expectLoaded();
@@ -165,12 +162,11 @@ test.describe('Database Monitoring — filter matrix', () => {
         instance: BOGUS,
         system: scope.engine || undefined,
       });
-      if (apiCount !== null) {
-        expect(
-          apiCount,
-          `${endpoint} returned ${apiCount} rows for an instance that does not exist`,
-        ).toBe(0);
-      }
+      expect(apiCount, `${endpoint} count read for the impossible instance failed`).not.toBeNull();
+      expect(
+        apiCount,
+        `${endpoint} returned ${apiCount} rows for an instance that does not exist`,
+      ).toBe(0);
 
       await dbm.navigateWithScope(tab, { instance: BOGUS, system: scope.engine || 'postgresql' });
       await dbm.expectLoaded();
@@ -216,6 +212,7 @@ test.describe('Database Monitoring — filter matrix', () => {
         system: scope.engine,
         instance: scope.instance || undefined,
       });
+      expect(n, `${candidate} count read failed`).not.toBeNull();
       if (n) {
         probe = candidate;
         real = n;
@@ -224,7 +221,7 @@ test.describe('Database Monitoring — filter matrix', () => {
     }
     test.skip(!probe, 'this org has no populated feed to prove the filter against');
     const bogus = await dbm.apiCount(probe, { system: scope.engine, instance: BOGUS });
-    test.skip(bogus === null, `${probe} bogus read failed — nothing to compare`);
+    expect(bogus, `${probe} count read for the impossible instance failed`).not.toBeNull();
 
     expect(bogus, `a nonexistent instance returned rows from ${probe}`).toBe(0);
     expect(

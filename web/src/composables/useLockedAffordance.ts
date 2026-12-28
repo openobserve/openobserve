@@ -32,7 +32,7 @@ import {
  * non-reactive callers of `checkFeatureAccess` computed once at setup don't
  * get that for free.
  *
- * Template usage: `v-if="!workflowsLock.allowed"` + `@click="workflowsLock.allowed ? action() : open()"`
+ * Template usage: `v-if="!oncallLock.allowed"` + `@click="oncallLock.allowed ? action() : open()"`
  * (a `ComputedRef` auto-unwraps in templates; use `.value` in script).
  */
 export function useLockedAffordance(key: FeatureKey): ComputedRef<FeatureAccess> {

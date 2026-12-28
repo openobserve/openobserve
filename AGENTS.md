@@ -38,7 +38,8 @@
 - `.env` in the project root overrides process env; check it before running the server.
 - Before finishing a task: run `cargo fmt --all` and make the CI clippy command
   pass: `cargo clippy --workspace --all-targets -- -W clippy::too_many_lines
-  -W clippy::cognitive_complexity -W clippy::excessive_nesting -D warnings`.
+  -W clippy::cognitive_complexity -W clippy::excessive_nesting
+  -W clippy::items_after_statements -D warnings`.
 - At the end of every task, after verification, run `cargo clean` in the task's
   Rust workspace to remove compilation artifacts. Do not interrupt active builds
   or clean a shared target directory still used by another task.
@@ -58,7 +59,7 @@
   streams. Traces use `GET /api/{org}/{stream}/traces/latest_stream`. Call them
   through `useHttpStreaming` in `web/src/composables/useStreamingSearch.ts`,
   which handles chunking, cancellation and the `trace_id`. Do not add new UI
-  callers of `_search`, `_search_multi` or `traces/latest`. Wherever a
+  callers of `_search` or `traces/latest`. Wherever a
   streaming endpoint is supported for a call, the UI uses it, in existing code
   as well as new code. The one-shot endpoints are for the public API and for
   the few UI calls that have no streaming equivalent yet.

@@ -57,6 +57,32 @@ describe("AutoResolveOutcome", () => {
     w.unmount();
   });
 
+  it("leads with the MCP whose calls all failed and still shows the run's own error", () => {
+    const note = "Every call to the deepwiki MCP failed.";
+    const w = mount(AutoResolveOutcome, {
+      props: {
+        outcome: {
+          verdict: "no_change",
+          prior_verdict: null,
+          system_summary: "Nothing was changed.",
+          explanation: null,
+          error: "The check could not finish.",
+          mcp_unreachable: true,
+          mcp_unreachable_note: note,
+        },
+        endedAtUs: null,
+        error: "The check could not finish.",
+      },
+      global: { plugins: [i18n, store, router] },
+    });
+
+    expect(w.find('[data-test="autoresolve-outcome-summary"]').text()).toBe(note);
+    expect(w.find('[data-test="autoresolve-outcome-error"]').text()).toContain(
+      "The check could not finish.",
+    );
+    w.unmount();
+  });
+
   it("the next steps link to AI Toolsets and to a new run with the same goal", () => {
     store.state.zoConfig.is_org_admin = true;
     const w = mount(AutoResolveUnreachableNext, {

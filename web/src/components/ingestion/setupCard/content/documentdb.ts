@@ -111,7 +111,7 @@ const identity = (name: string, inputId: string) => `  resource/${name}:
 
 const pipeline = (name: string) => `    metrics/${name}:
       receivers: [mongodb/${name}]
-      processors: [memory_limiter, resource/${name}, batch]
+      processors: [memory_limiter, resource/${name}]
       exporters: [otlphttp/openobserve]`;
 
 /** One receiver, identity and pipeline per instance endpoint; add a block per extra replica. */
@@ -129,8 +129,6 @@ processors:
     check_interval: 1s
     limit_mib: 256
 ${DOCDB_INSTANCES.map(([n, id]) => identity(n, id)).join("\n")}
-  batch:
-    timeout: 10s
 
 exporters:
   otlphttp/openobserve:
@@ -138,6 +136,9 @@ exporters:
     headers:
       Authorization: Basic {token}
       stream-name: default
+    sending_queue:
+      batch:
+        flush_timeout: 10s
 
 service:
   pipelines:

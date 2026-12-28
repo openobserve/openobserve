@@ -27,6 +27,7 @@ const mountPanel = (props: Record<string, unknown>) =>
       connecting: false,
       canManage: true,
       canConnect: true,
+      canDisconnect: true,
       ...props,
     },
   });
@@ -40,7 +41,9 @@ describe("AssistantToolsetOAuthConnection", () => {
     expect(refreshTag(mountPanel({ refresh: "retrying" })).text()).toBe(
       "Failed refresh - retrying with backoff",
     );
-    expect(refreshTag(mountPanel({ refresh: "failed" })).text()).toBe("Failed");
+    expect(refreshTag(mountPanel({ refresh: "failed" })).text()).toBe(
+      "Refresh failed. Check the API auth if it keeps failing",
+    );
   });
 
   it("shows no refresh state while the refresh is OK or nobody is connected", () => {
@@ -52,5 +55,37 @@ describe("AssistantToolsetOAuthConnection", () => {
     const gone = mountPanel({ connection: null, reconnectRequired: true, refresh: "failed" });
     expect(refreshTag(gone).exists()).toBe(false);
     expect(gone.find('[data-test="ai-toolset-oauth-reconnect-required"]').exists()).toBe(true);
+  });
+
+  it("never shows Connected next to a reconnect line", () => {
+    for (const props of [{ reconnectRequired: true }, { appChanged: true }]) {
+      const w = mountPanel(props);
+      expect(w.find('[data-test="ai-toolset-oauth-connected-as"]').exists()).toBe(false);
+      expect(w.find('[data-test="ai-toolset-oauth-not-connected"]').exists()).toBe(true);
+      expect(w.find('[data-test="ai-toolset-oauth-reconnect-required"]').exists()).toBe(true);
+    }
+  });
+
+  it("keeps Disconnect while a connection is stored, whatever state it is in", async () => {
+    const disconnect = (w: ReturnType<typeof mountPanel>) =>
+      w.find('[data-test="ai-toolset-oauth-disconnect"]');
+    for (const props of [
+      {},
+      { reconnectRequired: true },
+      { appChanged: true, canConnect: false },
+    ]) {
+      const w = mountPanel(props);
+      await disconnect(w).trigger("click");
+      expect(w.emitted("disconnect")).toHaveLength(1);
+    }
+    expect(disconnect(mountPanel({ connection: null })).exists()).toBe(false);
+    expect(disconnect(mountPanel({ appChanged: true, canManage: false })).exists()).toBe(false);
+  });
+
+  it("says the installation's app changed instead of blaming the vendor", () => {
+    const w = mountPanel({ appChanged: true });
+    expect(w.find('[data-test="ai-toolset-oauth-reconnect-required"]').text()).toBe(
+      "This installation's app changed or was removed. Connect again.",
+    );
   });
 });

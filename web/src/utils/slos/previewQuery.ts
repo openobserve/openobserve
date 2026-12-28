@@ -295,23 +295,3 @@ export function classifyPreviewSlices(
   const measured = good + bad;
   return { good, bad, unmeasured, measured, sli: measured > 0 ? (100 * good) / measured : null };
 }
-
-/**
- * Replace the identifier being typed at the end of `text` with a picked field
- * name — the splice behind the scope/good-when typeahead. OCombobox replaces
- * the WHOLE input on select, so the caller closes this over the live text.
- */
-export function replaceTrailingFieldToken(text: string | undefined, field: string): string {
-  const t = text ?? "";
-  if (/[\w.]+$/.test(t)) {
-    return t.replace(/[\w.]+$/, field);
-  }
-  return t + field;
-}
-
-/**
- * The needle regex the typeahead filters on: the identifier at the END of the
- * expression. `status_code < 5` ends in "5" — no field starts with it, so the
- * suggestion list simply stays closed mid-value.
- */
-export const FIELD_TOKEN_REGEX = "([\\w.]+)$";

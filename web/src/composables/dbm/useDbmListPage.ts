@@ -89,9 +89,7 @@ export interface DbmListPageOptions {
    * Publishing it to the shared snapshot instead means every tab paints the
    * best number anyone has measured. The getter returns `undefined` for "no
    * better number yet" (typically while loading, or before the first read
-   * lands), which leaves the shared value alone — the same convention
-   * `withOwnCount` used, so the pages' existing expressions move over
-   * unchanged.
+   * lands), which leaves the shared value alone.
    */
   ownCounts?: readonly { key: DbmTabCountKey; value: () => BadgeCount | undefined }[];
 }

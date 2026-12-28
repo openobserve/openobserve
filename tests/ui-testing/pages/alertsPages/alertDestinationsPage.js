@@ -934,8 +934,8 @@ export class AlertDestinationsPage {
             await this.page.waitForTimeout(500);
 
             // This helper only knows how to clear alerts; any other blocker kind (synthetic
-            // check, pipeline, escalation policy, team channel, composite alert, workflow,
-            // anomaly detection config) — or a message it could not parse at all — fails loudly
+            // check, pipeline, escalation policy, team channel, composite alert, anomaly
+            // detection config) — or a message it could not parse at all — fails loudly
             // instead of silently reporting success.
             const unclearable = blockers.filter((b) => !b.kind.startsWith('alert'));
             if (blockers.length === 0 || unclearable.length > 0) {
@@ -2172,21 +2172,8 @@ export class AlertDestinationsPage {
         }
 
         // The name input only appears after formData.destination_type is loaded
-        // Wait for the name input to be visible with extended timeout
-        let nameInput = this.page.locator(this.destinationNameInput);
-
-        // Debug: Check how many name inputs exist and their visibility
-        const nameInputCount = await nameInput.count();
-        testLogger.debug('Name input element count', { count: nameInputCount });
-
-        // For custom destinations in edit mode, there may be 2 name inputs:
-        // 1. Readonly display field (in edit mode header)
-        // 2. Editable field (in custom form section)
-        // Use .first() to get the readonly one which shows the destination name
-        if (nameInputCount > 1) {
-            testLogger.debug('Multiple name inputs found, using first (readonly) for verification');
-            nameInput = nameInput.first();
-        }
+        // A custom destination has two name inputs, and a count can run before both have rendered, so always take the first.
+        const nameInput = this.page.locator(this.destinationNameInput).first();
 
         try {
             await nameInput.waitFor({ state: 'visible', timeout: 30000 });
@@ -2195,7 +2182,6 @@ export class AlertDestinationsPage {
             await this.page.screenshot({ path: `test-results/edit-form-debug-${name}.png`, fullPage: true }).catch(() => {});
             testLogger.error('Name input not visible in edit form', {
                 name,
-                inputCount: nameInputCount,
                 screenshot: `test-results/edit-form-debug-${name}.png`
             });
 
@@ -2917,5 +2903,47 @@ export class AlertDestinationsPage {
         await expect(
             this.page.locator(this.successToastMessage).first(),
         ).toContainText(text, { timeout: 15000 });
+    }
+
+    /** Open a saved custom destination for edit and wait until its stored copy has filled the form. */
+    async openCustomDestinationForEdit(destinationName, expectedUrl) {
+        await this.searchDestinations(destinationName);
+        const btn = this.page.locator(this.updateDestinationButton.replace('{destinationName}', destinationName));
+        await btn.waitFor({ state: 'visible', timeout: 15000 });
+        await btn.click();
+        await expect(this.page.locator(this.urlInputField)).toHaveValue(expectedUrl, { timeout: 15000 });
+    }
+
+    /** Replace the URL in the open custom destination form without saving. */
+    async setCustomUrl(url) {
+        await this.page.locator(this.urlInputField).fill(url);
+        await expect(this.page.locator(this.urlInputField)).toHaveValue(url);
+    }
+
+    /** Click Save once and return, so the caller can assert the toast the click produced. */
+    async clickSaveOnce() {
+        const saveBtn = this.page.locator(this.saveButton).first();
+        await expect(saveBtn).toBeEnabled({ timeout: 15000 });
+        await saveBtn.click();
+    }
+
+    async expectErrorToast(text) {
+        await expect(
+            this.page.locator('[data-test-variant="error"] [data-test="o-toast-message"]').filter({ hasText: text }),
+        ).toBeVisible({ timeout: 15000 });
+    }
+
+    async expectNoErrorToast(text) {
+        await expect(
+            this.page.locator('[data-test-variant="error"] [data-test="o-toast-message"]').filter({ hasText: text }),
+        ).toHaveCount(0);
+    }
+
+    async expectCustomUrlValue(url) {
+        await expect(this.page.locator(this.urlInputField)).toHaveValue(url, { timeout: 15000 });
+    }
+
+    async expectFormClosed() {
+        await this.page.locator(this.addDestinationTitle).waitFor({ state: 'hidden', timeout: 30000 });
     }
 }

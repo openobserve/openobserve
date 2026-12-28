@@ -269,6 +269,8 @@ pub fn get_work_group(work_group_set: Vec<Option<String>>) -> Option<String> {
         return Some("long".to_string());
     } else if work_groups.contains("short") {
         return Some("short".to_string());
+    } else if work_groups.contains("background") {
+        return Some("background".to_string());
     }
     None
 }
@@ -502,6 +504,9 @@ mod tests {
 
         let work_groups = vec![Some("short".to_string()), None];
         assert_eq!(get_work_group(work_groups), Some("short".to_string()));
+
+        let work_groups = vec![Some("background".to_string()), None];
+        assert_eq!(get_work_group(work_groups), Some("background".to_string()));
 
         let work_groups = vec![Some("other".to_string()), None];
         assert_eq!(get_work_group(work_groups), None);

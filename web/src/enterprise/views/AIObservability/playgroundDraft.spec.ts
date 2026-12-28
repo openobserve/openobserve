@@ -25,7 +25,6 @@ import {
   unchangedPromptSource,
   variantLabel,
   variantSettingsFromPrompt,
-  withFieldInserted,
   withRole,
   withSampledVars,
   type PlaygroundMessage,
@@ -133,42 +132,6 @@ describe("cloneVariant", () => {
     clone.tools[0].name = "changed";
 
     expect(source.tools[0].name).toBe("lookup");
-  });
-});
-
-describe("withFieldInserted", () => {
-  it("appends the token to the last editable user message", () => {
-    const variant = variantWith(["system", "first user", "second user"]);
-    const next = withFieldInserted(variant, "input");
-
-    expect(next.messages[2].content).toBe("second user\n{{input}}");
-    expect(next.messages[1].content).toBe("first user");
-  });
-
-  it("leaves a variant that already references the field untouched", () => {
-    const variant = variantWith(["system", "uses {{input}}"]);
-    expect(withFieldInserted(variant, "input")).toBe(variant);
-  });
-
-  it("skips read-only trace messages when picking a target", () => {
-    const variant = variantWith(["system", "editable"]);
-    variant.messages.push({ id: "ro", role: "user", content: "from trace", readonly: true });
-
-    const next = withFieldInserted(variant, "input");
-
-    expect(next.messages[1].content).toBe("editable\n{{input}}");
-    expect(next.messages[2].content).toBe("from trace");
-  });
-
-  it("returns the variant unchanged when there is no editable user message", () => {
-    const variant = emptyVariant();
-    variant.messages = [{ id: "s", role: "system", content: "only a system message" }];
-    expect(withFieldInserted(variant, "input")).toBe(variant);
-  });
-
-  it("does not leave a blank line when the target message is empty", () => {
-    const variant = variantWith(["system", ""]);
-    expect(withFieldInserted(variant, "input").messages[1].content).toBe("{{input}}");
   });
 });
 

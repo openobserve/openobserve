@@ -201,7 +201,7 @@ ${SLOW_OPS_OPERATORS}`
     ? `
     logs/slow_operations:
       receivers: [filelog/mongodb_slow_operations]
-      processors: [memory_limiter, resource/identity, batch]
+      processors: [memory_limiter, resource/identity]
       exporters: [otlphttp/openobserve_slow]`
     : "";
   const slowExporter = o.logPathId
@@ -210,7 +210,12 @@ ${SLOW_OPS_OPERATORS}`
     logs_endpoint: {url}/api/{org}/v1/logs
     headers:
       Authorization: Basic {token}
-      stream-name: ${MONGO_SLOW_OPS_STREAM}`
+      stream-name: ${MONGO_SLOW_OPS_STREAM}
+    sending_queue:
+      sizer: items
+      queue_size: 1000000
+      batch:
+        flush_timeout: 10s`
     : "";
   return `receivers:
   mongodb:
@@ -234,20 +239,21 @@ processors:
       - key: service.instance.id
         value: "{${o.hostId}}"
         action: upsert
-  batch:
-    timeout: 10s
 
 exporters:
   otlphttp/openobserve:
     endpoint: {url}/api/{org}
     headers:
       Authorization: Basic {token}
-      stream-name: default${slowExporter}
+      stream-name: default
+    sending_queue:
+      batch:
+        flush_timeout: 10s${slowExporter}
 
 service:
   pipelines:
     metrics:
       receivers: [${atlas ? "mongodb, mongodbatlas" : "mongodb"}]
-      processors: [memory_limiter, resource/identity, batch]
+      processors: [memory_limiter, resource/identity]
       exporters: [otlphttp/openobserve]${slowPipeline}`;
 }

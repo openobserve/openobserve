@@ -145,7 +145,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           accept=".json"
                           multiple
                           :validate="validateJsonFile"
-                          @rejected="clearRejectedJson"
+                          @rejected="onFileRejected"
                         />
                       </div>
                     </div>
@@ -218,6 +218,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OFile from "@/lib/forms/File/OFile.vue";
 import { createJsonFileValidator } from "@/lib/forms/File/validateJsonFile";
+import type { FileRejection, FileValidator } from "@/lib/forms/File/OFile.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
@@ -328,7 +329,10 @@ export default defineComponent({
   emits: ["back", "cancel", "import", "update:jsonStr", "update:jsonArray", "update:activeTab"],
   setup(props, { emit }) {
     const { t } = useI18nTyped();
-    const validateJsonFile = createJsonFileValidator(t);
+    const parseJsonFile = createJsonFileValidator(t);
+    // The parser's own wording ("Unexpected token…") means nothing to a user.
+    const validateJsonFile: FileValidator = async (file) =>
+      (await parseJsonFile(file)) ? t("toastMessages.common.invalidJsonFormat") : null;
     const { lgUp } = useBreakpoint();
     const stackPanes = computed(() => !lgUp.value);
 
@@ -385,6 +389,11 @@ export default defineComponent({
     };
 
     const handleImport = () => {
+      // Otherwise the consumer reports an empty document instead of why the file was refused.
+      if (rejectedReason.value && !jsonStr.value.trim()) {
+        toast({ message: rejectedReason.value, variant: "error" });
+        return;
+      }
       isImportingLocal.value = true;
       emit("import", {
         jsonStr: jsonStr.value,
@@ -394,6 +403,7 @@ export default defineComponent({
 
     const handleTabChange = (newTab: string) => {
       activeTab.value = newTab;
+      rejectedReason.value = null;
       jsonStr.value = "";
       jsonFiles.value = null;
       url.value = "";
@@ -411,6 +421,13 @@ export default defineComponent({
       jsonArrayOfObj.value = [];
     };
 
+    const rejectedReason = ref<I18nText | null>(null);
+
+    const onFileRejected = (rejections: FileRejection[]) => {
+      rejectedReason.value = rejections[0]?.reason ?? null;
+      clearRejectedJson();
+    };
+
     const updateFiles = (files: any) => {
       jsonFiles.value = files;
     };
@@ -418,6 +435,7 @@ export default defineComponent({
     // Watch for file changes
     watch(jsonFiles, async (newVal: any) => {
       if (newVal && newVal.length > 0) {
+        rejectedReason.value = null;
         let combinedJson: any[] = [];
         let parseFailed = false;
 
@@ -560,6 +578,7 @@ export default defineComponent({
 
     return {
       clearRejectedJson,
+      onFileRejected,
       validateJsonFile,
       raw,
       t,

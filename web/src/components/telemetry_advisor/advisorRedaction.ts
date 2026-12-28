@@ -16,6 +16,12 @@
 export type RedactionPolicy = "Redact" | "DropField" | "Hash";
 export type RedactionApplyAt = "AtSearch" | "AtIngestion" | "Both";
 
+export type RedactionDetectAt = "AtSearch" | "AtIngestion";
+
+/** The server takes one value, so both boxes ticked is "Both". */
+export const applyAtOf = (detectAt: readonly RedactionDetectAt[]): RedactionApplyAt =>
+  detectAt.includes("AtSearch") && detectAt.includes("AtIngestion") ? "Both" : detectAt[0];
+
 export interface OrgPattern {
   id: string;
   name: string;

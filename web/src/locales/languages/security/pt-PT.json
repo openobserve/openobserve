@@ -182,7 +182,6 @@
       "addSource": "Adicionar um stream como fonte",
       "removeSource": "Remover das fontes",
       "autoSource": "Selecionado automaticamente: {label}, {n}% de correspondência",
-      "nameSource": "Selecionado porque o nome parece uma fonte de segurança",
       "autoTag": "auto",
       "suggested": "Sugerido",
       "suggestedSource": "Parece {label} ({n}% de correspondência)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "A linha temporal e a distribuição por gravidade seguem os filtros do construtor. Volte ao Construtor para as ver nesta pesquisa.",
       "noStreamTitle": "Sem streams para pesquisar",
       "noStreamHint": "Ingira logs de segurança para iniciar a investigação. Os streams aparecem aqui assim que os dados chegarem.",
-      "showingOf": "A mostrar os {shown} eventos mais recentes de {total}",
       "count": "{n} evento | {n} eventos",
       "hideTimeline": "Ocultar linha temporal",
       "showTimeline": "Mostrar linha temporal",
@@ -233,7 +231,6 @@
       "searchFailed": "A pesquisa falhou",
       "cancel": "Cancelar",
       "cancelled": "Pesquisa cancelada",
-      "latestCount": "{n} evento correspondente mais recente | {n} eventos correspondentes mais recentes",
       "sql": "SQL",
       "invertFilter": "Alternar entre incluir e excluir",
       "timeColumnAlwaysShown": "Sempre apresentado como a coluna de hora",
@@ -246,7 +243,7 @@
       "excludeFailed": "Não foi possível remover {name} de Segurança",
       "hunt": {
         "title": "Pesquisar todas as fontes de segurança de uma só vez",
-        "hint": "Introduza um endereço IP, um utilizador ou um host. Cada fonte é pesquisada com as suas próprias colunas, e cada linha indica de que fonte provém.",
+        "hint": "Introduza um endereço IP ou rede, um utilizador ou um host. Um IP é correspondido como origem, destino e no texto da mensagem ou do caminho. Cada linha indica de que fonte veio.",
         "noMatches": "Sem correspondências neste intervalo",
         "noMatchesHint": "Alargue o intervalo de tempo ou pesquise qualquer campo em vez de apenas um tipo.",
         "noFields": "Os campos diferem consoante a fonte. Escolha uma fonte para explorar os seus campos.",
@@ -263,7 +260,7 @@
         "placeholder": {
           "any": "Endereço IP, utilizador, host ou texto",
           "user": "dave, ACME\\dave ou dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 ou 185.220.101.0/24",
           "host": "Nome do host"
         },
         "column": {
@@ -271,10 +268,12 @@
           "source": "Origem",
           "user": "Utilizador",
           "ip": "IP de origem",
+          "dstIp": "IP de destino",
           "host": "Host",
           "action": "Ação",
           "outcome": "Resultado",
-          "message": "Mensagem"
+          "message": "Mensagem",
+          "url": "URL ou caminho"
         }
       }
     },
@@ -383,7 +382,6 @@
         "evaluation": "Duração da avaliação",
         "windowRange": "Janela avaliada",
         "group": "Grupo",
-        "error": "Erro",
         "evaluatedAt": "Avaliado em"
       },
       "tab": {
@@ -469,7 +467,6 @@
       "title": "Casos",
       "subtitle": "Disparos correlacionados, triados até um veredicto",
       "eyebrow": "Caso",
-      "search": "Filtrar esta página por título, id, responsável ou entidade",
       "refresh": "Atualizar",
       "loadError": "Não foi possível carregar os casos",
       "openError": "Não foi possível abrir o caso",
@@ -487,7 +484,6 @@
       "column": {
         "priority": "Prioridade",
         "title": "Caso",
-        "entity": "Entidade",
         "status": "Estado",
         "alerts": "Alertas",
         "assignee": "Responsável",
@@ -637,7 +633,6 @@
         "loadFailed": "Não foi possível carregar as definições de casos",
         "saveFailed": "Não foi possível guardar as definições de casos",
         "wholeNumber": "Introduza um número inteiro",
-        "range": "Introduza um valor de 0 a {max}",
         "quietAfterHours": "Mostrar “Sem novos alertas” após",
         "quietAfterHoursHint": "O campo Última visualização mostra “Sem novos alertas · N d” quando um caso não tem alertas há este período. O estado não muda; o próximo alerta remove esta indicação.",
         "autoCloseLowPriorityDays": "Fechar casos P3/P4 sem atividade após",
@@ -734,7 +729,6 @@
         "error": "Não foi possível suprimir os alertas semelhantes",
         "noEntity": "Suprimir semelhantes não está disponível: este caso não indica nenhum anfitrião, utilizador ou endereço"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Fechar como benigno e suprimir",
       "moreActions": "Mais ações",
       "noEvidence": "Não foram encontrados eventos correspondentes para este disparo.",
@@ -747,7 +741,8 @@
         "showingAll": "A mostrar todas as linhas, incluindo {n} sobre outras entidades | A mostrar todas as linhas, incluindo {n} sobre outras entidades",
         "showAll": "Mostrar todas as linhas",
         "onlyEntity": "Apenas as entidades deste caso",
-        "noneForEntity": "Nenhuma linha deste disparo indica as entidades deste caso"
+        "noneForEntity": "Nenhuma linha deste disparo indica as entidades deste caso",
+        "noneInCase": "Sem eventos dentro do intervalo de tempo deste caso"
       },
       "entityCount": {
         "ip": "{n} IP de origem | {n} IPs de origem",
@@ -1108,7 +1103,6 @@
         "hours": "há {n}h",
         "days": "há {n}d"
       },
-      "firingsError": "Não foi possível carregar o histórico de disparos",
       "firingsErrorBanner": "As contagens de disparos não estão disponíveis: {reason}",
       "validation": {
         "positive": "Tem de ser pelo menos 1 minuto",
@@ -1121,6 +1115,10 @@
       "notifyFailingHint": "Esta regra disparou, mas não foi possível entregar a última notificação. Verifique os respetivos destinos no Histórico.",
       "correlationWindow": "Definido pelo intervalo de tempo da correlação",
       "createForbidden": "Criar uma deteção requer a permissão de Segurança",
+      "columnsForbidden": "Adicionar as colunas que esta regra lê requer a permissão de autor de Segurança, numa fonte de Segurança que possa ler",
+      "columnsFailed": "Não foi possível adicionar as colunas que esta regra lê",
+      "columnsRefused": "Não foi possível adicionar as colunas que esta regra lê: {reason}",
+      "unseenNotSource": "{stream} não é uma fonte de Segurança, por isso as colunas que esta regra lê ({fields}) não podem ser adicionadas. Inclua primeiro o stream nas fontes de Segurança.",
       "preview": {
         "run": "Pré-visualizar no histórico",
         "hint": "Executa a regra no intervalo escolhido tal como o agendador e indica o que teria disparado",
@@ -1609,8 +1607,7 @@
       "stat": {
         "critical": "Risco crítico",
         "high": "Risco elevado",
-        "medium": "Risco médio",
-        "all": "Utilizadores analisados"
+        "medium": "Risco médio"
       },
       "signal": {
         "volume": "Pico de volume",
@@ -1666,7 +1663,6 @@
       "currentPartial": "A janela atual devolveu dados parciais; as contagens podem estar baixas.",
       "limited": "{stream}: ~{rows} linhas em {window} e a sua linha de base de {baseline}. A ler apenas o intervalo mais recente de {slice} e o intervalo de {slice} anterior à janela, pelo que os sinais de primeira observação, novo IP e horas invulgares não são avaliados, nem os sinais de volume e taxa de falhas dos seus utilizadores.",
       "limitedMany": "{n} fontes de grande dimensão são lidas apenas no intervalo mais recente de {slice} de {window} e no intervalo de {slice} anterior, e não na linha de base completa de {baseline}, pelo que os sinais de primeira observação, novo IP e horas invulgares não são avaliados para essas fontes, nem os sinais de volume e taxa de falhas dos seus utilizadores: {streams}",
-      "provisional": "Ainda a ler fontes: os sinais de primeira observação, novo IP e horas invulgares aparecem quando todas as fontes tiverem respondido.",
       "limitedTag": "Janela recente: {slice}",
       "limitedTagHint": "Alguns eventos deste utilizador vêm de uma fonte demasiado grande para a janela completa; esses são contabilizados apenas no intervalo mais recente de {slice}.",
       "excluded": "Excluídos (não foi possível ler os seus dados em ambas as janelas): {streams}.",
@@ -1768,12 +1764,12 @@
       "remove": {
         "action": "Remover",
         "title": "Remover indicador",
-        "message": "Remover {indicator} de {table}? A lista é lida e reescrita sem ele, mantendo todas as outras linhas tal como estão armazenadas. Isto não é atómico: os indicadores adicionados a {table} por outra pessoa durante esta operação serão perdidos.",
+        "message": "Remover {indicator} de {table}? O servidor remove todas as linhas que o contêm e mantém todas as outras linhas e colunas. As edições em {table} são executadas uma de cada vez e, se a remoção falhar, a lista é reposta.",
         "confirm": "Remover",
         "done": "Removido {indicator} | Removidas {n} linhas com {indicator}",
         "failed": "Não foi possível remover o indicador",
-        "tooLarge": "{table} tem {n} linhas, mais do que esta página consegue ler, pelo que não pode ser reescrita em segurança. Edite-a na página Tabelas de enriquecimento.",
         "feedHint": "Esta lista é atualizada a partir de um feed; remova o indicador no feed.",
+        "feedUnknown": "Não foi possível verificar se esta lista é alimentada a partir de um URL. Recarregue a página para remover indicadores.",
         "notFound": "{indicator} já não está em {table}; pode já ter sido removido."
       },
       "form": {
@@ -1812,6 +1808,7 @@
         "defaultSeverity": "Severidade para as linhas que não têm",
         "append": "Adicionar à lista em vez de a substituir",
         "noIndicatorColumn": "O ficheiro não tem coluna de indicador",
+        "notVerified": "{table} não pôde ser verificada na totalidade, pelo que ainda não é possível adicionar nada. Recarregue a página e tente novamente.",
         "noValidRows": "Nenhuma linha do ficheiro é um indicador reconhecido",
         "feedTitle": "Subscrever um feed",
         "feedSubtitle": "O servidor obtém o CSV em segundo plano e mantém a lista sincronizada com ele.",
@@ -1823,7 +1820,6 @@
         "allPresent": "Todos os indicadores já estão em {table}",
         "addedSkippedDupes": "Adicionado {n} indicador a {table}; {dupes} já existia | Adicionados {n} indicadores a {table}; {dupes} já existiam",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} não tem uma coluna indicator, ioc ou value, pelo que não é possível adicionar-lhe indicadores. Escolha outra lista.",
         "replaceTitle": "Substituir a lista",
         "replaceMessage": "Importar com a opção de acrescentar desativada substitui {table} por completo: todas as linhas existentes, as suas colunas e definições são removidas e apenas ficam os indicadores deste ficheiro.",
         "replaceConfirm": "Substituir",
@@ -1833,6 +1829,8 @@
       },
       "importCsv": "Importar um CSV",
       "unreadTables": "Não foi possível ler {lists}; os seus indicadores não são apresentados nem analisados. | Não foi possível ler {lists}; os seus indicadores não são apresentados nem analisados.",
+      "listsNotLoaded": "As listas não foram carregadas, pelo que ainda não é possível adicionar nem importar nada. Recarregue a página e tente novamente.",
+      "incompleteTables": "{lists} foi lida apenas em parte; alguns dos seus indicadores podem faltar aqui e no varrimento. | {lists} foram lidas apenas em parte; alguns dos seus indicadores podem faltar aqui e no varrimento.",
       "noIndicatorColumn": "{lists} não tem uma coluna de indicadores, pelo que nenhuma das suas linhas é utilizada. | {lists} não têm uma coluna de indicadores, pelo que nenhuma das suas linhas é utilizada.",
       "skippedRows": "Foram ignoradas as linhas que não são indicadores reconhecíveis: {detail}.",
       "unreadStreams": "Não foi possível ler o esquema de {streams}, pelo que não foi pesquisado. | Não foi possível ler os esquemas de {streams}, pelo que não foram pesquisados.",
@@ -1851,7 +1849,6 @@
     },
     "sources": {
       "title": "Fontes de dados",
-      "comingSoon": "A integração guiada com modelos de normalização OCSF está a chegar. Até lá, ingira logs de segurança como qualquer stream; a página Eventos identifica-os e normaliza-os automaticamente.",
       "subtitle": "Associe um pacote OCSF para normalizar um stream na ingestão, ou inclua-o como fonte de segurança tal como está.",
       "colStream": "Stream",
       "colSourceType": "Tipo de fonte",

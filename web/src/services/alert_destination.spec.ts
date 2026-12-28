@@ -136,6 +136,34 @@ describe("alert_destination service", () => {
       );
     });
 
+    it("sends the loaded ETag as If-Match only when the caller has one", async () => {
+      mockHttpInstance.put.mockResolvedValue({ data: { success: true } });
+      const data = { name: "hook" };
+
+      await destination.update({
+        org_identifier: "o",
+        destination_name: "hook",
+        data,
+        revision: '"r1"',
+      });
+      expect(mockHttpInstance.put).toHaveBeenLastCalledWith(
+        "/api/o/alerts/destinations/hook",
+        data,
+        { headers: { "If-Match": '"r1"' } },
+      );
+
+      await destination.update({
+        org_identifier: "o",
+        destination_name: "hook",
+        data,
+        revision: "",
+      });
+      expect(mockHttpInstance.put).toHaveBeenLastCalledWith(
+        "/api/o/alerts/destinations/hook",
+        data,
+      );
+    });
+
     it("should URL-encode destination name with special characters", async () => {
       const params = {
         org_identifier: "org123",

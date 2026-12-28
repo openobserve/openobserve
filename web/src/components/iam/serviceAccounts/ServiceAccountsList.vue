@@ -139,13 +139,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
           <template #cell-roles="{ row }">
             <span
+              v-if="rbacAccess.allowed"
               :data-test="`service-accounts-roles-${row.email}`"
               class="text-text-secondary inline-flex min-w-0 items-center gap-1 truncate text-xs"
-              :class="{ 'cursor-pointer': !rbacAccess.allowed }"
-              :title="rbacAccess.allowed ? serviceAccountRolesText(row.email) : rbacAccess.message"
-              @click="!rbacAccess.allowed && openUpgradeDialog()"
+              :title="serviceAccountRolesText(row.email)"
               >{{ serviceAccountRolesText(row.email) }}
-              <OIcon v-if="!rbacAccess.allowed" name="lock" size="xs" class="lock-chip shrink-0" />
+            </span>
+            <span
+              v-else
+              :data-test="`service-accounts-roles-${row.email}`"
+              role="button"
+              tabindex="0"
+              class="text-text-secondary focus-visible:ring-focus-ring-accent rounded-default inline-flex min-w-0 cursor-pointer items-center gap-1 truncate text-xs focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+              :title="rbacAccess.message"
+              @click="openUpgradeDialog()"
+              @keydown.enter.stop.prevent="openUpgradeDialog()"
+              @keydown.space.stop.prevent="openUpgradeDialog()"
+              >{{ serviceAccountRolesText(row.email) }}
+              <OIcon name="lock" size="xs" class="lock-chip shrink-0" />
             </span>
           </template>
 
@@ -515,7 +526,6 @@ import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { copyToClipboard } from "@/utils/clipboard";
 import { formatDate } from "@/utils/date";
 import { b64EncodeStandard } from "@/utils/formatters";
-import { getImageURL, verifyOrganizationStatus } from "@/utils/zincutils";
 import { COL } from "@/lib/core/Table/OTable.types";
 
 // @ts-ignore
@@ -561,12 +571,10 @@ export default defineComponent({
     const { track } = useReo();
     const confirmDelete = ref<boolean>(false);
     const selectedUser: any = ref({});
-    const orgData: any = ref(store.state.selectedOrganization);
     const isUpdated = ref(false);
     const showAddUserDialog = ref(false);
     const { serviceAccountsState } = usePermissions();
     const isEnterprise = ref(false);
-    const isCurrentUserInternal = ref(false);
     const isShowToken = ref(false);
     const confirmRefresh = ref(false);
     const filterQuery = ref("");
@@ -832,9 +840,6 @@ export default defineComponent({
         dataTest: () => "service-accounts-delete",
       },
     ];
-    const userEmail: any = ref("");
-    const options = ref([{ label: t("iam.roleAdmin"), value: "admin" }]);
-    const selectedRole = ref(options.value[0].value);
     const currentUserRole = ref("");
     let deleteUserEmail = "";
     const deleteUserEmailIdentifier = ref("");
@@ -998,16 +1003,6 @@ export default defineComponent({
       },
       { immediate: true },
     );
-
-    const hideForm = () => {
-      showAddUserDialog.value = false;
-      router.replace({
-        name: "serviceAccounts",
-        query: {
-          org_identifier: store.state.selectedOrganization.identifier,
-        },
-      });
-    };
 
     const redactToken = (token: string): string => {
       if (!token || token.length === 0) return "*".repeat(12);
@@ -1269,15 +1264,12 @@ export default defineComponent({
       fetching,
       lastUpdatedAt,
       forbidden,
-      orgData,
       confirmDelete,
       serviceAccounts,
       addRoutePush,
       addMember,
       isUpdated,
       showAddUserDialog,
-      hideForm,
-      addUser,
       confirmDeleteAction,
       visibility: "visibility",
       deleteUser,
@@ -1308,14 +1300,7 @@ export default defineComponent({
       roleLinkTarget,
       confirmRefreshAction,
       filterQuery,
-      userEmail,
-      selectedRole,
-      options,
-      currentUserRole,
-      getImageURL,
-      verifyOrganizationStatus,
       isEnterprise,
-      isCurrentUserInternal,
       toBeRefreshed,
       confirmRefresh,
       selectedAccounts,
@@ -1329,7 +1314,6 @@ export default defineComponent({
       formatCreatedAt,
       isRecentlyCreated,
       downloadTokenAsFile,
-      isSystemAccount,
       isRowSelectable,
       deleteUserEmailIdentifier,
       serviceAccountRoles,

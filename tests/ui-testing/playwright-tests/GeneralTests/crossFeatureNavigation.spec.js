@@ -4,11 +4,15 @@ const { test, expect } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const { collectConsoleErrors } = require('../utils/console-errors.js');
 const { NavRailPage, NAV_ROUTES, seedOverviewResource, removeOverviewResource } = require('../../pages/generalPages/navRailPage.js');
+const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 
 const TAGS = ['@crossFeatureNav', '@navigation', '@all'];
 const WALK_PARTS = 3;
 const GROUPS = ['reliability', 'data', 'dashboards', 'infra', 'experience', 'settings'];
 const FLYOUT_PARTS = { reliability: 2, data: 2 };
+// Cloud hides Reports, which leaves the Dashboards group one child, so the rail shows a plain tile with no flyout.
+const NO_DASHBOARDS_GROUP = isCloudEnvironment();
+const NO_DASHBOARDS_GROUP_REASON = 'Reports is hidden on cloud, so there is no Dashboards flyout';
 
 test.describe('Cross-feature navigation', () => {
   let rail;
@@ -116,6 +120,7 @@ test.describe('Cross-feature navigation', () => {
     const parts = FLYOUT_PARTS[group] || 1;
     for (let part = 0; part < parts; part++) {
       test(`Flyout walk: every ${group} child lands on its page, part ${part + 1} of ${parts}`, { tag: [...TAGS, '@P1'] }, async () => {
+        test.skip(NO_DASHBOARDS_GROUP && group === 'dashboards', NO_DASHBOARDS_GROUP_REASON);
         test.setTimeout(180000);
         await rail.gotoWithRetry('/');
         await rail.walkFlyout(group, part, parts, errors);
@@ -130,6 +135,7 @@ test.describe('Cross-feature navigation', () => {
   ];
   for (const [g1, c1, g2, c2] of FLYOUT_HOPS) {
     test(`Flyout child to a flyout child in another group: ${g1}/${c1} to ${g2}/${c2}`, { tag: [...TAGS, '@P1'] }, async () => {
+      test.skip(NO_DASHBOARDS_GROUP && [g1, g2].includes('dashboards'), NO_DASHBOARDS_GROUP_REASON);
       test.setTimeout(180000);
       await rail.gotoWithRetry('/');
       await rail.openFlyoutAndClick(g1, c1);
@@ -168,6 +174,7 @@ test.describe('Cross-feature navigation', () => {
   });
 
   test('Mobile drawer hop opens the page, closes the drawer and keeps the org', { tag: [...TAGS, '@P2'] }, async ({ page }) => {
+    const [group, child] = NO_DASHBOARDS_GROUP ? ['settings', 'iam'] : ['dashboards', 'reports'];
     await page.setViewportSize({ width: 390, height: 844 });
     await rail.gotoWithRetry('/');
     await rail.openDrawer();
@@ -177,9 +184,10 @@ test.describe('Cross-feature navigation', () => {
     await expect(rail.drawerNav).toBeHidden();
     await rail.expectOrg();
     await rail.openDrawer();
-    await rail.clickDrawerGroupChild('dashboards', 'reports');
-    await expect.poll(() => rail.pathOf()).toBe('/reports');
-    await expect(rail.indicator(NAV_ROUTES.reports)).toBeVisible({ timeout: 30000 });
+    await rail.clickDrawerGroupChild(group, child);
+    // IAM, the cloud pick, lands on its first tab (/iam/users); Reports must land on its exact path.
+    await expect.poll(() => rail.pathOf()).toMatch(new RegExp(`^${NAV_ROUTES[child].path}${NO_DASHBOARDS_GROUP ? '(/|$)' : '$'}`));
+    await expect(rail.indicator(NAV_ROUTES[child])).toBeVisible({ timeout: 30000 });
     await expect(rail.drawerNav).toBeHidden();
     await rail.expectOrg();
     errors.expectNone('drawer');

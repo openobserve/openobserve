@@ -81,6 +81,12 @@ const createWrapper = (action: "add" | "edit" = "add") =>
         OStep: { template: "<div><slot /></div>" },
         OPageHeader: { template: "<div><slot name='title' /></div>" },
         OIcon: { template: "<span />" },
+        SecretPicker: {
+          name: "SecretPicker",
+          props: ["destinationUrl", "block", "suggestedName", "dataTest"],
+          emits: ["pick"],
+          template: `<button type="button" :data-test="dataTest + '-btn'" :data-dest="destinationUrl" @click="$emit('pick', 'byob_key')" />`,
+        },
         OButton: {
           template: `<button :data-test="$attrs['data-test']" :type="type" @click="$emit('click', $event)"><slot /></button>`,
           props: ["type", "variant", "disabled"],
@@ -284,6 +290,96 @@ describe("OrgStorageEditor", () => {
       expect(values.access_key).toBe("");
       expect(values.secret_key).toBe("");
       expect(values.bucket_name).toBe("");
+    });
+  });
+
+  describe("Secret refs in credential fields", () => {
+    it("offers the picker on the AWS keys, aimed at the S3 endpoint", async () => {
+      const wrapper = createWrapper("add");
+      await selectProvider(wrapper, "AwsCredentials");
+      getForm(wrapper).setFieldValue("region", "eu-west-1");
+      await flushPromises();
+      const secretBtn = wrapper.find('[data-test="storage-settings-secret-key-picker-btn"]');
+      expect(wrapper.find('[data-test="storage-settings-access-key-picker-btn"]').exists()).toBe(
+        true,
+      );
+      expect(secretBtn.attributes("data-dest")).toBe("https://s3.eu-west-1.amazonaws.com");
+    });
+
+    it("saves a picked secret key as a ref", async () => {
+      const wrapper = createWrapper("add");
+      await selectProvider(wrapper, "AwsCredentials");
+      const form = getForm(wrapper);
+      form.setFieldValue("bucket_name", "my-bucket");
+      form.setFieldValue("region", "us-east-1");
+      form.setFieldValue("access_key", "AKIA123");
+      await flushPromises();
+      await wrapper.find('[data-test="storage-settings-secret-key-picker-btn"]').trigger("click");
+      await flushPromises();
+      expect(
+        wrapper.find('[data-test="storage-settings-secret-key-input"] input').attributes("type"),
+      ).toBe("text");
+
+      await form.handleSubmit();
+      await flushPromises();
+      expect(mockCreate).toHaveBeenCalledWith(
+        "test-org-123",
+        expect.objectContaining({
+          data: expect.objectContaining({ secret_key: "{{secrets.BYOB_KEY}}" }),
+        }),
+      );
+    });
+
+    it("offers the picker on the Azure key, aimed at the account endpoint", async () => {
+      const wrapper = createWrapper("add");
+      await selectProvider(wrapper, "AzureCredentials");
+      getForm(wrapper).setFieldValue("storage_account", "acme");
+      await flushPromises();
+      expect(
+        wrapper
+          .find('[data-test="storage-settings-secret-key-picker-btn"]')
+          .attributes("data-dest"),
+      ).toBe("https://acme.blob.core.windows.net");
+    });
+
+    it("refuses a ref in the custom endpoint and offers no picker there", async () => {
+      const wrapper = createWrapper("add");
+      await selectProvider(wrapper, "AwsCredentials");
+      expect(wrapper.find('[data-test="storage-settings-server-url-picker-btn"]').exists()).toBe(
+        false,
+      );
+      const res = makeOrgStorageEditorSchema((k: string) => k).safeParse({
+        selectedProvider: "AwsCredentials",
+        bucket_name: "b",
+        access_key: "a",
+        secret_key: "s",
+        server_url: "https://{{secrets.host}}/",
+      });
+      expect(res.success).toBe(false);
+      const issue = res.success
+        ? undefined
+        : res.error.issues.find((i) => i.path[0] === "server_url");
+      expect(issue?.message).toBe("secrets.ref.error.fieldRefused");
+    });
+
+    it("shows the store's refusal when the server rejects a ref", async () => {
+      mockCreate.mockRejectedValueOnce({
+        response: { status: 400, data: { secret_error: "secret_not_found" } },
+      });
+      const wrapper = createWrapper("add");
+      await selectProvider(wrapper, "AwsCredentials");
+      const form = getForm(wrapper);
+      form.setFieldValue("bucket_name", "my-bucket");
+      form.setFieldValue("access_key", "AKIA123");
+      form.setFieldValue("secret_key", "{{secrets.gone}}");
+      await form.handleSubmit();
+      await flushPromises();
+      expect(mockToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          variant: "error",
+          message: "A referenced secret doesn't exist.",
+        }),
+      );
     });
   });
 

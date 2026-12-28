@@ -14,10 +14,9 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 // ExternalDestination is CHROME ONLY: drawer + Save/Cancel/Delete + addNode.
-// The body (destination list, select, inline create, validation) is the SHARED
+// The body (destination list, select, inline create, validation) is
 // DestinationPicker — its behaviour is covered in
-// components/flow/forms/DestinationPicker.spec.ts, which the workflow
-// Destination node exercises through the same component. Here we only assert
+// components/flow/forms/DestinationPicker.spec.ts. Here we only assert
 // this drawer's own responsibilities, driving the picker through a stub.
 
 import { flushPromises, mount } from "@vue/test-utils";

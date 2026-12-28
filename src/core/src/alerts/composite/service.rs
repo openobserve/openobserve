@@ -66,7 +66,6 @@ pub struct CompositeCreate {
     /// Silence window in **seconds** (API minutes × 60).
     pub silence_seconds: i64,
     pub creates_incident: bool,
-    pub workflows: Vec<String>,
     pub priority: Option<i32>,
     pub tags: Vec<String>,
     pub owner: Option<String>,
@@ -304,7 +303,6 @@ pub async fn clone_composite(
         enabled: false,
         silence_seconds: current.silence_seconds,
         creates_incident: current.creates_incident,
-        workflows: serde_json::from_value(current.workflows).unwrap_or_default(),
         priority: current.priority,
         tags: current
             .tags
@@ -443,7 +441,6 @@ async fn persist_under_lock(
         enabled: Set(request.enabled),
         silence_seconds: Set(request.silence_seconds),
         creates_incident: Set(request.creates_incident),
-        workflows: Set(serde_json::json!(request.workflows)),
         priority: Set(request.priority),
         tags: Set(Some(serde_json::json!(request.tags))),
         owner: Set(request.owner),
@@ -829,7 +826,6 @@ mod tests {
             enabled: false,
             silence_seconds: 0,
             creates_incident: false,
-            workflows: vec![],
             priority: None,
             tags: vec![],
             owner: None,
@@ -1186,7 +1182,6 @@ mod tests {
                 name: "replicated".to_string(),
                 expression: "{a} && {b}".to_string(),
                 destinations: serde_json::json!([]),
-                workflows: serde_json::json!([]),
                 enabled,
                 updated_at: Some(updated_at),
                 ..Default::default()

@@ -17,7 +17,8 @@ use std::{future::Future, sync::Arc};
 
 use config::{QUERY_WITH_NO_LIMIT, ider, meta::stream::StreamType};
 use infra::db as infra_db;
-use search::datafusion::request::Request;
+use search::datafusion::request::PartitionRequest;
+use search_service::cluster::{ClusterScope, SearchResult, search_batches};
 use transform::enrichment::{ENRICHMENT_TABLES, StreamTable};
 
 /// Keeps `ENRICHMENT_TABLES` in sync, calling `on_put(org, table)` after each local put.
@@ -123,7 +124,7 @@ pub async fn get_enrichment_table_data(
 
     let search_query: proto::cluster_rpc::SearchQuery = query.clone().try_into()?;
     let trace_id = ider::generate_trace_id();
-    let mut request = Request::new(
+    let mut request = PartitionRequest::new(
         trace_id.clone(),
         org_id.to_string(),
         StreamType::EnrichmentTables,
@@ -138,33 +139,11 @@ pub async fn get_enrichment_table_data(
 
     log::info!("get enrichment table {org_id}/{name} data req start time: {start_time}");
 
-    let registration = search_service::SEARCH_SERVER.register_leader(
-        org_id,
-        &trace_id,
-        search_service::LeaderInfo {
-            user_id: None,
-            stream_type: request.stream_type.as_str(),
-            sql: &query.sql,
-            start_time: query.start_time,
-            end_time: query.end_time,
-            search_type: None,
-            search_event_context: None,
-        },
-    );
-    let result = search_service::cluster::http::search_inner(
-        request,
-        registration.tracker(),
-        search_query,
-        regions,
-        vec![],
-        true,
-        None,
-    )
-    .await;
-    drop(registration);
+    let scope = ClusterScope::from_regions(regions, vec![]);
+    let result = search_batches(request, &search_query, scope).await;
 
     match result {
-        Ok((batches, ..)) => {
+        Ok(SearchResult { batches, .. }) => {
             log::info!(
                 "get enrichment table {org_id}/{name} data success with {} rows",
                 batches.iter().map(|b| b.num_rows()).sum::<usize>()

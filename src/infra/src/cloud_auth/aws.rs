@@ -13,19 +13,23 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::time::{Duration, UNIX_EPOCH};
+use std::{
+    sync::LazyLock,
+    time::{Duration, UNIX_EPOCH},
+};
 
 use aws_config::{BehaviorVersion, Region, SdkConfig, retry::RetryConfig, timeout::TimeoutConfig};
 use aws_credential_types::{Credentials, provider::SharedCredentialsProvider};
 use aws_sdk_sts::{
     config::{
-        ConfigBag, Intercept, RuntimeComponents,
+        ConfigBag, Intercept, RuntimeComponents, SharedHttpClient,
         interceptors::{
             BeforeDeserializationInterceptorContextMut, BeforeDeserializationInterceptorContextRef,
         },
     },
     error::{BoxError, SdkError},
 };
+use aws_smithy_http_client::{ConnectorBuilder, proxy::ProxyConfig, tls};
 use aws_smithy_types::body::SdkBody;
 use http_body_util::Limited;
 use reqwest::StatusCode;
@@ -40,6 +44,10 @@ const SESSION_SECONDS: i32 = 3600;
 const FALLBACK_STS_REGION: &str = "us-east-1";
 
 static NODE_CONFIG: OnceCell<SdkConfig> = OnceCell::const_new();
+/// Transport only, never credentials: each STS client still signs with its own config.
+static SHARED_HTTPS: LazyLock<SharedHttpClient> = LazyLock::new(build_https);
+#[cfg(test)]
+static HTTPS_BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Temporary credentials of one role session; there is no `Debug`, so they are never printed.
 pub struct AssumedRole {
@@ -185,7 +193,7 @@ pub async fn store_assume_role_as(
     if !valid_region(region) {
         return Err(Error::Invalid);
     }
-    let config = limited(aws_sdk_sts::config::Builder::from(signer))
+    let config = limited(signer)
         .region(Region::new(region.to_owned()))
         .build();
     send_assume_role(config, role_arn, external_id, session_name).await
@@ -199,7 +207,7 @@ pub async fn node_arn() -> Result<String, Error> {
 
 /// [`node_arn`] signed by `signer`; tests pass a fake identity and endpoint.
 pub async fn node_arn_as(signer: &SdkConfig) -> Result<String, Error> {
-    let mut config = limited(aws_sdk_sts::config::Builder::from(signer));
+    let mut config = limited(signer);
     if signer.region().is_none() {
         config = config.region(Region::from_static(FALLBACK_STS_REGION));
     }
@@ -243,8 +251,10 @@ fn explicit_config(region: &str, credentials: Credentials) -> SdkConfig {
 }
 
 /// The secret store's transport limits on an STS client: 3 s connect, 10 s total, one attempt.
-fn limited(builder: aws_sdk_sts::config::Builder) -> aws_sdk_sts::config::Builder {
-    builder
+fn limited(signer: &SdkConfig) -> aws_sdk_sts::config::Builder {
+    // A signer that brings its own transport (a test fake) keeps it.
+    let https = signer.http_client().unwrap_or_else(|| SHARED_HTTPS.clone());
+    aws_sdk_sts::config::Builder::from(signer)
         .timeout_config(
             TimeoutConfig::builder()
                 .connect_timeout(CONNECT_TIMEOUT)
@@ -253,6 +263,24 @@ fn limited(builder: aws_sdk_sts::config::Builder) -> aws_sdk_sts::config::Builde
         )
         .retry_config(RetryConfig::disabled())
         .interceptor(ResponseCap)
+        .http_client(https)
+}
+
+// Built as the SDK's own default client (aws-lc TLS, env proxy), once per process, not per call.
+fn build_https() -> SharedHttpClient {
+    #[cfg(test)]
+    HTTPS_BUILDS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    aws_smithy_http_client::Builder::new().build_with_connector_fn(|settings, components| {
+        let mut builder = ConnectorBuilder::default().tls_provider(tls::Provider::Rustls(
+            tls::rustls_provider::CryptoMode::AwsLc,
+        ));
+        builder.set_connector_settings(settings.cloned());
+        if let Some(components) = components {
+            builder.set_sleep_impl(components.sleep_impl());
+        }
+        builder.set_proxy_config(Some(ProxyConfig::from_env()));
+        builder.build()
+    })
 }
 
 async fn send_assume_role(
@@ -465,6 +493,22 @@ mod tests {
         let assumed = store_assume_role_as(&signer, "us-east-1", ROLE, None, "s").await;
         assert_eq!(assumed.err(), Some(Error::Invalid));
         assert_eq!(node_arn_as(&signer).await.err(), Some(Error::Invalid));
+    }
+
+    #[tokio::test]
+    async fn store_sts_clients_share_one_https_client() {
+        let sts = FakeSts::start().await;
+        sts.trust(ROLE, None);
+        let signer = node_signer(&sts);
+        store_assume_role_as(&signer, "us-east-1", ROLE, None, "s")
+            .await
+            .unwrap();
+        store_assume_role_as(&signer, "us-east-1", ROLE, None, "s")
+            .await
+            .unwrap();
+        node_arn_as(&signer).await.unwrap();
+        assert_eq!(sts.requests().len(), 3);
+        assert_eq!(HTTPS_BUILDS.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

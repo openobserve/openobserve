@@ -13,6 +13,7 @@ import {
   reopenPanelConfig,
 } from "./utils/configPanelHelpers.js";
 const testLogger = require("../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 const { ensureMetricsIngested } = require("../utils/shared-metrics-setup.js");
 
 test.describe.configure({ mode: "parallel" });
@@ -22,6 +23,14 @@ test.describe.configure({ retries: 1 });
 const MIN_SEEDED_CPU = 25;
 const AGG_LAST = "Last (most recent value)";
 const AGG_COUNT = "Count (number of data points)";
+
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
 
 test.describe("Pie & Donut legend values — SQL", () => {
   test.beforeEach(async ({ page }) => {
@@ -33,7 +42,7 @@ test.describe("Pie & Donut legend values — SQL", () => {
     tag: ["@pieLegendValues", "@smoke", "@P0"],
   }, async ({ page }) => {
     const pm = new PageManager(page);
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupNamespacePiePanelWithConfig(page, pm, dashboardName);
 
@@ -52,7 +61,7 @@ test.describe("Pie & Donut legend values — SQL", () => {
     tag: ["@pieLegendValues", "@smoke", "@P0"],
   }, async ({ page }) => {
     const pm = new PageManager(page);
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupNamespacePiePanelWithConfig(page, pm, dashboardName);
 
@@ -74,7 +83,7 @@ test.describe("Pie & Donut legend values — SQL", () => {
     tag: ["@pieLegendValues", "@P1"],
   }, async ({ page }) => {
     const pm = new PageManager(page);
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupNamespacePiePanelWithConfig(page, pm, dashboardName);
 
@@ -99,7 +108,7 @@ test.describe("Pie & Donut legend values — SQL", () => {
     tag: ["@pieLegendValues", "@P1"],
   }, async ({ page }) => {
     const pm = new PageManager(page);
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupNamespacePiePanelWithConfig(page, pm, dashboardName, { chartType: "donut" });
 
@@ -118,7 +127,7 @@ test.describe("Pie & Donut legend values — SQL", () => {
     tag: ["@pieLegendValues", "@P2"],
   }, async ({ page }) => {
     const pm = new PageManager(page);
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupNamespacePiePanelWithConfig(page, pm, dashboardName);
 
@@ -138,7 +147,7 @@ test.describe("Pie & Donut legend values — SQL", () => {
     tag: ["@pieLegendValues", "@P1"],
   }, async ({ page }) => {
     const pm = new PageManager(page);
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupNamespacePiePanelWithConfig(page, pm, dashboardName);
     await pm.dashboardPanelConfigs.setLegendValues(["value", "percent"]);
@@ -176,7 +185,7 @@ test.describe("PromQL pie — legend values and instant reducer", () => {
     tag: ["@pieLegendValues", "@P1"],
   }, async ({ page }) => {
     const pm = new PageManager(page);
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupPromQLRegionPiePanelWithConfig(page, pm, dashboardName);
     await pm.dashboardPanelConfigs.expectAggregationVisible(true);
@@ -197,7 +206,7 @@ test.describe("PromQL pie — legend values and instant reducer", () => {
     tag: ["@pieLegendValues", "@P1"],
   }, async ({ page }) => {
     const pm = new PageManager(page);
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupPromQLRegionPiePanelWithConfig(page, pm, dashboardName);
 
@@ -242,7 +251,7 @@ test.describe("PromQL pie — legend values and instant reducer", () => {
     tag: ["@pieLegendValues", "@P2"],
   }, async ({ page }) => {
     const pm = new PageManager(page);
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupPromQLRegionPiePanelWithConfig(page, pm, dashboardName);
     await pm.dashboardPromQLEditor.selectQueryType("Instant");
@@ -268,7 +277,7 @@ test.describe("PromQL pie — legend values and instant reducer", () => {
     tag: ["@pieLegendValues", "@P1"],
   }, async ({ page }) => {
     const pm = new PageManager(page);
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupPromQLRegionPiePanelWithConfig(page, pm, dashboardName);
     await pm.dashboardPromQLEditor.selectQueryType("Instant");

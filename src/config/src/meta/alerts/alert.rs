@@ -102,8 +102,6 @@ pub struct Alert {
     /// to any incident.
     #[serde(default)]
     pub creates_incident: bool,
-    #[serde(default)]
-    pub workflows: Vec<String>,
     /// How much humans care about this alert (PT-1). `None` = unset, which is
     /// every pre-Feature-2 alert.
     ///
@@ -236,7 +234,6 @@ impl MemorySize for Alert {
             + self.description.mem_size()
             + self.owner.mem_size()
             + self.last_edited_by.mem_size()
-            + self.workflows.mem_size()
             + self.tags.mem_size()
             + std::mem::size_of::<Option<AlertPriority>>()
     }
@@ -278,7 +275,6 @@ impl Default for Alert {
             last_edited_by: None,
             last_satisfied_at: None,
             creates_incident: false,
-            workflows: vec![],
             priority: None,
             tags: vec![],
             pending_period_sec: 0,

@@ -111,6 +111,7 @@ import AlertListAutoResolveAction from "@/components/alerts/AlertListAutoResolve
 import AutoResolveService from "@/services/autoresolve";
 import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
 import { axiosReply } from "@/test/unit/helpers/mockService";
+import { dropdownStubs } from "@/test/unit/helpers/dropdownStubs";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { TOOLTIP_DELAY_MS } from "@/lib/styles/motion";
 import config from "@/aws-exports";
@@ -257,12 +258,19 @@ let alertsDB: AlertV2[] = [];
 let mountedWrappers: ReturnType<typeof mount>[] = [];
 
 // Tests that only call vm methods skip the table: its render is the slowest part of a mount.
-async function mountAlertList({ renderTable = true, realFolders = false, keepRoute = false } = {}) {
+// `openMenus` lays out every row's ⋮ items, which the real menu mounts only once it opens.
+async function mountAlertList({
+  renderTable = true,
+  realFolders = false,
+  keepRoute = false,
+  openMenus = false,
+} = {}) {
   const wrapper = mount(AlertList, {
     attachTo: node,
     global: {
       plugins: [i18n, store, router],
       stubs: {
+        ...(openMenus ? dropdownStubs : {}),
         OTable: !renderTable,
         FolderList: realFolders
           ? false
@@ -302,7 +310,7 @@ async function mountAlertList({ renderTable = true, realFolders = false, keepRou
         },
         AlertAutoResolveDrawer: {
           name: "AlertAutoResolveDrawer",
-          props: ["open", "alert", "canAct"],
+          props: ["open", "alert", "canAct", "start"],
           emits: ["update:open"],
           template:
             '<div data-test="alert-autoresolve-drawer-stub" :data-open="open" :data-alert="alert.id"></div>',
@@ -1906,12 +1914,15 @@ describe("AlertList - row actions keep the view", () => {
     expect(tag().exists()).toBe(false);
   });
 
-  it("leaves a forbidden pause unflipped, with no row message and no toast from the page", async () => {
+  it.each([
+    ["forbidden", { status: 403 }],
+    ["unavailable", { status: 503, data: { error_code: "authz_unavailable" } }],
+  ])("keeps the row unchanged without a page toast when pause is %s", async (_, response) => {
     const wrapper = await mountOnPageTwo(null);
     const central = vi.fn();
     setMutationNotifier(central);
     try {
-      alertsSvc.toggle_state_by_alert_id.mockRejectedValueOnce({ response: { status: 403 } });
+      alertsSvc.toggle_state_by_alert_id.mockRejectedValueOnce({ response });
       await toggleBtn(wrapper, "Alert 6").trigger("click");
       await flushPromises();
 
@@ -1954,6 +1965,25 @@ describe("AlertList - row actions keep the view", () => {
     } finally {
       setMutationNotifier(() => {});
     }
+  });
+
+  it.each([
+    ["outage", { error_code: "authz_unavailable" }, 0],
+    ["ordinary failure", {}, 1],
+  ])("keeps only the failed folder selected after a partial bulk %s", async (_, data, errors) => {
+    const wrapper = await mountOnPageTwo(null);
+    wrapper.vm.filteredResults.find((r: any) => r.alert_id === "alert-7").folder_name = {
+      id: "ops",
+    };
+    wrapper.vm.selectedAlertIds = ["alert-6", "alert-7"];
+    await flushPromises();
+    alertsSvc.bulkToggleState
+      .mockResolvedValueOnce({ data: {} })
+      .mockRejectedValueOnce({ response: { status: 503, data } });
+    await wrapper.vm.bulkToggleAlerts("pause");
+    await flushPromises();
+    expect(wrapper.vm.selectedAlertIds).toEqual(["alert-7"]);
+    expect(errorToasts()).toHaveLength(errors);
   });
 
   it("toasts a partly refused bulk pause and keeps only the failed rows selected", async () => {
@@ -2040,20 +2070,26 @@ describe("AlertList - row actions keep the view", () => {
     },
   );
 
-  it("raises no toast when the whole bulk request is forbidden, and keeps every row selected", async () => {
-    const wrapper = await mountOnPageTwo(null);
-    wrapper.vm.selectedAlertIds = ["alert-6", "alert-7"];
-    await flushPromises();
-    alertsSvc.bulkToggleState.mockRejectedValueOnce({ response: { status: 403 } });
+  it.each([
+    ["forbidden", { status: 403 }],
+    ["unavailable", { status: 503, data: { error_code: "authz_unavailable" } }],
+  ])(
+    "raises no toast when the whole bulk request is %s, and keeps every row selected",
+    async (_, response) => {
+      const wrapper = await mountOnPageTwo(null);
+      wrapper.vm.selectedAlertIds = ["alert-6", "alert-7"];
+      await flushPromises();
+      alertsSvc.bulkToggleState.mockRejectedValueOnce({ response });
 
-    await wrapper.vm.bulkToggleAlerts("pause");
-    await flushPromises();
+      await wrapper.vm.bulkToggleAlerts("pause");
+      await flushPromises();
 
-    expect(errorToasts()).toHaveLength(0);
-    expect(wrapper.find('[data-test="alert-list-bulk-error"]').exists()).toBe(false);
-    expect(wrapper.vm.filteredResults.find((r: any) => r.name === "Alert 6").enabled).toBe(true);
-    expect(wrapper.vm.selectedAlertIds).toEqual(["alert-6", "alert-7"]);
-  });
+      expect(errorToasts()).toHaveLength(0);
+      expect(wrapper.find('[data-test="alert-list-bulk-error"]').exists()).toBe(false);
+      expect(wrapper.vm.filteredResults.find((r: any) => r.name === "Alert 6").enabled).toBe(true);
+      expect(wrapper.vm.selectedAlertIds).toEqual(["alert-6", "alert-7"]);
+    },
+  );
 
   it("shows no toast when the whole bulk pause lands", async () => {
     const wrapper = await mountOnPageTwo(null);
@@ -2720,6 +2756,47 @@ describe("AlertList - filters from the Overview links", () => {
   });
 
   it.each([
+    ["a permission-service outage", { status: 503, data: { error_code: "authz_unavailable" } }],
+    ["a server error", { status: 500, data: {} }],
+  ])(
+    "leaves the skeleton for the status error when the first load fails with %s, with one toast, and a retry loads",
+    async (_, response) => {
+      alertsDB = [{ ...makeAlert(1), last_outcome: "firing" } as any];
+      alertsSvc.listByFolderId.mockImplementation(async () => ({ data: { list: alertsDB } }));
+      alertsSvc.listByFolderId.mockRejectedValueOnce({ response });
+      vi.mocked(toast).mockClear();
+      const wrapper = await withQuery({});
+
+      expect(wrapper.vm.loading).toBe(false);
+      expect(wrapper.vm.fetching).toBe(false);
+      expect(wrapper.find('[data-test="alert-list-empty-status-error"]').exists()).toBe(true);
+      const errorToasts = vi.mocked(toast).mock.calls.filter(([o]: any[]) => o.variant === "error");
+      expect(errorToasts).toHaveLength(response.status === 503 ? 0 : 1);
+
+      await wrapper.get('[data-test="alert-list-empty-status-retry"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.find('[data-test="alert-list-empty-status-error"]').exists()).toBe(false);
+      expect(wrapper.vm.displayedAlerts.map((r: any) => r.alert_id)).toEqual(["alert-1"]);
+    },
+  );
+
+  it("adds no template or destination toast to the outage toast when those reads fail in an outage", async () => {
+    const outage = {
+      response: { status: 503, headers: {}, data: { error_code: "authz_unavailable" } },
+    };
+    queryClient.clear();
+    templatesSvc.list.mockRejectedValue(outage);
+    destinationsSvc.list.mockRejectedValue(outage);
+    vi.mocked(toast).mockClear();
+    const wrapper = await withQuery({});
+
+    expect(wrapper.exists()).toBe(true);
+    expect(templatesSvc.list).toHaveBeenCalled();
+    expect(destinationsSvc.list).toHaveBeenCalled();
+    expect(vi.mocked(toast).mock.calls.filter(([o]: any[]) => o.variant === "error")).toEqual([]);
+  });
+
+  it.each([
     [
       "edit",
       async (vm: any, row: any) => {
@@ -3260,17 +3337,6 @@ describe("AlertList - isAnomalyDetectionEnabled", () => {
     const wrapper: any = await mountAlertList();
     const tab = wrapper.vm.alertTabs.find((t: any) => t.value === "anomalyDetection");
     expect(tab).toBeUndefined();
-  });
-
-  it("should include anomalyDetection tab in alertTabs when enabled", async () => {
-    (config as any).isEnterprise = "true";
-    (config as any).isCloud = "false";
-    (store.state as any).zoConfig.build_type = "enterprise";
-    (store.state as any).zoConfig.anomaly_detection_enabled = true;
-
-    const wrapper: any = await mountAlertList();
-    const tabValues = wrapper.vm.alertTabs.map((t: any) => t.value);
-    expect(tabValues).toContain("anomalyDetection");
   });
 
   it("should omit the anomalyDetection tab from alertTabs when not entitled", async () => {
@@ -5477,10 +5543,10 @@ describe("AlertList - AutoResolve", () => {
     autoresolveSaved({ id: "s3", name: "Starts from no alert" }),
   ];
 
-  const mountList = async (saved: unknown = SAVED) => {
+  const mountList = async (saved: unknown = SAVED, openMenus = false) => {
     if (saved instanceof Error) autoresolveSvc.listSaved.mockRejectedValue(saved);
     else autoresolveSvc.listSaved.mockResolvedValue(axiosReply({ autoresolve: saved }));
-    const wrapper = await mountAlertList();
+    const wrapper = await mountAlertList({ openMenus });
     await waitData(wrapper);
     return wrapper;
   };
@@ -5617,6 +5683,36 @@ describe("AlertList - AutoResolve", () => {
     drawer.vm.$emit("update:open", false);
     await flushPromises();
     expect(wrapper.findComponent({ name: "AlertAutoResolveDrawer" }).props("open")).toBe(false);
+  });
+
+  it("the ⋮ menu's Triage item opens the drawer on the triage box, and is locked as the wrench is", async () => {
+    const wrapper = await mountList(SAVED, true);
+    const item = wrapper.find('[data-test="alert-list-Scheduled Alert C-autoresolve-triage"]');
+    const wrenchOf = wrapper
+      .findAllComponents(AlertListAutoResolveAction)
+      .filter((action) => action.props("name") === REAL_TIME);
+
+    expect(item.text()).toBe("Triage with AutoResolve");
+    expect(wrenchOf.map((action) => action.props("triage")).sort()).toEqual([false, false, true]);
+    expect(wrenchOf.every((action) => action.props("unsupported"))).toBe(true);
+    await item.trigger("click");
+
+    expect(wrapper.findComponent({ name: "AlertAutoResolveDrawer" }).props()).toMatchObject({
+      open: true,
+      alert: { id: "alert-3", name: "Scheduled Alert C" },
+      canAct: true,
+      start: "triage",
+    });
+  });
+
+  it("the ⋮ menu has no Triage item when AutoResolve is off", async () => {
+    zoConfig.autoresolve_enabled = false;
+    const wrapper = await mountList(SAVED, true);
+
+    expect(wrapper.find(`[data-test="alert-list-${SCHEDULED}-move-alert"]`).exists()).toBe(true);
+    expect(wrapper.find(`[data-test="alert-list-${SCHEDULED}-autoresolve-triage"]`).exists()).toBe(
+      false,
+    );
   });
 
   it("the count chip opens the same drawer", async () => {

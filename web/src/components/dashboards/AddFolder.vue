@@ -83,8 +83,8 @@ export default defineComponent({
     const findFolder = () =>
       store.state.organizationData.folders.find((item: any) => item.folderId === props.folderId);
 
-    // Renaming a folder that already carries an icon must not re-suggest one.
-    const startIconTouched = computed(() => props.editMode && !!iconFor(findFolder()));
+    // Renaming must not suggest an icon: a folder without one keeps none until the user picks it.
+    const startIconTouched = computed(() => props.editMode);
 
     // The OForm is the single source of truth. OForm reads `defaultValues`
     // once at mount, so this computed seeds the fields (edit → the folder's

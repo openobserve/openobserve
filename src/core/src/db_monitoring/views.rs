@@ -175,30 +175,38 @@ pub fn build_raw_blocking_presence_sql(
     ))
 }
 
-/// Each minute holding a canonical row of `kind`, as the earliest-row probe defines it.
-pub fn build_canonical_minutes_sql(stream_name: &str, kind: &str) -> String {
-    minutes_sql(
-        stream_name,
-        &format!("{} = '{}'", server_vantage::O2_DBM_KIND, escape_sq(kind)),
-    )
+/// A canonical row of `kind`, as the earliest-row probe defines it.
+pub fn canonical_kind_predicate(kind: &str) -> String {
+    format!("{} = '{}'", server_vantage::O2_DBM_KIND, escape_sq(kind))
 }
 
-/// Each minute holding a raw deadlock marker; None when the stream has no marker column.
-pub fn build_raw_deadlock_minutes_sql(
-    stream_name: &str,
-    raw: &RawDeadlockFallback,
-) -> Option<String> {
-    let markers = raw.marker_terms();
-    (!markers.is_empty()).then(|| minutes_sql(stream_name, &format!("({})", markers.join(" OR "))))
+/// A raw deadlock marker; None when the stream has no marker column.
+pub fn raw_deadlock_predicate(raw: &RawDeadlockFallback) -> Option<String> {
+    any_of(raw.marker_terms())
 }
 
-/// Each minute holding a raw blocking marker; None when the stream has no `o2_recipe` column.
-pub fn build_raw_blocking_minutes_sql(
-    stream_name: &str,
-    raw: &RawBlockingFallback,
-) -> Option<String> {
-    let markers = raw.marker_terms();
-    (!markers.is_empty()).then(|| minutes_sql(stream_name, &format!("({})", markers.join(" OR "))))
+/// A raw blocking marker; None when the stream has no `o2_recipe` column.
+pub fn raw_blocking_predicate(raw: &RawBlockingFallback) -> Option<String> {
+    any_of(raw.marker_terms())
+}
+
+/// Each minute holding a row of any probe, with one count per `(column, predicate)` probe;
+/// one scan serves every probe, and a probe's minutes are those where its count is above 0.
+pub fn build_probe_minutes_sql(stream_name: &str, probes: &[(String, String)]) -> Option<String> {
+    if probes.is_empty() {
+        return None;
+    }
+    let counts: Vec<String> = probes
+        .iter()
+        .map(|(column, predicate)| format!("count(*) FILTER (WHERE {predicate}) AS {column}"))
+        .collect();
+    let any: Vec<String> = probes.iter().map(|(_, p)| format!("({p})")).collect();
+    Some(format!(
+        "SELECT histogram(_timestamp, '1 minute') AS minute, {} FROM \"{}\"\nWHERE {}\nGROUP BY minute ORDER BY minute",
+        counts.join(", "),
+        escape_ident(stream_name),
+        any.join(" OR "),
+    ))
 }
 
 /// The newest snapshot of every relation: `MAX`, since each value is a point-in-time state.
@@ -256,9 +264,139 @@ pub fn build_dbm_table_health_sql(
     ))
 }
 
-fn minutes_sql(stream_name: &str, predicate: &str) -> String {
-    format!(
-        "SELECT histogram(_timestamp, '1 minute') AS minute, count(*) AS n FROM \"{}\"\nWHERE {predicate}\nGROUP BY minute ORDER BY minute",
-        escape_ident(stream_name),
-    )
+fn any_of(terms: Vec<String>) -> Option<String> {
+    (!terms.is_empty()).then(|| format!("({})", terms.join(" OR ")))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::BTreeSet, sync::Arc};
+
+    use arrow::{
+        array::{Int64Array, StringArray},
+        record_batch::RecordBatch,
+    };
+    use arrow_schema::{DataType, Field, Schema};
+    use datafusion::{
+        error::DataFusionError,
+        logical_expr::{ColumnarValue, Volatility, create_udf},
+        prelude::SessionContext,
+    };
+
+    use super::*;
+
+    const MINUTE: i64 = 60_000_000;
+
+    /// The minutes of `sql`'s rows whose `count` column is above zero.
+    async fn minutes(ctx: &SessionContext, sql: &str, count: &str) -> BTreeSet<i64> {
+        let mut out = BTreeSet::new();
+        for b in ctx.sql(sql).await.unwrap().collect().await.unwrap() {
+            let int = |c: &str| {
+                b.column_by_name(c)
+                    .unwrap()
+                    .as_any()
+                    .downcast_ref::<Int64Array>()
+                    .unwrap()
+                    .clone()
+            };
+            let (minute, n) = (int("minute"), int(count));
+            out.extend(
+                (0..b.num_rows())
+                    .filter(|i| n.value(*i) > 0)
+                    .map(|i| minute.value(i) / MINUTE),
+            );
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn one_probe_read_finds_each_probes_minutes_as_its_own_read_did() {
+        // (minute, o2_dbm_kind, o2_pg_event, o2_recipe)
+        let rows = [
+            (0, Some("deadlock"), None, None),
+            (1, None, Some("deadlock"), None),
+            (2, Some("blocking"), None, Some("pg_blocking_chain")),
+            (3, Some("table_stats"), None, Some("mssql_deadlock")),
+            (
+                4,
+                Some("table_stats"),
+                Some("other"),
+                Some("mysql_lock_waits"),
+            ),
+            (5, Some("activity"), None, None),
+            (5, Some("deadlock"), None, Some("mssql_blocking_chain")),
+            (6, Some("activity"), Some("other"), Some("other")),
+        ];
+        let text = |i: usize| -> StringArray {
+            rows.iter()
+                .map(|r| [r.1, r.2, r.3][i])
+                .collect::<StringArray>()
+        };
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new(server_vantage::O2_DBM_KIND, DataType::Utf8, true),
+            Field::new("o2_pg_event", DataType::Utf8, true),
+            Field::new("o2_recipe", DataType::Utf8, true),
+        ]));
+        let times = Int64Array::from_iter_values(rows.iter().map(|r| r.0 * MINUTE + 7));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(times),
+                Arc::new(text(0)),
+                Arc::new(text(1)),
+                Arc::new(text(2)),
+            ],
+        )
+        .unwrap();
+        let ctx = SessionContext::new();
+        ctx.register_batch("dbm", batch).unwrap();
+        // Both reads bucket through the same call, so a minute floor stands in for O2's rewrite.
+        ctx.register_udf(create_udf(
+            "histogram",
+            vec![DataType::Int64, DataType::Utf8],
+            DataType::Int64,
+            Volatility::Immutable,
+            Arc::new(|args: &[ColumnarValue]| {
+                let ColumnarValue::Array(ts) = &args[0] else {
+                    unreachable!("_timestamp is a column")
+                };
+                let ts = ts.as_any().downcast_ref::<Int64Array>().unwrap();
+                let floored: Int64Array = ts.iter().map(|t| t.map(|t| t - t % MINUTE)).collect();
+                Ok::<_, DataFusionError>(ColumnarValue::Array(Arc::new(floored)))
+            }),
+        ));
+        let present: HashSet<String> = ["o2_pg_event", "o2_recipe"].map(String::from).into();
+        let probes = vec![
+            (
+                "dl_canonical".to_string(),
+                canonical_kind_predicate(server_vantage::KIND_DEADLOCK),
+            ),
+            (
+                "dl_raw".to_string(),
+                raw_deadlock_predicate(&RawDeadlockFallback {
+                    present: present.clone(),
+                })
+                .unwrap(),
+            ),
+            (
+                "bl_canonical".to_string(),
+                canonical_kind_predicate(server_vantage::KIND_BLOCKING),
+            ),
+            (
+                "bl_raw".to_string(),
+                raw_blocking_predicate(&RawBlockingFallback { present }).unwrap(),
+            ),
+        ];
+        let merged = build_probe_minutes_sql("dbm", &probes).unwrap();
+        for (column, predicate) in &probes {
+            let own = format!(
+                "SELECT histogram(_timestamp, '1 minute') AS minute, count(*) AS n FROM \"dbm\"\nWHERE {predicate}\nGROUP BY minute ORDER BY minute"
+            );
+            let alone = minutes(&ctx, &own, "n").await;
+            assert!(!alone.is_empty(), "{column} finds a minute");
+            assert_eq!(minutes(&ctx, &merged, column).await, alone, "{column}");
+        }
+        assert_eq!(build_probe_minutes_sql("dbm", &[]), None);
+    }
 }

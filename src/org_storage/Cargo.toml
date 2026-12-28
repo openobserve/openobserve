@@ -19,7 +19,9 @@ enterprise = [
     "dep:hashbrown",
     "dep:infra",
     "dep:log",
+    "dep:o2_enterprise",
     "dep:object_store",
+    "dep:reqwest",
     "dep:serde_json",
     "dep:tokio",
 ]
@@ -33,7 +35,9 @@ config = { workspace = true, optional = true }
 hashbrown = { workspace = true, optional = true }
 infra = { workspace = true, optional = true }
 log = { workspace = true, optional = true }
+o2_enterprise = { workspace = true, optional = true, default-features = false }
 object_store = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 

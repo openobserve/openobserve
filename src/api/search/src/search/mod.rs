@@ -143,6 +143,7 @@ pub mod utils;
             "scan_size": 28943
         })),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 403, description = "A stream is unreadable to the caller, or is a Security source and the caller lacks the Security read permission", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -150,7 +151,7 @@ pub mod utils;
         ("x-o2-mcp" = json!({
             "enabled": true,
             "readOnlyHint": true,
-            "description": "Search data with SQL, you can use `match_all('foo')` to search with full text search, also you can use `str_match(field, 'bar')` to search in a specific field; start_time, end_time can't be zero, need to be a valid micro timestamp. Note: in summary mode only took/hits/total/from/size/columns/scan_size/function_error are returned; rows are never capped, so `size` is what controls how many you get. Tip: set agent_options.output_format='csv' to receive tabular hits as a compact csv block (~40% fewer tokens than json); 'md_table' for small result sets. Note: agent_options.mode defaults to 'partition', so the server scans time partitions one by one, stops early once enough rows are collected, and accumulates reusable aggregation cache per partition — no need to set mode or split the time range into a loop; mode 'default' searches the whole range at once.",
+            "description": "Search data with SQL, you can use `match_all('foo')` to search with full text search, also you can use `str_match(field, 'bar')` to search in a specific field; start_time, end_time can't be zero, need to be a valid micro timestamp. Note: in summary mode only took/hits/total/from/size/fetched_rows/null_rows/columns/scan_size/function_error are returned; rows are never capped, so `size` is what controls how many you get. When paging, a next page may exist if fetched_rows equals size and the SQL has no LIMIT or OFFSET, which replace from/size; hits can be fewer, because all-NULL rows (counted in null_rows) and rows the VRL drops are left out. Tip: set agent_options.output_format='csv' to receive tabular hits as a compact csv block (~40% fewer tokens than json); 'md_table' for small result sets. Note: agent_options.mode defaults to 'partition', so the server scans time partitions one by one, stops early once enough rows are collected, and accumulates reusable aggregation cache per partition — no need to set mode or split the time range into a loop; mode 'default' searches the whole range at once.",
             "category": "search",
             "pinned": true
         }))
@@ -412,6 +413,7 @@ pub async fn around_v2(
             ]
         })),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 403, description = "A stream is unreadable to the caller, or is a Security source and the caller lacks the Security read permission", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -633,6 +635,18 @@ pub(crate) async fn prepare_values(
 ) -> Result<(Vec<(SearchInput, String)>, usize), Refusal> {
     if let Some(refusal) = protected_values_refusal(&values_req.stream_name, &ctx.trace_id) {
         return Err(refusal);
+    }
+
+    // Ahead of the schema's filter check, whose errors would reveal which fields exist.
+    #[cfg(feature = "enterprise")]
+    if let Some(res) = openobserve_core::authz::check_security_gate(
+        &ctx.org_id,
+        &ctx.user_id,
+        &[(values_req.stream_name.as_str(), ctx.stream_type)],
+    )
+    .await
+    {
+        return Err(Refusal::refused(res, "Unauthorized Access"));
     }
 
     // The URL's `use_cache` wins over the body's; `clear_cache` comes from the body.
@@ -980,7 +994,7 @@ fn calibration_refusal(
     trace_id: &str,
 ) -> Option<context::Refusal> {
     let names = streams.iter().map(|(stream, _)| stream.as_str());
-    match search::sql::protected_stream_refusal(names, None) {
+    match search::sql::check_streams(names, None) {
         // The chat stream keeps answering "not found" from the search itself.
         Some(code @ infra::errors::ErrorCodes::SearchStreamProtected(_)) => Some(
             context::Refusal::error(infra::errors::Error::ErrorCode(code), trace_id),
@@ -991,7 +1005,7 @@ fn calibration_refusal(
 
 /// Refused before the schema drops unknown fields, so the answer never tells which fields exist.
 fn protected_values_refusal(stream_name: &str, trace_id: &str) -> Option<context::Refusal> {
-    search::sql::protected_stream_refusal([stream_name], None)
+    search::sql::check_streams([stream_name], None)
         .map(|code| context::Refusal::error(infra::errors::Error::ErrorCode(code), trace_id))
 }
 
@@ -1619,11 +1633,6 @@ mod tests {
             ),
             (
                 include_str!("multi_streams.rs"),
-                "pub async fn search_multi(",
-                "prepare_multi(",
-            ),
-            (
-                include_str!("multi_streams.rs"),
                 "pub async fn search_multi_stream(",
                 "prepare_multi(",
             ),
@@ -1836,7 +1845,7 @@ mod tests {
     #[cfg(feature = "enterprise")]
     mod query_fn_access {
         use axum::{Json, body::to_bytes, extract::Path};
-        use config::meta::search::{MultiStreamRequest, Request};
+        use config::meta::search::Request;
         use openobserve_core::authz::fake_checker;
         use transform::enrichment::{ENRICHMENT_TABLES, StreamTable};
 
@@ -2048,16 +2057,6 @@ mod tests {
             ] {
                 let shape = format!("{query_fn} per_query_response={per_query_response}");
                 let body = multi_body(&query_fn, per_query_response);
-                let req: MultiStreamRequest = serde_json::from_value(body.clone()).unwrap();
-                let resp = multi_streams::search_multi(
-                    Path(ORG.to_string()),
-                    Query(HashMap::new()),
-                    user(&email),
-                    HeaderMap::new(),
-                    Json(req),
-                )
-                .await;
-                assert_refused(resp, &format!("_search_multi {shape}")).await;
                 let resp = multi_streams::search_multi_stream(
                     Path(ORG.to_string()),
                     Query(HashMap::new()),

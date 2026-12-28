@@ -128,6 +128,7 @@ const props = withDefaults(defineProps<OTableProps<TData>>(), {
   totalCountExact: true,
   showHeader: true,
   fillHeight: true,
+  emptyFloor: true,
 });
 
 const emit = defineEmits<OTableEmits<TData>>();
@@ -1738,6 +1739,7 @@ defineExpose({
             :value="globalFilterLocal"
             type="text"
             :placeholder="props.globalFilterPlaceholder ?? t('common.searchEllipsis')"
+            :aria-label="props.globalFilterPlaceholder ?? t('common.searchEllipsis')"
             class="text-primary placeholder:text-input-placeholder w-full border-none bg-transparent py-1 ps-7 pe-2 text-sm outline-none"
             data-test="o2-table-global-filter-input"
             @input="handleGlobalFilterChange(($event.target as HTMLInputElement).value)"
@@ -1997,7 +1999,9 @@ defineExpose({
             @row-reorder="(data: TData[]) => !staleDimmed && emit('row-reorder', data)"
             @row-dblclick="(row: TData, evt: MouseEvent) => emit('row-dblclick', row, evt)"
             @row-auxclick="(row: TData, evt: MouseEvent) => emit('row-auxclick', row, evt)"
-            @row-mouseenter="(row: TData, evt: MouseEvent) => emit('row-mouseenter', row, evt)"
+            @row-mouseenter="
+              (row: TData, evt: MouseEvent | FocusEvent) => emit('row-mouseenter', row, evt)
+            "
             @row-mouseleave="(row: TData) => emit('row-mouseleave', row)"
             @cell-click="(params: any) => emit('cell-click', params)"
             @cell-contextmenu="(params: any) => !staleDimmed && emit('cell-contextmenu', params)"
@@ -2202,7 +2206,11 @@ defineExpose({
         </OTableEmpty>
 
         <!-- ── Empty State ───────────────────────────────────── -->
-        <OTableEmpty v-else-if="showEmpty" :message="props.emptyMessage" :floor="!props.fillHeight">
+        <OTableEmpty
+          v-else-if="showEmpty"
+          :message="props.emptyMessage"
+          :floor="!props.fillHeight && props.emptyFloor"
+        >
           <template v-if="slots.empty" #default>
             <slot name="empty" />
           </template>

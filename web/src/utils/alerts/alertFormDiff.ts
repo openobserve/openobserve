@@ -46,6 +46,9 @@ const ATOMIC_PATHS = new Set([
   "composite_condition",
 ]);
 
+/** The unsaved-change path of the AutoResolves picked in Destinations, which live outside the form. */
+export const AUTORESOLVES_PATH = "autoresolves";
+
 const FIELD_LABELS: Record<string, I18nKey> = {
   name: "alerts.editMode.unsaved.fields.name",
   description: "alerts.editMode.unsaved.fields.description",
@@ -87,6 +90,7 @@ const FIELD_LABELS: Record<string, I18nKey> = {
   notify_on_recovery: "alerts.editMode.unsaved.fields.notifyOnRecovery",
   keep_firing_for: "alerts.editMode.unsaved.fields.keepFiring",
   creates_incident: "alerts.editMode.unsaved.fields.createsIncident",
+  [AUTORESOLVES_PATH]: "alerts.autoresolve.label",
   template: "alerts.editMode.unsaved.fields.template",
   context_attributes: "alerts.editMode.unsaved.fields.variables",
   oncall_team: "alerts.editMode.unsaved.fields.oncall",
@@ -94,7 +98,6 @@ const FIELD_LABELS: Record<string, I18nKey> = {
   row_template: "alerts.editMode.unsaved.fields.rowTemplate",
   priority: "alerts.editMode.unsaved.fields.priority",
   tags: "alerts.editMode.unsaved.fields.tags",
-  workflows: "alerts.editMode.unsaved.fields.workflows",
   composite_condition: "alerts.editMode.unsaved.fields.composite",
   children: "alerts.editMode.unsaved.fields.children",
   enabled: "alerts.editMode.unsaved.fields.enabled",

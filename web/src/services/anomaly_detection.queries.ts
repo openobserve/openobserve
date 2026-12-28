@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { mutationOptions, queryOptions } from "@tanstack/vue-query";
+import { shouldRetryQuery } from "@/composables/query/queryClient";
 import anomaly_detection from "./anomaly_detection";
 import { anomalyKeys } from "./anomaly_detection.querykeys";
 import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
@@ -55,7 +56,7 @@ export const anomalyExploreQuery = (
     // Every 4xx is final; a 409 is a stale page, which the caller answers with one reload.
     retry: (failureCount: number, err: unknown) => {
       const status = (err as { response?: { status?: number } })?.response?.status;
-      return status !== undefined && status < 500 ? false : failureCount < 2;
+      return status !== undefined && status < 500 ? false : shouldRetryQuery(failureCount, err);
     },
   });
 

@@ -41,6 +41,12 @@ export default class DashboardPanelValidationPage {
       .waitFor({ state: "visible", timeout: 30000 });
   }
 
+  panelByTitle(title) {
+    return this.panelContainers.and(
+      this.page.locator(`[data-test-panel-title="${title}"]`),
+    );
+  }
+
   async openPanelEditor(dashboardId, panelId) {
     await this.page.goto(
       `/web/dashboards/add_panel?org_identifier=${ORG()}&dashboard=${dashboardId}&panelId=${panelId}&folder=default&tab=default`,

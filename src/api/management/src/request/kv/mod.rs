@@ -222,11 +222,12 @@ pub async fn list(
     }
 }
 
-/// The namespace holds investigation marks and owners' dismissals of hidden alerts (P4-Q2).
+/// The namespaces hold investigation marks, owners' dismissals of hidden alerts (P4-Q2) and the
+/// installation's toolset apps.
 #[cfg(feature = "enterprise")]
 fn reserved_key_refused() -> Response {
     MetaHttpResponse::forbidden(
-        "This key is reserved for alert analysis and cannot be read or changed here.",
+        "This key is reserved for OpenObserve features and cannot be read or changed here.",
     )
 }
 
@@ -341,9 +342,10 @@ mod tests {
             let (status, body) = send("GET", &format!("/{org}/kv/{uri_key}"), "").await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{uri_key}");
             assert!(
-                body.contains("reserved") && !body.contains("secret"),
+                body.contains("reserved for OpenObserve features") && !body.contains("secret"),
                 "{body}"
             );
+            assert!(!body.contains("alert analysis"), "{body}");
         }
         let (status, body) = send("GET", &format!("/{org}/kv"), "").await;
         assert_eq!((status, body.as_str()), (StatusCode::OK, r#"["cfg/x"]"#));

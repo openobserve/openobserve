@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { nextTick } from "vue";
 import i18n from "@/locales";
+import { queryClient } from "@/composables/query/queryClient";
+import { adminOrgsQuery } from "@/services/organizations.queries";
 
 let uuidSeq = 0;
 
@@ -159,6 +161,43 @@ const mountQuota = async (routeQuery = {}) => {
 };
 
 describe("Quota targets", () => {
+  it("requests no organizations or rate limits from the meta org while another org is selected", async () => {
+    const identifier = store.state.selectedOrganization.identifier;
+    store.state.selectedOrganization.identifier = "acme";
+    orgSvc.get_admin_org.mockClear();
+    useRateLimiter().getApiLimitsByOrganization.mockClear();
+    try {
+      const wrapper = await mountQuota();
+      await flushPromises();
+      expect(orgSvc.get_admin_org).not.toHaveBeenCalled();
+      expect(useRateLimiter().getApiLimitsByOrganization).not.toHaveBeenCalled();
+      expect(wrapper.vm.selectedOrganization).toBeNull();
+      wrapper.unmount();
+    } finally {
+      store.state.selectedOrganization.identifier = identifier;
+    }
+  });
+
+  it("loads no rate limits from a warm meta org directory while another org is selected", async () => {
+    const identifier = store.state.selectedOrganization.identifier;
+    store.state.selectedOrganization.identifier = "acme";
+    queryClient.setQueryData(adminOrgsQuery("_meta").queryKey, [
+      { name: "Org A", identifier: "org_a" },
+    ]);
+    orgSvc.get_admin_org.mockClear();
+    useRateLimiter().getApiLimitsByOrganization.mockClear();
+    try {
+      const wrapper = await mountQuota();
+      await flushPromises();
+      expect(orgSvc.get_admin_org).not.toHaveBeenCalled();
+      expect(useRateLimiter().getApiLimitsByOrganization).not.toHaveBeenCalled();
+      expect(wrapper.vm.selectedOrganization).toBeNull();
+      wrapper.unmount();
+    } finally {
+      store.state.selectedOrganization.identifier = identifier;
+    }
+  });
+
   it("searches outside the user's organizations by name and ID, preserves case and saves to that target", async () => {
     const wrapper = await mountQuota();
     await flushPromises();

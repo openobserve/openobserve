@@ -61,28 +61,6 @@ async function writeClipboard(text: string): Promise<void> {
   }
 }
 
-/** Copies text that is still loading: the ClipboardItem write starts inside the click, before any await; false when no copy path works, a rejection of `text` rethrows. */
-export async function copyPendingText(text: Promise<string>): Promise<boolean> {
-  if (typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function") {
-    try {
-      const blob = text.then((value) => new Blob([value], { type: "text/plain" }));
-      // The fallback below rethrows the same failure from `text`, so this copy of it is dropped.
-      blob.catch(() => undefined);
-      await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
-      return true;
-    } catch {
-      // Refused or unsupported item: fall back to writing the resolved text.
-    }
-  }
-  const value = await text;
-  try {
-    await writeClipboard(value);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export async function copyToClipboard(
   text: string,
   t: TranslateFn,

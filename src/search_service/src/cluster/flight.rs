@@ -13,21 +13,21 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::sync::{Arc, atomic::Ordering};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::{Duration, Instant},
+};
 
-use arrow::array::RecordBatch;
 use async_recursion::async_recursion;
 use config::{
     cluster::LOCAL_NODE,
     get_config,
     meta::{
         cluster::{IntoArcVec, Node, Role, RoleGroup},
-        search::{ScanStats, SearchEventType},
         sql::TableReferenceExt,
         stream::{QueryPartitionStrategy, StreamType},
     },
-    metrics,
-    utils::{json, time::now_micros, took_watcher::TookWatcher},
+    utils::{json, time::now_micros},
 };
 use datafusion::{
     common::TableReference,
@@ -44,25 +44,22 @@ use itertools::Itertools;
 use tracing::{Instrument, info_span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 #[cfg(feature = "enterprise")]
-use {
-    crate::QueryPhase,
-    o2_enterprise::enterprise::common::config::get_config as get_o2_config,
-    o2_enterprise::enterprise::search::{WorkGroup, admission},
-};
+use {crate::QueryPhase, config::meta::search::ScanStats};
 
 use crate::{
     QueryTracker,
+    admission::Admission,
     cluster::SearchResult,
     datafusion::{
         context::{SearchContextBuilder, register_table},
         memory_pool::get_peak_memory_from_ctx,
         optimizer::create_physical_plan,
         physical_optimizer::context::{PhysicalOptimizerContext, RemoteScanContext},
-        request::Request,
+        request::PartitionRequest,
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     sql::Sql,
-    utils::{ScanStatsVisitor, check_query_default_limit_exceeded},
+    utils::ScanStatsVisitor,
 };
 
 #[async_recursion]
@@ -74,27 +71,13 @@ use crate::{
 pub async fn search(
     query_tracker: &QueryTracker,
     sql: Arc<Sql>,
-    mut req: Request,
+    mut req: PartitionRequest,
 ) -> Result<SearchResult> {
     let trace_id = query_tracker.trace_id();
-    let mut took_watch = TookWatcher::new();
-    let cfg = get_config();
+    let start = Instant::now();
+    let timeout = req.timeout as u64;
+    let deadline = start + Duration::from_secs(timeout);
     log::info!("[trace_id {trace_id}] flight->search: start {sql}");
-
-    let timeout = if req.timeout > 0 {
-        req.timeout as u64
-    } else {
-        cfg.limit.query_timeout
-    };
-    req.timeout = timeout as _;
-
-    if sql
-        .schemas
-        .iter()
-        .any(|(_, schema)| schema.schema().fields().is_empty())
-    {
-        return Ok((vec![], ScanStats::new(), 0, false, "".to_string()));
-    }
 
     // 1. get file id list
     let file_id_list = get_file_id_lists(
@@ -108,7 +91,7 @@ pub async fn search(
     let file_id_list_vec = file_id_list.values().flatten().collect::<Vec<_>>();
     let file_id_list_num = file_id_list_vec.len();
     let file_id_list_records = file_id_list_vec.iter().map(|v| v.records).sum::<i64>();
-    let file_id_list_took = took_watch.record_split("get_file_list").as_millis() as usize;
+    let file_id_list_took = start.elapsed().as_millis() as usize;
     log::info!(
         "{}",
         search_inspector_fields(
@@ -142,14 +125,12 @@ pub async fn search(
     let stream_key = sql.get_first_stream_key();
 
     // 3. get nodes
+    let nodes_start = Instant::now();
     let is_local_mode = req.local_mode.unwrap_or_default();
     let role_group = if is_local_mode {
         None
     } else {
-        req.search_event_type
-            .as_ref()
-            .map(|v| v.parse::<SearchEventType>().ok().map(RoleGroup::from))
-            .unwrap_or(Some(RoleGroup::Interactive))
+        req.role_group()
     };
     let mut nodes =
         get_online_querier_nodes(trace_id, &sql.org_id, &stream_key, role_group).await?;
@@ -186,7 +167,7 @@ pub async fn search(
                 .node_name(LOCAL_NODE.name.clone())
                 .component("flight:leader get nodes".to_string())
                 .search_role("leader".to_string())
-                .duration(took_watch.record_split("get_nodes").as_millis() as usize)
+                .duration(nodes_start.elapsed().as_millis() as usize)
                 .desc(format!(
                     "get nodes num: {}, querier num: {}",
                     nodes.len(),
@@ -196,60 +177,9 @@ pub async fn search(
         )
     );
 
-    // 4. Wait in DB search queue (org/user concurrency check)
-    metrics::QUERY_PENDING_NUMS
-        .with_label_values(&[&req.org_id])
-        .inc();
-
-    let _lock = crate::work_group::acquire_work_group_lock(
-        query_tracker,
-        &req,
-        &mut took_watch,
-        "logs",
-        &nodes,
-        &file_id_list_vec,
-    )
-    .await?;
-    let mut _took_wait = _lock.took_wait;
-
-    let work_group_str = _lock.work_group_str.clone();
-    #[cfg(feature = "enterprise")]
-    let work_group = _lock.work_group.clone().unwrap_or(WorkGroup::Short);
-
-    // add work_group
-    req.add_work_group(Some(work_group_str));
-
-    // 5a. Node-level slot admission (enterprise, O2_WORK_GROUP_SLOT_ENABLED=true).
-    //     Reuses stream_key so select_nodes picks the same node set as predict().
-    #[cfg(feature = "enterprise")]
-    let _node_slot_guard = {
-        if get_o2_config().work_group.max_nodes_per_query > 0 {
-            let start_time = std::time::Instant::now();
-            let elapsed_ms = took_watch.total_millis();
-            let remaining_ms = (timeout * 1000).saturating_sub(elapsed_ms);
-            let guard = Some(
-                admission::acquire_node_slots(trace_id, &nodes, &work_group, remaining_ms).await?,
-            );
-            let took_wait = start_time.elapsed().as_millis() as usize;
-            _took_wait += took_wait;
-            log::info!(
-                "[trace_id {trace_id}] flight->search: wait in node slot queue took: {took_wait} ms"
-            );
-            guard
-        } else {
-            None
-        }
-    };
-    log::info!("[trace_id {trace_id}] flight->search: total wait in queue took: {_took_wait} ms");
-
-    // Move metric updates to here, after all admission stages complete.
-    // A request blocked on slot budget should not be counted as "running".
-    metrics::QUERY_PENDING_NUMS
-        .with_label_values(&[&sql.org_id])
-        .dec();
-    metrics::QUERY_RUNNING_NUMS
-        .with_label_values(&[&sql.org_id])
-        .inc();
+    // 4. wait in the work group queue and for node slots
+    let admission =
+        Admission::leader(query_tracker, &mut req, deadline, &nodes, &file_id_list_vec).await?;
 
     // 5. partition file list
     let partitioned_file_lists = partition_file_lists(file_id_list, &nodes, role_group).await?;
@@ -320,7 +250,7 @@ pub async fn search(
                 }
             }
         },
-        _ = tokio::time::sleep(tokio::time::Duration::from_secs(timeout)) => {
+        _ = tokio::time::sleep(Duration::from_secs(timeout)) => {
             query_task.abort();
             log::error!("[trace_id {trace_id}] flight->search: search timeout");
             Err(Error::ErrorCode(ErrorCodes::SearchTimeout("flight->search: search timeout".to_string())))
@@ -337,40 +267,32 @@ pub async fn search(
         }
     };
 
-    // release lock
-    drop(_lock);
-
     // 9. get data from datafusion
-    let (data, mut scan_stats, partial_err): (Vec<RecordBatch>, ScanStats, String) = match task {
-        Ok(Ok(data)) => Ok(data),
-        Ok(Err(err)) => Err(err),
-        Err(err) => Err(err),
-    }?;
+    let mut res = task??;
 
     log::info!(
-        "[trace_id {trace_id}] flight->search: search finished, {}",
-        took_watch.get_summary()
+        "[trace_id {trace_id}] flight->search: search finished, total: {} ms, file list: {file_id_list_took} ms, wait in queue: {} ms",
+        start.elapsed().as_millis(),
+        admission.waited,
     );
 
-    scan_stats.format_to_mb();
-    scan_stats.file_list_took += file_id_list_took as i64;
-    Ok((
-        data,
-        scan_stats,
-        _took_wait,
-        !partial_err.is_empty(),
-        partial_err,
-    ))
+    res.scan_stats.file_list_took += file_id_list_took as i64;
+    res.scan_stats.wait_in_queue = admission.waited as i64;
+    #[cfg(feature = "enterprise")]
+    {
+        res.work_group = Some(admission.work_group);
+    }
+    Ok(res)
 }
 
 #[tracing::instrument(name = "service:search:cluster:flight:run_datafusion", skip_all)]
 pub async fn run_datafusion(
     trace_id: String,
-    req: Request,
+    req: PartitionRequest,
     sql: Arc<Sql>,
     nodes: Vec<Node>,
     partitioned_file_lists: HashMap<TableReference, Vec<Vec<i64>>>,
-) -> Result<(Vec<RecordBatch>, ScanStats, String)> {
+) -> Result<SearchResult> {
     let cfg = get_config();
 
     let ctx = SearchContextBuilder::new()
@@ -412,13 +334,8 @@ pub async fn run_datafusion(
         );
     }
 
-    let complete_hit = req
-        .streaming_aggs
-        .as_ref()
-        .is_some_and(|slice| slice.is_complete_hit());
-    let aggs_cache_ratio = if complete_hit { 100 } else { 0 };
     // run datafusion
-    let datafusion_start = std::time::Instant::now();
+    let datafusion_start = Instant::now();
     let ret = collect(physical_plan.clone(), ctx.task_ctx()).await;
     let peak_memory = get_peak_memory_from_ctx(&ctx).load(Ordering::Relaxed);
     let mut visit = ScanStatsVisitor::new();
@@ -440,15 +357,12 @@ pub async fn run_datafusion(
                     .build()
             )
         );
-        visit.scan_stats.aggs_cache_ratio = aggs_cache_ratio;
         visit.scan_stats.peak_memory_usage = peak_memory.max(visit.peak_memory) as i64;
-        ret.map(|data| {
-            check_query_default_limit_exceeded(
-                data.iter().fold(0, |acc, batch| acc + batch.num_rows()),
-                &mut visit.partial_err,
-                &sql,
-            );
-            (data, visit.scan_stats, visit.partial_err)
+        ret.map(|batches| SearchResult {
+            batches,
+            scan_stats: visit.scan_stats,
+            partial_err: visit.partial_err,
+            work_group: None,
         })
         .map_err(|e| e.into())
     }

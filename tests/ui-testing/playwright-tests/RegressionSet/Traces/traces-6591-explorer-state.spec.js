@@ -21,36 +21,44 @@
 
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
-const { generateMultiHopTrace, ingestTraces } = require('../../utils/service-graph-ingestion.js');
+const { generateMultiHopTrace } = require('../../utils/service-graph-ingestion.js');
+const { ingestOtlpTraces, waitForSearch, deleteStream } = require('../../utils/traces-api.js');
 
 // Enough traces that the Explorer must paginate at the default page size.
 const FIXTURE_TRACE_COUNT = 12;
+// Its own stream: counts compared across the round trip must not drift with other shards' writes to default.
+const STREAM = `e2e_6591_${Math.random().toString(36).slice(2, 8)}`;
 
 function tracesUrl(extra = '') {
   const baseUrl = (process.env['ZO_BASE_URL'] || '').replace(/\/+$/, '');
   const org = process.env['ORGNAME'] || 'default';
-  return `${baseUrl}/web/traces?stream=default&period=1h&org_identifier=${org}&tab=spans${extra}`;
+  return `${baseUrl}/web/traces?stream=${STREAM}&period=1h&org_identifier=${org}&tab=spans${extra}`;
 }
 
 test.describe('Traces Explorer state (#6591)', () => {
   test.describe.configure({ mode: 'serial' });
 
-  test.beforeAll(async ({ browser }) => {
-    const context = await browser.newContext({
-      storageState: 'playwright-tests/utils/auth/user.json',
-    });
-    const page = await context.newPage();
-    try {
-      const traces = Array.from({ length: FIXTURE_TRACE_COUNT }, () =>
-        generateMultiHopTrace({ latencyMs: 40 }),
-      );
-      const result = await ingestTraces(page, traces, { delayMs: 40 });
-      expect(result.successful, 'fixture traces must ingest').toBe(traces.length);
-      testLogger.info('Ingested Explorer fixture traces', { count: result.successful });
-    } finally {
-      await page.close();
-      await context.close();
+  test.beforeAll(async ({ request }) => {
+    const traces = Array.from({ length: FIXTURE_TRACE_COUNT }, () =>
+      generateMultiHopTrace({ latencyMs: 40 }),
+    );
+    for (const trace of traces) {
+      await ingestOtlpTraces(request, STREAM, trace.payload, { message: 'fixture traces must ingest' });
     }
+    const spanTotal = traces
+      .flatMap((trace) => trace.payload.resourceSpans)
+      .reduce((sum, resource) => sum + resource.scopeSpans.reduce((n, scope) => n + scope.spans.length, 0), 0);
+    await waitForSearch(request, `SELECT count(*) AS n FROM "${STREAM}"`, {
+      expected: spanTotal,
+      pick: (result) => Number(result.hits[0]?.n ?? 0),
+      timeout: 120000,
+      message: `Precondition: all ${spanTotal} fixture spans must be searchable in ${STREAM}`,
+    });
+    testLogger.info('Ingested Explorer fixture traces', { stream: STREAM, traces: traces.length, spans: spanTotal });
+  });
+
+  test.afterAll(async ({ request }) => {
+    await deleteStream(request, STREAM);
   });
 
   test.beforeEach(async ({ page }, testInfo) => {

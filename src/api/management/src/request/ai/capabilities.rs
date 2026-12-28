@@ -673,7 +673,7 @@ pub async fn test_capabilities(
             AiErrorCode::RateLimited,
             "Autobot was tested moments ago; please wait",
         )
-        .retry_after(Some(wait.as_secs().max(1)))
+        .retry_after(Some(wait.wait.as_secs().max(1)))
         .into_response();
     }
     let caller = match ai_caller(&org_id, &headers).await {
@@ -984,22 +984,34 @@ fn test_result(checked: &Checked, elapsed: Duration) -> TestResult {
     }
 }
 
+/// Why a test was refused: how long to wait, and whether only the caller's own recent test of
+/// something else (not `org_id`'s) is what blocks.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TestWait {
+    pub wait: Duration,
+    pub by_user: bool,
+}
+
 /// `Err` carries the wait until both `org_id` and `user_id` may run their next test.
 pub(crate) fn admit_test(
     last: &mut HashMap<String, Instant>,
     org_id: &str,
     user_id: &str,
     now: Instant,
-) -> Result<(), Duration> {
+) -> Result<(), TestWait> {
     let keys = [format!("org:{org_id}"), format!("user:{user_id}")];
-    let wait = keys
-        .iter()
-        .filter_map(|key| last.get(key))
-        .map(|previous| TEST_INTERVAL.saturating_sub(now.saturating_duration_since(*previous)))
-        .max()
-        .unwrap_or_default();
+    let remaining = |key: &String| {
+        last.get(key)
+            .map(|previous| TEST_INTERVAL.saturating_sub(now.saturating_duration_since(*previous)))
+            .unwrap_or_default()
+    };
+    let [by_key, by_user] = [remaining(&keys[0]), remaining(&keys[1])];
+    let wait = by_key.max(by_user);
     if !wait.is_zero() {
-        return Err(wait);
+        return Err(TestWait {
+            wait,
+            by_user: by_key.is_zero(),
+        });
     }
     last.retain(|_, at| now.saturating_duration_since(*at) < TEST_INTERVAL);
     for key in keys {
@@ -2004,14 +2016,21 @@ mod tests {
         let start = Instant::now();
         let later = start + Duration::from_secs(4);
         assert!(admit_test(&mut last, ORG, "a@x", start).is_ok());
+        let wait = Duration::from_secs(6);
         assert_eq!(
             admit_test(&mut last, ORG, "b@x", later),
-            Err(Duration::from_secs(6))
+            Err(TestWait {
+                wait,
+                by_user: false
+            })
         );
-        // One admin of many orgs still gets one test per window.
+        // One admin of many orgs still gets one test per window, and the answer says it was them.
         assert_eq!(
             admit_test(&mut last, "other", "a@x", later),
-            Err(Duration::from_secs(6))
+            Err(TestWait {
+                wait,
+                by_user: true
+            })
         );
         assert!(admit_test(&mut last, "other", "b@x", later).is_ok());
         assert!(admit_test(&mut last, ORG, "a@x", start + TEST_INTERVAL).is_ok());

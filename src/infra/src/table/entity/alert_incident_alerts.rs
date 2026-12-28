@@ -20,7 +20,7 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq)]
 #[sea_orm(table_name = "alert_incident_alerts")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(primary_key, auto_increment = false, save_as = "bpchar")]
     pub incident_id: String,
     #[sea_orm(primary_key, auto_increment = false)]
     pub alert_id: String,
@@ -41,6 +41,9 @@ pub struct Model {
     pub labels: Option<String>,
     /// The firing's own severity (P1-P4), so a put-back can restore a level another raise hid.
     pub severity: Option<String>,
+    /// JSON `{"sets": [...], "cut": bool}`: the anchor keys of the evaluation's other rows.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub row_labels: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -78,6 +81,7 @@ mod tests {
             resolved_at: None,
             labels: None,
             severity: None,
+            row_labels: None,
         };
         assert_eq!(m.incident_id, "inc-1");
         assert_eq!(m.alert_id, "alert-1");

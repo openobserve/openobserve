@@ -322,8 +322,8 @@ const syncO2LibraryTokens = (themeColor: string, mode: "light" | "dark"): void =
   for (const [token, hex] of Object.entries(assistantRoleColors(palette, mode))) {
     root.style.setProperty(token, hex);
   }
-  // Timeline pills carry small text, so they take the strict AA pick, not the button floor.
-  root.style.setProperty("--color-timeline-dot-primary-fg", pickReadableForeground(palette["600"]));
+  // Small text on a brand fill takes the strict AA pick, not the button floor.
+  root.style.setProperty("--color-text-on-primary", pickReadableForeground(palette["600"]));
 };
 
 /**
@@ -356,7 +356,7 @@ export const applyThemeColors = (
     );
     root.style.removeProperty("--color-button-primary-foreground");
     ASSISTANT_ROLE_TOKENS.forEach((token) => root.style.removeProperty(token));
-    root.style.removeProperty("--color-timeline-dot-primary-fg");
+    root.style.removeProperty("--color-text-on-primary");
   } else {
     syncO2LibraryTokens(themeColor, mode);
   }
@@ -378,10 +378,6 @@ export const applyThemeColors = (
     // --color-theme-tab-bg-inactive: 10% theme color mixed with dark background
     const inactiveTabBg = hexToRgba(themeColor, 1); // 0.1 alpha (10% theme color)
     document.body.style.setProperty("--color-theme-tab-bg-inactive", inactiveTabBg);
-
-    // // Apply header menu background color for dark mode (30% theme color)
-    // const headerMenuBg = hexToRgba(themeColor, 2); // 0.3 alpha (30% theme color)
-    // document.body.style.setProperty('--color-theme-header-menu-bg', headerMenuBg);
 
     // Apply menu gradient colors
     if (isDefault) {

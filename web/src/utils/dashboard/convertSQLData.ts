@@ -23,6 +23,7 @@
  */
 import { convertSQLChartData } from "./sql";
 import { applySeriesColorMappings } from "./chartColorUtils";
+import { isTrellisActive } from "./chartTypeGroups";
 import { getSeriesItemOpacity, getShiftedLineStyle } from "./promqlChartSeriesProps";
 import { layoutMetricGrid } from "./metricGrid";
 import { calculateGridPositions } from "./calculateGridForSubPlot";
@@ -39,7 +40,7 @@ import { applySeriesOverrides } from "./seriesOverrides";
 import { applyChartStyleOptions } from "./seriesStyleOverrides";
 import {
   HEATMAP_MAX_CELLS,
-  addHeatmapWarning,
+  addHeatmapNotice,
   heatmapColorRange,
   heatmapColorScale,
 } from "./heatmapDefaults";
@@ -214,13 +215,8 @@ export const convertMultiSQLData = async (
   // C1: loop on all search query data with per-query schema
   const options: any = [];
   const isMultiQuery = searchQueryData.length > 1;
-  // Trellis is only valid when EVERY query has a breakdown field — each
-  // breakdown value becomes a subplot, so a query without a breakdown can't be
-  // split into subplots and would break the shared grid/axis layout.
-  const isTrellis =
-    !!panelSchema.config?.trellis?.layout &&
-    (panelSchema.queries?.length ?? 0) > 0 &&
-    panelSchema.queries.every((q: any) => (q?.fields?.breakdown?.length ?? 0) > 0);
+  // Every query needs a breakdown, or its series cannot be split into the shared subplot grid.
+  const isTrellis = isTrellisActive(panelSchema);
 
   for (let i = 0; i < searchQueryData.length; i++) {
     // Get the original query index from metadata (handling time-shifts gracefully)
@@ -399,7 +395,7 @@ export const convertMultiSQLData = async (
   if (chartType === "heatmap" && options.length > 1) {
     if (!chartPanelRef?.value) return options[0];
     // Reserve space at the bottom for the visualMap colour scale and legend.
-    const VISUAL_MAP_HEIGHT = 80;
+    const VISUAL_MAP_HEIGHT = 94;
     const LEGEND_BOTTOM = 5;
     const VISUAL_MAP_BOTTOM = 38;
     const TITLE_HEIGHT_PX = 20;
@@ -463,7 +459,14 @@ export const convertMultiSQLData = async (
           periodAsStr,
         );
 
-        allSeries.push({ ...srcSeries, xAxisIndex: i, yAxisIndex: i, name: labeledName });
+        allSeries.push({
+          ...srcSeries,
+          xAxisIndex: i,
+          yAxisIndex: i,
+          name: labeledName,
+          _queryIndex: i,
+          _panelQueryIndex: panelQueryIndex,
+        });
 
         allTitles.push({
           text: labeledName,
@@ -488,10 +491,10 @@ export const convertMultiSQLData = async (
 
     // Each tile reports its own cell-limit and duplicate warnings; only options[0] reaches the panel.
     options.slice(1).forEach((opt: any) => {
-      const message = opt?.extras?.limitNumberOfSeriesWarningMessage;
-      if (message) {
+      const notice = opt?.extras?.heatmapNotice;
+      if (notice) {
         options[0].extras = options[0].extras ?? {};
-        addHeatmapWarning(options[0].extras, message);
+        addHeatmapNotice(options[0].extras, notice);
       }
     });
 

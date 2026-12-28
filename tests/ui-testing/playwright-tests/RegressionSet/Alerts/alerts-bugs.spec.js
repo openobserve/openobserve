@@ -14,7 +14,7 @@
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
-const { getOrgIdentifier } = require('../../utils/cloud-auth.js');
+const { urls, api } = require('../../utils/alerts-api-helpers.js');
 
 let DESTINATION_NAME;
 let TEMPLATE_NAME;
@@ -40,67 +40,25 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
     const page = await context.newPage();
 
     try {
-      await page.goto(
-        `${process.env.ZO_BASE_URL || 'http://localhost:5080'}?org_identifier=${getOrgIdentifier() || 'default'}`,
-      );
-      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
-
-      const baseUrl = process.env.ZO_BASE_URL || 'http://localhost:5080';
-      const org = getOrgIdentifier() || 'default';
-      const authToken = Buffer.from(
-        `${process.env.ZO_ROOT_USER_EMAIL}:${process.env.ZO_ROOT_USER_PASSWORD}`
-      ).toString('base64');
-
-      // Create template via API
-      const templatePayload = {
+      const { v1 } = urls();
+      const tplResp = await api(page, 'post', `${v1}/alerts/templates`, {
         name: TEMPLATE_NAME,
         body: JSON.stringify({ text: 'Alert: {alert_name}' }),
         isDefault: false,
-      };
+      });
+      expect(tplResp.status(), `Template creation should succeed: ${await tplResp.text()}`).toBeLessThan(400);
+      testLogger.info('Template created', { templateName: TEMPLATE_NAME, status: tplResp.status() });
 
-      const tplResp = await page.evaluate(
-        async ({ baseUrl, org, authToken, templatePayload }) => {
-          const r = await fetch(`${baseUrl}/api/${org}/alerts/templates`, {
-            method: 'POST',
-            headers: {
-              Authorization: `Basic ${authToken}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(templatePayload),
-          });
-          return { status: r.status };
-        },
-        { baseUrl, org, authToken, templatePayload },
-      );
-      expect(tplResp.status, `Template creation should succeed (got ${tplResp.status})`).toBeLessThan(400);
-      testLogger.info('Template created', { templateName: TEMPLATE_NAME, status: tplResp.status });
-
-      // Create destination via API (references the template)
-      const destPayload = {
+      const destResp = await api(page, 'post', `${v1}/alerts/destinations`, {
         name: DESTINATION_NAME,
         url: 'https://httpbin.org/post',
         method: 'post',
         skip_tls_verify: false,
         template: TEMPLATE_NAME,
         headers: {},
-      };
-
-      const destResp = await page.evaluate(
-        async ({ baseUrl, org, authToken, destPayload }) => {
-          const r = await fetch(`${baseUrl}/api/${org}/alerts/destinations`, {
-            method: 'POST',
-            headers: {
-              Authorization: `Basic ${authToken}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(destPayload),
-          });
-          return { status: r.status };
-        },
-        { baseUrl, org, authToken, destPayload },
-      );
-      expect(destResp.status, `Destination creation should succeed (got ${destResp.status})`).toBeLessThan(400);
-      testLogger.info('Destination created', { destinationName: DESTINATION_NAME, status: destResp.status });
+      });
+      expect(destResp.status(), `Destination creation should succeed: ${await destResp.text()}`).toBeLessThan(400);
+      testLogger.info('Destination created', { destinationName: DESTINATION_NAME, status: destResp.status() });
 
       testLogger.info('Prerequisites setup completed');
     } finally {
@@ -121,39 +79,14 @@ test.describe("Alerts Regression Bugs — Batch 1", () => {
     const page = await context.newPage();
 
     try {
-      // Navigate to base URL first so page.evaluate fetch calls have auth/CORS context
-      await page.goto(
-        `${process.env.ZO_BASE_URL || 'http://localhost:5080'}?org_identifier=${getOrgIdentifier() || 'default'}`,
-      );
-      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+      const { v1 } = urls();
+      const delDestResp = await api(page, 'delete', `${v1}/alerts/destinations/${DESTINATION_NAME}`);
+      testLogger.info('Destination cleanup', { destinationName: DESTINATION_NAME, status: delDestResp.status() });
+      expect(delDestResp.status(), `Destination cleanup should succeed (got ${delDestResp.status()})`).toBeLessThan(400);
 
-      const baseUrl = process.env.ZO_BASE_URL || 'http://localhost:5080';
-      const org = getOrgIdentifier() || 'default';
-      const authToken = Buffer.from(
-        `${process.env.ZO_ROOT_USER_EMAIL}:${process.env.ZO_ROOT_USER_PASSWORD}`
-      ).toString('base64');
-
-      // Delete destination via API
-      const delDestResp = await page.evaluate(
-        async ({ url, authToken }) => {
-          const r = await fetch(url, { method: 'DELETE', headers: { Authorization: `Basic ${authToken}` } });
-          return { status: r.status };
-        },
-        { url: `${baseUrl}/api/${org}/alerts/destinations/${DESTINATION_NAME}`, authToken },
-      );
-      testLogger.info('Destination cleanup', { destinationName: DESTINATION_NAME, status: delDestResp.status });
-      expect(delDestResp.status, `Destination cleanup should succeed (got ${delDestResp.status})`).toBeLessThan(400);
-
-      // Delete template via API
-      const delTplResp = await page.evaluate(
-        async ({ url, authToken }) => {
-          const r = await fetch(url, { method: 'DELETE', headers: { Authorization: `Basic ${authToken}` } });
-          return { status: r.status };
-        },
-        { url: `${baseUrl}/api/${org}/alerts/templates/${TEMPLATE_NAME}`, authToken },
-      );
-      testLogger.info('Template cleanup', { templateName: TEMPLATE_NAME, status: delTplResp.status });
-      expect(delTplResp.status, `Template cleanup should succeed (got ${delTplResp.status})`).toBeLessThan(400);
+      const delTplResp = await api(page, 'delete', `${v1}/alerts/templates/${TEMPLATE_NAME}`);
+      testLogger.info('Template cleanup', { templateName: TEMPLATE_NAME, status: delTplResp.status() });
+      expect(delTplResp.status(), `Template cleanup should succeed (got ${delTplResp.status()})`).toBeLessThan(400);
     } finally {
       await page.close();
       await context.close();

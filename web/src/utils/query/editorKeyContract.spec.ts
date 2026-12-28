@@ -17,7 +17,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   SQL_VALUE_TRIGGERS,
   acceptCommand,
-  followsKeyContract,
   registerAcceptCommands,
   resetKeyContractForTests,
   setTabPicksFirst,
@@ -117,7 +116,6 @@ describe("suggestKeyOptions", () => {
   it("never touches editors outside the contract", () => {
     for (const language of ["vrl", "javascript", "json", "markdown"]) {
       expect(suggestKeyOptions("automatic", language)).toEqual({});
-      expect(followsKeyContract("automatic", language)).toBe(false);
     }
   });
 });

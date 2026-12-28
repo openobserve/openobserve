@@ -76,6 +76,7 @@ test.describe('Downtimes create and edit', { tag: ['@downtimes', '@enterprise', 
     await dt.cleanupDowntimes(page, { prefix: `${wp}_` });
     await dt.deleteAlertsAndFolders(page, [shared.alertA, shared.alertB], [shared.alertFolder]);
     await dt.deleteDestinationsByPrefix(page, `${wp}_`);
+    await dt.deleteStreamsByPrefix(page, `${wp}_`);
     await context.close();
   });
 

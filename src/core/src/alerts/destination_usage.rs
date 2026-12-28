@@ -33,8 +33,6 @@ pub enum DestinationConsumer {
     OncallPolicy,
     OncallTeamChannel,
     #[cfg(feature = "enterprise")]
-    Workflow,
-    #[cfg(feature = "enterprise")]
     AnomalyDetection,
     #[cfg(feature = "enterprise")]
     IncidentIntegration,
@@ -52,8 +50,6 @@ impl DestinationConsumer {
             Self::SyntheticCheck => ("synthetic check", "synthetic checks"),
             Self::OncallPolicy => ("escalation policy", "escalation policies"),
             Self::OncallTeamChannel => ("team channel", "team channels"),
-            #[cfg(feature = "enterprise")]
-            Self::Workflow => ("workflow", "workflows"),
             #[cfg(feature = "enterprise")]
             Self::AnomalyDetection => ("anomaly detection config", "anomaly detection configs"),
             #[cfg(feature = "enterprise")]
@@ -197,8 +193,6 @@ async fn usage_for(
         DestinationConsumer::OncallPolicy => oncall_policy_usage(org_id).await,
         DestinationConsumer::OncallTeamChannel => oncall_team_channel_usage(org_id).await,
         #[cfg(feature = "enterprise")]
-        DestinationConsumer::Workflow => workflow_usage(org_id).await,
-        #[cfg(feature = "enterprise")]
         DestinationConsumer::AnomalyDetection => anomaly_detection_usage(org_id).await,
         #[cfg(feature = "enterprise")]
         DestinationConsumer::IncidentIntegration => incident_integration_usage(org_id).await,
@@ -331,34 +325,6 @@ async fn oncall_team_channel_usage(org_id: &str) -> Result<Vec<DestinationUse>, 
                 id: team.id.clone(),
                 name: team.name.clone(),
                 folder_id: None,
-                destination_name,
-            });
-        }
-    }
-    Ok(uses)
-}
-
-/// Folder-blind like the alerts arm: a workflow node can name a destination in any folder.
-#[cfg(feature = "enterprise")]
-async fn workflow_usage(org_id: &str) -> Result<Vec<DestinationUse>, DestinationError> {
-    let workflows = infra::table::workflows::list_by_org_fully_decoded(org_id)
-        .await
-        .map_err(|e| DestinationError::InfraError(infra::errors::Error::Message(e.to_string())))?;
-    let mut uses = Vec::new();
-    for w in workflows {
-        let names = w.nodes.iter().filter_map(|node| {
-            if let config::meta::pipeline::components::NodeData::Destination(dest) = &node.data {
-                Some(dest.destination_id.clone())
-            } else {
-                None
-            }
-        });
-        for destination_name in unique_names(names.collect()) {
-            uses.push(DestinationUse {
-                consumer: DestinationConsumer::Workflow,
-                id: w.id.clone(),
-                name: w.name.clone(),
-                folder_id: Some(w.folder_id.clone()),
                 destination_name,
             });
         }
@@ -569,7 +535,6 @@ mod tests {
             enabled: Set(true),
             silence_seconds: Set(0),
             creates_incident: Set(false),
-            workflows: Set(serde_json::json!([])),
             priority: Set(None),
             tags: Set(None),
             owner: Set(None),
@@ -818,46 +783,6 @@ mod tests {
             by_destination["du-dest-b"][0].consumer,
             DestinationConsumer::SyntheticCheck
         );
-    }
-
-    /// Seeds a real `NodeData::Destination` node so this exercises `workflow_usage`'s match, not an
-    /// empty org.
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    #[ignore] // requires the local sqlite infra to be initialized, and the enterprise feature
-    async fn test_workflow_arm_refuses() {
-        let org_id = "test_org_du_workflow";
-        let name = "du-dest-workflow";
-        let workflow = infra::table::workflows::Workflow {
-            id: "du-workflow-1".to_string(),
-            org_id: org_id.to_string(),
-            folder_id: "".to_string(),
-            created_at: 0,
-            updated_at: 0,
-            created_by: "test@example.com".to_string(),
-            enabled: true,
-            name: "du-workflow".to_string(),
-            description: "".to_string(),
-            nodes: vec![Node::new(
-                "n1".to_string(),
-                NodeData::Destination(config::meta::pipeline::components::WorkflowDestination {
-                    destination_id: name.to_string(),
-                    template_override: None,
-                }),
-                0.0,
-                0.0,
-                "output".to_string(),
-            )],
-            edges: vec![],
-        };
-        infra::table::workflows::save_workflow(workflow)
-            .await
-            .unwrap();
-
-        let uses = workflow_usage(org_id).await.unwrap();
-        assert_eq!(uses.len(), 1);
-        assert_eq!(uses[0].consumer, DestinationConsumer::Workflow);
-        assert_eq!(uses[0].destination_name, name);
     }
 
     /// Seeds a config with a real `alert_destinations` entry, exercising the decode path, not an

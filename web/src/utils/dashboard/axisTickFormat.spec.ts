@@ -221,3 +221,18 @@ describe("value axes use it", () => {
     expect([1000, 1500].map((v) => yAxis.axisLabel.formatter(v))).toEqual(["1s", "1.5s"]);
   });
 });
+
+describe("formatAxisTickValue with a saved Decimals outside 0–100", () => {
+  it.each([-1, -3, -4, -10, 101, 500])(
+    "labels ticks with the axis step for decimals %d",
+    (decimals) => {
+      for (const [value, step] of [
+        [0.5, 0.1],
+        [20, 10],
+        [0.0002, 0.0001],
+      ]) {
+        expect(() => formatAxisTickValue(value, "default", "", decimals, step)).not.toThrow();
+      }
+    },
+  );
+});

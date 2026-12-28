@@ -55,7 +55,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div class="flex flex-wrap items-center gap-2">
       <OSearchInput
         v-model="search"
-        class="min-w-0 flex-1 max-md:min-w-40 md:min-w-60"
+        class="min-w-0 flex-1 max-md:min-w-32 md:min-w-60"
         :placeholder="t('about.features_search', { count: total }, total)"
         data-test="settings-license-features-search"
       />

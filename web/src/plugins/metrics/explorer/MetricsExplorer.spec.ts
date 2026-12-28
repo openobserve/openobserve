@@ -259,6 +259,13 @@ const CARD = { name: "http_requests_total", unsupported: false, cardKind: "count
  *  visualize mode instead of sweeping the Explore grid. */
 const visualizeRunQuery = vi.fn();
 /** The pane's explicit-run (records history) and live-apply entry points. */
+const viewport = vi.hoisted(() => ({ mobile: false }));
+vi.mock("@/composables/useBreakpoint", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/useBreakpoint")>();
+  const useMocked = () => ({ ...actual.default(), isMobile: computed(() => viewport.mobile) });
+  return { ...actual, default: useMocked, useBreakpoint: useMocked };
+});
+
 const visualizeOnUserRun = vi.fn();
 const visualizeApplyPanelData = vi.fn();
 
@@ -360,6 +367,28 @@ describe("MetricsExplorer wiring", () => {
     );
   });
 
+  it("folds the filter panel behind a button on a phone", async () => {
+    viewport.mobile = true;
+    onTestFinished(() => {
+      viewport.mobile = false;
+    });
+    const wrapper = mountExplorer({
+      OButton: { template: "<button type='button'><slot /></button>" },
+    });
+    const panel = () => wrapper.findComponent({ name: "PrefixFilterPanel" });
+
+    expect(panel().exists()).toBe(false);
+    await wrapper.get('[data-test="metrics-explorer-rails-toggle"]').trigger("click");
+    expect(panel().exists()).toBe(true);
+  });
+
+  it("has no filter-panel button on a laptop, where the panel is always open", () => {
+    const wrapper = mountExplorer();
+
+    expect(wrapper.find('[data-test="metrics-explorer-rails-toggle"]').exists()).toBe(false);
+    expect(wrapper.findComponent({ name: "PrefixFilterPanel" }).exists()).toBe(true);
+  });
+
   describe("a label filter must not leave the visible cards on skeletons", () => {
     /**
      * Adding a filter invalidates every preview (the query text changes), and the
@@ -452,6 +481,20 @@ describe("MetricsExplorer wiring", () => {
         expect((wrapper.vm as any).rowsOfCards.flat()).toEqual(Array(8).fill(null));
       } finally {
         Object.defineProperty(grid, "displayed", displayed);
+      }
+    });
+
+    it("shows the scanning cue, not no-match-yet, while the look-ahead walk runs", () => {
+      grid.cards.value = many(3621, "m");
+      grid.pagedCards.value = [];
+      grid.hasMore.value = true;
+      grid.showingMore.value = true;
+      try {
+        const wrapper = mountExplorer();
+        expect(wrapper.find('[data-test="metrics-explorer-scanning"]').exists()).toBe(true);
+        expect(wrapper.find('[data-test="metrics-explorer-no-match-yet"]').exists()).toBe(false);
+      } finally {
+        grid.showingMore.value = false;
       }
     });
 

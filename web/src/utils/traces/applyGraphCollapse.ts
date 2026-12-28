@@ -40,6 +40,8 @@ export interface CollapseState {
   hiddenKinds: Set<string>;
   /** Total-node count above which `auto` mode collapses dependency kinds. */
   threshold: number;
+  /** Nodes that stay drawn as themselves, such as what an incident sits on. */
+  protectedIds?: ReadonlySet<string>;
 }
 
 export interface GNode {
@@ -80,14 +82,6 @@ const groupId = (kind: string, caller: string | null) =>
 export const foldNoTraffic = (into: GEdge, e: GEdge) => {
   if (into.no_traffic && !e.no_traffic) into.no_traffic = false;
 };
-
-/** Extract the kind from a boundary id (for click→toggle). */
-export function groupKind(id: string): string | null {
-  if (!id.startsWith(GROUP_PREFIX)) return null;
-  const rest = id.slice(GROUP_PREFIX.length);
-  const sep = rest.indexOf(GROUP_SEP);
-  return sep === -1 ? rest : rest.slice(0, sep);
-}
 
 /**
  * Transform the complete topology into the presented graph: drop hidden kinds,
@@ -131,9 +125,15 @@ export function applyGraphCollapse(
     expandedGroups.has(gid) || state.expandedKinds.has(kind);
 
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  // A dependency with an entity edge is no leaf: folding it would drop that edge and orphan the entity.
+  const hasEntityEdge = new Set(
+    edges.flatMap((e) => (e.edge_kind && e.from != null ? [e.from] : [])),
+  );
   const isDep = (id: string) => {
     const n = nodeById.get(id);
-    return n ? DEP_KINDS.includes(kindOf(n)) : false;
+    return n
+      ? DEP_KINDS.includes(kindOf(n)) && !hasEntityEdge.has(id) && !state.protectedIds?.has(id)
+      : false;
   };
 
   // 3. Walk edges CALLER→dep. Each such edge assigns the dep to the caller's
@@ -169,7 +169,8 @@ export function applyGraphCollapse(
 
   for (const e of edges) {
     const depId = e.to;
-    if (!isDep(depId)) continue;
+    // A dependency's call to itself has no caller to group under; it stays with its node.
+    if (e.from === depId || !isDep(depId)) continue;
     const kind = kindOf(nodeById.get(depId)!);
     if (!collapsibleKinds.has(kind)) continue;
     const caller = e.from; // the real service calling this dep
@@ -264,7 +265,6 @@ export function applyGraphCollapse(
   //    - boundary→member edges only for HUB groups (members are visible).
   const edgeMap = new Map<string, GEdge>();
   const put = (e: GEdge) => {
-    if (e.from === e.to) return;
     if (e.from != null && !keptIds.has(e.from)) return;
     if (!keptIds.has(e.to)) return;
     const key = `${e.from ?? ""}->${e.to}`;
@@ -279,7 +279,8 @@ export function applyGraphCollapse(
   };
   // Original edges that are NOT caller→dep (those became boundary edges).
   for (const e of edges) {
-    if (isDep(e.to) && collapsibleKinds.has(kindOf(nodeById.get(e.to)!))) continue;
+    const self = e.from === e.to;
+    if (!self && isDep(e.to) && collapsibleKinds.has(kindOf(nodeById.get(e.to)!))) continue;
     put({ ...e });
   }
   for (const ce of callerEdge.values()) put(ce);

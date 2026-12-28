@@ -66,6 +66,9 @@ export interface DbmMetricsScope {
   namespace?: string | null;
 }
 
+/** A stream's queryable column names; null or empty is unknown, and an unknown set gates nothing. */
+export type DbmStreamColumns = ReadonlySet<string> | null;
+
 export interface DbmMetricPanelEntry {
   /** Unique within the tab: `system:role` for featured, the stream name for groups. */
   key: string;
@@ -88,7 +91,10 @@ export const DBM_LOAD_BREAKDOWNS = ["waitEvent", "query", "database", "user"] as
 export type DbmLoadBreakdown = (typeof DBM_LOAD_BREAKDOWNS)[number];
 
 /** Mirrors `dbmShared.ts` — the stream every server-vantage record lands in. */
-const DBM_SERVER_STREAM = "_o2_dbm_server";
+export const DBM_SERVER_STREAM = "_o2_dbm_server";
+
+/** Typed, so COALESCE, substr and LIKE over a column the stream lacks still plan. */
+const ABSENT_COLUMN_SQL = "CAST(NULL AS VARCHAR)";
 
 /** Metric-stream prefix → the engine whose receiver writes it. */
 const PREFIX_TO_SYSTEM: ReadonlyArray<[string, string]> = [
@@ -146,14 +152,18 @@ const TRIAGE_PRIORITY: readonly string[] = ["temp", "lock", "wal", "rollback", "
  * What each load-chart breakdown groups by. NULL wait on a non-idle session
  * means on-CPU — an answer, not a gap — so it is named rather than blank.
  */
-const LOAD_BREAKDOWN_EXPRS: Readonly<Record<DbmLoadBreakdown, string>> = {
-  waitEvent: "COALESCE(o2_dbm_wait_event, 'CPU')",
+const LOAD_BREAKDOWN_EXPRS: Readonly<Record<DbmLoadBreakdown, (col: DbmColumnRef) => string>> = {
+  waitEvent: (col) => `COALESCE(${col("o2_dbm_wait_event")}, 'CPU')`,
   // The statement text names the slice; the fingerprint backs a sample whose
   // text was dropped. Truncated so one long query cannot own the legend.
-  query: "COALESCE(substr(o2_dbm_activity_query, 1, 60), o2_dbm_fingerprint, 'unknown')",
-  database: "COALESCE(o2_dbm_database, 'unknown')",
-  user: "COALESCE(o2_dbm_session_user, 'unknown')",
+  query: (col) =>
+    `COALESCE(substr(${col("o2_dbm_activity_query")}, 1, 60), ${col("o2_dbm_fingerprint")}, 'unknown')`,
+  database: (col) => `COALESCE(${col("o2_dbm_database")}, 'unknown')`,
+  user: (col) => `COALESCE(${col("o2_dbm_session_user")}, 'unknown')`,
 };
+
+/** How an optional column is written into SQL: its name, or a typed NULL when the stream lacks it. */
+type DbmColumnRef = (name: string) => string;
 
 /** The engine whose receiver writes this metric stream, or null for a non-DB stream. */
 export function dbmMetricSystemOf(streamName: string): string | null {
@@ -1110,6 +1120,10 @@ export interface DbmLoadPanelLabels {
 /** Single-quote doubling for values spliced into panel SQL. */
 export const dbmSqlEscape = (value: string) => value.replace(/'/g, "''");
 
+/** Whether a known column set lacks `name`. A column exists only once a record has carried it. */
+export const dbmColumnAbsent = (columns: DbmStreamColumns, name: string): boolean =>
+  !!columns && columns.size > 0 && !columns.has(name);
+
 /**
  * The database load chart: AVERAGE ACTIVE SESSIONS per time bucket,
  * stacked by the chosen dimension, from the server-vantage activity samples.
@@ -1128,17 +1142,23 @@ export function buildDbmLoadPanelSchema(
   scope: DbmMetricsScope,
   labels: DbmLoadPanelLabels = {},
   breakdown: DbmLoadBreakdown = "waitEvent",
+  columns: DbmStreamColumns = null,
 ): Record<string, any> {
+  // Search refuses SQL that names a column the stream lacks, so each optional one is written through `col`.
+  const col: DbmColumnRef = (name) => (dbmColumnAbsent(columns, name) ? ABSENT_COLUMN_SQL : name);
+  const state = col("o2_dbm_session_state");
   const predicates = [
     "o2_dbm_kind = 'activity'",
     // Prefix match: 'idle in transaction' (+ its aborted variant) also waits
     // on ClientRead and painted a constant band of fake load. MySQL's states
     // never start with 'idle', so its sessions are untouched.
-    "(o2_dbm_session_state IS NULL OR o2_dbm_session_state NOT LIKE 'idle%')",
+    `(${state} IS NULL OR ${state} NOT LIKE 'idle%')`,
   ];
-  if (scope.system) predicates.push(`o2_dbm_engine = '${dbmSqlEscape(scope.system)}'`);
-  if (scope.instance) predicates.push(`o2_dbm_instance = '${dbmSqlEscape(scope.instance)}'`);
-  if (scope.namespace) predicates.push(`o2_dbm_database = '${dbmSqlEscape(scope.namespace)}'`);
+  if (scope.system) predicates.push(`${col("o2_dbm_engine")} = '${dbmSqlEscape(scope.system)}'`);
+  if (scope.instance)
+    predicates.push(`${col("o2_dbm_instance")} = '${dbmSqlEscape(scope.instance)}'`);
+  if (scope.namespace)
+    predicates.push(`${col("o2_dbm_database")} = '${dbmSqlEscape(scope.namespace)}'`);
   const where = predicates.join(" AND ");
 
   // GROUP BY repeats every expression, `ts` and `poll` included: a stream column of
@@ -1147,7 +1167,7 @@ export function buildDbmLoadPanelSchema(
   // a COUNT(DISTINCT) self-join reads the stream twice for the same numbers
   // (verified identical), and window COUNT(DISTINCT) is unsupported. The
   // trailing LIMIT lifts the search API's 1000-row result cap.
-  const dim = LOAD_BREAKDOWN_EXPRS[breakdown];
+  const dim = LOAD_BREAKDOWN_EXPRS[breakdown](col);
   const sql =
     `SELECT ts, segment, SUM(cnt) * 1.0 / MAX(polls) AS sessions FROM ` +
     `(SELECT ts, segment, cnt, MAX(rnk) OVER (PARTITION BY ts) AS polls FROM ` +

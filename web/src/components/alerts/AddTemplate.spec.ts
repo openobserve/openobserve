@@ -52,7 +52,6 @@ vi.mock("@/services/reodotdev_analytics", () => ({
 
 vi.mock("@/utils/templates/validation", () => ({
   validateTemplateBody: vi.fn().mockReturnValue({ valid: true }),
-  getTemplateValidationErrorMessage: vi.fn().mockReturnValue(""),
 }));
 
 const draftOptions = vi.hoisted(() => ({ last: null as any }));
@@ -203,11 +202,6 @@ describe("AddTemplate - body editor language", () => {
 
 describe("AddTemplate - rendering (create mode)", () => {
   beforeEach(() => vi.clearAllMocks());
-
-  it("renders without errors", async () => {
-    const w = await mountComp();
-    expect(w.exists()).toBe(true);
-  });
 
   it("renders the add title when template is null", async () => {
     const w = await mountComp();
@@ -1302,5 +1296,28 @@ describe("AddTemplate - forms QA (B27, B31)", () => {
     await flushPromises();
     expect(w.find('[data-test="add-template-variable-episode-id"]').exists()).toBe(true);
     expect(w.find('[data-test="add-template-variable-rows"]').exists()).toBe(true);
+  });
+});
+
+describe("AddTemplate - body refuses secret refs", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("offers no secret picker on the body", async () => {
+    const w = await mountComp();
+    await selectCustomMode(w);
+    expect(w.find('[data-test$="-picker-btn"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("says the body can't hold a secret once a ref is typed", async () => {
+    const w = await mountComp();
+    await selectCustomMode(w);
+    expect(w.find('[data-test="add-template-body-ref-refused"]').exists()).toBe(false);
+    getForm(w).setFieldValue("body", '{"text":"{{secrets.slack_token}}"}');
+    await flushPromises();
+    expect(w.find('[data-test="add-template-body-ref-refused"]').text()).toBe(
+      "This field can't hold a secret.",
+    );
+    w.unmount();
   });
 });

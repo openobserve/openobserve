@@ -96,6 +96,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="max-w-215"
       :org-id="orgId"
       :incident-id="incidentId"
+      :compose="autoresolveComposing"
+      @composed="autoresolveComposing = false"
     />
   </div>
 
@@ -200,7 +202,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :data-layout="layout"
     class="flex min-h-0 flex-1 flex-col overflow-auto"
     :class="
-      layout === 'page' ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_25rem] lg:overflow-hidden' : 'gap-4'
+      layout === 'page'
+        ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_25rem] lg:overflow-hidden lg:@max-2xl/page:flex lg:@max-2xl/page:overflow-auto'
+        : 'gap-4'
     "
   >
     <div
@@ -249,6 +253,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :inert="!!refusal"
           :failed="failedAnalyses"
           :timezone="timezone"
+          :failure="shownFailure"
           :retrying="triggering"
           :start-locked-reason="startLockedReason"
           @retry="$emit('trigger-rca', { buildOnPrevious: false })"
@@ -276,6 +281,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :failed-mode="viewedRun?.mode ?? currentRun?.mode ?? null"
         :has-earlier-report="hasEarlierReport"
         :error="cardError"
+        :failure="shownFailure"
         :verdict-details="ownVerdict"
         :report-text="ownReport"
         :firing-scope="firingScope"
@@ -312,6 +318,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :key="incidentId"
         :org-id="orgId"
         :incident-id="incidentId"
+        :compose="autoresolveComposing"
+        @composed="autoresolveComposing = false"
       />
       <template v-if="recordSummary">
         <RcaWhatHappened
@@ -414,6 +422,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :key="incidentId"
         :org-id="orgId"
         :incident-id="incidentId"
+        :compose="autoresolveComposing"
+        @composed="autoresolveComposing = false"
       />
       <slot name="after-record" />
     </div>
@@ -629,8 +639,11 @@ const props = withDefaults(
     fromCase?: RcaFromCase | null;
     /** Cases linked into this existing incident; it keeps its own analysis. */
     linkedCases?: RcaFromCase[];
+    /** The page's count of requests to open the AutoResolve new-run box. */
+    autoresolveCompose?: number;
   }>(),
   {
+    autoresolveCompose: 0,
     view: "analysis",
     firings: () => [],
     alertsNow: null,
@@ -686,6 +699,14 @@ const emit = defineEmits<{
   /** Read the case again after its analysis failed to load. */
   "retry-case": [];
 }>();
+
+// A request to open the AutoResolve new-run box waits here until a section opens it, so the
+// section that mounts when the analysis arrives still opens it.
+const autoresolveComposing = ref(false);
+watch(
+  () => props.autoresolveCompose,
+  () => (autoresolveComposing.value = true),
+);
 
 const { t } = useI18nTyped();
 const { isDark } = useTheme();
@@ -831,6 +852,12 @@ const cardError = computed<RcaRunError | null>(() => {
   return { code: "", reason: viewed.error_reason ?? "", details: null, trigger_type: null };
 });
 
+// Only the latest run carries a failure class; an older picked run gets the generic reason.
+const shownFailure = computed(() =>
+  props.viewedRun && props.viewedRun.run_id !== props.rca?.run_id
+    ? null
+    : (props.rca?.summary.failure ?? null),
+);
 const cardRunId = computed(() => props.viewedRun?.run_id ?? props.rca?.run_id ?? "");
 
 /** The loaded report belongs to the shown run; an earlier run's report never shows for it. */
@@ -1269,5 +1296,5 @@ const ask = () => {
   });
 };
 
-defineExpose({ copyReport, downloadReport, copyThread, ask, canAsk });
+defineExpose({ copyReport, downloadReport, ask, canAsk });
 </script>

@@ -247,7 +247,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               class="px-page-edge min-h-0 flex-1 overflow-y-auto pb-4"
               data-test="alert-library-grid"
             >
-              <div v-if="isBusy" class="grid gap-3 py-1 md:grid-cols-2 xl:grid-cols-3">
+              <div
+                v-if="isBusy"
+                class="grid gap-3 py-1 md:grid-cols-2 xl:grid-cols-3 md:@max-4xl/page:grid-cols-1 xl:@max-4xl/page:grid-cols-1"
+              >
                 <OSkeleton
                   v-for="index in 6"
                   :key="index"
@@ -318,7 +321,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </OButton>
                   </div>
                   <div
-                    class="grid gap-3 md:grid-cols-2 xl:grid-cols-3 xl:@max-4xl/page:grid-cols-2"
+                    class="grid gap-3 md:grid-cols-2 xl:grid-cols-3 md:@max-4xl/page:grid-cols-1 xl:@max-4xl/page:grid-cols-1"
                   >
                     <LibraryCard
                       v-for="entry in group.entries"

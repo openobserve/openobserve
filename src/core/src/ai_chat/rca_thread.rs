@@ -143,6 +143,12 @@ impl<'a> ToolPart<'a> {
         toolsets.split(self.part.get("tool")?.as_str()?)
     }
 
+    /// The part's tool name as the agent had it, before any prefix is stripped or `tools_call`
+    /// unwrapped.
+    pub(crate) fn raw_tool(&self) -> Option<&'a str> {
+        self.part.get("tool")?.as_str()
+    }
+
     /// What a row shows: `tool`, or `<toolset> · <tool>` for a toolset call.
     pub(crate) fn label(&self, toolsets: &ToolsetNames) -> String {
         self.vendor(toolsets)
@@ -204,7 +210,7 @@ pub(crate) fn step_title(title: Option<&Value>, index: usize) -> String {
 const NOTE_MAX_CHARS: usize = 1_000;
 const STEP_TITLE_MAX_CHARS: usize = 80;
 const OUTPUT_MAX_BYTES: usize = 16 * 1024;
-const ERROR_MAX_CHARS: usize = 200;
+const ERROR_MAX_CHARS: usize = 1_000;
 const UNFINISHED_TOOL_ERROR: &str = "The run ended before this tool call finished";
 
 /// Whether the run's chat transcript can be read.
@@ -888,13 +894,18 @@ pub(crate) fn tool_body(state: &Map<String, Value>) -> Value {
     }
 }
 
-/// A failed tool call's error, redacted and at most 200 characters.
+/// A failed tool call's error, redacted and at most [ERROR_MAX_CHARS]; a cut one ends in "…".
 pub(crate) fn error_text(error: Option<&Value>) -> String {
     let message = match error.filter(|e| truthy(e)) {
         Some(error) => redact_internal_details(&extract_error_message(error)),
         None => "Tool execution failed".to_string(),
     };
-    message.chars().take(ERROR_MAX_CHARS).collect()
+    if message.chars().count() <= ERROR_MAX_CHARS {
+        return message;
+    }
+    let mut cut: String = message.chars().take(ERROR_MAX_CHARS - 1).collect();
+    cut.push('…');
+    cut
 }
 
 /// The guard's refusal is the call's error; output that quotes it belongs to a read that ran.
@@ -1645,6 +1656,16 @@ pub(crate) mod tests {
             Some(UNFINISHED_TOOL_ERROR)
         );
         assert!(ended.steps[0].tool_calls[0].interrupted);
+    }
+
+    /// An error at the cap stays whole; a longer one is cut to the cap and ends in "…".
+    #[test]
+    fn error_text_marks_where_a_long_error_is_cut() {
+        let whole = "e".repeat(ERROR_MAX_CHARS);
+        let cut = format!("{}…", "e".repeat(ERROR_MAX_CHARS - 1));
+        for (error, want) in [(whole.clone(), &whole), (format!("{whole}e"), &cut)] {
+            assert_eq!(&error_text(Some(&json!(error))), want);
+        }
     }
 
     /// The version names the session watermark, the session write and the run write.

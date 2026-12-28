@@ -163,6 +163,7 @@ import { useStore } from "vuex";
 import AnnouncementBar from "@/components/announcements/AnnouncementBar.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
+import useIsMetaOrg from "@/composables/useIsMetaOrg";
 import { serverNowMs } from "@/composables/useAnnouncementBanners";
 import { useTheme } from "@/composables/useTheme";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
@@ -246,10 +247,11 @@ const router = useRouter();
 const { isDark } = useTheme();
 const { isMobile } = useBreakpoint();
 
+const { isMetaOrg } = useIsMetaOrg();
 const metaOrg = computed<string>(() => store.state.zoConfig?.meta_org ?? "");
 
 const configQuery = useQuery(() =>
-  Object.assign(announcementConfigQuery(metaOrg.value), { enabled: !!metaOrg.value }),
+  Object.assign(announcementConfigQuery(metaOrg.value), { enabled: isMetaOrg.value }),
 );
 const { update } = useAnnouncementConfigUpdate();
 const bannerDrafts = useEditorDraftIds("announcement_banner");

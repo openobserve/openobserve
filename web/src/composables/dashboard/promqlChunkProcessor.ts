@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { limitWholeHistograms } from "@/utils/dashboard/promql/shared/histogramBuckets";
+
 /**
  * PromQL Chunk Processor
  *
@@ -29,6 +31,8 @@ export interface PromQLChunkProcessorOptions {
   keepFirst?: () => Record<string, string>[];
   // Series a panel opts to keep before the rest when the cap cuts, such as an alert's fired ones.
   prefer?: (metric: Record<string, string>) => boolean;
+  // Cuts by whole histograms: one that lost some of its `le` series draws wrong counts.
+  wholeHistograms?: boolean;
 }
 
 export interface ProcessingStats {
@@ -38,6 +42,8 @@ export interface ProcessingStats {
   // sums per-chunk arrivals, so only this can tell a drop from a re-delivery.
   uniqueSeriesSeen: number;
   metricsStored: number;
+  // Distinct histograms before the cut, set only when `wholeHistograms` cut any.
+  histogramsSeen?: number;
   valuesAppended: number;
   startTime: number;
 }
@@ -46,7 +52,7 @@ export interface ProcessingStats {
  * Creates a PromQL chunk processor with optimized metric matching and series limiting
  */
 export function createPromQLChunkProcessor(options: PromQLChunkProcessorOptions) {
-  const { maxSeries, enableLogging = true, keepFirst, prefer } = options;
+  const { maxSeries, enableLogging = true, keepFirst, prefer, wholeHistograms } = options;
 
   // Partitions stream oldest-first, so a series born mid-window is absent from the
   // early chunks. Admitting by arrival order spends the cap on whatever existed
@@ -58,9 +64,16 @@ export function createPromQLChunkProcessor(options: PromQLChunkProcessorOptions)
   function selectWithinCap(): any[] {
     if (candidates.size <= maxSeries) return [...candidates.values()];
     const first = new Set((keepFirst?.() ?? []).map(getMetricSignature));
+    const isFirst = (signature: string, m: any) => first.has(signature) || !!prefer?.(m.metric);
+    if (wholeHistograms) {
+      const cut = limitWholeHistograms([...candidates.values()], maxSeries, (m) =>
+        isFirst(getMetricSignature(m.metric), m),
+      );
+      stats.histogramsSeen = cut.shown < cut.total ? cut.total : undefined;
+      return cut.kept;
+    }
     const rank = ([signature, m]: [string, any]) =>
-      (first.has(signature) || prefer?.(m.metric) ? Number.MAX_SAFE_INTEGER : 0) +
-      (m.values?.length ?? 0);
+      (isFirst(signature, m) ? Number.MAX_SAFE_INTEGER : 0) + (m.values?.length ?? 0);
     return [...candidates.entries()]
       .sort((a, b) => rank(b) - rank(a))
       .slice(0, maxSeries)

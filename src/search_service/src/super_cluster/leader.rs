@@ -13,45 +13,42 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::sync::Arc;
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::{Duration, Instant},
+};
 
-use arrow::array::RecordBatch;
 use async_recursion::async_recursion;
 use config::{
     cluster::LOCAL_NODE,
     get_config,
-    meta::{
-        cluster::{NodeInfo, RoleGroup},
-        search::{ScanStats, SearchEventType},
-        sql::TableReferenceExt,
-    },
-    metrics,
+    meta::{cluster::NodeInfo, plan::generate_plan_string, sql::TableReferenceExt},
     utils::json,
 };
 use datafusion::physical_plan::{collect, visit_execution_plan};
-use hashbrown::HashMap;
 use infra::{
     errors::{Error, ErrorCodes, Result},
     runtime::DATAFUSION_RUNTIME,
 };
 use itertools::Itertools;
 use o2_enterprise::enterprise::{search::WorkGroup, super_cluster::search::get_cluster_nodes};
-use proto::cluster_rpc;
 use tracing::{Instrument, info_span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use crate::{
     QueryPhase, QueryTracker,
+    admission::QueryGauge,
     cluster::SearchResult,
     datafusion::{
         context::{SearchContextBuilder, register_table},
+        memory_pool::get_peak_memory_from_ctx,
         optimizer::create_physical_plan,
         physical_optimizer::context::{PhysicalOptimizerContext, RemoteScanContext},
-        request::Request,
+        request::PartitionRequest,
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     sql::Sql,
-    utils::{AsyncDefer, ScanStatsVisitor, check_query_default_limit_exceeded},
+    utils::ScanStatsVisitor,
 };
 
 #[async_recursion]
@@ -63,44 +60,22 @@ use crate::{
 pub async fn search(
     query_tracker: &QueryTracker,
     sql: Arc<Sql>,
-    mut req: Request,
-    _query: cluster_rpc::SearchQuery,
+    mut req: PartitionRequest,
     req_regions: Vec<String>,
     req_clusters: Vec<String>,
 ) -> Result<SearchResult> {
     let trace_id = query_tracker.trace_id();
-    let _start = std::time::Instant::now();
-    let cfg = get_config();
     log::info!("[trace_id {trace_id}] super cluster leader: start {sql}");
 
-    let timeout = if req.timeout > 0 {
-        req.timeout as u64
-    } else {
-        cfg.limit.query_timeout
-    };
-    req.timeout = timeout as _;
-
-    if sql
-        .schemas
-        .iter()
-        .any(|(_, schema)| schema.schema().fields().is_empty())
-    {
-        return Ok((vec![], ScanStats::new(), 0, false, "".to_string()));
-    }
-
-    // 2. get clusters
-    let get_cluster_start = std::time::Instant::now();
-    let role_group = req
-        .search_event_type
-        .as_ref()
-        .map(|v| v.parse::<SearchEventType>().ok().map(RoleGroup::from))
-        .unwrap_or(Some(RoleGroup::Interactive));
-    let clusters = get_cluster_nodes(trace_id, req_regions, req_clusters, role_group).await?;
-    let clusters_num = clusters.len();
+    let get_cluster_start = Instant::now();
+    let clusters = get_cluster_nodes(trace_id, req_regions, req_clusters, req.role_group()).await?;
     log::info!(
         "{}",
         search_inspector_fields(
-            format!("[trace_id {trace_id}] super get clusters: {clusters_num}"),
+            format!(
+                "[trace_id {trace_id}] super get clusters: {}",
+                clusters.len()
+            ),
             SearchInspectorFieldsBuilder::new()
                 .trace_id(trace_id.to_string())
                 .node_name(LOCAL_NODE.name.clone())
@@ -111,19 +86,7 @@ pub async fn search(
         )
     );
 
-    metrics::QUERY_RUNNING_NUMS
-        .with_label_values(&[&sql.org_id])
-        .inc();
-
-    let org_id_move = sql.org_id.clone();
-    let _defer = AsyncDefer::new({
-        async move {
-            metrics::QUERY_RUNNING_NUMS
-                .with_label_values(&[&org_id_move])
-                .dec();
-        }
-    });
-
+    let gauge = QueryGauge::running(&sql.org_id);
     let Ok(abort_receiver) = query_tracker.abort_receiver(QueryPhase::Running) else {
         log::info!(
             "[trace_id {trace_id}] super cluster leader: search canceled before execution plan"
@@ -135,38 +98,35 @@ pub async fn search(
         ));
     };
 
-    let trace_stream_name = json::to_string(
-        &sql.stream_names
-            .iter()
-            .map(|s| (s.get_stream_type(sql.stream_type), s.stream_name()))
-            .collect_vec(),
-    )
-    .unwrap();
-    let datafusion_span = info_span!(
+    let work_group = if sql.is_complex {
+        WorkGroup::Long
+    } else {
+        WorkGroup::Short
+    };
+    req.add_work_group(Some(work_group.to_string()));
+
+    let timeout = Duration::from_secs(req.timeout as u64);
+    let streams = sql
+        .stream_names
+        .iter()
+        .map(|s| (s.get_stream_type(sql.stream_type), s.stream_name()))
+        .collect_vec();
+    let span = info_span!(
         "service:search:flight:super_cluster::datafusion",
         org_id = sql.org_id,
-        stream_name = trace_stream_name,
+        stream_name = json::to_string(&streams).unwrap_or_default(),
     );
-
-    let trace_id_move = trace_id.to_string();
-    let query_task = DATAFUSION_RUNTIME.spawn(async move {
-        run_datafusion(trace_id_move, req, sql, clusters)
-            .instrument(datafusion_span)
-            .await
-    });
+    let task_trace_id = trace_id.to_string();
+    let query_task = DATAFUSION_RUNTIME.spawn(
+        async move { run_datafusion(&task_trace_id, req, sql, clusters).await }.instrument(span),
+    );
     tokio::pin!(query_task);
-
-    let task = tokio::select! {
-        ret = &mut query_task => {
-            match ret {
-                Ok(ret) => Ok(ret),
-                Err(err) => {
-                    log::error!("[trace_id {trace_id}] super cluster leader: datafusion execute error: {err}");
-                    Err(Error::Message(err.to_string()))
-                }
-            }
-        },
-        _ = tokio::time::sleep(tokio::time::Duration::from_secs(timeout)) => {
+    let res = tokio::select! {
+        ret = &mut query_task => ret.map_err(|e| {
+            log::error!("[trace_id {trace_id}] super cluster leader: datafusion execute error: {e}");
+            Error::Message(e.to_string())
+        })?,
+        _ = tokio::time::sleep(timeout) => {
             query_task.abort();
             log::error!("[trace_id {trace_id}] super cluster leader: search timeout");
             Err(Error::ErrorCode(ErrorCodes::SearchTimeout("super cluster leader: search timeout".to_string())))
@@ -177,55 +137,25 @@ pub async fn search(
             Err(Error::ErrorCode(ErrorCodes::SearchCancelQuery("super cluster leader: search canceled".to_string())))
         }
     };
+    drop(gauge);
 
-    drop(_defer);
-
-    let data = match task {
-        Ok(Ok(data)) => Ok(data),
-        Ok(Err(err)) => Err(err),
-        Err(err) => Err(err),
-    };
-    let (data, mut scan_stats, partial_err) = match data {
-        Ok(v) => v,
-        Err(e) => {
-            return Err(e);
-        }
-    };
-
+    let res = res?;
     log::info!("[trace_id {trace_id}] super cluster leader: search finished");
-
-    let wait_in_queue = scan_stats.wait_in_queue as usize;
-    scan_stats.format_to_mb();
-    Ok((
-        data,
-        scan_stats,
-        wait_in_queue,
-        !partial_err.is_empty(),
-        partial_err,
-    ))
+    Ok(res)
 }
 
 async fn run_datafusion(
-    trace_id: String,
-    mut req: Request,
+    trace_id: &str,
+    req: PartitionRequest,
     sql: Arc<Sql>,
-    nodes: Vec<Arc<dyn NodeInfo>>,
-) -> Result<(Vec<RecordBatch>, ScanStats, String)> {
+    clusters: Vec<Arc<dyn NodeInfo>>,
+) -> Result<SearchResult> {
     let cfg = get_config();
-    // set work group
-    let work_group = if sql.is_complex {
-        WorkGroup::Long.to_string()
-    } else {
-        WorkGroup::Short.to_string()
-    };
-    req.add_work_group(Some(work_group));
-
-    // construct physical plan
     let ctx = SearchContextBuilder::new()
         .target_partitions(cfg.limit.cpu_num)
         .add_context(PhysicalOptimizerContext::RemoteScan(RemoteScanContext {
-            nodes,
-            partitioned_file_lists: HashMap::new(),
+            nodes: clusters,
+            partitioned_file_lists: Default::default(),
             context: tracing::Span::current().context(),
             is_leader: true,
         }))
@@ -236,56 +166,40 @@ async fn run_datafusion(
         .build(&req, &sql)
         .await?;
 
-    // register table
     register_table(&ctx, &sql).await?;
-
-    // create physical plan
     let physical_plan = create_physical_plan(&ctx, &sql.sql, req.analyze_profile).await?;
-
     if cfg.common.print_key_sql {
         log::info!("[trace_id {trace_id}] super cluster leader: physical plan");
-        log::info!(
-            "{}",
-            config::meta::plan::generate_plan_string(&trace_id, physical_plan.as_ref())
-        );
+        log::info!("{}", generate_plan_string(trace_id, physical_plan.as_ref()));
     }
 
-    let complete_hit = req
-        .streaming_aggs
-        .as_ref()
-        .is_some_and(|slice| slice.is_complete_hit());
-    let aggs_cache_ratio = if complete_hit { 100 } else { 0 };
-    // run datafusion
-    let datafusion_start = std::time::Instant::now();
+    let start = Instant::now();
     let ret = collect(physical_plan.clone(), ctx.task_ctx()).await;
+    let peak_memory = get_peak_memory_from_ctx(&ctx).load(Ordering::Relaxed);
     let mut visit = ScanStatsVisitor::new();
     let _ = visit_execution_plan(physical_plan.as_ref(), &mut visit);
-    if let Err(e) = ret {
+    let batches = ret.inspect_err(|e| {
         log::error!("[trace_id {trace_id}] super cluster leader: datafusion collect error: {e}");
-        Err(e.into())
-    } else {
-        log::info!(
-            "{}",
-            search_inspector_fields(
-                format!("[trace_id {trace_id}] super cluster leader: datafusion collect done"),
-                SearchInspectorFieldsBuilder::new()
-                    .trace_id(trace_id.to_string())
-                    .node_name(LOCAL_NODE.name.clone())
-                    .component("super:leader:run_datafusion collect done".to_string())
-                    .search_role("super".to_string())
-                    .duration(datafusion_start.elapsed().as_millis() as usize)
-                    .build()
-            )
-        );
-        visit.scan_stats.aggs_cache_ratio = aggs_cache_ratio;
-        ret.map(|data| {
-            check_query_default_limit_exceeded(
-                data.iter().fold(0, |acc, batch| acc + batch.num_rows()),
-                &mut visit.partial_err,
-                &sql,
-            );
-            (data, visit.scan_stats, visit.partial_err)
-        })
-        .map_err(|e| e.into())
-    }
+    })?;
+
+    log::info!(
+        "{}",
+        search_inspector_fields(
+            format!("[trace_id {trace_id}] super cluster leader: datafusion collect done"),
+            SearchInspectorFieldsBuilder::new()
+                .trace_id(trace_id.to_string())
+                .node_name(LOCAL_NODE.name.clone())
+                .component("super:leader:run_datafusion collect done".to_string())
+                .search_role("super".to_string())
+                .duration(start.elapsed().as_millis() as usize)
+                .build()
+        )
+    );
+    visit.scan_stats.peak_memory_usage = peak_memory.max(visit.peak_memory) as i64;
+    Ok(SearchResult {
+        batches,
+        scan_stats: visit.scan_stats,
+        partial_err: visit.partial_err,
+        work_group: None,
+    })
 }

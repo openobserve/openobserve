@@ -255,6 +255,8 @@ pub async fn range(
     let _ = local;
     let key = (org.to_string(), query.to_string(), grid, is_super_cluster);
     settled_read(key, config::utils::time::now_micros(), || async {
+        #[cfg(feature = "enterprise")]
+        super::processor::record_search();
         let trace_id = config::ider::generate_trace_id();
         let resp =
             promql_service::search::search(&trace_id, org, &req, "", 0, is_super_cluster).await?;
@@ -1011,62 +1013,5 @@ pub(crate) mod engine_tests {
         assert_eq!(old.step, HOUR_MICROS);
         assert!(old.start <= start && old.start % HOUR_MICROS == 0);
         assert!(old.end >= start + 2 * HOUR_MICROS && old.end % HOUR_MICROS == 0);
-    }
-
-    /// Spec 6.4 `bench_verdict_pass`: raw samples one verdict pass reads, by arm kind and age.
-    /// 8 open verdicts and 4 trace families of 50 series; the fake reader writes every window.
-    #[test]
-    #[ignore = "benchmark; run alone with --ignored --test-threads=1"]
-    fn bench_verdict_pass() {
-        const WINDOW: i64 = 300 * SECOND_MICRO_SECS;
-        let deploy_at = 6_000_000 * WINDOW;
-        let read = |grid: ArmGrid| {
-            let (_, at, _, step) = arm_query("m{}", grid.start, grid.end, grid.step);
-            let first = (grid.start - step).div_euclid(WINDOW) + 1;
-            let samples: Vec<Sample> = (first..=at.div_euclid(WINDOW))
-                .map(|w| Sample::new(w * WINDOW, w as f64))
-                .collect();
-            Value::Matrix(
-                (0..50)
-                    .map(|series| {
-                        let label = config::meta::promql::value::Label::new(
-                            "pod".to_string(),
-                            format!("p{series}"),
-                        );
-                        RangeValue::new(vec![Arc::new(label)], samples.clone())
-                    })
-                    .collect(),
-            )
-        };
-        for hours in [1, 6, 23] {
-            let now = deploy_at + hours * HOUR_MICROS;
-            let span = now - deploy_at;
-            for (arm, start, end) in [
-                ("a", deploy_at, now),
-                ("previous", deploy_at - span, deploy_at),
-            ] {
-                let grid = arm_grid(start, end, WINDOW, now);
-                let started = std::time::Instant::now();
-                let mut samples = 0;
-                for _ in 0..8 * 4 {
-                    let value = read(grid);
-                    samples += matrix(&value)
-                        .iter()
-                        .map(|s| s.samples.len())
-                        .sum::<usize>();
-                    increases(
-                        &value,
-                        grid.start,
-                        grid.step,
-                        grid.end - 600 * SECOND_MICRO_SECS,
-                    );
-                }
-                println!(
-                    "bench_verdict_pass: arm={arm} hour={hours} step_s={} samples={samples} elapsed_us={}",
-                    grid.step / SECOND_MICRO_SECS,
-                    started.elapsed().as_micros()
-                );
-            }
-        }
     }
 }

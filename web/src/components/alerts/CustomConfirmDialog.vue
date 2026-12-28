@@ -86,7 +86,6 @@ export default defineComponent({
     };
 
     return {
-      raw,
       resolvedTitle,
       isVisible,
       onCancel,

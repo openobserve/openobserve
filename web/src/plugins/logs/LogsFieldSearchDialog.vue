@@ -78,7 +78,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 class="flex items-start gap-2 max-md:flex-wrap"
                 :data-test="`logs-field-search-row-${position}`"
               >
-                <div class="min-w-0 flex-1 max-md:min-w-40">
+                <div class="min-w-0 flex-1 max-md:min-w-32">
                   <OSelect
                     :model-value="row.field"
                     :options="fieldOptions.get(row.id) ?? []"
@@ -116,7 +116,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :data-test="`logs-field-search-op-${position}`"
                   />
                 </div>
-                <div class="min-w-0 flex-1 max-md:min-w-40">
+                <div class="min-w-0 flex-1 max-md:min-w-32">
                   <OCombobox
                     v-model="row.value"
                     size="sm"

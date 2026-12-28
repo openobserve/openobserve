@@ -628,7 +628,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="px-page-edge bg-dialog-bg sticky bottom-0 z-10 py-4"
     >
       <div class="flex flex-nowrap items-center justify-between max-md:flex-wrap max-md:gap-2">
-        <div class="w-1/12 max-md:w-auto">
+        <div class="w-1/12 max-lg:w-auto">
           <OButton
             data-test="log-detail-previous-detail-btn"
             variant="outline"
@@ -656,8 +656,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           "
           class="flex items-center gap-2 max-md:order-last max-md:basis-full max-md:justify-center"
         >
-          <label class="font-bold whitespace-nowrap">{{ t("common.noOfRecords") }}</label>
+          <label :for="recordSizeId" class="font-bold whitespace-nowrap max-md:sr-only">{{
+            t("common.noOfRecords")
+          }}</label>
           <OSelect
+            :id="recordSizeId"
+            :aria-label="t('common.noOfRecords')"
             v-model="selectedRelativeValue"
             :options="recordSizeOptions"
             size="md"
@@ -713,6 +717,7 @@ import {
   onBeforeMount,
   onMounted,
   computed,
+  useId,
   watch,
   type PropType,
 } from "vue";
@@ -723,6 +728,8 @@ import { getImageURL } from "../../utils/zincutils";
 import EqualIcon from "@/components/icons/EqualIcon.vue";
 import NotEqualIcon from "@/components/icons/NotEqualIcon.vue";
 import { timestampToTimezoneDate } from "@/utils/timezone";
+import useBreakpoint from "@/composables/useBreakpoint";
+import { useMainWidth } from "@/composables/useMainWidth";
 import JsonPreview from "./JsonPreview.vue";
 import O2AIContextAddBtn from "@/components/common/O2AIContextAddBtn.vue";
 import LogsHighLighting from "@/components/logs/LogsHighLighting.vue";
@@ -769,7 +776,11 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
-import { isSafeNavigableUrl } from "@/utils/safeUrl";
+import {
+  matchCrossLinks,
+  openCrossLink,
+  resolveCrossLinkUrl as resolveCrossLinkTemplate,
+} from "@/utils/crossLinking";
 import { isFilterableLogField, STREAM_NAME_FIELD } from "@/utils/logs/streamNameColumn";
 import { scopeHighlightQuery } from "@/composables/useTextHighlighter";
 import { useLoadedOrg } from "@/utils/assistant/doorBinding";
@@ -803,6 +814,8 @@ const defaultValue: any = () => {
     data: {},
   };
 };
+
+const WIDE_VALUES_MIN_PAGE_PX = 1100;
 
 export default defineComponent({
   name: "SearchDetail",
@@ -973,6 +986,7 @@ export default defineComponent({
     },
   },
   setup(props, { emit }) {
+    const recordSizeId = useId();
     const { t } = useI18nTyped();
     const rowData: any = ref({});
     const router = useRouter();
@@ -1169,13 +1183,19 @@ export default defineComponent({
     });
 
     // Table columns
-    const tableColumns = [
+    const { isMobile, lgUp } = useBreakpoint();
+    const mainWidthPx = useMainWidth();
+    // A narrow drawer fits the values beside the names instead of scrolling to them.
+    const fitValues = computed(
+      () => !lgUp.value || (mainWidthPx.value > 0 && mainWidthPx.value < WIDE_VALUES_MIN_PAGE_PX),
+    );
+    const tableColumns = computed(() => [
       {
         id: "field",
         header: t("search.sourceName"),
         accessorKey: "field",
         sortable: false,
-        size: 220,
+        size: isMobile.value ? 120 : 220,
         meta: { align: "left" as const },
       },
       {
@@ -1183,10 +1203,10 @@ export default defineComponent({
         header: t("search.sourceValue"),
         accessorKey: "value",
         sortable: false,
-        size: 1200,
-        meta: { align: "left" as const },
+        size: fitValues.value ? 150 : 1200,
+        meta: { align: "left" as const, autoWidth: fitValues.value },
       },
-    ];
+    ]);
 
     // Transform rowData object into array of rows
     const detailSearchQuery = ref("");
@@ -1448,69 +1468,23 @@ export default defineComponent({
       const crossLinks = searchObj.data.crossLinks;
       if (!crossLinks) return [];
 
-      const { stream_links = [], org_links = [] } = crossLinks;
-
-      const aliasToOriginal: Record<string, string> = {};
-      for (const link of [...stream_links, ...org_links]) {
-        for (const f of link.fields || []) {
-          if (f.alias) aliasToOriginal[f.alias] = f.name;
-        }
-      }
-
-      const originalFieldName = aliasToOriginal[fieldName] || fieldName;
+      const { originalFieldName, links } = matchCrossLinks(crossLinks, fieldName);
       const fieldValue = rowData.value?.[fieldName];
 
-      const streamCoveredFields = new Set<string>();
-      for (const link of stream_links) {
-        for (const f of link.fields || []) {
-          if (f.alias) streamCoveredFields.add(f.name);
-        }
-      }
-
-      const results: Array<{ name: string; resolvedUrl: string }> = [];
-
-      for (const link of stream_links) {
-        if (link.fields?.some((f: any) => f.name === originalFieldName && f.alias)) {
-          const resolved = resolveCrossLinkUrl(link.url, originalFieldName, fieldValue);
-          results.push({ name: link.name, resolvedUrl: resolved });
-        }
-      }
-
-      if (!streamCoveredFields.has(originalFieldName)) {
-        for (const link of org_links) {
-          if (link.fields?.some((f: any) => f.name === originalFieldName && f.alias)) {
-            const resolved = resolveCrossLinkUrl(link.url, originalFieldName, fieldValue);
-            results.push({ name: link.name, resolvedUrl: resolved });
-          }
-        }
-      }
-
-      return results;
+      return links.map((link) => ({
+        name: link.name,
+        resolvedUrl: resolveCrossLinkUrl(link.url, originalFieldName, fieldValue),
+      }));
     };
 
-    const resolveCrossLinkUrl = (
-      urlTemplate: string,
-      fieldName: string,
-      fieldValue: any,
-    ): string => {
-      const startTime = searchObj.data.datetime?.startTime || 0;
-      const endTime = searchObj.data.datetime?.endTime || 0;
-      const query = crossLinkQueryText(searchObj, store.state.zoConfig);
-
-      return urlTemplate
-        .replace(/\$\{field\.__name\}/g, encodeURIComponent(String(fieldName)))
-        .replace(/\$\{field\.__value\}/g, encodeURIComponent(String(fieldValue ?? "")))
-        .replace(/\$\{start_time\}/g, String(startTime))
-        .replace(/\$\{end_time\}/g, String(endTime))
-        .replace(/\$\{query\}/g, encodeURIComponent(query))
-        .replace(/\$\{query_encoded\}/g, btoa(query));
-    };
-
-    const openCrossLink = (url: string) => {
-      // Guard the RESOLVED url — see JsonPreview.vue's twin for the reasoning.
-      if (!isSafeNavigableUrl(url)) return;
-      window.open(url, "_blank", "noopener,noreferrer");
-    };
+    const resolveCrossLinkUrl = (urlTemplate: string, fieldName: string, fieldValue: any): string =>
+      resolveCrossLinkTemplate(urlTemplate, {
+        fieldName,
+        fieldValue,
+        startTime: searchObj.data.datetime?.startTime || 0,
+        endTime: searchObj.data.datetime?.endTime || 0,
+        query: crossLinkQueryText(searchObj, store.state.zoConfig),
+      });
 
     const viewTrace = () => {
       emit("view-trace");
@@ -1618,6 +1592,7 @@ export default defineComponent({
     };
 
     return {
+      recordSizeId,
       t,
       raw,
       store,
@@ -1646,7 +1621,6 @@ export default defineComponent({
       getCrossLinksForField,
       openCrossLink,
       searchObj,
-      multiStreamFields,
       viewTrace,
       tracesStreams,
       isTracesStreamsLoading,
@@ -1677,8 +1651,6 @@ export default defineComponent({
       tableColumns,
       tableRows,
       detailSearchQuery,
-      serviceStreamsEnabled,
-      correlationAccess,
       correlationLicenseLocked,
       correlationLockedReason,
       onTabChange,

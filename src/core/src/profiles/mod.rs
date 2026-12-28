@@ -344,9 +344,6 @@ pub async fn handle_otlp_request(
         }
     }
 
-    #[cfg(feature = "enterprise")]
-    apply_redaction(org_id, &stream_name, &mut all_records).await;
-
     let mut user_defined_schema_map = HashMap::with_capacity(1);
     get_uds_and_original_data_streams(
         &[StreamParams::new(
@@ -541,57 +538,6 @@ fn new_stream_schema(
         schema.fields().len(),
     )?;
     Ok(schema)
-}
-
-/// Redacts flattened profile records before they are buffered for the WAL.
-#[cfg(feature = "enterprise")]
-async fn apply_redaction(
-    org_id: &str,
-    stream_name: &str,
-    records: &mut Vec<json::Map<String, json::Value>>,
-) {
-    if records.is_empty()
-        || config::meta::self_reporting::redaction::is_self_reporting_stream(
-            org_id,
-            stream_name,
-            StreamType::Profiles,
-        )
-    {
-        return;
-    }
-    let mut rows: Vec<(i64, json::Map<String, json::Value>)> = std::mem::take(records)
-        .into_iter()
-        .map(|record| {
-            let ts = record
-                .get(TIMESTAMP_COL_NAME)
-                .and_then(json::Value::as_i64)
-                .unwrap_or_default();
-            (ts, record)
-        })
-        .collect();
-    match o2_enterprise::enterprise::re_patterns::get_pattern_manager().await {
-        Ok(pattern_manager) => {
-            if let Err(e) = pattern_manager.process_at_ingestion(
-                org_id,
-                StreamType::Profiles,
-                stream_name,
-                &mut rows,
-            ) {
-                log::error!("[PROFILES] error applying SDR patterns for stream {stream_name}: {e}");
-            }
-        }
-        Err(e) => {
-            log::error!("[PROFILES] failed to get pattern manager for SDR redaction: {e}");
-            crate::self_reporting::redaction_evidence::publish_scan_unavailable_for_streams(
-                org_id,
-                StreamType::Profiles,
-                std::iter::once((stream_name, rows.as_slice())),
-                config::meta::self_reporting::redaction::FailPosture::Open,
-            )
-            .await;
-        }
-    }
-    records.extend(rows.into_iter().map(|(_, record)| record));
 }
 
 /// `rejected_profiles` counts whole OTLP Profile messages, not flattened samples.

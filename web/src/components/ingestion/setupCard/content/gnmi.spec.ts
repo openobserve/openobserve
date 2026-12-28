@@ -179,23 +179,52 @@ describe("gnmiCard", () => {
       expect(cfg().masked).not.toContain("ZGV2QGFjbWUuaW86c2VjcmV0");
     });
 
-    it("subscribes to the eight OpenConfig interface leaves in sample mode", () => {
-      const paths = [...MANUAL_CONFIG.matchAll(/path = "([^"]+)"/g)].map((m) => m[1]);
-      expect(paths).toEqual(
-        [
-          "counters/in-octets",
-          "counters/out-octets",
-          "counters/in-errors",
-          "counters/out-errors",
-          "counters/in-discards",
-          "counters/out-discards",
-          "oper-status",
-          "admin-status",
-        ].map((l) => `/interfaces/interface/state/${l}`),
-      );
-      expect(MANUAL_CONFIG.match(/subscription_mode = "sample"/g)).toHaveLength(8);
+    it("subscribes to the interface leaves, then the host name and LLDP in blocks of their own", () => {
+      const paths = (b: string) => [...b.matchAll(/path = "([^"]+)"/g)].map((m) => m[1]);
+      const blocks = MANUAL_CONFIG.split("\n[[inputs.gnmi]]\n")
+        .slice(1)
+        .map((b) => ({
+          alias: b.match(/^ {2}alias = "([^"]+)"$/m)?.[1],
+          redial: b.match(/^ {2}redial = "([^"]+)"$/m)?.[1],
+          paths: paths(b),
+        }));
+      expect(blocks).toEqual([
+        {
+          alias: undefined,
+          redial: "10s",
+          paths: [
+            "counters/in-octets",
+            "counters/out-octets",
+            "counters/in-errors",
+            "counters/out-errors",
+            "counters/in-discards",
+            "counters/out-discards",
+            "oper-status",
+            "admin-status",
+          ].map((l) => `/interfaces/interface/state/${l}`),
+        },
+        { alias: "system", redial: "5m", paths: ["/system/state/hostname"] },
+        {
+          alias: "lldp",
+          redial: "5m",
+          paths: ["/lldp/state/chassis-id", "/lldp/interfaces/interface/neighbors/neighbor/state"],
+        },
+      ]);
+      expect(MANUAL_CONFIG.match(/subscription_mode = "sample"/g)).toHaveLength(11);
       expect(MANUAL_CONFIG.match(/name = "gnmi_interface"/g)).toHaveLength(8);
       expect(MANUAL_CONFIG).toContain('namepass = ["gnmi_interface"]');
+    });
+
+    it("adds the host name and LLDP labels in a Starlark processor before the status mapping", () => {
+      expect(MANUAL_CONFIG).toContain(
+        '[[processors.starlark]]\n  namepass = ["gnmi_interface", "gnmi_device", "gnmi_lldp_neighbor"]',
+      );
+      expect(MANUAL_CONFIG.indexOf("[[processors.starlark]]")).toBeLessThan(
+        MANUAL_CONFIG.indexOf("[[processors.enum]]"),
+      );
+      // Starlark needs a backslash-n in its keys; a real newline would break its string literals.
+      expect(MANUAL_CONFIG.match(/\+ "\\n/g)).toHaveLength(4);
+      expect(MANUAL_CONFIG).not.toMatch(/\+ "\n/);
     });
 
     it("verifies certificates by default and maps status names to the numbers the dashboard reads", () => {

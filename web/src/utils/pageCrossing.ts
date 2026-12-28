@@ -62,13 +62,6 @@ export function recordPageLoad(grid: PageCrossingGrid, load: PageLoad): void {
   grid.pageLoad = { ...load };
 }
 
-export function unbindForRetry(navigation: PageCrossingNavigation, requestId: string): void {
-  const pending = navigation.pendingPageSelection;
-  if (pending?.requestId === requestId) {
-    navigation.pendingPageSelection = { ...pending, requestId: null };
-  }
-}
-
 export function acceptsPageLoad(
   pending: PendingPageSelection | null,
   load: PageLoad | null,

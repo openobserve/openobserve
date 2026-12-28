@@ -727,6 +727,23 @@ describe("usePanelDrilldown", () => {
       expect(url).toBe(`https://example.com/?row=svc-a&col=${start}&v=7`);
     });
 
+    it("keeps the column's label for custom SQL, whose columns may have no times", async () => {
+      const start = Date.UTC(2026, 2, 18, 0, 30);
+      const deps = heatmapDeps(
+        {
+          xAxis: [{ data: ["00:30:00"] }],
+          yAxis: { data: ["svc-a"] },
+          series: [{ type: "heatmap" }],
+        },
+        { heatmapTimeAxis: { columns: [{ start, end: start + 60_000, x: null }] } },
+      );
+      (deps.panelSchema.value.queries[0] as any).customQuery = true;
+
+      const url = await clickAndOpen(deps, { seriesIndex: 0, name: "00:30:00", value: [0, 0, 7] });
+
+      expect(url).toBe("https://example.com/?row=svc-a&col=00:30:00&v=7");
+    });
+
     it("reads the row from the clicked grid of a stacked histogram heatmap", async () => {
       const deps = heatmapDeps({
         xAxis: [{ data: ["10:00:00"] }, { gridIndex: 1, data: ["10:00:00"] }],
@@ -834,6 +851,139 @@ describe("usePanelDrilldown", () => {
           }),
         ),
       );
+    });
+  });
+
+  describe("Go To Logs from a heatmap cell", () => {
+    const Y = "k8s_namespace_name";
+    const cellSql = (y = Y, tail = "") =>
+      `SELECT histogram(_timestamp) AS "x_axis_1", ${y} AS "y_axis_1", count(*) AS "z_axis_1" FROM "default"${tail} GROUP BY x_axis_1, y_axis_1`;
+    const yField = (field: string) => ({
+      alias: "y_axis_1",
+      args: [{ type: "field", value: { field } }],
+    });
+
+    const openLogs = async ({
+      row = "test",
+      sql = cellSql(),
+      query = {},
+      config = {},
+      series = { type: "heatmap" },
+      setup = () => {},
+    }: any = {}) => {
+      const deps: any = makeDeps();
+      const panel = deps.panelSchema.value;
+      panel.type = "heatmap";
+      panel.config = {
+        ...config,
+        drilldown: [{ name: "Logs", type: "logs", targetBlank: false, data: { logsMode: "auto" } }],
+      };
+      Object.assign(panel.queries[0], { customQuery: false, ...query });
+      panel.queries[0].fields.y = [yField(Y)];
+      deps.metadata.value.queries[0].query = sql;
+      deps.panelData.value = {
+        options: { xAxis: [{ data: ["10:00"] }], yAxis: { data: [String(row)] }, series: [series] },
+        extras: { heatmapRowValues: [[row]] },
+      };
+      setup(deps);
+      const api = usePanelDrilldown(deps);
+      await api.onChartClick({
+        componentType: "series",
+        event: {},
+        seriesIndex: 0,
+        value: [0, 0, 4],
+      });
+      await api.openDrilldown(0);
+      await vi.waitFor(() => expect(deps.router.push).toHaveBeenCalled());
+      return deps.router.push.mock.calls[0][0].query.query;
+    };
+
+    it.each([
+      ["a text row", "test", `WHERE ${Y} = 'test'`],
+      ["a row with a quote", "it's-prod", `WHERE ${Y} = 'it''s-prod'`],
+      ["the empty row", "", `WHERE ${Y} = ''`],
+      ["a numeric row", 0, `WHERE ${Y} = 0`],
+      ["a boolean row", false, `WHERE ${Y} = false`],
+    ])("filters the logs to %s", async (_name, row, where) => {
+      expect(await openLogs({ row })).toBe(`b64(SELECT * FROM "default"  ${where})`);
+    });
+
+    it("filters custom SQL on the column its y alias reads", async () => {
+      const query = { customQuery: true };
+      expect(await openLogs({ query, sql: cellSql("level"), row: "error" })).toContain(
+        "WHERE level = 'error'",
+      );
+    });
+
+    it("narrows every branch of an OR in the panel's WHERE", async () => {
+      const sql = cellSql(Y, " WHERE level = 'error' OR level = 'warn'");
+      expect(await openLogs({ sql })).toContain(
+        `WHERE (level = 'error' OR level = 'warn') AND ${Y} = 'test'`,
+      );
+    });
+
+    it("filters a bucketed row to its range", async () => {
+      const sql = cellSql("floor(CAST(code AS DOUBLE) / 10) * 10");
+      const bucketed = (deps: any) => {
+        deps.panelSchema.value.queries[0].fields.y = [yField("code")];
+      };
+      const config = { heatmap_y_bucket: { mode: "size", size: 10 } };
+      expect(await openLogs({ sql, config, row: 20, setup: bucketed })).toContain(
+        "WHERE code >= 20 AND code < 30",
+      );
+    });
+
+    it("filters a second tile by its own query", async () => {
+      const second = cellSql("level");
+      const query = await openLogs({
+        series: { type: "heatmap", _queryIndex: 1, _panelQueryIndex: 1 },
+        row: "error",
+        setup: (deps: any) => {
+          const [first] = deps.panelSchema.value.queries;
+          deps.panelSchema.value.queries.push({
+            ...first,
+            fields: { ...first.fields, y: [yField("level")] },
+          });
+          deps.metadata.value.queries.push({ query: second });
+        },
+      });
+      expect(query).toContain("WHERE level = 'error'");
+    });
+
+    it.each([
+      ["the only query drawn", { type: "heatmap" }, [1], "level = 'test'"],
+      [
+        "the second tile drawn",
+        { type: "heatmap", _queryIndex: 1, _panelQueryIndex: 1 },
+        [1, 2],
+        "zone = 'test'",
+      ],
+    ])("reads %s past a hidden query", async (_name, series, kept, where) => {
+      const query = await openLogs({
+        series,
+        setup: (deps: any) => {
+          const [first] = deps.panelSchema.value.queries;
+          for (const name of ["level", "zone"]) {
+            deps.panelSchema.value.queries.push({
+              ...first,
+              fields: { ...first.fields, y: [yField(name)] },
+            });
+            deps.metadata.value.queries.push({ query: cellSql(name) });
+          }
+          first.config = { hide: true };
+          deps.sqlResultIndex = (position: number) => kept[position];
+        },
+      });
+      expect(query).toContain(`WHERE ${where}`);
+    });
+
+    it.each([
+      ["an expression", cellSql(`upper(${Y})`)],
+      ["a joined stream's column", cellSql("b.service", ' JOIN "other" AS b ON id = b.id')],
+      ["one side of a UNION", `${cellSql()} UNION ALL ${cellSql("level")}`],
+      ["a subquery's column", `SELECT x_axis_1, y_axis_1 FROM (${cellSql()}) AS t`],
+    ])("adds no filter it cannot name when y is %s", async (_name, sql) => {
+      expect(await openLogs({ sql, query: { customQuery: true } })).not.toContain("WHERE");
     });
   });
 
@@ -2021,6 +2171,18 @@ describe("usePanelDrilldown", () => {
         "var-env": "prod",
       });
       expect(url.searchParams.has("panelId")).toBe(false);
+      openSpy.mockRestore();
+    });
+
+    it("opens the new tab with each value of a multi-select variable under its own key", async () => {
+      const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+      const deps = dashboardDrilldown(true);
+      Object.assign(deps.route.query, { "var-host": ["web-1", "web-2"] });
+
+      await clickAndDrill(deps);
+
+      const url = new URL(String(openSpy.mock.calls[0][0]));
+      expect(url.searchParams.getAll("var-host")).toEqual(["web-1", "web-2"]);
       openSpy.mockRestore();
     });
 

@@ -25,7 +25,6 @@ import {
   buildDashboard,
   lintManifest,
   promEscape,
-  sqlEscape,
   STALE_GRACE_US,
 } from "./resolve";
 import { b64DecodeUnicodeSafe } from "@/utils/formatters";
@@ -640,10 +639,6 @@ describe("escaping helpers", () => {
     expect(promEscape('he"llo')).toBe('he\\"llo');
     expect(promEscape("corp\\web-01")).toBe("corp\\\\web-01");
     expect(promEscape('a\\b"c')).toBe('a\\\\b\\"c');
-  });
-
-  it("sqlEscape doubles a single quote", () => {
-    expect(sqlEscape("o'brien")).toBe("o''brien");
   });
 });
 

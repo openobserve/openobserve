@@ -57,6 +57,12 @@ const INFINITY_SPELLINGS = new Set(["inf", "infinity"]);
 /** The `heatmap_mode` that reads a PromQL heatmap's series as the cumulative buckets of classic histograms. */
 export const PROMETHEUS_HISTOGRAM_MODE = "prometheus_histogram";
 
+/** Whether the panel draws whole classic histograms, so its series limit may only drop them whole. */
+export const isHistogramHeatmap = (
+  panelSchema: { type?: unknown; config?: { heatmap_mode?: unknown } | null } | null | undefined,
+): boolean =>
+  panelSchema?.type === "heatmap" && panelSchema.config?.heatmap_mode === PROMETHEUS_HISTOGRAM_MODE;
+
 /** Labels that vary within one histogram rather than between histograms. */
 const BUCKET_LABELS = new Set(["le", "__name__"]);
 
@@ -138,15 +144,47 @@ export function groupHistogramSeries<T extends { metric?: Record<string, string>
   return [...groups.values()];
 }
 
-/** The first whole histograms of `series` that fit in `limit` series, at least one, in input order; a histogram missing a bucket would fold its counts into the next. */
-export function limitWholeHistograms<T extends { metric?: Record<string, string> }>(
+interface BucketSeries {
+  metric?: Record<string, string>;
+  values?: [unknown, number | string][];
+  value?: [unknown, number | string];
+}
+
+/** How much a histogram counted: its topmost bucket, which holds the ones below it, summed over time. */
+function histogramCount(series: BucketSeries[]): number {
+  let top: BucketSeries | undefined;
+  let topLe = -Infinity;
+  for (const entry of series) {
+    const le = parseLe(entry.metric?.le ?? "");
+    if (le > topLe) [top, topLe] = [entry, le];
+  }
+  let total = 0;
+  for (const point of top?.values ?? (top?.value ? [top.value] : [])) {
+    const value = toNumericValue(point?.[1]);
+    if (Number.isFinite(value)) total += value;
+  }
+  return total;
+}
+
+/** The busiest whole histograms that fit in `limit` series, at least one, in input order; those with an `isFirst` series
+ * go before the rest. A histogram missing a bucket would fold its counts into the next. */
+export function limitWholeHistograms<T extends BucketSeries>(
   series: T[],
   limit: number,
+  isFirst: (entry: T) => boolean = () => false,
 ): { kept: T[]; shown: number; total: number } {
   const groups = groupHistogramSeries(series);
+  if (series.length <= limit) return { kept: series, shown: groups.length, total: groups.length };
+  const ranked = groups
+    .map((group) => ({
+      series: group.series,
+      first: Number(group.series.some(isFirst)),
+      count: histogramCount(group.series),
+    }))
+    .sort((a, b) => b.first - a.first || b.count - a.count);
   const keep = new Set<T>();
   let shown = 0;
-  for (const group of groups) {
+  for (const group of ranked) {
     if (shown > 0 && keep.size + group.series.length > limit) break;
     for (const entry of group.series) keep.add(entry);
     shown++;

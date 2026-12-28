@@ -39,9 +39,6 @@ export default {
     getShouldRefresh(state: any) {
       return state.shouldRefresh;
     },
-    getStatusFilter(state: any) {
-      return state.statusFilter;
-    },
   },
   mutations: {
     setIncidents(state: any, incidents: any) {

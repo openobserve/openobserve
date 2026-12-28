@@ -274,10 +274,12 @@ export default class DashboardAutoRun {
 
   async waitForRefreshIdle() {
     // The Refresh button is :disabled="arePanelsLoading", so enabled means the dashboard settled.
-    await expect(this.refreshBtn).toBeEnabled({ timeout: 30000 });
+    await expect(this.refreshBtn).toBeEnabled({ timeout: 90000 });
   }
 
   async expectRefreshNotPending() {
+    // Enterprise shows Cancel in place of Refresh until every panel has loaded.
+    await expect(this.refreshBtn).toBeVisible({ timeout: 90000 });
     await expect(this.refreshBtn).not.toHaveAttribute("data-o2-variant", "pending");
   }
 

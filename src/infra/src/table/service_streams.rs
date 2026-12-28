@@ -740,16 +740,16 @@ pub async fn delete_all(org_id: &str) -> Result<u64, errors::Error> {
 
 /// List distinct organization IDs that have service_streams records
 pub async fn list_distinct_orgs() -> Result<Vec<String>, errors::Error> {
+    #[derive(FromQueryResult)]
+    struct OrgRow {
+        org_id: String,
+    }
+
     let client = get_orm_client_ro().await;
     let backend = client.get_database_backend();
 
     let sql = "SELECT DISTINCT org_id FROM service_streams ORDER BY org_id";
     let stmt = sea_orm::Statement::from_string(backend, sql.to_string());
-
-    #[derive(FromQueryResult)]
-    struct OrgRow {
-        org_id: String,
-    }
 
     let rows = OrgRow::find_by_statement(stmt)
         .all(client)

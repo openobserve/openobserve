@@ -56,6 +56,8 @@ const KV_WATCH_BACKOFF_MIN: u64 = 1; // seconds
 const KV_WATCH_BACKOFF_MAX: u64 = 30; // seconds
 // consecutive errors without a single healthy entry before the watcher is recreated
 const KV_WATCH_MAX_ERRORS: usize = 3;
+// how long a key listing waits for the next entry before asking whether one is left
+const KEYS_STALL_CHECK: Duration = Duration::from_secs(1);
 // Even when the watcher is silent the key is re-checked this often (seconds).
 const LOCKER_WATCHER_CHECK_TTL: u64 = 1;
 const LOCKER_WATCHER_UPDATE_TTL: i64 = 10;
@@ -673,13 +675,6 @@ impl Locker {
         } else {
             timeout
         } as i64;
-        let now = now_micros();
-        let value = Bytes::from(format!(
-            "{}:{}:{}",
-            self.lock_id,
-            cluster::LOCAL_NODE.uuid,
-            now + second_micros(LOCKER_WATCHER_UPDATE_TTL)
-        ));
         let key = key_encode(new_key);
 
         // check local global locker
@@ -693,7 +688,7 @@ impl Locker {
             }
         };
         drop(local_mutex);
-        let expiration = now + second_micros(timeout);
+        let expiration = now_micros() + second_micros(timeout);
         let Ok(_lock_guard) = tokio::time::timeout(remaining(expiration), locker.lock()).await
         else {
             return Err(Error::Message(format!(
@@ -710,7 +705,14 @@ impl Locker {
 
         // Always try once, so a deadline spent queueing locally is never reported as acquired.
         loop {
-            match bucket.create(&key, value.clone()).await {
+            // The waits above can outlast the lock's own expiry, so each attempt sets a new one.
+            let value = Bytes::from(format!(
+                "{}:{}:{}",
+                self.lock_id,
+                cluster::LOCAL_NODE.uuid,
+                now_micros() + second_micros(LOCKER_WATCHER_UPDATE_TTL)
+            ));
+            match bucket.create(&key, value).await {
                 Ok(created) => {
                     self.state.store(LOCKER_STATE_LOCKING, Ordering::SeqCst);
                     revision = created;
@@ -813,24 +815,17 @@ impl Locker {
     pub(crate) async fn owned_revision(&self) -> Result<u64> {
         let cfg = get_config();
         let (bucket, new_key) = get_bucket_by_key(&cfg.nats.prefix, &self.key).await?;
-        let entry = bucket.entry(key_encode(new_key)).await?;
-        let revision = revision_if_held(
-            entry
-                .as_ref()
-                .map(|e| (&e.value[..], e.revision, e.operation)),
-            &self.lock_id,
-        );
-        let live = entry.as_ref().is_some_and(|entry| {
-            entry
-                .value
-                .split(|b| *b == b':')
-                .next_back()
-                .and_then(|value| std::str::from_utf8(value).ok())
-                .and_then(|value| value.parse::<i64>().ok())
-                .is_some_and(|expires| expires > now_micros())
-        });
-        revision
-            .filter(|_| live)
+        held_on_leader(&bucket, &key_encode(new_key), &self.lock_id)
+            .await?
+            .filter(|(_, value)| {
+                value
+                    .split(|b| *b == b':')
+                    .next_back()
+                    .and_then(|value| std::str::from_utf8(value).ok())
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .is_some_and(|expires| expires > now_micros())
+            })
+            .map(|(revision, _)| revision)
             .ok_or_else(|| Error::Message("service signals lease lost".to_string()))
     }
 
@@ -859,19 +854,13 @@ impl Locker {
                 self.key
             );
         }
-        let entry = bucket.entry(&key).await?;
-        let Some(revision) = revision_if_held(
-            entry
-                .as_ref()
-                .map(|e| (&e.value[..], e.revision, e.operation)),
-            &self.lock_id,
-        ) else {
+        let Some((revision, _)) = held_on_leader(&bucket, &key, &self.lock_id).await? else {
             return Ok(());
         };
         match bucket.purge_expect_revision(&key, Some(revision)).await {
             Ok(()) => Ok(()),
-            // Another holder wrote the key since we read it: the lock is theirs now.
-            Err(e) if e.kind() == jetstream::kv::UpdateErrorKind::WrongLastRevision => Ok(()),
+            // A takeover, or our own late renewal, which expires by itself.
+            Err(e) if is_revision_conflict(&e) => Ok(()),
             Err(e) => {
                 log::error!("nats unlock for key: {}, error: {e}", self.key);
                 Err(Error::Message("nats unlock error".to_string()))
@@ -1022,44 +1011,79 @@ async fn keys(kv: &jetstream::kv::Store, prefix: &str) -> Result<Vec<String>> {
     {
         return Ok(Vec::new());
     }
-    let messages = consumer.messages().await?.map_ok(|message| {
-        let pending = message.info().ok().map(|info| info.pending);
-        (message.subject.to_string(), pending)
+    read_keys(kv, consumer, prefix).await
+}
+
+async fn read_keys(
+    kv: &jetstream::kv::Store,
+    consumer: jetstream::consumer::Consumer<jetstream::consumer::push::OrderedConfig>,
+    prefix: &str,
+) -> Result<Vec<String>> {
+    let messages = consumer.messages().await?.map(|message| {
+        let message = message.map_err(|e| e.to_string())?;
+        let info = message.info().map_err(|e| e.to_string())?;
+        let subject = message.subject.to_string();
+        Ok::<_, String>((subject, info.stream_sequence, info.pending))
     });
-    collect_keys(messages, &kv.name, &kv.prefix, prefix).await
+    let has_more = |sequence| has_entry_after(kv, sequence);
+    collect_keys(messages, has_more, &kv.name, &kv.prefix, prefix).await
+}
+
+/// Asks the stream, not the consumer: a reconnect replaces the consumer under a name we never see.
+async fn has_entry_after(kv: &jetstream::kv::Store, sequence: u64) -> Result<bool> {
+    let subjects = format!("{}>", kv.prefix);
+    match kv
+        .stream
+        .get_first_raw_message_by_subject(&subjects, sequence + 1)
+        .await
+    {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == jetstream::stream::RawMessageErrorKind::NoMessageFound => Ok(false),
+        Err(e) => Err(Error::Message(format!(
+            "[NATS:keys] bucket {}, check for remaining entries error: {e}",
+            kv.name
+        ))),
+    }
 }
 
 // a stream error must fail the listing: a partial key set would pass for a complete one
-async fn collect_keys<E: std::fmt::Display>(
-    messages: impl Stream<Item = std::result::Result<(String, Option<u64>), E>>,
+async fn collect_keys<E: std::fmt::Display, F: Future<Output = Result<bool>>>(
+    messages: impl Stream<Item = std::result::Result<(String, u64, u64), E>>,
+    has_more: impl Fn(u64) -> F,
     bucket: &str,
     kv_prefix: &str,
     prefix: &str,
 ) -> Result<Vec<String>> {
     let mut messages = std::pin::pin!(messages);
     let mut keys = Vec::new();
-    let mut complete = false;
-    while let Some((subject, pending)) = messages
-        .try_next()
-        .await
-        .map_err(|e| Error::Message(format!("[NATS:keys] bucket {bucket}, stream error: {e}")))?
-    {
+    let mut last_sequence = 0;
+    loop {
+        let Ok(next) = tokio::time::timeout(KEYS_STALL_CHECK, messages.try_next()).await else {
+            // entries that expire or are purged before delivery never arrive, not even the last one
+            if has_more(last_sequence).await? {
+                continue;
+            }
+            break;
+        };
+        // the stream only ends on its own when the subscription closes, so the listing is partial
+        let Some((subject, sequence, pending)) = next.map_err(|e| {
+            Error::Message(format!("[NATS:keys] bucket {bucket}, stream error: {e}"))
+        })?
+        else {
+            return Err(Error::Message(format!(
+                "[NATS:keys] bucket {bucket}, stream ended before the last key"
+            )));
+        };
         let key = subject.splitn(2, kv_prefix).last().unwrap().to_string();
         match key_decode(&key) {
             Some(key) if key.starts_with(prefix) => keys.push(key),
             Some(_) => {}
             None => log::warn!("[NATS:keys] bucket {bucket}, skipping undecodable key: {key}"),
         }
-        if pending == Some(0) {
-            complete = true;
+        if pending == 0 {
             break;
         }
-    }
-    // the stream only ends on its own when the subscription closes, so the listing is partial
-    if !complete {
-        return Err(Error::Message(format!(
-            "[NATS:keys] bucket {bucket}, stream ended before the last key"
-        )));
+        last_sequence = sequence;
     }
     keys.sort();
     keys.dedup();
@@ -1118,24 +1142,31 @@ async fn check_exist_lock(
     key: &str,
     orig_key: &str,
 ) -> Result<bool> {
-    Ok(match bucket.get(key).await {
-        Ok(Some(body)) => {
+    Ok(match bucket.entry(key).await {
+        Ok(Some(entry)) if entry.operation == jetstream::kv::Operation::Put => {
             log::debug!("nats another process is locking the key: {orig_key}");
-            let ret = String::from_utf8_lossy(&body).to_string();
+            let ret = String::from_utf8_lossy(&entry.value).to_string();
             let ret_parts = ret.split(':').collect::<Vec<_>>();
             let expiration = ret_parts.last().unwrap();
             let expiration = expiration.parse::<i64>().unwrap();
             if expiration < now_micros() {
-                if let Err(err) = bucket.purge(&key).await {
-                    log::error!("nats purge lock for key: {orig_key}, error: {err}");
-                    return Err(Error::Message("nats purge lock error".to_string()));
-                };
-                true
+                match bucket
+                    .purge_expect_revision(key, Some(entry.revision))
+                    .await
+                {
+                    Ok(()) => true,
+                    // The key changed since the read, so it may hold the next holder's lock.
+                    Err(err) if is_revision_conflict(&err) => false,
+                    Err(err) => {
+                        log::error!("nats purge lock for key: {orig_key}, error: {err}");
+                        return Err(Error::Message("nats purge lock error".to_string()));
+                    }
+                }
             } else {
                 false
             }
         }
-        Ok(None) => true,
+        Ok(_) => true,
         Err(e) => {
             log::error!("nats got error for key: {orig_key}, error: {e}");
             false
@@ -1243,6 +1274,42 @@ async fn renew_lock(held: &HeldLock<'_>, revision: u64) -> Renewal {
     }
 }
 
+/// Revision and value of `lock_id`'s lock, from the stream leader: other replicas can lag behind.
+async fn held_on_leader(
+    bucket: &jetstream::kv::Store,
+    key: &str,
+    lock_id: &str,
+) -> Result<Option<(u64, Bytes)>> {
+    let subject = format!("{}{key}", bucket.prefix);
+    let message = match bucket
+        .stream
+        .get_last_raw_message_by_subject(&subject)
+        .await
+    {
+        Ok(message) => message,
+        Err(e) if e.kind() == jetstream::stream::LastRawMessageErrorKind::NoMessageFound => {
+            return Ok(None);
+        }
+        Err(e) => return Err(Error::Message(e.to_string())),
+    };
+    // A delete or purge marker has an empty value, which no lock id matches.
+    let entry = (
+        &message.payload[..],
+        message.sequence,
+        jetstream::kv::Operation::Put,
+    );
+    Ok(revision_if_held(Some(entry), lock_id).map(|revision| (revision, message.payload)))
+}
+
+/// NATS answers 10164, not 10071, while the other write is still being replicated, and async-nats
+/// reports that one as `Other`.
+fn is_revision_conflict(err: &jetstream::kv::UpdateError) -> bool {
+    err.kind() == jetstream::kv::UpdateErrorKind::WrongLastRevision
+        || std::iter::successors(std::error::Error::source(err), |e| e.source())
+            .filter_map(|e| e.downcast_ref::<jetstream::Error>())
+            .any(|e| e.error_code() == jetstream::ErrorCode::STREAM_WRONG_LAST_SEQUENCE_CONSTANT)
+}
+
 /// The entry's revision when it is a live value written by `lock_id`'s holder.
 fn revision_if_held(
     entry: Option<(&[u8], u64, jetstream::kv::Operation)>,
@@ -1310,39 +1377,141 @@ fn use_kv_watcher(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::table::service_name_aliases::{list, put_learned_batch, upsert, upsert_learned};
+
+    /// The shared client dies with the runtime that opened it, so no test may open it on its own.
+    static CLIENT_RUNTIME: Lazy<tokio::runtime::Runtime> =
+        Lazy::new(|| tokio::runtime::Runtime::new().unwrap());
+
+    /// Connects the shared client to `O2_TEST_NATS_URL`; false when the variable is not set.
+    async fn live_nats() -> bool {
+        let Ok(url) = std::env::var("O2_TEST_NATS_URL") else {
+            return false;
+        };
+        let connected = CLIENT_RUNTIME.spawn(async {
+            NATS_CLIENT
+                .get_or_try_init(|| async_nats::connect(url))
+                .await
+                .map(|_| ())
+        });
+        connected
+            .await
+            .unwrap()
+            .expect("connect to O2_TEST_NATS_URL");
+        true
+    }
 
     #[tokio::test]
     async fn test_collect_keys_fails_on_stream_error() {
         let subject = |key: &str| format!("$KV.nodes.{}", key_encode(key));
+        let has_more = |_| async { Ok(true) };
         let messages = futures::stream::iter(vec![
-            Ok((subject("/nodes/new"), Some(1))),
+            Ok((subject("/nodes/new"), 1, 1)),
             Err("consumer deleted"),
-            Ok((subject("/nodes/old"), Some(0))),
+            Ok((subject("/nodes/old"), 2, 0)),
         ]);
-        let err = collect_keys(messages, "nodes", "$KV.nodes.", "/nodes/")
+        let err = collect_keys(messages, has_more, "nodes", "$KV.nodes.", "/nodes/")
             .await
             .unwrap_err();
         assert!(err.to_string().contains("consumer deleted"), "{err}");
 
-        let messages = futures::stream::iter(vec![Ok::<_, &str>((subject("/nodes/new"), Some(1)))]);
-        let err = collect_keys(messages, "nodes", "$KV.nodes.", "/nodes/")
+        let messages = futures::stream::iter(vec![Ok::<_, &str>((subject("/nodes/new"), 1, 1))]);
+        let err = collect_keys(messages, has_more, "nodes", "$KV.nodes.", "/nodes/")
             .await
             .unwrap_err();
         assert!(err.to_string().contains("before the last key"), "{err}");
 
         let messages = futures::stream::iter(vec![
-            Ok::<_, &str>((subject("/nodes/new"), Some(1))),
-            Ok((subject("/nodes/old"), Some(0))),
+            Ok::<_, &str>((subject("/nodes/new"), 1, 1)),
+            Ok((subject("/nodes/old"), 2, 0)),
         ]);
-        let keys = collect_keys(messages, "nodes", "$KV.nodes.", "/nodes/")
+        let keys = collect_keys(messages, has_more, "nodes", "$KV.nodes.", "/nodes/")
             .await
             .unwrap();
         assert_eq!(keys, ["/nodes/new", "/nodes/old"]);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn test_collect_keys_when_the_remaining_entries_expire() {
+        let subject = |key: &str| format!("$KV.nodes.{}", key_encode(key));
+        let stalled = || {
+            futures::stream::iter(vec![Ok::<_, &str>((subject("/nodes/new"), 7, 1))])
+                .chain(futures::stream::pending())
+        };
+        let checks = AtomicU64::new(0);
+        let expires_on_third_check = |sequence| {
+            assert_eq!(sequence, 7);
+            let check = checks.fetch_add(1, Ordering::Relaxed);
+            async move { Ok(check < 2) }
+        };
+        let listing = collect_keys(
+            stalled(),
+            expires_on_third_check,
+            "nodes",
+            "$KV.nodes.",
+            "/nodes/",
+        );
+        let keys = tokio::time::timeout(Duration::from_secs(3600), listing)
+            .await
+            .expect("the listing hangs")
+            .unwrap();
+        assert_eq!(keys, ["/nodes/new"]);
+        assert_eq!(checks.load(Ordering::Relaxed), 3);
+
+        let failing = |_| async { Err(Error::Message("no leader".to_string())) };
+        let err = collect_keys(stalled(), failing, "nodes", "$KV.nodes.", "/nodes/")
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("no leader"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn native_keys_listing_ends_when_the_remaining_entries_are_gone() {
+        let Ok(url) = std::env::var("O2_TEST_NATS_URL") else {
+            return;
+        };
+        let jetstream = jetstream::new(async_nats::connect(url).await.unwrap());
+        let bucket = format!("o2_test_keys_{}", ider::generate());
+        let kv = jetstream
+            .create_key_value(jetstream::kv::Config {
+                bucket: bucket.clone(),
+                max_age: Duration::from_secs(2),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        for key in ["/a", "/b"] {
+            kv.put(key_encode(key), "v".into()).await.unwrap();
+        }
+        assert_eq!(keys(&kv, "/").await.unwrap(), ["/a", "/b"]);
+
+        let consumer = kv
+            .stream
+            .create_consumer(jetstream::consumer::push::OrderedConfig {
+                deliver_subject: ider::ksuid(),
+                headers_only: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(consumer.cached_info().num_pending, 2);
+        let expiry = async {
+            while kv.stream.get_info().await.unwrap().state.messages > 0 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(30), expiry)
+            .await
+            .expect("the entries never expire");
+        let listing = read_keys(&kv, consumer, "/");
+        let listed = tokio::time::timeout(Duration::from_secs(30), listing).await;
+        jetstream.delete_key_value(&bucket).await.unwrap();
+        assert!(listed.expect("the listing hangs").unwrap().is_empty());
+    }
+
     #[tokio::test]
     async fn takeover_with_suspended_renewal_rejects_stale_writer() {
-        if std::env::var("O2_TEST_NATS_URL").is_err() {
+        if !live_nats().await {
             return;
         }
         let key = format!("/service_signals/takeover_{}", ider::generate());
@@ -1401,9 +1570,6 @@ mod tests {
                 evidence: Some("later telemetry".into()),
                 fencing_token: generation as i64,
                 ..stale.clone()
-            };
-            use crate::table::service_name_aliases::{
-                list, put_learned_batch, upsert, upsert_learned,
             };
             put_learned_batch(
                 &conn,
@@ -1473,9 +1639,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn native_lock_taken_after_a_wait_is_not_short_lived() {
+        if !live_nats().await {
+            return;
+        }
+        let mut waiter = Locker::new(&format!("/late_expiry/{}", ider::generate()));
+        let cfg = get_config();
+        let (bucket, new_key) = get_bucket_by_key(&cfg.nats.prefix, &waiter.key)
+            .await
+            .unwrap();
+        let encoded = key_encode(new_key);
+        let holder_expires = now_micros() + second_micros(3);
+        let holder = Bytes::from(format!("another-holder:node:{holder_expires}"));
+        bucket.create(&encoded, holder).await.unwrap();
+
+        waiter.lock(30).await.unwrap();
+        let subject = format!("{}{encoded}", bucket.prefix);
+        let stored = bucket
+            .stream
+            .get_last_raw_message_by_subject(&subject)
+            .await
+            .unwrap();
+        let value = std::str::from_utf8(&stored.payload).unwrap();
+        let expires: i64 = value.rsplit(':').next().unwrap().parse().unwrap();
+        let left = expires - now_micros();
+        waiter.unlock().await.unwrap();
+        assert!(
+            left > second_micros(LOCKER_WATCHER_UPDATE_TTL - 1),
+            "the lock was created with only {left} us left"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn native_expired_lock_goes_to_one_waiter() {
+        if !live_nats().await {
+            return;
+        }
+        let cfg = get_config();
+        let mut doubled = 0;
+        for _ in 0..100 {
+            let key = format!("/locker/one_winner/{}", ider::generate());
+            let (bucket, new_key) = get_bucket_by_key(&cfg.nats.prefix, &key).await.unwrap();
+            let encoded = key_encode(new_key);
+            bucket.create(&encoded, "dead:node:0".into()).await.unwrap();
+            let waiters = (0..6u64).map(|i| {
+                let (bucket, encoded, key) = (bucket.clone(), encoded.clone(), key.clone());
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_micros(i * 2500)).await;
+                    check_exist_lock(&bucket, &encoded, &key).await.unwrap();
+                    let live = now_micros() + second_micros(LOCKER_WATCHER_UPDATE_TTL);
+                    let value = Bytes::from(format!("waiter-{i}:node:{live}"));
+                    bucket.create(&encoded, value).await.is_ok()
+                })
+            });
+            let won = futures::future::join_all(waiters).await;
+            let winners = won.into_iter().filter(|w| *w.as_ref().unwrap()).count();
+            doubled += usize::from(winners > 1);
+        }
+        assert_eq!(doubled, 0, "an expired lock went to more than one waiter");
+    }
+
+    #[tokio::test]
     async fn native_revision_cas_refuses_stale_owner_and_handles_missing_key() {
         use crate::db::Db;
-        if std::env::var("O2_TEST_NATS_URL").is_err() {
+        if !live_nats().await {
             return;
         }
         let store = NatsDb::new("service_signals_cas_test");
@@ -1718,6 +1945,28 @@ mod tests {
 
         // Each locker should have a unique lock_id
         assert_ne!(locker1.lock_id, locker2.lock_id);
+    }
+
+    #[test]
+    fn test_both_wrong_last_sequence_codes_are_revision_conflicts() {
+        use async_nats::jetstream::{
+            context::{PublishError, PublishErrorKind},
+            kv::{UpdateError, UpdateErrorKind},
+        };
+        for (code, kind, conflict) in [
+            (10071, PublishErrorKind::WrongLastSequence, true),
+            (10164, PublishErrorKind::Other, true),
+            (10077, PublishErrorKind::Other, false),
+        ] {
+            let answer = format!(r#"{{"code":400,"err_code":{code}}}"#);
+            let answer: jetstream::Error = serde_json::from_str(&answer).unwrap();
+            let err = UpdateError::from(PublishError::with_source(kind, answer));
+            assert_eq!(is_revision_conflict(&err), conflict, "{code}");
+            if code == 10164 {
+                assert_eq!(err.kind(), UpdateErrorKind::Other);
+            }
+        }
+        assert!(!is_revision_conflict(&UpdateErrorKind::TimedOut.into()));
     }
 
     #[test]

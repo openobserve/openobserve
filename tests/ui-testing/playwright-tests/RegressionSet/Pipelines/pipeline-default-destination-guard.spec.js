@@ -1,4 +1,4 @@
-const { test } = require('../../utils/enhanced-baseFixtures.js');
+const { test, expect } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
 const logsdata = require("../../../../test-data/logs_data.json");
@@ -10,8 +10,10 @@ test.describe("Pipeline default destination node guard", () => {
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
     pm = new PageManager(page);
-    sourceStream = `e2e_automate_w${testInfo.parallelIndex}`;
-    await pm.pipelinesPage.bulkIngestToStreams([sourceStream], logsdata);
+    // Its own stream: the guard only needs a stream to exist, and the shared e2e_automate_w<idx> streams cannot be deleted safely.
+    sourceStream = `e2e_8597_${Math.random().toString(36).slice(2, 8)}`;
+    await pm.pipelinesPage.bulkIngestToStreams([sourceStream], logsdata.slice(0, 50));
+    expect(await pm.logsPage.waitForStreamAvailable(sourceStream), `Precondition: ${sourceStream} must be listed`).toBe(true);
 
     await pm.pipelinesPage.openPipelineMenu();
     await pm.pipelinesPage.addPipeline();
@@ -21,6 +23,10 @@ test.describe("Pipeline default destination node guard", () => {
     await pm.pipelinesPage.enterStreamName(sourceStream);
     await pm.pipelinesPage.selectStreamOption(sourceStream);
     await pm.pipelinesPage.saveInputNodeStream();
+  });
+
+  test.afterEach(async () => {
+    await pm.apiCleanup.deleteStream(sourceStream);
   });
 
   test("deleting the implicit destination node should warn that ingestion stops", {

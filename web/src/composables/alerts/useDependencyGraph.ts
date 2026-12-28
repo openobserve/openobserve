@@ -45,7 +45,6 @@ export type DepNodeKind =
   | "synthetic_check"
   | "oncall_policy"
   | "oncall_team_channel"
-  | "workflow"
   | "anomaly_detection"
   | "incident_integration"
   | "downtime";
@@ -60,7 +59,6 @@ export const DEP_CONSUMER_KINDS: DepConsumerKind[] = [
   "synthetic_check",
   "oncall_policy",
   "oncall_team_channel",
-  "workflow",
   "anomaly_detection",
   "incident_integration",
   "downtime",
@@ -303,7 +301,6 @@ const CONSUMER_LABEL_KEYS: Record<DepConsumerKind, I18nKey> = {
   synthetic_check: "alert_dependencies.countSyntheticCheck",
   oncall_policy: "alert_dependencies.countOncallPolicy",
   oncall_team_channel: "alert_dependencies.countOncallTeamChannel",
-  workflow: "alert_dependencies.countWorkflow",
   anomaly_detection: "alert_dependencies.countAnomalyDetection",
   incident_integration: "alert_dependencies.countIncidentIntegration",
   downtime: "alert_dependencies.countDowntime",

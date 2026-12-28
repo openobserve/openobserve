@@ -393,9 +393,38 @@ describe("convertPromQLChartData", () => {
       const result = await convertPromQLChartData([buckets], mockContext);
 
       expect(result.extras.seriesLimit).toBeUndefined();
-      expect(result.extras.limitNumberOfSeriesWarningMessage).toBe(
-        "Showing 1 of 3 histograms to stay within the series limit",
+      expect(result.extras.limitNumberOfSeriesWarningMessage).toBeUndefined();
+      expect(result.extras.heatmapNotice.limits).toEqual([
+        "Showing the 1 busiest of 3 histograms to stay within the series limit",
+      ]);
+    });
+
+    it("counts the histograms the loader's own cap dropped", async () => {
+      mockContext.panelSchema = {
+        type: "heatmap",
+        config: { heatmap_mode: "prometheus_histogram" },
+        queries: [{ config: {} }],
+      };
+      mockContext.metadata = {
+        queries: [{}],
+        seriesLimiting: {
+          totalMetricsReceived: 18,
+          uniqueSeriesSeen: 18,
+          metricsStored: 4,
+          maxSeries: 5,
+          histogramsSeen: [9],
+        },
+      };
+      const result = ["a", "b"].flatMap((pod) =>
+        ["1", "+Inf"].map((le) => ({ metric: { pod, le }, values: [[1, "1"]] })),
       );
+
+      const { extras } = await convertPromQLChartData([{ result }] as any, mockContext);
+
+      expect(extras.seriesLimit).toBeUndefined();
+      expect(extras.heatmapNotice.limits).toEqual([
+        "Showing the 2 busiest of 9 histograms to stay within the series limit",
+      ]);
     });
 
     it("says nothing when every series fits", async () => {
@@ -606,6 +635,7 @@ describe("convertPromQLChartData", () => {
         mockContext.panelSchema,
         mockContext.store,
         { parentQueryIndex: undefined, nameSuffixes: undefined },
+        undefined,
       );
     });
 

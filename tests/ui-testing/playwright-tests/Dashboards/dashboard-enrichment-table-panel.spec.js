@@ -4,6 +4,7 @@
 
 const { test, expect, navigateToBase } = require("../utils/enhanced-baseFixtures.js");
 const testLogger = require("../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 import PageManager from "../../pages/page-manager";
 import { cleanupTestDashboard } from "./utils/dashCreation.js";
 import { generateDashboardName } from "./utils/configPanelHelpers.js";
@@ -21,6 +22,14 @@ const INITIAL_CSV = "country,city,population\nIndia,Bengaluru,13\nUSA,Austin,1\n
 const REPLACED_CSV = "country,city,population\nJapan,Tokyo,14\nBrazil,Recife,2";
 
 test.describe.configure({ mode: "parallel" });
+
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
 
 test.describe("Dashboard panel on an enrichment table", () => {
   let tableName;
@@ -41,7 +50,7 @@ test.describe("Dashboard panel on an enrichment table", () => {
     { tag: ["@dashboard-enrichment-table", "@smoke", "@P0"] },
     async ({ page }) => {
       const pm = new PageManager(page);
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await addEnrichmentPanel(page, pm, dashboardName, tableName, "table");
       await pm.chartTypeSelector.removeField("x_axis_1", "x");
@@ -68,7 +77,7 @@ test.describe("Dashboard panel on an enrichment table", () => {
     { tag: ["@dashboard-enrichment-table", "@P0"] },
     async ({ page }) => {
       const pm = new PageManager(page);
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await addEnrichmentPanel(page, pm, dashboardName, tableName, "table");
       await pm.chartTypeSelector.setCustomSQL(
@@ -90,7 +99,7 @@ test.describe("Dashboard panel on an enrichment table", () => {
     { tag: ["@dashboard-enrichment-table", "@P1"] },
     async ({ page }) => {
       const pm = new PageManager(page);
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await addEnrichmentPanel(page, pm, dashboardName, tableName, "bar");
       await pm.dashboardPanelActions.addPanelName("Uploads");
@@ -114,7 +123,7 @@ test.describe("Dashboard panel on an enrichment table", () => {
     { tag: ["@dashboard-enrichment-table", "@P1"] },
     async ({ page }) => {
       const pm = new PageManager(page);
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await addEnrichmentPanel(page, pm, dashboardName, tableName, "table");
       await pm.chartTypeSelector.removeField("x_axis_1", "x");

@@ -39,6 +39,7 @@ vi.mock("@/plugins/traces/ServiceGraph.vue", async () => {
         incidents: Boolean,
         aroundIncidents: Boolean,
         around: Array,
+        subject: { type: String, default: null },
         timeRange: Object,
         focusNode: { type: String, default: null },
       },
@@ -100,7 +101,7 @@ describe("IncidentMap", () => {
   const load = async (
     graph: VueWrapper<any>,
     value: IncidentOverlay | null,
-    meta?: { neighbourhood?: string },
+    meta?: { neighbourhood?: string; degraded?: string[] },
   ) => {
     graph.vm.$emit("incidents-loaded", value, meta);
     await flushPromises();
@@ -142,6 +143,19 @@ describe("IncidentMap", () => {
 
     await load(graph, overlay());
     expect(graph.props("focusNode")).toBe("checkout");
+  });
+
+  it("centres on the first anchor of a placed incident that sits on infrastructure", async () => {
+    const graph = await mountMap({ focusIncidentId: "db" });
+
+    await load(
+      graph,
+      overlay({
+        incidents: [{ ...incident("db", undefined), anchors: ["host:db-1", "host:db-2"] }],
+      }),
+    );
+
+    expect(graph.props("focusNode")).toBe("host:db-1");
   });
 
   it("centres on nothing for an incident the response did not place", async () => {
@@ -331,6 +345,48 @@ describe("IncidentMap", () => {
       expect(graphShown()).toBe(true);
     });
 
+    it("asks for the incident itself, with or without a service", async () => {
+      const graph = await mountMap({ subject });
+      expect(graph.props("subject")).toBe("pay");
+
+      wrapper.unmount();
+      const bare = await mountMap({ subject: { incident: incident("db", undefined), around: [] } });
+      expect(bare.props("subject")).toBe("db");
+    });
+
+    it("asks for no subject on the Incident Map", async () => {
+      const graph = await mountMap();
+
+      expect(graph.props("subject")).toBeNull();
+    });
+
+    it("centres on the first anchor of an incident that sits on infrastructure", async () => {
+      const bare = { incident: incident("db", undefined), around: [] };
+      const graph = await mountMap({ subject: bare });
+      expect(graph.props("focusNode")).toBeNull();
+
+      await load(
+        graph,
+        overlay({ incidents: [{ ...bare.incident, anchors: ["host:db-1", "host:db-2"] }] }),
+      );
+
+      expect(graph.props("focusNode")).toBe("host:db-1");
+    });
+
+    it("says what an incident the map left out was, once the response drops its anchors", async () => {
+      const bare = { incident: incident("db", undefined), around: [] };
+      const graph = await mountMap({ subject: bare });
+      await load(
+        graph,
+        overlay({ not_on_graph: [{ incident: bare.incident, reason: "not_drawn" }] }),
+      );
+
+      expect(wrapper.get('[data-test="incident-map-unplaced-not_drawn"]').text()).toBe(
+        "The map left out what this incident sits on, to keep it readable.",
+      );
+      expect(graphShown()).toBe(false);
+    });
+
     it("says there is no graph data for the incident, not that no incidents opened, when empty", async () => {
       await mountMap({ subject });
 
@@ -338,6 +394,57 @@ describe("IncidentMap", () => {
         "No service graph data in this window",
       );
     });
+  });
+
+  describe("notes from the read", () => {
+    const keys = ["instances", "baseline_p50", "client_p95"];
+
+    it("shows one localized notice for any number of degraded keys, and never the keys", async () => {
+      const graph = await mountMap();
+      await load(graph, overlay(), { degraded: keys });
+
+      expect(wrapper.findAll('[data-test^="incident-map-notice-degraded"]')).toHaveLength(1);
+      expect(wrapper.get('[data-test="incident-map-notice-degraded"]').text()).toBe(
+        "Part of this map may be missing: some of its data could not be read or was left out.",
+      );
+      for (const key of keys) expect(wrapper.text()).not.toContain(key);
+    });
+
+    it("shows no notice for an empty or absent list", async () => {
+      const graph = await mountMap();
+      await load(graph, overlay(), { degraded: [] });
+      expect(wrapper.find('[data-test="incident-map-notice-degraded"]').exists()).toBe(false);
+
+      await load(graph, overlay());
+      expect(wrapper.find('[data-test="incident-map-notice-degraded"]').exists()).toBe(false);
+    });
+
+    it("drops the notice of an earlier read when the next is clean or fails", async () => {
+      const graph = await mountMap();
+      await load(graph, overlay(), { degraded: keys });
+      await load(graph, overlay());
+      expect(wrapper.find('[data-test="incident-map-notice-degraded"]').exists()).toBe(false);
+
+      await load(graph, overlay(), { degraded: keys });
+      graph.vm.$emit("load-failed", 500);
+      await flushPromises();
+      expect(wrapper.find('[data-test="incident-map-notice-degraded"]').exists()).toBe(false);
+    });
+  });
+
+  it("lists an incident the map left out under its own reason", async () => {
+    const graph = await mountMap();
+    await load(
+      graph,
+      overlay({ not_on_graph: [{ incident: incident("db", undefined), reason: "not_drawn" }] }),
+    );
+
+    expect(wrapper.get('[data-test="incident-map-not-on-graph-not_drawn"]').text()).toContain(
+      "Left off the map to keep it readable",
+    );
+    expect(wrapper.find('[data-test="incident-map-not-on-graph-not_in_graph"]').exists()).toBe(
+      false,
+    );
   });
 
   describe("before anything has loaded", () => {

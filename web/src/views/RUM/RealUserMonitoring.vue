@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="flex h-full flex-col overflow-hidden">
+  <div class="@container/page flex h-full flex-col overflow-hidden">
     <template v-if="isLoading.length">
       <div class="flex h-[calc(100vh-11.875rem)] items-center justify-center pt-1 pb-4 text-center">
         <div>
@@ -69,6 +69,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <keep-alive :include="CACHED_RUM_VIEWS">
             <component
               :is="Component"
+              :key="viewerKey"
               :isRumEnabled="isRumEnabled"
               :isSessionReplayEnabled="isSessionReplayEnabled"
             />
@@ -217,6 +218,12 @@ const isRumEnabled = ref<boolean>(false);
 const isSessionReplayEnabled = ref<boolean>(false);
 
 const routeName = computed(() => router.currentRoute.value.name);
+// The viewer initializes its playback state only on mount, even when just the ID changes.
+const viewerKey = computed(() =>
+  routeName.value === "SessionViewer"
+    ? `${store.state.selectedOrganization.identifier}:${router.currentRoute.value.params.id}`
+    : undefined,
+);
 
 onMounted(async () => {
   isLoading.value.push(true);

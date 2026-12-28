@@ -32,12 +32,13 @@ pub use config::MigrationConfig;
 pub use migrator::{run_file_list, run_meta};
 
 pub async fn init_db() -> std::result::Result<(), anyhow::Error> {
+    const MAX_RETRIES: usize = 5;
+
     // warm both pools before the migration starts hitting them
     get_orm_client_ro().await;
     get_orm_client_rw().await;
     // a missing version is Ok(0), so an error here means the db is
     // unreachable or overloaded: never assume a fresh install, retry then abort
-    const MAX_RETRIES: usize = 5;
     let mut db_schema_version = 0;
     let mut last_err = None;
     for attempt in 1..=MAX_RETRIES {

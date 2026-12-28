@@ -385,12 +385,18 @@ describe("InviteMembersDialog", () => {
     });
 
     const free = ["fay", "hal", "ivy", "jo", "kim"].map((name) => `${name}@free.io`);
+    // The rule, said once per line; it names no count of the invitee's own and no other address.
+    const rule = (limit: number, orgs: string) =>
+      `One person can be in up to ${limit} free ${orgs}, and addresses that differ only by a +tag or letter case count as one person. Ask them to leave a free organization, or invite them from a paid organization.`;
     it.each([
       {
         name: "one, limit of one",
         limit: 1,
         refused: [["fay@free.io", "free_org_limit"]],
-        lines: ["1 user was not invited", "Already in 1 free organization: fay@free.io"],
+        lines: [
+          "1 user was not invited",
+          `Can't be invited to another free organization: fay@free.io ${rule(1, "organization")}`,
+        ],
       },
       {
         name: "many, grouped by reason",
@@ -403,7 +409,7 @@ describe("InviteMembersDialog", () => {
         ],
         lines: [
           "8 users were not invited",
-          "Already in 3 free organizations: fay@free.io, hal@free.io, ivy@free.io, and 2 more",
+          `Can't be invited to another free organization: fay@free.io, hal@free.io, ivy@free.io, and 2 more ${rule(3, "organizations")}`,
           "Email domain not allowed: x@blocked.example and y@blocked.example",
           "Not a valid email address: ann@bad.example",
         ],

@@ -859,16 +859,17 @@ async fn point_names_at_default<C: ConnectionTrait>(
     db: &C,
     kind_seeds: &[String],
 ) -> Result<(), sea_orm::DbErr> {
-    let names: Vec<String> = RETIRED_DEFAULT_NAMES
-        .iter()
-        .map(|n| n.to_string())
-        .chain(kind_seeds.iter().cloned())
-        .collect();
     use sea_orm::sea_query::Expr;
 
     use super::entity::{
         alert_composites, alerts, anomaly_detection_config, oncall_policies, synthetics_checks,
     };
+
+    let names: Vec<String> = RETIRED_DEFAULT_NAMES
+        .iter()
+        .map(|n| n.to_string())
+        .chain(kind_seeds.iter().cloned())
+        .collect();
 
     alerts::Entity::update_many()
         .col_expr(alerts::Column::Template, Expr::value(DEFAULT_TEMPLATE_NAME))
@@ -1500,6 +1501,15 @@ mod tests {
 
     #[tokio::test]
     async fn an_inherited_reference_keeps_its_body_when_another_org_owns_the_new_name() {
+        async fn body_for(db: &DatabaseConnection, name: &str) -> String {
+            let own = get_org_model(db, "acme", name).await.unwrap();
+            let row = match own {
+                Some(row) => row,
+                None => get_org_model(db, META_ORG_ID, name).await.unwrap().unwrap(),
+            };
+            row.body
+        }
+
         let db = reference_db().await;
         insert_row(&db, META_ORG_ID, "o2_default_mine", false, "custom").await;
         insert_row(&db, "acme", "user_o2_default_mine", false, "custom").await;
@@ -1517,14 +1527,6 @@ mod tests {
         }
         // The row an acme reference names: acme's own, else the _meta org's of that name.
         insert_alert(&db, "alerts", "acme", "acme-alert", "o2_default_mine").await;
-        async fn body_for(db: &DatabaseConnection, name: &str) -> String {
-            let own = get_org_model(db, "acme", name).await.unwrap();
-            let row = match own {
-                Some(row) => row,
-                None => get_org_model(db, META_ORG_ID, name).await.unwrap().unwrap(),
-            };
-            row.body
-        }
         let before = body_for(&db, "o2_default_mine").await;
         assert_eq!(before, "shared body");
 

@@ -2203,6 +2203,7 @@ async fn reload(email: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sso_lock::{LockKey, WritersBusy, serialized, serialized_within};
 
     #[test]
     fn identity_ids_round_trip_parts_holding_separators() {
@@ -2414,6 +2415,27 @@ mod tests {
     // applies the published events never sees both live, and ends with the old one retired.
     #[tokio::test]
     async fn a_remap_retires_the_old_binding_before_publishing_the_new_one() {
+        async fn after_holder<T>(
+            holder: &[LockKey<'_>],
+            write: impl std::future::Future<Output = anyhow::Result<()>>,
+            waiter: &[LockKey<'_>],
+            work: impl std::future::Future<Output = anyhow::Result<T>>,
+        ) -> anyhow::Result<T> {
+            let (held, holding) = tokio::sync::oneshot::channel();
+            let holder = serialized(holder, async {
+                let _ = held.send(());
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                write.await
+            });
+            let waiter = async {
+                let _ = holding.await;
+                serialized(waiter, work).await
+            };
+            let (wrote, waited) = tokio::join!(holder, waiter);
+            wrote.unwrap();
+            waited
+        }
+
         let _ = infra::db::create_table().await;
         let _ = infra::table::create_user_tables().await;
         let rename = format!("mv-{}@x.io", now_micros());
@@ -2646,27 +2668,6 @@ mod tests {
 
         // A redemption waiting on a lock reads only after its holder wrote, so a retirement
         // or a domain bound meanwhile refuses it; a lock that stays taken refuses the writer.
-        use crate::sso_lock::{LockKey, WritersBusy, serialized, serialized_within};
-        async fn after_holder<T>(
-            holder: &[LockKey<'_>],
-            write: impl std::future::Future<Output = anyhow::Result<()>>,
-            waiter: &[LockKey<'_>],
-            work: impl std::future::Future<Output = anyhow::Result<T>>,
-        ) -> anyhow::Result<T> {
-            let (held, holding) = tokio::sync::oneshot::channel();
-            let holder = serialized(holder, async {
-                let _ = held.send(());
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                write.await
-            });
-            let waiter = async {
-                let _ = holding.await;
-                serialized(waiter, work).await
-            };
-            let (wrote, waited) = tokio::join!(holder, waiter);
-            wrote.unwrap();
-            waited
-        }
         let raced = format!("lk-{}@x.io", now_micros());
         let email_only = [LockKey::Email(&raced)];
         let (last, late, later) = (

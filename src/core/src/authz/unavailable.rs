@@ -31,6 +31,8 @@ pub const SITE_STREAM_CHECK: Site = "stream_check";
 pub const SITE_CIPHER_KEY_CHECK: Site = "cipher_key_check";
 /// Site of the route permission Check every authenticated API request passes.
 pub const SITE_ROUTE_AUTH: Site = "route_auth";
+/// Per-object checks [`writable_ids`] keeps in flight at once.
+const PERMISSION_CONCURRENCY: usize = 16;
 
 /// Static site name; it becomes a metric label, so it must come from a fixed set.
 pub type Site = &'static str;
@@ -212,6 +214,38 @@ pub fn list_error_response(err: &anyhow::Error) -> Response {
     }
 }
 
+/// Ids the caller may write, `None` when the org-wide check grants all. An outage fails the
+/// read: a writer cannot be told from a reader, and a redacted copy saved back erases secrets.
+pub async fn writable_ids<Fut>(
+    mut ids: Vec<String>,
+    every: impl std::future::Future<Output = Result<bool, AuthzUnavailable>>,
+    one: impl Fn(String) -> Fut,
+) -> Result<Option<std::collections::HashSet<String>>, AuthzUnavailable>
+where
+    Fut: std::future::Future<Output = Result<bool, AuthzUnavailable>>,
+{
+    use futures::StreamExt;
+
+    if ids.is_empty() || every.await? {
+        return Ok(None);
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let answers: Vec<_> = futures::stream::iter(ids)
+        .map(|id| {
+            let answer = one(id.clone());
+            async move { answer.await.map(|allowed| allowed.then_some(id)) }
+        })
+        .buffer_unordered(PERMISSION_CONCURRENCY)
+        .collect()
+        .await;
+    let mut writable = std::collections::HashSet::new();
+    for answer in answers {
+        writable.extend(answer?);
+    }
+    Ok(Some(writable))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,6 +333,76 @@ mod tests {
         );
         let other = Error::ErrorCode(ErrorCodes::ServiceUnavailable("full".into()));
         assert_eq!(search_unavailable(&other), None);
+    }
+
+    fn ids(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    fn outage() -> AuthzUnavailable {
+        UnavailableReason::Timeout.into()
+    }
+
+    fn sorted(set: Option<std::collections::HashSet<String>>) -> Option<Vec<String>> {
+        set.map(|set| {
+            let mut v: Vec<_> = set.into_iter().collect();
+            v.sort();
+            v
+        })
+    }
+
+    #[tokio::test]
+    async fn an_org_wide_outage_fails_the_read_without_per_object_checks() {
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let writable = writable_ids(ids(&["a", "b"]), async { Err(outage()) }, |_| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { Ok(true) }
+        })
+        .await;
+        assert!(
+            writable.is_err(),
+            "an outage must answer 503, not a redacted 200"
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_per_object_outage_fails_the_read() {
+        let writable = writable_ids(
+            ids(&["a", "b", "c"]),
+            async { Ok(false) },
+            |id| async move {
+                match id.as_str() {
+                    "a" => Ok(true),
+                    "b" => Err(outage()),
+                    _ => Ok(false),
+                }
+            },
+        )
+        .await;
+        assert!(writable.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_deny_hides_and_an_allow_shows_secrets() {
+        let denied = writable_ids(ids(&["a"]), async { Ok(false) }, |_| async { Ok(false) })
+            .await
+            .unwrap();
+        assert_eq!(sorted(denied), Some(vec![]));
+        let org_writer = writable_ids(ids(&["a"]), async { Ok(true) }, |_| async { Ok(false) })
+            .await
+            .unwrap();
+        assert_eq!(org_writer, None);
+        let writer = writable_ids(ids(&["a", "a"]), async { Ok(false) }, |_| async {
+            Ok(true)
+        })
+        .await
+        .unwrap();
+        assert_eq!(sorted(writer), Some(vec!["a".to_string()]));
+        let none = writable_ids(vec![], async { Err(outage()) }, |_| async { Ok(true) })
+            .await
+            .unwrap();
+        assert_eq!(none, None, "no secrets to hide needs no check");
     }
 
     #[cfg(feature = "enterprise")]

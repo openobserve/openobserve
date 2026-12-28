@@ -39,12 +39,6 @@ describe("SanitizedHtmlRenderer.vue", () => {
   };
 
   describe("Component Rendering", () => {
-    it("renders the component correctly", () => {
-      mockSanitize.mockReturnValue("<p>Test content</p>");
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("has correct component name", () => {
       mockSanitize.mockReturnValue("<p>Test content</p>");
       wrapper = createWrapper();
@@ -225,21 +219,6 @@ describe("SanitizedHtmlRenderer.vue", () => {
   });
 
   describe("Vue 3 Integration", () => {
-    it("uses defineComponent correctly", () => {
-      mockSanitize.mockReturnValue("<p>Test</p>");
-      wrapper = createWrapper();
-
-      expect(wrapper.vm).toBeTruthy();
-    });
-
-    it("uses setup function correctly", () => {
-      mockSanitize.mockReturnValue("<p>Test</p>");
-      wrapper = createWrapper();
-      const vm = wrapper.vm as any;
-
-      expect(vm.DOMPurify).toBeDefined();
-    });
-
     it("defines props correctly", () => {
       mockSanitize.mockReturnValue("<p>Test</p>");
       wrapper = createWrapper({ htmlContent: "test content" });

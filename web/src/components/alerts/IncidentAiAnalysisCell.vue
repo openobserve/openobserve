@@ -17,6 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <!-- "AI analysis" cell of the incidents list. A click anywhere in the
      cell opens the incident on its Analysis tab; "Analyze" starts a run instead. -->
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the chip inside, or Enter on the table row, opens the incident; the cell click is a mouse shortcut -->
   <div
     class="group flex min-w-0 cursor-pointer flex-nowrap items-center gap-1"
     data-o-tooltip-off

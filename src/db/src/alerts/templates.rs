@@ -90,6 +90,9 @@ pub enum TemplateError {
     InUseForKind { kind: String, by: String },
     #[error("Template is in use by {0}")]
     DeleteWithBinding(String),
+    /// A `{{secrets.NAME}}` ref in a field that takes none; carries the store's code.
+    #[error("A template takes no {{{{secrets.NAME}}}} reference ({0})")]
+    SecretRef(&'static str),
 }
 
 pub async fn get(org_id: &str, name: &str) -> Result<Template, TemplateError> {

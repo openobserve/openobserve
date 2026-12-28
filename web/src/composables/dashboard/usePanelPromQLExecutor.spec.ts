@@ -1115,3 +1115,51 @@ describe("a PromQL stream cut short before [[DONE]]", () => {
     expect(saveCurrentStateToCache).not.toHaveBeenCalled();
   });
 });
+
+describe("a histogram heatmap over the series cap", () => {
+  const buckets = (groups: number) =>
+    Array.from({ length: groups }, (_, g) =>
+      Array.from({ length: 24 }, (_, le) => ({
+        metric: { verb: `verb-${g}`, le: String(le) },
+        values: [[0, "1"]],
+      })),
+    ).flat();
+
+  const load = async (config: Record<string, unknown>) => {
+    const actual: any = await vi.importActual("./promqlChunkProcessor");
+    (createPromQLChunkProcessor as any)
+      .mockImplementationOnce(actual.createPromQLChunkProcessor)
+      .mockImplementationOnce(actual.createPromQLChunkProcessor);
+    const panelSchema = makePanelSchema([
+      { query: "a", config: {} },
+      { query: "b", config: {} },
+    ]);
+    Object.assign(panelSchema.value, { type: "heatmap", config });
+    const { ctx, state, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+    const handlers: any[] = [];
+    (fetchQueryDataWithHttpStream as any).mockImplementation((_p: any, h: any) => handlers.push(h));
+    await usePanelPromQLExecutor(ctx as any).executePromQL(1_000_000, 2_000_000, null);
+    [9, 2].forEach((groups, i) => {
+      const results = { result: buckets(groups) };
+      handlers[i].data({}, { type: "promql_response", content: { results } });
+      handlers[i].complete({}, {});
+    });
+    return state as any;
+  };
+
+  it("keeps whole histograms and reports how many each query returned", async () => {
+    const state = await load({ heatmap_mode: "prometheus_histogram" });
+    expect(state.data.map((d: any) => d.result.length)).toEqual([96, 48]);
+    expect(state.metadata.seriesLimiting).toMatchObject({
+      uniqueSeriesSeen: 264,
+      metricsStored: 144,
+      histogramsSeen: [9, 0],
+    });
+  });
+
+  it("leaves a plain heatmap's cap and stats as they were", async () => {
+    const state = await load({});
+    expect(state.data.map((d: any) => d.result.length)).toEqual([100, 48]);
+    expect(state.metadata.seriesLimiting).not.toHaveProperty("histogramsSeen");
+  });
+});

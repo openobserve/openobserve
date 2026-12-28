@@ -342,7 +342,6 @@ export type ModelPricingForm = z.infer<ReturnType<typeof makeModelPricingSchema>
 export type ModelPricingTier = z.infer<typeof tierSchema>;
 export type ModelPricingTierWindow = z.infer<typeof tierWindowSchema>;
 export type ModelPricingTierRule = z.infer<typeof tierRuleSchema>;
-export type ModelPricingPriceRow = z.infer<typeof priceRowSchema>;
 
 type TieTier = {
   condition?: { usage_key?: string; operator?: string; value?: number | string } | null;

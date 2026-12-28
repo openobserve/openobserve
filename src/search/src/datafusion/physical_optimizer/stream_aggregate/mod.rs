@@ -29,9 +29,8 @@ use datafusion::{
 
 use self::cache_point::{CachePoint, find_cache_point};
 use crate::datafusion::physical_plan::streaming_aggs_exec::{
-    exec::StreamingAggsExec,
-    merge::aggregate_state_merge_exec::merge_states,
-    state::{SliceSource, StreamingAggsSlice},
+    drain::DrainExec, exec::StreamingAggsExec, merge::aggregate_state_merge_exec::merge_states,
+    state::StreamingAggsSlice,
 };
 
 #[derive(Debug)]
@@ -75,6 +74,42 @@ impl PhysicalOptimizerRule for StreamingAggsRule {
     }
 }
 
+/// Cuts a slice-only plan down to its streaming aggregation. Its answer is dropped, so the plan
+/// above it, which can fail on the slice's own rows (`count(*) = 0`), never runs.
+#[derive(Debug)]
+pub struct SliceOnlyDrainRule;
+
+impl PhysicalOptimizerRule for SliceOnlyDrainRule {
+    fn optimize(
+        &self,
+        plan: Arc<dyn ExecutionPlan>,
+        _config: &ConfigOptions,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        let mut exec = None;
+        plan.apply(|node| {
+            if node.downcast_ref::<StreamingAggsExec>().is_none() {
+                return Ok(TreeNodeRecursion::Continue);
+            }
+            exec = Some(Arc::clone(node));
+            Ok(TreeNodeRecursion::Stop)
+        })?;
+        let Some(exec) = exec else {
+            return Err(DataFusionError::Plan(
+                "a slice-only plan has no StreamingAggsExec".to_string(),
+            ));
+        };
+        Ok(Arc::new(DrainExec::new(exec, plan.schema())))
+    }
+
+    fn name(&self) -> &str {
+        "SliceOnlyDrainRule"
+    }
+
+    fn schema_check(&self) -> bool {
+        true
+    }
+}
+
 struct StreamingAggsRewriter<'a> {
     slice: &'a StreamingAggsSlice,
     target_partitions: usize,
@@ -91,12 +126,6 @@ impl TreeNodeRewriter for StreamingAggsRewriter<'_> {
 
         let slice = self.slice;
         let id = &slice.state.id;
-        if let SliceSource::Cached(files) = &slice.source {
-            for file in files {
-                slice.state.add_file(file, false);
-            }
-        }
-
         // The output of a slice-only slice is dropped, so it reads no earlier window.
         let cached_files = if slice.slice_only {
             vec![]
@@ -111,6 +140,7 @@ impl TreeNodeRewriter for StreamingAggsRewriter<'_> {
             cached_files.len()
         );
 
+        let eq_properties = node.properties().eq_properties.clone();
         // A complete hit reads only window files, so nothing is planned below it. A window is
         // cached as one row per group, so the merge must not stop at memory limits.
         let input = if slice.is_complete_hit() {
@@ -123,22 +153,31 @@ impl TreeNodeRewriter for StreamingAggsRewriter<'_> {
                 self.target_partitions,
             )?
         };
-        let plan = Arc::new(StreamingAggsExec::new(slice.clone(), cached_files, input)) as _;
+        let plan = Arc::new(StreamingAggsExec::new(
+            slice.clone(),
+            cached_files,
+            input,
+            eq_properties,
+        )) as _;
         Ok(Transformed::new(plan, true, TreeNodeRecursion::Stop))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use datafusion::physical_plan::{collect, displayable};
+    use datafusion::{
+        physical_expr::ConstExpr,
+        physical_optimizer::sanity_checker::check_plan_tree_sanity,
+        physical_plan::{ExecutionPlanProperties, collect, displayable},
+    };
 
     use super::{
-        cache_point::tests::{admission_ctx, physical_plan},
+        cache_point::tests::{admission_ctx, physical_plan, segment_ctx, sorted_rows},
         *,
     };
     use crate::datafusion::{
         physical_optimizer::remote_scan::RemoteScanRule,
-        physical_plan::streaming_aggs_exec::state::{StreamingAggsState, WindowFile},
+        physical_plan::streaming_aggs_exec::state::{SliceSource, StreamingAggsState, WindowFile},
     };
 
     fn state(id: &str) -> Arc<StreamingAggsState> {
@@ -251,6 +290,7 @@ mod tests {
         let ctx = admission_ctx().await;
         let plan = physical_plan(&ctx, "SELECT x, count(*) FROM t GROUP BY x").await;
         let state = state("slice_only_complete_hit");
+        state.add_file("missing.arrow", false);
         let source = SliceSource::Cached(vec!["missing.arrow".to_string()]);
         let plan = rule(&state, source, true)
             .optimize(plan, &ConfigOptions::default())
@@ -259,10 +299,151 @@ mod tests {
         assert!(text.contains("cache_strategy=complete_hit"), "{text}");
         assert!(text.contains("slice_only=true"), "{text}");
         assert!(!text.contains("AggregateStateMergeExec"), "{text}");
-        // The last slice still finds the hit's file in the search state.
+        // Planning leaves the search state as the slice loop registered it.
         assert_eq!((exec_files(&plan), state.files().len()), (Some(0), 1));
 
         let batches = collect(plan, ctx.task_ctx()).await.unwrap();
         assert_eq!(batches.iter().map(|b| b.num_rows()).sum::<usize>(), 0);
+
+        let config = ConfigOptions::default();
+        let plan = physical_plan(&ctx, "SELECT count(*) * 100 / count(*) AS pct FROM t").await;
+        let plan = rule(&state, SliceSource::Cached(vec![]), true)
+            .optimize(plan, &config)
+            .unwrap();
+        let err = collect(Arc::clone(&plan), ctx.task_ctx())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Divide by zero"), "{err}");
+        let plan = SliceOnlyDrainRule.optimize(plan, &config).unwrap();
+        assert_eq!(plan.name(), "DrainExec");
+        let batches = collect(plan, ctx.task_ctx()).await.unwrap();
+        assert_eq!(batches.iter().map(|b| b.num_rows()).sum::<usize>(), 0);
+    }
+
+    #[tokio::test]
+    async fn test_a_mixed_search_matches_one_unsplit_run() {
+        const HOUR: i64 = 3_600_000_000;
+        const SQL: &str = "SELECT userid, count(*) AS c, max(_timestamp) AS last \
+            FROM segment GROUP BY userid";
+
+        async fn run(
+            state: &Arc<StreamingAggsState>,
+            rows: &[(i64, &str, &str)],
+            source: SliceSource,
+            slice_only: bool,
+        ) -> Vec<String> {
+            let ctx = segment_ctx(rows).await;
+            let plan = physical_plan(&ctx, SQL).await;
+            let start = rows[0].0 / HOUR * HOUR;
+            let slice = StreamingAggsSlice {
+                state: Arc::clone(state),
+                range: [start, start + HOUR],
+                source,
+                slice_only,
+            };
+            let plan = StreamingAggsRule::new(slice)
+                .optimize(plan, ctx.state().config_options())
+                .unwrap();
+            sorted_rows(&collect(plan, ctx.task_ctx()).await.unwrap())
+        }
+
+        async fn unsplit(rows: &[(i64, &str, &str)]) -> Vec<String> {
+            let ctx = segment_ctx(rows).await;
+            let plan = physical_plan(&ctx, SQL).await;
+            sorted_rows(&collect(plan, ctx.task_ctx()).await.unwrap())
+        }
+
+        let slices = (0..3)
+            .map(|hour| {
+                (0..20)
+                    .map(|i| (hour * HOUR + i, if i % 3 == 0 { "u2" } else { "u1" }, "x"))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let id = config::ider::generate();
+        let state = |name: &str| {
+            let dir = format!("org_t/logs/mixed_{id}/1");
+            Arc::new(StreamingAggsState::new(
+                format!("{name}_{id}"),
+                dir,
+                None,
+                false,
+            ))
+        };
+
+        // An earlier search left the middle slice's window in the cache.
+        let earlier = state("earlier");
+        let persistent = WindowFile::Persistent {
+            read_by_later_slices: false,
+        };
+        run(&earlier, &slices[1], SliceSource::Run(persistent), false).await;
+        let cached = earlier.files();
+        assert_eq!(cached.len(), 1);
+
+        for folded in [false, true] {
+            let state = state(if folded { "folded" } else { "stream" });
+            run(
+                &state,
+                &slices[0],
+                SliceSource::Run(WindowFile::QueryLocal),
+                folded,
+            )
+            .await;
+            state.add_file(&cached[0], false);
+            let second = run(
+                &state,
+                &slices[1],
+                SliceSource::Cached(cached.clone()),
+                folded,
+            )
+            .await;
+            if !folded {
+                assert_eq!(second, unsplit(&slices[..2].concat()).await);
+            }
+            let last = run(
+                &state,
+                &slices[2],
+                SliceSource::Run(WindowFile::Skip),
+                false,
+            )
+            .await;
+            assert_eq!(last, unsplit(&slices.concat()).await, "folded={folded}");
+        }
+
+        let _ =
+            std::fs::remove_file(infra::cache::file_data::disk::get_file_path(&cached[0]).unwrap());
+    }
+
+    #[tokio::test]
+    async fn test_complete_hit_keeps_the_cache_point_constants() {
+        let ctx = admission_ctx().await;
+        let sql = "SELECT region, sum(amount) AS total FROM sales WHERE region = 'eu' \
+            GROUP BY region ORDER BY total DESC, region";
+        let plan = physical_plan(&ctx, sql).await;
+        let session = ctx.state();
+        let config = session.config_options();
+        check_plan_tree_sanity(&plan, &config.optimizer).unwrap();
+
+        let constants = |source: SliceSource| -> Vec<ConstExpr> {
+            let plan = rule(&state("keeps_constants"), source.clone(), false)
+                .optimize(plan.clone(), config)
+                .unwrap();
+            if let Err(e) = check_plan_tree_sanity(&plan, &config.optimizer) {
+                panic!("{source:?}: {e}");
+            }
+            let mut constants = None;
+            plan.apply(|node| {
+                if node.downcast_ref::<StreamingAggsExec>().is_some() {
+                    constants = Some(node.equivalence_properties().constants());
+                }
+                Ok(TreeNodeRecursion::Continue)
+            })
+            .unwrap();
+            constants.unwrap()
+        };
+        let miss = constants(SliceSource::Run(WindowFile::Skip));
+        let complete_hit = constants(SliceSource::Cached(vec![]));
+        assert!(!miss.is_empty());
+        assert_eq!(complete_hit, miss);
     }
 }

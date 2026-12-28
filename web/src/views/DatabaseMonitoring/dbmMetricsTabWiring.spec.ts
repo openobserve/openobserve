@@ -125,6 +125,39 @@ describe("dbm metrics tab wiring", () => {
     for (const site of sites) expect(site).toContain('@setup="openSetup"');
   });
 
+  it("reads the server stream's columns in every load, and from the server on Refresh", () => {
+    expect(page).toMatch(
+      /run\(\s*async \(token\) => \{[\s\S]*?void loadServerColumns\(org\.value\);/,
+    );
+    expect(page).toContain("onRefresh: refreshPage,");
+    expect(page).toMatch(
+      /const onRefresh = async \(\) => \{\s*await expireServerColumns\(org\.value\);\s*refreshPage\(\);\s*\};/,
+    );
+    // The Refresh button and the load-error Retry both reach the forcing handler.
+    expect(page).toContain('@refresh="onRefresh()"');
+    expect(page).toContain('@action="onRefresh"');
+  });
+
+  it("holds the load chart in a skeleton until the columns are read, then builds its SQL from them", () => {
+    const chart = page.slice(
+      page.indexOf('data-test="dbm-metrics-load-chart"'),
+      page.indexOf('v-if="loadNoAccess"'),
+    );
+    expect(chart).toMatch(/<PanelSchemaRenderer\s+v-if="serverColumnsRead"/);
+    expect(chart).toContain("<OSkeleton v-else ");
+    expect(page).toMatch(/loadBreakdown\.value,\s*serverColumns\.value,\s*\),\s*\);/);
+  });
+
+  it("gates only the catalog charts on the server stream, by its columns", () => {
+    expect(page).toContain('pending: !serverColumnsRead.value && def.source !== "promql",');
+    expect(page).toContain("missingField: dbmSectionMissingColumn(def, serverColumns.value),");
+    const sites = page.match(/<DbmMetricPanel[\s\S]*?\/>/g) ?? [];
+    const gated = sites.filter((site) => site.includes(':pending="p.pending"'));
+    expect(gated).toHaveLength(1);
+    expect(gated[0]).toContain("catalogPanelsBySection");
+    expect(gated[0]).toContain(':missing-field="p.missingField"');
+  });
+
   it("titles the SQL Server and MongoDB groups and gates the catalog by the scoped engine", () => {
     expect(page).toContain('t("dbm.metrics.sections.mssql")');
     expect(page).toContain('t("dbm.metrics.sections.mongodb")');

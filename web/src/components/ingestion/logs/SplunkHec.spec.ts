@@ -91,11 +91,6 @@ describe("SplunkHec", () => {
   });
 
   describe("Component initialization", () => {
-    it("should mount successfully", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have the correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("SplunkHec");

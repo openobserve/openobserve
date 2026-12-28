@@ -40,9 +40,9 @@
     :data-test="dataTest"
   >
     <div
-      class="rounded-t-surface bg-surface-subtle border-border-default flex items-center gap-3 border-b px-4 py-3"
+      class="rounded-t-surface bg-surface-subtle border-border-default flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3"
     >
-      <div class="min-w-0 flex-1">
+      <div class="min-w-36 flex-1">
         <div class="flex items-center gap-2">
           <OIcon v-if="isDanger" name="warning" size="sm" class="text-status-error-text shrink-0" />
           <h2
@@ -51,6 +51,7 @@
           >
             {{ title }}<span v-if="required" class="text-text-body"> *</span>
           </h2>
+          <slot name="title-suffix" />
           <span
             v-if="info"
             tabindex="0"
@@ -71,12 +72,15 @@
           <slot name="description">{{ description }}</slot>
         </p>
       </div>
-      <div v-if="$slots.actions" class="flex shrink-0 items-center gap-2">
+      <div v-if="$slots.actions" class="flex max-w-full shrink-0 flex-wrap items-center gap-2">
         <slot name="actions" />
       </div>
     </div>
     <!-- Rows carry the inset so their rules reach the card edge; other content keeps the body's. -->
-    <div class="px-4 py-3 has-[[data-o-setting-row]]:p-0 [&_[data-o-setting-row]]:px-4">
+    <div v-if="bleed">
+      <slot />
+    </div>
+    <div v-else class="px-4 py-3 has-[[data-o-setting-row]]:p-0 [&_[data-o-setting-row]]:px-4">
       <slot />
     </div>
   </div>
@@ -142,6 +146,8 @@ const props = withDefaults(
     description?: I18nText;
     /** `danger` marks a destructive section; it applies to the plain variant only. */
     tone?: "default" | "danger";
+    /** The plain variant's body without its inset, for a table that runs to the card edge. */
+    bleed?: boolean;
     dataTest?: string;
   }>(),
   { variant: "accent", tone: "default" },

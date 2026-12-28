@@ -28,6 +28,8 @@ pub struct Model {
     pub created_by: String,
     pub created_at: i64,
     pub updated_at: i64,
+    /// The private location the token is bound to; only a bound token leases a check holding refs.
+    pub location_id: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

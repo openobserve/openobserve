@@ -73,11 +73,6 @@ describe("StreamSelection - rendering", () => {
     vi.clearAllMocks();
   });
 
-  it("mounts without errors", async () => {
-    wrapper = await mountComp();
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("renders data-test='add-pipeline-section-title'", async () => {
     wrapper = await mountComp();
     expect(wrapper.find('[data-test="add-pipeline-section-title"]').exists()).toBe(true);

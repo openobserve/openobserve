@@ -318,10 +318,10 @@ pub async fn searchable_records(
     records: &[ServiceMetadata],
 ) -> Result<Vec<ServiceMetadata>, AuthzUnavailable> {
     let (org, user_id) = (org.to_string(), user_id.to_string());
-    readable_records(records, move |stream_type, stream| {
+    crate::security::with_security_reads(readable_records(records, move |stream_type, stream| {
         let (org, user_id) = (org.clone(), user_id.clone());
         async move { may_search(&org, &user_id, stream_type, &stream).await }
-    })
+    }))
     .await
 }
 
@@ -484,14 +484,17 @@ async fn searchable_queries(
     queries: Vec<StreamQuery>,
 ) -> Result<Vec<StreamQuery>, AuthzUnavailable> {
     let checked: Vec<Result<Option<StreamQuery>, AuthzUnavailable>> =
-        futures::stream::iter(queries)
-            .map(|query| async move {
-                let allowed = may_search(org, user_id, query.stream_type, &query.stream).await?;
-                Ok(allowed.then_some(query))
-            })
-            .buffered(MAX_SEARCH_STREAMS)
-            .collect()
-            .await;
+        crate::security::with_security_reads(
+            futures::stream::iter(queries)
+                .map(|query| async move {
+                    let allowed =
+                        may_search(org, user_id, query.stream_type, &query.stream).await?;
+                    Ok(allowed.then_some(query))
+                })
+                .buffered(MAX_SEARCH_STREAMS)
+                .collect(),
+        )
+        .await;
     let checked = checked.into_iter().collect::<Result<Vec<_>, _>>()?;
     Ok(checked.into_iter().flatten().collect())
 }

@@ -328,7 +328,7 @@ jobs:
         # formatted, so this adds nothing to the diff.
         #
         # `--ignore-scripts` because prettier and its plugins are pure JS: none of
-        # the package install hooks (cypress, esbuild, @parcel/watcher) are needed
+        # the package install hooks (esbuild, @parcel/watcher) are needed
         # to format JSON, and skipping them keeps this step from running yet more
         # third-party code fetched on behalf of the PR.
         run: |

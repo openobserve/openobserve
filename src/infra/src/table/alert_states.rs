@@ -1808,7 +1808,6 @@ mod tests {
             align_time: Set(false),
             dedup_enabled: Set(false),
             creates_incident: Set(false),
-            workflows: Set(serde_json::json!([])),
             pending_period_sec: Set(0),
             ..Default::default()
         }
@@ -1982,13 +1981,6 @@ mod tests {
 
     #[tokio::test]
     async fn an_unack_opens_a_silence_window_only_on_its_own_firing_and_never_shortens_one() {
-        let db = db().await;
-        let mut update = update_at("host=web-1", 1_000);
-        if let Some(state) = update.state.as_mut() {
-            state.firing_started_at = Some(1_000);
-            state.silenced_until = Some(1_500);
-        }
-        persist_with(&db, &update, None).await.unwrap();
         async fn silence(db: &sea_orm::DatabaseConnection) -> Option<i64> {
             get_with(db, "alert-1", "host=web-1")
                 .await
@@ -1996,6 +1988,14 @@ mod tests {
                 .unwrap()
                 .silenced_until
         }
+
+        let db = db().await;
+        let mut update = update_at("host=web-1", 1_000);
+        if let Some(state) = update.state.as_mut() {
+            state.firing_started_at = Some(1_000);
+            state.silenced_until = Some(1_500);
+        }
+        persist_with(&db, &update, None).await.unwrap();
 
         assert!(
             !set_silence_after_unack_with(&db, "alert-1", "host=web-1", 999, 9_000)

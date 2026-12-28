@@ -18,10 +18,7 @@
 // without mounting anything.
 
 import type {
-  AlertPriorityValue,
   Channel,
-  DeliveryRecord,
-  DeliveryStatus,
   EscalationProgress,
   EscalationTarget,
   L0Policy,
@@ -58,7 +55,6 @@ import {
   MICROS_PER_WEEK,
 } from "@/ts/interfaces/oncall";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
-import type { RowRailTone } from "@/lib/core/Table/OTable.types";
 import type { I18nKey, I18nText, TranslateFn } from "@/types/i18n";
 import { raw } from "@/types/i18n";
 import { localeFileMap } from "@/locales";
@@ -128,21 +124,6 @@ export function rotationMembers(rotation: Rotation): string[] {
   return out;
 }
 
-/**
- * A stable colour index per person.
- *
- * Derived from the email rather than from position, so somebody keeps their
- * colour when the rotation is reordered or the window scrolls — a band that
- * changes colour as you page through the calendar is unreadable.
- */
-export function colorIndexFor(email: string, buckets = 8): number {
-  let hash = 0;
-  for (let i = 0; i < email.length; i++) {
-    hash = (hash * 31 + email.charCodeAt(i)) | 0;
-  }
-  return Math.abs(hash) % buckets;
-}
-
 // `phraseKey` is the whole "Every …" phrase: a split "every" + unit cannot agree in other languages.
 export const SHIFT_PRESETS = [
   { micros: 8 * MICROS_PER_HOUR, labelKey: "oncall.shift8h", phraseKey: "oncall.handoverEvery8h" },
@@ -183,52 +164,6 @@ export function priorityTagVariant(priority: number): BadgeVariant {
       return "amber-soft";
     case 4:
       return "blue-soft";
-    default:
-      return "default-soft";
-  }
-}
-
-/**
- * Priority → the `OTable` row-rail tone.
- *
- * The rail is a token (`--color-priority-p*`), not a colour string: the chip and
- * the rail for the same priority are then provably the same colour, and the ramp
- * is editable in one place. Anything outside 1–5 rails as neutral rather than
- * guessing a severity.
- */
-export const PRIORITY_TONE: Record<AlertPriorityValue, RowRailTone> = {
-  1: "p1",
-  2: "p2",
-  3: "p3",
-  4: "p4",
-  5: "p5",
-};
-
-export function priorityTone(priority: number): RowRailTone {
-  return PRIORITY_TONE[priority as AlertPriorityValue] ?? "neutral";
-}
-
-/** Whether a channel reaches a locked, silenced phone: texts, calls and the mobile app do; email and webhook land in apps a night-mode phone does not ring for. */
-export const CHANNEL_WAKES: Record<Channel, boolean> = {
-  email: false,
-  slack: false,
-  push: true,
-  sms: true,
-  voice: true,
-  webhook: false,
-  unknown: false,
-};
-
-export function stateTagVariant(state: ResponseState): BadgeVariant {
-  switch (state) {
-    case "triggered":
-      return "error-soft";
-    case "triaged":
-      return "amber-soft";
-    case "acknowledged":
-      return "blue-soft";
-    case "resolved":
-      return "success-soft";
     default:
       return "default-soft";
   }
@@ -510,24 +445,6 @@ export function speakTarget(
 }
 
 /**
- * The same substitution inside a sentence the engine wrote.
- *
- * `config-risks` quotes the term in backticks, which renders as an identifier
- * the reader is expected to already know. Unquoting it and saying it the way
- * the rest of the product does is the difference between a finding and a
- * riddle.
- */
-export function speakTargetsInSentence(
-  sentence: string,
-  t: (k: I18nKey, params?: Record<string, unknown>) => string,
-): string {
-  return sentence.replace(/`([^`]+)`/g, (whole, term: string) => {
-    const said = speakTarget(term, t);
-    return said === term ? whole : said;
-  });
-}
-
-/**
  * A page-cannot-land reason, short enough to be a badge.
  *
  * `reachability.rs` writes one finished sentence per cause, and a sentence on a
@@ -637,20 +554,6 @@ export function stepsNamingRotation(
 }
 
 /**
- * Whether a page would reach anybody at all.
- *
- * The only coverage question left. There used to be six slots to leave empty,
- * so a correctly configured team warned about four of them forever.
- *
- * True when **any** rotation is staffed: a team whose secondary has a gap is
- * still reachable, and reporting it as unstaffed would cry wolf on every
- * restricted rotation outside its hours.
- */
-export function isStaffed(rotations: Rotation[], atMicros: number, timezone: string): boolean {
-  return rotations.some((rotation) => resolveHolder(rotation, atMicros, timezone).member !== null);
-}
-
-/**
  * Normalise a dimension value the way the server does.
  *
  * `SemanticLookup::extract_dimensions` lowercases and trims every value it
@@ -716,9 +619,6 @@ export function phoneWithoutEmail(rung: PriorityRung): boolean {
     PERSONAL_NEEDING_EMAIL.some((c) => channels.includes(c))
   );
 }
-
-/** Priorities in the order the policy editor shows them. */
-export const PRIORITY_ORDER: AlertPriorityValue[] = [1, 2, 3, 4, 5];
 
 /**
  * The L0 block every auto-created policy ships with — mirrors
@@ -882,19 +782,6 @@ export function isShiftRuleValid(rule: ShiftRule): boolean {
 }
 
 /**
- * Whether a rotation is usable at all. Ports `Rotation::validate`.
- *
- * A rotation with no shift rules is the one state that looks configured on a
- * calendar and pages nobody, so it is invalid rather than merely empty.
- */
-export function isRotationValid(rotation: Rotation): boolean {
-  if (!rotation.id?.trim()) return false;
-  if (!rotation.name?.trim()) return false;
-  if (!rotation.shift_rules?.length) return false;
-  return rotation.shift_rules.every(isShiftRuleValid);
-}
-
-/**
  * The shift rule in force inside one rotation at `atMicros`. Ports
  * `winning_rule`.
  *
@@ -950,33 +837,6 @@ export function resolveHolder(
   const rule = winningRule(rotation, atMicros, timezone);
   if (!rule) return { member: null, rule: null };
   return { member: memberAt(rule, atMicros, timezone), rule };
-}
-
-/**
- * Every rotation's holder at `atMicros`, in the shape `GET .../on-call` returns.
- *
- * **A rotation that resolves to nobody is omitted**, exactly as the endpoint
- * omits it. Prefer the endpoint where one is available; this exists so a form
- * can preview a schedule it has not saved yet.
- */
-export function resolvePositions(
-  rotations: readonly Rotation[],
-  atMicros: number,
-  timezone: string,
-): OnCallPosition[] {
-  const out: OnCallPosition[] = [];
-  for (const rotation of rotations ?? []) {
-    const { member, rule } = resolveHolder(rotation, atMicros, timezone);
-    if (!member || !rule) continue;
-    out.push({
-      rotation_id: rotation.id,
-      rotation_name: rotation.name,
-      rule: rule.name,
-      user_email: member,
-      next_user_email: resolveNextHolder(rotation, atMicros, timezone),
-    });
-  }
-  return out;
 }
 
 /**
@@ -1678,19 +1538,6 @@ function windowWords(window: TimeWindow, t: TranslateFn): string {
   if (start === 0 && end === MINUTES_PER_DAY) return t("oncall.ruleHoursDaysAllDay", { days });
   const key = end < start ? "oncall.ruleHoursWindowNextDay" : "oncall.restrictionWindow";
   return t(key, { days, from: formatMinuteOfDay(start), to: formatMinuteOfDay(end) });
-}
-
-/**
- * A ledger row's outcome.
- *
- * `delivered: false` is a RECORDED failure — the honest answer to "did the page
- * reach them" — and is not the same as the field being absent, which only means
- * the transport never reported either way.
- */
-export function deliveryStatus(record: Pick<DeliveryRecord, "delivered">): DeliveryStatus {
-  if (record.delivered === true) return "delivered";
-  if (record.delivered === false) return "failed";
-  return "sent";
 }
 
 /**

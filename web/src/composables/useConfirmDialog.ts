@@ -14,6 +14,8 @@ export interface ConfirmDialogOptions {
   /** A bulleted list under `message`, which then reads left-aligned with it. */
   lines?: I18nText[];
   linesDataTest?: string;
+  /** Paragraphs of a warning banner under the message, as ConfirmDialog's `warningMessage`. */
+  warning?: I18nText[];
   confirmLabel?: I18nText;
   cancelLabel?: I18nText;
   persistent?: boolean;

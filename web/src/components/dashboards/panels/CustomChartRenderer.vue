@@ -17,6 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <!-- eslint-disable vue/v-on-event-hyphenation -->
 <!-- eslint-disable vue/attribute-hyphenation -->
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- crosshair hover tracking; the panel menu's Data view shows the values from the keyboard -->
   <div
     class="h-full w-full"
     :class="{ 'chart-canvas-pixelated': fractionalPixelRatio }"

@@ -15,6 +15,7 @@ import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
+import SecretValueFormInput from "@/components/secrets/SecretValueFormInput.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useMutation } from "@tanstack/vue-query";
 import { replaceRemoteTaskAuthMutation } from "@/services/llm-experiments.queries";
@@ -117,27 +118,27 @@ function onUpdateOpen(value: boolean) {
           autocomplete="off"
           data-test="ai-remote-task-credentials-username"
         />
-        <OFormInput
+        <SecretValueFormInput
           name="password"
-          type="password"
           revealable
           :label="t('aiObservability.remoteTasks.form.passwordLabel')"
           size="sm"
           required
           autocomplete="new-password"
+          refuses-refs
           data-test="ai-remote-task-credentials-password"
         />
       </template>
-      <OFormInput
+      <SecretValueFormInput
         v-else
         name="token"
-        type="password"
         revealable
         :label="t('aiObservability.remoteTasks.form.tokenLabel')"
         :placeholder="t('aiObservability.remoteTasks.form.tokenPlaceholder')"
         size="sm"
         required
         autocomplete="new-password"
+        refuses-refs
         data-test="ai-remote-task-credentials-token"
       />
     </OForm>

@@ -14,6 +14,7 @@ import ProviderFormPage from "./ProviderFormPage.vue";
 import onlineEvalsService from "@/services/online-evals.service";
 import analytics from "@/services/product_analytics";
 import i18n from "@/locales";
+import SecretPicker from "@/components/secrets/SecretPicker.vue";
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 vi.mock("@/services/online-evals.service", async (importOriginal) => {
@@ -284,5 +285,31 @@ describe("ProviderFormPage", () => {
         );
       });
     });
+  });
+});
+
+describe("ProviderFormPage secret refs", () => {
+  let wrapper: any;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (onlineEvalsService.providers.create as any).mockResolvedValue({});
+  });
+  afterEach(() => wrapper?.unmount());
+
+  it("saves a picked API key as a reference checked against the endpoint", async () => {
+    wrapper = createWrapper();
+    setField(wrapper, "name", "Prod OpenAI");
+    setField(wrapper, "defaultModel", "gpt-4o-mini");
+    setField(wrapper, "endpoint", "https://api.openai.com/v1");
+    await flushPromises();
+    const p = wrapper.findComponent(SecretPicker);
+    expect(p.props("dataTest")).toBe("provider-form-api-key-input-picker");
+    expect(p.props("destinationUrl")).toBe("https://api.openai.com/v1");
+    p.vm.$emit("pick", "OPENAI_KEY");
+    await submit(wrapper);
+    expect(onlineEvalsService.providers.create).toHaveBeenCalledWith(
+      "test-org",
+      expect.objectContaining({ authConfig: { api_key: "{{secrets.OPENAI_KEY}}" } }),
+    );
   });
 });

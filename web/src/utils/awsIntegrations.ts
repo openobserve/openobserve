@@ -465,20 +465,3 @@ export const generateCloudFormationURL = (
 
   return `https://console.aws.amazon.com/cloudformation/home?region=${region}#/stacks/create/review?${params.toString()}`;
 };
-
-/**
- * Generate dashboard URL for the current environment
- */
-export const generateDashboardURL = (
-  integration: AWSIntegration,
-  organizationId: string,
-  baseURL: string,
-): string => {
-  if (!integration.hasDashboard || integration.comingSoon) {
-    return "";
-  }
-
-  // For now, just go to dashboards page
-  // In the future, can link to specific dashboard when dashboardFolderId is used
-  return `${baseURL}/web/dashboards?org_identifier=${organizationId}`;
-};

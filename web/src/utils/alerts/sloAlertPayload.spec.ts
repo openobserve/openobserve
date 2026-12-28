@@ -44,7 +44,6 @@ const form = (overrides: Record<string, any> = {}) => ({
   frequencyMinutes: 10,
   silenceMinutes: 30,
   destinations: ["dest1"],
-  workflows: [],
   condition: condition(),
   ...overrides,
 });
@@ -129,16 +128,6 @@ describe("buildSloAlertPayload", () => {
     );
     expect(p.name).toBe("checkout-fast-burn");
     expect(p.description).toBe("pages the on-call");
-  });
-
-  // Enterprise accepts a workflow INSTEAD of a destination
-  // (`destinations.is_empty() && workflows.is_empty()` is what it rejects), so
-  // a workflow-only alert must build rather than being blocked by a
-  // destinations-only assumption.
-  it("supports a workflow-only alert", () => {
-    const p = buildSloAlertPayload(form({ destinations: [], workflows: ["wf-1"] }), { slo });
-    expect(p.workflows).toEqual(["wf-1"]);
-    expect(p.destinations).toEqual([]);
   });
 
   // Inert for this family — nothing reads it once `query_type == slo` — but it

@@ -19,6 +19,8 @@ import { defineComponent, nextTick } from "vue";
 import AddAkeylessType from "./AddAkeylessType.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import i18n from "@/locales";
+import store from "@/test/unit/helpers/store";
+import SecretPicker from "@/components/secrets/SecretPicker.vue";
 import {
   makeAddCipherKeySchema,
   addCipherKeyDefaults,
@@ -65,7 +67,7 @@ const Harness = defineComponent({
 const mountIn = (defaults: AddCipherKeyForm, isUpdate = false) =>
   mount(Harness, {
     props: { defaults, isUpdate },
-    global: { plugins: [i18n] },
+    global: { plugins: [i18n, store] },
   });
 
 describe("AddAkeylessType.vue", () => {
@@ -152,5 +154,32 @@ describe("AddAkeylessType.vue", () => {
       await form().handleSubmit();
       expect(form().state.isValid).toBe(true);
     });
+  });
+});
+
+describe("AddAkeylessType secret refs", () => {
+  let wrapper: any;
+  const form = () => wrapper.findComponent({ name: "OForm" }).vm.form;
+  const picker = (testId: string) =>
+    wrapper
+      .findAllComponents(SecretPicker)
+      .find((p: any) => p.props("dataTest") === `${testId}-picker`);
+
+  afterEach(() => wrapper?.unmount());
+
+  it("saves a picked access key as a reference checked against the base URL", async () => {
+    wrapper = mountIn(akeylessDefaults());
+    const p = picker("add-cipher-key-akeyless-access-key-input");
+    expect(p?.props("destinationUrl")).toBe("https://api.akeyless.io");
+    p.vm.$emit("pick", "AKEYLESS_KEY");
+    await nextTick();
+    expect(form().state.values.key.store.akeyless.auth.access_key).toBe("{{secrets.AKEYLESS_KEY}}");
+  });
+
+  it("saves a picked LDAP password as a reference", async () => {
+    wrapper = mountIn(akeylessDefaults((v) => (v.key.store.akeyless.auth.type = "ldap")));
+    picker("add-cipher-key-akeyless-ldap-password-input").vm.$emit("pick", "LDAP_PW");
+    await nextTick();
+    expect(form().state.values.key.store.akeyless.auth.ldap.password).toBe("{{secrets.LDAP_PW}}");
   });
 });

@@ -46,9 +46,11 @@ test.describe("Drill down kept fields and empty states (#16952)", () => {
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
-    await navigateToBase(page);
     tr = new TracesRegressionPage(page);
     pm = new PageManager(page);
+    // Alpha has auto-run on, and a run already started by a time change turns the Run click into Cancel.
+    await pm.logsPage.setAutoRunBeforeLoad(false);
+    await navigateToBase(page);
   });
 
   test(
@@ -201,9 +203,11 @@ test.describe("Drill down after a brush on its strip (#16987)", () => {
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
-    await navigateToBase(page);
     tr = new TracesRegressionPage(page);
     pm = new PageManager(page);
+    // Alpha has auto-run on, and a run already started by a time change turns the Run click into Cancel.
+    await pm.logsPage.setAutoRunBeforeLoad(false);
+    await navigateToBase(page);
   });
 
   test(

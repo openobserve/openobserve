@@ -649,7 +649,6 @@ export default defineComponent({
 
     return {
       t,
-      store,
       filterQuery,
       pageSize,
       currentPage,

@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <OBanner
     :variant="running ? 'info' : 'default'"
-    class="mx-4 mt-3 shrink-0"
+    class="mx-page-edge mt-3 shrink-0"
     data-test="telemetry-advisor-not-analysed"
   >
     <div class="flex flex-col gap-1">

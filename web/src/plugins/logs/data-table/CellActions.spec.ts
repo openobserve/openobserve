@@ -130,11 +130,6 @@ describe("CellActions", () => {
 
   // ── Component Initialization ─────────────────────────────────────────────────
   describe("Component Initialization", () => {
-    it("mounts successfully", () => {
-      const wrapper = mountComponent();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders the actions container", () => {
       const wrapper = mountComponent();
       expect(wrapper.find(".field_overlay").exists()).toBe(true);
