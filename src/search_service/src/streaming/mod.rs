@@ -110,9 +110,12 @@ impl<'a> PartitionedSearch<'a> {
         let (trace_id, req) = (&input.trace_id, &input.req);
 
         let window = (req.query.start_time, req.query.end_time);
-        let res = self.search(trace_id, req, None).await?;
-        self.usage.add(window, &res);
+        let mut res = self.search(trace_id, req, None).await?;
+        if let Some(cap) = self.row_cap {
+            apply_row_cap(&mut res, cap, 0);
+        }
 
+        self.usage.add(window, &res);
         self.send_chunk(res, window).await?;
         Ok(())
     }
@@ -276,10 +279,11 @@ impl<'a> PartitionedSearch<'a> {
             self.pagination.take(res);
         }
 
-        // A streaming aggs chunk is replaced by the next, so only the last one is capped, else it
-        // reads partial.
-        if let Some(cap) = self.row_cap.filter(|_| !streaming_aggs || last) {
-            apply_row_cap(res, cap, before);
+        match self.row_cap {
+            // The next chunk replaces this one, so only the last one reports the cut.
+            Some(cap) if streaming_aggs && !last => res.hits.truncate(cap),
+            Some(cap) => apply_row_cap(res, cap, before),
+            None => {}
         }
     }
 
@@ -609,7 +613,7 @@ mod tests {
     }
 
     #[test]
-    fn the_row_cap_spans_partitions_and_cuts_only_the_last_streaming_aggs_chunk() {
+    fn the_row_cap_spans_partitions_and_only_the_last_streaming_aggs_chunk_reports_it() {
         let mut req = Request::default();
         req.query.size = 3;
         let input = SearchInput::new("t", "org", StreamType::Logs, req);
@@ -636,10 +640,10 @@ mod tests {
         let state = StreamingAggsState::new("s".into(), String::new(), None, false);
         run.pagination = Pagination::new(&input.req);
         run.plan = PartitionPlan::Aggregate(StreamingAggsRun::new(state, Vec::new(), false));
-        for (last, kept) in [(false, 3), (true, 2)] {
+        for last in [false, true] {
             let mut res = rows(3);
             run.cut_to_page(&mut res, last);
-            assert_eq!((res.hits.len(), res.is_partial), (kept, last));
+            assert_eq!((res.hits.len(), res.is_partial), (2, last));
         }
     }
 

@@ -99,6 +99,28 @@ pub type CaseNote<'a> = dyn FnOnce(
     + Send
     + 'a;
 
+/// Where a [`firings_to_heal`] page ended: the incident's last alert, its id, and the firing (alert
+/// id, fired at) it stopped after when the incident may hold more.
+pub type HealCursor = (i64, String, Option<(String, i64)>);
+
+/// Which incidents [`firings_to_heal`] pages over.
+#[derive(Clone, Copy, Debug)]
+pub enum HealScope {
+    Open,
+    /// Resolved ones whose last alert is at or after this time.
+    ResolvedSince(i64),
+}
+
+/// A firing whose stream may be sending again.
+#[derive(Clone, Debug, sea_orm::FromQueryResult)]
+pub struct HealFiring {
+    pub org_id: String,
+    pub incident_id: String,
+    pub alert_id: String,
+    pub alert_fired_at: i64,
+    pub resolved_at: Option<i64>,
+}
+
 /// Which incidents a stale sweep may resolve.
 #[derive(Clone, Copy)]
 pub enum StaleScope<'a> {
@@ -4051,6 +4073,132 @@ pub async fn remove_member(
         moved_to,
         pair,
     }))
+}
+
+/// At most `limit` `alert_kind` firings to heal, from at most `limit` of `scope`'s incidents:
+/// unresolved ones, and resolved ones of open, unowned incidents no unresolved firing keeps open.
+pub async fn firings_to_heal(
+    alert_kind: &str,
+    scope: HealScope,
+    after: Option<HealCursor>,
+    limit: u64,
+) -> Result<(Vec<HealFiring>, Option<HealCursor>), errors::Error> {
+    use alert_incident_alerts::Column as L;
+    use alert_incidents::Column as I;
+    use sea_orm::{Condition, sea_query::Alias};
+
+    let page = heal_page(scope, after.as_ref(), limit).await?;
+    if page.is_empty() {
+        return Ok((Vec::new(), None));
+    }
+    let handled = after.and_then(|(_, id, firing)| firing.map(|(alert, at)| (id, alert, at)));
+    let unhandled = Condition::all().add_option(handled.map(|(id, alert, at)| {
+        let tied = Condition::all()
+            .add(L::AlertId.eq(alert.as_str()))
+            .add(L::AlertFiredAt.gt(at));
+        Condition::any()
+            .add(L::IncidentId.ne(id))
+            .add(L::AlertId.gt(alert))
+            .add(tied)
+    }));
+
+    let ids = || page.iter().map(|(_, id)| id.as_str());
+    let pending = Alias::new("pending");
+    let still_open = Query::select()
+        .expr(Expr::val(1))
+        .from_as(alert_incident_alerts::Entity, pending.clone())
+        .and_where(
+            Expr::col((pending.clone(), L::IncidentId)).equals((alert_incidents::Entity, I::Id)),
+        )
+        .and_where(Expr::col((pending, L::ResolvedAt)).is_null())
+        .to_owned();
+    let left_open = Condition::all()
+        .add(L::ResolvedAt.is_not_null())
+        .add(I::Status.eq("open"))
+        .add(I::AcknowledgedBy.is_null())
+        .add(I::AssignedTo.is_null())
+        .add(I::SecurityCase.eq(false))
+        .add(Expr::exists(still_open).not());
+    let firings: Vec<HealFiring> = alert_incident_alerts::Entity::find()
+        .select_only()
+        .column(I::OrgId)
+        .column(L::IncidentId)
+        .column(L::AlertId)
+        .column(L::AlertFiredAt)
+        .column(L::ResolvedAt)
+        .join(
+            JoinType::InnerJoin,
+            alert_incident_alerts::Relation::Incident.def(),
+        )
+        // On both sides: PostgreSQL carries no IN list across a join, and would scan the other
+        // table.
+        .filter(L::IncidentId.is_in(ids()))
+        .filter(I::Id.is_in(ids()))
+        .filter(L::AlertKind.eq(alert_kind))
+        .filter(Condition::any().add(L::ResolvedAt.is_null()).add(left_open))
+        .filter(unhandled)
+        .order_by_asc(I::LastAlertAt)
+        .order_by_asc(L::IncidentId)
+        .order_by_asc(L::AlertId)
+        .order_by_asc(L::AlertFiredAt)
+        .limit(limit)
+        .into_model()
+        .all(get_orm_client_ro().await)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    let full = |len: usize| len as u64 == limit;
+    let next = match firings.last().filter(|_| full(firings.len())) {
+        Some(f) => page
+            .into_iter()
+            .find(|(_, id)| *id == f.incident_id)
+            .map(|(at, id)| (at, id, Some((f.alert_id.clone(), f.alert_fired_at)))),
+        None if full(page.len()) => page.into_iter().last().map(|(at, id)| (at, id, None)),
+        None => None,
+    };
+    Ok((firings, next))
+}
+
+/// The last alert and id of one page of `scope`'s incidents, read off the `last_alert_at` indexes.
+async fn heal_page(
+    scope: HealScope,
+    after: Option<&HealCursor>,
+    limit: u64,
+) -> Result<Vec<(i64, String)>, errors::Error> {
+    use alert_incidents::Column as I;
+    use sea_orm::Condition;
+
+    // Inlined, not bound: PostgreSQL's generic plan cannot match a bind to the partial index.
+    let resolved = SimpleExpr::Constant("resolved".into());
+    let status = Expr::col((alert_incidents::Entity, I::Status));
+    let mut page = alert_incidents::Entity::find()
+        .select_only()
+        .column(I::LastAlertAt)
+        .column(I::Id)
+        .filter(match scope {
+            HealScope::Open => Condition::all().add(status.ne(resolved)),
+            HealScope::ResolvedSince(since) => Condition::all()
+                .add(status.eq(resolved))
+                .add(I::LastAlertAt.gte(since)),
+        });
+    if let Some((at, id, firing)) = after {
+        let id = id.as_str();
+        let rest = if firing.is_some() {
+            I::Id.gte(id)
+        } else {
+            I::Id.gt(id)
+        };
+        let tied = Condition::all().add(I::LastAlertAt.eq(*at)).add(rest);
+        page = page
+            .filter(I::LastAlertAt.gte(*at))
+            .filter(Condition::any().add(I::LastAlertAt.gt(*at)).add(tied));
+    }
+    page.order_by_asc(I::LastAlertAt)
+        .order_by_asc(I::Id)
+        .limit(limit)
+        .into_tuple()
+        .all(get_orm_client_ro().await)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
 /// Opens the moved alert's own incident, as `id` when another region named it, resolved when no
