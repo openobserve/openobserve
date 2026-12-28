@@ -4,6 +4,7 @@ const fetch = require('node-fetch');
 const testLogger = require('../playwright-tests/utils/test-logger.js');
 const { getAuthHeaders, getOrgIdentifier, getUserEmail, isCloudEnvironment } = require('../playwright-tests/utils/cloud-auth.js');
 const { ingestBase } = require('../playwright-tests/utils/ingest-url.js');
+const { ingestWithRetry, INGEST_OUTAGE_BUDGET_MS } = require('../playwright-tests/utils/ingest-retry.js');
 
 // node-fetch v2 keep-alive pooling + gzip decompression is the root cause of
 // "Premature close" / ECONNRESET flakiness in CI.
@@ -291,11 +292,15 @@ class APICleanup {
     async seedAlertsInFolder(folderId, count, prefix, { enabledCount = 0, sink = {} } = {}) {
         const streamName = `${prefix}_stream`;
         Object.assign(sink, { streamName, templateName: `${prefix}_tmpl`, destinationName: `${prefix}_dest` });
-        await this._fetch(`${ingestBase(this.baseUrl)}/api/${this.org}/${streamName}/_json`, {
+        const ingestResponse = await ingestWithRetry(() => this._fetch(`${ingestBase(this.baseUrl)}/api/${this.org}/${streamName}/_json`, {
             method: 'POST',
             headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
             body: JSON.stringify([{ message: 'e2e pagination seed row' }])
-        });
+        }), { label: 'seedAlertsInFolder ingest', deadline: Date.now() + INGEST_OUTAGE_BUDGET_MS });
+        if (!ingestResponse.ok) {
+            const body = await ingestResponse.text().catch(() => '');
+            throw new Error(`seedAlertsInFolder: seed ingest into ${streamName} failed with HTTP ${ingestResponse.status} — ${body.slice(0, 200)}`);
+        }
         await this.waitForStreamSchema(streamName);
 
         // Seed alerts deliver somewhere, so they get a destination.
@@ -3586,20 +3591,22 @@ class APICleanup {
 
         let successCount = 0;
         let failCount = 0;
+        // One retry budget for the whole batch, so an ingest outage cannot stack a full budget per record.
+        const deadline = Date.now() + INGEST_OUTAGE_BUDGET_MS;
 
         // Send records one by one to ensure each is treated as unique
         for (let i = 0; i < data.length; i++) {
             const record = data[i];
 
             try {
-                const response = await this._fetch(`${ingestBase(process.env.INGESTION_URL)}/api/${this.org}/${streamName}/_json`, {
+                const response = await ingestWithRetry(() => this._fetch(`${ingestBase(process.env.INGESTION_URL)}/api/${this.org}/${streamName}/_json`, {
                     method: 'POST',
                     headers: {
                         'Authorization': this.authHeader,
                         'Content-Type': 'application/json'
                     },
                     body: JSON.stringify([record])  // Send as single-element array
-                });
+                }), { label: `ingestData ${streamName}`, deadline });
 
                 const responseData = await response.json();
 
