@@ -386,21 +386,6 @@ const useLogs = (t: TranslateFn) => {
     }
   };
 
-  const loadJobData = async () => {
-    try {
-      useLogsAutoRun().engine.resetScope("job");
-      resetFunctions();
-      await getStreamList();
-      await getFunctions();
-      await extractFields();
-      await getJobData();
-      refreshData();
-    } catch (e: any) {
-      searchObj.loading = false;
-      console.log("Error while loading logs data");
-    }
-  };
-
   const handleRunQuery = async (clear_cache = false) => {
     try {
       searchObj.meta.clearCache = clear_cache;
@@ -884,11 +869,9 @@ const useLogs = (t: TranslateFn) => {
     handleRunQuery,
     runGridSearch,
     resetRunStateForReapply,
-    armRefreshInterval,
     reorderSelectedFields,
     getFilterExpressionByFieldType,
     extractValueQuery,
-    loadJobData,
     enableRefreshInterval,
     routeToSearchSchedule,
     processPostPaginationData,

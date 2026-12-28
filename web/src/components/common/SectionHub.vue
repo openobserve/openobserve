@@ -49,7 +49,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <h2 v-if="group.label" class="text-text-heading mb-3 text-sm! font-semibold!">
           {{ group.label }}
         </h2>
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div
+          class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:@max-4xl/page:grid-cols-2"
+        >
           <template v-for="item in group.items" :key="item.key">
             <button
               type="button"

@@ -17,11 +17,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="logs-search-bar-component" id="searchBarComponent">
     <div
-      class="solid border-border-default lg:h-toolbar-row m-0! flex w-full items-center! overflow-hidden border-b p-1.5! max-md:flex-wrap max-md:gap-y-1 max-md:overflow-visible"
+      class="solid border-border-default lg:h-toolbar-row m-0! flex w-full items-center! overflow-hidden border-b p-1.5! max-md:flex-wrap max-md:gap-x-1 max-md:gap-y-1 max-md:overflow-visible"
     >
+      <!-- On phones the menu button joins this first row, so the date and run controls fit the second. -->
       <div
         ref="toolbarLeftRef"
-        class="flex min-w-0 flex-1 flex-nowrap items-center gap-2 max-md:w-full max-md:flex-none"
+        class="flex min-w-0 flex-1 flex-nowrap items-center gap-2 max-md:min-w-[calc(100%-2.5rem)]"
       >
         <!-- Collapsible region — clips its overflow so the More button (a
              shrink-0 sibling below) always stays visible. Pinned items hide via
@@ -564,10 +565,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </ODropdown>
       </div>
 
-      <div
-        ref="toolbarRightRef"
-        class="flex flex-shrink-0 items-center gap-2 max-md:w-full max-md:justify-end"
-      >
+      <div ref="toolbarRightRef" class="flex flex-shrink-0 items-center gap-2 max-md:contents">
         <OPageHeaderStatus />
         <template v-if="searchObj.meta.showTransformEditor && !shouldMoveShareToMenu">
           <FunctionSelector
@@ -590,7 +588,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <template #trigger>
             <OButton
               data-test="logs-search-bar-more-options-btn"
-              class="download-logs-btn hover:bg-interactive-hover-bg! order-4"
+              class="download-logs-btn hover:bg-interactive-hover-bg! order-4 max-md:order-none"
               variant="outline"
               size="icon-md"
             >
@@ -900,7 +898,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @on:date-change="updateDateTime"
             @on:timezone-change="updateTimezone"
             :disable="disable || noStreamsInOrg"
-            class="h-8.5!"
+            class="h-8.5! max-md:[&_.date-time-label]:hidden"
+            :class="tightToolbar ? '[&_.date-time-label]:hidden' : ''"
           />
           <OTooltip v-if="noDataReason" :content="noDataReason" />
         </div>
@@ -1262,7 +1261,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </ODropdown>
               <!-- Compact Auto Refresh Button -->
               <AutoRefreshInterval
-                class="ms-2"
+                class="ms-2 max-md:ms-1"
                 v-model="searchObj.meta.refreshInterval"
                 :trigger="true"
                 :is-compact="true"
@@ -1311,6 +1310,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           separator-class="w-px! bg-card-glass-border"
         >
           <template #before>
+            <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only listens to keys bubbling from the controls inside, which hold the focus -->
             <div
               ref="queryEditorBoxRef"
               class="relative flex h-full flex-col overflow-hidden"
@@ -1847,6 +1847,7 @@ import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
 import useBreakpoint from "@/composables/useBreakpoint";
+import { useMainWidth } from "@/composables/useMainWidth";
 import DateTime from "@/components/DateTime.vue";
 import ShareButton from "@/components/common/ShareButton.vue";
 import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
@@ -1927,7 +1928,6 @@ import { useQueryPlaceholder } from "@/components/logs/useQueryPlaceholder";
 import FunctionSelector from "./FunctionSelector.vue";
 import useSearchWebSocket from "@/composables/useSearchWebSocket";
 import useNotifications from "@/composables/useNotifications";
-import histogram_svg from "../../assets/images/common/histogram_image.svg";
 import { allSelectionFieldsHaveAlias } from "@/utils/query/visualizationUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { isExplainQuery } from "@/utils/query/sqlUtils";
@@ -1953,7 +1953,7 @@ import {
 } from "@/composables/useLogs/logsVisualization";
 
 import useSearchBar from "@/composables/useLogs/useSearchBar";
-import usePatterns, { patternsState } from "@/composables/useLogs/usePatterns";
+import { patternsState } from "@/composables/useLogs/usePatterns";
 import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import { writeLogsUrl } from "@/composables/useLogs/useLogsUrl";
 import { LOGS_ONLY_VIEWS } from "@/composables/useLogs/logsViewToggle";
@@ -2098,16 +2098,6 @@ export default defineComponent({
       if (this.searchObj.loading == false) {
         // this.searchObj.runQuery = true;
         this.$emit("searchdata");
-      }
-    },
-    createNewValue(inputValue, doneFn) {
-      // Call the doneFn with the new value
-      doneFn(inputValue);
-    },
-    updateSelectedValue() {
-      // Update the selected value with the newly created value
-      if (this.functionModel && !this.functionOptions.includes(this.functionModel)) {
-        this.functionOptions.push(this.functionModel);
       }
     },
     handleDeleteSavedView(item: any) {
@@ -2255,7 +2245,6 @@ export default defineComponent({
         ? "enabled:bg-button-primary! enabled:text-button-primary-foreground!"
         : "bg-button-primary! text-button-primary-foreground!",
     );
-    const regionFilterRef = ref(null);
     const { resetStreamData, searchObj } = searchState();
     const { buildPatternsAlertPrefill } = usePatternActions();
     const { buildSearch } = useSearchStream(t);
@@ -2268,9 +2257,8 @@ export default defineComponent({
       generateURLQuery,
       checkTimestampAlias,
     } = logsUtils();
-    const { getSavedViews, setSelectedStreams, onStreamChange, cancelQuery } = useSearchBar(t);
+    const { getSavedViews, setSelectedStreams, onStreamChange } = useSearchBar(t);
     const { loadStreamLists, extractFields } = useStreamFields();
-    const { cancelPatterns } = usePatterns(t);
     const autoRun = useLogsAutoRun();
 
     const activeSurface = computed<PersistSurface>(() => {
@@ -2539,11 +2527,7 @@ export default defineComponent({
     const formData: any = ref(defaultValue());
     const functionOptions = ref(searchObj.data.transforms);
 
-    const { closeSocketWithError } = useSearchWebSocket();
-
-    const transformsExpandState = ref({
-      functions: false,
-    });
+    useSearchWebSocket();
 
     const functionModel: string = ref(null);
     const fnEditorRef: any = ref(null);
@@ -2628,7 +2612,6 @@ export default defineComponent({
     const confirmDialogVisible: boolean = ref(false);
     const confirmSavedViewDialogVisible: boolean = ref(false);
     const searchSchedulerJob = ref(false);
-    const autoSearchSchedulerJob = ref(false);
     const searchInspectDialog = ref(false);
     const searchInspectTraceId = ref("");
     let confirmCallback;
@@ -2645,7 +2628,6 @@ export default defineComponent({
     const {
       autoCompleteData,
       autoCompleteKeywords,
-      autoCompleteSuggestions,
       effectiveKeywords,
       effectiveSuggestions,
       getSuggestions,
@@ -2667,10 +2649,6 @@ export default defineComponent({
     );
     // The editor reads only whether a range is set and whether it was cut, so the clock need not refresh this.
     const valuesWindow = computed(currentValuesWindow);
-
-    const refreshTimeChange = (item) => {
-      searchObj.meta.refreshInterval = Number(item.value);
-    };
 
     // Mode flag (always "create" in the current flow — the update branch is
     // dead UI). Kept as a local ref AND seeded into the saved-view OForm so the
@@ -2696,33 +2674,9 @@ export default defineComponent({
     const deleteViewID = ref("");
     const deleteViewName = ref("");
     const savedViewDropdownModel = ref(false);
-    const moreOptionsDropdownModel = ref(false);
     const searchTerm = ref("");
 
-    const filteredFunctionOptions = computed(() => {
-      if (searchObj.data.transformType !== "function") return [];
-      if (!searchTerm.value) return functionOptions.value;
-      return functionOptions.value.filter((item) =>
-        item.name.toLowerCase().includes(searchTerm.value.toLowerCase()),
-      );
-    });
-
-    const filteredTransformOptions = computed(() => {
-      if (searchObj.data.transformType === "function") return filteredFunctionOptions.value;
-
-      return [];
-    });
-
     // const toggleHistogram = ref(false);
-
-    const toggleHistogram = computed({
-      get: () => {
-        return searchObj.meta.showHistogram;
-      },
-      set: (value) => {
-        searchObj.meta.showHistogram = value;
-      },
-    });
 
     // Track window width for responsive toolbar layout
     const windowWidth = ref(window.innerWidth);
@@ -2734,7 +2688,20 @@ export default defineComponent({
     const shouldMoveShareToMenu = computed(() => windowWidth.value <= 1100);
 
     // Responsive toolbar — width tracking via shared composable
-    const { toolbarLeftRef, toolbarRightRef, availableLeftWidth } = useToolbarResponsive();
+    const {
+      toolbarLeftRef,
+      toolbarRightRef,
+      availableLeftWidth: measuredLeftWidth,
+    } = useToolbarResponsive();
+    const { isMobile } = useBreakpoint();
+    // Under this width the date text pushes the view switch out of the toolbar.
+    const TIGHT_TOOLBAR_PX = 720;
+    const mainWidthPx = useMainWidth();
+    const tightToolbar = computed(
+      () => mainWidthPx.value > 0 && mainWidthPx.value < TIGHT_TOOLBAR_PX,
+    );
+    // On phones the right section spreads over both rows and measures 0, which is not free room for the left one.
+    const availableLeftWidth = computed(() => (isMobile.value ? 0 : measuredLeftWidth.value));
 
     // ── Pinned toolbar items ──────────────────────────────────────────────
     // Items pinned out of the "More" menu render as fixed-position toolbar
@@ -2905,10 +2872,6 @@ export default defineComponent({
 
     const vrlEditorNlpMode = ref(false); // Track VRL editor's AI mode
 
-    const transformTypes = computed(() => {
-      return [{ label: t("logs.searchBar.transformTypeFunction"), value: "function" }];
-    });
-
     const showFunctionEditor = computed(() => searchObj.meta.showTransformEditor);
 
     // Check if VRL editor should be disabled (in visualize mode with non-table chart)
@@ -2999,17 +2962,6 @@ export default defineComponent({
       fnEditorRef.value = null;
     });
 
-    const transformsLabel = computed(() => {
-      if (
-        searchObj.data.selectedTransform?.type === searchObj.data.transformType &&
-        searchObj.data.transformType
-      ) {
-        return searchObj.data.selectedTransform.name;
-      }
-
-      return searchObj.data.transformType === "function" ? "Function" : "Transform";
-    });
-
     // Set as soon as the stream is chosen, so a value lookup on the first keystroke is not left without one.
     const syncSuggestStreamContext = () => {
       autoCompleteData.value.org = store.state.selectedOrganization?.identifier ?? "";
@@ -3036,15 +2988,6 @@ export default defineComponent({
       syncSuggestStreamContext();
       getSuggestions();
     };
-
-    const transformIcon = computed(() => {
-      if (searchObj.data.transformType === "function")
-        return "img:" + getImageURL("images/common/function.svg");
-
-      if (!searchObj.data.transformType) return "img:" + getImageURL("images/common/transform.svg");
-
-      return undefined;
-    });
 
     const getColumnNames = (parsedSQL: any) => {
       const columnData = parsedSQL?.columns;
@@ -3112,10 +3055,6 @@ export default defineComponent({
         searchObj.meta.pendingUrlQueryRestore = false;
       }
 
-      // if (searchObj.meta.jobId != "") {
-      //   searchObj.meta.jobId = "";
-      //   getQueryData(false);
-      // }
       searchObj.data.editorValue = value;
       searchObj.data.query = value;
 
@@ -3758,16 +3697,6 @@ export default defineComponent({
       store.dispatch("setSavedFunctionDialog", true);
     };
 
-    const showConfirmDialog = (callback) => {
-      confirmDialogVisible.value = true;
-      confirmCallback = callback;
-    };
-
-    const showSavedViewConfirmDialog = (callback) => {
-      confirmSavedViewDialogVisible.value = true;
-      confirmCallback = callback;
-    };
-
     const cancelConfirmDialog = () => {
       confirmSavedViewDialogVisible.value = false;
       confirmDialogVisible.value = false;
@@ -3780,19 +3709,6 @@ export default defineComponent({
       }
       confirmDialogVisible.value = false;
       confirmCallback = null;
-    };
-
-    const filterFn = (val, update) => {
-      update(() => {
-        if (val === "") {
-          functionOptions.value = searchObj.data.transforms;
-        } else {
-          const needle = val.toLowerCase();
-          functionOptions.value = searchObj.data.transforms.filter(
-            (v) => v.name?.toLowerCase().indexOf(needle) > -1,
-          );
-        }
-      });
     };
 
     const onRefreshIntervalUpdate = () => {
@@ -4697,12 +4613,10 @@ export default defineComponent({
     const downloadCustomInitialNumber = ref(1);
     const downloadCustomRange = ref(100);
     const downloadCustomRangeOptions = ref([100, 500, 1000, 5000, 10000]);
-    const downloadCustomFileName = ref("");
     const downloadCustomFileType = ref("csv");
     // Hover-triggered submenu state for "Download results → CSV/JSON" in the more-options dropdown.
     // Resets automatically when the parent ODropdown closes (via @update:open handler).
     const showDownloadSubmenu = ref(false);
-    const { isMobile } = useBreakpoint();
     const isDownloadDisabled = computed(
       () =>
         !searchObj.data.stream.selectedStream?.length ||
@@ -4758,20 +4672,6 @@ export default defineComponent({
       const filt = filter.toLowerCase();
       return node.label && node.label.toLowerCase().indexOf(filt) > -1;
     };
-    const resetRegionFilter = () => {
-      regionFilter.value = "";
-    };
-
-    const handleRegionsSelection = (item, isSelected) => {
-      if (isSelected) {
-        const index = searchObj.meta.regions.indexOf(item);
-        if (index > -1) {
-          searchObj.meta.regions.splice(index, 1);
-        }
-      } else {
-        searchObj.meta.regions.push(item);
-      }
-    };
 
     const handleQuickMode = () => {
       searchObj.meta.quickMode = !searchObj.meta.quickMode;
@@ -4800,8 +4700,6 @@ export default defineComponent({
       }
       return searchObj.data.stream.selectedStream.length ? null : t("search.selectStreamFirst");
     });
-
-    const handleHistogramMode = () => {};
 
     const flushEditorValue = () => {
       const currentEditorVal = queryEditorRef.value?.getValue?.();
@@ -4959,19 +4857,6 @@ export default defineComponent({
 
     // Toggle between Builder and Custom mode in Build tab
     const confirmBuildModeChange = ref(false);
-
-    const onBuildModeToggle = (isBuilderMode: boolean) => {
-      const currentlyCustom = !searchObj.meta.buildModeQueryEditorDisabled;
-
-      // Show confirmation when switching from Custom to Builder
-      if (currentlyCustom && isBuilderMode) {
-        confirmBuildModeChange.value = true;
-        return;
-      }
-
-      searchObj.meta.buildModeQueryEditorDisabled = isBuilderMode;
-      emit("buildModeToggle", !isBuilderMode);
-    };
 
     const confirmBuildModeChangeOk = () => {
       confirmBuildModeChange.value = false;
@@ -5214,27 +5099,8 @@ export default defineComponent({
       disable.value = panelsValues.some((item: any) => item === true);
     });
 
-    const iconRight = computed(() => {
-      return (
-        "img:" +
-        getImageURL(isDark.value ? "images/common/function_dark.svg" : "images/common/function.svg")
-      );
-    });
-    const functionToggleIcon = computed(() => {
-      return (
-        "img:" +
-        getImageURL(
-          searchObj.data.transformType === "function"
-            ? "images/common/function_dark.svg"
-            : "images/common/function.svg",
-        )
-      );
-    });
     const addJobScheduler = async () => {
       try {
-        // if(searchObj.meta.jobId != ""){
-        //   searchObj.meta.jobId = "";
-        // }
         if (
           !searchObj.data.stream.selectedStream ||
           searchObj.data.stream.selectedStream.length === 0
@@ -5372,22 +5238,6 @@ export default defineComponent({
       return false;
     };
 
-    const updateTransforms = () => {
-      updateEditorWidth();
-    };
-
-    const selectTransform = (item: any, isSelected: boolean) => {
-      if (searchObj.data.transformType === "function") {
-        populateFunctionImplementation(item, isSelected);
-      }
-
-      if (typeof item === "object")
-        searchObj.data.selectedTransform = {
-          ...item,
-          type: searchObj.data.transformType,
-        };
-    };
-
     const updateEditorWidth = () => {
       if (searchObj.data.transformType) {
         if (searchObj.meta.showTransformEditor) {
@@ -5399,42 +5249,6 @@ export default defineComponent({
         searchObj.config.fnSplitterModel = 100;
       }
     };
-    //so if it is active we need light this is fixed
-    //if it is inactive we will be having 2 conditions
-    //1. if dark mode show light color
-    //2.if light mode show dark color
-    const visualizeIcon = computed(() => {
-      return searchObj.meta.logsVisualizeToggle === "visualize"
-        ? getImageURL("images/common/visualize_icon_light.svg")
-        : isDark.value
-          ? getImageURL("images/common/visualize_icon_light.svg")
-          : getImageURL("images/common/visualize_icon_dark.svg");
-    });
-    const histogramIcon = computed(() => {
-      return isDark.value
-        ? getImageURL("images/common/bar_chart_histogram_light.svg")
-        : getImageURL("images/common/bar_chart_histogram.svg");
-    });
-    const sqlIcon = computed(() => {
-      return isDark.value
-        ? getImageURL("images/common/hugeicons_sql_light.svg")
-        : getImageURL("images/common/hugeicons_sql.svg");
-    });
-    const quickModeIcon = computed(() => {
-      return isDark.value
-        ? getImageURL("images/common/quick_mode_light.svg")
-        : getImageURL("images/common/quick_mode.svg");
-    });
-    const searchHistoryIcon = computed(() => {
-      return isDark.value
-        ? getImageURL("images/common/search_history_light.svg")
-        : getImageURL("images/common/search_history.svg");
-    });
-    const downloadTableIcon = computed(() => {
-      return isDark.value
-        ? getImageURL("images/common/download_table_light.svg")
-        : getImageURL("images/common/download_table.svg");
-    });
     const customRangeIcon = computed(() => {
       return isDark.value
         ? getImageURL("images/common/custom_range_light.svg")
@@ -5543,32 +5357,27 @@ export default defineComponent({
       dismissRecentFocus,
       syntaxGuideRef,
       confirmDialogVisible,
-      confirmCallback,
       showDownloadSubmenu,
       downloadReason,
       isMobile,
+      tightToolbar,
       isDownloadDisabled,
       customRangeReason,
       downloadNote,
       customRangeNote,
       refreshTimes: searchObj.config.refreshTimes,
-      refreshTimeChange,
       updateQueryValue,
       updateDateTime,
-      showConfirmDialog,
-      showSavedViewConfirmDialog,
       cancelConfirmDialog,
       confirmDialogOK,
       updateQuery,
       showRanQuery,
       downloadLogs,
-      saveFunction,
       resetFunctionContent,
       resetEditorLayout,
       populateFunctionImplementation,
       functionModel,
       functionOptions,
-      filterFn,
       refreshData,
       handleRunQuery,
       handleRunQueryFn,
@@ -5591,7 +5400,6 @@ export default defineComponent({
       restoreRecent,
       applyRecentExample,
       autoCompleteKeywords,
-      autoCompleteSuggestions,
       effectiveKeywords,
       resolveFieldValues,
       effectiveSuggestions,
@@ -5635,15 +5443,12 @@ export default defineComponent({
       confirmOverwriteSavedView,
       cancelOverwriteSavedView,
       savedViewDropdownModel,
-      moreOptionsDropdownModel,
       fnSavedFunctionDialog,
       // Saved-function OForm (owner pattern, Rule ③): the form is created with
       // useOForm and handed to <OForm :form>; `savedFunctionMode` is a reactive
       // form.useStore read of `isSavedFunctionAction` that drives the dialog v-if.
       savedFunctionForm,
       savedFunctionMode,
-      savedFunctionSchema,
-      savedFunctionDefaults,
       functionToUpdateName,
       functionUpdateConfirm,
       executeFunctionUpdate,
@@ -5655,32 +5460,24 @@ export default defineComponent({
       downloadCustomInitialNumber,
       downloadCustomRange,
       downloadCustomRangeOptions,
-      buildSearch,
       confirmSavedViewDialogVisible,
       handleFavoriteSavedView,
       favoriteViews,
       appliedSavedViewId,
       onUtilitiesMenuOpenChange,
       utilitiesMenuOpen,
-      loadSavedView,
       config,
       patternsAccess,
       isNonLogsStream,
       scheduledSearchAccess,
       openUpgradeDialog,
-      handleRegionsSelection,
       handleQuickMode,
-      handleHistogramMode,
       regionFilterMethod,
-      regionFilterRef,
       regionFilter,
       superClusterLocked,
       runButtonTone,
       superClusterLockedReason,
-      resetRegionFilter,
-      cancelQuery,
       onLogsVisualizeToggleUpdate,
-      onBuildModeToggle,
       confirmBuildModeChange,
       confirmBuildModeChangeOk,
       visualizeSearchRequestTraceIds,
@@ -5694,10 +5491,7 @@ export default defineComponent({
       editorWidthToggleFunction,
       fnParsedSQL,
       fnUnparsedSQL,
-      iconRight,
-      functionToggleIcon,
       searchSchedulerJob,
-      autoSearchSchedulerJob,
       addJobScheduler,
       routeToSearchSchedule,
       createScheduleJob,
@@ -5710,44 +5504,18 @@ export default defineComponent({
       openSearchInspectDialog,
       navigateToSearchInspect,
       searchTerm,
-      filteredFunctionOptions,
-      updateSavedViews,
-      checkQuery,
-      checkFnQuery,
-      transformsExpandState,
-      transformsLabel,
-      transformIcon,
-      transformTypes,
-      filteredTransformOptions,
-      updateTransforms,
-      selectTransform,
       showFunctionEditor,
       isVrlEditorDisabled,
-      closeSocketWithError,
-      histogram_svg,
-      visualizeIcon,
-      histogramIcon,
-      sqlIcon,
-      quickModeIcon,
-      searchHistoryIcon,
-      downloadTableIcon,
       customRangeIcon,
       createScheduledSearchIcon,
       listScheduledSearchIcon,
-      getColumnNames,
       getSearchObj,
-      toggleHistogram,
       createSavedViews,
-      downloadCustomFileName,
       downloadCustomFileType,
       downloadCustomFileTypeOptions,
       showDownloadMenu,
       // Expose additional functions for testing
-      updateAutoComplete,
       handleEscKey,
-      getFieldList,
-      buildStreamQuery,
-      updateEditorWidth,
       showExplainDialog,
       queryPlanMounted,
       queryPlanDialogRef,
@@ -5785,7 +5553,6 @@ export default defineComponent({
       showEditorPlaceholder,
       vrlPlaceholder,
       patternsState,
-      cancelPatterns,
     };
   },
   computed: {

@@ -10,8 +10,9 @@
     @update:open="(value) => !value && drawer.close()"
     data-test="svcver-drawer"
   >
-    <template #header
-      ><div
+    <template #header>
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- a focusable separator is a widget; its keydown handler resizes with the arrow keys -->
+      <div
         role="separator"
         aria-orientation="vertical"
         tabindex="0"

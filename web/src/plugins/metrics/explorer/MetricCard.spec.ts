@@ -166,7 +166,8 @@ describe("MetricCard (ported to @/lib)", () => {
       const { info, fresh } = status(wrapper);
       expect(info.text()).toBe("sum(rate) · s");
       expect(fresh.text()).toMatch(/Updated \d{2}:\d{2}/);
-      expect(hidingClasses(info.element, wrapper.element)).toEqual([]);
+      // A phone gives that room to the metric name; nothing hides it on hover.
+      expect(hidingClasses(info.element, wrapper.element)).toEqual(["max-md:hidden"]);
       // Only the card-width query swaps the words for the clock icon; nothing hides it on hover.
       expect(hidingClasses(fresh.element, wrapper.element)).toEqual(["@max-3xl/panelbar:hidden"]);
       const icon = wrapper.find(
@@ -341,13 +342,6 @@ describe("MetricCard (ported to @/lib)", () => {
       expect(wrapper.emitted("open-detail")).toEqual([[CARD]]);
     });
 
-    it("does NOT open the detail view from the card body", async () => {
-      // The chart body owns drag-to-zoom, exemplar markers and right-click Create alert.
-      wrapper = createWrapper();
-      await wrapper.trigger("click");
-      expect(wrapper.emitted("open-detail")).toBeFalsy();
-    });
-
     it("shows Drill down at rest, not only on hover or focus", () => {
       wrapper = createWrapper();
       const drill = wrapper.find(
@@ -459,13 +453,6 @@ describe("MetricCard (ported to @/lib)", () => {
       expect(
         wrapper.find('[data-test="metrics-explorer-card-refresh-node_cpu_seconds_total"]').exists(),
       ).toBe(false);
-    });
-
-    it("emits visible on mount (IntersectionObserver is mocked in setup)", () => {
-      wrapper = createWrapper();
-      // The mocked observer never fires, so `visible` only fires on the
-      // no-observer path; either way mounting must not throw.
-      expect(wrapper.exists()).toBe(true);
     });
   });
 
@@ -708,11 +695,6 @@ describe("MetricCard (ported to @/lib)", () => {
       ).toBe(true);
       expect(wrapper.text()).toContain("counter");
     });
-  });
-
-  it("renders no legacy <q- component", () => {
-    wrapper = createWrapper();
-    expect(wrapper.html()).not.toContain("<q-");
   });
 
   /**

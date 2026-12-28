@@ -82,7 +82,7 @@ const emit = defineEmits<{
   "row-click": [row: any, event: MouseEvent];
   "row-dblclick": [row: any, event: MouseEvent];
   "row-auxclick": [row: any, event: MouseEvent];
-  "row-mouseenter": [row: any, event: MouseEvent];
+  "row-mouseenter": [row: any, event: MouseEvent | FocusEvent];
   "row-mouseleave": [row: any];
   "cell-click": [params: { columnId: string; row: any; value: any }];
   "cell-contextmenu": [params: { columnId: string; row: any; value: any }];
@@ -234,6 +234,16 @@ function onRowMouseleave() {
   emit("row-mouseleave", props.row.original);
 }
 
+// Focus moving between controls of the same row neither enters nor leaves it.
+const focusStaysInRow = (e: FocusEvent) =>
+  (e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null);
+function onRowFocusin(e: FocusEvent) {
+  if (!focusStaysInRow(e)) emit("row-mouseenter", props.row.original, e);
+}
+function onRowFocusout(e: FocusEvent) {
+  if (!focusStaysInRow(e)) onRowMouseleave();
+}
+
 function displayPosition(): number | undefined {
   return focusToolbarCtx?.positionOf(props.row.id) ?? props.virtualIndex;
 }
@@ -277,6 +287,8 @@ function displayPosition(): number | undefined {
     @auxclick="onAuxclick"
     @mouseenter="onRowMouseenter"
     @mouseleave="onRowMouseleave"
+    @focusin="onRowFocusin"
+    @focusout="onRowFocusout"
   >
     <!-- Expand button cell -->
     <td

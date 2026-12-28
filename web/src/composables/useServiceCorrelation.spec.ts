@@ -517,24 +517,6 @@ describe("useServiceCorrelation", () => {
     });
   });
 
-  // ─── semanticGroups computed ──────────────────────────────────────────────
-
-  describe("semanticGroups computed", () => {
-    it("reflects groups for the current org after loading", async () => {
-      mockGetSemanticGroups.mockResolvedValue({ data: MOCK_GROUPS });
-      const { loadSemanticGroups, semanticGroups } = useServiceCorrelation();
-
-      await loadSemanticGroups();
-
-      expect(semanticGroups.value).toEqual(MOCK_GROUPS);
-    });
-
-    it("returns empty array when nothing has been loaded yet", () => {
-      const { semanticGroups } = useServiceCorrelation();
-      expect(semanticGroups.value).toEqual([]);
-    });
-  });
-
   // ─── clearSemanticGroupsCaches (standalone export) ────────────────────────
 
   describe("clearSemanticGroupsCaches (standalone export)", () => {

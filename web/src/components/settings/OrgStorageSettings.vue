@@ -42,7 +42,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-else-if="!isConfigured && isCloud"
         class="flex min-h-[calc(100vh-var(--navbar-height)-6.25rem)] flex-col"
       >
-        <div class="flex flex-1 items-center justify-between gap-14 px-20 py-18">
+        <div
+          class="flex flex-1 items-center justify-between gap-14 px-20 py-18 max-lg:flex-col max-lg:items-stretch max-lg:justify-start max-lg:gap-8 max-lg:px-4 max-lg:py-6 @max-4xl/page:flex-col @max-4xl/page:items-stretch @max-4xl/page:justify-start @max-4xl/page:gap-8 @max-4xl/page:px-4 @max-4xl/page:py-6"
+        >
           <!-- left -->
           <div class="max-w-120 flex-1">
             <div class="text-text-heading mb-4.5 text-4xl leading-tight font-bold tracking-tight">
@@ -66,7 +68,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
 
             <!-- supported infrastructure -->
-            <div class="flex items-center gap-3">
+            <div class="flex items-center gap-3 max-md:flex-wrap">
               <span class="text-text-secondary text-compact font-medium whitespace-nowrap">{{
                 t("storage_settings.supportedProviders")
               }}</span>
@@ -88,7 +90,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
 
           <!-- right: feature cards -->
-          <div class="flex w-85 shrink-0 flex-col gap-3.5">
+          <div class="flex w-85 shrink-0 flex-col gap-3.5 max-lg:w-full @max-4xl/page:w-full">
             <div
               v-for="feature in features"
               :key="feature.title"

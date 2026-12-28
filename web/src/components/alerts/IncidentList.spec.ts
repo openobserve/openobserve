@@ -219,11 +219,6 @@ describe("IncidentList.vue", () => {
   // ── Component Initialization ───────────────────────────────────────────────
 
   describe("Component Initialization", () => {
-    it("mounts successfully", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders incident-list root element", () => {
       wrapper = createWrapper();
       expect(wrapper.find('[data-test="incident-list"]').exists()).toBe(true);

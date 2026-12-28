@@ -14,10 +14,32 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { computed } from "vue";
-import { useRoute, type RouteLocationNormalized, type RouteLocationRaw } from "vue-router";
+import {
+  useRoute,
+  useRouter,
+  type RouteLocationNormalized,
+  type RouteLocationRaw,
+} from "vue-router";
 
 export type IssuesRange = "7d" | "30d" | "90d";
 export const ISSUES_RANGES: IssuesRange[] = ["7d", "30d", "90d"];
+
+/** The Issues range, kept in the URL so a reload or a shared link keeps it; the month is the default. */
+export const useIssuesRange = () => {
+  const route = useRoute();
+  const router = useRouter();
+  return computed<IssuesRange>({
+    get: () => {
+      const value = route.query.issuesRange as IssuesRange;
+      return ISSUES_RANGES.includes(value) ? value : "30d";
+    },
+    set: (value) => {
+      void router.replace({
+        query: { ...route.query, issuesRange: value === "30d" ? undefined : value },
+      });
+    },
+  });
+};
 
 /** The drawers the AutoObserve page opens from its `drawer` query value. */
 export const AUTOOBSERVE_DRAWERS = ["history", "settings", "howItWorks", "suggestions"] as const;

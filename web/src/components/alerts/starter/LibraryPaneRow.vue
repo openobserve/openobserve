@@ -15,6 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the title button inside does the same from the keyboard; the row click is a mouse shortcut -->
   <div
     role="listitem"
     class="flex cursor-pointer items-start gap-2"

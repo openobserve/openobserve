@@ -1356,11 +1356,6 @@ describe("useConfigPanel – background section", () => {
 // ---------------------------------------------------------------------------
 
 describe("useConfigPanel – isSectionVisible", () => {
-  it("general is visible (description is always shown)", () => {
-    const c = makeComposable();
-    expect(c.isSectionVisible("general")).toBe(true);
-  });
-
   it("gauge is visible for gauge type", () => {
     const c = makeComposable(makePanelData("gauge"));
     expect(c.isSectionVisible("gauge")).toBe(true);

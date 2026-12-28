@@ -280,6 +280,7 @@ const effectText = computed(() => {
 const canSubmit = computed(
   () =>
     ready.value &&
+    effectState.value === "ready" &&
     !!preview.data.value?.may &&
     !refused.value &&
     !preview.isPlaceholderData.value &&

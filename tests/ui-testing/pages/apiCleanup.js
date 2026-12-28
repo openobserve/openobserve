@@ -491,6 +491,43 @@ class APICleanup {
     }
 
     /**
+     * Read one alert destination and its ETag.
+     * @param {string} name
+     * @returns {Promise<{status: number, etag: string, body: Object}>}
+     */
+    async getAlertDestination(name) {
+        const response = await this._fetch(
+            `${this.baseUrl}/api/${this.org}/alerts/destinations/${encodeURIComponent(name)}`,
+            { method: 'GET', headers: { 'Authorization': this.authHeader } }
+        );
+        const body = await response.json().catch(() => ({}));
+        return { status: response.status, etag: response.headers.get('etag') || '', body };
+    }
+
+    /**
+     * Change a destination's URL through the API, sending the ETag it was read with.
+     * @param {string} name
+     * @param {string} url
+     */
+    async updateAlertDestinationUrl(name, url) {
+        const current = await this.getAlertDestination(name);
+        if (current.status !== 200) {
+            throw new Error(`updateAlertDestinationUrl: read HTTP ${current.status}`);
+        }
+        const response = await this._fetch(
+            `${this.baseUrl}/api/${this.org}/alerts/destinations/${encodeURIComponent(name)}`,
+            {
+                method: 'PUT',
+                headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json', 'If-Match': current.etag },
+                body: JSON.stringify({ ...current.body, url })
+            }
+        );
+        if (!response.ok) {
+            throw new Error(`updateAlertDestinationUrl: HTTP ${response.status} — ${await response.text()}`);
+        }
+    }
+
+    /**
      * Delete a single alert destination by name.
      * @param {string} name
      * @returns {Promise<Object>} { code, message }

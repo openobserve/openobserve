@@ -89,8 +89,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :key="filteredEvent.id + '-' + index"
         >
           <div
-            class="rounded-default hover:bg-interactive-hover-bg hover:text-text-body mb-1 cursor-pointer px-2 py-2"
+            role="button"
+            tabindex="0"
+            class="rounded-default hover:bg-interactive-hover-bg hover:text-text-body focus-visible:ring-accent mb-1 cursor-pointer px-2 py-2 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
             @click="handleEventClick(filteredEvent)"
+            @keydown.enter.self.prevent="handleEventClick(filteredEvent)"
+            @keydown.space.self.prevent="handleEventClick(filteredEvent)"
             :data-test="`player-event-row-${filteredEvent.type}`"
           >
             <div class="flex min-w-0 items-center">

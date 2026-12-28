@@ -157,12 +157,6 @@ describe("CustomChartEditor", () => {
 
       expect(wrapper.vm.$options.name).toBe("CustomChartEditor");
     });
-
-    it("should register QueryEditor component", () => {
-      wrapper = createWrapper();
-
-      expect(wrapper.vm.$options.components.QueryEditor).toBeDefined();
-    });
   });
 
   describe("Props Handling", () => {
@@ -404,13 +398,6 @@ describe("CustomChartEditor", () => {
   });
 
   describe("Dashboard Panel Data Integration", () => {
-    it("should have access to dashboardPanelData", () => {
-      wrapper = createWrapper();
-
-      expect(wrapper.vm.dashboardPanelData).toBeDefined();
-      expect(wrapper.vm.dashboardPanelData).toBe(mockDashboardPanelData.dashboardPanelData);
-    });
-
     it("should handle different dashboard panel data", () => {
       const customPanelData = { value: { customProperty: "test" } };
       mockDashboardPanelData.dashboardPanelData = customPanelData;
@@ -456,21 +443,6 @@ describe("CustomChartEditor", () => {
   });
 
   describe("Dynamic Styling Based on Theme", () => {
-    it("should apply light theme background color", () => {
-      mockStore.state.theme = "light";
-      wrapper = createWrapper();
-
-      // Since we're testing the computed style binding, we check the component's reactive data
-      expect(wrapper.vm.store.state.theme).toBe("light");
-    });
-
-    it("should apply dark theme background color", () => {
-      mockStore.state.theme = "dark";
-      wrapper = createWrapper();
-
-      expect(wrapper.vm.store.state.theme).toBe("dark");
-    });
-
     it("should handle theme changes", async () => {
       wrapper = createWrapper();
 

@@ -138,10 +138,10 @@ describe("applyThemeColors button-primary-foreground contrast", () => {
     ["a light brand takes dark text", "#8B8DF0", false, "#171717"],
     ["a saturated brand keeps white text", "#3F7994", false, "#FFFFFF"],
     ["the stylesheet default clears the override", "#8B8DF0", true, ""],
-  ])("timeline pill text: %s", (_name, color, isDefault, expected) => {
+  ])("small text on a brand fill: %s", (_name, color, isDefault, expected) => {
     applyThemeColors("#8B8DF0", "dark", false);
     applyThemeColors(color, "dark", isDefault);
-    expect(document.documentElement.style.getPropertyValue("--color-timeline-dot-primary-fg")).toBe(
+    expect(document.documentElement.style.getPropertyValue("--color-text-on-primary")).toBe(
       expected,
     );
   });

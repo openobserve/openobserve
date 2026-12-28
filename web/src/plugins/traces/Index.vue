@@ -52,7 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         }"
         :before-class="
           activeTab === 'service-graph' || activeTab === 'services-catalog'
-            ? 'z-auto overflow-visible max-h-[3.125rem]! max-md:h-auto! max-md:max-h-none!'
+            ? 'z-auto overflow-visible h-auto! min-h-[3.125rem]'
             : 'z-auto overflow-visible'
         "
         @update:model-value="onSplitterUpdate"
@@ -3568,9 +3568,6 @@ const showFields = computed(() => {
 const moveSplitter = computed(() => {
   return searchObj.config.splitterModel;
 });
-// const updateSelectedColumns = computed(() => {
-//   return searchObj.data.stream.selectedFields.length;
-// });
 
 watch(
   () => searchObj.data.stream.selectedStream.value,
@@ -3599,14 +3596,6 @@ watch(showFields, () => {
     ? searchObj.config.lastSplitterPosition
     : 0;
 });
-
-// watch(showHistogram, () => {
-//   if (searchObj.meta.showHistogram) {
-//     setTimeout(() => {
-//       if (this.searchResultRef) this.searchResultRef.reDrawChart();
-//     }, 100);
-//   }
-// });
 
 watch(moveSplitter, () => {
   if (searchObj.meta.showFields == false) {
@@ -3702,13 +3691,6 @@ const applyHandoffFilter = (): boolean => {
   normalizeTracesView(searchObj.meta.searchMode, { kind: "handoff", filter });
   return true;
 };
-
-// watch(updateSelectedColumns, () => {
-//   searchObj.meta.resultGrid.manualRemoveFields = true;
-//   setTimeout(() => {
-//     // updateGridColumns();
-//   }, 300);
-// });
 
 // Watch for active tab changes and update URL
 watch(

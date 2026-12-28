@@ -22,6 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       to: backTo,
     }"
     bleed
+    trail-below
   >
     <template #title-trail>
       <!-- "unknown" is the limit of what this region can see, not a state of
@@ -61,10 +62,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
 
     <div class="min-h-0 flex-1 overflow-y-auto">
-      <div v-if="detail" class="flex flex-col gap-6 p-6">
+      <div v-if="detail" class="flex flex-col gap-6 p-6 max-md:p-3">
         <!-- Summary strip -->
         <div
-          class="rounded-default border-border-default bg-surface-subtle flex flex-wrap items-center gap-6 border px-4 py-3 text-sm"
+          class="rounded-default border-border-default bg-surface-subtle flex flex-wrap items-center gap-6 border px-4 py-3 text-sm max-md:gap-3.5"
         >
           <div class="flex flex-col">
             <span class="text-text-muted text-xs">{{
@@ -99,7 +100,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <span class="text-text-muted text-xs">{{
               t("synthetics.privateLocations.detail.pool")
             }}</span>
-            <span class="font-mono text-xs">{{ detail.pool }}</span>
+            <span class="font-mono text-xs wrap-anywhere">{{ detail.pool }}</span>
           </div>
           <div v-if="detail.last_seen_at" class="flex flex-col">
             <span class="text-text-muted text-xs">{{

@@ -19,7 +19,7 @@
  * Suppression model (allow-list, not deny-list):
  *   validateSql returns an error ONLY when buildContextualSqlMessage produces a
  *   positively-classified message — i.e. one that names the specific problem.
- *   Unrecognised error shapes (MSG.generic, MSG.incompleteExpr from an unknown
+ *   Unrecognised error shapes (MSG.incompleteExpr from an unknown
  *   fingerprint) are treated as parser-limitation false positives and suppressed.
  *   This means every gap between the client PEG grammar and the DataFusion backend
  *   defaults to "silent" rather than "wrong squiggle".
@@ -190,8 +190,6 @@ const MSG = {
   },
   unexpectedComma: (line: number, col: number) =>
     mi("sqlEditor.diagnostics.unexpectedComma", { line, col }),
-  generic: (ch: string, line: number, col: number) =>
-    mi("sqlEditor.diagnostics.generic", { ch, line, col }),
 
   // Semantic / schema errors (returned by the backend, not caught client-side).
   // These reference an identifier that we locate in the query text.

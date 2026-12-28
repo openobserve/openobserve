@@ -2,10 +2,6 @@
 import type { InjectionKey, Ref } from "vue";
 import type { Span } from "@/ts/interfaces/traces/span.types";
 
-export type {
-  ServiceDetectionRule,
-  ServiceDetectionConfig,
-} from "@/ts/interfaces/traces/serviceDetection.types";
 import type { ServiceDetectionConfig } from "@/ts/interfaces/traces/serviceDetection.types";
 
 export const TRACE_SERVICE_DETECTION_KEY: InjectionKey<Ref<ServiceDetectionConfig | null>> =

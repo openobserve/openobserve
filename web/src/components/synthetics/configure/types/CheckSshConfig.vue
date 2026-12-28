@@ -90,9 +90,9 @@ const timeoutMs = computed({
         data-test="synthetics-check-ssh-username-input"
       />
       <div>
-        <label class="text-text-body mb-1 block text-sm font-medium">{{
+        <span class="text-text-body mb-1 block text-sm font-medium">{{
           t("synthetics.protocolConfig.ssh.authType")
-        }}</label>
+        }}</span>
         <ORadioGroup
           v-model="authType"
           :label="t('synthetics.protocolConfig.ssh.authType')"
