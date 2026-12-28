@@ -95,6 +95,51 @@ export default class ChartTypeSelector {
     await this.mapCanvas.click({ position });
   }
 
+  async expectMapDrawn(timeout = 20000) {
+    await expect(this.mapCanvas, "the map panel has no canvas").toBeVisible({ timeout });
+  }
+
+  async getMapImage() {
+    return this.mapCanvas.evaluate((canvas) => canvas.toDataURL());
+  }
+
+  /** Waits until the map is painted differently from an earlier getMapImage(). */
+  async expectMapRepainted(previousImage, timeout = 15000) {
+    await expect
+      .poll(async () => (await this.getMapImage()) !== previousImage, {
+        message: "the map was not repainted",
+        timeout,
+      })
+      .toBe(true);
+  }
+
+  /** Scrolls the mouse wheel over the map and returns the image from just before the scroll. */
+  async scrollOnMap() {
+    // Hovering highlights a country, so the image must settle before it can serve as a baseline.
+    await this.mapCanvas.hover();
+    let image = "";
+    await expect
+      .poll(async () => {
+        const previous = image;
+        image = await this.getMapImage();
+        return image === previous;
+      }, { message: "the map never stopped repainting", intervals: [500], timeout: 15000 })
+      .toBe(true);
+    await this.page.mouse.wheel(0, -300);
+    return image;
+  }
+
+  async expectMapZoomsOnScroll() {
+    await this.expectMapRepainted(await this.scrollOnMap());
+  }
+
+  async expectMapIgnoresScroll() {
+    const before = await this.scrollOnMap();
+    // Nothing signals "no zoom happened", so give a wrong zoom time to paint.
+    await this.page.waitForTimeout(1000);
+    expect((await this.getMapImage()) === before, "the map moved with pan and zoom off").toBe(true);
+  }
+
   // Enter HTML code into the HTML chart Monaco editor
   async fillHtmlEditor(html) {
     await this.monaco.fillInputArea(this.htmlEditor, html);
