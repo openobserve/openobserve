@@ -156,6 +156,17 @@ describe("Logs Index — first landing and URL loads (item 2)", { timeout: 30000
     await router.replace({ path: router.currentRoute.value.path, query: {} });
   });
 
+  // The auto-run object lives as long as the app, so a run it still held would keep the page in memory.
+  it("drops the page's runs when the page closes", async () => {
+    const logs = await land({}, { auto_query_enabled: true, query_on_stream_selection: true });
+    const { autoRun } = wrapper.vm;
+    expect(autoRun.executors.logs).toBe(logs);
+    wrapper.unmount();
+    wrapper = null;
+    await flushPromises();
+    expect(autoRun.executors.logs).not.toBe(logs);
+  });
+
   it("the stream-list skeleton clears once the first load ends, even when no list arrived", async () => {
     await land({}, { auto_query_enabled: true, query_on_stream_selection: true });
     wrapper.vm.searchObj.data.streamResults = {};

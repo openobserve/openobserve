@@ -242,14 +242,16 @@ export function estimateSignature(
   );
 }
 
+const idleExecutors: RunExecutors = {
+  logs: noopExecutor,
+  patterns: noopExecutor,
+  histogram: noopExecutor,
+  visualize: noopExecutor,
+};
+
 function createLogsAutoRun() {
   const searchObj = () => logsSearchObj as SearchObject;
-  const executors: RunExecutors = {
-    logs: noopExecutor,
-    patterns: noopExecutor,
-    histogram: noopExecutor,
-    visualize: noopExecutor,
-  };
+  const executors: RunExecutors = { ...idleExecutors };
   let rearm: (() => void) | null = null;
   let panelConfigReader: PanelConfigReader | null = null;
   let skipClearResults = false;
@@ -767,6 +769,11 @@ function createLogsAutoRun() {
     engine,
     executors,
     setExecutors: (next: Partial<RunExecutors>) => Object.assign(executors, next),
+    /** For a page that closes: this object outlives it, and what the page set here would keep it in memory. */
+    detachPage: () => {
+      Object.assign(executors, idleExecutors);
+      panelConfigReader = null;
+    },
     setRearmRefresh: (fn: (() => void) | null) => {
       rearm = fn;
     },
