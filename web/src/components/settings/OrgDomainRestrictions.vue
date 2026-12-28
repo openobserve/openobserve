@@ -136,7 +136,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -221,6 +221,18 @@ function openAdd() {
   dialogOpen.value = true;
 }
 
+// A Command K pick can land before the domain list has answered, so it waits for it.
+const wantsAdd = ref(false);
+watch(
+  [wantsAdd, () => domains.isPending.value],
+  () => {
+    if (!wantsAdd.value || domains.isPending.value) return;
+    wantsAdd.value = false;
+    if (addableDomains.value.length && !dialogOpen.value) openAdd();
+  },
+  { immediate: true },
+);
+
 function openEdit(blocklist: DomainBlocklist) {
   editing.value = blocklist;
   dialogOpen.value = true;
@@ -274,4 +286,6 @@ async function removeBlocklist(blocklist: DomainBlocklist) {
   if (!ok) return;
   await saveBlocklist(blocklist.name, [], t("settings.orgDomainMapping.blocklistDeleted"));
 }
+
+defineExpose({ openPickedAdd: () => (wantsAdd.value = true) });
 </script>

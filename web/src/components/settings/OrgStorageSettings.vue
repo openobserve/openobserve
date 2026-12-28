@@ -62,6 +62,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
             <div class="hero-page__actions mb-7">
               <OButton
+                data-field-for="storage_region storage_bucket_name storage_access_key storage_role_arn storage_external_id"
                 data-test="storage-settings-configure-btn"
                 variant="primary"
                 size="sm-action"
@@ -133,6 +134,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OEmptyState
           size="hero"
           preset="no-storage-config"
+          data-field-for="storage_region storage_bucket_name storage_access_key storage_role_arn storage_external_id"
           data-test="org-storage-settings-empty-state"
           @action="(id) => id === 'configure' && navigateToCreate()"
         >
@@ -203,6 +205,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
               </div>
               <OButton
+                data-field-for="storage_region storage_bucket_name storage_access_key storage_role_arn storage_external_id"
                 data-test="storage-settings-update-btn"
                 variant="primary"
                 size="sm-action"
@@ -217,7 +220,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <!-- Field grid -->
             <OCardSection role="body">
               <div class="storage-detail-grid grid grid-cols-2 gap-x-8 gap-y-5">
-                <div v-if="storageData.bucket_name" class="storage-field">
+                <div
+                  v-if="storageData.bucket_name"
+                  class="storage-field"
+                  data-field="storage_bucket_name"
+                >
                   <div
                     class="storage-field__label text-text-label mb-0.75 text-xs font-medium capitalize"
                   >
@@ -227,7 +234,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     {{ storageData.bucket_name }}
                   </div>
                 </div>
-                <div v-if="storageData.region" class="storage-field">
+                <div v-if="storageData.region" class="storage-field" data-field="storage_region">
                   <div
                     class="storage-field__label text-text-label mb-0.75 text-xs font-medium capitalize"
                   >
@@ -247,7 +254,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     {{ storageData.server_url }}
                   </div>
                 </div>
-                <div v-if="storageData.access_key" class="storage-field">
+                <div
+                  v-if="storageData.access_key"
+                  class="storage-field"
+                  data-field="storage_access_key"
+                >
                   <div
                     class="storage-field__label text-text-label mb-0.75 text-xs font-medium capitalize"
                   >
@@ -267,7 +278,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     {{ storageData.secret_key }}
                   </div>
                 </div>
-                <div v-if="storageData.role_arn" class="storage-field">
+                <div
+                  v-if="storageData.role_arn"
+                  class="storage-field"
+                  data-field="storage_role_arn"
+                >
                   <div
                     class="storage-field__label text-text-label mb-0.75 text-xs font-medium capitalize"
                   >

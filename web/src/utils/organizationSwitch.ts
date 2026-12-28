@@ -15,6 +15,7 @@
 
 import { isNavigationFailure, type RouteLocationRaw, type Router } from "vue-router";
 import type { Store } from "vuex";
+import { confirmLeave, releaseLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
 import { orgSwitchListRoute, orgSwitchPending } from "@/utils/orgScopedRoutes";
 import { useLocalOrganization } from "@/utils/zincutils";
 
@@ -71,4 +72,55 @@ export async function switchOrganization(
   useLocalOrganization(org);
   store.dispatch("setSelectedOrganization", { ...org });
   return true;
+}
+
+/** Lets running assistant answers settle before an org switch; "cancel" keeps the user in the current org. */
+async function settleAssistantForSwitch(
+  store: Store<any>,
+  next: string | undefined,
+): Promise<"proceed" | "cancel"> {
+  const email = store.state.userInfo?.email;
+  if (!next || next === store.state.selectedOrganization?.identifier || !email) return "proceed";
+  // A chunk that fails to load after a deploy must not strand the caller on an org the store never took.
+  try {
+    const [{ assistantLifecycle }, { computeUserOrgKey }] = await Promise.all([
+      import("@/composables/assistant"),
+      import("@/utils/userOrgKey"),
+    ]);
+    const userOrgKey = await computeUserOrgKey(email, next);
+    const invoker = document.querySelector<HTMLElement>(
+      '[data-test="navbar-organizations-select-trigger"]',
+    );
+    return await assistantLifecycle.onOrgSwitch({ org: next, userOrgKey }, { invoker });
+  } catch {
+    return "proceed";
+  }
+}
+
+export type ConfirmedSwitch = "switched" | "cancelled" | "kept";
+
+/**
+ * The header switcher's whole flow: assistant check, unsaved-changes prompt, then the switch.
+ * `followTarget` also opens `target` when the switch left an org-scoped detail page for its list.
+ */
+export async function switchOrganizationConfirmed(
+  ctx: OrganizationSwitchContext,
+  org: { identifier?: string; [key: string]: unknown },
+  target: RouteLocationRaw,
+  { followTarget = false }: { followTarget?: boolean } = {},
+): Promise<ConfirmedSwitch> {
+  const { store, router } = ctx;
+  if ((await settleAssistantForSwitch(store, org.identifier)) === "cancel") return "cancelled";
+  // Re-picking the current org switches nothing, so it must not ask to discard the page's edits.
+  if (org.identifier === store.state.selectedOrganization?.identifier) return "kept";
+  // Asked before anything is committed: the switch unmounts the page, and its edits cannot be brought back.
+  if (!(await confirmLeave())) return "kept";
+  const { name, query } = router.currentRoute.value;
+  const leavesDetail = !!orgSwitchListRoute(name, query);
+  if (!(await switchOrganization(ctx, org, target))) {
+    releaseLeave();
+    return "kept";
+  }
+  if (followTarget && leavesDetail) void router.push(target);
+  return "switched";
 }

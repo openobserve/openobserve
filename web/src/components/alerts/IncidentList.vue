@@ -443,6 +443,7 @@ import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { COL } from "@/lib/core/Table/OTable.types";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
+import { watchPaletteOption } from "@/utils/paletteIntent";
 
 /** Re-fetch period while a live RCA run is on the current page. */
 const RCA_LIVE_POLL_MS = 30_000;
@@ -549,7 +550,7 @@ export default defineComponent({
       ? (route.query.status as string)
       : null;
     if (route.query.status !== undefined) {
-      const { status: _status, ...rest } = route.query;
+      const { status: _status, palette_intent: _intent, ...rest } = route.query;
       router.replace({ query: rest });
     }
     const statusFilter = ref(urlStatus ?? "active");
@@ -931,6 +932,17 @@ export default defineComponent({
       store.dispatch("incidents/setStatusFilter", value);
       savePageState();
     };
+
+    // The setup read above covers arrival; a Command K pick made while on the page lands here.
+    watchPaletteOption(
+      router,
+      () => route.query,
+      "status",
+      (status) => {
+        if (typeof status === "string" && validStatuses.includes(status)) filterByStatus(status);
+      },
+      { routeName: () => route.name },
+    );
 
     // The default "active" view is no filter of the user's, so an org with none reads as none yet.
     const userFiltered = computed(

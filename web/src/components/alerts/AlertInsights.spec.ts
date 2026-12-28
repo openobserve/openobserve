@@ -23,10 +23,18 @@ import analytics from "@/services/product_analytics";
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
 const mockPush = vi.fn();
-vi.mock("vue-router", () => ({
-  useRouter: () => ({ push: mockPush, back: vi.fn() }),
-  useRoute: () => ({ params: {}, query: {} }),
+const mockReplace = vi.fn();
+const routeState = vi.hoisted(() => ({
+  route: { name: "alertInsights", params: {}, query: {} } as Record<string, any>,
 }));
+vi.mock("vue-router", async () => {
+  const { reactive } = await import("vue");
+  routeState.route = reactive(routeState.route);
+  return {
+    useRouter: () => ({ push: mockPush, replace: mockReplace, back: vi.fn() }),
+    useRoute: () => routeState.route,
+  };
+});
 
 vi.mock("@/services/alerts", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
@@ -416,5 +424,61 @@ describe("AlertInsights - analytics", () => {
     vi.mocked(analytics.track).mockClear();
     (w.vm as any).onTabsChange("frequency");
     expect(analytics.track).not.toHaveBeenCalled();
+  });
+});
+
+describe("AlertInsights - a tab picked while the page is open", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    routeState.route.name = "alertInsights";
+    routeState.route.query = {};
+  });
+
+  it("follows a new ?tab= and falls back to overview when it is dropped", async () => {
+    const w = await mountComp();
+    routeState.route.query = { tab: "quality" };
+    await flushPromises();
+    expect((w.vm as any).currentTab).toBe("quality");
+    routeState.route.query = {};
+    await flushPromises();
+    expect((w.vm as any).currentTab).toBe("overview");
+  });
+
+  it("re-applies a repeat pick whose URL already names the tab, then drops the nonce", async () => {
+    const w = await mountComp();
+    routeState.route.query = { tab: "quality" };
+    await flushPromises();
+    (w.vm as any).onTabsChange("overview");
+    expect((w.vm as any).currentTab).toBe("overview");
+    routeState.route.query = { tab: "quality", palette_intent: "a" };
+    await flushPromises();
+    expect((w.vm as any).currentTab).toBe("quality");
+    expect(mockReplace).toHaveBeenCalledWith({ query: { tab: "quality" } });
+  });
+
+  it("ignores a locked tab, an unknown one, and another page's query", async () => {
+    const w = await mountComp();
+    routeState.route.query = { tab: "quality" };
+    await flushPromises();
+    routeState.route.query = { tab: "frequency" };
+    await flushPromises();
+    expect((w.vm as any).currentTab).toBe("quality");
+    routeState.route.query = { tab: "nope" };
+    await flushPromises();
+    expect((w.vm as any).currentTab).toBe("quality");
+    routeState.route.name = "alertList";
+    routeState.route.query = {};
+    await flushPromises();
+    expect((w.vm as any).currentTab).toBe("quality");
+  });
+
+  it("leaves another page's Command K query, nonce included, untouched", async () => {
+    const w = await mountComp();
+    mockReplace.mockClear();
+    routeState.route.name = "alertList";
+    routeState.route.query = { tab: "quality", palette_intent: "a" };
+    await flushPromises();
+    expect((w.vm as any).currentTab).toBe("overview");
+    expect(mockReplace).not.toHaveBeenCalled();
   });
 });
