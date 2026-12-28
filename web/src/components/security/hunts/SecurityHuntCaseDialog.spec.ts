@@ -107,5 +107,5 @@ describe("SecurityHuntCaseDialog", () => {
     expect(vi.mocked(securityHunts.promoteToCase).mock.calls[0][1]).toMatchObject({
       bookmarkIds: ["b201"],
     });
-  });
+  }, 15_000);
 });

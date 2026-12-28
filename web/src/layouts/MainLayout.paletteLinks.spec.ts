@@ -111,7 +111,7 @@ describe("MainLayout palette links", () => {
     const at = names(links).indexOf("securityOverview");
     expect(at).toBeGreaterThan(0);
     expect(names(links).slice(0, at)).not.toContain("securityEvents");
-    expect(links.filter((link) => link.name.startsWith("security"))).toHaveLength(11);
+    expect(links.filter((link) => link.name.startsWith("security"))).toHaveLength(12);
     expect(links.some((link) => link.licenseLocked)).toBe(false);
   });
 
