@@ -190,7 +190,7 @@ pub async fn get_eval_job(Path((org_id, job_id)): Path<(String, String)>) -> Res
     tag = "EvalJobs",
     operation_id = "UpdateEvalJob",
     summary = "Update eval job",
-    description = "Updates the editable fields of an online eval job and bumps its version. The associated pipeline is re-reconciled if the job is active. Raising the daily budget of a job its budget paused above the spend it paused at resumes the job.",
+    description = "Updates the editable fields of an online eval job and bumps its version. The associated pipeline is re-reconciled if the job is active. Raising the daily budget of a job its budget paused above the spend it paused at resumes the job. An active trace or session job's filter and end signal must compile against its stream's schema.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -199,7 +199,7 @@ pub async fn get_eval_job(Path((org_id, job_id)): Path<(String, String)>) -> Res
     request_body(content = inline(EvalJobRequestBody), description = "Eval job payload"),
     responses(
         (status = 200, body = inline(EvalJobResponseBody)),
-        (status = 400, description = "Bad Request", body = ()),
+        (status = 400, description = "Bad Request, or the job filter or end signal does not compile against the stream schema", body = ()),
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), 
@@ -293,7 +293,7 @@ pub async fn delete_eval_job(Path((org_id, job_id)): Path<(String, String)>) -> 
     tag = "EvalJobs",
     operation_id = "ActivateEvalJob",
     summary = "Activate eval job",
-    description = "Transitions an eval job to the active state. Allowed from draft or paused.",
+    description = "Transitions an eval job to the active state. Allowed from draft or paused. A trace or session job scores only data ingested after activation; earlier data is never scored.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -301,7 +301,7 @@ pub async fn delete_eval_job(Path((org_id, job_id)): Path<(String, String)>) -> 
     ),
     responses(
         (status = 200, body = inline(EvalJobStatusActionResponseBody)),
-        (status = 400, description = "Invalid state transition", body = ()),
+        (status = 400, description = "Invalid state transition, or the job filter or end signal does not compile against the stream schema", body = ()),
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), 
@@ -367,7 +367,7 @@ pub async fn pause_eval_job(Path((org_id, job_id)): Path<(String, String)>) -> R
     tag = "EvalJobs",
     operation_id = "ResumeEvalJob",
     summary = "Resume eval job",
-    description = "Resumes a paused eval job by transitioning it back to active.",
+    description = "Resumes a paused eval job by transitioning it back to active. A trace or session job skips the data ingested while it was paused and reports that range in `health.skippedFrom` and `health.skippedTo`.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -375,7 +375,7 @@ pub async fn pause_eval_job(Path((org_id, job_id)): Path<(String, String)>) -> R
     ),
     responses(
         (status = 200, body = inline(EvalJobStatusActionResponseBody)),
-        (status = 400, description = "Invalid state transition", body = ()),
+        (status = 400, description = "Invalid state transition, or the job filter or end signal does not compile against the stream schema", body = ()),
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), 

@@ -310,18 +310,28 @@ async fn settle(
             log::warn!("[EvalJob] org={org} job={job_id} lost its claim before publishing");
         }
         Err(e) => {
-            log::error!("[EvalJob] org={org} job={job_id} row could not be run: {e:#}");
+            let error = format!("{e:#}");
+            log::error!("[EvalJob] org={org} job={job_id} row could not be run: {error}");
+            let data = with_run_error(&trigger.data, error).unwrap_or_else(|| trigger.data.clone());
             let row = Trigger {
                 status: TriggerStatus::Waiting,
                 retries: trigger.retries.saturating_add(1),
                 next_run_at: started_at
                     .saturating_add(cursor::retry_backoff_us(trigger.retries, poll_us)),
+                data,
                 ..trigger
             };
             infra::scheduler::complete_claim(row).await?;
         }
     }
     Ok(())
+}
+
+/// Readable row data with the run's error, so health shows it; unreadable data is kept as is.
+fn with_run_error(data: &str, error: String) -> Option<String> {
+    let mut data = EvalJobTriggerData::parse(data).ok()?;
+    data.last_error = Some(error);
+    data.to_json().ok()
 }
 
 /// A skipped range shows in the log, the skip counter, and a usage record spanning the range.
@@ -825,13 +835,23 @@ mod tests {
         assert!(row(org, "settle-gone").await.is_none());
 
         let failed = claimed.remove("settle-err").unwrap();
-        settle("t", failed, Err(anyhow!("unreadable data")), now, poll)
+        let before = data(&failed);
+        settle("t", failed, Err(anyhow!("job lookup failed")), now, poll)
             .await
             .unwrap();
         let failed = row(org, "settle-err").await.unwrap();
         assert_eq!(failed.status, TriggerStatus::Waiting);
         assert_eq!(failed.retries, 1);
         assert!(failed.next_run_at > now);
+        assert_eq!(
+            data(&failed),
+            EvalJobTriggerData {
+                last_error: Some("job lookup failed".to_string()),
+                ..before
+            },
+            "a failed run shows in health and keeps the cursor"
+        );
+        assert_eq!(with_run_error("{not json", "e".to_string()), None);
         for key in ["settle-ok", "settle-paused", "settle-err"] {
             infra::scheduler::delete(org, TriggerModule::EvalJob, key)
                 .await
