@@ -17285,7 +17285,7 @@
       "modeWorkspace": "Favoriler",
       "workspace": {
         "emptyScratchpadTitle": "Henüz favoriniz yok",
-        "emptyScratchpadDesc": "Metrikleri burada toplamak için Explore'da favorilerinize ekleyin (karttaki ★). Kalıcı hale getirmek istediğinizde Pano'ya dönüştürün."
+        "emptyScratchpadDesc": "Bunları burada toplamak için Keşfet'teki favorilerinize metrik ekleyin (karttaki ★). Saklamak için bunları bir gösterge panosuna dönüştürün."
       },
       "railsAriaLabel": "Metrik filtreleri",
       "filterByPrefix": "Ön eke göre filtrele",

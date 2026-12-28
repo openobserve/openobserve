@@ -17280,7 +17280,7 @@
       "modeWorkspace": "我的最愛",
       "workspace": {
         "emptyScratchpadTitle": "您尚無任何最愛",
-        "emptyScratchpadDesc": "在 Explore 中將指標加入我的最愛（卡片上的 ★）以在此收集。當您想要保留它們時，請轉換為儀表板。"
+        "emptyScratchpadDesc": "在「探索」中將指標加入最愛（卡片上的 ★）即可收集至此。若要保留這些指標，請將它們轉換為儀表板。"
       },
       "railsAriaLabel": "指標篩選器",
       "filterByPrefix": "依前綴篩選",

@@ -17285,7 +17285,7 @@
       "modeWorkspace": "Yêu thích",
       "workspace": {
         "emptyScratchpadTitle": "Bạn chưa có mục yêu thích nào",
-        "emptyScratchpadDesc": "Thêm chỉ số vào mục yêu thích của bạn trong Explore (dấu ★ trên thẻ) để thu thập chúng ở đây. Khi bạn muốn giữ chúng, hãy Chuyển đổi thành bảng điều khiển."
+        "emptyScratchpadDesc": "Thêm chỉ số vào mục yêu thích trong Explore (dấu ★ trên thẻ) để gom chúng vào đây. Để giữ lại, hãy chuyển chúng thành bảng điều khiển."
       },
       "railsAriaLabel": "Bộ lọc chỉ số",
       "filterByPrefix": "Lọc theo tiền tố",
