@@ -324,6 +324,8 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
     editor.trigger("o2", "editor.action.triggerSuggest", {});
   };
 
+  const listShown = () => !!editor.getDomNode()?.querySelector(".suggest-widget.visible");
+
   /** A click or an arrow key put the caret on a field, operator, value or AND/OR, so its list opens. */
   const enterPart = (source: string) => {
     const target = model();
@@ -340,8 +342,7 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
       return;
     }
     const key = `${part.kind}:${part.start}:${target.getVersionId()}`;
-    const open = !!editor.getDomNode()?.querySelector(".suggest-widget.visible");
-    if (key === lastPart && open) return;
+    if (key === lastPart && listShown()) return;
     lastPart = key;
     openList(true);
   };
@@ -435,10 +436,10 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
     options.setListState({ entered, ticks });
     enterTakesRow(region.keyword !== null);
     const list = rows?.find((row) => row.then?.name === "tick" || row.then?.name === "done")?.then;
-    openTicks =
-      list?.name === "tick" || list?.name === "done"
-        ? { version, done: { ...list, name: "done" } }
-        : null;
+    if (list?.name === "tick" || list?.name === "done")
+      openTicks = { version, done: { ...list, name: "done" } };
+    // For unchanged text, a list opened outside the brackets comes before leaveTicks, which still needs them.
+    else if (openTicks?.version !== version) openTicks = null;
     const items = (rows ?? []).map((row, index) => itemOf(row, index, raw, caret, target));
     const suggestions = entered || ticks ? items : [...items, ...options.recents(target, position)];
     if (!rows && empty && !(askedFor && !suggestions.length))
@@ -609,7 +610,13 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
     let caret = from + written.length + (done ? (last ? 1 : 0) : -1);
     if (leaving) caret = user >= action.to ? user + next.length - raw.length : Math.min(user, from);
     setText(next, caret);
-    tickFocus = focus ? { ...focus, version: target.getVersionId() } : null;
+    const version = target.getVersionId();
+    tickFocus = focus ? { ...focus, version } : null;
+    // Values may take a second to load; until then a quick Tab or move out must still close this list.
+    const span = { from: from + action.lead.length, to: from + written.length, lead: "" };
+    openTicks = done
+      ? null
+      : { version, done: { name: "done", at: action.at, ...span, ticked: values } };
     // In a statement the list a click opened ends here; the SQL menus come back as the user types.
     const reopen = !done || (last && located.region.keyword === null);
     if (openNext && reopen) setTimeout(() => openList(false), 0);
@@ -665,6 +672,17 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
     writeTicks(open.done, open.done.ticked, "", { done: true, openNext: false, leaving: true });
   };
 
+  /** A Tab pressed before the list shows again would type spaces into the brackets, so it closes them. */
+  const tabClosesTicks = () => {
+    const target = model();
+    const position = editor.getPosition();
+    const open = openTicks;
+    if (!target || !position || !open || target.getVersionId() !== open.version) return false;
+    if (listShown() || !insideOpenList(target.getOffsetAt(position))) return false;
+    writeTicks(open.done, open.done.ticked, "", { done: true });
+    return true;
+  };
+
   /** Run, Ctrl/Cmd+Enter or leaving the editor: the open tick list is written closed and dangling ends go. */
   const finish = () => {
     const target = model();
@@ -710,7 +728,13 @@ export function createFilterAssist(options: FilterAssistOptions): FilterAssist {
   };
 
   const container = editor.getContainerDomNode();
-  const onKeyDown = (event: KeyboardEvent) => (lastKey = event.key);
+  const onKeyDown = (event: KeyboardEvent) => {
+    lastKey = event.key;
+    const modified = event.shiftKey || event.ctrlKey || event.metaKey || event.altKey;
+    if (event.key !== "Tab" || modified || !tabClosesTicks()) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
   const onMouseDown = (event: MouseEvent) =>
     (lastKey = (event.target as Element | null)?.closest?.(".suggest-widget") ? "mouse" : "");
   container.addEventListener("keydown", onKeyDown, true);

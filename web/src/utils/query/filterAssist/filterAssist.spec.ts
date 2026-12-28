@@ -99,6 +99,7 @@ function fakeEditor(initial: string) {
   const selection = hub();
   const decorations = { set: vi.fn(), clear: vi.fn() };
   const filterKeys = { set: vi.fn() };
+  const container = document.createElement("div");
   const selectionOf = ([from, to]: [number, number]) => ({
     isEmpty: () => from === to,
     getPosition: () => caret,
@@ -133,7 +134,7 @@ function fakeEditor(initial: string) {
     getSelections: () => [selectionOf(selected)],
     hasTextFocus: () => true,
     getDomNode: () => null,
-    getContainerDomNode: () => document.createElement("div"),
+    getContainerDomNode: () => container,
     createContextKey: () => filterKeys,
     createDecorationsCollection: () => decorations,
     executeEdits: (_source: string, edits: { range: Range; text: string }[]) => {
@@ -184,6 +185,11 @@ function fakeEditor(initial: string) {
       caret = positionAt(offset);
       cursor.fire({ reason: EXPLICIT, source });
     },
+    /** The user presses a key; true when the assist took it before Monaco could. */
+    press: (key: string, modifiers: KeyboardEventInit = {}) =>
+      !container.dispatchEvent(
+        new KeyboardEvent("keydown", { key, cancelable: true, ...modifiers }),
+      ),
     /** The user types at the caret. */
     type: (insert: string) => {
       const at = offsetAt(caret);
@@ -250,6 +256,62 @@ describe("createFilterAssist — tidying the filter before it runs", () => {
 
     expect(fake.text()).toBe("method IN ('GET', 'POST', 'DELETE')");
     expect(fake.caret()).toBe(fake.text().length);
+  });
+
+  /** Ticks a value and stops there: Monaco has not asked for the next list yet. */
+  const tickOnly = async (fake: ReturnType<typeof setup>, value: string) => {
+    const caret = fake.text().lastIndexOf(")");
+    fake.moveTo(caret);
+    await settle();
+    const list = await fake.assist.provide(fake.model as any, fake.at(caret) as any, {});
+    const row = list?.suggestions.find((one: any) => one.label.label === value);
+    const command = monaco.editor.addCommand.mock.calls[0][0];
+    command.run(null, ...row.command.arguments);
+    await settle();
+  };
+
+  it("closes the list when the caret leaves it before the ticked list is shown again", async () => {
+    const fake = setup("method IN ('GET', )");
+    await tickOnly(fake, "POST");
+    expect(fake.text()).toBe("method IN ('GET', 'POST', )");
+
+    fake.moveTo(fake.text().length);
+    await settle();
+
+    expect(fake.text()).toBe("method IN ('GET', 'POST')");
+  });
+
+  it("closes the list when the next list opens at the caret's new place first", async () => {
+    const fake = setup("method IN ('GET', )");
+    await tickOnly(fake, "POST");
+
+    fake.moveTo(fake.text().length);
+    const opened = fake.assist.provide(fake.model as any, fake.editor.getPosition() as any, {});
+    await settle();
+    await opened;
+
+    expect(fake.text()).toBe("method IN ('GET', 'POST')");
+  });
+
+  it("closes the list on a Tab pressed before the ticked list is shown again", async () => {
+    const fake = setup("method IN ('GET', )");
+    await tickOnly(fake, "POST");
+
+    expect(fake.press("Tab")).toBe(true);
+
+    expect(fake.text()).toBe("method IN ('GET', 'POST') ");
+  });
+
+  it("leaves Shift+Tab, and a Tab outside a tick list, to the editor", async () => {
+    const fake = setup("method IN ('GET', )");
+    await tickOnly(fake, "POST");
+    expect(fake.press("Tab", { shiftKey: true })).toBe(false);
+
+    fake.moveTo(fake.text().length);
+    await settle();
+
+    expect(fake.press("Tab")).toBe(false);
+    expect(fake.text()).toBe("method IN ('GET', 'POST')");
   });
 
   it("drops the AND typed after a list when the filter is finished", async () => {
