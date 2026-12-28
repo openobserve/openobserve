@@ -19061,7 +19061,6 @@
     "openInTraces": "Abrir en Trazas",
     "noLogsAvailableForService": "No hay logs disponibles para este servicio",
     "noCorrelatedLogsFound": "No se encontraron logs correlacionados para este span",
-    "noLogStreamForTrace": "Ningún stream de logs tiene logs para esta traza.",
     "openLogsTab": "Abrir la pestaña Logs",
     "findingLogsForTrace": "Buscando logs para esta traza…",
     "noData": {

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
+import requests
 
 from support.client import OpenObserveClient
 from support.otlp_json import span, traces_request
@@ -91,9 +92,9 @@ def _wait_for_spans(client: OpenObserveClient, stream: str, window: tuple[int, i
     )
 
 
-def _latest_stream(
+def _latest_stream_response(
     client: OpenObserveClient, stream: str, window: tuple[int, int], sort: tuple[str, str], **params: Any
-) -> list[dict[str, Any]]:
+) -> requests.Response:
     query = {
         "start_time": window[0],
         "end_time": window[1],
@@ -104,10 +105,25 @@ def _latest_stream(
     }
     resp = client.get(f"{stream}/traces/latest_stream", params=query, timeout=180)
     assert resp.status_code == 200, f"latest_stream {query} failed: {resp.status_code} {resp.text[:300]}"
-    frames = read_sse_frames(resp)
-    errors = [data for event, data in frames if event == "error"]
+    errors = [data for event, data in read_sse_frames(resp) if event == "error"]
     assert not errors, f"latest_stream {query} streamed an error: {errors}"
+    return resp
+
+
+def _latest_stream(
+    client: OpenObserveClient, stream: str, window: tuple[int, int], sort: tuple[str, str], **params: Any
+) -> list[dict[str, Any]]:
+    frames = read_sse_frames(_latest_stream_response(client, stream, window, sort, **params))
     return [hit for event, data in frames if event == "search_response_hits" for hit in data.get("hits") or []]
+
+
+def _function_errors(resp: requests.Response) -> list[str]:
+    return [
+        message
+        for event, data in read_sse_frames(resp)
+        if event == "search_response_metadata"
+        for message in data["results"].get("function_error") or []
+    ]
 
 
 def _ids(hits: list[dict[str, Any]]) -> list[str]:
@@ -209,3 +225,29 @@ def test_a_filter_that_matches_nothing_returns_an_empty_page(
     flt = "service_name = 'e2e-15507-nobody'"
     hits = _latest_stream(client, seeded.stream, seeded.window, sort, size=size, filter=flt)
     assert hits == [], f"sort={sort} size={size}: a filter that matches nothing must return no traces"
+
+
+@pytest.mark.parametrize("sort", SORTS, ids=lambda s: f"{s[0]}-{s[1]}")
+def test_a_filter_that_fails_at_query_time_says_why_once(
+    client: OpenObserveClient, seeded: Seeded, sort: tuple[str, str]
+):
+    """A cast no row survives ends the stream with its reason, so it does not read as an empty result."""
+    flt = "CAST(operation_name AS BIGINT) > 1"
+    resp = _latest_stream_response(client, seeded.stream, seeded.window, sort, size=20, filter=flt)
+    messages = _function_errors(resp)
+    reasons = [message for message in messages if "cast" in message.lower()]
+    assert len(reasons) == 1, f"sort={sort}: expected the cast failure exactly once, got {messages}"
+    # read_sse_frames drops the end marker, which has no event name.
+    answer, done, _ = resp.text.partition("[[DONE]]")
+    assert done, f"sort={sort}: the stream must end with its end marker"
+    assert '"function_error"' in answer, f"sort={sort}: the reason must come before the end marker"
+
+
+@pytest.mark.parametrize("sort", SORTS, ids=lambda s: f"{s[0]}-{s[1]}")
+def test_a_filter_that_matches_nothing_reports_no_failure(
+    client: OpenObserveClient, seeded: Seeded, sort: tuple[str, str]
+):
+    """An empty result is not a failure, so it carries no function_error."""
+    flt = "service_name = 'e2e-15507-nobody'"
+    resp = _latest_stream_response(client, seeded.stream, seeded.window, sort, size=20, filter=flt)
+    assert _function_errors(resp) == [], f"sort={sort}: a filter that matches nothing must report no failure"

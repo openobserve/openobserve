@@ -19056,7 +19056,6 @@
     "openInTraces": "在追蹤中開啟",
     "noLogsAvailableForService": "此服務無可用的日誌",
     "noCorrelatedLogsFound": "找不到此 span 的相關日誌",
-    "noLogStreamForTrace": "沒有日誌串流含有此追蹤的日誌。",
     "openLogsTab": "開啟日誌標籤",
     "findingLogsForTrace": "正在尋找此追蹤的日誌…",
     "noData": {

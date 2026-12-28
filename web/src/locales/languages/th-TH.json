@@ -19059,7 +19059,6 @@
     "openInTraces": "เปิดในเทรซ",
     "noLogsAvailableForService": "ไม่มีล็อกสำหรับบริการนี้",
     "noCorrelatedLogsFound": "ไม่พบล็อกที่สัมพันธ์กับสแปนนี้",
-    "noLogStreamForTrace": "ไม่มีสตรีมล็อกที่มีล็อกสำหรับเทรซนี้",
     "openLogsTab": "เปิดแท็บล็อก",
     "findingLogsForTrace": "กำลังค้นหาล็อกสำหรับเทรซนี้…",
     "noData": {
