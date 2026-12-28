@@ -260,7 +260,7 @@
       "title": "No bucket configured",
       "description": "Bring your own bucket to keep this organization's data in storage you own, separate from other organizations and the global defaults.",
       "action": "Configure bucket",
-      "actionDesc": "Connect an S3 or Azure bucket"
+      "actionDesc": "Connect an S3, Azure or Google Cloud Storage bucket"
     },
     "noPhoneProvider": {
       "title": "No phone provider connected",
@@ -17099,6 +17099,7 @@
     "externalIdRequired": "External ID is required",
     "projectIdRequired": "Project ID is required",
     "serviceAccountEmailRequired": "Service account email is required",
+    "serviceAccountEmailInvalid": "Enter a valid service account email",
     "back": "Back",
     "continue": "Continue",
     "save": "Save",
@@ -17106,7 +17107,7 @@
     "awsStsCloudInfo": "This uses AWS STS to assume the role. Add the {product} AWS account as a trusted entity for this role in the AWS console. Contact the {product} team for the account details or for help setting this up.",
     "awsStsSelfHostedInfo": "This uses AWS STS to assume the role. Make sure the installation environment has AWS credentials that can assume this role.",
     "gcpSaCloudInfo": "This impersonates your service account. Grant the {product} service account the Service Account Token Creator role on this service account in the GCP console. Contact the {product} team for the account details or for help setting this up.",
-    "gcpSaSelfHostedInfo": "This impersonates your service account. Make sure the installation runs on GCE with metadata server access, and that its service account has the Service Account Token Creator role on this service account."
+    "gcpSaSelfHostedInfo": "This impersonates your service account. Make sure the installation runs on GKE with metadata server access, and that its service account has the Service Account Token Creator role on this service account."
   },
   "metrics": {
     "add": "Add",

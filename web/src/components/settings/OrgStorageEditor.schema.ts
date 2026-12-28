@@ -13,6 +13,8 @@
 import { z } from "zod";
 import { hasRef, REFUSED_FIELD_KEY } from "@/components/secrets/secretRefs";
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export const makeOrgStorageEditorSchema = (t: (_key: string) => string) =>
   z
     .object({
@@ -66,6 +68,17 @@ export const makeOrgStorageEditorSchema = (t: (_key: string) => string) =>
           require("bucket_name", "storage_settings.bucketNameRequired");
           require("project_name", "storage_settings.projectIdRequired");
           require("service_account_name", "storage_settings.serviceAccountEmailRequired");
+          {
+            const sa = val.service_account_name.trim();
+            // A secret ref resolves to the email on the server, so only literal values are checked.
+            if (sa && !hasRef(sa) && !EMAIL_RE.test(sa)) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ["service_account_name"],
+                message: t("storage_settings.serviceAccountEmailInvalid"),
+              });
+            }
+          }
           break;
         case "AwsRoleArn":
           require("bucket_name", "storage_settings.bucketNameRequired");

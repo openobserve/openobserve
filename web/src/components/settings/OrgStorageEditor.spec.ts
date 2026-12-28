@@ -444,6 +444,40 @@ describe("OrgStorageEditor", () => {
       expect(paths).toContain("project_name");
       expect(paths).toContain("service_account_name");
     });
+
+    it("rejects a service account that is not an email, but accepts an email or a secret ref", () => {
+      const schema = makeOrgStorageEditorSchema((k: string) => k);
+      const parse = (sa: string) =>
+        schema.safeParse({
+          selectedProvider: "GcpServiceAccount",
+          bucket_name: "b",
+          project_name: "p",
+          service_account_name: sa,
+        });
+
+      const bad = parse("not-an-email");
+      expect(bad.success).toBe(false);
+      expect(bad.success ? [] : bad.error.issues.map((iss: any) => iss.message)).toContain(
+        "storage_settings.serviceAccountEmailInvalid",
+      );
+      expect(parse("sa@my-project.iam.gserviceaccount.com").success).toBe(true);
+      expect(parse("{{secrets.gcp_sa}}").success).toBe(true);
+    });
+
+    it("does not call create when the service account is not an email", async () => {
+      const wrapper = createWrapper("add");
+      await selectProvider(wrapper, "GcpServiceAccount");
+      const form = getForm(wrapper);
+      form.setFieldValue("bucket_name", "b");
+      form.setFieldValue("project_name", "p");
+      form.setFieldValue("service_account_name", "not-an-email");
+      await nextTick();
+
+      await form.handleSubmit();
+      await flushPromises();
+
+      expect(mockCreate).not.toHaveBeenCalled();
+    });
   });
 
   describe("Edit mode", () => {
