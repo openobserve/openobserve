@@ -15535,6 +15535,7 @@
       "failedToLoadFolder": "d005b3da5669a463",
       "folderDeletedSuccessfully": "000ed5897bc59166",
       "folderDeletionFailed": "c766cce936443218",
+      "folderNotFound": "31f700138db0c9d4",
       "functionFields": "dbbc815e168fec45",
       "loadingDashboards": "06a118196f663ecc",
       "noneSelectedForDeletion": "a2da03d223760bd0",
@@ -25302,6 +25303,11 @@
       "fixErrorsAndRetry": "e0fa7e73ce02634d",
       "histogramQueryUnavailable": "b4e74e45b3d57fdf",
       "selectAllNotSupported": "b803e03bfb4665f3"
+    },
+    "vrlEmptyPage": {
+      "description": "b459d219c0ea5977",
+      "singlePageDescription": "2aea3995e777123e",
+      "title": "9b0ce8ddbe6c647d"
     },
     "wildcardValuePopover": {
       "empty": "d29a0939bcb51176",
