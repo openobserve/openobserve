@@ -667,7 +667,7 @@ type CsvChunkResult = (
 ///
 /// - `buffer`: Raw bytes to parse (may contain incomplete line at end)
 /// - `existing_headers`: Headers from a previous chunk, or None for first chunk
-/// - `comments`: Threat-intel lists only: drop `#` lines and read a commented header
+/// - `comments`: Security lists only: drop `#` lines and read a commented header
 ///
 /// # Returns
 ///
@@ -944,6 +944,7 @@ async fn fetch_headers_only(
     url: &str,
     org_id: &str,
     table_name: &str,
+    comments: bool,
 ) -> Result<Vec<String>> {
     let cfg = get_config();
     let header_size = cfg.enrichment_table.url_header_fetch_size_bytes;
@@ -965,8 +966,8 @@ async fn fetch_headers_only(
     // Read the small chunk into memory
     let bytes = response.bytes().await.map_err(without_url)?;
 
-    // A threat-intel list's header may sit in a comment, found the way a fresh import finds it.
-    if super::write_lock::is_guarded(table_name) {
+    // A Security list's header may sit in a comment, found the way a fresh import finds it.
+    if comments {
         let (_, headers, _) = parse_csv_chunk(&bytes, None, true)?;
         return headers.ok_or_else(|| {
             anyhow!(
@@ -1190,6 +1191,7 @@ impl UrlCsvProcessor {
         batch_size_bytes: u64,
         resume_from_byte: Option<u64>,
         resume_headers: Option<Vec<String>>,
+        comments: bool,
         mut on_batch: F,
     ) -> Result<usize>
     where
@@ -1204,7 +1206,6 @@ impl UrlCsvProcessor {
 
         // CSV column headers - use provided headers if resuming, otherwise extract from first chunk
         let mut headers: Option<Vec<String>> = resume_headers.clone();
-        let comments = super::write_lock::is_guarded(table_name);
 
         // Current batch being accumulated (will be processed when full)
         let mut current_batch_records = Vec::new();
@@ -1697,6 +1698,9 @@ async fn fetch_job_url(
     lock: Option<&super::write_lock::TableWriteLock>,
 ) -> Result<(i64, u64, Option<String>)> {
     let url = processor.url();
+    let stream_name = config::utils::schema::format_stream_name(table_name.to_string());
+    // An ordinary table keeps rows that start with `#`, whatever its name.
+    let comments = super::list_marker::has_list_rules(org_id, &stream_name).await?;
 
     // Determine if we should attempt resume
     let should_resume = job.supports_range && job.last_byte_position > 0;
@@ -1716,6 +1720,7 @@ async fn fetch_job_url(
             processor.request_url(),
             org_id,
             table_name,
+            comments,
         )
         .await
         {
@@ -1801,7 +1806,6 @@ async fn fetch_job_url(
     let is_resuming = resume_from_byte.is_some();
     let feed = match lock {
         Some(lock) => {
-            let stream_name = config::utils::schema::format_stream_name(table_name.to_string());
             Some(FeedList::start(lock, org_id, &stream_name, append_data || is_resuming).await?)
         }
         None => None,
@@ -1826,6 +1830,7 @@ async fn fetch_job_url(
             batch_size_bytes,
             resume_from_byte,
             resume_headers,
+            comments,
             |records, batch_bytes, batch_idx, bytes_processed_so_far| {
             // Clone variables needed in async block
             let org_id = org_id.to_string();
@@ -2963,15 +2968,24 @@ mod tests {
         format!("http://127.0.0.1:{port}/feed.csv")
     }
 
-    /// The rows a fresh fetch of `url` into `table` yields.
-    async fn fetched_rows(table: &str, url: &str) -> Vec<json::Map<String, json::Value>> {
+    /// The rows a fresh fetch of `url` yields, reading `#` lines as comments when `comments`.
+    async fn fetched_rows(url: &str, comments: bool) -> Vec<json::Map<String, json::Value>> {
         let rows = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let kept = rows.clone();
         UrlCsvProcessor::new(url.to_string())
-            .fetch_and_process_batches("org", table, 0, 1 << 20, None, None, |batch, _, _, _| {
-                kept.lock().unwrap().extend(batch);
-                async { Ok(()) }
-            })
+            .fetch_and_process_batches(
+                "org",
+                "feed",
+                0,
+                1 << 20,
+                None,
+                None,
+                comments,
+                |batch, _, _, _| {
+                    kept.lock().unwrap().extend(batch);
+                    async { Ok(()) }
+                },
+            )
             .await
             .unwrap();
         rows.lock().unwrap().clone()
@@ -2990,11 +3004,11 @@ mod tests {
             ],
             || async {
                 let url = serve_csv("ticket,team\n#123,finance\n456,sales\n").await;
-                let rows = fetched_rows("tickets", &url).await;
+                let rows = fetched_rows(&url, false).await;
                 assert_eq!(rows.len(), 2, "{rows:?}");
                 assert_eq!(rows[0]["ticket"], json::json!("#123"));
                 let client = UrlCsvProcessor::new(url.clone()).client;
-                let resumed = fetch_headers_only(&client, &url, "org", "tickets").await;
+                let resumed = fetch_headers_only(&client, &url, "org", "tickets", false).await;
                 assert_eq!(resumed.unwrap(), ["ticket", "team"]);
             },
         );
@@ -3016,19 +3030,19 @@ mod tests {
                 let url =
                     serve_csv("########\n# id,dateadded,url\n1,2024-05-02,http://a.example/x\n")
                         .await;
-                let rows = fetched_rows("ioc_urlhaus", &url).await;
+                let rows = fetched_rows(&url, true).await;
                 assert_eq!(rows.len(), 1, "{rows:?}");
                 assert_eq!(rows[0]["url"], json::json!("http://a.example/x"));
                 let client = UrlCsvProcessor::new(url.clone()).client;
-                let resumed = fetch_headers_only(&client, &url, "org", "ioc_urlhaus").await;
+                let resumed = fetch_headers_only(&client, &url, "org", "ioc_urlhaus", true).await;
                 assert_eq!(resumed.unwrap(), ["id", "dateadded", "url"]);
 
                 let url = serve_csv("# indicator,first seen\n192.0.2.1,2026-01-02\n").await;
-                let rows = fetched_rows("ioc_dated", &url).await;
+                let rows = fetched_rows(&url, true).await;
                 assert_eq!(rows.len(), 1, "{rows:?}");
                 assert_eq!(rows[0]["indicator"], json::json!("192.0.2.1"));
                 let client = UrlCsvProcessor::new(url.clone()).client;
-                let resumed = fetch_headers_only(&client, &url, "org", "ioc_dated").await;
+                let resumed = fetch_headers_only(&client, &url, "org", "ioc_dated", true).await;
                 assert_eq!(resumed.unwrap(), ["indicator", "first seen"]);
             },
         );
@@ -3238,6 +3252,57 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     #[test]
+    fn only_a_marked_list_feed_reads_hash_lines_as_comments() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::only_a_marked_list_feed_reads_hash_lines_as_comments"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+                ("ZO_DATA_DB_DIR", "./data/openobserve/db_hash_feed/"),
+            ],
+            || async {
+                crate::meta_store().await;
+                let stored = |table: String| async move {
+                    let mut cells = vec![];
+                    for r in infra::table::enrichment_tables::get_by_org_and_name("org1", &table)
+                        .await
+                        .unwrap()
+                    {
+                        for row in serde_json::from_slice::<Vec<json::Value>>(&r.data).unwrap() {
+                            let first = row.get("ticket").or_else(|| row.get("indicator"));
+                            cells.push(first.and_then(|v| v.as_str()).unwrap().to_string());
+                        }
+                    }
+                    cells.sort();
+                    cells
+                };
+
+                let plain = format!("ioc_hash_plain_{}", config::ider::generate_trace_id());
+                let (records, ..) =
+                    replace_from(&plain, "ticket,team\n#123,finance\n456,sales\n".into())
+                        .await
+                        .unwrap();
+                assert_eq!(records, 2);
+                assert_eq!(stored(plain).await, ["#123", "456"]);
+
+                let list = format!("ioc_hash_list_{}", config::ider::generate_trace_id());
+                super::super::list_marker::mark("org1", &list)
+                    .await
+                    .unwrap();
+                let body = "########\n# indicator,first seen\n192.0.2.1,2026-01-02\n\
+                            # a comment between rows\n198.51.100.7,2026-01-03\n";
+                let (records, ..) = replace_from(&list, body.into()).await.unwrap();
+                assert_eq!(records, 2);
+                assert_eq!(stored(list).await, ["192.0.2.1", "198.51.100.7"]);
+            },
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
     fn a_replacing_list_feed_past_the_cap_fails_and_keeps_the_list() {
         isolated(
             concat!(
@@ -3297,10 +3362,19 @@ mod tests {
         let rows = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = rows.clone();
         processor
-            .fetch_and_process_batches("org", "geo", 0, 1 << 20, None, None, |records, _, _, _| {
-                counted.fetch_add(records.len(), std::sync::atomic::Ordering::Relaxed);
-                async { Ok(()) }
-            })
+            .fetch_and_process_batches(
+                "org",
+                "geo",
+                0,
+                1 << 20,
+                None,
+                None,
+                false,
+                |records, _, _, _| {
+                    counted.fetch_add(records.len(), std::sync::atomic::Ordering::Relaxed);
+                    async { Ok(()) }
+                },
+            )
             .await?;
         Ok(rows.load(std::sync::atomic::Ordering::Relaxed))
     }
