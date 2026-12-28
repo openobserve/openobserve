@@ -26437,6 +26437,7 @@
       "anomalyDetectionClonedSuccessfully": "Detección de anomalías clonada con éxito",
       "errorWhileFetchingTemplates": "Error al obtener las plantillas.",
       "errorWhileFetchingDestinations": "Error al obtener los destinos.",
+      "closeOpenFormFirst": "Cierra el formulario que está abierto antes de iniciar otro.",
       "failedToLoadAlertForEditing": "No se pudo cargar la alerta para editar",
       "pleaseWaitWhileLoadingAlert": "Espere mientras se carga la alerta...",
       "errorWhilePullingAlerts": "Error al obtener las alertas.",

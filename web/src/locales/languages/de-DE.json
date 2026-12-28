@@ -26437,6 +26437,7 @@
       "anomalyDetectionClonedSuccessfully": "Anomalieerkennung erfolgreich geklont",
       "errorWhileFetchingTemplates": "Fehler beim Abrufen der Vorlagen.",
       "errorWhileFetchingDestinations": "Fehler beim Abrufen der Ziele.",
+      "closeOpenFormFirst": "Schließen Sie das geöffnete Formular, bevor Sie ein weiteres starten.",
       "failedToLoadAlertForEditing": "Fehler beim Laden des Alarms zur Bearbeitung",
       "pleaseWaitWhileLoadingAlert": "Bitte warten Sie, während der Alarm geladen wird...",
       "errorWhilePullingAlerts": "Fehler beim Abrufen der Alarme.",

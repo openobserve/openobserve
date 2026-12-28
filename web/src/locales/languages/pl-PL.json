@@ -26437,6 +26437,7 @@
       "anomalyDetectionClonedSuccessfully": "Wykrywanie anomalii sklonowane pomyślnie",
       "errorWhileFetchingTemplates": "Błąd podczas pobierania szablonów.",
       "errorWhileFetchingDestinations": "Błąd podczas pobierania miejsc docelowych.",
+      "closeOpenFormFirst": "Zamknij otwarty formularz przed rozpoczęciem kolejnego.",
       "failedToLoadAlertForEditing": "Nie udało się załadować alertu do edycji",
       "pleaseWaitWhileLoadingAlert": "Proszę czekać podczas ładowania alertu...",
       "errorWhilePullingAlerts": "Błąd podczas pobierania alertów.",

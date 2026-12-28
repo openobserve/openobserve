@@ -26437,6 +26437,7 @@
       "anomalyDetectionClonedSuccessfully": "Anomaliedetectie succesvol gekloond",
       "errorWhileFetchingTemplates": "Fout bij het ophalen van sjablonen.",
       "errorWhileFetchingDestinations": "Fout bij het ophalen van bestemmingen.",
+      "closeOpenFormFirst": "Sluit eerst het formulier dat open is voordat je aan een nieuw begint.",
       "failedToLoadAlertForEditing": "Alarm laden voor bewerken mislukt",
       "pleaseWaitWhileLoadingAlert": "Een moment geduld terwijl het alarm wordt geladen...",
       "errorWhilePullingAlerts": "Fout bij het ophalen van alarmen.",

@@ -26437,6 +26437,7 @@
       "anomalyDetectionClonedSuccessfully": "異常検知が正常に複製されました",
       "errorWhileFetchingTemplates": "テンプレートの取得中にエラーが発生しました。",
       "errorWhileFetchingDestinations": "宛先の取得中にエラーが発生しました。",
+      "closeOpenFormFirst": "別の操作を開始する前に、開いているフォームを閉じてください。",
       "failedToLoadAlertForEditing": "編集用のアラートを読み込めませんでした",
       "pleaseWaitWhileLoadingAlert": "アラートを読み込んでいます。お待ちください...",
       "errorWhilePullingAlerts": "アラートの取得中にエラーが発生しました。",

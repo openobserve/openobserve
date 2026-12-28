@@ -26437,6 +26437,7 @@
       "anomalyDetectionClonedSuccessfully": "Обнаружение аномалий успешно клонировано",
       "errorWhileFetchingTemplates": "Ошибка при получении шаблонов.",
       "errorWhileFetchingDestinations": "Ошибка при получении получателей.",
+      "closeOpenFormFirst": "Закройте открытую форму, прежде чем начать другую.",
       "failedToLoadAlertForEditing": "Не удалось загрузить оповещение для редактирования",
       "pleaseWaitWhileLoadingAlert": "Пожалуйста, подождите, идет загрузка оповещения...",
       "errorWhilePullingAlerts": "Ошибка при получении оповещений.",

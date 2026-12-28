@@ -26437,6 +26437,7 @@
       "anomalyDetectionClonedSuccessfully": "Rilevamento anomalie clonato con successo",
       "errorWhileFetchingTemplates": "Errore durante il recupero dei template.",
       "errorWhileFetchingDestinations": "Errore durante il recupero delle destinazioni.",
+      "closeOpenFormFirst": "Chiudi il modulo aperto prima di iniziarne un altro.",
       "failedToLoadAlertForEditing": "Impossibile caricare l'avviso per la modifica",
       "pleaseWaitWhileLoadingAlert": "Attendere durante il caricamento dell'avviso...",
       "errorWhilePullingAlerts": "Errore durante il recupero degli avvisi.",

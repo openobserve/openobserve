@@ -26437,6 +26437,7 @@
       "anomalyDetectionClonedSuccessfully": "Anomali tespiti başarıyla kopyalandı",
       "errorWhileFetchingTemplates": "Şablonlar alınırken hata oluştu.",
       "errorWhileFetchingDestinations": "Hedefler getirilirken hata oluştu.",
+      "closeOpenFormFirst": "Başka bir form başlatmadan önce açık olan formu kapatın.",
       "failedToLoadAlertForEditing": "Uyarı düzenleme için yüklenemedi",
       "pleaseWaitWhileLoadingAlert": "Lütfen uyarı yüklenirken bekleyin...",
       "errorWhilePullingAlerts": "Uyarılar alınırken hata oluştu.",

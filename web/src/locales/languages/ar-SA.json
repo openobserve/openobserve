@@ -26437,6 +26437,7 @@
       "anomalyDetectionClonedSuccessfully": "استنساخ اكتشاف الشذوذ بنجاح",
       "errorWhileFetchingTemplates": "خطأ أثناء جلب القوالب.",
       "errorWhileFetchingDestinations": "خطأ أثناء جلب الوجهات.",
+      "closeOpenFormFirst": "أغلق النموذج المفتوح قبل بدء نموذج آخر.",
       "failedToLoadAlertForEditing": "فشل تحميل تنبيه التحرير",
       "pleaseWaitWhileLoadingAlert": "يرجى الانتظار أثناء تحميل تنبيه...",
       "errorWhilePullingAlerts": "خطأ أثناء سحب التنبيهات.",

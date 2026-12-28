@@ -26432,6 +26432,7 @@
       "anomalyDetectionClonedSuccessfully": "異常偵測已成功複製",
       "errorWhileFetchingTemplates": "取得範本時發生錯誤。",
       "errorWhileFetchingDestinations": "取得目標時發生錯誤。",
+      "closeOpenFormFirst": "開始另一個之前，請先關閉已開啟的表單。",
       "failedToLoadAlertForEditing": "無法載入警示以進行編輯",
       "pleaseWaitWhileLoadingAlert": "正在載入警示，請稍候...",
       "errorWhilePullingAlerts": "擷取警示時發生錯誤。",

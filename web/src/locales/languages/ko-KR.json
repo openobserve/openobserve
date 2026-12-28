@@ -26437,6 +26437,7 @@
       "anomalyDetectionClonedSuccessfully": "이상 탐지가 성공적으로 복제되었습니다.",
       "errorWhileFetchingTemplates": "템플릿을 가져오는 중 오류가 발생했습니다.",
       "errorWhileFetchingDestinations": "대상을 가져오는 중 오류가 발생했습니다.",
+      "closeOpenFormFirst": "다른 작업을 시작하기 전에 열려 있는 양식을 닫으세요.",
       "failedToLoadAlertForEditing": "편집을 위해 알림을 불러오지 못했습니다.",
       "pleaseWaitWhileLoadingAlert": "알림을 불러오는 동안 기다려 주세요...",
       "errorWhilePullingAlerts": "알림을 가져오는 중 오류가 발생했습니다.",

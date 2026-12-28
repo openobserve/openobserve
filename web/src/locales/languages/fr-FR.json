@@ -26437,6 +26437,7 @@
       "anomalyDetectionClonedSuccessfully": "Détection d'anomalies clonée avec succès",
       "errorWhileFetchingTemplates": "Erreur lors de la récupération des modèles.",
       "errorWhileFetchingDestinations": "Erreur lors de la récupération des destinations.",
+      "closeOpenFormFirst": "Fermez le formulaire ouvert avant d'en démarrer un autre.",
       "failedToLoadAlertForEditing": "Échec du chargement de l'alerte pour modification",
       "pleaseWaitWhileLoadingAlert": "Veuillez patienter pendant le chargement de l'alerte...",
       "errorWhilePullingAlerts": "Erreur lors de la récupération des alertes.",

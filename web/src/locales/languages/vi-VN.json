@@ -26437,6 +26437,7 @@
       "anomalyDetectionClonedSuccessfully": "Đã nhân bản phát hiện bất thường thành công",
       "errorWhileFetchingTemplates": "Lỗi khi tải các mẫu.",
       "errorWhileFetchingDestinations": "Lỗi khi tải đích.",
+      "closeOpenFormFirst": "Hãy đóng biểu mẫu đang mở trước khi bắt đầu biểu mẫu khác.",
       "failedToLoadAlertForEditing": "Không thể tải cảnh báo để chỉnh sửa",
       "pleaseWaitWhileLoadingAlert": "Vui lòng đợi trong khi tải cảnh báo...",
       "errorWhilePullingAlerts": "Lỗi khi lấy cảnh báo.",

@@ -26437,6 +26437,7 @@
       "anomalyDetectionClonedSuccessfully": "异常检测克隆成功",
       "errorWhileFetchingTemplates": "获取模板时出错。",
       "errorWhileFetchingDestinations": "获取目标时出错。",
+      "closeOpenFormFirst": "请先关闭当前打开的表单，再开始另一个。",
       "failedToLoadAlertForEditing": "加载要编辑的告警失败",
       "pleaseWaitWhileLoadingAlert": "正在加载告警，请稍候...",
       "errorWhilePullingAlerts": "拉取告警时出错。",

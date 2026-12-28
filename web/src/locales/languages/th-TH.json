@@ -26435,6 +26435,7 @@
       "anomalyDetectionClonedSuccessfully": "ทำสำเนาการตรวจจับความผิดปกติสำเร็จ",
       "errorWhileFetchingTemplates": "เกิดข้อผิดพลาดขณะดึงข้อมูลเทมเพลต",
       "errorWhileFetchingDestinations": "เกิดข้อผิดพลาดขณะดึงข้อมูลปลายทาง",
+      "closeOpenFormFirst": "ปิดแบบฟอร์มที่เปิดอยู่ก่อนเริ่มแบบฟอร์มใหม่",
       "failedToLoadAlertForEditing": "โหลดการแจ้งเตือนเพื่อแก้ไขไม่สำเร็จ",
       "pleaseWaitWhileLoadingAlert": "โปรดรอขณะโหลดการแจ้งเตือน...",
       "errorWhilePullingAlerts": "เกิดข้อผิดพลาดขณะดึงการแจ้งเตือน",
