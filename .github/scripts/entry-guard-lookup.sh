@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Picks the commit this run's entry bundle is compared with, and finds the two entry reports (published by
-# playwright.yml as entry-report-<web key>). Reads env, appends outputs to $GITHUB_OUTPUT. Run inside the checkout.
+# Picks the commit this run's web build is compared with, and finds what playwright.yml published for it: the entry
+# reports (entry-report-<web key>) and the base build (base-dist-<web key>). Reads env, appends to $GITHUB_OUTPUT.
 set -euo pipefail
 
 : "${EVENT_NAME:?}" "${GITHUB_REPOSITORY:?}" "${REPO_ID:?}" "${CURRENT_RUN_ID:?}" "${GITHUB_SHA:?}" "${FRONTEND_REUSE:?}" "${GITHUB_OUTPUT:?}"
@@ -19,7 +19,7 @@ tree_key() {
   printf '%s' "$acc" | sha256sum | cut -c1-40
 }
 
-find_report_run() {
+find_artifact_run() {
   local run_id path
   gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=$1&per_page=100" \
     --jq "[.artifacts[] | select(.expired == false and ((.expires_at | fromdateiso8601) > (now + 3600)) and .workflow_run.head_repository_id == ${REPO_ID})] | sort_by(.created_at) | reverse | .[0:5][].workflow_run.id" \
@@ -50,20 +50,24 @@ esac
 
 base_key="$(tree_key "$base_sha")" || base_key=""
 base_name="$(report_name "$base_key" "$base_sha")"
+base_dist_name="base-dist-${base_name#entry-report-}"
 
 head_run="$CURRENT_RUN_ID"
 if [ "$FRONTEND_REUSE" = true ]; then
-  head_run="$(find_report_run "$head_name")"
+  head_run="$(find_artifact_run "$head_name")"
   # A fork's own earlier run is never searched by name, but the frontend reused from it has its report beside it.
   [ -n "$head_run" ] || head_run="${FRONTEND_RUN_ID:-}"
 fi
 
-unchanged=false base_run="$CURRENT_RUN_ID" base_build=false
+unchanged=false base_run="$CURRENT_RUN_ID" base_dist_run="$CURRENT_RUN_ID" base_build=false
 if [ -n "$head_key" ] && [ "$head_key" = "$base_key" ]; then
   unchanged=true
 else
-  found="$(find_report_run "$base_name")"
+  found="$(find_artifact_run "$base_name")"
   if [ -n "$found" ]; then base_run="$found"; else base_build=true; fi
+  # perf_guard runs the base build itself, so a report without its build is not enough.
+  found="$(find_artifact_run "$base_dist_name")"
+  if [ -n "$found" ]; then base_dist_run="$found"; else base_build=true; fi
 fi
 
 if [ "$unchanged" = true ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
@@ -78,4 +82,6 @@ out head_report_name "$head_name"
 out head_report_run_id "$head_run"
 out base_report_name "$base_name"
 out base_report_run_id "$base_run"
+out base_dist_name "$base_dist_name"
+out base_dist_run_id "$base_dist_run"
 out base_build "$base_build"

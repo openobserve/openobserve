@@ -94,15 +94,29 @@ test("pull request: the base is the first parent of the merge commit, not the PR
   assert.notStrictEqual(outputs.base_sha, r.a);
 });
 
-test("pull request, report found: the base report comes from the run that published it", () => {
+test("pull request, report and build found: each comes from the run that published it", () => {
   const r = repo({ webChanged: true });
   const name = `entry-report-${keyOf(r.dir, r.c)}`;
-  const { outputs } = run(r, { EVENT_NAME: "pull_request" }, { [`artifacts-${name}.json`]: { artifacts: [artifact()] }, "run-111.json": { path: WORKFLOW } });
+  const dist = `base-dist-${keyOf(r.dir, r.c)}`;
+  const { outputs } = run(r, { EVENT_NAME: "pull_request" }, {
+    [`artifacts-${name}.json`]: { artifacts: [artifact()] },
+    [`artifacts-${dist}.json`]: { artifacts: [artifact({ workflow_run: { id: 112, head_repository_id: 7 } })] },
+    "run-111.json": { path: WORKFLOW },
+    "run-112.json": { path: WORKFLOW },
+  });
   assert.deepStrictEqual(
     [outputs.guard, outputs.base_report_name, outputs.base_report_run_id, outputs.base_build, outputs.unchanged],
     ["true", name, "111", "false", "false"],
   );
+  assert.deepStrictEqual([outputs.base_dist_name, outputs.base_dist_run_id], [dist, "112"]);
   assert.strictEqual(outputs.head_report_run_id, "999");
+});
+
+test("pull request, report found but its build is gone: the base web is built again", () => {
+  const r = repo({ webChanged: true });
+  const name = `entry-report-${keyOf(r.dir, r.c)}`;
+  const { outputs } = run(r, { EVENT_NAME: "pull_request" }, { [`artifacts-${name}.json`]: { artifacts: [artifact()] }, "run-111.json": { path: WORKFLOW } });
+  assert.deepStrictEqual([outputs.base_build, outputs.base_report_run_id, outputs.base_dist_run_id], ["true", "111", "999"]);
 });
 
 test("pull request, report missing: the base web is built in this run", () => {
