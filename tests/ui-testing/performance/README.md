@@ -22,7 +22,7 @@ time, so a busy runner does not count as a slow page.
 
 The job summary lists what got slower, by how much, and every other number. The limits
 are in `METRICS` in `compare.js`; a value must pass both the fixed and the percentage
-limit. Anything that looks slower is measured again before it counts.
+limit. Anything that looks slower or faster is measured again before it counts.
 
 If the slowdown is on purpose, add the `ui-perf-ok` label and re-run the job.
 

@@ -60,10 +60,10 @@ async function measure(browser, sites) {
   await measureInTurns(browser, sites, timedChecks, ROUNDS);
   await measureTogether(browser, sites, countedChecks);
   const [base, head] = sites.map((s) => s.samples);
-  const slower = [...new Set(compare(base, head).filter((r) => r.verdict === 'worse').map((r) => r.check))];
-  if (slower.length) {
-    console.log(`Measuring again to be sure: ${slower.join('; ')}`);
-    const again = (checks) => checks.filter((c) => slower.some((name) => name === c.name || name.startsWith(`${c.name},`)));
+  const changed = [...new Set(compare(base, head).filter((r) => r.verdict !== 'same').map((r) => r.check))];
+  if (changed.length) {
+    console.log(`Measuring again to be sure: ${changed.join('; ')}`);
+    const again = (checks) => checks.filter((c) => changed.some((name) => name === c.name || name.startsWith(`${c.name},`)));
     await measureInTurns(browser, sites, again(timedChecks), RECHECK_ROUNDS);
     for (let i = 0; i < RECHECK_ROUNDS; i++) await measureTogether(browser, sites, again(countedChecks));
   }
