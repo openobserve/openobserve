@@ -285,6 +285,55 @@ describe("gauge", () => {
     expect(above.axisLine.lineStyle.color[2]).toEqual([1, track]);
     expect(below.axisLine.lineStyle.color.map((stop: any) => stop[0])).toEqual([0.25, 0.5, 1]);
   });
+
+  it("keeps the threshold bands outside the neutral fill", async () => {
+    const panel = (config: Record<string, any>) => {
+      const built: any = sqlPanel("gauge", {
+        thresholds: {
+          mode: "absolute",
+          baseColor: "#00ff00",
+          steps: [{ value: 50, color: "#ff0000" }],
+        },
+        ...config,
+      });
+      built.queries[0].config = { min: -100, max: 100 };
+      return built;
+    };
+    const [plain] = gauges(await viaPanel(panel({}), [rows()]));
+    const [green, red] = plain.axisLine.lineStyle.color.map((stop: any) => stop[1]);
+    const [dial] = gauges(await viaPanel(panel({ gauge_neutral: 0 }), [rows()]));
+    expect(dial.axisLine.lineStyle.color).toEqual([
+      [0.5, green],
+      [0.85, dial.data[0].itemStyle.color],
+      [1, red],
+    ]);
+  });
+
+  it("circle: hides the end labels and moves each name below its ring", async () => {
+    const dials = gauges(
+      await viaPanel(
+        promPanel("gauge", { gauge_style: "circle", show_gauge_end_labels: true }),
+        promData(),
+      ),
+    );
+    expect(dials).toHaveLength(4);
+    for (const dial of dials) {
+      expect(dial.axisLabel.show).toBe(false);
+      expect(dial.title.offsetCenter[1]).toBeGreaterThan(parseFloat(dial.radius));
+    }
+  });
+
+  it("sizes the value again once the no-value text replaces the dash", async () => {
+    const data = promData();
+    data[0].result.push({ metric: { job: "cache-eu" }, values: [] });
+    const dials = gauges(
+      await viaPanel(promPanel("gauge", { no_value_replacement: "Not available" }), data),
+    );
+    const empty = dials.find((dial: any) => dial.data[0].value === null);
+    expect(empty.data[0].detail.formatter(null)).toBe("Not available");
+    const inner = 2 * (parseFloat(empty.radius) - parseFloat(empty.progress.width));
+    expect("Not available".length * 0.7 * empty.detail.fontSize).toBeLessThanOrEqual(inner);
+  });
 });
 
 describe("pie and donut", () => {

@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   alignGaugeValueFonts,
   gaugeAutoRange,
@@ -28,6 +28,13 @@ import {
 } from "@/utils/dashboard/gaugeDial";
 
 const plainUnit = { unit: "default", unitCustom: "", decimals: 2 };
+
+// jsdom's canvas measures one pixel per character; a bold glyph is about 0.65 of the font size.
+vi.mock("@/utils/dashboard/chartDimensionUtils", async (original) => ({
+  ...(await original<any>()),
+  calculateWidthText: (text: string, fontSize = "12px") =>
+    String(text ?? "").length * parseFloat(fontSize) * 0.65,
+}));
 
 describe("isGaugeAutoRange", () => {
   it("is true only for range_mode auto", () => {
@@ -293,6 +300,114 @@ describe("sizeGaugeDial", () => {
     sizeGaugeDial(gauge, 300, 300);
     expect(gauge.axisLabel).toEqual({ show: false });
   });
+
+  const circle = () => ({
+    startAngle: 90,
+    endAngle: -270,
+    min: 0,
+    max: 100,
+    axisLabel: { show: true, formatter: String },
+    data: [{ name: "web", value: 75 }],
+  });
+
+  it("hides the min and max labels of a full circle, whose two ends meet", () => {
+    for (const size of [120, 300, 800]) {
+      const gauge: any = circle();
+      sizeGaugeDial(gauge, size, size);
+      expect(gauge.axisLabel.show).toBe(false);
+    }
+  });
+
+  it("puts a full circle's name below its ring and inside the cell", () => {
+    for (const size of [120, 300]) {
+      const gauge: any = circle();
+      sizeGaugeDial(gauge, size, size);
+      const [, offset] = gauge.title.offsetCenter;
+      expect(offset - gauge.title.fontSize / 2).toBeGreaterThan(parseFloat(gauge.radius));
+      expect(offset + gauge.title.fontSize / 2).toBeLessThanOrEqual(size / 2);
+    }
+  });
+
+  it("keeps the name of the other shapes inside the arc", () => {
+    const gauge: any = { startAngle: 225, endAngle: -45, data: [{ value: 1 }] };
+    sizeGaugeDial(gauge, 300, 300);
+    expect(gauge.title.offsetCenter).toEqual([0, "70%"]);
+    expect(gauge.radius).toBe("145px");
+  });
+
+  it("fits end labels to the narrower chord of the 270 degree arc", () => {
+    const longMax = () => ({
+      min: 0,
+      max: 1,
+      axisLabel: { show: true, formatter: (v: number) => (v ? "9".repeat(36) : "0") },
+      data: [{ value: 1 }],
+    });
+    const semi: any = longMax();
+    const arc: any = { ...longMax(), startAngle: 225, endAngle: -45 };
+    sizeGaugeDial(semi, 400, 400);
+    sizeGaugeDial(arc, 400, 400);
+    expect(semi.axisLabel.show).toBe(true);
+    expect(arc.axisLabel.show).toBe(false);
+  });
+
+  const longNumber = () => ({
+    data: [{ value: 123456789.123, detail: { formatter: (v: number) => `${v.toFixed(2)}%` } }],
+  });
+  const shownText = (gauge: any) => gauge.data[0].detail.formatter(gauge.data[0].value);
+
+  it("shortens a number that cannot fit the ring at the smallest font", () => {
+    const gauge: any = longNumber();
+    sizeGaugeDial(gauge, 130, 130);
+    expect(shownText(gauge)).toBe("123.46M%");
+    expect(shownText(gauge).length * 0.7 * gauge.detail.fontSize).toBeLessThanOrEqual(
+      (130 * 2) / 3 - 10,
+    );
+  });
+
+  it.each([
+    [100, "123.5M%"],
+    [90, "123M%"],
+  ])("drops decimals before cutting the number on a %ipx dial", (size, text) => {
+    const gauge: any = longNumber();
+    sizeGaugeDial(gauge, size, size);
+    expect(shownText(gauge)).toBe(text);
+    expect(gauge.detail.overflow).toBeUndefined();
+  });
+
+  it("shortens from the full number again when the dial is sized smaller", () => {
+    const gauge: any = longNumber();
+    sizeGaugeDial(gauge, 130, 130);
+    sizeGaugeDial(gauge, 90, 90);
+    expect(shownText(gauge)).toBe("123M%");
+  });
+
+  it("shortens a number that arrives as text", () => {
+    const gauge: any = { data: [{ value: "123456789.123", detail: { formatter: String } }] };
+    sizeGaugeDial(gauge, 130, 130);
+    expect(shownText(gauge)).toBe("123.46M");
+  });
+
+  it("keeps the full number when it fits", () => {
+    const gauge: any = longNumber();
+    sizeGaugeDial(gauge, 300, 300);
+    expect(shownText(gauge)).toBe("123456789.12%");
+  });
+
+  it("cuts text that is not the number at the ring instead of letting it spill over", () => {
+    const gauge: any = { data: [{ value: null, detail: { formatter: () => "Not available" } }] };
+    sizeGaugeDial(gauge, 100, 100);
+    expect(shownText(gauge)).toBe("Not available");
+    expect(gauge.detail).toMatchObject({ width: (100 * 2) / 3 - 10, overflow: "truncate" });
+  });
+  it("wraps a text of several words onto two lines before cutting it", () => {
+    const gauge: any = { data: [{ value: null, detail: { formatter: () => "Not available" } }] };
+    sizeGaugeDial(gauge, 140, 140);
+    expect(gauge.detail).toMatchObject({ width: (140 * 2) / 3 - 10, overflow: "break" });
+    expect(gauge.detail.lineHeight).toBe(Math.round(1.25 * gauge.detail.fontSize));
+    expect("available".length * 0.7 * gauge.detail.fontSize).toBeLessThanOrEqual(
+      (140 * 2) / 3 - 10,
+    );
+  });
 });
 
 describe("alignGaugeValueFonts", () => {
@@ -303,6 +418,28 @@ describe("alignGaugeValueFonts", () => {
     ];
     for (const dial of dials) sizeGaugeDial(dial, 300, 300);
     expect(dials[0].detail.fontSize).toBeGreaterThan(dials[1].detail.fontSize);
+    alignGaugeValueFonts(dials, 300);
+    expect(dials[0].detail.fontSize).toBe(dials[1].detail.fontSize);
+  });
+  it("keeps a dial without a value from shrinking the numbers on the others", () => {
+    const noValue = () => ({
+      data: [{ value: null, detail: { formatter: () => "Not available" } }],
+    });
+    const dials: any[] = [{ data: [{ value: 5 }] }, { data: [{ value: 75 }] }, noValue()];
+    for (const dial of dials) sizeGaugeDial(dial, 300, 300);
+    const numberFont = dials[1].detail.fontSize;
+    const wordFont = dials[2].detail.fontSize;
+    expect(wordFont).toBeLessThan(numberFont);
+    alignGaugeValueFonts(dials, 300);
+    expect(dials.map((dial) => dial.detail.fontSize)).toEqual([numberFont, numberFont, wordFont]);
+  });
+
+  it("still aligns dials that all lack a value", () => {
+    const dials: any[] = [
+      { data: [{ value: null, detail: { formatter: () => "-" } }] },
+      { data: [{ value: null, detail: { formatter: () => "Not available" } }] },
+    ];
+    for (const dial of dials) sizeGaugeDial(dial, 300, 300);
     alignGaugeValueFonts(dials, 300);
     expect(dials[0].detail.fontSize).toBe(dials[1].detail.fontSize);
   });
