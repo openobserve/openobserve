@@ -125,7 +125,7 @@ pub(super) fn merge_chunk(merged: &mut Option<Response>, chunk: Response, stream
 
 /// Child warnings (e.g. a failing query function) must reach the caller even when the child
 /// is not partial.
-fn merge_function_errors(acc: &mut Vec<String>, child: Vec<String>) {
+pub fn merge_function_errors(acc: &mut Vec<String>, child: Vec<String>) {
     for err in child {
         if !acc.contains(&err) {
             acc.push(err);

@@ -19061,7 +19061,6 @@
     "openInTraces": "Openen in Traces",
     "noLogsAvailableForService": "Geen logs beschikbaar voor deze service",
     "noCorrelatedLogsFound": "Geen gecorreleerde logs gevonden voor dit span",
-    "noLogStreamForTrace": "Geen enkele logstream heeft logs voor deze trace.",
     "openLogsTab": "Tabblad Logs openen",
     "findingLogsForTrace": "Logs zoeken voor deze trace…",
     "noData": {

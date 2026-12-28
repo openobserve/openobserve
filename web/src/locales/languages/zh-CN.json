@@ -19061,7 +19061,6 @@
     "openInTraces": "在追踪中打开",
     "noLogsAvailableForService": "此服务没有可用的日志",
     "noCorrelatedLogsFound": "未找到此 span 的相关日志",
-    "noLogStreamForTrace": "没有日志数据流包含此追踪的日志。",
     "openLogsTab": "打开日志标签页",
     "findingLogsForTrace": "正在查找此追踪的日志…",
     "noData": {
