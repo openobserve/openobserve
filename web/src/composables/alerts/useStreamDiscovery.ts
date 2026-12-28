@@ -278,7 +278,7 @@ export function streamOptions(
         label: raw(stream.name),
         value: stream.name,
         subLabel: description ?? freshnessText(freshness, t),
-        searchText: meta?.help ? meta.help.toLowerCase() : undefined,
+        searchText: meta ? (meta.help || stream.name.replace(/_/g, " ")).toLowerCase() : undefined,
         stale: !freshness.receiving,
       };
     },

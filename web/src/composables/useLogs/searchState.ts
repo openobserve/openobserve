@@ -89,6 +89,8 @@ export interface HistogramTitleParts {
   scanLabel?: I18nText;
   /** Logs mode only — formatted size, may carry the same "+" suffix. */
   scanSize?: string;
+  /** Logs mode only — rows the page fetched but does not show, set only when there are any. */
+  hiddenRows?: { dropped: number; allNull: number };
 }
 
 export interface HistogramData {

@@ -13,6 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { b64DecodeUnicodeSafe } from "@/utils/formatters";
+
+const ARRAY_VRL = /^\s*#\s*Result\s*Array\s*#/;
+
 /** `none` has no response yet, and `emptyPage` found rows but shows none of them on this page. */
 export type SearchOutcome = "none" | "rows" | "noMatch" | "emptyPage";
 
@@ -26,6 +30,18 @@ export function searchOutcome(searchObj: any): SearchOutcome {
   const { showPagination, rowsPerPage } = searchObj.meta.resultGrid;
   const found = fetched > nulls || (showPagination && fetched >= rowsPerPage);
   return found || searchObj.data.resultGrid.currentPage > 1 ? "emptyPage" : "noMatch";
+}
+
+/**
+ * How many rows the VRL of a request dropped from a response. Always 0 for an array VRL, which can
+ * add and join rows, so the difference says nothing.
+ */
+export function droppedRowCount(
+  queryFn: string | undefined,
+  { fetched_rows: fetched = 0, null_rows: nulls = 0, total = 0 }: Record<string, any>,
+): number {
+  if (!queryFn || ARRAY_VRL.test(b64DecodeUnicodeSafe(queryFn))) return 0;
+  return Math.max(0, fetched - nulls - total);
 }
 
 /** Whether the search found rows, even when the shown page has none left. */
