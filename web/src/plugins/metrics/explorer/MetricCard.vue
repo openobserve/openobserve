@@ -45,13 +45,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="ghost"
           size="chip"
           class="min-w-0"
-          :aria-label="t('metrics.explorer.card.detailsAria', { name: card.name })"
           :data-test="`metrics-explorer-card-title-${card.name}`"
           @click="$emit('open-detail', card)"
         >
           <!-- Cut in the middle: similar names differ at their end (_count, _sum, _total). -->
+          <!-- Hidden from AT so the cut text never names the button; the sr-only copy below does (WCAG 2.5.3). -->
           <span
+            aria-hidden="true"
             class="text-compact text-text-heading flex min-w-0 overflow-hidden font-medium tracking-[0.02em]"
+            :data-test="`metrics-explorer-card-title-text-${card.name}`"
           >
             <OTruncatedText v-if="!titleParts.tail" class="min-w-0">{{
               titleParts.head
@@ -67,6 +69,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <span class="shrink-0 whitespace-pre">{{ titleParts.tail }}</span>
             </template>
           </span>
+          <span class="sr-only">{{ card.name }}</span>
         </OButton>
         <!-- Badge text is never the sole carrier of meaning — the card's aria
              label spells the type out too. -->
