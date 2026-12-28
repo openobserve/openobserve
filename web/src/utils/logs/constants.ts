@@ -298,7 +298,6 @@ export const DEFAULT_LOGS_CONFIG = {
  * Default search aggregation data structure
  */
 export const DEFAULT_SEARCH_AGG_DATA = {
-  total: 0,
   hasAggregation: false,
 };
 

@@ -42,6 +42,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OTooltip :content="xAxisHint" />
           </div>
           <span class="layout-separator mx-0.5 flex items-center">:</span>
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- mouse drop target; the add buttons in the field list put a field here from the keyboard -->
           <div
             class="axis-container droppable scroll flex min-h-8 w-full flex-1 flex-wrap items-center border border-dashed border-transparent text-center"
             :class="{
@@ -239,6 +240,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OTooltip>
           </div>
           <span class="layout-separator mx-0.5 flex items-center">:</span>
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- mouse drop target; the add buttons in the field list put a field here from the keyboard -->
           <div
             class="axis-container droppable scroll flex min-h-8 w-full flex-1 flex-wrap items-center border border-dashed border-transparent text-center"
             :class="{
@@ -381,6 +383,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTooltip :content="yAxisHint" />
       </div>
       <span class="layout-separator mx-0.5 flex items-center">:</span>
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- mouse drop target; the add buttons in the field list put a field here from the keyboard -->
       <div
         class="axis-container droppable scroll flex min-h-8 w-full flex-1 flex-wrap items-center border border-dashed border-transparent text-center"
         :class="{
@@ -524,6 +527,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OTooltip :content="zAxisHint" />
         </div>
         <span class="layout-separator mx-0.5 flex items-center">:</span>
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- mouse drop target; the add buttons in the field list put a field here from the keyboard -->
         <div
           class="axis-container droppable scroll flex min-h-8 w-full flex-1 flex-wrap items-center border border-dashed border-transparent text-center"
           :class="{

@@ -11702,6 +11702,7 @@
       "firstFailure": "首次记录的失败",
       "lastFailure": "最近记录的失败",
       "lastSuccess": "最近记录的成功",
+      "lastFired": "上次触发",
       "lastEdit": "最近的告警修改",
       "errorSample": "错误信息",
       "queryTimeLimit": "查询时间上限",
@@ -11875,7 +11876,9 @@
       "insufficientShortClearGaps": "短恢复太少，无法建议恢复保持时间",
       "candidateNotAboveCurrent": "建议值不高于当前设置，或不会移除任何触发",
       "silenceExceedsCap": "冷却时间暂停了超过建议最长等待时间的所有触发，因此没有触发算作短触发",
-      "responseSignalUnusable": "组织中记录的响应太少，无法判断是否缺失响应"
+      "responseSignalUnusable": "组织中记录的响应太少，无法判断是否缺失响应",
+      "noDeliveryPath": "未配置目标且未生成事件，因此无人能响应其触发",
+      "superseded": "该告警已有另一张卡片涵盖此内容"
     },
     "notChecked": {
       "title": "定义未检查",
@@ -13371,9 +13374,9 @@
         "whyConfidence": "为何是这个置信度",
         "whyBand": "为何是 {band}",
         "nextLevel": "下一级别",
-        "agentSuggests": "Agent 建议",
+        "agentSuggests": "分析建议：",
         "pageAction": {
-          "page": "呼叫",
+          "page": "呼叫值班",
           "downgrade": "降级",
           "suppress": "抑制"
         },
@@ -13433,13 +13436,14 @@
         "copyHeading": "{title} · 事件分析",
         "copyLink": "链接：{url}",
         "copyConfidence": "{band} 置信度 · {reason}",
-        "copySuggests": "智能体建议：{action}",
+        "copySuggests": "分析建议：{action}",
         "copyBlindSpots": "盲点：{list}",
         "runAt": "第 {number} 次运行 · {time}",
         "servicesMore": "{list} 以及另外 {count} 个",
         "copyOpenFinding": "未解决的发现（{status}）：{statement}",
         "copyTimes": "{zone} 时间",
-        "copyEvidence": "证据"
+        "copyEvidence": "证据",
+        "failedClassText": "{reason} 未写入报表；该事件的告警和图不受影响。"
       },
       "rcaSummary": {
         "loading": "正在加载分析…",
@@ -17902,11 +17906,11 @@
         },
         "auto": {
           "label": "自动",
-          "sentence": "AutoObserve 会自行保持告警健康并告知你，且支持撤销：临时告警、事件开关、暂缓嘈杂的呼叫、修复告警投递。对数据路径（流水线、采集器）的更改需要它有把握并得到人员同意。任何可能导致数据丢失的操作都会先询问。"
+          "sentence": "AutoObserve 在每次变更前都会询问，与 Ask 模式相同。尚不支持自行执行更改。"
         },
         "full": {
           "label": "完全自动驾驶",
-          "sentence": "当 AutoObserve 有把握且模拟结果无异常时，它还会更改你的数据路径。任何可能导致数据丢失的操作仍会先询问。"
+          "sentence": "AutoObserve 在每次变更前都会询问，与 Auto 模式相同。尚不支持自行更改数据路径。"
         }
       },
       "setBy": "由 {name} 于 {date} 设置为 {mode}。",
@@ -19604,6 +19608,7 @@
       "loadMoreFailed": "无法加载此追踪的更多 Span"
     },
     "traceTree": {
+      "childCount": "{count} 个子节点 | {count} 个子节点",
       "clickToExpand": "点击展开",
       "clickToCollapse": "点击折叠",
       "errorSpan": "错误 Span",
@@ -23301,6 +23306,11 @@
       "jumpToData": "跳转到最新数据",
       "openHistory": "打开搜索记录",
       "selectedRange": "所选范围"
+    },
+    "vrlEmptyPage": {
+      "title": "此页没有剩余的行",
+      "description": "VRL 函数丢弃了此页的所有行。其他页可能仍有数据。",
+      "singlePageDescription": "VRL 函数丢弃了此页的所有行。"
     },
     "chunkedContent": {
       "loadMore": "加载更多（{loaded}KB / {total}KB）",
@@ -31316,6 +31326,7 @@
     "coverageLive": {
       "learning": {
         "found": "{count} 个数据流已有 {needed} 天中的 {found} 天历史，将于 {date} 就绪。 | {count} 个数据流的历史最多为 {needed} 天中的 {found} 天；第一个将于 {date} 就绪。",
+        "foundUnderDay": "{count} 个数据流的历史记录不足一天，将于 {date} 就绪。 | {count} 个数据流的历史记录不足一天；第一个将于 {date} 就绪。",
         "retention": "{count} 个数据流保留的数据不足 {needed} 天，因此 AutoObserve 无法学习其常规水平。 | {count} 个数据流保留的数据不足 {needed} 天，因此 AutoObserve 无法学习它们的常规水平。",
         "noUsage": "{count} 个数据流需要开启用量上报，AutoObserve 才能学习它。 | {count} 个数据流需要开启用量上报，AutoObserve 才能学习它们。",
         "learned": "已从 {days} 天的历史中学习。",
@@ -31353,7 +31364,8 @@
         "note": "为 {name} 创建的无数据告警，位于一个审核列表中。在您添加之前不会保存任何内容。 | 为最繁忙的 {count} 个服务创建的无数据告警，集中在一个审核列表中。在您添加之前不会保存任何内容。",
         "nextNote": "按流量排序，接下来 {count} 个服务的无数据告警，集中在一个审核列表中。在您添加之前不会保存任何内容。",
         "next": "为接下来 {count} 个添加告警"
-      }
+      },
+      "alertsOffKey": "检测器已发现，告警已关闭"
     },
     "homeLive": {
       "andMore": "还有 {count} 个",
@@ -31361,7 +31373,8 @@
       "cantSeeAction": "查看覆盖缺口",
       "allClearTitle": "{within}内没有问题",
       "allClearDesc": "AutoObserve 监控 {count} 个服务，没有需要你处理的事项。 | AutoObserve 监控 {count} 个服务，没有需要你处理的事项。",
-      "allClearNone": "没有需要你处理的事项。"
+      "allClearNone": "没有需要你处理的事项。",
+      "allClearPartial": "无需您处理，但 AutoObserve 仅部分监控 {count} 个服务。 | 无需您处理，但 AutoObserve 仅部分监控 {count} 个服务。"
     },
     "title": "AutoObserve",
     "subtitle": "发送您的数据。OpenObserve 会发现问题并告知您，同时给出对原因的最佳判断。当一切平静时，它会展示已检查的内容以及无法看到的内容。",
@@ -31596,7 +31609,10 @@
         "service": "按服务",
         "place": "按地点",
         "none": "未分组"
-      }
+      },
+      "trafficPerHour": "事件/小时",
+      "coveringAlerts": "尚无告警覆盖任何检查 | 1 条告警覆盖部分检查 | {count} 条告警覆盖部分检查",
+      "trafficTooltip": "该服务拥有的数据流中每小时的事件数。与其他服务共享的数据流不计入。"
     },
     "activity": {
       "before": "变更前",
@@ -31606,8 +31622,8 @@
     "analysis": {
       "verdict": "结论",
       "unconfirmed": "尚未确认",
-      "lasted": "持续 {count} 分钟",
-      "soFar": "目前 {count} 分钟",
+      "lasted": "持续 {duration}",
+      "soFar": "目前已持续 {duration}",
       "checked": "我检查的内容",
       "verdicts": {
         "confirmed": "已确认",
@@ -31723,7 +31739,8 @@
       "page": {
         "unrouted": "无人被寻呼",
         "failed": "寻呼失败",
-        "pending": "寻呼尚未确认"
+        "pending": "寻呼尚未确认",
+        "budgeted": "未发送值班通知"
       },
       "logs": {
         "title": "在日志中查看 {stream} 的数据行",
@@ -31772,7 +31789,8 @@
         "usual": "{stream}，常规水平",
         "partialFailed": "无法加载 {streams}，因此没有柱。 | 无法加载 {streams}，因此没有柱。",
         "partialDenied": "您没有读取 {streams} 的权限，因此没有柱。 | 您没有读取 {streams} 的权限，因此没有柱。",
-        "usualFailed": "无法加载常规水平，因此正常柱使用事件开始前或结束后的数据行。"
+        "usualFailed": "无法加载常规水平，因此正常柱使用事件开始前或结束后的数据行。",
+        "usualSlow": "仍在读取通常水平…"
       },
       "timeline": {
         "detected": "AutoObserve 发现了它",
@@ -31819,13 +31837,13 @@
       "triggersNote": "这些触发由 AutoObserve 自行产生，因此没有可打开的告警规则。",
       "usual": {
         "line": "常规水平",
-        "band": "常规范围",
-        "outside": "超出常规范围",
+        "band": "超出此范围时 AutoObserve 会标记",
+        "outside": "已标记",
         "unavailable": "此服务器不提供常规水平。",
         "failed": "无法加载常规水平。",
-        "denied": "您没有读取 {stream} 常规水平的权限。",
+        "denied": "您无权读取 {stream} 的通常水平。",
         "presenceOnly": "AutoObserve 仅监控 {stream} 是否发送数据，因此它没有常规水平。",
-        "warmup": "AutoObserve 仍在学习 {stream} 的常规水平。",
+        "warmup": "AutoObserve 仍在学习 {stream} 的通常水平。",
         "irregular": "{stream} 的波动过大，无法确定常规水平。",
         "noData": "AutoObserve 尚无 {stream} 的历史数据，因此没有常规水平。",
         "approximate": "常规水平为近似值：部分历史数据缺失。"
@@ -31906,7 +31924,8 @@
       "bucketTwo": "2 个",
       "bucketOne": "1 个",
       "filterHides": "没有服务处于{state}状态",
-      "filterHidesSearch": "{count} 个服务匹配“{query}”，但没有一个处于{state}状态 | {count} 个服务匹配“{query}”，但没有一个处于{state}状态"
+      "filterHidesSearch": "{count} 个服务匹配“{query}”，但没有一个处于{state}状态 | {count} 个服务匹配“{query}”，但没有一个处于{state}状态",
+      "streamMore": "{name} 以及另外 {count} 个数据流 | {name} 以及另外 {count} 个数据流"
     },
     "cell": {
       "noClass": "AutoObserve 尚未检查此信号",
@@ -31916,9 +31935,12 @@
         "silent": "{signal}：{monitor} 匹配，但不会通知任何人 | {signal}：{monitor} 匹配，但不会通知任何人",
         "blind": "{signal}：{monitor} 匹配，但无法看到其数据 | {signal}：{monitor} 匹配，但无法看到其数据",
         "unmapped": "{signal}：{monitor} 可能匹配，但其范围无法关联到服务 | {signal}：{monitor} 可能匹配，但其范围无法关联到服务",
-        "none": "{signal}：没有告警监控此项"
+        "none": "{signal}：没有告警监控此项",
+        "alertsOff": "{signal}：{monitor} 匹配，但其告警已关闭 | {signal}：{monitor} 匹配，但其告警已关闭"
       },
-      "added": "已添加"
+      "added": "已添加",
+      "na": "不适用",
+      "noTraces": "此服务不发送追踪数据，因此没有可监控的延迟"
     },
     "drawer": {
       "moreChecks": "其他检查",
@@ -32001,7 +32023,10 @@
         "alertStreamGone": "{monitor} 总是失败，因为其数据流不存在",
         "alertFieldGone": "{monitor} 总是失败，因为它使用的某个字段不存在",
         "other": "我发现了此页面尚无法显示的内容",
-        "quotedName": "“{name}”"
+        "quotedName": "“{name}”",
+        "silentAlertsOff": "{monitor} 的告警已关闭",
+        "silentAlertsOffNext": "重新开启其告警。",
+        "blindEmptyScopeFired": "{monitor} 最近未匹配到任何行"
       },
       "detail": {
         "cell": "{check}：{state}",
@@ -32013,8 +32038,8 @@
         "joined": "{first} {rest}"
       },
       "analysedAt": "来自 {ago} 的校准运行",
-      "neverFired": "从未触发",
-      "lastFired": "上次触发于 {time}",
+      "neverFired": "从未触发。",
+      "lastFired": "上次触发：{time}。",
       "accept": "接受",
       "dismiss": "忽略",
       "accepted": "已在此预览中接受；未发送任何内容",
@@ -32133,7 +32158,6 @@
         "stream_drop": "{stream} ({type}) 数据量急剧下降",
         "stream_rise": "{stream} ({type}) 数据量急剧上升"
       },
-      "opened": "事件打开于 {when}",
       "openIncident": "打开事件",
       "viewAnalysis": "查看分析",
       "newFindings": "{count} 条新发现 | {count} 条新发现",
@@ -32149,7 +32173,13 @@
         "notRunDetail": "尚未开始分析。打开该事件以启动分析。",
         "disabledDetail": "此部署已关闭 AI 分析。",
         "offOther": "此事件未运行自动分析。",
-        "failedDetail": "分析在完成前中止。查看详情。"
+        "failedDetail": "分析在完成前中止。查看详情。",
+        "failure": {
+          "provider_out_of_credit": "AI 提供商账户余额不足，因此分析已停止。管理员可以充值，然后重新运行分析。",
+          "provider_unavailable": "AI 提供商未响应，因此分析已停止。请几分钟后重新运行。",
+          "timed_out": "分析在完成前超时。请重新运行以继续。",
+          "interrupted": "分析在完成前被中断。请重新运行以继续。"
+        }
       },
       "empty": {
         "title": "尚未通知任何人值班",
@@ -32162,7 +32192,9 @@
       "loading": "正在加载值班通知发现项…",
       "loaded": "值班通知发现项已加载",
       "subtitleWho": "引发事件的发现项、被呼叫的人员及其分析。",
-      "routing": "设置值班路由"
+      "routing": "设置值班路由",
+      "started": "开始于 {when}",
+      "openedLater": "事件于 {gap} 后开启"
     },
     "issues": {
       "searchPlaceholder": "搜索发生了什么或数据流",
@@ -32171,7 +32203,7 @@
         "severity": "严重程度",
         "status": "状态",
         "stream": "数据流",
-        "opened": "开启时间",
+        "opened": "开始时间",
         "analysis": "分析",
         "page": "通知了谁"
       },
@@ -32186,7 +32218,8 @@
       "page": {
         "unrouted": "未通知任何人",
         "failed": "值班通知失败",
-        "pending": "尚未确认"
+        "pending": "尚未确认",
+        "budgeted": "未发送值班通知：已达到每日呼叫上限"
       },
       "today": "今天",
       "yesterday": "昨天",
@@ -32199,8 +32232,17 @@
         "offOther": "这些事件未运行自动分析。",
         "disabled": "此部署已关闭 AI 分析。",
         "notRun": "尚未开始分析。打开一个事件以启动分析。",
-        "failed": "这些分析在完成前中止。查看其中一个以了解详情。"
-      }
+        "failure": {
+          "provider_out_of_credit": "AI 提供商账户余额不足。管理员可以充值，然后重新运行这些分析。",
+          "provider_unavailable": "AI 提供商未响应。请几分钟后重新运行。",
+          "timed_out": "这些分析超时了。请重新运行以继续。",
+          "interrupted": "这些分析被中断了。请重新运行以继续。",
+          "other": "查看其中一项以了解详情。"
+        },
+        "stopped": "{count} 项分析（共 {total} 项）在完成前停止。"
+      },
+      "missing": "该问题不可用。它可能已被删除，或 AutoObserve 未打开它。",
+      "missingFailed": "该问题无法加载。"
     },
     "surfaces": {
       "changes": {
@@ -32276,7 +32318,8 @@
       "emptyDescNoDate": "AutoObserve 需要 {days} 天的历史数据才能判断一个数据流。目前正在学习 {count} 个数据流。 | AutoObserve 需要 {days} 天的历史数据才能判断一个数据流。目前正在学习 {count} 个数据流。",
       "until": "学习中，至 {date} · {streams}",
       "streams": "Learning {count} stream | Learning {count} streams",
-      "streamUntil": "until {date}"
+      "streamUntil": "until {date}",
+      "rowNote": "{count}/{total} 个数据流正在学习，直至 {date} | {count}/{total} 个数据流正在学习，直至 {date}"
     }
   },
   "autoobserve2": {
@@ -32881,7 +32924,7 @@
       "picked": "✓ 已选择",
       "privateChannel": "私密",
       "alertRoutes": "{count} 条告警路由在此发布 | {count} 条告警路由在此发布",
-      "lastDigest": "上次摘要 {when}：{counts}。",
+      "lastDigest": "上次摘要于 {when} 发布：{counts}。",
       "lastDigestIn": "上次摘要于 {when} 发送至 {channel}。",
       "lastDigestNoCounts": "上次摘要：{when}。",
       "openLastDigest": "打开上次摘要",
@@ -35016,7 +35059,7 @@
       "why": "自 {time} 起，{total} 次运行中有 {failed} 次因 {errorType} 失败；最近一次成功运行是 {lastGood}。 | 自 {time} 起，{total} 次运行中有 {failed} 次因 {errorType} 失败；最近一次成功运行是 {lastGood}。",
       "whyNever": "自 {time} 起，{total} 次运行中有 {failed} 次失败，因此它无法触发。 | 自 {time} 起，{total} 次运行中有 {failed} 次失败，因此它无法触发。",
       "whyCount": "在最近的校准窗口内，{total} 次运行中有 {failed} 次失败。 | 在最近的校准窗口内，{total} 次运行中有 {failed} 次失败。",
-      "whyEmptyScope": "在最近 {window} 内没有行匹配其过滤器，因此它无法触发。",
+      "whyEmptyScope": "在最近 {window} 内，没有数据行匹配其过滤器。",
       "whyNoDestination": "在最近的校准窗口内触发了 {count} 次，且没有收到任何通知。 | 在最近的校准窗口内触发了 {count} 次，且没有收到任何通知。",
       "nextNoDestination": "选择通知对象。",
       "nextNotifyFailed": "检查其目标。",
@@ -35027,7 +35070,8 @@
         "resource_timeout": "超时",
         "resource_memory": "内存不足错误",
         "other": "错误"
-      }
+      },
+      "whyEmptyScopeFired": "在最近 {window} 内没有数据行匹配其过滤器；它上次触发于 {time}。"
     },
     "note": {
       "reviewQuery": "打开告警编辑器并定位到查询处。在您保存之前不会保存任何内容。",
@@ -35041,7 +35085,7 @@
       "addHeartbeat": "根据任务自身的调度填充并打开告警表单。在您保存之前不会保存任何内容。",
       "reviewAndAdd": "打开一个列表，其中包含 AutoObserve 已填写好的 {count} 个告警。在您点击“添加告警”之前不会保存任何内容。 | 打开一个列表，其中包含 AutoObserve 已填写好的 {count} 个告警。在您点击“添加告警”之前不会保存任何内容。",
       "chooseWho": "打开告警编辑器并定位到通知对象处。在您保存之前不会保存任何内容。",
-      "openSourceLogs": "在 {source} 的最后几行数据上打开日志，时间范围从其停止前 6 小时开始。",
+      "openSourceLogs": "在日志中打开 {source} 的最后几行数据，范围从停止前 6 小时开始。",
       "addSynthetic": "打开已填写好的合成监控检查表单。在您保存之前不会保存任何内容。",
       "setUpKubernetes": "为其集群打开 Kubernetes 设置。"
     },
@@ -35174,7 +35218,8 @@
         "checking": "正在检查 {waiting}/{count} 个告警… | 正在检查 {waiting}/{count} 个告警…",
         "both": "正在检查 {checking} 个、测量 {measuring} 个，共 {count} 个告警…",
         "skip": "立即添加即可跳过。| 立即添加即可跳过。"
-      }
+      },
+      "streamScope": "{stream}，仅 {scope}"
     },
     "decisions": {
       "reasons": {
@@ -35392,7 +35437,8 @@
         "missingAlert": "缺失告警",
         "notifiesNoOne": "未通知任何人",
         "stoppedSending": "已停止发送",
-        "dataQuality": "数据质量"
+        "dataQuality": "数据质量",
+        "alertsOff": "告警已关闭"
       },
       "traffic": {
         "handles": "它每小时处理约 {count} 个事件。",
@@ -35417,7 +35463,9 @@
       },
       "detail": {
         "noAlert": "{check}：无告警。",
-        "cantMeasure": "{check}：暂时无法测量，{service} 未发送任何追踪。"
+        "cantMeasure": "{check}：暂时无法测量，{service} 未发送任何追踪。",
+        "alertsOff": "{check}：其检测器的告警已关闭。",
+        "notifiesNoOne": "{check}：其 {monitor} 未通知任何人。"
       },
       "coverage_gap": {
         "headline": "没有任何告警在监控 {service}",
@@ -35427,28 +35475,38 @@
         "groupAdded": "已为 {count} 个服务添加告警 | 已为 {count} 个服务添加告警",
         "groupHeadline": "没有任何告警在监控 {count} 个服务",
         "groupTraffic": "它们合计每小时处理约 {count} 个事件。",
-        "groupNext": "添加 AutoObserve 起草的告警。 | 添加 AutoObserve 起草的 {count} 个告警，汇总为一个按团队分组的列表。"
+        "groupNext": "添加 AutoObserve 起草的告警。 | 添加 AutoObserve 起草的 {count} 个告警，汇总为一个按团队分组的列表。",
+        "headlineAlertsOff": "{service} 上的检测器已关闭告警",
+        "headlineNotifiesNoOne": "{service} 上的 {monitor} 未通知任何人",
+        "headlineQuiet": "对于 {service}，告警已关闭或未通知任何人"
       },
       "no_absence_check": {
         "why": "如果 {service} 停止发送数据，不会有任何告警。",
         "why_weak": "只有 {monitor} 会察觉，而它监控的是整个数据流。",
-        "why_blind": "{monitor} 会察觉，但它看不到 {service} 的数据。",
+        "why_blind": "{monitor} 本应能发现，但它看不到来自 {service} 的数据。",
         "whySilent": "{monitor} 会察觉 {service} 停止发送，但它不通知任何人。",
         "next": "添加一个无数据告警：当 {service} 在 {minutes} 分钟内没有发送任何数据时触发。",
         "nextSilent": "为它设置通知对象。"
       },
       "coverage_lost": {
         "why": "监控它的告警发生了变化。",
-        "next": "重新添加它，或检查监控它的告警发生了什么变化。"
+        "next": "重新添加它，或检查监控它的告警发生了什么变化。",
+        "removed": "告警 {alert} 已被移除或更改。",
+        "blind": "{alert} 自 {time} 起一直没有数据。",
+        "blindNever": "{alert} 一直没有数据。",
+        "silent": "{alert} 未通知任何人。",
+        "weak": "{alert} 不再将其单独识别出来。"
       },
       "blind_guardrail": {
         "nextStream": "将它指向替代 {detail} 的数据流，或将其删除。",
         "nextScope": "检查它的过滤器：按当前写法，它匹配不到任何应有的内容。",
-        "nextField": "修正其查询所过滤的字段。"
+        "nextField": "修正其查询所过滤的字段。",
+        "lastFired": "它上次触发于 {time}。",
+        "nextScopeFired": "检查其过滤器是否仍匹配它应匹配的行。"
       },
       "discovery_unusable": {
         "headline": "AutoObserve 发现的 {active} 个服务中只有 {good} 个可用",
-        "why": "它们的大部分数据没有服务名称，因此缺口列表并不完整。",
+        "why": "另一个服务仅通过多个服务共享的数据流发送数据，因此 AutoObserve 无法区分其数据。 | 其他 {count} 个服务仅通过多个服务共享的数据流发送数据，因此 AutoObserve 无法区分它们的数据。",
         "next": "在追踪和日志中发送 service.name。"
       },
       "source_silence": {
@@ -35477,9 +35535,9 @@
           "absence": "{service} 是否停止发送"
         },
         "justAdded": "已添加。AutoObserve 将在下次检查时（约 5 分钟内）计入。 | 已添加。AutoObserve 将在下次检查时（约 5 分钟内）计入它们。",
-        "errorsWhy": "没有告警监控 {service} 的错误。",
+        "errorsWhy": "没有告警监控 {service} 上的错误。",
         "errorsNext": "添加一个错误告警，阈值为其通常速率的 3 倍。",
-        "latencyWhy": "没有告警监控 {service} 的延迟。",
+        "latencyWhy": "没有告警监控 {service} 上的延迟。",
         "latencyNext": "添加一个延迟告警，阈值为其通常 p95 的 2 倍。",
         "latencyNoTraces": "延迟通过追踪绘制。{service} 未发送任何追踪。",
         "noMetrics": "{service} 没有 CPU 或内存数据，因此暂时无法监控此项。",
@@ -35499,7 +35557,8 @@
           "pagedTeam": "已呼叫值班团队",
           "unrouted": "没有人收到值班通知：没有值班团队负责此服务，且组织没有默认团队。",
           "failed": "呼叫失败：值班服务未接受该呼叫。请打开事件手动呼叫人员。",
-          "pending": "正在呼叫值班人员：值班服务尚未确认该寻呼。"
+          "pending": "正在呼叫值班人员：值班服务尚未确认该寻呼。",
+          "budgeted": "未寻呼：已达到每日寻呼上限。AutoObserve 已打开并分析了此问题，但未寻呼任何人。"
         },
         "nextRouting": "设置值班路由，以便下一个事件能通知到人。",
         "recoveredAt": "已于 {time} 恢复。",
@@ -35508,6 +35567,7 @@
           "why": "自 {time} 起，{stream}（{type}）未收到任何数据。",
           "whyMany": "{streams} 自 {time} 起未发送任何数据。",
           "next": "检查写入它的发送端或采集器。数据恢复到达后，事件将自动解决。",
+          "nextStillOut": "检查写入该数据流的发送方或采集器。",
           "nextMany": "很可能是同一个原因，例如共享的采集器。",
           "whyOne": "{stream} 自 {time} 起未发送任何数据。",
           "recovered": "{stream}（{type}）已恢复发送数据。它于 {time} 停止发送。",
@@ -35540,9 +35600,19 @@
           "headline": "{count} 个服务的错误率远高于平时",
           "why": "{service} 自 {time} 起错误率一直远高于平时。",
           "next": "检查该服务及其调用服务最近的部署。一旦错误率恢复到平时水平，该事件即告解决。",
+          "nextStillOut": "检查该服务及其所调用服务的近期部署情况。",
           "recovered": "{service} 的错误率已恢复到平时水平。它于 {time} 开始上升。",
           "nextResolved": "现在无需操作：错误率已恢复到平时水平。"
         }
+      },
+      "silent_coverage": {
+        "whyAlertsOff": "{monitor} 仍在检查数据，但其告警已关闭，因此不会通知任何人。"
+      },
+      "monitorKind": {
+        "anomaly_detector": "检测器",
+        "alert": "告警",
+        "slo": "SLO",
+        "other": "监控器"
       }
     },
     "threshold": {

@@ -127,6 +127,9 @@ export const alertFindingHeadline = (
   const field = text(s.evidence.field);
   const value = { stream, field }[sentence.needs ?? "stream"];
   if (sentence.needs && !value) return t(sentence.without ?? GENERIC, { monitor });
+  // An alert that fired before never reads as one whose rows never arrive.
+  if (pattern === "empty_scope" && s.evidence.last_fired_at)
+    return t("autoobserveLive.suggestions.body.blindEmptyScopeFired", { monitor });
   return t(sentence.key, { monitor, detail: raw(stream), field: raw(field), label: raw(field) });
 };
 

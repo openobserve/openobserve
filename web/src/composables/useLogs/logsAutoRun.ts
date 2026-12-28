@@ -51,6 +51,7 @@ import {
 import { sqlSources } from "@/utils/logs/sqlSources";
 import { inheritedRetentionDays } from "@/utils/dataRetention";
 import { featureState, type FeatureStates } from "@/utils/featureGate";
+import { searchOutcome } from "@/utils/logs/searchOutcome";
 import { freeTextGateFlags } from "@/utils/logs/freeTextScan";
 import { notePageCancelled } from "@/composables/useLogs/logsRowNav";
 import { noteUserScopeChange } from "@/composables/useLogs/useLogPermalink";
@@ -462,7 +463,7 @@ function createLogsAutoRun() {
       startUs: window.startUs,
       endUs: window.endUs,
       partial: error === null && searchObj().data.queryResults?.is_partial === true,
-      noResults: error === null && hasNoHits(searchObj().data.queryResults),
+      noResults: error === null && searchOutcome(searchObj()) === "noMatch",
       error,
     };
     runSettledListeners.forEach((listener) => {
@@ -810,10 +811,6 @@ function createLogsAutoRun() {
         : null,
   };
 }
-
-// A run that settled without writing any rows, as opposed to one whose result is still unknown.
-const hasNoHits = (results: { hits?: unknown; total?: unknown } | undefined): boolean =>
-  Array.isArray(results?.hits) && results.hits.length === 0 && !(Number(results?.total) > 0);
 
 export type LogsAutoRun = ReturnType<typeof createLogsAutoRun>;
 

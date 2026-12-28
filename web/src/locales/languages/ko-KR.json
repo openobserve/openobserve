@@ -11702,6 +11702,7 @@
       "firstFailure": "최초 기록된 실패",
       "lastFailure": "마지막으로 기록된 실패",
       "lastSuccess": "마지막으로 기록된 성공",
+      "lastFired": "마지막 발생",
       "lastEdit": "최근 알림 수정",
       "errorSample": "오류 메시지",
       "queryTimeLimit": "쿼리 시간 제한",
@@ -11875,7 +11876,9 @@
       "insufficientShortClearGaps": "복구 유지 시간을 제안하기에는 짧은 해소가 너무 적습니다",
       "candidateNotAboveCurrent": "제안 값이 현재 설정보다 높지 않거나 제거되는 발생이 없습니다",
       "silenceExceedsCap": "쿨다운이 제안된 최장 대기 시간을 넘는 모든 발생을 일시 중지하므로 짧은 발생으로 계산되는 것이 없습니다",
-      "responseSignalUnusable": "조직에 기록된 대응이 너무 적어 누락된 대응을 판단할 수 없습니다"
+      "responseSignalUnusable": "조직에 기록된 대응이 너무 적어 누락된 대응을 판단할 수 없습니다",
+      "noDeliveryPath": "대상도 없고 인시던트도 없어서 발생에 응답할 사람이 없습니다",
+      "superseded": "이 알림에 대한 다른 카드가 이미 이를 다루고 있습니다"
     },
     "notChecked": {
       "title": "정의 미확인",
@@ -13371,9 +13374,9 @@
         "whyConfidence": "이 신뢰도인 이유",
         "whyBand": "{band}인 이유",
         "nextLevel": "다음 단계",
-        "agentSuggests": "에이전트 제안",
+        "agentSuggests": "분석 권장 사항:",
         "pageAction": {
-          "page": "호출",
+          "page": "온콜 호출",
           "downgrade": "다운그레이드",
           "suppress": "억제"
         },
@@ -13433,13 +13436,14 @@
         "copyHeading": "{title} · 인시던트 분석",
         "copyLink": "링크: {url}",
         "copyConfidence": "{band} 신뢰도 · {reason}",
-        "copySuggests": "에이전트 제안: {action}",
+        "copySuggests": "분석 권장 사항: {action}",
         "copyBlindSpots": "사각지대: {list}",
         "runAt": "실행 {number} · {time}",
         "servicesMore": "{list} 외 {count}개",
         "copyOpenFinding": "미해결 발견 사항 ({status}): {statement}",
         "copyTimes": "{zone} 기준 시각",
-        "copyEvidence": "증거"
+        "copyEvidence": "증거",
+        "failedClassText": "{reason} 보고서가 작성되지 않았으며, 인시던트의 알림과 그래프는 영향을 받지 않습니다."
       },
       "rcaSummary": {
         "loading": "분석을 불러오는 중…",
@@ -17902,11 +17906,11 @@
         },
         "auto": {
           "label": "자동",
-          "sentence": "AutoObserve는 자체적으로 알림 상태를 건강하게 유지하며 실행 취소 기능과 함께 다음을 알려줍니다: 임시 알림, 인시던트 토글, 알림이 잦은 호출 보류, 알림 전달 수정. 데이터 경로(파이프라인, 수집기) 변경에는 충분한 확신과 사람의 승인이 필요합니다. 데이터를 잃을 수 있는 모든 작업은 항상 확인을 요청합니다."
+          "sentence": "AutoObserve는 Ask와 마찬가지로 모든 변경 전에 묻습니다. 자체적으로 행동하는 것은 아직 사용할 수 없습니다."
         },
         "full": {
           "label": "완전 자동 조종",
-          "sentence": "AutoObserve는 확신이 있고 시뮬레이션에 문제가 없을 때 데이터 경로도 변경합니다. 데이터를 잃을 수 있는 작업은 여전히 확인을 요청합니다."
+          "sentence": "AutoObserve는 Auto와 마찬가지로 모든 변경 전에 묻습니다. 데이터 경로를 자체적으로 변경하는 것은 아직 사용할 수 없습니다."
         }
       },
       "setBy": "{name}님이 {date}에 {mode} 모드로 설정했습니다.",
@@ -19604,6 +19608,7 @@
       "loadMoreFailed": "이 트레이스의 스팬을 더 로드할 수 없습니다"
     },
     "traceTree": {
+      "childCount": "하위 {count}개 | 하위 {count}개",
       "clickToExpand": "클릭하여 펼치기",
       "clickToCollapse": "클릭하여 접기",
       "errorSpan": "오류 스팬",
@@ -23301,6 +23306,11 @@
       "jumpToData": "최신 데이터로 이동",
       "openHistory": "검색 기록 열기",
       "selectedRange": "선택한 범위"
+    },
+    "vrlEmptyPage": {
+      "title": "이 페이지에 남은 행이 없습니다",
+      "description": "VRL 함수가 이 페이지의 모든 행을 제외했습니다. 다른 페이지에는 행이 남아 있을 수 있습니다.",
+      "singlePageDescription": "VRL 함수가 이 페이지의 모든 행을 제외했습니다."
     },
     "chunkedContent": {
       "loadMore": "더 불러오기 ({loaded}KB / {total}KB)",
@@ -31316,6 +31326,7 @@
     "coverageLive": {
       "learning": {
         "found": "{count}개 스트림에 {needed}일 중 {found}일의 이력이 있으며 {date}에 준비됩니다. | {count}개 스트림이 최대 {found}일의 이력(총 {needed}일 중)을 보유하고 있으며 첫 번째는 {date}에 준비됩니다.",
+        "foundUnderDay": "{count}개 스트림의 이력이 하루 미만이며 {date}에 준비됩니다. | {count}개 스트림의 이력이 하루 미만이며, 첫 번째는 {date}에 준비됩니다.",
         "retention": "{count}개 스트림이 {needed}일 미만의 데이터를 보관하므로 AutoObserve가 평소 수준을 학습할 수 없습니다. | {count}개 스트림이 {needed}일 미만의 데이터를 보관하므로 AutoObserve가 평소 수준을 학습할 수 없습니다.",
         "noUsage": "{count}개 스트림은 AutoObserve가 학습하려면 사용량 보고가 필요합니다. | {count}개 스트림은 AutoObserve가 학습하려면 사용량 보고가 필요합니다.",
         "learned": "{days}일의 이력에서 학습했습니다.",
@@ -31353,7 +31364,8 @@
         "note": "{name}에 대한 데이터 없음 알림을 검토 목록에 표시합니다. 추가하기 전까지는 저장되지 않습니다. | 가장 바쁜 {count}개에 대한 데이터 없음 알림을 하나의 검토 목록에 표시합니다. 추가하기 전까지는 저장되지 않습니다.",
         "nextNote": "트래픽 기준 다음 {count}개에 대한 데이터 없음 알림을 하나의 검토 목록에 표시합니다. 추가하기 전까지는 저장되지 않습니다.",
         "next": "다음 {count}개에 대한 알림 추가"
-      }
+      },
+      "alertsOffKey": "탐지기 발견, 알림 꺼짐"
     },
     "homeLive": {
       "andMore": "{count}개 더",
@@ -31361,7 +31373,8 @@
       "cantSeeAction": "커버리지 격차 보기",
       "allClearTitle": "{within} 문제 없음",
       "allClearDesc": "AutoObserve가 {count}개의 서비스를 지켜보고 있으며, 조치가 필요한 항목이 없습니다. | AutoObserve가 {count}개의 서비스를 지켜보고 있으며, 조치가 필요한 항목이 없습니다.",
-      "allClearNone": "조치가 필요한 항목이 없습니다."
+      "allClearNone": "조치가 필요한 항목이 없습니다.",
+      "allClearPartial": "조치가 필요하지 않았지만 AutoObserve가 {count}개 서비스만 부분적으로 감시하고 있습니다. | 조치가 필요하지 않았지만 AutoObserve가 {count}개 서비스만 부분적으로 감시하고 있습니다."
     },
     "title": "AutoObserve",
     "subtitle": "데이터를 전송하세요. OpenObserve가 문제를 찾아내고 원인에 대한 최선의 해석과 함께 알려드립니다. 조용할 때는 무엇을 확인했고 무엇을 볼 수 없는지 보여줍니다.",
@@ -31596,7 +31609,10 @@
         "service": "서비스 기준",
         "place": "위치 기준",
         "none": "그룹 없음"
-      }
+      },
+      "trafficPerHour": "이벤트/시간",
+      "coveringAlerts": "아직 어떤 검사도 알림으로 다뤄지지 않음 | 1개 알림이 일부 검사를 다룸 | {count}개 알림이 일부 검사를 다룸",
+      "trafficTooltip": "이 서비스가 소유한 스트림의 시간당 이벤트 수입니다. 다른 서비스와 공유하는 스트림은 계산되지 않습니다."
     },
     "activity": {
       "before": "이전",
@@ -31606,8 +31622,8 @@
     "analysis": {
       "verdict": "판정",
       "unconfirmed": "아직 확인되지 않음",
-      "lasted": "{count}분 지속됨",
-      "soFar": "지금까지 {count}분",
+      "lasted": "{duration} 동안 지속됨",
+      "soFar": "지금까지 {duration}",
       "checked": "확인한 항목",
       "verdicts": {
         "confirmed": "확인됨",
@@ -31723,7 +31739,8 @@
       "page": {
         "unrouted": "호출된 대상 없음",
         "failed": "호출 실패",
-        "pending": "호출이 아직 확인되지 않음"
+        "pending": "호출이 아직 확인되지 않음",
+        "budgeted": "호출되지 않음"
       },
       "logs": {
         "title": "로그에서 {stream}의 행 보기",
@@ -31772,7 +31789,8 @@
         "usual": "{stream}, 평소 수준",
         "partialFailed": "{streams}을(를) 불러오지 못해 막대가 없습니다. | {streams}을(를) 불러오지 못해 막대가 없습니다.",
         "partialDenied": "{streams}을(를) 읽을 권한이 없어 막대가 없습니다. | {streams}을(를) 읽을 권한이 없어 막대가 없습니다.",
-        "usualFailed": "평소 수준을 불러오지 못해 정상 막대는 해당 구간이 시작되기 전이나 끝난 후의 행을 사용합니다."
+        "usualFailed": "평소 수준을 불러오지 못해 정상 막대는 해당 구간이 시작되기 전이나 끝난 후의 행을 사용합니다.",
+        "usualSlow": "평소 수준을 아직 읽는 중…"
       },
       "timeline": {
         "detected": "AutoObserve가 감지함",
@@ -31819,8 +31837,8 @@
       "triggersNote": "AutoObserve가 이러한 발생을 직접 생성했으므로 열 수 있는 알림 규칙이 없습니다.",
       "usual": {
         "line": "평소 수준",
-        "band": "평소 범위",
-        "outside": "평소 범위 벗어남",
+        "band": "AutoObserve는 이 범위를 벗어난 것을 표시합니다",
+        "outside": "표시됨",
         "unavailable": "이 서버에서는 평소 수준을 사용할 수 없습니다.",
         "failed": "평소 수준을 불러오지 못했습니다.",
         "denied": "{stream}의 평소 수준을 읽을 권한이 없습니다.",
@@ -31906,7 +31924,8 @@
       "bucketTwo": "2",
       "bucketOne": "1",
       "filterHides": "{state}인 서비스가 없습니다",
-      "filterHidesSearch": "{count}개 서비스가 “{query}”와 일치하지만 {state}인 서비스가 아닙니다 | {count}개 서비스가 “{query}”와 일치하지만 {state}인 서비스가 없습니다"
+      "filterHidesSearch": "{count}개 서비스가 “{query}”와 일치하지만 {state}인 서비스가 아닙니다 | {count}개 서비스가 “{query}”와 일치하지만 {state}인 서비스가 없습니다",
+      "streamMore": "{name} 및 {count}개 스트림 더 | {name} 및 {count}개 스트림 더"
     },
     "cell": {
       "noClass": "AutoObserve는 아직 이 신호를 검사하지 않습니다",
@@ -31916,9 +31935,12 @@
         "silent": "{signal}: {monitor}가 일치하지만 아무에게도 알리지 않습니다 | {signal}: {monitor}가 일치하지만 아무에게도 알리지 않습니다",
         "blind": "{signal}: {monitor}가 일치하지만 해당 데이터를 볼 수 없습니다 | {signal}: {monitor}가 일치하지만 해당 데이터를 볼 수 없습니다",
         "unmapped": "{signal}: {monitor}가 일치할 수 있지만 그 범위를 서비스에 연결할 수 없습니다 | {signal}: {monitor}가 일치할 수 있지만 그 범위를 서비스에 연결할 수 없습니다",
-        "none": "{signal}: 이 신호를 감시하는 알림이 없습니다"
+        "none": "{signal}: 이 신호를 감시하는 알림이 없습니다",
+        "alertsOff": "{signal}: {monitor}개 일치, 그러나 알림이 꺼져 있음 | {signal}: {monitor}개 일치, 그러나 알림이 꺼져 있음"
       },
-      "added": "추가됨"
+      "added": "추가됨",
+      "na": "해당 없음",
+      "noTraces": "이 서비스는 트레이스를 보내지 않으므로 감시할 지연 시간이 없습니다"
     },
     "drawer": {
       "moreChecks": "기타 검사",
@@ -32001,7 +32023,10 @@
         "alertStreamGone": "{monitor}이(가) 해당 스트림이 존재하지 않아 계속 실패합니다",
         "alertFieldGone": "{monitor}이(가) 사용하는 필드가 존재하지 않아 계속 실패합니다",
         "other": "이 페이지에서 아직 표시할 수 없는 항목을 발견했습니다",
-        "quotedName": "“{name}”"
+        "quotedName": "“{name}”",
+        "silentAlertsOff": "{monitor}의 알림이 꺼져 있습니다",
+        "silentAlertsOffNext": "알림을 다시 켜세요.",
+        "blindEmptyScopeFired": "{monitor}가 최근 어떤 행과도 일치하지 않았습니다"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -32013,8 +32038,8 @@
         "joined": "{first} {rest}"
       },
       "analysedAt": "알림 캘리브레이션 실행 기준: {ago}",
-      "neverFired": "발생한 적 없음",
-      "lastFired": "마지막 발생: {time}",
+      "neverFired": "발생한 적 없음.",
+      "lastFired": "마지막 발생 {time}.",
       "accept": "수락",
       "dismiss": "닫기",
       "accepted": "이 미리보기에서 수락되었으며 아무것도 전송되지 않았습니다",
@@ -32133,7 +32158,6 @@
         "stream_drop": "{stream} ({type}) 볼륨이 급격히 감소했습니다",
         "stream_rise": "{stream} ({type}) 볼륨이 급격히 증가했습니다"
       },
-      "opened": "인시던트 생성 {when}",
       "openIncident": "인시던트 열기",
       "viewAnalysis": "분석 보기",
       "newFindings": "{count}개의 새 탐지 결과 | {count}개의 새 탐지 결과",
@@ -32149,7 +32173,13 @@
         "notRunDetail": "아직 분석이 시작되지 않았습니다. 인시던트를 열어 분석을 시작하세요.",
         "disabledDetail": "이 배포에서는 AI 분석이 꺼져 있습니다.",
         "offOther": "이 인시던트에 대해서는 자동 분석이 실행되지 않았습니다.",
-        "failedDetail": "분석이 완료되기 전에 중단되었습니다. 자세한 내용은 분석을 확인하세요."
+        "failedDetail": "분석이 완료되기 전에 중단되었습니다. 자세한 내용은 분석을 확인하세요.",
+        "failure": {
+          "provider_out_of_credit": "AI 제공자의 계정에 크레딧이 부족하여 분석이 중단되었습니다. 관리자가 크레딧을 추가한 후 다시 실행할 수 있습니다.",
+          "provider_unavailable": "AI 제공자가 응답하지 않아 분석이 중단되었습니다. 몇 분 후에 다시 실행하세요.",
+          "timed_out": "분석이 완료되기 전에 시간이 초과되었습니다. 계속하려면 다시 실행하세요.",
+          "interrupted": "분석이 완료되기 전에 중단되었습니다. 계속하려면 다시 실행하세요."
+        }
       },
       "empty": {
         "title": "아무에게도 호출이 발송되지 않았습니다",
@@ -32162,7 +32192,9 @@
       "loading": "호출된 발견 사항을 불러오는 중…",
       "loaded": "호출된 발견 사항을 불러왔습니다",
       "subtitleWho": "인시던트를 연 발견 사항, 호출된 사람, 그리고 분석입니다.",
-      "routing": "온콜 라우팅 설정"
+      "routing": "온콜 라우팅 설정",
+      "started": "{when} 시작됨",
+      "openedLater": "인시던트가 {gap} 후에 열림"
     },
     "issues": {
       "searchPlaceholder": "발생한 내용 또는 스트림 검색",
@@ -32171,7 +32203,7 @@
         "severity": "심각도",
         "status": "상태",
         "stream": "스트림",
-        "opened": "열린 시각",
+        "opened": "시작",
         "analysis": "분석",
         "page": "호출 대상"
       },
@@ -32186,7 +32218,8 @@
       "page": {
         "unrouted": "호출 대상 없음",
         "failed": "호출 실패",
-        "pending": "아직 확인되지 않음"
+        "pending": "아직 확인되지 않음",
+        "budgeted": "호출되지 않음: 일일 호출 한도에 도달함"
       },
       "today": "오늘",
       "yesterday": "어제",
@@ -32199,8 +32232,17 @@
         "offOther": "이 인시던트들에 대해서는 자동 분석이 실행되지 않았습니다.",
         "disabled": "이 배포에서는 AI 분석이 꺼져 있습니다.",
         "notRun": "시작된 분석이 없습니다. 인시던트를 열어 분석을 시작하세요.",
-        "failed": "이 분석들은 완료되기 전에 중단되었습니다. 자세한 내용은 분석 하나를 확인하세요."
-      }
+        "failure": {
+          "provider_out_of_credit": "AI 제공자의 계정에 크레딧이 부족합니다. 관리자가 크레딧을 추가한 후 다시 실행할 수 있습니다.",
+          "provider_unavailable": "AI 제공자가 응답하지 않았습니다. 몇 분 후에 다시 실행하세요.",
+          "timed_out": "시간이 초과되었습니다. 계속하려면 다시 실행하세요.",
+          "interrupted": "중단되었습니다. 계속하려면 다시 실행하세요.",
+          "other": "자세한 내용은 하나를 확인하세요."
+        },
+        "stopped": "{total}개 분석 중 {count}개가 완료되기 전에 중단되었습니다."
+      },
+      "missing": "해당 이슈를 사용할 수 없습니다. 삭제되었거나 AutoObserve가 열지 않았을 수 있습니다.",
+      "missingFailed": "해당 이슈를 불러올 수 없습니다."
     },
     "surfaces": {
       "changes": {
@@ -32276,7 +32318,8 @@
       "emptyDescNoDate": "AutoObserve가 스트림을 판단하려면 {days}일간의 기록이 필요합니다. 현재 스트림 {count}개를 학습 중입니다. | AutoObserve가 스트림을 판단하려면 {days}일간의 기록이 필요합니다. 현재 스트림 {count}개를 학습 중입니다.",
       "until": "{date}까지 학습 중 · {streams}",
       "streams": "Learning {count} stream | Learning {count} streams",
-      "streamUntil": "until {date}"
+      "streamUntil": "until {date}",
+      "rowNote": "{total}개 스트림 중 {count}개 학습 중, {date}까지 | {total}개 스트림 중 {count}개 학습 중, {date}까지"
     }
   },
   "autoobserve2": {
@@ -32881,7 +32924,7 @@
       "picked": "✓ 선택됨",
       "privateChannel": "비공개",
       "alertRoutes": "{count}개 알림 경로가 여기에 게시됩니다 | {count}개 알림 경로가 여기에 게시됩니다",
-      "lastDigest": "마지막 다이제스트 {when}: {counts}.",
+      "lastDigest": "마지막 다이제스트: {when} 게시, {counts}.",
       "lastDigestIn": "마지막 다이제스트 {when}, {channel}.",
       "lastDigestNoCounts": "마지막 다이제스트 {when}.",
       "openLastDigest": "마지막 다이제스트 열기",
@@ -35016,7 +35059,7 @@
       "why": "{time} 이후 {total}회 실행 중 {failed}회가 {errorType}로 실패했습니다. 마지막 정상 실행은 {lastGood}이었습니다. | {time} 이후 {total}회 실행 중 {failed}회가 {errorType}로 실패했습니다. 마지막 정상 실행은 {lastGood}이었습니다.",
       "whyNever": "{time} 이후 {total}회 실행 중 {failed}회가 실패했으므로 발생할 수 없습니다. | {time} 이후 {total}회 실행 중 {failed}회가 실패했으므로 발생할 수 없습니다.",
       "whyCount": "지난 캘리브레이션 기간에 {total}회 실행 중 {failed}회가 실패했습니다. | 지난 캘리브레이션 기간에 {total}회 실행 중 {failed}회가 실패했습니다.",
-      "whyEmptyScope": "지난 {window} 동안 필터와 일치하는 행이 없어 발생할 수 없습니다.",
+      "whyEmptyScope": "지난 {window} 동안 해당 필터와 일치하는 행이 없습니다.",
       "whyNoDestination": "지난 캘리브레이션 기간에 {count}회 발생했지만 아무도 알림을 받지 못했습니다. | 지난 캘리브레이션 기간에 {count}회 발생했지만 아무도 알림을 받지 못했습니다.",
       "nextNoDestination": "알림을 받을 대상을 선택하세요.",
       "nextNotifyFailed": "대상 설정을 확인하세요.",
@@ -35027,7 +35070,8 @@
         "resource_timeout": "시간 초과",
         "resource_memory": "메모리 부족 오류",
         "other": "오류"
-      }
+      },
+      "whyEmptyScopeFired": "지난 {window} 동안 해당 필터와 일치하는 행이 없으며, 마지막 발생은 {time}입니다."
     },
     "note": {
       "reviewQuery": "쿼리 위치에서 알림 편집기를 엽니다. 저장하기 전까지는 변경 사항이 저장되지 않습니다.",
@@ -35041,7 +35085,7 @@
       "addHeartbeat": "작업 자체의 일정에 맞춰 알림 양식을 미리 채워 엽니다. 저장하기 전까지는 변경 사항이 저장되지 않습니다.",
       "reviewAndAdd": "AutoObserve가 미리 채운 알림 {count}개 목록을 엽니다. 알림 추가를 클릭하기 전까지는 아무것도 저장되지 않습니다. | AutoObserve가 미리 채운 알림 {count}개 목록을 엽니다. 알림 추가를 클릭하기 전까지는 아무것도 저장되지 않습니다.",
       "chooseWho": "누가 알림을 받을지 설정하는 위치에서 알림 편집기를 엽니다. 저장하기 전까지는 변경 사항이 저장되지 않습니다.",
-      "openSourceLogs": "{source}의 마지막 행을 기준으로 데이터가 중단되기 6시간 전부터 로그를 엽니다.",
+      "openSourceLogs": "중지된 시점보다 6시간 전부터 {source}의 마지막 행을 로그에서 엽니다.",
       "addSynthetic": "합성 검사 양식을 미리 채워 엽니다. 저장하기 전까지는 변경 사항이 저장되지 않습니다.",
       "setUpKubernetes": "해당 클러스터의 쿠버네티스 설정을 엽니다."
     },
@@ -35174,7 +35218,8 @@
         "checking": "알림 {count}개 중 {waiting}개 확인 중… | 알림 {count}개 중 {waiting}개 확인 중…",
         "both": "알림 {count}개 중 {checking}개 확인 및 {measuring}개 측정 중…",
         "skip": "지금 추가하면 건너뜁니다. | 지금 추가하면 건너뜁니다."
-      }
+      },
+      "streamScope": "{stream}, {scope}만"
     },
     "decisions": {
       "reasons": {
@@ -35392,7 +35437,8 @@
         "missingAlert": "누락된 알림",
         "notifiesNoOne": "알림 대상 없음",
         "stoppedSending": "전송 중단",
-        "dataQuality": "데이터 품질"
+        "dataQuality": "데이터 품질",
+        "alertsOff": "알림 꺼짐"
       },
       "traffic": {
         "handles": "시간당 약 {count}개의 이벤트를 처리합니다.",
@@ -35417,7 +35463,9 @@
       },
       "detail": {
         "noAlert": "{check}: 알림 없음.",
-        "cantMeasure": "{check}: 아직 측정할 수 없습니다. {service}에서 트레이스를 전송하지 않습니다."
+        "cantMeasure": "{check}: 아직 측정할 수 없습니다. {service}에서 트레이스를 전송하지 않습니다.",
+        "alertsOff": "{check}: 감지기의 알림이 꺼져 있습니다.",
+        "notifiesNoOne": "{check}: {monitor}이(가) 알림을 보낼 대상이 없습니다."
       },
       "coverage_gap": {
         "headline": "아무도 {service}를 감시하지 않습니다.",
@@ -35427,28 +35475,38 @@
         "groupAdded": "서비스 {count}개에 대한 알림을 추가했습니다 | 서비스 {count}개에 대한 알림을 추가했습니다",
         "groupHeadline": "서비스 {count}개를 감시하는 항목이 없습니다",
         "groupTraffic": "이들은 합쳐서 시간당 약 {count}개의 이벤트를 처리합니다.",
-        "groupNext": "AutoObserve가 작성한 알림을 추가하세요. | AutoObserve가 작성한 알림 {count}개를 팀별로 묶은 하나의 목록으로 추가하세요."
+        "groupNext": "AutoObserve가 작성한 알림을 추가하세요. | AutoObserve가 작성한 알림 {count}개를 팀별로 묶은 하나의 목록으로 추가하세요.",
+        "headlineAlertsOff": "{service}의 감지기 알림이 꺼져 있습니다",
+        "headlineNotifiesNoOne": "{service}의 {monitor}이(가) 알림을 보낼 대상이 없습니다",
+        "headlineQuiet": "{service}의 알림이 꺼져 있거나 알림 대상이 없습니다"
       },
       "no_absence_check": {
         "why": "{service}의 전송이 중단되어도 알림이 발생하지 않습니다.",
         "why_weak": "{monitor}만이 알아챌 수 있으며, 전체 스트림을 감시합니다.",
-        "why_blind": "{monitor}는 알아챌 수 있지만 {service}의 데이터는 볼 수 없습니다.",
+        "why_blind": "{monitor}이(가) 알아챌 수 있지만 {service}의 데이터를 볼 수 없습니다.",
         "whySilent": "{monitor}는 {service}의 중단을 알아챌 수 있지만 아무에게도 알리지 않습니다.",
         "next": "무데이터 알림을 추가하세요: {service}가 {minutes}분 동안 아무것도 전송하지 않으면 발생합니다.",
         "nextSilent": "알림을 받을 대상을 지정하세요."
       },
       "coverage_lost": {
         "why": "이를 감시하던 알림에 변경이 있었습니다.",
-        "next": "다시 추가하거나, 감시하던 알림에서 무엇이 변경되었는지 확인하세요."
+        "next": "다시 추가하거나, 감시하던 알림에서 무엇이 변경되었는지 확인하세요.",
+        "removed": "알림 {alert}이(가) 제거되었거나 변경되었습니다.",
+        "blind": "{alert}에 {time} 이후 데이터가 없습니다.",
+        "blindNever": "{alert}에 데이터가 없습니다.",
+        "silent": "{alert}이(가) 아무에게도 알리지 않습니다.",
+        "weak": "{alert}이(가) 더 이상 이를 별도로 특정하지 않습니다."
       },
       "blind_guardrail": {
         "nextStream": "{detail}을(를) 대체한 스트림을 가리키도록 하거나 삭제하세요.",
         "nextScope": "필터를 확인하세요: 현재 조건으로는 마땅히 일치해야 할 항목과 하나도 일치하지 않습니다.",
-        "nextField": "쿼리가 필터링하는 필드를 수정하세요."
+        "nextField": "쿼리가 필터링하는 필드를 수정하세요.",
+        "lastFired": "마지막 발생은 {time}입니다.",
+        "nextScopeFired": "해당 필터가 여전히 의도한 행과 일치하는지 확인하세요."
       },
       "discovery_unusable": {
         "headline": "AutoObserve가 찾은 서비스 {active}개 중 {good}개만 사용할 수 있습니다",
-        "why": "대부분의 데이터에 서비스 이름이 없어 격차 목록이 불완전합니다.",
+        "why": "다른 서비스는 여러 서비스가 공유하는 스트림을 통해서만 데이터를 보내므로 AutoObserve가 해당 데이터를 구분할 수 없습니다. | 다른 {count}개 서비스가 여러 서비스가 공유하는 스트림을 통해서만 데이터를 보내므로 AutoObserve가 해당 데이터를 구분할 수 없습니다.",
         "next": "트레이스와 로그에 service.name을 전송하세요."
       },
       "source_silence": {
@@ -35499,7 +35557,8 @@
           "pagedTeam": "온콜 팀을 호출했습니다",
           "unrouted": "아무도 호출되지 않았습니다: 이 서비스를 담당하는 온콜 팀이 없었고 조직에 기본 팀도 없었습니다.",
           "failed": "호출 실패: 온콜 서비스가 호출을 수락하지 않았습니다. 인시던트를 열어 직접 호출하세요.",
-          "pending": "온콜 호출: 온콜 서비스가 아직 호출을 확인하지 않았습니다."
+          "pending": "온콜 호출: 온콜 서비스가 아직 호출을 확인하지 않았습니다.",
+          "budgeted": "호출되지 않음: 일일 호출 한도에 도달했습니다. AutoObserve가 아무도 호출하지 않고 이 문제를 열고 분석했습니다."
         },
         "nextRouting": "다음 인시던트에서 누군가가 호출되도록 온콜 라우팅을 설정하세요.",
         "recoveredAt": "{time}에 복구되었습니다.",
@@ -35508,6 +35567,7 @@
           "why": "{time} 이후 {stream}({type})에 데이터가 도착하지 않았습니다.",
           "whyMany": "{streams}에서 {time} 이후로 데이터가 전송되지 않았습니다.",
           "next": "데이터를 기록하는 발신기 또는 수집기를 확인하세요. 데이터가 다시 도착하면 인시던트가 해결됩니다.",
+          "nextStillOut": "이를 기록하는 전송자 또는 수집기를 확인하세요.",
           "nextMany": "공유 수집기처럼 원인이 하나일 가능성이 높습니다.",
           "whyOne": "{stream}에서 {time} 이후로 데이터가 전송되지 않았습니다.",
           "recovered": "{stream}({type})이 다시 데이터를 보내고 있습니다. {time}에 중단되었습니다.",
@@ -35540,9 +35600,19 @@
           "headline": "{count}개 서비스의 오류율이 평소보다 훨씬 높습니다",
           "why": "{service}의 오류율이 {time}부터 평소보다 훨씬 높습니다.",
           "next": "해당 서비스와 이 서비스가 호출하는 서비스의 최근 배포를 확인하세요. 오류율이 평소 수준으로 돌아오면 인시던트가 해결됩니다.",
+          "nextStillOut": "해당 서비스와 이 서비스가 호출하는 서비스의 최근 배포를 확인하세요.",
           "recovered": "{service}의 오류율이 평소 수준으로 돌아왔습니다. {time}에 상승했습니다.",
           "nextResolved": "지금은 조치할 사항이 없습니다. 오류율이 평소 수준으로 돌아왔습니다."
         }
+      },
+      "silent_coverage": {
+        "whyAlertsOff": "{monitor}은(는) 여전히 데이터를 확인하지만 알림이 꺼져 있어 아무에게도 알리지 않습니다."
+      },
+      "monitorKind": {
+        "anomaly_detector": "감지기",
+        "alert": "알림",
+        "slo": "SLO",
+        "other": "모니터"
       }
     },
     "threshold": {

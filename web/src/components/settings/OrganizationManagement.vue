@@ -48,7 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OSearchInput
               data-test="org-management-search-input"
               v-model="filterQuery"
-              class="no-border o2-search-input min-w-0 flex-1 max-md:min-w-40"
+              class="no-border o2-search-input min-w-0 flex-1 max-md:min-w-32"
               :placeholder="t('settings.searchOrgs')"
             />
           </template>
@@ -381,13 +381,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <div class="flex flex-col gap-3">
           <div class="font-bold">{{ t("settings.organizationManagementPage.weeks") }}</div>
-          <div class="flex gap-1">
+          <div
+            role="group"
+            :aria-label="t('settings.organizationManagementPage.weeks')"
+            class="flex gap-1"
+          >
             <span
               v-for="page in 4"
               :key="page"
               @click="extendedTrial = page"
+              role="button"
+              tabindex="0"
+              :aria-pressed="extendedTrial === page"
+              @keydown.enter.prevent="extendedTrial = page"
+              @keydown.space.prevent="extendedTrial = page"
               :class="[
-                'border-border-default cursor-pointer border px-2 py-1',
+                'focus-visible:ring-focus-ring-accent border-border-default cursor-pointer border px-2 py-1 focus-visible:ring-2 focus-visible:ring-inset',
                 extendedTrial === page
                   ? 'bg-button-primary text-button-primary-foreground border-button-primary'
                   : 'bg-surface-base text-text-body border-border-default',

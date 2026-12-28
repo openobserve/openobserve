@@ -509,6 +509,33 @@ describe("PanelContainer", () => {
       expect(wrapper.find('[data-test="dashboard-panel-fullscreen-btn"]').exists()).toBe(false);
     });
 
+    it("reveals the controls while keyboard focus is in the panel, without arming its shortcuts", async () => {
+      wrapper = createWrapper({ viewOnly: false });
+      const panel = wrapper.find('[data-test="dashboard-panel-container"]');
+      const btn = () => wrapper.find('[data-test="dashboard-panel-fullscreen-btn"]');
+      let keyboardFocus = false;
+      const matches = panel.element.matches.bind(panel.element);
+      vi.spyOn(panel.element, "matches").mockImplementation((selector) =>
+        selector === ":focus-visible" ? keyboardFocus : matches(selector),
+      );
+
+      await panel.trigger("focusin");
+      expect(btn().classes()).toContain("invisible");
+
+      keyboardFocus = true;
+      await panel.trigger("focusin");
+      expect(btn().classes()).not.toContain("invisible");
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "v" }));
+      expect(wrapper.emitted("onViewPanel")).toBeUndefined();
+
+      const dialog = document.createElement("div");
+      dialog.setAttribute("role", "dialog");
+      await panel.trigger("focusout", { relatedTarget: dialog });
+      expect(btn().classes()).not.toContain("invisible");
+      await panel.trigger("focusout", { relatedTarget: document.body });
+      expect(btn().classes()).toContain("invisible");
+    });
+
     it("should hide controls on mouse leave", async () => {
       wrapper = createWrapper({ viewOnly: false });
 
@@ -587,7 +614,9 @@ describe("PanelContainer", () => {
       expect(overlay.exists()).toBe(true);
       expect(overlay.text()).toContain("Panel failed to load");
       expect(overlay.text()).toContain("stream k8s_events not found");
-      expect(wrapper.attributes("data-kiosk-failed")).toBe("true");
+      expect(
+        wrapper.find('[data-test="dashboard-panel-container"]').attributes("data-kiosk-failed"),
+      ).toBe("true");
     });
 
     it("reduces a raw SQL parser error to one readable line", async () => {
@@ -612,7 +641,9 @@ describe("PanelContainer", () => {
       await emitRendererError({ message: "stream k8s_events not found", code: 404 });
 
       expect(wrapper.find('[data-test="dashboard-panel-kiosk-error"]').exists()).toBe(false);
-      expect(wrapper.attributes("data-kiosk-failed")).toBeUndefined();
+      expect(
+        wrapper.find('[data-test="dashboard-panel-container"]').attributes("data-kiosk-failed"),
+      ).toBeUndefined();
     });
 
     it("reports its error and its recovery to the dashboard's health registry", async () => {
@@ -2317,7 +2348,7 @@ describe("PanelContainer", () => {
       expect(fullscreen().classes()).toContain("@max-[28rem]/panelbar:hidden");
       expect(fullscreen().classes()).toContain("invisible");
 
-      await wrapper.trigger("mouseover");
+      await wrapper.find('[data-test="dashboard-panel-container"]').trigger("mouseover");
       expect(fullscreen().classes()).toContain("@max-[28rem]/panelbar:hidden");
       expect(fullscreen().classes()).not.toContain("invisible");
       expect(title().classes()).toContain("min-w-[min(10rem,40%)]!");
@@ -2328,7 +2359,7 @@ describe("PanelContainer", () => {
       const title = wrapper.find('[data-test="dashboard-panel-header"]');
       expect(title.classes()).not.toContain("min-w-[min(10rem,40%)]!");
       expect(wrapper.vm.hoverRevealClass).toBe("invisible pointer-events-none");
-      await wrapper.trigger("mouseover");
+      await wrapper.find('[data-test="dashboard-panel-container"]').trigger("mouseover");
       expect(wrapper.vm.hoverRevealClass).toBe("");
     });
 

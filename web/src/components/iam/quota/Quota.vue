@@ -26,26 +26,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     bleed
   >
     <div :style="{ marginTop: 0 }" class="app-table-container flex min-h-0 flex-1 flex-col">
-      <div class="bg-card-glass-bg mt-2.5 mb-2.5">
-        <div class="px-3 py-2">
-          <div
-            class="mb-2 flex w-full items-center justify-between max-md:flex-wrap max-md:gap-y-1.5"
-          >
-            <div class="flex items-center max-md:min-w-0 max-md:flex-wrap max-md:gap-y-1.5">
-              <OSelect
-                data-test="quota-org"
-                :loading="isOrgLoading"
-                :disabled="editTable || isOrgLoading"
-                :model-value="selectedOrganization?.value"
-                :options="organizationToDisplay"
-                searchable
-                :placeholder="t('iam.quotaPage.selectOrganization')"
-                class="no-case input-width org-select me-3 w-75 py-2"
-                labelKey="label"
-                valueKey="value"
-                @update:model-value="handleOrgSelect"
-              />
-              <div class="app-tabs-container h-9 w-fit">
+      <div class="bg-card-glass-bg mt-2.5 mb-2.5 @max-4xl/page:my-0">
+        <div
+          class="px-3 py-2 @max-4xl/page:flex @max-4xl/page:flex-wrap @max-4xl/page:items-center @max-4xl/page:gap-2"
+        >
+          <div class="mb-2 flex w-full items-center justify-between @max-4xl/page:contents">
+            <div class="flex items-center @max-4xl/page:contents">
+              <div
+                class="contents @max-4xl/page:block @max-4xl/page:min-w-0 @max-4xl/page:flex-1 @max-4xl/page:basis-48"
+              >
+                <OSelect
+                  data-test="quota-org"
+                  :loading="isOrgLoading"
+                  :disabled="editTable || isOrgLoading"
+                  :model-value="selectedOrganization?.value"
+                  :options="organizationToDisplay"
+                  searchable
+                  :placeholder="t('iam.quotaPage.selectOrganization')"
+                  class="no-case input-width org-select me-3 w-75 py-2 @max-4xl/page:me-0 @max-4xl/page:w-full @max-4xl/page:py-0"
+                  labelKey="label"
+                  valueKey="value"
+                  @update:model-value="handleOrgSelect"
+                />
+              </div>
+              <div class="app-tabs-container h-9 w-fit @max-4xl/page:order-2">
                 <AppTabs
                   data-test="quota-tabs"
                   class="tabs-selection-container"
@@ -55,7 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </div>
             </div>
-            <div class="flex items-center" v-if="selectedOrganization">
+            <div class="flex items-center @max-4xl/page:order-1" v-if="selectedOrganization">
               <OButton
                 v-if="!editTable"
                 data-test="edit-table-btn"
@@ -75,54 +79,66 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OButton>
             </div>
           </div>
-          <div
-            class="mb-2 flex w-full items-center justify-between max-md:flex-wrap max-md:gap-y-1.5"
-          >
+          <div class="mb-2 flex w-full items-center justify-between @max-4xl/page:contents">
             <div
               v-if="selectedOrganization && activeType == 'table' && !rolesDenied"
-              class="flex items-center max-md:min-w-0 max-md:flex-wrap max-md:gap-y-1.5"
+              class="flex items-center @max-4xl/page:contents"
             >
-              <OSearchInput
-                data-test="pipeline-list-search-input"
-                v-model="searchQuery"
-                style="width: 12.5rem"
-                :placeholder="
-                  {
-                    'api-limits': t('quota.api-search'),
-                    'role-limits': t('quota.role-search'),
-                  }[activeTab]
-                "
-              />
-              <OSelect
+              <div
+                class="w-50 @max-4xl/page:order-5 @max-4xl/page:w-auto @max-4xl/page:min-w-32 @max-4xl/page:flex-1 @max-4xl/page:basis-32 max-md:@max-4xl/page:order-4"
+              >
+                <OSearchInput
+                  data-test="pipeline-list-search-input"
+                  v-model="searchQuery"
+                  class="w-full"
+                  :placeholder="
+                    {
+                      'api-limits': t('quota.api-search'),
+                      'role-limits': t('quota.role-search'),
+                    }[activeTab]
+                  "
+                />
+              </div>
+              <div
                 v-if="activeTab == 'role-limits'"
-                :loading="isApiCategoryLoading"
-                :model-value="selectedApiCategory?.value"
-                :options="apiCategories"
-                searchable
-                clearable
-                :placeholder="t('iam.quotaPage.selectApiCategory')"
-                class="no-case input-width category-select ms-3 me-3 w-75 p-0"
-                labelKey="label"
-                valueKey="value"
-                @update:model-value="handleApiCategorySelect"
-              />
+                class="contents @max-4xl/page:order-6 @max-4xl/page:block @max-4xl/page:min-w-0 @max-4xl/page:flex-1 @max-4xl/page:basis-48"
+              >
+                <OSelect
+                  :loading="isApiCategoryLoading"
+                  :model-value="selectedApiCategory?.value"
+                  :options="apiCategories"
+                  searchable
+                  clearable
+                  :placeholder="t('iam.quotaPage.selectApiCategory')"
+                  class="no-case input-width category-select ms-3 me-3 w-75 p-0 @max-4xl/page:mx-0 @max-4xl/page:w-full"
+                  labelKey="label"
+                  valueKey="value"
+                  @update:model-value="handleApiCategorySelect"
+                />
+              </div>
             </div>
             <div
               v-if="selectedOrganization && !rolesDenied"
-              class="float-right ms-auto flex items-center max-md:flex-wrap max-md:justify-end max-md:gap-y-1.5"
+              class="float-right ms-auto flex items-center @max-4xl/page:contents"
             >
-              <div class="app-tabs-container me-3 h-9 w-fit">
+              <div
+                class="app-tabs-container me-3 h-9 w-fit @max-4xl/page:order-4 @max-4xl/page:me-0 max-md:@max-4xl/page:order-5"
+              >
                 <AppTabs
                   data-test="time-unit-tabs"
+                  mobile-dropdown="narrow"
                   class="tabs-selection-container"
                   :tabs="timeUnitTabs"
                   :active-tab="activeTimeUnit"
                   @update:active-tab="updateTimeUnit"
                 />
               </div>
-              <div class="app-tabs-container h-9 w-fit">
+              <div
+                class="app-tabs-container h-9 w-fit @max-4xl/page:order-3 max-md:@max-4xl/page:ms-auto"
+              >
                 <AppTabs
                   data-test="table-json-type-selection-tabs"
+                  mobile-dropdown="narrow"
                   class="tabs-selection-container"
                   :tabs="typeTabs"
                   :active-tab="activeType"
@@ -173,6 +189,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div
                 v-if="value != '-'"
                 :contenteditable="!isSaving"
+                role="textbox"
+                tabindex="0"
+                :aria-readonly="isSaving"
+                :aria-label="`${row.module_name}: ${columnHeader(apiLimitsColumns, col)}`"
                 debounce="500"
                 v-editable-text="changedValues[row.module_name]?.[col] ?? value"
                 :class="{
@@ -282,6 +302,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <div
                     v-else
                     :contenteditable="!isSaving"
+                    role="textbox"
+                    tabindex="0"
+                    :aria-readonly="isSaving"
+                    :aria-label="`${moduleRow.module_name}: ${columnHeader(roleLimitsColumns, col)}`"
                     debounce="500"
                     v-editable-text="changedValues[moduleRow.module_name]?.[col] ?? moduleRow[col]"
                     :class="{
@@ -420,6 +444,7 @@ import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { COL } from "@/lib/core/Table/OTable.types";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
+import useNarrowPage from "@/composables/useNarrowPage";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
 import { adminOrgsQuery } from "@/services/organizations.queries";
 import AppTabs from "@/components/common/AppTabs.vue";
@@ -590,6 +615,9 @@ export default defineComponent({
       return unitMap[activeTimeUnit.value] || t("quota.unitPerSecond");
     };
 
+    const columnHeader = (columns: OTableColumnDef[], id: string) =>
+      columns.find((c) => c.id === id)?.header;
+
     const apiLimitCrudColumnIds = computed(() =>
       apiLimitsColumns.value.filter((c) => c.id !== "module_name").map((c) => c.id),
     );
@@ -597,6 +625,9 @@ export default defineComponent({
     const roleLimitCrudColumnIds = computed(() =>
       roleLimitsColumns.value.filter((c) => c.id !== "role_name").map((c) => c.id),
     );
+
+    const narrowPage = useNarrowPage();
+    const limitColumnSize = computed(() => (narrowPage.value ? 140 : 200));
 
     const apiLimitsColumns = computed<OTableColumnDef[]>(() => {
       const unitLabel = getTimeUnitLabel();
@@ -619,7 +650,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
         {
@@ -629,7 +660,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
         {
@@ -639,7 +670,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
         {
@@ -649,7 +680,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
         {
@@ -659,7 +690,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
       ];
@@ -686,7 +717,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
         {
@@ -696,7 +727,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
         {
@@ -706,7 +737,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
         {
@@ -716,7 +747,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
         {
@@ -726,7 +757,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
       ];
@@ -1285,6 +1316,7 @@ export default defineComponent({
       getImageURL,
       uploadTemplate,
       uploadingRules,
+      apiLimitsColumns,
       roleLimitsColumns,
       triggerExpand,
       expandedRow,
@@ -1325,6 +1357,7 @@ export default defineComponent({
       activeTimeUnit,
       timeUnitTabs,
       updateTimeUnit,
+      columnHeader,
       apiLimitCrudColumnIds,
       roleLimitCrudColumnIds,
       handleExpandedChange,

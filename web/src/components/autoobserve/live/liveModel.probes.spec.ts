@@ -77,10 +77,10 @@ afterEach(() => {
 });
 
 describe("the home page's match probes stop with the page", () => {
-  it("probes once coverage loads, and cancels them on unmount or route leave", async () => {
+  it("probes once coverage and both suggestion lists load, and cancels them on unmount or route leave", async () => {
     const wrapper = mount(Harness, { global: { plugins: [i18n, store] } });
     await flushPromises();
-    expect(probes.probe).toHaveBeenCalled();
+    expect(probes.probe).toHaveBeenCalledTimes(1);
     probes.cancel.mockClear();
     wrapper.unmount();
     expect(probes.cancel).toHaveBeenCalled();

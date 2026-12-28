@@ -1615,6 +1615,62 @@ describe("TraceDetails", () => {
       view.unmount();
     });
 
+    it.each([
+      { width: 360, covered: true },
+      { width: 1200, covered: false },
+    ])(
+      "an open span in a $width px pane keeps the trace reachable only when it does not cover it",
+      async ({ width, covered }) => {
+        const originalResizeObserver = globalThis.ResizeObserver;
+        vi.stubGlobal(
+          "ResizeObserver",
+          class {
+            constructor(private readonly notify: (entries: unknown[]) => void) {}
+            observe(target: Element) {
+              this.notify([{ target, contentRect: { width, height: 600 } }]);
+            }
+            unobserve() {}
+            disconnect() {}
+          },
+        );
+        const [first] = tracesMockData.tracesDetails.traceSpans.hits as {
+          trace_id: string;
+          span_id: string;
+        }[];
+        const view = mount(TraceDetails, {
+          attachTo: "#app",
+          props: {
+            mode: "embedded",
+            traceIdProp: first.trace_id,
+            streamNameProp: "default",
+            spanListProp: tracesMockData.tracesDetails.traceSpans.hits,
+            startTimeProp: 1752490492843,
+            endTimeProp: 1752490493164,
+          },
+          global: { plugins: [i18n, router], provide: { store }, stubs: { ODrawer: ODrawerStub } },
+        });
+        const isInert = () =>
+          Boolean(
+            view.find('[data-test="trace-details-tree-container"]').element.closest("[inert]"),
+          );
+        try {
+          await flushPromises();
+          expect(isInert()).toBe(false);
+
+          view.vm.updateSelectedSpan(first.span_id);
+          await flushPromises();
+          expect(isInert()).toBe(covered);
+
+          view.vm.closeSidebar();
+          await flushPromises();
+          expect(isInert()).toBe(false);
+        } finally {
+          view.unmount();
+          vi.stubGlobal("ResizeObserver", originalResizeObserver);
+        }
+      },
+    );
+
     it("a single-span trace gets one full-width bar from its own trace window", async () => {
       const [first] = tracesMockData.tracesDetails.traceSpans.hits as {
         trace_id: string;
