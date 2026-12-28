@@ -26,7 +26,9 @@ use config::{
 };
 use infra::{
     errors,
-    file_list::{FileId, FileRecord, calculate_max_ts_upper_bound, max_ts_bound_level},
+    file_list::{
+        FileId, FileRecord, calculate_max_ts_upper_bound, date_key_to_day, max_ts_bound_level,
+    },
 };
 use itertools::Itertools;
 use rayon::slice::ParallelSliceMut;
@@ -134,6 +136,7 @@ pub fn record_batch_to_file_record(rb: RecordBatch) -> Vec<FileRecord> {
 
 fn record_batch_to_file_id(rb: RecordBatch) -> Vec<FileId> {
     get_col!(id_col, "id", Int64Array, rb);
+    get_col!(date_col, "date", StringArray, rb);
     get_col!(records_col, "records", Int64Array, rb);
     get_col!(original_size_col, "original_size", Int64Array, rb);
 
@@ -144,6 +147,7 @@ fn record_batch_to_file_id(rb: RecordBatch) -> Vec<FileId> {
             records: records_col.value(idx),
             original_size: original_size_col.value(idx),
             deleted: false,
+            day: date_key_to_day(date_col.value(idx)),
         };
         ret.push(t);
     }
@@ -335,7 +339,7 @@ async fn query_inner(
     let stream_key = format!("{org_id}/{stream_type}/{stream_name}");
     let fields = match query_type {
         QueryType::FileRecord => "*",
-        QueryType::FileId => "id, records, original_size",
+        QueryType::FileId => "id, date, records, original_size",
     };
     let query = if !ids.is_empty() && ids.len() <= 1000 {
         format!(
@@ -535,6 +539,7 @@ mod tests {
     fn create_test_file_id_record_batch() -> RecordBatch {
         let schema = Arc::new(Schema::new(vec![
             Field::new("id", DataType::Int64, false),
+            Field::new("date", DataType::Utf8, false),
             Field::new("records", DataType::Int64, false),
             Field::new("original_size", DataType::Int64, false),
         ]));
@@ -543,6 +548,11 @@ mod tests {
             schema,
             vec![
                 Arc::new(Int64Array::from(vec![101, 102, 103])),
+                Arc::new(StringArray::from(vec![
+                    "2025/12/31/23",
+                    "2026/01/01/00",
+                    "2026/01/01/01",
+                ])),
                 Arc::new(Int64Array::from(vec![1000, 2000, 3000])),
                 Arc::new(Int64Array::from(vec![10000, 20000, 30000])),
             ],
@@ -563,6 +573,8 @@ mod tests {
         assert_eq!(first.records, 1000);
         assert_eq!(first.original_size, 10000);
         assert!(!first.deleted); // Always false in conversion
+        let days = file_ids.iter().map(|f| f.day).collect_vec();
+        assert_eq!(days, [20453, 20454, 20454]);
 
         // Check sorting
         assert!(file_ids[0].id <= file_ids[1].id);
@@ -573,6 +585,7 @@ mod tests {
     fn test_record_batch_to_file_id_deduplication() {
         let schema = Arc::new(Schema::new(vec![
             Field::new("id", DataType::Int64, false),
+            Field::new("date", DataType::Utf8, false),
             Field::new("records", DataType::Int64, false),
             Field::new("original_size", DataType::Int64, false),
         ]));
@@ -581,6 +594,7 @@ mod tests {
             schema,
             vec![
                 Arc::new(Int64Array::from(vec![101, 101, 102])), // Duplicate 101
+                Arc::new(StringArray::from(vec!["2026/01/01/00"; 3])),
                 Arc::new(Int64Array::from(vec![1000, 1000, 2000])),
                 Arc::new(Int64Array::from(vec![10000, 10000, 20000])),
             ],

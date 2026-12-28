@@ -19,7 +19,7 @@ use std::{
     collections::HashSet,
     ops::Range,
     sync::{
-        LazyLock as Lazy,
+        LazyLock as Lazy, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -298,6 +298,10 @@ struct LookupRun<'a> {
     bounds: Option<TraceTimeRange>,
     deadline: Instant,
     resolved: Vec<AtomicBool>,
+    /// The user whose permission each hit still needs; `None` when the streams are already
+    /// checked.
+    unchecked_reader: Option<&'a str>,
+    authz_outage: OnceLock<AuthzUnavailable>,
 }
 
 impl<'a> LookupRun<'a> {
@@ -327,6 +331,8 @@ impl<'a> LookupRun<'a> {
             bounds,
             deadline: default_deadline(),
             resolved: (0..keys.len()).map(|_| AtomicBool::new(false)).collect(),
+            unchecked_reader: None,
+            authz_outage: OnceLock::new(),
         }
     }
 
@@ -336,7 +342,21 @@ impl<'a> LookupRun<'a> {
             .all(|flag| flag.load(Ordering::Relaxed))
     }
 
-    /// The bool reports whether any scanned stream lacked index coverage.
+    /// An outage reads as denied here, so the caller must look at `authz_outage` after the scan.
+    async fn may_read(&self, stream_name: &str) -> bool {
+        let Some(user_id) = self.unchecked_reader else {
+            return true;
+        };
+        match crate::traces::try_stream_permitted(self.org_id, stream_name, user_id).await {
+            Ok(permitted) => permitted,
+            Err(outage) => {
+                let _ = self.authz_outage.set(outage);
+                false
+            }
+        }
+    }
+
+    /// The bool reports whether any scan answered `None`, see [`scan_stream`].
     async fn scan(&self, stage: Range<usize>) -> Result<(Vec<LookupOutcome>, bool)> {
         let scans = futures::stream::iter(stage.map(move |stream_index| async move {
             scan_stream(&ScanParams {
@@ -900,7 +920,6 @@ async fn run_staged_lookups(
     Ok((outcomes, coverage_missing))
 }
 
-/// Step order matters: the affinity must not learn a stream the caller was denied.
 async fn run_org_lookups(
     org_id: &str,
     user_id: &str,
@@ -908,7 +927,7 @@ async fn run_org_lookups(
     request: &LookupRequest,
 ) -> Result<std::result::Result<(Vec<TimeRangeResult>, bool), AuthzUnavailable>> {
     let stage_one = order_by_affinity(org_id, request.kind, streams);
-    let run = LookupRun::new(
+    let mut run = LookupRun::new(
         org_id,
         streams,
         request.kind,
@@ -916,18 +935,15 @@ async fn run_org_lookups(
         request.hint_ts,
         request.bounds,
     );
+    run.unchecked_reader = Some(user_id);
     let (outcomes, coverage_missing) = run_staged_lookups(&run, stage_one).await?;
-    let readable: &[String] = streams;
-    let permitted =
-        move |index: usize| crate::traces::try_stream_permitted(org_id, &readable[index], user_id);
-    let (outcomes, denied) = match drop_unpermitted(outcomes, permitted).await {
-        Ok(kept) => kept,
-        Err(outage) => return Ok(Err(outage)),
-    };
+    if let Some(outage) = run.authz_outage.get() {
+        return Ok(Err(*outage));
+    }
     remember_streams(org_id, request.kind, streams, &outcomes);
     Ok(Ok((
         aggregate_outcomes(streams, request.kind, &request.keys, outcomes),
-        coverage_missing || denied,
+        coverage_missing,
     )))
 }
 
@@ -982,41 +998,8 @@ fn affinity_key(org_id: &str, kind: TimeIndexKind) -> String {
     format!("{org_id}/{}", kind.label())
 }
 
-/// A denied stream is reported as missing coverage, never named or ranged; an outage fails it all.
-async fn drop_unpermitted<F, Fut>(
-    outcomes: Vec<LookupOutcome>,
-    permitted: F,
-) -> std::result::Result<(Vec<LookupOutcome>, bool), AuthzUnavailable>
-where
-    F: Fn(usize) -> Fut,
-    Fut: std::future::Future<Output = std::result::Result<bool, AuthzUnavailable>>,
-{
-    let answers: Vec<(usize, bool)> =
-        futures::stream::iter(answering_streams(&outcomes).into_iter().map(|index| {
-            let answer = permitted(index);
-            async move { answer.await.map(|allowed| (index, allowed)) }
-        }))
-        .buffered(LOOKUP_CONCURRENCY)
-        .try_collect()
-        .await?;
-    let denied: Vec<usize> = answers
-        .into_iter()
-        .filter_map(|(index, allowed)| (!allowed).then_some(index))
-        .collect();
-    if denied.is_empty() {
-        return Ok((outcomes, false));
-    }
-    let kept = outcomes
-        .into_iter()
-        .filter(|outcome| !denied.contains(&outcome.stream_index))
-        .collect();
-    Ok((kept, true))
-}
-
-/// Drives one stream's [`BatchScanner`]: asks it for windows, runs them, and
-/// feeds the rows back until the scan finishes or the deadline expires.
-/// None means the stream has no consultable coverage, so its misses are not
-/// proof.
+/// Runs one stream's [`BatchScanner`] until it finishes or the deadline expires. `None` means a
+/// miss is no proof: no consultable coverage, or a hit in a stream the caller may not read.
 async fn scan_stream(params: &ScanParams<'_>) -> Result<Option<Vec<LookupOutcome>>> {
     let result = scan_stream_inner(params).await;
     if result.is_err() {
@@ -1041,6 +1024,7 @@ async fn scan_stream_inner(params: &ScanParams<'_>) -> Result<Option<Vec<LookupO
     let mut scanner =
         BatchScanner::new(kind, run.keys.len(), bounds, run.hint_ts, &run.key_uuid_ts);
     let mut windows = 0u64;
+    let mut permitted = false;
     loop {
         if run
             .deadline
@@ -1063,7 +1047,15 @@ async fn scan_stream_inner(params: &ScanParams<'_>) -> Result<Option<Vec<LookupO
         else {
             break;
         };
-        for key in scanner.ingest(rows) {
+        let found = scanner.ingest(rows);
+        // OpenFGA is slow, so only a hit is checked, before it stops the search in other streams.
+        if !found.is_empty() && !permitted {
+            permitted = run.may_read(params.stream_name()).await;
+            if !permitted {
+                return Ok(None);
+            }
+        }
+        for key in found {
             run.resolved[key].store(true, Ordering::Relaxed);
         }
     }
@@ -2178,46 +2170,5 @@ mod tests {
         );
         let mut next = streams.clone();
         assert_eq!(order_by_affinity(org, TimeIndexKind::Trace, &mut next), 0);
-    }
-
-    fn found_in(streams: &[usize]) -> Vec<LookupOutcome> {
-        let range = TraceTimeRange {
-            start_time: 1,
-            end_time: 2,
-        };
-        streams
-            .iter()
-            .map(|&stream_index| LookupOutcome {
-                key_index: 0,
-                stream_index,
-                range: Some(range),
-                timed_out: false,
-            })
-            .collect()
-    }
-
-    #[tokio::test]
-    async fn a_denied_stream_is_dropped_as_missing_coverage() {
-        let (kept, denied) =
-            drop_unpermitted(found_in(&[0, 1, 2]), |index| async move { Ok(index != 1) })
-                .await
-                .unwrap();
-        assert!(denied);
-        assert_eq!(
-            kept.iter().map(|o| o.stream_index).collect::<Vec<_>>(),
-            [0, 2]
-        );
-    }
-
-    #[tokio::test]
-    async fn an_authz_outage_fails_the_whole_lookup_instead_of_dropping_the_stream() {
-        let outage = AuthzUnavailable {
-            reason: openobserve_core::authz::unavailable::UnavailableReason::Timeout,
-        };
-        let answer = drop_unpermitted(found_in(&[0, 1, 2]), |index| async move {
-            if index == 1 { Err(outage) } else { Ok(true) }
-        })
-        .await;
-        assert_eq!(answer.err(), Some(outage));
     }
 }
