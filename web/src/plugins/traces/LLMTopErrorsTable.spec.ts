@@ -113,8 +113,21 @@ describe("LLMTopErrorsTable", () => {
         series: "429 from the provider",
         atMicros: null,
         seriesSql: errorMessageSql(new Set(["status_message"])).message,
+        seriesLabel: "429 from the provider",
       },
     ]);
+  });
+
+  it("does not start the query when unmounted while the schema loads", async () => {
+    const { promise, resolve: schemaLoaded } = Promise.withResolvers<unknown>();
+    getStream.mockReturnValue(promise);
+    const wrapper = mount(LLMTopErrorsTable, {
+      props: { panel, streamName: "llm", startTime: 1, endTime: 2, agentFilter: "" },
+    });
+    wrapper.unmount();
+    schemaLoaded(schema([["status_message", "Utf8"]]));
+    await flushPromises();
+    expect(executeQuery).not.toHaveBeenCalled();
   });
 
   // Error text lives in different columns per framework; naming one the stream lacks fails the query.
@@ -154,9 +167,13 @@ describe("LLMTopErrorsTable", () => {
       },
     ]);
     const wrapper = await mountTable();
-    expect(wrapper.find('[data-test="message"]').text()).toBe(
-      'aiObservability.panels.topErrors.failedSpan {"span":"execute_tool grep"}',
-    );
+    const label = 'aiObservability.panels.topErrors.failedSpan {"span":"execute_tool grep"}';
+    expect(wrapper.find('[data-test="message"]').text()).toBe(label);
+    await wrapper.find('[data-test="row-0"]').trigger("click");
+    expect(wrapper.emitted("drill")?.[0]?.[0]).toMatchObject({
+      series: "execute_tool grep",
+      seriesLabel: label,
+    });
     expect(
       wrapper
         .find('[data-test="llm-top-errors-where"]')

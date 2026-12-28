@@ -21703,7 +21703,6 @@
         "title": "Principales errores",
         "empty": "No hay errores en este intervalo",
         "loadFailed": "No se pudieron cargar los errores",
-        "noMessage": "Sin mensaje de error",
         "failedSpan": "{span} falló (sin texto de error)",
         "columns": {
           "message": "Error",

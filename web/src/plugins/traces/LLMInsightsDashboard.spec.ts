@@ -1572,9 +1572,9 @@ describe("LLMInsightsDashboard — traces chart drill", () => {
         $: { setupState: Record<string, unknown> & { onDrill: (d: unknown) => void } };
       }
     ).$.setupState;
-    const drill = (id: string, seriesSql?: string) => {
+    const drill = (id: string, seriesSql?: string, seriesLabel?: string) => {
       const panel = LLM_INSIGHTS_PANELS.find((p) => p.id === id);
-      state.onDrill({ panel, series: "timeout", atMicros: null, seriesSql });
+      state.onDrill({ panel, series: "timeout", atMicros: null, seriesSql, seriesLabel });
       return state.traceListSelection;
     };
     // The table grouped by an expression built from the stream's columns; the list filters on that one.
@@ -1588,6 +1588,27 @@ describe("LLMInsightsDashboard — traces chart drill", () => {
       seriesValue: "timeout",
       llmSpans: undefined,
     });
+  });
+
+  // A row with no error text filters on its span name but must not be titled as if that were the error.
+  it("titles the drawer with the row's label and filters on its value", async () => {
+    const wrapper = mountDashboard();
+    await flushPromises();
+    const state = (
+      wrapper.vm as unknown as {
+        $: { setupState: Record<string, unknown> & { onDrill: (d: unknown) => void } };
+      }
+    ).$.setupState;
+    const panel = LLM_INSIGHTS_PANELS.find((p) => p.id === "top-errors");
+    state.onDrill({
+      panel,
+      series: "execute_tool grep",
+      atMicros: null,
+      seriesSql: "msg_expr",
+      seriesLabel: "execute_tool grep failed (no error text)",
+    });
+    expect(state.traceListSelection).toMatchObject({ seriesValue: "execute_tool grep" });
+    expect(state.traceListTitle).toContain('"series":"execute_tool grep failed (no error text)"');
   });
 });
 

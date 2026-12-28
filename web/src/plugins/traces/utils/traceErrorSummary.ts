@@ -25,8 +25,10 @@ export interface ErrorSpanSummary {
 /** The useful line of a failed tool's output is its last; a result keeps its final 2000 characters for it. */
 const TOOL_RESULT_TAIL = 2000;
 const EXIT_CODE = String.raw`\[exit code (-?\d+)\]\s*$`;
+// One-argument btrim strips only spaces; JS trim() also strips tabs and line breaks.
+const WHITESPACE_SQL = "concat(' ', chr(9), chr(10), chr(13))";
 const TOOL_RESULT_TEXT_SQL = `right(json_get_str(gen_ai_tool_call_result, 'content', 0, 'text'), ${TOOL_RESULT_TAIL})`;
-const TOOL_RESULT_LINE_SQL = String.raw`NULLIF(btrim(regexp_replace(regexp_replace(regexp_replace(${TOOL_RESULT_TEXT_SQL}, '\s*\[exit code -?\d+\]\s*$', ''), '\s+$', ''), '(?s)^.*\n', '')), '')`;
+const TOOL_RESULT_LINE_SQL = String.raw`NULLIF(btrim(regexp_replace(regexp_replace(regexp_replace(${TOOL_RESULT_TEXT_SQL}, '\s*\[exit code -?\d+\]\s*$', ''), '\s+$', ''), '(?s)^.*\n', ''), ${WHITESPACE_SQL}), '')`;
 const TOOL_RESULT_EXIT_SQL = String.raw`CASE WHEN ${TOOL_RESULT_TEXT_SQL} ~ '${EXIT_CODE}' THEN 'exit ' || regexp_replace(${TOOL_RESULT_TEXT_SQL}, '(?s)^.*${EXIT_CODE}', '\1') END`;
 
 /**
@@ -59,15 +61,10 @@ const parsed = (raw: unknown): unknown => {
   }
 };
 
-/** The latest exception event of the span, or {} when it has none. */
-const lastExceptionEvent = (rawEvents: unknown): RawSpan => {
+/** The span's last event, or {} when it has none; SQL can read only that one, so JS reads no further. */
+const lastEvent = (rawEvents: unknown): RawSpan => {
   const events = parsed(rawEvents);
-  if (!Array.isArray(events)) return {};
-  for (let i = events.length - 1; i >= 0; i--) {
-    const event = events[i] as RawSpan | null;
-    if (text(event?.["exception.message"]) || text(event?.["exception.type"])) return event!;
-  }
-  return {};
+  return Array.isArray(events) ? ((events.at(-1) as RawSpan | null) ?? {}) : {};
 };
 
 const httpErrorCode = (span: RawSpan): string => {
@@ -99,8 +96,7 @@ export const toolResultErrorLine = (rawResult: unknown): string => {
 /** The error text sources of one span, shared by the Spans list, the trace detail and {@link spanErrorTextSql}. */
 export const spanErrorText = (span: RawSpan): SpanErrorText => {
   let exception: RawSpan | undefined;
-  const fromException = (field: string) =>
-    text((exception ??= lastExceptionEvent(span.events))[field]);
+  const fromException = (field: string) => text((exception ??= lastEvent(span.events))[field]);
   return {
     message:
       text(span.status_message) ||
@@ -118,7 +114,7 @@ export const spanErrorText = (span: RawSpan): SpanErrorText => {
 /** {@link spanErrorText}'s message in SQL, NULL when empty; null when the stream has none of the source columns. */
 export const spanErrorTextSql = (textColumns: ReadonlySet<string>): string | null => {
   const texts = ERROR_TEXT_SQL_SOURCES.filter(([column]) => textColumns.has(column)).map(
-    ([, sql]) => `NULLIF(btrim(${sql}), '')`,
+    ([, sql]) => `NULLIF(btrim(${sql}, ${WHITESPACE_SQL}), '')`,
   );
   if (!texts.length) return null;
   return texts.length === 1 ? texts[0] : `COALESCE(${texts.join(", ")})`;

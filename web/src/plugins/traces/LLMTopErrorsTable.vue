@@ -49,9 +49,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTruncatedText v-if="Number(row.described)" as="span" class="text-error-600 block">{{
           value
         }}</OTruncatedText>
-        <!-- No error text anywhere on the span: the row names the span that failed. -->
         <OTruncatedText v-else as="span" class="text-text-secondary block italic">{{
-          t("aiObservability.panels.topErrors.failedSpan", { span: value || "—" })
+          messageLabel(row)
         }}</OTruncatedText>
       </template>
       <template #cell-operation="{ row }">
@@ -179,12 +178,21 @@ function whereParts(row: { operation?: string | null; operations?: number }): {
     : { op: text, target: "" };
 }
 
+/** A row with no error text is named by the span that failed. */
+function messageLabel(row: any): string {
+  const message = String(row.message ?? "");
+  return Number(row.described)
+    ? message
+    : t("aiObservability.panels.topErrors.failedSpan", { span: message || "—" });
+}
+
 function onRowClick(row: any) {
   emit("drill", {
     panel: props.panel,
     series: String(row.message ?? ""),
     atMicros: null,
     seriesSql: rowsMessageSql,
+    seriesLabel: messageLabel(row),
   });
 }
 
@@ -229,7 +237,11 @@ async function load() {
 watch(() => [props.streamName, props.startTime, props.endTime, props.agentFilter], load, {
   immediate: true,
 });
-onUnmounted(cancelAll);
+// A load still fetching the schema must not start its query after unmount.
+onUnmounted(() => {
+  seq++;
+  cancelAll();
+});
 // The page's Cancel keeps the rows already shown.
 useAiOnCancel(() => {
   seq++;

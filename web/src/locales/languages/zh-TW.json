@@ -21698,7 +21698,6 @@
         "title": "熱門錯誤",
         "empty": "此時間視窗內沒有錯誤",
         "loadFailed": "無法載入錯誤",
-        "noMessage": "沒有錯誤訊息",
         "failedSpan": "{span} 失敗（無錯誤文字）",
         "columns": {
           "message": "錯誤",

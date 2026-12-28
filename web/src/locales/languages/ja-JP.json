@@ -21703,7 +21703,6 @@
         "title": "トップエラー",
         "empty": "この期間にエラーはありません",
         "loadFailed": "エラーを読み込めませんでした",
-        "noMessage": "エラーメッセージなし",
         "failedSpan": "{span} が失敗しました（エラーテキストなし）",
         "columns": {
           "message": "エラー",

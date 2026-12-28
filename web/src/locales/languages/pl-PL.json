@@ -21703,7 +21703,6 @@
         "title": "Najczęstsze błędy",
         "empty": "Brak błędów w tym przedziale czasu",
         "loadFailed": "Nie udało się wczytać błędów",
-        "noMessage": "Brak komunikatu błędu",
         "failedSpan": "{span} nie powiodło się (brak tekstu błędu)",
         "columns": {
           "message": "Błąd",

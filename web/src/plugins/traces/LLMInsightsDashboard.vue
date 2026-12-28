@@ -1397,8 +1397,7 @@ function onDrill(d: LLMPanelDrill) {
   const agentOnly = d.panel.id === "cost-trend" && d.series === t("llmAttribution.unattributed");
   // A measure says what its series lists: the OK or the errored part of a bar.
   const measure = d.panel.query.measures?.find((m) => t(m.labelKey) === d.series);
-  // The title names the series; the only empty one is the Top errors row with no message.
-  const series = d.series || t("aiObservability.panels.topErrors.noMessage");
+  const series = d.seriesLabel ?? d.series ?? "";
   const seriesSql = d.seriesSql || drill.seriesSql;
   const bySeries = !!seriesSql && !agentOnly;
   const bucket = { from: Math.max(start, props.startTime), to: Math.min(end, props.endTime) };

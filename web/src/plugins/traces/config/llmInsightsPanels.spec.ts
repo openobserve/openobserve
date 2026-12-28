@@ -18,23 +18,20 @@ import {
 import { buildLLMPanelSchema } from "../llmPanelSchema";
 import { formatUnitValue, getUnitValue } from "@/utils/dashboard/convertDataIntoUnitValue";
 import { formatAxisTickValue } from "@/utils/dashboard/axisTickFormat";
-import { spanErrorTextSql } from "../utils/traceErrorSummary";
 
 describe("errorMessageSql", () => {
-  it("is the failed span's error text, else its span name, flagged by whether text was found", () => {
-    const columns = new Set(["status_message", "events"]);
-    const text = spanErrorTextSql(columns);
-    expect(errorMessageSql(columns)).toEqual({
-      message: `CASE WHEN span_status = 'ERROR' THEN COALESCE(${text}, operation_name) END`,
-      described: `CASE WHEN ${text} IS NULL THEN 0 ELSE 1 END`,
-    });
+  // Grouping, the label flag and the drill filter must read the same error text.
+  it("reads the error text the stream has before falling back to the span name", () => {
+    const { message, described } = errorMessageSql(new Set(["status_message"]));
+    expect(message.indexOf("status_message")).toBeLessThan(message.indexOf("operation_name"));
+    expect(described).toContain("status_message");
+    expect(described).not.toContain("operation_name");
   });
 
   it("falls back to the span name, marked undescribed, when the stream has no error text column", () => {
-    expect(errorMessageSql(new Set(["span_id", "operation_name"]))).toEqual({
-      message: "CASE WHEN span_status = 'ERROR' THEN operation_name END",
-      described: "0",
-    });
+    const { message, described } = errorMessageSql(new Set(["span_id", "operation_name"]));
+    expect(message).toBe("CASE WHEN span_status = 'ERROR' THEN operation_name END");
+    expect(described).toBe("0");
   });
 });
 

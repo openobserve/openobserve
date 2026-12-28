@@ -184,13 +184,19 @@ describe("spanErrorText", () => {
     }
   });
 
-  it("reads the span's latest exception event", () => {
-    const events = [
+  // SQL can read only the last event, so the Spans list and Top errors agree only if JS does the same.
+  it("reads an exception only from the span's last event", () => {
+    const retried = [
       { name: "exception", "exception.message": "first attempt" },
       { name: "exception", "exception.message": "final attempt" },
-      { name: "log", message: "retry gave up" },
     ];
-    expect(spanErrorText({ events }).message).toBe("final attempt");
+    expect(spanErrorText({ events: retried }).message).toBe("final attempt");
+    expect(
+      spanErrorText({
+        events: [...retried, { name: "log", message: "retry gave up" }],
+        error_type: "RetryError",
+      }).message,
+    ).toBe("RetryError");
   });
 });
 
@@ -241,12 +247,12 @@ describe("spanErrorTextSql", () => {
     )!;
     const at = (needle: string) => sql.indexOf(needle);
     const positions = [
-      at("btrim(status_message)"),
-      at("btrim(exception_message)"),
+      at("btrim(status_message,"),
+      at("btrim(exception_message,"),
       at("'exception.message'"),
-      at("btrim(error_message)"),
-      at("btrim(error_type)"),
-      at("btrim(exception_type)"),
+      at("btrim(error_message,"),
+      at("btrim(error_type,"),
+      at("btrim(exception_type,"),
       at("'exception.type'"),
       at("json_get_bool(gen_ai_tool_call_result, 'isError')"),
     ];
@@ -257,9 +263,9 @@ describe("spanErrorTextSql", () => {
 
   // A column the stream lacks fails the whole query, so it is never named.
   it("names only the columns the stream has", () => {
-    expect(spanErrorTextSql(new Set(["status_message", "span_id"]))).toBe(
-      "NULLIF(btrim(status_message), '')",
-    );
+    const sql = spanErrorTextSql(new Set(["status_message", "span_id"]))!;
+    expect(sql).toContain("status_message");
+    expect(sql).not.toMatch(/COALESCE|span_id|events|error_type/);
     expect(spanErrorTextSql(new Set(["span_id"]))).toBeNull();
   });
 
