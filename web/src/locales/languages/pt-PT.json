@@ -9623,6 +9623,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Falha ao carregar dashboards para a pasta selecionada.",
+      "folderNotFound": "Esta pasta não foi encontrada. A mostrar a pasta predefinida.",
       "pleaseWait": "Aguarde...",
       "copySuffix": "{title} - Cópia",
       "duplicatedSuccessfully": "Dashboard duplicado com sucesso.",

@@ -9621,6 +9621,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Failed to load dashboards for the selected folder.",
+      "folderNotFound": "This folder was not found. Showing the default folder.",
       "pleaseWait": "Please wait...",
       "copySuffix": "{title} - Copy",
       "duplicatedSuccessfully": "Dashboard Duplicated Successfully.",

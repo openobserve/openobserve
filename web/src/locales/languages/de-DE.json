@@ -9623,6 +9623,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Fehler beim Laden der Dashboards für den ausgewählten Ordner.",
+      "folderNotFound": "Dieser Ordner wurde nicht gefunden. Der Standardordner wird angezeigt.",
       "pleaseWait": "Bitte warten...",
       "copySuffix": "{title} - Kopie",
       "duplicatedSuccessfully": "Dashboard erfolgreich dupliziert.",

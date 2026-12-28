@@ -9618,6 +9618,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "無法載入所選取資料夾的儀表板。",
+      "folderNotFound": "找不到此資料夾，正在顯示預設資料夾。",
       "pleaseWait": "請稍候...",
       "copySuffix": "{title} - 複本",
       "duplicatedSuccessfully": "儀表板已成功複製。",

@@ -9623,6 +9623,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Không thể tải bảng điều khiển cho thư mục đã chọn.",
+      "folderNotFound": "Không tìm thấy thư mục này. Đang hiển thị thư mục mặc định.",
       "pleaseWait": "Vui lòng chờ...",
       "copySuffix": "{title} - Sao chép",
       "duplicatedSuccessfully": "Sao chép bảng điều khiển thành công.",

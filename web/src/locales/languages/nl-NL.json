@@ -9623,6 +9623,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Dashboards laden voor geselecteerde map mislukt.",
+      "folderNotFound": "Deze map is niet gevonden. De standaardmap wordt getoond.",
       "pleaseWait": "Even wachten...",
       "copySuffix": "{title} - Kopie",
       "duplicatedSuccessfully": "Dashboard succesvol gedupliceerd.",
