@@ -304,12 +304,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           {{ t("common.error") }}
           <OTag
-            v-if="hasExceptionEvents.length"
+            v-if="hasExceptionEvents.length + errorEvents.length"
             type="countChip"
             value="error"
             class="ms-0"
             data-test="trace-details-sidebar-tabs-error-count"
-            >{{ hasExceptionEvents.length }}</OTag
+            >{{ hasExceptionEvents.length + errorEvents.length }}</OTag
           >
         </OTab>
         <OTab
@@ -1335,7 +1335,7 @@ export default defineComponent({
       };
     };
 
-    const { hasSpanError, hasExceptionEvents } = useTraceDetails(
+    const { hasSpanError, hasExceptionEvents, errorEvents } = useTraceDetails(
       computed(() => props.span),
       t,
     );
@@ -2951,6 +2951,7 @@ export default defineComponent({
       SEVERITY_MARKER_CLASS,
       spanDetails,
       hasExceptionEvents,
+      errorEvents,
       hasSpanError,
       spanDoor,
       spanHttpResendCount,

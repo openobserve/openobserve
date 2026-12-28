@@ -100,6 +100,7 @@ vi.mock("@/composables/traces/useTraceDetails", () => ({
   default: vi.fn(() => ({
     hasSpanError: false,
     hasExceptionEvents: [] as any[],
+    errorEvents: [] as any[],
   })),
 }));
 
@@ -1537,6 +1538,7 @@ describe("TraceDetailsSidebar", async () => {
             { name: "exception", "exception.type": "RuntimeError" },
             { name: "exception", "exception.type": "ValueError" },
           ],
+          errorEvents: [{ name: "No field named user", level: "ERROR" }],
         });
 
         errorWrapper = mountSidebar();
@@ -1549,14 +1551,15 @@ describe("TraceDetailsSidebar", async () => {
         vi.mocked(useTraceDetails).mockReturnValue({
           hasSpanError: false,
           hasExceptionEvents: [],
+          errorEvents: [],
         });
         errorWrapper?.unmount();
       });
 
-      it("should show error count badge on the tab", () => {
+      it("counts the exceptions and the error events on the tab", () => {
         const badge = errorWrapper.find('[data-test="trace-details-sidebar-tabs-error-count"]');
         expect(badge.exists()).toBe(true);
-        expect(badge.text()).toBe("2");
+        expect(badge.text()).toBe("3");
       });
     });
   });
@@ -1826,6 +1829,7 @@ describe("TraceDetailsSidebar", async () => {
       vi.mocked(useTraceDetails).mockReturnValue({
         hasSpanError: true,
         hasExceptionEvents: [],
+        errorEvents: [],
       });
       wrapper.unmount();
       wrapper = mountSidebar();
@@ -1840,6 +1844,7 @@ describe("TraceDetailsSidebar", async () => {
       vi.mocked(useTraceDetails).mockReturnValue({
         hasSpanError: false,
         hasExceptionEvents: [],
+        errorEvents: [],
       });
     });
 
