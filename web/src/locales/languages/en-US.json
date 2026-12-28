@@ -33443,6 +33443,300 @@
       "mcpTool": "MCP tool {tool} on {server}"
     }
   },
+  "llmInsightsTabs": {
+    "label": "Insights views",
+    "tabs": {
+      "overview": "Overview",
+      "models": "Models",
+      "cost": "Cost & tokens",
+      "tools": "Tools",
+      "mcp": "MCP",
+      "skills": "Skills",
+      "prompts": "Prompts"
+    },
+    "common": {
+      "more": "Top {n} shown",
+      "loadFailed": "Could not load this view",
+      "incomplete": "Results are incomplete. Shorten the time range or narrow the scope and try again.",
+      "notInstrumented": "Not instrumented",
+      "notInstrumentedDesc": "No span in this stream sets {attributes}. Add the attributes to your instrumentation to see this view.",
+      "nothingInWindow": "Nothing in this window",
+      "nothingInWindowDesc": "The stream reports these fields, but no span in this window or scope carries them. Widen the time range or the scope.",
+      "notReported": "not reported"
+    },
+    "models": {
+      "coverage": "{spans} model calls · {models} models",
+      "coverageProviders": "{n} providers",
+      "coverageNoProvider": "provider not reported",
+      "coverageTtft": "time to first token on {share} of calls",
+      "coverageNoTtft": "time to first token not reported",
+      "table": {
+        "title": "Models",
+        "empty": "No model calls in this window",
+        "footer": "— means not reported, not zero."
+      },
+      "columns": {
+        "model": "Model · provider",
+        "requests": "Requests",
+        "errorRate": "Error %",
+        "p50": "p50",
+        "p95": "p95",
+        "ttft": "p95 TTFT",
+        "inputTokens": "Input tokens",
+        "outputTokens": "Output tokens",
+        "cacheShare": "Cache read",
+        "cost": "Cost",
+        "costPerRequest": "Cost / request",
+        "lastSeen": "Last seen"
+      },
+      "latencyLabel": "Latency percentile",
+      "panels": {
+        "requests": "Requests by model",
+        "requestsAxis": "Requests",
+        "latency": "Latency by model",
+        "latencyAxis": "Latency",
+        "ttft": "p95 time to first token by model",
+        "ttftAxis": "p95 time to first token"
+      },
+      "errors": {
+        "title": "Errors by model and error.type",
+        "empty": "No model errors in this window",
+        "columns": {
+          "model": "Model",
+          "error": "error.type or message",
+          "errors": "Errors",
+          "traces": "Traces",
+          "lastSeen": "Last seen"
+        }
+      },
+      "routing": {
+        "title": "Model routing",
+        "subtitle": "Response model differs from the requested one",
+        "empty": "Every request was answered by the model it asked for",
+        "footer": "Aliases that resolve to dated versions are expected. A different model family usually means a fallback.",
+        "columns": {
+          "requested": "Requested",
+          "answered": "Answered by",
+          "requests": "Requests",
+          "share": "Share of requested",
+          "lastSeen": "Last seen"
+        }
+      },
+      "drill": {
+        "model": "Model · {model}",
+        "modelProvider": "Model · {model} · {provider}",
+        "error": "Errors · {model} · {error}",
+        "route": "Requested {requested} · answered by {answered}"
+      }
+    },
+    "cost": {
+      "coverage": "{n} traces with usage",
+      "coveragePriced": "cost on {share} of model calls with tokens",
+      "coverageUnpriced": "unpriced models: {n}",
+      "addPricing": "Add pricing",
+      "note": "Overview keeps the window totals. This tab breaks them down per trace.",
+      "kpi": {
+        "costP50": "Cost per trace, p50",
+        "costP95": "Cost per trace, p95",
+        "tokensP50": "Tokens per trace, p50",
+        "tokensP95": "Tokens per trace, p95",
+        "cacheShare": "Cache-read share",
+        "ofInput": "of input",
+        "cacheSavings": "Cache savings",
+        "reported": "reported",
+        "reasoningShare": "Reasoning share",
+        "ofOutput": "of output",
+        "loadFailed": "Could not load the per-trace figures"
+      },
+      "panels": {
+        "costPerTrace": "Cost per trace",
+        "callsPerTrace": "Model calls per trace",
+        "traces": "Traces",
+        "cache": "Cache efficiency",
+        "cacheRead": "Cache read",
+        "cacheCreation": "Cache creation",
+        "uncached": "Uncached input",
+        "cacheUnset": "This stream reports no cache tokens. Send gen_ai.usage.cache_read_input_tokens to see cache use.",
+        "netCacheImpact": "Net cache impact in this window: {cost}"
+      },
+      "expensive": {
+        "title": "Most expensive traces",
+        "subtitle": "Click a row to open the trace",
+        "empty": "No priced traces in this window",
+        "moreModels": "{model} +{n}",
+        "columns": {
+          "trace": "Trace",
+          "agent": "Agent",
+          "models": "Models",
+          "calls": "Model calls",
+          "tokens": "Tokens",
+          "cost": "Cost",
+          "duration": "Duration",
+          "started": "Started"
+        }
+      },
+      "unpriced": {
+        "title": "Unpriced usage",
+        "subtitle": "Model calls with tokens and no price",
+        "empty": "Every model call with tokens has a price",
+        "note": "This usage is missing from every cost on this page.",
+        "drill": "Unpriced · {model}",
+        "columns": {
+          "model": "Model",
+          "calls": "Calls",
+          "tokens": "Tokens",
+          "firstSeen": "First seen",
+          "lastSeen": "Last seen"
+        }
+      }
+    },
+    "tools": {
+      "coverage": "{spans} tool calls · {tools} tools",
+      "coverageMcp": "{share} of calls MCP",
+      "coverageNoMcp": "MCP not reported",
+      "coverageSkills": "{share} of calls skills",
+      "coverageNoSkills": "skills not reported",
+      "table": {
+        "title": "Tools",
+        "empty": "No tool calls in this window",
+        "footer": "Kind comes from the MCP and skill attributes."
+      },
+      "kindLabel": "Tool kind",
+      "kindChip": "{kind} · {n}",
+      "kinds": {
+        "all": "All",
+        "mcp": "MCP",
+        "skill": "Skills",
+        "function": "Other"
+      },
+      "kindTags": {
+        "mcp": "MCP",
+        "skill": "Skill",
+        "function": "Other"
+      },
+      "columns": {
+        "tool": "Tool",
+        "kind": "Kind",
+        "calls": "Calls",
+        "failureRate": "Failure %",
+        "p50": "p50",
+        "p95": "p95",
+        "traces": "Traces",
+        "callsPerTrace": "Calls / trace",
+        "lastFailure": "Last failure"
+      },
+      "callsPerTraceValue": "{mean} · max {max}",
+      "panels": {
+        "calls": "Calls by tool",
+        "callsAxis": "Calls",
+        "p95": "p95 duration by tool",
+        "p95Axis": "p95 duration"
+      },
+      "failures": {
+        "title": "Failures by tool and error.type",
+        "empty": "No tool failures in this window",
+        "columns": {
+          "tool": "Tool",
+          "kind": "Kind",
+          "error": "error.type or message",
+          "failures": "Failed calls",
+          "traces": "Traces",
+          "lastSeen": "Last seen"
+        }
+      },
+      "loopNote": "Repeated calls within a trace are a loop signal; see {link}.",
+      "loopLink": "Agent behavior",
+      "drill": {
+        "tool": "Tool · {tool}",
+        "failure": "Failures · {tool} · {error}"
+      }
+    },
+    "mcp": {
+      "table": "MCP servers",
+      "columns": {
+        "name": "Server · tool",
+        "calls": "Calls",
+        "failRate": "Failure %",
+        "p50": "p50",
+        "p95": "p95",
+        "tools": "Tools",
+        "last": "Last seen",
+        "errorType": "error.type",
+        "failed": "Failed",
+        "lastFailed": "Last failed"
+      },
+      "toolsCut": "Only the top {n} tools are listed under the servers.",
+      "callsOverTime": "Calls by server",
+      "p95OverTime": "p95 duration by server",
+      "failures": "Failures by server and error.type",
+      "failuresEmpty": "No MCP call failed in this window.",
+      "failureDrill": "MCP {name} · {error}"
+    },
+    "skills": {
+      "table": "Skills",
+      "columns": {
+        "name": "Skill",
+        "loads": "Loads",
+        "failed": "Failed loads",
+        "sources": "Sources",
+        "last": "Last loaded",
+        "resource": "Resource",
+        "agent": "Agent"
+      },
+      "loadsOverTime": "Loads by skill",
+      "resources": "Resources by skill",
+      "resourcesEmpty": "No skill resource was read in this window.",
+      "resourcesUnset": "No span in this stream sets gen_ai.skill.resource.name.",
+      "byAgent": "Skills by agent",
+      "byAgentUnset": "These spans carry no agent name.",
+      "failures": "Load failures by error.type",
+      "failuresEmpty": "No skill load failed in this window.",
+      "failureDrill": "Skill {name} · {error}",
+      "resourceDrill": "Skill {skill} · {resource}",
+      "agentDrill": "Skill {skill} · agent {agent}"
+    },
+    "prompts": {
+      "coverage": "prompt name on {share} of model calls",
+      "coveragePrompts": "{n} prompts",
+      "coverageVersions": "{n} versions",
+      "note": "Runtime behavior per prompt version, from model-call spans. Prompt content is managed in Prompts; eval scores per version are in Evaluations › Quality.",
+      "drill": "Prompt · {prompt} {version}",
+      "drillUnversioned": "Prompt · {prompt}",
+      "table": {
+        "title": "Prompts",
+        "subtitle": "One row per name, version and label",
+        "empty": "No model call in this window names a prompt",
+        "open": "Open in Prompts",
+        "columns": {
+          "prompt": "Prompt",
+          "version": "Version",
+          "label": "Label",
+          "requests": "Requests",
+          "errorRate": "Error %",
+          "p95": "p95",
+          "inputMean": "Mean input tokens",
+          "outputMean": "Mean output tokens",
+          "costPerRequest": "$ per request",
+          "firstSeen": "First seen",
+          "lastSeen": "Last seen"
+        }
+      },
+      "versions": {
+        "title": "Version over version",
+        "errorTitle": "Error % by version",
+        "errorAxis": "Error %",
+        "prompt": "Prompt",
+        "metric": "Metric",
+        "costNote": "$ per request counts priced calls only.",
+        "unset": "Versions need gen_ai.prompt.version on the model calls.",
+        "metrics": {
+          "requests": "Requests",
+          "p95": "p95 duration",
+          "cost": "$ per request"
+        }
+      }
+    }
+  },
   "llmInsightsDrill": {
     "all": "All",
     "searchPlaceholder": "Filter by span field, e.g. user_id = 'u_1'",

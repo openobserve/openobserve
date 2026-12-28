@@ -190,7 +190,13 @@ vi.mock("vuex", async (importOriginal) => {
 // ---------------------------------------------------------------------------
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mount, flushPromises, enableAutoUnmount, config as vtuConfig } from "@vue/test-utils";
+import {
+  mount,
+  flushPromises,
+  enableAutoUnmount,
+  config as vtuConfig,
+  type VueWrapper,
+} from "@vue/test-utils";
 import { createStore } from "vuex";
 import LLMInsightsDashboard from "./LLMInsightsDashboard.vue";
 import AiCancelView from "@/enterprise/components/AIObservability/AiCancelView.vue";
@@ -266,11 +272,16 @@ function mountDashboard(
         },
         KpiSparkline: { template: '<div data-test="kpi-sparkline" />' },
         LLMDataHealthStrip: { template: '<div data-test="llm-data-health-strip" />' },
-        LLMSkillMcpUsage: {
-          props: ["dim", "sort"],
-          emits: ["drill", "update:dim", "update:sort"],
-          template: '<div data-test="llm-skill-mcp-usage" :data-dim="dim" :data-sort="sort" />',
+        LLMInsightsUsageTab: {
+          props: ["kind", "refreshKey"],
+          emits: ["drill", "rows"],
+          template:
+            '<div data-test="llm-usage-tab" :data-kind="kind" :data-refresh="refreshKey" />',
         },
+        LLMInsightsModelsTab: { template: '<div data-test="llm-models-tab" />' },
+        LLMInsightsCostTab: { template: '<div data-test="llm-cost-tab" />' },
+        LLMInsightsToolsTab: { template: '<div data-test="llm-tools-tab" />' },
+        LLMInsightsPromptsTab: { template: '<div data-test="llm-prompts-tab" />' },
         LLMInsightsSkeleton: { template: '<div data-test="llm-insights-skeleton" />' },
         ReleaseWatchCard: {
           props: ["variants"],
@@ -1589,92 +1600,114 @@ describe("LLMInsightsDashboard — traces chart drill", () => {
   });
 });
 
-describe("LLMInsightsDashboard — Skills & MCP drill", () => {
+describe("LLMInsightsDashboard — tabs", () => {
   const drill = { spanSql: "gen_ai_skill_name = 'alpha'", title: "Skill alpha" };
+  const state = (w: VueWrapper) => (w.vm as any).$.setupState;
 
-  it("opens the trace list on the row's span predicate", async () => {
-    // A window with requests, so the panels render rather than the empty state.
+  async function mountOn(tab?: string) {
+    if (tab) mockRouteQuery.tab = tab;
     mockKpi.value = { ...mockKpi.value, requestCount: 10, traceCount: 5 };
     mockHasLoadedOnce.value = true;
     const wrapper = mountDashboard();
     await (wrapper.vm as any).refresh(undefined, undefined, false);
     await flushPromises();
-    wrapper.findComponent('[data-test="llm-skill-mcp-usage"]').vm.$emit("drill", drill);
+    return wrapper;
+  }
+
+  it("opens on Overview without a tab, and on Overview for an unknown one", async () => {
+    let wrapper = await mountOn();
+    expect(state(wrapper).activeTab).toBe("overview");
+    expect(wrapper.find("[data-test='llm-insights-tabs']").exists()).toBe(true);
+    expect(wrapper.find("[data-test='llm-insights-kpi-cost']").exists()).toBe(true);
+    wrapper.unmount();
+
+    wrapper = await mountOn("nope");
+    expect(state(wrapper).activeTab).toBe("overview");
+  });
+
+  it("opens the tab in the URL, and runs no Overview query there", async () => {
+    mockFetchAll.mockClear();
+    const wrapper = await mountOn("mcp");
+    expect(wrapper.find("[data-test='llm-usage-tab']").attributes("data-kind")).toBe("mcp");
+    expect(wrapper.find("[data-test='llm-insights-kpi-cost']").exists()).toBe(false);
+    expect(mockFetchAll).not.toHaveBeenCalled();
+  });
+
+  it("keeps the tab in the URL and drops it on Overview", async () => {
+    const wrapper = await mountOn();
+    state(wrapper).activeTab = "skills";
+    await flushPromises();
+    expect((mockRouterReplace.mock.calls.at(-1) as any[])[0].query.tab).toBe("skills");
+    expect(wrapper.find("[data-test='llm-usage-tab']").attributes("data-kind")).toBe("skills");
+
+    state(wrapper).activeTab = "overview";
+    await flushPromises();
+    expect((mockRouterReplace.mock.calls.at(-1) as any[])[0].query).not.toHaveProperty("tab");
+  });
+
+  it("re-queries the open tab on Refresh and the Overview when it next opens", async () => {
+    const wrapper = await mountOn("models");
+    mockFetchAll.mockClear();
+    await (wrapper.vm as any).refresh(undefined, undefined, true);
+    await flushPromises();
+    expect(mockFetchAll).not.toHaveBeenCalled();
+    expect(state(wrapper).tabRefreshKey).toBe(1);
+
+    state(wrapper).activeTab = "overview";
+    await flushPromises();
+    expect(mockFetchAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the trace list on a tab row's span predicate", async () => {
+    const wrapper = await mountOn("skills");
+    wrapper.findComponent('[data-test="llm-usage-tab"]').vm.$emit("rows", drill);
     await flushPromises();
 
-    const state = (wrapper.vm as any).$.setupState;
-    expect(state.traceListOpen).toBe(true);
-    expect(state.traceListSelection).toMatchObject({
+    expect(state(wrapper).traceListOpen).toBe(true);
+    expect(state(wrapper).traceListSelection).toMatchObject({
       spanSql: drill.spanSql,
       startTime: 1_700_000_000_000_000,
       endTime: 1_700_001_000_000_000,
     });
-    expect(state.traceListTitle).toBe("Skill alpha");
+    expect(state(wrapper).traceListTitle).toBe("Skill alpha");
   });
 
   // MCP calls need no GenAI operation, so a window of only MCP calls has no GenAI requests.
-  describe("with no GenAI requests in the window", () => {
-    async function mountEmptyWindow(llmStreams = ["default"]) {
-      mockKpi.value = { ...mockKpi.value, requestCount: 0, traceCount: 0 };
-      mockHasLoadedOnce.value = true;
-      mockGetStreams.mockResolvedValue({
-        list: llmStreams.map((name) => ({ name, settings: { is_llm_stream: true } })),
-      });
-      mockStreamsLoaded.value = true;
-      const wrapper = mountDashboard();
-      await (wrapper.vm as any).refresh(undefined, undefined, false);
-      await flushPromises();
-      return wrapper;
-    }
-
-    it("keeps the card under the empty state and its rows drillable", async () => {
-      const wrapper = await mountEmptyWindow();
-      expect(wrapper.find("[data-test='llm-insights-empty']").exists()).toBe(true);
-      expect(wrapper.find("[data-test='llm-insights-kpi-cost']").exists()).toBe(false);
-
-      wrapper.findComponent('[data-test="llm-skill-mcp-usage"]').vm.$emit("drill", drill);
-      await flushPromises();
-      expect((wrapper.vm as any).$.setupState.traceListSelection).toMatchObject({
-        spanSql: drill.spanSql,
-      });
+  it("keeps the tab row over the first-run empty state, so MCP stays reachable", async () => {
+    mockKpi.value = { ...mockKpi.value, requestCount: 0, traceCount: 0 };
+    mockHasLoadedOnce.value = true;
+    mockGetStreams.mockResolvedValue({
+      list: [{ name: "default", settings: { is_llm_stream: true } }],
     });
+    mockStreamsLoaded.value = true;
+    const wrapper = mountDashboard();
+    await (wrapper.vm as any).refresh(undefined, undefined, false);
+    await flushPromises();
+    expect(wrapper.find("[data-test='llm-insights-empty']").exists()).toBe(true);
+    expect(wrapper.find("[data-test='llm-insights-tabs']").exists()).toBe(true);
 
-    it("keeps the selected dimension and sort across a refresh", async () => {
-      const wrapper = await mountEmptyWindow();
-      const card = () => wrapper.find('[data-test="llm-skill-mcp-usage"]');
-      const instance = wrapper.findComponent('[data-test="llm-skill-mcp-usage"]');
-      instance.vm.$emit("update:dim", "mcpTool");
-      instance.vm.$emit("update:sort", "tokens");
-      await flushPromises();
-      expect(card().attributes()).toMatchObject({ "data-dim": "mcpTool", "data-sort": "tokens" });
+    state(wrapper).activeTab = "mcp";
+    await flushPromises();
+    expect(wrapper.find("[data-test='llm-insights-empty']").exists()).toBe(false);
+    expect(wrapper.find("[data-test='llm-usage-tab']").exists()).toBe(true);
+  });
 
-      mockLoading.value = true;
-      await flushPromises();
-      expect(wrapper.find("[data-test='llm-insights-empty']").exists()).toBe(false);
-      expect(card().attributes()).toMatchObject({ "data-dim": "mcpTool", "data-sort": "tokens" });
-      expect(wrapper.findComponent('[data-test="llm-skill-mcp-usage"]').vm).toBe(instance.vm);
-
-      mockLoading.value = false;
-      await flushPromises();
-      expect(wrapper.find("[data-test='llm-insights-empty']").exists()).toBe(true);
-      expect(card().attributes()).toMatchObject({ "data-dim": "mcpTool", "data-sort": "tokens" });
-      expect(wrapper.findComponent('[data-test="llm-skill-mcp-usage"]').vm).toBe(instance.vm);
-    });
-
-    it("shows no card when the org has no LLM stream", async () => {
-      const wrapper = await mountEmptyWindow([]);
-      expect(wrapper.find("[data-test='llm-insights-empty']").exists()).toBe(true);
-      expect(wrapper.find('[data-test="llm-skill-mcp-usage"]').exists()).toBe(false);
-    });
+  it("shows no tabs when the org has no LLM stream", async () => {
+    mockGetStreams.mockResolvedValue({ list: [] });
+    mockStreamsLoaded.value = true;
+    const wrapper = mountDashboard();
+    await (wrapper.vm as any).refresh(undefined, undefined, false);
+    await flushPromises();
+    expect(wrapper.find("[data-test='llm-insights-tabs']").exists()).toBe(false);
+    expect(wrapper.find('[data-test="llm-usage-tab"]').exists()).toBe(false);
   });
 
   it("carries the span predicate into Open in Traces", async () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     const wrapper = mountDashboard();
     await flushPromises();
-    const state = (wrapper.vm as any).$.setupState;
-    state.traceListSelection = { startTime: 1, endTime: 2, spanSql: drill.spanSql };
-    state.openTraceListInTraces();
+    state(wrapper).traceListSelection = { startTime: 1, endTime: 2, spanSql: drill.spanSql };
+    state(wrapper).openTraceListInTraces();
 
     const query = (mockRouterResolve.mock.calls.at(-1) as any[])[0].query.query;
     expect(b64DecodeUnicode(query)).toBe(drill.spanSql);
@@ -1684,10 +1717,8 @@ describe("LLMInsightsDashboard — Skills & MCP drill", () => {
   it("opens scoped usage in Spans so the trace-level scope subquery can run", async () => {
     mockRouteQuery.q = "user_id = 'demo'";
     const open = vi.spyOn(window, "open").mockReturnValue(null);
-    const wrapper = mountDashboard();
-    await wrapper.vm.refresh(undefined, undefined, false);
-    await flushPromises();
-    wrapper.findComponent('[data-test="llm-skill-mcp-usage"]').vm.$emit("drill", drill);
+    const wrapper = await mountOn("mcp");
+    wrapper.findComponent('[data-test="llm-usage-tab"]').vm.$emit("rows", drill);
     await flushPromises();
     wrapper.findComponent({ name: "LLMTraceListDrawer" }).vm.$emit("open-in-traces");
 

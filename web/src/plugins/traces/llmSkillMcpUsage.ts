@@ -71,14 +71,14 @@ const EXECUTE_TOOL = "gen_ai_operation_name = 'execute_tool'";
 export const usageFailureSql = (cols: UsageColumns) =>
   cols.errorType ? `(span_status = 'ERROR' OR ${set("error_type")})` : "span_status = 'ERROR'";
 
-const okSql = (cols: UsageColumns) =>
+export const okSql = (cols: UsageColumns) =>
   all(
     "(span_status IS NULL OR span_status != 'ERROR')",
     ...(cols.errorType ? [unset("error_type")] : []),
   );
 
 /** A resource read sent without its resource name looks like a load, and counts as one. */
-const skillLoadSql = (cols: UsageColumns) =>
+export const skillLoadSql = (cols: UsageColumns) =>
   all(
     set("gen_ai_skill_name"),
     ...(cols.skillResource ? [unset("gen_ai_skill_resource_name")] : []),
@@ -86,20 +86,20 @@ const skillLoadSql = (cols: UsageColumns) =>
   );
 
 /** Every span a skill row counts: a load or a resource read, whatever its outcome. */
-const skillSpanSql = (cols: UsageColumns) =>
+export const skillSpanSql = (cols: UsageColumns) =>
   all(
     set("gen_ai_skill_name"),
     `(${cols.skillResource ? `${set("gen_ai_skill_resource_name")} OR ` : ""}${EXECUTE_TOOL})`,
   );
 
-const skillReadSql = (cols: UsageColumns) =>
+export const skillReadSql = (cols: UsageColumns) =>
   cols.skillResource ? all(set("gen_ai_skill_name"), set("gen_ai_skill_resource_name")) : "false";
 
 /** The span_kind test drops the SERVER-side span of the same call. */
-const MCP_CALL =
+export const MCP_CALL =
   "(mcp_method_name = 'tools/call' AND (span_kind IS NULL OR CAST(span_kind AS VARCHAR) != '2'))";
 
-const serverSql = (cols: UsageColumns) => {
+export const serverSql = (cols: UsageColumns) => {
   if (!cols.serverAddress) return "''";
   const port = cols.serverPort
     ? ` || CASE WHEN ${set("CAST(server_port AS VARCHAR)")} THEN ':' || CAST(server_port AS VARCHAR) ELSE '' END`
@@ -107,7 +107,8 @@ const serverSql = (cols: UsageColumns) => {
   return `CASE WHEN ${set("server_address")} THEN server_address${port} ELSE '' END`;
 };
 
-const toolSql = (cols: UsageColumns) => (cols.toolName ? "COALESCE(gen_ai_tool_name, '')" : "''");
+export const toolSql = (cols: UsageColumns) =>
+  cols.toolName ? "COALESCE(gen_ai_tool_name, '')" : "''";
 
 /** The span expressions that make up a row's key, by dimension. */
 function keySql(dim: UsageDim, cols: UsageColumns): Array<[alias: string, expr: string]> {
@@ -170,6 +171,7 @@ export function usageSql(
   sort: UsageSort,
   scope: string,
   cols: UsageColumns,
+  limit = USAGE_ROWS + 1,
 ): string | null {
   if (!usageDimAvailable(dim, cols)) return null;
   const keys = keySql(dim, cols).map(([alias]) => alias);
@@ -191,7 +193,7 @@ export function usageSql(
   return (
     `SELECT ${[...keys, ...measures].join(", ")} FROM (${perTraceKeySql(stream, dim, scope, cols)}) ` +
     `LEFT JOIN (${perTraceUsageSql(stream, scope)}) AS usage ON u_trace = t_trace${sources} ` +
-    `GROUP BY ${keys.join(", ")} ORDER BY ${order}, ${keys.join(", ")} LIMIT ${USAGE_ROWS + 1}`
+    `GROUP BY ${keys.join(", ")} ORDER BY ${order}, ${keys.join(", ")} LIMIT ${limit}`
   );
 }
 
@@ -270,9 +272,10 @@ const num = (value: unknown) => Number(value) || 0;
 export function toUsageRows(
   hits: Array<Record<string, unknown>>,
   dim: UsageDim,
+  cap = USAGE_ROWS,
 ): { rows: UsageRow[]; more: boolean } {
   return {
-    rows: hits.slice(0, USAGE_ROWS).map((h) => ({
+    rows: hits.slice(0, cap).map((h) => ({
       ...(dim === "skill" ? { skill: String(h.skill ?? "") } : { server: String(h.server ?? "") }),
       ...(dim === "mcpTool" ? { tool: String(h.tool ?? "") } : {}),
       calls: num(h.calls),
@@ -284,7 +287,7 @@ export function toUsageRows(
       sourceUri: String(h.source_uri ?? ""),
       sourceUris: num(h.source_uris),
     })),
-    more: hits.length > USAGE_ROWS,
+    more: hits.length > cap,
   };
 }
 
