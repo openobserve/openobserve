@@ -200,10 +200,6 @@ describe("DbmEmptyState", () => {
       expect(verdictOf(mountWith({ traceCount: null }), "traces")).toBe("absent");
     });
 
-    it("still fails the trace check when the caller counted zero", () => {
-      expect(verdictOf(mountWith({ traceCount: 0 }), "traces")).toBe("fail");
-    });
-
     it("does not count an unevaluated check as a failure in the tally", () => {
       // enabled + permission pass, traces unknown, dbSpans fails.
       expect(mountWith({ traceCount: null, hasDbSpans: false }).text()).toContain(

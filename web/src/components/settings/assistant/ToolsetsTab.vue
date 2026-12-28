@@ -99,7 +99,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <template #toolbar>
           <OSearchInput
             v-model="view.filterQuery"
-            class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48"
+            class="min-w-0 flex-1 max-md:min-w-32 md:min-w-48"
             :placeholder="t('assistant.toolsets.search')"
             data-test="ai-toolsets-search"
           />

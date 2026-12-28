@@ -18,6 +18,12 @@ use config::meta::stream::StreamType;
 pub mod delete;
 pub mod rows;
 
+/// How far back ingestion still takes rows: a window ending earlier gains none.
+pub fn settle_micros() -> i64 {
+    let limit = &config::get_config().limit;
+    config::utils::time::second_micros(limit.cache_delay_secs).max(limit.ingest_allowed_upto_micro)
+}
+
 pub fn is_time_range_cacheable(stream_type: StreamType) -> bool {
     // Enrichment tables ignore the time range, so a cached result or aggregate plus its delta
     // repeats rows; neither the result cache nor the aggregation cache may read one.

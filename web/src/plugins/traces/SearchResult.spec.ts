@@ -556,10 +556,6 @@ describe("SearchResult", () => {
     });
   });
 
-  it("should mount SearchResult component", () => {
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should render the main container with correct data-test attribute", () => {
     const container = wrapper.find('[data-test="traces-search-result"]');
     expect(container.exists()).toBe(true);
@@ -832,10 +828,6 @@ describe("SearchResult", () => {
     it("should have getDashboardData method", () => {
       expect(wrapper.vm.getDashboardData).toBeDefined();
       expect(typeof wrapper.vm.getDashboardData).toBe("function");
-    });
-
-    it("should have metricsDashboardRef available", () => {
-      expect(wrapper.vm.metricsDashboardRef).toBeDefined();
     });
   });
 

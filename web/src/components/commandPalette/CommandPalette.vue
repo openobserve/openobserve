@@ -472,7 +472,7 @@ onScopeDispose(() => {
 <template>
   <ODialog
     :open="open"
-    :aria-title="t('commandPalette.title')"
+    :ariaTitle="t('commandPalette.title')"
     size="md"
     :show-close="false"
     data-test="command-palette"
@@ -493,6 +493,7 @@ onScopeDispose(() => {
         data-test="command-palette-input"
         @keydown="onKeydown"
       />
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only handles arrow keys from the type chips inside, which hold the focus -->
       <div
         v-if="peerKinds.length"
         ref="typesRef"
@@ -520,6 +521,7 @@ onScopeDispose(() => {
       <OText v-if="history.storageFailed.value" role="status" variant="meta">{{
         t("commandPalette.historyStorageUnavailable")
       }}</OText>
+      <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -- the bound tabindex makes the list focusable once it has rows -->
       <div
         id="command-palette-results"
         ref="resultsRef"

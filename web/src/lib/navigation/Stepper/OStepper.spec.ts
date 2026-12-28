@@ -1,9 +1,23 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { computed, defineComponent, nextTick, ref } from "vue";
 import OStepper from "./OStepper.vue";
 import OStep from "./OStep.vue";
 import type { OStepperProps } from "./OStepper.types";
+
+const viewport = vi.hoisted(() => ({ isMobile: false }));
+vi.mock("@/composables/useBreakpoint", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/useBreakpoint")>();
+  return {
+    ...actual,
+    default: () => ({ ...actual.default(), isMobile: computed(() => viewport.isMobile) }),
+  };
+});
+
+afterEach(() => {
+  viewport.isMobile = false;
+  vi.restoreAllMocks();
+});
 
 // ΓöÇΓöÇΓöÇ Helpers ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 
@@ -182,17 +196,34 @@ describe("OStepper", () => {
   });
 
   it("tells phones which step they are on, under the header", async () => {
+    viewport.isMobile = true;
     const w = mountStepper({ modelValue: 2, stepCount: 3 });
     await nextTick();
     const count = w.find('[data-test="o-stepper-count"]');
     expect(count.text()).toBe("Step 2 of 3");
-    expect(count.classes()).toContain("md:hidden");
     (w.vm as unknown as { active: number }).active = 3;
     await nextTick();
     expect(w.find('[data-test="o-stepper-count"]').text()).toBe("Step 3 of 3");
     const hidden = mountStepper({ hideHeader: true });
     await nextTick();
     expect(hidden.find('[data-test="o-stepper-count"]').exists()).toBe(false);
+  });
+
+  it("scrolls a header that does not fit and says so, at any width", async () => {
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(900);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    const w = mountStepper({ modelValue: 2, stepCount: 3 });
+    await nextTick();
+    await nextTick();
+    expect(w.find('[role="list"]').classes()).toContain("overflow-x-auto");
+    expect(w.find('[data-test="o-stepper-count"]').text()).toContain("Step 2 of 3");
+  });
+
+  it("leaves a header that fits alone", async () => {
+    const w = mountStepper({ modelValue: 2, stepCount: 3 });
+    await nextTick();
+    expect(w.find('[role="list"]').classes()).not.toContain("overflow-x-auto");
+    expect(w.find('[data-test="o-stepper-count"]').exists()).toBe(false);
   });
 
   it("does not render the horizontal header list in vertical orientation", async () => {

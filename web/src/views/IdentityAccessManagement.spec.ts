@@ -83,14 +83,6 @@ describe("IdentityAccessManagement.vue Component", () => {
   });
 
   describe("Component Definition Tests", () => {
-    it("should be defined", () => {
-      expect(wrapper).toBeDefined();
-    });
-
-    it("should be a Vue instance", () => {
-      expect(wrapper.vm).toBeTruthy();
-    });
-
     it("should have the correct component structure", () => {
       expect(wrapper.element.tagName).toBe("DIV");
     });
@@ -421,10 +413,6 @@ describe("IdentityAccessManagement.vue Component", () => {
 
   describe("Template Rendering Tests", () => {
     it("should render page div with data-test=iam-page", () => {
-      expect(wrapper.find('[data-test="iam-page"]').exists()).toBe(true);
-    });
-
-    it("should render page content", () => {
       expect(wrapper.find('[data-test="iam-page"]').exists()).toBe(true);
     });
   });
@@ -799,20 +787,6 @@ describe("IdentityAccessManagement.vue Component", () => {
   });
 
   describe("Performance and Memory Tests", () => {
-    it("should not create memory leaks on mount/unmount", () => {
-      for (let i = 0; i < 5; i++) {
-        const w = mount(IdentityAccessManagement, {
-          global: {
-            provide: { store },
-            plugins: [i18n, router],
-            stubs: defaultStubs,
-          },
-        });
-        w.unmount();
-      }
-      expect(true).toBe(true);
-    });
-
     it("should handle multiple instances", () => {
       const wrappers: VueWrapper<any>[] = [];
       for (let i = 0; i < 3; i++) {
@@ -836,14 +810,6 @@ describe("IdentityAccessManagement.vue Component", () => {
   });
 
   describe("Integration with Vue Composition API", () => {
-    it("should use computed correctly for sectionGroups", () => {
-      expect(Array.isArray(wrapper.vm.sectionGroups)).toBe(true);
-    });
-
-    it("should use computed correctly for activeSection", () => {
-      expect(typeof wrapper.vm.activeSection).toBe("string");
-    });
-
     it("should use watch correctly (setup is defined)", () => {
       expect(wrapper.vm.$options.setup).toBeDefined();
     });

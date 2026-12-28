@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <SectionCard
-    :count="settled && view.ranged.length ? view.ranged.length : undefined"
+    :count="settled && complete && view.ranged.length ? countText(view.ranged.length) : undefined"
     :aria-busy="state.status === 'loading'"
     data-test="autoobserve2-paged"
   >
@@ -57,6 +57,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OToggleGroup
         :model-value="priority"
         :aria-label="t('autoobserve2.recent.priorityLabel')"
+        mobile-dropdown
         data-test="autoobserve2-paged-priority"
         @update:model-value="(v) => v && selectPriority(v as HomePriority)"
       >
@@ -69,7 +70,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :data-test="`autoobserve2-paged-priority-${option}`"
         >
           {{ option === "all" ? t("autoobserve2.recent.all") : option.toUpperCase() }}
-          <span class="ms-1 tabular-nums">{{ view.counts[option] }}</span>
+          <span v-if="complete" class="ms-1 tabular-nums">{{
+            countText(view.counts[option])
+          }}</span>
         </OToggleGroupItem>
       </OToggleGroup>
     </template>
@@ -280,8 +283,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="text-text-secondary border-border-subtle flex flex-wrap items-center gap-x-2 gap-y-1 border-t px-5 py-3 text-sm sm:px-6"
         data-test="autoobserve2-paged-cantsee"
       >
-        <OIcon name="visibility-off" size="sm" class="shrink-0" />
-        <span class="min-w-0">{{ cantSee }}</span>
+        <span class="flex min-w-0 items-start gap-2">
+          <OIcon name="visibility-off" size="sm" class="mt-0.5 shrink-0" />
+          <span class="min-w-0 wrap-anywhere">{{ cantSee }}</span>
+        </span>
         <OButton
           variant="ghost-primary"
           size="xs"
@@ -382,7 +387,10 @@ import {
   findingSentence,
   incidentLink,
   moreText,
+  openBadge,
   newFindingsText,
+  ISSUES_CAP,
+  openedLaterText,
   openedText,
   PAGED_CAP,
   pagedCopy,
@@ -396,7 +404,6 @@ import { toCoverageSource } from "./liveAdapter";
 import { useLivePaged, useLoadPhase } from "./liveModel";
 import { learningSummary, learningWaiting, type LearningStream } from "./LiveCoverageLearning";
 import {
-  HOME_FETCH,
   HOME_PRIORITIES,
   HOME_RANGES,
   HOME_STEP,
@@ -411,7 +418,7 @@ import {
   type HomePriority,
   type HomeRange,
 } from "./LivePagedModel";
-import { issueStreams } from "./issueModel";
+import { issueChartStream, issueEndUs } from "./issueModel";
 
 const NOTICE_TEST: Record<LiveFailure, string> = {
   denied: "autoobserve2-paged-denied",
@@ -431,8 +438,8 @@ const { t, locale } = useI18nTyped();
 const router = useRouter();
 const route = useRoute();
 const store = useStore();
-// The range picker filters what was read, so the home reads enough rows for a month.
-const fetchCap = Math.max(props.cap, HOME_FETCH);
+// The range picker filters what was read, so the home reads every row of the month, as Issues does.
+const fetchCap = Math.max(props.cap, ISSUES_CAP);
 const paged = useLivePaged(fetchCap);
 const askAi = inject(ASK_AI_KEY, null);
 
@@ -458,6 +465,8 @@ const coverage = useQuery(() => ({
 }));
 const paging = computed(() => paged.paging.value);
 const hasMore = computed(() => paged.hasMore.value);
+// Counts wait for every month page, so a short or failed page read never shows as a total.
+const complete = computed(() => paged.complete.value);
 const settled = computed(() => !skeleton.value && state.value.status === "ready");
 // The page footer below waits for this, so it is never painted and then pushed down by the rows.
 watch(
@@ -482,8 +491,9 @@ const shownParam = Number(route.query.shown);
 const shown = ref(Number.isInteger(shownParam) && shownParam > 0 ? shownParam : 0);
 
 const view = computed(() =>
-  homeView(rows.value, range.value, priority.value, shown.value, now.value),
+  homeView(rows.value, range.value, priority.value, shown.value, now.value, hasMore.value),
 );
+const countText = (n: number) => openBadge(locale.value, n, view.value.floor);
 
 const streams = computed<LearningStream[]>(
   () => coverage.data.value?.rows.flatMap((row) => row.streams as LearningStream[]) ?? [],
@@ -517,7 +527,8 @@ const allClear = computed(() =>
     t,
     locale.value,
     range.value,
-    coverageSource.value.totals.fullyWatched + coverageSource.value.totals.partial,
+    coverageSource.value.totals.fullyWatched,
+    coverageSource.value.totals.partial,
   ),
 );
 
@@ -536,23 +547,24 @@ const slotKind = computed(() => {
 const rowView = (item: AutoObserveIncidentItem): LivePagedRowView => {
   const pageCopy = pagedFindingCopy(t, paged.zone.value, item, now.value, routingSet.value);
   return {
-    id: item.finding.id,
+    id: item.incident.id,
     title: pageCopy.headline ?? findingSentence(t, item),
     opened: openedText(t, locale.value, item, now.value),
+    openedLater: openedLaterText(t, locale.value, item),
     openedAt: formatWhen(
-      item.incident.created_at / 1000,
+      item.finding.first_seen_at / 1000,
       paged.zone.value.locale,
       paged.zone.value.timeZone,
       now.value,
     ),
     stream: item.finding.stream_name,
-    severity: item.incident.severity,
     status: item.incident.status,
     statusText: statusLabel(t, item.incident.status),
     outcome: outcomeOf(item.incident.status),
     analysis: analysisLine(t, item, paged.rcaEnabled.value),
     copy: pageCopy,
-    signal: issueStreams(item).find((s) => s.lead) ?? null,
+    signal: issueChartStream(item),
+    endUs: issueEndUs(item),
   };
 };
 
@@ -621,7 +633,7 @@ const expand = async (count: number) => {
 };
 
 const viewKey = computed(
-  () => `${slotKind.value}|${notice.value?.failure ?? ""}|${rows.value.map((r) => r.finding.id)}`,
+  () => `${slotKind.value}|${notice.value?.failure ?? ""}|${rows.value.map((r) => r.incident.id)}`,
 );
 
 // A swap that removes the focused Show or Retry moves focus to the card body, never to the page.

@@ -447,6 +447,17 @@ describe("ODialog", () => {
     });
   });
 
+  it("keeps a percentage-width dialog usable on a narrow screen", () => {
+    const classes = (props: Record<string, unknown>) =>
+      mount(ODialog, { props: { open: true, ...props } })
+        .find("[data-o2-dialog]")
+        .classes()
+        .join(" ");
+    expect(classes({ width: 50 })).toContain("max-lg:min-w-[min(36rem,calc(100vw-2rem))]");
+    expect(classes({ width: 50, size: "full" })).not.toContain("max-lg:min-w-");
+    expect(classes({ size: "sm" })).not.toContain("max-lg:min-w-");
+  });
+
   describe("scrim", () => {
     const mounted: ReturnType<typeof mount>[] = [];
     afterEach(() => mounted.splice(0).forEach((w) => w.unmount()));

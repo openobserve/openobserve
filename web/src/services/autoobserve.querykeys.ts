@@ -17,7 +17,6 @@ import { orgKey } from "@/composables/query/keys";
 import type { AutoObserveCoverageView } from "./autoobserve";
 
 export const autoobserveKeys = {
-  all: (org: string) => orgKey(org, "autoobserve"),
   coverageAll: (org: string) => orgKey(org, "autoobserve", "coverage"),
   coverage: (org: string, view: AutoObserveCoverageView) =>
     orgKey(org, "autoobserve", "coverage", view),

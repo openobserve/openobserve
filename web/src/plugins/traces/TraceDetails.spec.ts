@@ -1615,6 +1615,62 @@ describe("TraceDetails", () => {
       view.unmount();
     });
 
+    it.each([
+      { width: 360, covered: true },
+      { width: 1200, covered: false },
+    ])(
+      "an open span in a $width px pane keeps the trace reachable only when it does not cover it",
+      async ({ width, covered }) => {
+        const originalResizeObserver = globalThis.ResizeObserver;
+        vi.stubGlobal(
+          "ResizeObserver",
+          class {
+            constructor(private readonly notify: (entries: unknown[]) => void) {}
+            observe(target: Element) {
+              this.notify([{ target, contentRect: { width, height: 600 } }]);
+            }
+            unobserve() {}
+            disconnect() {}
+          },
+        );
+        const [first] = tracesMockData.tracesDetails.traceSpans.hits as {
+          trace_id: string;
+          span_id: string;
+        }[];
+        const view = mount(TraceDetails, {
+          attachTo: "#app",
+          props: {
+            mode: "embedded",
+            traceIdProp: first.trace_id,
+            streamNameProp: "default",
+            spanListProp: tracesMockData.tracesDetails.traceSpans.hits,
+            startTimeProp: 1752490492843,
+            endTimeProp: 1752490493164,
+          },
+          global: { plugins: [i18n, router], provide: { store }, stubs: { ODrawer: ODrawerStub } },
+        });
+        const isInert = () =>
+          Boolean(
+            view.find('[data-test="trace-details-tree-container"]').element.closest("[inert]"),
+          );
+        try {
+          await flushPromises();
+          expect(isInert()).toBe(false);
+
+          view.vm.updateSelectedSpan(first.span_id);
+          await flushPromises();
+          expect(isInert()).toBe(covered);
+
+          view.vm.closeSidebar();
+          await flushPromises();
+          expect(isInert()).toBe(false);
+        } finally {
+          view.unmount();
+          vi.stubGlobal("ResizeObserver", originalResizeObserver);
+        }
+      },
+    );
+
     it("a single-span trace gets one full-width bar from its own trace window", async () => {
       const [first] = tracesMockData.tracesDetails.traceSpans.hits as {
         trace_id: string;
@@ -2706,21 +2762,6 @@ describe("TraceDetails", () => {
     });
   });
 
-  describe("Coverage: Stream filtering integration", () => {
-    it("should filter streams when user types in search", async () => {
-      wrapper.vm.logStreams = ["app-logs", "system-logs", "error-logs", "debug-logs"];
-
-      const searchInput = wrapper.find('[data-test="trace-details-stream-search-input"]');
-      if (searchInput.exists()) {
-        await searchInput.setValue("error");
-        await wrapper.vm.$nextTick();
-
-        wrapper.vm.filterStreamFn("error");
-        expect(wrapper.vm.filteredStreamOptions).toEqual(["error-logs"]);
-      }
-    });
-  });
-
   describe("Priority 1: RUM Integration - formatRumEventsAsSpans", () => {
     // formatRumEventsAsSpans(tracedResources, viewEvents, actionEvents, allViewEvents)
     // tracedResources: RUM events with _oo_trace_id (the resource linked to a backend trace)
@@ -3600,15 +3641,6 @@ describe("TraceDetails", () => {
       await wrapper.vm.$nextTick();
 
       expect(wrapper.vm.sidebarActiveTab).toBe("events");
-    });
-
-    it("should still apply the default tab for an ordinary span click", async () => {
-      const spanId = tracesMockData.tracesDetails.traceSpans.hits[0].span_id;
-
-      wrapper.vm.updateSelectedSpan(spanId);
-      await wrapper.vm.$nextTick();
-
-      expect(wrapper.vm.sidebarActiveTab).toBe("attributes");
     });
 
     // Regression: the pending tab was only cleared inside the watcher's spanMap

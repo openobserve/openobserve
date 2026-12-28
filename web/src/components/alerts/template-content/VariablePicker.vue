@@ -14,6 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- handles arrow keys and Enter bubbling from the search combobox inside -->
   <div
     ref="rootRef"
     class="flex w-140 max-w-[90vw] flex-col gap-2"

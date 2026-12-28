@@ -66,6 +66,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="collapsible-section bg-card-glass-bg rounded-default border-card-glass-border shadow-hover-shadow flex flex-col overflow-hidden border shadow-md transition-all"
           data-test="advanced-options-section"
         >
+          <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut for the expand button inside -->
           <div
             class="section-header border-border-default rounded-t-default hover:bg-interactive-hover-bg active:bg-interactive-hover-bg flex shrink-0 cursor-pointer items-center justify-between border-b px-4 py-3 transition-all select-none"
             @click="showAdvanced = !showAdvanced"

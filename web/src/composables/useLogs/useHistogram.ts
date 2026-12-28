@@ -31,8 +31,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 export const useHistogram = () => {
   const store = useStore();
   const { t } = useI18nTyped();
-  let { searchObj, notificationMsg, histogramMappedData, histogramResults, searchAggData } =
-    searchState();
+  let { searchObj, notificationMsg, histogramMappedData, histogramResults } = searchState();
 
   const { fnParsedSQL, hasAggregation } = logsUtils();
 
@@ -47,10 +46,9 @@ export const useHistogram = () => {
       const startCount = currentPage * searchObj.meta.resultGrid.rowsPerPage + 1;
       let endCount;
 
-      let totalCount = Math.max(
-        searchObj.data.queryResults.hits?.length,
-        searchObj.data.queryResults.total,
-      );
+      const { fetched_rows: fetchedRows, aggs, hits, total } = searchObj.data.queryResults;
+      // A VRL can add rows to `hits`, which the total does not count.
+      let totalCount = Math.max(fetchedRows ?? hits?.length, total);
 
       if (!searchObj.meta.resultGrid.showPagination) {
         endCount = searchObj.data.queryResults.hits?.length;
@@ -68,10 +66,6 @@ export const useHistogram = () => {
         } else {
           endCount = searchObj.meta.resultGrid.rowsPerPage * (currentPage + 1);
         }
-      }
-
-      if (searchObj.meta.sqlMode && searchAggData.hasAggregation) {
-        totalCount = searchAggData.total;
       }
 
       if (isNaN(totalCount)) {
@@ -99,24 +93,13 @@ export const useHistogram = () => {
         plusSign = "+";
       }
 
-      // Live ticks fetch only the newest page and no count, so a full page means more events exist.
-      if (
-        Number(searchObj.meta.refreshInterval ?? 0) > 0 &&
-        !searchObj.data.queryResults.aggs?.length &&
-        (searchObj.data.queryResults.hits?.length ?? 0) >= searchObj.meta.resultGrid.rowsPerPage
-      ) {
-        plusSign = "+";
-      }
-
-      // A failed histogram leaves only the rows probe's page-plus-one total; code -1 means unavailable, not failed.
-      if (
-        searchObj.meta.showHistogram &&
-        searchObj.data.histogram?.errorMsg &&
-        searchObj.data.histogram?.errorCode !== -1 &&
-        !searchObj.data.queryResults.aggs?.length &&
-        endCount < totalCount
-      ) {
-        totalCount = endCount;
+      // A full page means more events may exist, unless a drawn histogram counted them all.
+      // A search job already knows all its rows.
+      const pageFull =
+        searchObj.meta.jobId == "" && fetchedRows >= searchObj.meta.resultGrid.rowsPerPage;
+      const histogramDrawn =
+        searchObj.meta.showHistogram && !searchObj.data.histogram?.errorMsg && !!aggs?.length;
+      if (searchObj.meta.resultGrid.showPagination && pageFull && !histogramDrawn) {
         plusSign = "+";
       }
 
@@ -126,10 +109,12 @@ export const useHistogram = () => {
           ? t("search.deltaScanSize")
           : t("search.scanSize");
 
+      const pastEnd = startCount > endCount;
+
       // `plusSign` is a data suffix ("1.2K+"), not copy, so it rides with the value.
       const parts: HistogramTitleParts = {
-        start: startCount,
-        end: endCount,
+        start: pastEnd ? 0 : startCount,
+        end: pastEnd ? 0 : endCount,
         total: formatLargeNumber(totalCount) + plusSign,
         took: searchObj.data.queryResults.took,
       };
@@ -405,283 +390,6 @@ export const useHistogram = () => {
       searchObj.meta.refreshHistogram && !searchObj.loadingHistogram && searchObj.meta.showHistogram
     );
   };
-
-  // const getHistogramQueryData = (queryReq: any) => {
-  //   return new Promise((resolve, reject) => {
-  //     if (searchObj.data.isOperationCancelled) {
-  //       searchObj.loadingHistogram = false;
-  //       searchObj.data.isOperationCancelled = false;
-
-  //       if (!searchObj.data.histogram?.xData?.length) {
-  //         notificationMsg.value = "Search query was cancelled";
-  //         searchObj.data.histogram.errorMsg = "Search query was cancelled";
-  //         searchObj.data.histogram.errorDetail = "Search query was cancelled";
-  //       }
-
-  //       showCancelSearchNotification();
-  //       return;
-  //     }
-
-  //     const dismiss = () => {};
-  //     try {
-  //       // Set histogram interval
-  //       if (searchObj.data.queryResults.histogram_interval) {
-  //         //1. here we need to send the histogram interval to the BE so that it will honor this we get this from the search partition response
-  //         //2. if user passes the histogram interval in the query BE will honor that and give us histogram interval in the parition response
-  //         searchObj.data.histogramInterval =
-  //           searchObj.data.queryResults.histogram_interval * 1000000;
-  //         queryReq.query.histogram_interval =
-  //           searchObj.data.queryResults.histogram_interval;
-  //       }
-
-  //       if (!searchObj.data.histogramInterval) {
-  //         console.error(
-  //           "Error processing histogram data:",
-  //           "histogramInterval is not set",
-  //         );
-  //         searchObj.loadingHistogram = false;
-  //         return;
-  //       }
-  //       const { traceparent, traceId } = generateTraceContext();
-  //       addTraceId(traceId);
-  //       queryReq.query.size = -1;
-  //       searchService
-  //         .search(
-  //           {
-  //             org_identifier: searchObj.organizationIdentifier,
-  //             query: queryReq,
-  //             page_type: searchObj.data.stream.streamType,
-  //             traceparent,
-  //             is_ui_histogram: true,
-  //           },
-  //           "ui",
-  //           searchObj.data.stream.selectedStream.length > 1 &&
-  //             searchObj.meta.sqlMode == false
-  //             ? true
-  //             : false,
-  //         )
-  //         .then(async (res: any) => {
-  //           removeTraceId(traceId);
-  //           searchObjDebug["histogramProcessingStartTime"] = performance.now();
-
-  //           searchObj.loading = false;
-  //           if (searchObj.data.queryResults.aggs == null) {
-  //             searchObj.data.queryResults.aggs = [];
-  //           }
-
-  //           // copy converted_histogram_query to queryResults
-  //           searchObj.data.queryResults.converted_histogram_query =
-  //             res?.data?.converted_histogram_query ?? "";
-
-  //           const parsedSQL: any = fnParsedSQL();
-  //           const partitions = JSON.parse(
-  //             JSON.stringify(
-  //               searchObj.data.queryResults.partitionDetail.partitions,
-  //             ),
-  //           );
-
-  //           // is _timestamp orderby ASC then reverse the partition array
-  //           if (isTimestampASC(parsedSQL?.orderby) && partitions.length > 1) {
-  //             partitions.reverse();
-  //           }
-
-  //           if (
-  //             searchObj.data.queryResults.aggs.length == 0 &&
-  //             res.data.hits.length > 0
-  //           ) {
-  //             for (const partition of partitions) {
-  //               if (
-  //                 partition[0] == queryReq.query.start_time &&
-  //                 partition[1] == queryReq.query.end_time
-  //               ) {
-  //                 histogramResults = [];
-  //                 let date = new Date();
-  //                 const startDateTime =
-  //                   searchObj.data.customDownloadQueryObj.query.start_time /
-  //                   1000;
-
-  //                 const endDateTime =
-  //                   searchObj.data.customDownloadQueryObj.query.end_time / 1000;
-
-  //                 const nowString = res.data.hits[0].zo_sql_key;
-  //                 const now = new Date(nowString);
-
-  //                 const day = String(now.getDate()).padStart(2, "0");
-  //                 const month = String(now.getMonth() + 1).padStart(2, "0");
-  //                 const year = now.getFullYear();
-
-  //                 const dateToBePassed = `${day}-${month}-${year}`;
-  //                 const hours = String(now.getHours()).padStart(2, "0");
-  //                 let minutes = String(now.getMinutes()).padStart(2, "0");
-  //                 if (searchObj.data.histogramInterval / 1000 <= 9999) {
-  //                   minutes = String(now.getMinutes() + 1).padStart(2, "0");
-  //                 }
-
-  //                 const time = `${hours}:${minutes}`;
-
-  //                 const currentTimeToBePassed = convertDateToTimestamp(
-  //                   dateToBePassed,
-  //                   time,
-  //                   "UTC",
-  //                 );
-  //                 for (
-  //                   let currentTime: any =
-  //                     currentTimeToBePassed.timestamp / 1000;
-  //                   currentTime < endDateTime;
-  //                   currentTime += searchObj.data.histogramInterval / 1000
-  //                 ) {
-  //                   date = new Date(currentTime);
-  //                   histogramResults.push({
-  //                     zo_sql_key: date.toISOString().slice(0, 19),
-  //                     zo_sql_num: 0,
-  //                   });
-  //                 }
-  //                 for (
-  //                   let currentTime: any =
-  //                     currentTimeToBePassed.timestamp / 1000;
-  //                   currentTime > startDateTime;
-  //                   currentTime -= searchObj.data.histogramInterval / 1000
-  //                 ) {
-  //                   date = new Date(currentTime);
-  //                   histogramResults.push({
-  //                     zo_sql_key: date.toISOString().slice(0, 19),
-  //                     zo_sql_num: 0,
-  //                   });
-  //                 }
-  //               }
-  //             }
-  //           }
-
-  //           const order_by = res?.data?.order_by ?? "desc";
-
-  //           if (order_by?.toLowerCase() === "desc") {
-  //             searchObj.data.queryResults.aggs.push(...res.data.hits);
-  //           } else {
-  //             searchObj.data.queryResults.aggs.unshift(...res.data.hits);
-  //           }
-
-  //           searchObj.data.queryResults.scan_size += res.data.scan_size;
-  //           searchObj.data.queryResults.took += res.data.took;
-  //           searchObj.data.queryResults.result_cache_ratio +=
-  //             res.data.result_cache_ratio;
-  //           const currentStartTime = queryReq.query.start_time;
-  //           const currentEndTime = queryReq.query.end_time;
-  //           let totalHits = 0;
-  //           searchObj.data.queryResults.partitionDetail.partitions.map(
-  //             (item: any, index: any) => {
-  //               if (item[0] == currentStartTime && item[1] == currentEndTime) {
-  //                 totalHits = res.data.hits.reduce(
-  //                   (accumulator: number, currentValue: any) =>
-  //                     accumulator +
-  //                     Math.max(parseInt(currentValue.zo_sql_num, 10), 0),
-  //                   0,
-  //                 );
-
-  //                 searchObj.data.queryResults.partitionDetail.partitionTotal[
-  //                   index
-  //                 ] = totalHits;
-
-  //                 return;
-  //               }
-  //             },
-  //           );
-
-  //           queryReq.query.start_time =
-  //             searchObj.data.queryResults.partitionDetail.paginations[
-  //               searchObj.data.resultGrid.currentPage - 1
-  //             ][0].startTime;
-  //           queryReq.query.end_time =
-  //             searchObj.data.queryResults.partitionDetail.paginations[
-  //               searchObj.data.resultGrid.currentPage - 1
-  //             ][0].endTime;
-
-  //           // check if histogram interval is undefined, then set current response as histogram response
-  //           // for visualization, will require to set histogram interval to fill missing values
-  //           // Using same histogram interval attribute creates pagination issue(showing 1 to 50 out of .... was not shown on page change)
-  //           // created new attribute visualization_histogram_interval to avoid this issue
-  //           if (
-  //             !searchObj.data.queryResults.visualization_histogram_interval &&
-  //             res.data?.histogram_interval
-  //           ) {
-  //             searchObj.data.queryResults.visualization_histogram_interval =
-  //               res.data?.histogram_interval;
-  //           }
-
-  //           // if (hasAggregationFlag) {
-  //           //   searchObj.data.queryResults.total = res.data.total;
-  //           // }
-
-  //           // searchObj.data.histogram.chartParams.title = getHistogramTitle();
-
-  //           searchObjDebug["histogramProcessingEndTime"] = performance.now();
-  //           searchObjDebug["histogramEndTime"] = performance.now();
-
-  //           dismiss();
-  //           resolve(true);
-  //         })
-  //         .catch((err) => {
-  //           searchObj.loadingHistogram = false;
-
-  //           // Reset cancel query on search error
-  //           searchObj.data.isOperationCancelled = false;
-
-  //           let trace_id = "";
-
-  //           if (err?.request?.status != 429) {
-  //             searchObj.data.histogram.errorMsg =
-  //               typeof err == "string" && err
-  //                 ? err
-  //                 : "Error while processing histogram request.";
-  //             if (err.response != undefined) {
-  //               searchObj.data.histogram.errorMsg = err.response.data.error;
-  //               if (err.response.data.hasOwnProperty("trace_id")) {
-  //                 trace_id = err.response.data?.trace_id;
-  //               }
-  //             } else {
-  //               searchObj.data.histogram.errorMsg = err.message;
-  //               if (err.hasOwnProperty("trace_id")) {
-  //                 trace_id = err?.trace_id;
-  //               }
-  //             }
-
-  //             const customMessage = logsErrorMessage(err?.response?.data.code);
-  //             searchObj.data.histogram.errorCode = err?.response?.data.code;
-  //             searchObj.data.histogram.errorDetail =
-  //               err?.response?.data?.error_detail;
-
-  //             if (customMessage != "") {
-  //               searchObj.data.histogram.errorMsg = t(customMessage);
-  //             }
-
-  //             notificationMsg.value = searchObj.data.histogram.errorMsg;
-
-  //             if (trace_id) {
-  //               searchObj.data.histogram.errorMsg +=
-  //                 " <br><span class='text-subtitle1'>TraceID:" +
-  //                 trace_id +
-  //                 "</span>";
-  //               notificationMsg.value += " TraceID:" + trace_id;
-  //               trace_id = "";
-  //             }
-  //           }
-
-  //           reject(false);
-  //         })
-  //         .finally(() => {
-  //           removeTraceId(traceId);
-  //         });
-  //     } catch (e: any) {
-  //       dismiss();
-  //       // searchObj.data.histogram.errorMsg = e.message;
-  //       // searchObj.data.histogram.errorCode = e.code;
-  //       searchObj.loadingHistogram = false;
-  //       notificationMsg.value = searchObj.data.histogram.errorMsg;
-  //       showErrorNotification("Error while fetching histogram data");
-
-  //       reject(false);
-  //     }
-  //   });
-  // };
 
   return {
     getHistogramTitle,

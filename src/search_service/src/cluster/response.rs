@@ -57,7 +57,7 @@ pub(super) fn build(
         partial_err.push_str(CAPPED_RESULTS_MSG);
     }
 
-    for row in rows.into_iter().filter(|v| !v.is_empty()) {
+    for row in rows {
         res.add_hit(json::Value::Object(row));
     }
 

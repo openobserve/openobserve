@@ -218,19 +218,6 @@ describe("AppRoles - editRole", () => {
 
 // 5. filterQuery (filtering handled by RoleTable component)
 describe("AppRoles - filterQuery", () => {
-  it("updates filterQuery when user types in search input", async () => {
-    const wrapper = await mountAppRoles();
-    (wrapper.vm as any).filterQuery = "admin";
-    expect((wrapper.vm as any).filterQuery).toBe("admin");
-  });
-
-  it("clears filterQuery when search is reset", async () => {
-    const wrapper = await mountAppRoles();
-    (wrapper.vm as any).filterQuery = "admin";
-    (wrapper.vm as any).filterQuery = "";
-    expect((wrapper.vm as any).filterQuery).toBe("");
-  });
-
   it("passes filterQuery to RoleTable as global-filter prop", async () => {
     const wrapper = await mountAppRoles();
     (wrapper.vm as any).filterQuery = "test";

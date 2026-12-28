@@ -194,6 +194,7 @@ watch(flatEmojis, (list) => {
           data-test="emoji-picker-search"
         />
 
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only moves focus between the emoji buttons inside -->
         <div
           ref="gridRef"
           class="-mx-1 flex max-h-64 flex-col gap-2 overflow-y-auto px-1 py-1"

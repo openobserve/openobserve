@@ -42,9 +42,9 @@
 
       <!-- Fields -->
       <div class="mb-2">
-        <label class="text-text-heading mb-1 block text-sm font-semibold">{{
+        <span class="text-text-heading mb-1 block text-sm font-semibold">{{
           t("crossLinks.fields")
-        }}</label>
+        }}</span>
         <div class="text-text-muted mb-2 text-xs">
           {{ t("crossLinks.fieldsHint") }}
         </div>
@@ -70,6 +70,7 @@
             </template>
           </OTag>
         </div>
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only catches Enter from the field inside; the add button does the same -->
         <div class="flex items-center gap-2" @keydown="onFieldKeydown">
           <!--
                 Chip-builder scratch input — now a form-owned `newFieldName`
@@ -86,6 +87,7 @@
             class="flex-1"
             :items="availableFieldOptions"
             :placeholder="t('crossLinks.fieldInputPlaceholder')"
+            :aria-label="t('crossLinks.fields')"
             @select="onFieldSelect"
             data-test="cross-link-field-input"
           />
@@ -94,6 +96,7 @@
             name="newFieldName"
             class="flex-1"
             :placeholder="t('crossLinks.fieldInputPlaceholder')"
+            :aria-label="t('crossLinks.fields')"
             data-test="cross-link-field-input"
           />
           <OButton

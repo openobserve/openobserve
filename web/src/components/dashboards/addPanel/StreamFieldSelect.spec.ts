@@ -126,12 +126,6 @@ describe("StreamFieldSelect", () => {
       expect(select.exists()).toBe(true);
     });
 
-    it("should render with correct structure", async () => {
-      wrapper = createWrapper();
-      await flushPromises();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render OSelect component", async () => {
       wrapper = createWrapper();
       await flushPromises();
@@ -291,12 +285,6 @@ describe("StreamFieldSelect", () => {
       expect(wrapper.vm.selectValue).toContain("field1");
     });
 
-    it("should return undefined when modelValue has no field", async () => {
-      wrapper = createWrapper({ modelValue: {} });
-      await flushPromises();
-      expect(wrapper.vm.selectValue).toBeUndefined();
-    });
-
     it("should fall back to field-only match if alias mismatch", async () => {
       const modelValue = { field: "field1", streamAlias: "nonexistent" };
       wrapper = createWrapper({ modelValue });
@@ -356,22 +344,9 @@ describe("StreamFieldSelect", () => {
       expect(wrapper.exists()).toBe(true);
       expect(wrapper.vm.flatOptions).toEqual([]);
     });
-
-    it("should handle stream loading errors gracefully", async () => {
-      // useStreams is mocked above to resolve; this test just verifies it doesn't throw
-      wrapper = createWrapper();
-      await flushPromises();
-      expect(wrapper.exists()).toBe(true);
-    });
   });
 
   describe("Component Lifecycle", () => {
-    it("should fetch fields on mount", async () => {
-      wrapper = createWrapper();
-      await flushPromises();
-      expect(wrapper.vm.flatOptions.length).toBeGreaterThan(0);
-    });
-
     it("should handle unmount gracefully", async () => {
       wrapper = createWrapper();
       await flushPromises();

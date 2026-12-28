@@ -377,11 +377,6 @@ describe("ChartRenderer", () => {
       expect(store.state.theme).toBe("dark");
     });
 
-    it("should handle light theme", () => {
-      store.state.theme = "light";
-      expect(store.state.theme).toBe("light");
-    });
-
     it("should cleanup chart on theme change", async () => {
       const echarts = await import("echarts/core");
       const initialCallCount = vi.mocked(echarts.init).mock.calls.length;
@@ -549,12 +544,6 @@ describe("ChartRenderer", () => {
       expect(wrapper.vm.hoveredSeriesState).toBeDefined();
       expect(wrapper.vm.hoveredSeriesState.setIndex).toBeDefined();
       expect(wrapper.vm.hoveredSeriesState.setHoveredSeriesName).toBeDefined();
-    });
-
-    it("should handle hover state updates", () => {
-      expect(mockHoveredSeriesState.value.panelId).toBe(null);
-      expect(mockHoveredSeriesState.value.seriesIndex).toBe(-1);
-      expect(mockHoveredSeriesState.value.dataIndex).toBe(-1);
     });
 
     it("should respond to hover state changes", async () => {
@@ -1779,11 +1768,6 @@ describe("ChartRenderer", () => {
   });
 
   describe("Error Handling", () => {
-    it("should handle component errors gracefully", () => {
-      // Component should exist and handle errors without crashing
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should handle missing data options", async () => {
       const dataWithoutOptions = {
         chartType: "line",
@@ -2292,14 +2276,17 @@ describe("ChartRenderer device pixel ratio", () => {
     display = fakeDevicePixelRatio(2);
     await mountAt();
     expect(initRatios()).toEqual([2]);
-    expect(wrapper.classes()).not.toContain("chart-canvas-pixelated");
+    expect(wrapper.find('[data-test="chart-renderer"]').classes()).not.toContain(
+      "chart-canvas-pixelated",
+    );
   });
 
   it("pixel-snaps its canvases only while the ratio is fractional", async () => {
     display = fakeDevicePixelRatio(1);
     await mountAt();
     attachPainter();
-    const pixelated = () => wrapper.classes().includes("chart-canvas-pixelated");
+    const pixelated = () =>
+      wrapper.find('[data-test="chart-renderer"]').classes().includes("chart-canvas-pixelated");
     expect(pixelated()).toBe(false);
 
     display.setRatio(1.25);
@@ -2358,7 +2345,9 @@ describe("ChartRenderer device pixel ratio", () => {
     display.setRatio(1.5);
     await flushPromises();
 
-    expect(wrapper.classes()).not.toContain("chart-canvas-pixelated");
+    expect(wrapper.find('[data-test="chart-renderer"]').classes()).not.toContain(
+      "chart-canvas-pixelated",
+    );
   });
 
   it("pixel-snaps once a re-init rasterizes at the fractional ratio a skipped change left behind", async () => {
@@ -2370,14 +2359,18 @@ describe("ChartRenderer device pixel ratio", () => {
     display.setRatio(1.5);
     await flushPromises();
     expect(painter.dpr).toBe(1);
-    expect(wrapper.classes()).not.toContain("chart-canvas-pixelated");
+    expect(wrapper.find('[data-test="chart-renderer"]').classes()).not.toContain(
+      "chart-canvas-pixelated",
+    );
 
     // A real init at the live ratio builds its painter at that ratio.
     painter.dpr = 1.5;
     store.state.theme = "dark";
     await flushPromises();
     expect(initRatios()).toEqual([1, 1.5]);
-    expect(wrapper.classes()).toContain("chart-canvas-pixelated");
+    expect(wrapper.find('[data-test="chart-renderer"]').classes()).toContain(
+      "chart-canvas-pixelated",
+    );
   });
 
   it("stops listening for ratio changes on unmount", async () => {

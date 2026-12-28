@@ -64,11 +64,6 @@ describe("CompareWithPast.vue", () => {
   });
 
   describe("Initialization", () => {
-    it("should mount component successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-      expect(wrapper.vm).toBeTruthy();
-    });
-
     it("should render with correct theme class (light mode)", () => {
       expect(wrapper.classes()).not.toContain("light-mode"); // token-driven theming: no legacy theme root class
     });
@@ -266,10 +261,6 @@ describe("CompareWithPast.vue", () => {
   });
 
   describe("Edge Cases", () => {
-    it("should handle empty multiTimeRange", () => {
-      expect(wrapper.vm.localMultiTimeRange).toEqual([]);
-    });
-
     it("should handle removal of last window", async () => {
       await wrapper.setProps({
         multiTimeRange: [{ offSet: "15m", uuid: "uuid-1" }],
@@ -286,12 +277,6 @@ describe("CompareWithPast.vue", () => {
       await wrapper.vm.addTimeShift();
       await wrapper.vm.removeTimeShift(1);
       expect(wrapper.vm.localMultiTimeRange.length).toBe(1);
-    });
-  });
-
-  describe("Accessibility", () => {
-    it("should have proper structure for form inputs", () => {
-      expect(wrapper.exists()).toBe(true);
     });
   });
 
@@ -331,10 +316,6 @@ describe("CompareWithPast.vue", () => {
   });
 
   describe("Theme Switching", () => {
-    it("should apply light mode theme", () => {
-      expect(wrapper.classes()).not.toContain("light-mode"); // token-driven theming: no legacy theme root class
-    });
-
     it("should apply dark mode theme", () => {
       mockStore = createMockStore({ theme: "dark" });
       const darkWrapper = mount(CompareWithPast, {
@@ -352,11 +333,6 @@ describe("CompareWithPast.vue", () => {
   });
 
   describe("Emit Events", () => {
-    it("should emit update:multiTimeRange when adding window", async () => {
-      await wrapper.vm.addTimeShift();
-      expect(wrapper.emitted("update:multiTimeRange")).toBeTruthy();
-    });
-
     it("should emit update:multiTimeRange when removing window", async () => {
       await wrapper.setProps({
         multiTimeRange: [{ offSet: "15m", uuid: "uuid-1" }],

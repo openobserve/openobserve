@@ -182,11 +182,6 @@ const submitForm = async (w: any) => {
 describe("CreateBackfillJobDialog – mount and structure", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("mounts without errors", () => {
-    const wrapper = createWrapper();
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("renders data-test='create-backfill-job-dialog' (ODrawer root)", () => {
     const wrapper = createWrapper();
     expect(wrapper.find('[data-test="create-backfill-job-dialog"]').exists()).toBe(true);

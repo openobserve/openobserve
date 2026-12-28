@@ -43,11 +43,6 @@ describe("PanelErrorButtons", () => {
     });
   };
 
-  it("should render the component", () => {
-    const wrapper = mountComponent();
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should display error button when error prop is provided", () => {
     const wrapper = mountComponent({
       props: {

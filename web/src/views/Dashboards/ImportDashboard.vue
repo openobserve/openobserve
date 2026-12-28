@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <OPageLayout
-    class="h-[calc(100vh-var(--navbar-height))]! overflow-hidden"
+    class="overflow-hidden"
     :title="t('dashboard.importDashboard')"
     :back="{ label: t('dashboard.header'), onClick: goBack }"
     bleed
@@ -965,9 +965,5 @@ export default defineComponent({
   height: calc(100vh - 17.625rem) !important;
   overflow: hidden;
   resize: none;
-}
-.import-folder-dropdown-container :deep(.add-folder-btn) {
-  margin-bottom: 0 !important;
-  margin-top: 0.75rem !important;
 }
 </style>

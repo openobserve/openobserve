@@ -21,7 +21,7 @@
         <span data-test="scorer-form-title">{{ titleText }}</span>
       </template>
       <div
-        class="grid min-h-0 flex-1 grid-cols-[minmax(0,1.6fr)_minmax(20rem,0.9fr)] gap-0 overflow-hidden max-[68.75rem]:grid-cols-1"
+        class="grid min-h-0 flex-1 grid-cols-[minmax(0,1.6fr)_minmax(20rem,0.9fr)] gap-0 overflow-hidden max-[68.75rem]:auto-rows-max max-[68.75rem]:grid-cols-1 max-[68.75rem]:overflow-y-auto @max-4xl/page:auto-rows-max @max-4xl/page:grid-cols-1 @max-4xl/page:overflow-y-auto max-[68.75rem]:[&>*]:overflow-visible @max-4xl/page:[&>*]:overflow-visible"
       >
         <!-- Plain scroll column, no card chrome: the sections inside are the
            cards now, so a bordered wrapper would frame them twice. Matches
@@ -435,7 +435,10 @@
           >
             <div class="flex flex-col gap-3">
               <div>
-                <label class="text-text-heading mb-1 flex items-center text-xs font-semibold">
+                <label
+                  :for="remoteEndpointId"
+                  class="text-text-heading mb-1 flex items-center text-xs font-semibold"
+                >
                   {{ t("onlineEvals.scorer.remoteUrlLabel") }}
                   <span class="text-status-error-text ms-0.5">*</span>
                 </label>
@@ -448,6 +451,7 @@
                     data-test="scorer-form-remote-method-select"
                   />
                   <OFormInput
+                    :id="remoteEndpointId"
                     name="remoteEndpoint"
                     :placeholder="t('onlineEvals.scorer.remoteEndpointPlaceholder')"
                     size="sm"
@@ -802,7 +806,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, toRef, watch } from "vue";
+import { computed, defineAsyncComponent, onMounted, ref, toRef, useId, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -874,6 +878,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const remoteEndpointId = useId();
 const { confirm } = useConfirmDialog();
 const saveScorer = useMutation(() => saveScorerMutation(props.orgId));
 const CodeEditor = defineAsyncComponent(() => import("@/components/CodeQueryEditor.vue"));
@@ -1667,7 +1672,6 @@ async function cancel() {
   overflow-y: auto;
 }
 
-.scorer-url-bar :deep(.o-select__trigger),
 .scorer-url-bar :deep(select) {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;

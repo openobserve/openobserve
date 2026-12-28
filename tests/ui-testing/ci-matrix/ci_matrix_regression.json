@@ -112,7 +112,8 @@
       "alerts-3566-form-save-and-edit.spec.js",
       "alerts-16869-look-back-keeps-schedule.spec.js",
       "alerts-17789-compare-with-past-and-import-name.spec.js",
-      "alerts-17690-empty-folder-search-all.spec.js"
+      "alerts-17690-empty-folder-search-all.spec.js",
+      "alerts-17666-edit-conflict.spec.js"
     ],
     "disabled": [],
     "_comment": "Alert form and list fixes from the Dec 13 fix audit; own lane so the Alerts-Regression lane stays inside its time budget."
@@ -256,7 +257,8 @@
       "oss-enterprise-url-hidden-16461.spec.js",
       "oss-enterprise-feature-hidden-16805.spec.js",
       "org-switcher-ent1898-long-name-keeps-id.spec.js",
-      "datetime-3782-relative-range-clamp-msg.spec.js"
+      "datetime-3782-relative-range-clamp-msg.spec.js",
+      "iam-18394-users-load-error.spec.js"
     ],
     "disabled": []
   },
@@ -275,7 +277,8 @@
     "browser": "chrome",
     "run_files": [
       "reports-regression-bugs.spec.js",
-      "reports-list-refresh.spec.js"
+      "reports-list-refresh.spec.js",
+      "reports-18393-list-load-error.spec.js"
     ],
     "disabled": []
   },

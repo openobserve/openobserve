@@ -346,17 +346,6 @@ describe("MapsRenderer", () => {
 
       expect(() => wrapper.unmount()).not.toThrow();
     });
-
-    it("should handle rapid mount/unmount", async () => {
-      for (let i = 0; i < 3; i++) {
-        const testWrapper = createWrapper();
-        await waitForChartInit(testWrapper);
-        testWrapper.unmount();
-      }
-
-      // Should not throw errors
-      expect(true).toBe(true);
-    });
   });
 
   describe("Error Handling", () => {
@@ -401,16 +390,6 @@ describe("MapsRenderer", () => {
   });
 
   describe("Map Configuration", () => {
-    it("should use default map options", async () => {
-      wrapper = createWrapper({
-        data: { options: {} },
-      });
-      await waitForChartInit(wrapper);
-
-      // Component should render without errors
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should handle complex map data", async () => {
       const complexData = {
         options: {

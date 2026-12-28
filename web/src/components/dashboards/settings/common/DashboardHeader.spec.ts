@@ -358,13 +358,6 @@ describe("DashboardHeader", () => {
 
       expect(wrapper.props("backButton")).toBe(false);
     });
-
-    it("should use default values when props are not provided", () => {
-      wrapper = createWrapper();
-
-      expect(wrapper.props("title")).toBe("");
-      expect(wrapper.props("backButton")).toBe(false);
-    });
   });
 
   describe("Accessibility", () => {

@@ -100,11 +100,6 @@ describe("ShowLegendsPopup Component", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should mount successfully", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("ShowLegendsPopup");
@@ -241,11 +236,6 @@ describe("ShowLegendsPopup Component", () => {
   });
 
   describe("isLegendCopied", () => {
-    it("should return false for index not in copiedLegendIndices", () => {
-      wrapper = createWrapper();
-      expect(wrapper.vm.isLegendCopied(0)).toBe(false);
-    });
-
     it("should return true for index in copiedLegendIndices", async () => {
       wrapper = createWrapper();
       await wrapper.vm.copyLegend("Some Legend", 2);

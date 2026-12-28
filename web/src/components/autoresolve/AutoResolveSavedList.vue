@@ -36,7 +36,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template #toolbar>
       <OSearchInput
         v-model="search"
-        class="min-w-0 flex-1 max-md:min-w-40 md:max-w-96"
+        class="min-w-0 flex-1 max-md:min-w-32 md:max-w-96"
         :placeholder="t('autoresolve.saved.list.search')"
         clearable
         data-test="autoresolve-saved-search"
