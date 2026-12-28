@@ -184,8 +184,7 @@ test.describe("dashboard maps testcases", () => {
     await pm.dashboardNotices.expectNoticeText(UNMATCHED, "3 not on the map");
   });
 
-  // Blocked by bug #18548 (map stays blank after a reload); change test.skip to test once it is fixed.
-  test.skip("map is drawn after reloading a dashboard that has only maps", {
+  test("map is drawn after reloading a dashboard that has only maps", {
     tag: ["@dashboard", "@dashboardMaps", "@P1", "@all"],
   }, async ({ page }) => {
     dashboardName = generateDashboardName();
