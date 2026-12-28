@@ -24,8 +24,9 @@ test.describe('Drilldown new tab keeps multi-select values (OSS#18523)', { tag: 
     const targetTitle = `e2e_18523_target_${runId}`;
     const sourceId = await seedDrilldownDashboards(runId, targetTitle);
     await pm.dashboardPanelActions.openDashboardById(sourceId);
-    await pm.dashboardVariables.selectCustomVariableValues('host', picked.slice(1));
+    // Region first: host chips resize the row, and the region trigger never became stable after two chips in CI.
     await pm.dashboardVariables.selectCustomVariableValues('region', ['us']);
+    await pm.dashboardVariables.selectCustomVariableValues('host', picked.slice(1));
     await pm.dashboardVariablesScoped.clickDashboardRefresh();
     await expect.poll(() => new URL(page.url()).searchParams.getAll('var-host'), { message: 'Precondition: the source URL holds the picked hosts' }).toEqual(picked);
     await expect(await pm.dashboardDrilldown.triggerDrilldownFromTable()).toBeVisible({ timeout: 10000 });
