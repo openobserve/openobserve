@@ -493,6 +493,11 @@ describe("formatTraceDuration", () => {
     expect(formatTraceDuration(299_980_000)).toBe("4 min 59 s");
     expect(formatTraceDuration(3_720_000_000)).toBe("1 h 2 min");
   });
+
+  it("never prints 60 seconds just under a minute", () => {
+    expect(formatTraceDuration(59_990_000)).toBe("59.99s");
+    expect(formatTraceDuration(59_996_000)).toBe("1 min");
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -228,7 +228,10 @@ export const formatTimeWithSuffix = (us: number) => {
 
 /** Durations on the trace details page: whole minutes and seconds from a minute up, so "m" is never read as milliseconds. */
 export const formatTraceDuration = (us: number): string =>
-  us >= 60_000_000 ? formatElapsed(us / 1000) : formatTimeWithSuffix(us);
+  // Compared after rounding, so 59.996 s reads "1 min" rather than "60.00s".
+  Number((us / 1_000_000).toFixed(2)) >= 60
+    ? formatElapsed(Math.max(us / 1000, 60_000))
+    : formatTimeWithSuffix(us);
 
 export function formatMs(ms: number | null): string {
   if (ms == null) return "—";

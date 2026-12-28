@@ -505,6 +505,7 @@ describe("formatDuration", () => {
   it("never prints 60 seconds", () => {
     expect(formatDuration(299_980)).toBe("4 min 59 s");
     expect(formatDuration(300_000)).toBe("5 min");
+    expect(formatDuration(59_996)).toBe("1 min");
   });
 
   it.each([59_000, 60_000, 74_995, 299_980, 3_725_000])(
