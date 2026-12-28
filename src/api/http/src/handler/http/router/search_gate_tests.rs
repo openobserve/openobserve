@@ -349,7 +349,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 80] = [
     ("core/src/public_dashboards/mod.rs", "sql", Caller::Helper("public dashboard builds; request/public_dashboards/public.rs checks the licence before any read")),
     ("core/src/self_reporting/search.rs", "get_usage_as", Caller::Exempt("the meta org usage stream: licence usage and Telemetry Advisor query history")),
     ("core/src/service_identity/signals/metrics.rs", "range", Caller::Helper("version compare arms and RUM vitals; service_versions::compare is in the gated group, deploy detection and verdict ticks call it in the background")),
-    ("core/src/service_identity/signals/processor.rs", "query", Caller::Background("service version deploy detection and verdict ticks")),
+    ("core/src/service_identity/signals/processor.rs", "query_paged", Caller::Background("service version deploy detection and verdict ticks")),
     ("core/src/service_identity/signals/record_services.rs", "search", Caller::InHandler),
     ("core/src/service_identity/signals/rum_drill.rs", "hits", Caller::Routed("service_versions::compare")),
     ("core/src/slo/job.rs", "prom_search", Caller::Background("SLO job")),
