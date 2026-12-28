@@ -31,7 +31,7 @@ use axum_extra::extract::{
 use config::{
     Config, META_ORG_ID, QUICK_MODEL_FIELDS, SQL_FULL_TEXT_SEARCH_FIELDS,
     SQL_SECONDARY_INDEX_SEARCH_FIELDS, TIMESTAMP_COL_NAME,
-    cluster::LOCAL_NODE,
+    cluster::{LOCAL_NODE, LOCAL_NODE_SCHEDULED},
     get_config,
     meta::{
         cluster::{NodeStatus, Role, RoleGroup},
@@ -2446,8 +2446,11 @@ struct DrainStatus {
     pending: ingester::PendingData,
 }
 
-/// Whether everything on this node is uploaded and sent, so that its disk can be deleted.
+/// Whether this node can be deleted with its disk: an ingester has to be disabled, and everything
+/// on it uploaded and sent.
 pub async fn drain_status() -> Response {
+    // read before the counts, so that they include the rows that came in until then
+    let scheduled = LOCAL_NODE_SCHEDULED.load(std::sync::atomic::Ordering::Acquire);
     let mut pending = ingester::PendingData::default();
     if LOCAL_NODE.is_ingester() {
         #[cfg(feature = "enterprise")]
@@ -2461,7 +2464,8 @@ pub async fn drain_status() -> Response {
         pending.pending_remote_files += buffers;
     }
     MetaHttpResponse::json(DrainStatus {
-        ready_for_shutdown: pending == ingester::PendingData::default(),
+        ready_for_shutdown: !(LOCAL_NODE.is_ingester() && scheduled)
+            && pending == ingester::PendingData::default(),
         pending,
     })
 }
