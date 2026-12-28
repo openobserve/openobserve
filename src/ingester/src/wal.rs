@@ -16,7 +16,7 @@
 use std::{
     fs::{File, create_dir_all},
     io::{BufRead, BufReader},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -325,6 +325,22 @@ pub(crate) async fn wal_scan_files(
         .await)
 }
 
+/// Counts the `.wal` files with rows; a writer without rows keeps an empty one open.
+pub(crate) async fn count_non_empty_files(dir: &str) -> Result<usize> {
+    let files = wal_scan_files(dir, "wal").await?;
+    tokio::task::spawn_blocking(move || files.iter().filter(|f| has_rows(f)).count())
+        .await
+        .context(TokioJoinSnafu)
+}
+
+/// A file that cannot be read may hold rows, one that is gone was sent.
+fn has_rows(path: &Path) -> bool {
+    match wal::Reader::from_path(path).and_then(|mut r| r.read_entry()) {
+        Ok(entry) => entry.is_some(),
+        Err(_) => path.exists(),
+    }
+}
+
 /// Oldest min_ts parsed from the `.parquet` file names under `dir`; the files are never opened.
 pub(crate) async fn parquet_files_min_ts(dir: PathBuf) -> Option<i64> {
     // a .par file stays in IMMUTABLES until its rename, so only a .parquet can be the sole copy
@@ -419,6 +435,25 @@ mod tests {
             parquet_files_min_ts(dir.path().to_path_buf()).await,
             Some(1760500000000000)
         );
+    }
+
+    #[tokio::test]
+    async fn test_count_non_empty_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("remote_stream_wal");
+        let count = || count_non_empty_files(root.to_str().unwrap());
+        assert_eq!(count().await.unwrap(), 0, "no pipeline has written yet");
+
+        let path = wal::build_file_path(root.join("logs"), "default", "pipeline", "1_1".into());
+        let header = wal::FileHeader::from([("pipeline_id".into(), "p".into())]);
+        let (mut writer, _) = wal::Writer::new(path, 0, 1024, Some(header)).unwrap();
+        assert_eq!(count().await.unwrap(), 0, "a header is no row");
+        writer.write(b"row").unwrap();
+        writer.sync().unwrap();
+        assert_eq!(count().await.unwrap(), 1);
+
+        std::fs::write(root.join("logs/2_2.wal"), b"broken").unwrap();
+        assert_eq!(count().await.unwrap(), 2, "a broken file may hold rows");
     }
 
     #[tokio::test]
