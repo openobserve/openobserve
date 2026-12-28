@@ -19,9 +19,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     v-model:open="isOpen"
     size="md"
     data-test="rca-guidance-dialog"
-    :title="t('alerts.incidents.rcaReanalyze')"
+    :title="
+      newRun ? t('alerts.incidents.v8.analysis.newRunTitle') : t('alerts.incidents.rcaReanalyze')
+    "
     :secondary-button-label="t('confirmDialog.cancel')"
-    :primary-button-label="t('alerts.incidents.rcaSteer.guidanceDialog.start')"
+    :primary-button-label="
+      newRun
+        ? t('alerts.incidents.v8.analysis.start')
+        : t('alerts.incidents.rcaSteer.guidanceDialog.start')
+    "
     :primary-button-disabled="!canStart"
     :primary-button-loading="triggering"
     @click:secondary="isOpen = false"
@@ -31,7 +37,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <ORadioGroup
         v-model="mode"
         orientation="horizontal"
-        :label="t('alerts.incidents.rcaSteer.guidanceDialog.mode')"
+        :label="
+          newRun
+            ? t('alerts.incidents.v8.analysis.howStart')
+            : t('alerts.incidents.rcaSteer.guidanceDialog.mode')
+        "
         data-test="rca-guidance-mode"
       >
         <ORadio value="fresh" variant="card" data-test="rca-guidance-mode-fresh">
@@ -74,13 +84,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :maxlength="MAX_GUIDANCE_CHARS"
       />
 
+      <RcaCreditConsent
+        v-if="newRun && creditCost"
+        v-model="consented"
+        :cost="creditCost"
+        :remaining="creditsRemaining"
+      />
       <p
         data-test="rca-guidance-note"
         class="text-text-secondary m-0 flex items-start gap-1.5 text-xs"
       >
         <OIcon name="history" size="sm" class="shrink-0" />
         {{ t("alerts.incidents.rcaSteer.guidanceDialog.note") }}
-        <span v-if="costLabel" data-test="rca-guidance-cost">· {{ costLabel }}</span>
+        <span v-if="costLabel && !newRun" data-test="rca-guidance-cost">· {{ costLabel }}</span>
       </p>
     </div>
   </ODialog>
@@ -94,6 +110,7 @@ import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import ORadioGroup from "@/lib/forms/Radio/ORadioGroup.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
+import RcaCreditConsent from "./RcaCreditConsent.vue";
 
 /** 1 to 2,000 characters. */
 const MAX_GUIDANCE_CHARS = 2_000;
@@ -109,8 +126,19 @@ const props = withDefaults(
     latestRunId?: string | null;
     /** AI credits a re-analysis uses; unset outside cloud, where no cost shows. */
     creditCost?: number | null;
+    /** The incident page's dialog: a new run, first or not, whose known cost needs a yes. */
+    newRun?: boolean;
+    /** AI credits the organization has left; null when not known. */
+    creditsRemaining?: number | null;
   }>(),
-  { initialGuidance: "", triggering: false, latestRunId: null, creditCost: null },
+  {
+    initialGuidance: "",
+    triggering: false,
+    latestRunId: null,
+    creditCost: null,
+    newRun: false,
+    creditsRemaining: null,
+  },
 );
 
 const isOpen = defineModel<boolean>("open", { default: false });
@@ -125,6 +153,7 @@ const { t } = useI18nTyped();
 // ORadioGroup's v-model carries a RadioValue: "fresh" or "build".
 const mode = ref<string | number | boolean>("fresh");
 const guidance = ref("");
+const consented = ref(false);
 
 // Each opening starts from the given text; Build on previous when there is a report.
 watch(
@@ -132,6 +161,7 @@ watch(
   (open) => {
     if (!open) return;
     guidance.value = props.initialGuidance;
+    consented.value = false;
     mode.value = props.canBuildOnPrevious ? "build" : "fresh";
   },
   { immediate: true },
@@ -139,7 +169,10 @@ watch(
 
 // Guidance is optional in both modes.
 const canStart = computed(
-  () => guidance.value.trim().length <= MAX_GUIDANCE_CHARS && !props.triggering,
+  () =>
+    guidance.value.trim().length <= MAX_GUIDANCE_CHARS &&
+    !props.triggering &&
+    (!props.newRun || !props.creditCost || consented.value),
 );
 
 const costLabel = computed<I18nText | null>(() => {

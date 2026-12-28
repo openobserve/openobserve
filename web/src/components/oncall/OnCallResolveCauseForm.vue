@@ -30,7 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @update:model-value="(v) => emit('update:cause', (v as ResolutionCause) || '')"
   >
     <template #tooltip>
-      <OTooltip :content="t('oncall.resolveCauseHint')" />
+      <OTooltip :content="hint ?? t('oncall.resolveCauseHint')" />
     </template>
   </OSelect>
 
@@ -50,7 +50,7 @@ import { computed } from "vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import { useI18nTyped } from "@/types/i18n";
+import { useI18nTyped, type I18nText } from "@/types/i18n";
 import { RESOLUTION_CAUSES } from "@/ts/interfaces/oncall";
 import type { ResolutionCause } from "@/ts/interfaces/oncall";
 
@@ -59,6 +59,8 @@ defineProps<{
   note: string;
   /** Prefixes every data-test in this form, e.g. "oncall-resolve" or "oncall-bulk-resolve". */
   dataTestPrefix: string;
+  /** What saving a cause does; defaults to what it does on a page. */
+  hint?: I18nText;
 }>();
 
 const emit = defineEmits<{

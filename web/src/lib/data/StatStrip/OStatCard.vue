@@ -75,6 +75,10 @@ const props = withDefaults(
     hideValue?: boolean;
     /** A shorter, tighter chip, for a strip inside a dialog or popover. */
     dense?: boolean;
+    /** The chip's count badge takes the tone's own colour, for values whose colour is their identity (a severity). */
+    tinted?: boolean;
+    /** Why the chip cannot be clicked now: it stays in place and focusable, dimmed, and its tooltip says this. */
+    unavailableReason?: I18nText;
     /** A selected chip shows a trailing ✕, since clicking it again clears the filter. */
     clearable?: boolean;
     dataTest?: string;
@@ -90,6 +94,7 @@ const props = withDefaults(
     compactValue: false,
     hideValue: false,
     dense: false,
+    tinted: false,
   },
 );
 
@@ -187,6 +192,7 @@ const chipGlyphClass = computed(() => {
 });
 // Only a non-zero problem count earns a coloured badge; the selected chip's badge follows the accent.
 const chipBadgeClass = computed(() => {
+  if (props.tinted && !props.quiet && !isMuted.value) return `${tc.value.chip} font-semibold`;
   if (props.selected && !props.quiet)
     return "bg-badge-primary-soft-bg text-badge-primary-soft-text font-semibold";
   if (isMuted.value) return "bg-surface-subtle text-table-row-text-secondary-tinted font-medium";
@@ -197,6 +203,7 @@ const chipBadgeClass = computed(() => {
   return "bg-surface-subtle text-text-heading font-semibold";
 });
 const chipTooltip = computed(() => {
+  if (props.unavailableReason) return props.unavailableReason;
   if (props.hint) return props.hint;
   if (props.clearable && props.selected && props.label) {
     return t("components.statStrip.stopShowing", { label: props.label });
@@ -225,17 +232,20 @@ const trendClass = computed(() =>
     :is="clickable ? 'button' : 'div'"
     :type="clickable ? 'button' : undefined"
     :aria-pressed="clickable ? String(selected) : undefined"
+    :aria-disabled="unavailableReason ? 'true' : undefined"
     class="flex min-w-0 text-left transition-colors"
     :class="[
       variant === 'chip'
         ? [
             'rounded-default focus-visible:outline-accent shrink-0 items-center border font-medium focus-visible:outline-2 focus-visible:outline-offset-1',
-            dense ? 'h-7 gap-1 px-2 text-xs' : 'text-compact h-8 gap-1.5 px-2.5',
+            dense
+              ? 'h-7 gap-1 px-2 text-xs'
+              : ['text-compact gap-1.5 px-2.5', tinted ? 'h-8.5' : 'h-8'],
             selected && !quiet
               ? 'border-accent bg-surface-accent-hover'
               : [
                   'border-border-default bg-surface-base',
-                  clickable ? 'hover:bg-surface-accent-hover' : '',
+                  clickable && !unavailableReason ? 'hover:bg-surface-accent-hover' : '',
                 ],
           ]
         : variant === 'kpi'
@@ -246,7 +256,7 @@ const trendClass = computed(() =>
               selected ? 'border-accent' : 'border-border-default',
               clickable && !selected ? 'hover:border-accent' : '',
             ],
-      clickable ? 'cursor-pointer' : '',
+      unavailableReason ? 'cursor-not-allowed opacity-60' : clickable ? 'cursor-pointer' : '',
     ]"
     :title="label && !lgUp && variant === 'card' ? String(label) : undefined"
     :data-test="dataTest"
@@ -288,8 +298,12 @@ const trendClass = computed(() =>
       </span>
       <span
         v-if="!hideValue"
-        class="text-2xs inline-flex shrink-0 items-center justify-center rounded-full leading-none whitespace-nowrap tabular-nums"
-        :class="[chipBadgeClass, dense ? 'h-4 min-w-4.5 px-1' : 'h-4.5 min-w-5 px-1.5']"
+        class="inline-flex shrink-0 items-center justify-center leading-none whitespace-nowrap tabular-nums"
+        :class="[
+          chipBadgeClass,
+          tinted ? 'rounded-default text-xs' : 'text-2xs rounded-full',
+          dense ? 'h-4 min-w-4.5 px-1' : tinted ? 'h-5 min-w-5 px-1.5' : 'h-4.5 min-w-5 px-1.5',
+        ]"
         data-test="o-stat-card-value"
       >
         <OSkeleton

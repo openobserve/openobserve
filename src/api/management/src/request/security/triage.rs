@@ -507,6 +507,7 @@ pub async fn merge_cases(
         &org_id,
         &target_id,
         &sources,
+        &user_id,
         target_severity.as_deref(),
         |into, from| unlisted += cases::absorb_entities(into, from).dropped,
     )
@@ -978,6 +979,11 @@ mod tests {
             security_case: true,
             historical: false,
             last_detection_at: None,
+            resolved_by: None,
+            resolve_cause: None,
+            resolve_note: None,
+            opening_alert_id: None,
+            repeat_key: None,
         }
     }
 

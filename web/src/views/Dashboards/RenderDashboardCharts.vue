@@ -115,6 +115,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @onViewPanel="onViewPanel"
             :viewOnly="viewOnly"
             :exploreActions="exploreActions"
+            :queryActions="queryActions"
             :kiosk="kiosk"
             :layoutMode="layoutMode"
             :data="panels[0] || {}"
@@ -224,6 +225,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @onViewPanel="onViewPanel"
                   :viewOnly="viewOnly"
                   :exploreActions="exploreActions"
+                  :queryActions="queryActions"
                   :kiosk="kiosk"
                   :layoutMode="layoutMode"
                   :data="item"
@@ -546,6 +548,11 @@ export default defineComponent({
     },
     /** Adds a Create alert / Add to dashboard menu to each panel; only takes effect with viewOnly. */
     exploreActions: {
+      type: Boolean,
+      default: false,
+    },
+    /** Adds "Open in Metrics" and "Copy query" to each panel's menu; only takes effect with viewOnly. */
+    queryActions: {
       type: Boolean,
       default: false,
     },

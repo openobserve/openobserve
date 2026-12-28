@@ -613,7 +613,11 @@ watch(shown, (open) => {
           <!-- CASE 2: Default / structured layout -->
           <template v-else>
             <!-- Below lg a subtitle longer than the panel must truncate, or it pushes the close button off screen. -->
-            <div v-if="title || subTitle" class="min-w-0 shrink-0 max-lg:shrink">
+            <div
+              v-if="title || subTitle"
+              class="min-w-0"
+              :class="isContained ? 'shrink' : 'shrink-0 max-lg:shrink'"
+            >
               <OTruncatedText
                 v-if="title"
                 class="text-dialog-header-text block text-base font-semibold"

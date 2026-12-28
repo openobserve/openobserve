@@ -27,7 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="incident-map-node-incidents-empty"
     />
     <div
-      v-for="incident in incidents"
+      v-for="(incident, index) in incidents"
       :key="incident.id"
       class="border-border-default rounded-default flex flex-col gap-2 border p-3"
       :data-test="`incident-map-node-incidents-${incident.id}`"
@@ -45,6 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
         <OTag type="incidentStatus" :value="incident.status" class="ms-auto shrink-0" />
       </div>
+      <IncidentMapNodeFacts v-if="index < MAX_FACTS" :incident="incident" />
       <IncidentLinkList
         v-if="relatedOf(incident.id).length"
         :items="relatedOf(incident.id)"
@@ -53,18 +54,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <p v-else class="text-text-secondary text-xs">
         {{ t("alerts.incidents.map.noLinks") }}
       </p>
+      <OButton
+        v-if="incident.id !== openId"
+        variant="primary"
+        size="sm"
+        class="self-start"
+        :data-test="`incident-map-node-incidents-go-${incident.id}`"
+        @click="emit('open-incident', incident)"
+        >{{ t("alerts.incidents.v8.map.openIncident") }}</OButton
+      >
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { useRoute } from "vue-router";
 import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import IncidentLinkList from "./IncidentLinkList.vue";
+import IncidentMapNodeFacts from "./IncidentMapNodeFacts.vue";
 import {
   incidentsOnNode,
   incidentTitle,
@@ -80,6 +92,12 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: "open-incident", incident: MapIncident): void }>();
 
 const { t } = useI18nTyped();
+const route = useRoute();
+
+/** Each set of facts is a read of its own, so a busy service asks for the first few only. */
+const MAX_FACTS = 5;
+/** On an incident's Service map this is the page's own incident, which needs no way to open it. */
+const openId = computed(() => (route?.name === "incidentDetail" ? route.params.id : undefined));
 
 const incidents = computed(() => (props.node ? incidentsOnNode(props.overlay, props.node) : []));
 const relatedOf = (id: string) => linksOfIncident(props.overlay, id);

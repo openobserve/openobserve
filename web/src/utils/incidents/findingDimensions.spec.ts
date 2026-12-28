@@ -128,4 +128,10 @@ describe("findingDimensions", () => {
     ]);
     expect(chipDimensionKeys(null)).toEqual([]);
   });
+
+  it("leaves out the ids that link an incident to its on-call page", () => {
+    const values = { oncall_subject_type: "alert", oncall_response_id: "r", service: "api" };
+    expect(chipDimensionKeys(values)).toEqual(["service"]);
+    expect(orderedDimensionKeys(values)).toEqual(["service"]);
+  });
 });

@@ -406,6 +406,15 @@ describe("OStatStrip filter chips (selectable)", () => {
     expect(badge(w, "Total")).not.toContain("bg-badge-primary-soft-bg");
   });
 
+  it("gives the default chip the accent only while it is active, when asked", () => {
+    const active = chip(mountChips({ accentDefault: true }), "Total");
+    expect(active.classes()).toEqual(
+      expect.arrayContaining(["border-accent", "bg-surface-accent-hover"]),
+    );
+    const other = chip(mountChips({ accentDefault: true, selectedKey: "active" }), "Total");
+    expect(other.classes()).not.toContain("border-accent");
+  });
+
   it("reserves the semibold label width so selecting never shifts the strip", () => {
     const label = chip(mountChips(), "Total").get('[data-test="o-stat-card-label"]').element
       .parentElement!;
@@ -930,5 +939,51 @@ describe("OStatStrip multiple", () => {
       .findAllComponents({ name: "OTooltip" })
       .map((tip) => tip.props("content"));
     expect(tips).toEqual(expect.arrayContaining(["Stop showing Alpha", "Also show Beta"]));
+  });
+
+  it("keeps unavailable chips in place, says why, and ignores clicks and Esc", async () => {
+    const w = mount(OStatStrip, {
+      props: {
+        items: [
+          { key: "all", label: raw("All"), value: 3 },
+          { key: "a", label: raw("Alpha"), value: 1 },
+        ],
+        selectable: true,
+        multiple: true,
+        selectedKeys: ["a"],
+        defaultKey: "all",
+        unavailableReason: raw("Not yet"),
+      },
+    });
+    const chip = w.findAll("[aria-pressed]")[1];
+    expect(chip.attributes("aria-disabled")).toBe("true");
+    expect(w.findAllComponents({ name: "OTooltip" }).map((tip) => tip.props("content"))).toContain(
+      "Not yet",
+    );
+    await chip.trigger("click");
+    await w.get('[data-test="o-stat-strip-chips"]').trigger("keydown", { key: "Escape" });
+    expect(w.emitted("select")).toBeUndefined();
+    expect(w.emitted("update:selectedKeys")).toBeUndefined();
+  });
+
+  it("tints each count in its own tone only when asked, never the reset chip or a zero", () => {
+    const badges = (tinted: boolean) =>
+      mount(OStatStrip, {
+        props: {
+          items: [
+            { key: "all", label: raw("All"), value: 3, tone: "primary" },
+            { key: "low", label: raw("Low"), value: 3, tone: "info" },
+            { key: "none", label: raw("None"), value: 0, tone: "info" },
+          ],
+          selectable: true,
+          multiple: true,
+          defaultKey: "all",
+          tinted,
+        },
+      })
+        .findAll('[data-test="o-stat-card-value"]')
+        .map((badge) => badge.classes().includes("bg-icon-chip-info-bg"));
+    expect(badges(true)).toEqual([false, true, false]);
+    expect(badges(false)).toEqual([false, false, false]);
   });
 });

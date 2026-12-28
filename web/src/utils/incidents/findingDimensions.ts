@@ -24,7 +24,15 @@ export const FINDING_STREAM_NAME_DIMENSION = "stream_name";
 // Mirrors `AlertKind::AutoObserve` (`src/config/src/meta/alerts/incidents.rs:483`).
 export const AUTOOBSERVE_TRIGGER_KIND = "autoobserve";
 
+// Ids an incident promoted from an on-call page keeps to find that page; they name nothing affected.
+const ONCALL_LINK_KEYS = new Set(["oncall_subject_type", "oncall_source_id", "oncall_response_id"]);
+
+export const isOncallLinkKey = (key: string): boolean => ONCALL_LINK_KEYS.has(key);
+
 type GroupValues = Record<string, string> | null | undefined;
+
+const shownKeys = (groupValues: GroupValues): string[] =>
+  Object.keys(groupValues ?? {}).filter((key) => !isOncallLinkKey(key));
 
 interface TriggerLike {
   alert_kind?: string;
@@ -121,7 +129,7 @@ export const orderedDimensionKeys = (
   groupValues: GroupValues,
   triggers?: readonly TriggerLike[] | null,
 ): string[] => {
-  const keys = Object.keys(groupValues ?? {});
+  const keys = shownKeys(groupValues);
   if (!isFindingIncident(groupValues, triggers)) return keys;
   return [
     ...FINDING_DIMENSIONS.filter((key) => keys.includes(key)),
@@ -133,7 +141,7 @@ export const orderedDimensionKeys = (
 export const chipDimensionKeys = (groupValues: GroupValues): string[] =>
   isFindingIncident(groupValues)
     ? orderedDimensionKeys(groupValues)
-    : Object.keys(groupValues ?? {}).sort();
+    : shownKeys(groupValues).sort();
 
 /** What the side panel shows for a finding, or null when its dimensions cannot be read. */
 export const findingFacts = (

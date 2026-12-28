@@ -15,18 +15,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <section
+  <RcaSection
     ref="section"
     data-test="rca-hypotheses"
-    :aria-labelledby="headingId"
-    class="flex flex-col"
+    :title="t('alerts.incidents.rcaSummary.hypotheses')"
+    :boxed="boxed"
+    icon="track-changes"
+    tone="purple"
+    head-class="mb-1 flex items-baseline gap-2"
   >
-    <div class="mb-1 flex items-baseline gap-2">
-      <h3 :id="headingId" class="text-text-heading m-0 text-base font-bold">
-        {{ t("alerts.incidents.rcaSummary.hypotheses") }}
-      </h3>
-      <span class="text-text-secondary text-xs">{{ hypotheses.length }}</span>
-    </div>
+    <template #head>
+      <span class="text-text-secondary text-xs">{{
+        boxed && rootCauses > 0
+          ? t("alerts.incidents.v8.analysis.countNote", {
+              count: hypotheses.length,
+              note: t("alerts.incidents.v8.analysis.rootCauses", { count: rootCauses }, rootCauses),
+            })
+          : hypotheses.length
+      }}</span>
+    </template>
 
     <p
       v-if="hypotheses.length === 0"
@@ -38,7 +45,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <ul
       v-if="rows.length > 0"
-      class="rounded-default border-border-default bg-surface-base divide-border-default m-0 mt-1.5 list-none divide-y border p-0"
+      class="rounded-default border-border-default bg-surface-base divide-border-default m-0 list-none divide-y border p-0"
+      :class="{ 'mt-1.5': !boxed }"
     >
       <RcaFoldRow
         v-for="{ hypothesis, group } in rows"
@@ -186,11 +194,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
       </RcaFoldRow>
     </ul>
-  </section>
+  </RcaSection>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, useId } from "vue";
+import {
+  computed,
+  nextTick,
+  onUnmounted,
+  ref,
+  useId,
+  watch,
+  type ComponentPublicInstance,
+} from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import type {
@@ -210,6 +226,7 @@ import RcaEvidenceCard from "./RcaEvidenceCard.vue";
 import RcaFoldRow from "./RcaFoldRow.vue";
 import RcaInlineText from "./RcaInlineText.vue";
 import RcaPill from "./RcaPill.vue";
+import RcaSection from "./RcaSection.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -225,8 +242,17 @@ const props = withDefaults(
     pending?: Map<string, string>;
     /** An action is being sent. */
     sending?: boolean;
+    /** The incident page's card, whose rows start open. */
+    boxed?: boolean;
   }>(),
-  { outcome: undefined, canSteer: false, live: true, pending: () => new Map(), sending: false },
+  {
+    outcome: undefined,
+    canSteer: false,
+    live: true,
+    pending: () => new Map(),
+    sending: false,
+    boxed: false,
+  },
 );
 
 defineEmits<{
@@ -234,9 +260,8 @@ defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
-const headingId = useId();
 const baseId = useId();
-const section = ref<HTMLElement | null>(null);
+const section = ref<ComponentPublicInstance | null>(null);
 
 const ACTION_LABEL: Record<RcaSteerAction, I18nText> = {
   disprove: t("alerts.incidents.rcaSteer.action.disprove"),
@@ -275,6 +300,26 @@ const setExpanded = (id: string, value: boolean) => {
   expanded.value = next;
 };
 
+// Each row opens once, so one the reader closed stays closed while a live run updates it.
+const seen = new Set<string>();
+watch(
+  () => (props.boxed ? props.hypotheses.map((hypothesis) => hypothesis.id) : []),
+  (ids) => {
+    const added = ids.filter((id) => !seen.has(id));
+    if (!added.length) return;
+    added.forEach((id) => seen.add(id));
+    expanded.value = new Set([...expanded.value, ...added]);
+  },
+  { immediate: true },
+);
+
+/** Causes the shown outcome confirms. */
+const rootCauses = computed(() =>
+  props.outcome === "root_cause_identified" || props.outcome === "multiple_root_causes"
+    ? props.hypotheses.filter((hypothesis) => hypothesis.status === "root_cause").length
+    : 0,
+);
+
 const historyOpen = ref(new Set<string>());
 const toggleHistory = (id: string) => {
   const next = new Set(historyOpen.value);
@@ -301,7 +346,8 @@ let highlightTimer: number | undefined;
 const showHypothesis = async (id: string) => {
   setExpanded(id, true);
   await nextTick();
-  const rowEls = section.value?.querySelectorAll<HTMLElement>("[data-hypothesis-id]") ?? [];
+  const root = section.value?.$el as HTMLElement | undefined;
+  const rowEls = root?.querySelectorAll<HTMLElement>("[data-hypothesis-id]") ?? [];
   const row = [...rowEls].find((el) => el.dataset.hypothesisId === id);
   if (!row) return;
   row.scrollIntoView({ block: "center", behavior: "smooth" });

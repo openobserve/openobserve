@@ -426,6 +426,17 @@ fn graded_ledger(record: &RcaRunRecord) -> EvidenceLedger {
     ledger
 }
 
+/// The one-line answer of a finished run; `None` without an outcome.
+pub fn headline_of(record: &RcaRunRecord) -> Option<String> {
+    match record.outcome? {
+        RcaOutcome::RootCauseIdentified
+        | RcaOutcome::MultipleRootCauses
+        | RcaOutcome::ContributingFactor
+        | RcaOutcome::Blocked => record.verdict.as_ref().map(|v| v.probable_cause.clone()),
+        RcaOutcome::Inconclusive => subject(&graded_ledger(record)).map(|h| h.statement.clone()),
+    }
+}
+
 /// The summary of a finished run, from its stored record.
 pub fn summary_from_record(
     run_id: &str,
@@ -436,16 +447,6 @@ pub fn summary_from_record(
     let completed = state == RunState::Completed;
     let graded = graded_ledger(record);
     let ledger = &graded;
-    let headline = match record.outcome {
-        Some(
-            RcaOutcome::RootCauseIdentified
-            | RcaOutcome::MultipleRootCauses
-            | RcaOutcome::ContributingFactor
-            | RcaOutcome::Blocked,
-        ) => record.verdict.as_ref().map(|v| v.probable_cause.clone()),
-        Some(RcaOutcome::Inconclusive) => subject(ledger).map(|h| h.statement.clone()),
-        None => None,
-    };
     let causes = match (record.outcome, record.grade.as_ref()) {
         (Some(RcaOutcome::MultipleRootCauses), Some(grade)) => grade
             .causes
@@ -478,7 +479,7 @@ pub fn summary_from_record(
     let card = SummaryCard {
         outcome: record.outcome,
         outcome_reason: record.outcome_reason,
-        headline,
+        headline: headline_of(record),
         leading: None,
         verdict_so_far: None,
         band: record.grade.as_ref().map(|g| g.band),
@@ -649,6 +650,34 @@ mod tests {
 
     fn h(seq: i64, id: &str, status: &str) -> LedgerCall {
         hyp(seq, id, status, vec![])
+    }
+
+    #[test]
+    fn a_headline_follows_the_outcome() {
+        let mut r = record(
+            &[h(1, "h1", "inconclusive")],
+            Some(submitted("pool", Confidence::High)),
+            true,
+        );
+        let cause = r.verdict.as_ref().map(|v| v.probable_cause.clone());
+        assert!(cause.is_some());
+        for (outcome, headline) in [
+            (Some(RcaOutcome::RootCauseIdentified), cause.clone()),
+            (Some(RcaOutcome::MultipleRootCauses), cause.clone()),
+            (Some(RcaOutcome::ContributingFactor), cause.clone()),
+            (Some(RcaOutcome::Blocked), cause),
+            (
+                Some(RcaOutcome::Inconclusive),
+                Some("h1 statement".to_string()),
+            ),
+            (None, None),
+        ] {
+            r.outcome = outcome;
+            assert_eq!(headline_of(&r), headline, "{outcome:?}");
+        }
+        r.outcome = Some(RcaOutcome::RootCauseIdentified);
+        r.verdict = None;
+        assert_eq!(headline_of(&r), None);
     }
 
     /// An inconclusive card shows the subject statement; with no subject, none.

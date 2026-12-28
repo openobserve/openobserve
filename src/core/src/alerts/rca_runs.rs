@@ -678,6 +678,11 @@ pub(crate) mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            resolved_by: None,
+            resolve_cause: None,
+            resolve_note: None,
+            opening_alert_id: None,
+            repeat_key: None,
         }
         .into();
         alert_incidents::Entity::insert(row.reset_all())
@@ -1265,6 +1270,7 @@ pub(crate) mod tests {
                 run_id: "v1-0".to_string(),
                 outcome: None,
                 confidence: None,
+                headline: None,
                 ended_at: 200,
             })
         );
@@ -1778,6 +1784,7 @@ pub(crate) mod tests {
                 pending_question_id: None,
                 questions_asked: 0,
                 deadline_closed_at: None,
+                run_number: None,
             })
             .reset_all()
         };

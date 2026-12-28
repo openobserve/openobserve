@@ -24,12 +24,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :class="
       variant === 'inline'
         ? 'flex-none'
-        : 'border-border-default bg-surface-panel min-h-0 flex-none border-t max-lg:h-144 lg:h-full lg:border-s lg:border-t-0'
+        : variant === 'panel'
+          ? 'bg-surface-panel min-h-0 flex-1'
+          : 'border-border-default bg-surface-panel min-h-0 flex-none border-t max-lg:h-144 lg:h-full lg:border-s lg:border-t-0'
     "
     :aria-label="t('alerts.incidents.rcaThread.title')"
   >
     <header
-      v-if="variant === 'column'"
+      v-if="variant !== 'inline'"
       class="border-border-default bg-surface-base flex flex-none flex-col gap-1 border-b px-4 pt-3.5 pb-3"
     >
       <div class="flex items-center gap-2">
@@ -55,6 +57,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ t("alerts.incidents.rcaThread.fromCase") }}
         </OBadge>
         <OBadge
+          v-else-if="runState === 'failed'"
+          data-test="rca-thread-failed-pill"
+          variant="error-soft"
+          size="xs"
+        >
+          {{ t("alerts.incidents.rcaThread.failed") }}
+        </OBadge>
+        <OBadge
           v-else-if="thread"
           data-test="rca-thread-saved-pill"
           variant="default-soft"
@@ -76,7 +86,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             )
           }}
         </span>
+        <OButton
+          v-if="variant === 'panel'"
+          data-test="rca-thread-close"
+          variant="ghost"
+          size="icon-sm"
+          icon-left="close"
+          :aria-label="t('alerts.incidents.v8.header.closeThread')"
+          @click="$emit('close')"
+        />
       </div>
+      <p
+        v-if="variant === 'panel' && runLabel"
+        data-test="rca-thread-run-label"
+        class="text-text-secondary m-0 text-xs"
+      >
+        {{ runLabel }}
+      </p>
       <p v-if="statsLine" class="text-text-secondary text-2xs m-0 font-mono">
         <span data-test="rca-thread-stats">{{ statsLine }}</span>
         <span aria-hidden="true">{{ " · " }}</span>
@@ -449,7 +475,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-else-if="runState && !runLive"
       data-test="rca-thread-final-note"
       class="rounded-default bg-surface-subtle text-text-secondary flex flex-none flex-wrap items-center gap-2 px-3 py-2 text-xs"
-      :class="variant === 'column' ? 'border-border-default m-3 border' : ''"
+      :class="variant === 'inline' ? '' : 'border-border-default m-3 border'"
     >
       <OIcon :name="canResume && !fromCase ? 'info' : 'lock'" size="sm" class="shrink-0" />
       <span data-test="rca-thread-final-text" class="min-w-0 flex-1">{{
@@ -562,8 +588,10 @@ const props = withDefaults(
     sending?: boolean;
     /** Sends one message to the run. */
     send?: ((text: string) => Promise<RcaSteerSendResult>) | null;
-    /** `column` is the incident page's side column; `inline` sits under the record in the assistant. */
-    variant?: "column" | "inline";
+    /** `column` sits beside the record; `inline` under it in the assistant; `panel` fills a host that can close. */
+    variant?: "column" | "inline" | "panel";
+    /** `panel` only: the run the thread belongs to. */
+    runLabel?: I18nText;
     /** Why no new run can start: Re-analyze stays visible, disabled, with this reason. */
     startLockedReason?: I18nText;
     /** A new run is being started. */
@@ -587,6 +615,7 @@ const props = withDefaults(
     sending: false,
     send: null,
     variant: "column",
+    runLabel: undefined,
     startLockedReason: undefined,
     reanalyzing: false,
     composerDock: null,
@@ -601,6 +630,8 @@ const emit = defineEmits<{
   "reanalyze-with": [text: string];
   /** The thread is a case's: open that case, where its analysis takes messages. */
   "open-case": [];
+  /** `panel` only: the reader closes the thread. */
+  close: [];
 }>();
 
 const { t } = useI18nTyped();

@@ -508,6 +508,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :dashboardData="activeDashboardForGroup"
                       :currentTimeObj="currentTimeObj"
                       :viewOnly="true"
+                      :queryActions="metricQueryActions"
                       :allowAlertCreation="false"
                       searchType="dashboards"
                     />
@@ -897,6 +898,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                               alertMarkerText(stream)
                             }}</OTag
                           >
+                          <OTag
+                            v-if="aiMetricNames.has(stream.stream_name)"
+                            type="fieldTag"
+                            class="shrink-0"
+                            :title="t('alerts.incidents.v8.telemetry.aiUsedMetric')"
+                            data-test="telemetry-correlation-ai-marker"
+                            >{{ t("alerts.incidents.v8.telemetry.aiTag") }}</OTag
+                          >
                         </div>
                       </div>
                     </template>
@@ -928,6 +937,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     total: scopedListedNames.size,
                   })
                 }}</span>
+                <span
+                  v-if="signalsPicked"
+                  class="text-text-secondary min-w-0"
+                  data-test="telemetry-correlation-ticked-first"
+                  >{{ t("alerts.incidents.v8.telemetry.tickedFirst") }}</span
+                >
                 <span
                   class="ms-auto flex min-h-[1lh] max-w-full min-w-0 @max-[16rem]/metric-sidebar:ms-0"
                 >
@@ -1138,6 +1153,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :dashboardData="activeDashboardForGroup"
                     :currentTimeObj="currentTimeObj"
                     :viewOnly="true"
+                    :queryActions="metricQueryActions"
                     :allowAlertCreation="false"
                     searchType="dashboards"
                     class="border-none"
@@ -1587,6 +1603,10 @@ export interface TelemetryCorrelationDashboardProps {
   alertsStartedAt?: number;
   /** Each stream's served `has_data` decides it while the scope is the served one; no probe asks again. */
   trustServerDataCheck?: boolean;
+  /** The metrics an AI analysis read: tagged, listed after the alerts' own and ticked instead of the usual picks. */
+  aiMetrics?: string[];
+  /** Each metric chart's menu offers "Open in Metrics" and "Copy query". */
+  metricQueryActions?: boolean;
   /** The range the host's request asked the served `has_data` over; trusted only while it is `timeRange`. */
   servedTimeRange?: TimeRange;
 }
@@ -1885,7 +1905,16 @@ const getUniqueStreams = (streams: StreamInfo[]) => {
   return unique;
 };
 
-const uniqueMetricStreams = computed(() => {
+const aiMetricNames = computed(() => new Set(props.aiMetrics ?? []));
+const aiStreamsFirst = (streams: StreamInfo[]) => {
+  if (aiMetricNames.value.size === 0) return streams;
+  const rank = (s: StreamInfo) =>
+    isAlertStream(s) ? 0 : aiMetricNames.value.has(s.stream_name) ? 1 : 2;
+  return [...streams].sort((a, b) => rank(a) - rank(b));
+};
+
+const uniqueMetricStreams = computed(() => aiStreamsFirst(listedMetricStreams.value));
+const listedMetricStreams = computed(() => {
   const base = getUniqueStreams(sortedMetricStreams.value);
   if (!isNestedGroupMode.value || props.ownFiltersOnly) return base;
 
@@ -2337,6 +2366,10 @@ const logsPodNodeTabs = computed(() => props.sourceType === "logs" && isNestedGr
 const defaultMetricSelection = (): StreamInfo[] => {
   autoHiddenStreams.clear();
   const alerts = scopedMetricStreams.value.filter(isAlertStream);
+  const readByAi = withoutNoDataStreams(
+    scopedMetricStreams.value.filter((s) => aiMetricNames.value.has(s.stream_name)),
+  );
+  if (readByAi.length > 0) return getUniqueStreams([...alerts, ...readByAi]);
   const picked = withoutNoDataStreams(streamsForActivePill.value);
   if (picked.some((s) => !isAlertStream(s)) || !logsPodNodeTabs.value) {
     return getUniqueStreams([...alerts, ...picked]);
@@ -3066,7 +3099,8 @@ const applyNoDataResult = (found: Set<string>) => {
   const alerts = new Set(uniqueMetricStreams.value.filter(isAlertStream).map((s) => s.stream_name));
   const names = new Set([...found].filter((name) => !alerts.has(name)));
   noDataStreamNames.value = names;
-  if (logsPodNodeTabs.value && !userChangedSelection.value) return refreshDefaultSelection();
+  const followsDefault = logsPodNodeTabs.value || aiMetricNames.value.size > 0;
+  if (followsDefault && !userChangedSelection.value) return refreshDefaultSelection();
   const restored = [...autoHiddenStreams.values()].filter((s) => !names.has(s.stream_name));
   for (const s of restored) autoHiddenStreams.delete(s.stream_name);
   const kept = withoutNoDataStreams(selectedMetricStreams.value);
@@ -3087,6 +3121,21 @@ const refreshDefaultSelection = () => {
   selectedMetricStreams.value = next;
   if (next.every(isAlertStream)) clearMetricDashboards();
 };
+
+// The analysis can answer after the list is drawn; it never undoes the user's own ticks.
+watch(
+  () => (props.aiMetrics ?? []).join(","),
+  () => {
+    if (!userChangedSelection.value) refreshDefaultSelection();
+  },
+);
+
+/** The ticks are the alerts' and the AI's metrics, not the usual picks. */
+const signalsPicked = computed(
+  () =>
+    !userChangedSelection.value &&
+    selectedMetricStreams.value.some((s) => aiMetricNames.value.has(s.stream_name)),
+);
 
 interface ServerDataCheck {
   of: StreamInfo[];

@@ -23,7 +23,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import OButton from "@/lib/core/Button/OButton.vue";
-import { useI18nTyped } from "@/types/i18n";
+import { useI18nTyped, type I18nText } from "@/types/i18n";
 import OStatCard from "./OStatCard.vue";
 import type { StatItem } from "./OStatStrip.types";
 import { useInlineFit } from "./useInlineFit";
@@ -53,6 +53,8 @@ const props = withDefaults(
      * reset tile is a button that never looks pressed.
      */
     defaultKey?: string | null;
+    /** The default chip takes the accent while it is active, for a strip where "All" must read as chosen. */
+    accentDefault?: boolean;
     /**
      * Narrows the tile width for strips of short-labelled tiles (filter counts,
      * buckets), so five to seven fit one row. Leave off for long labels.
@@ -72,6 +74,10 @@ const props = withDefaults(
     hideValues?: boolean;
     /** Shorter, tighter chips, for a strip inside a dialog or popover. */
     dense?: boolean;
+    /** Count badges take each item's own tone, for values whose colour is their identity (severities). */
+    tinted?: boolean;
+    /** Why the chips cannot be used now. They stay in place, dimmed, and say this instead of filtering. */
+    unavailableReason?: I18nText;
   }>(),
   {
     items: () => [],
@@ -84,12 +90,14 @@ const props = withDefaults(
     multiple: false,
     selectedKeys: () => [],
     defaultKey: null,
+    accentDefault: false,
     compact: false,
     resetKey: undefined,
     compactValues: false,
     roving: false,
     hideValues: false,
     dense: false,
+    tinted: false,
   },
 );
 
@@ -189,7 +197,7 @@ const isPressed = (item: StatItem) => {
 };
 
 const canClear = computed(() => {
-  if (!chipMode.value) return false;
+  if (!chipMode.value || props.unavailableReason) return false;
   if (props.multiple) return pickedKeys.value.length > 0;
   return activeKey.value != null && activeKey.value !== props.defaultKey;
 });
@@ -282,6 +290,7 @@ const chipHint = (item: StatItem) => {
 };
 
 const onChipClick = (item: StatItem) => {
+  if (props.unavailableReason) return;
   emit("select", item.key);
   if (!props.multiple) return;
   if (item.key === props.defaultKey) emit("update:selectedKeys", []);
@@ -416,11 +425,13 @@ const clear = () => {
           :loading="showSkeleton"
           :compact-value="item.compactValue ?? compactValues"
           :selected="isPressed(item)"
-          :quiet="item.key === defaultKey"
+          :quiet="item.key === defaultKey && !(accentDefault && isPressed(item))"
           :hint="chipHint(item)"
           :description="item.description"
           :hide-value="hideValues"
           :dense="dense"
+          :tinted="tinted"
+          :unavailable-reason="unavailableReason"
           :clearable="item.clearable"
           :tabindex="chipTabindex(item)"
           :data-test="item.dataTest"

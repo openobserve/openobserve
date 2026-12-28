@@ -96,6 +96,8 @@ pub mod history;
 #[cfg(feature = "enterprise")]
 pub mod history_summary;
 pub mod incident_integrations;
+#[cfg(any(feature = "enterprise", test))]
+mod incident_requests;
 pub mod incidents;
 pub mod leases;
 pub mod library;

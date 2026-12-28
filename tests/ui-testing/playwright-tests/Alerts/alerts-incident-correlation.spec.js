@@ -248,6 +248,7 @@ async function ensureAlerts(page, folderId) {
             trigger_condition: alertDef.trigger_condition,
             destinations: [DESTINATION_NAME],
             enabled: alertDef.enabled,
+            creates_incident: true,
             description: alertDef.description,
             context_attributes: {}
         };
@@ -342,7 +343,9 @@ async function waitForIncidents(page, pm, maxWaitMs = 240000) {
         testLogger.info(`No incidents yet, waiting... (${Math.round((Date.now() - startTime) / 1000)}s elapsed)`);
         // Deterministic wait: wait for incident rows to appear OR for the poll interval to elapse,
         // whichever comes first. This replaces a static waitForTimeout buffer.
-        await pm.alertsPage.waitForIncidentRowsToAppear(pollInterval).catch(() => {});
+        const appeared = await pm.alertsPage.waitForIncidentRowsToAppear(pollInterval).then(() => true, () => false);
+        // Reloading now would empty the table again just before the next count.
+        if (appeared) continue;
         await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch((e) => {
             testLogger.warn('Page reload timeout during polling, continuing', { error: e.message });
         });
@@ -422,9 +425,9 @@ async function cleanupTemplate(page) {
 async function resolveTestIncidents(page) {
     const org = getOrgIdentifier();
 
-    // List open incidents
-    const listResp = await apiCall(page, 'GET', `/api/v2/${org}/incidents?status=open`);
-    const incidents = (listResp.status === 200) ? (listResp.data.list || listResp.data || []) : [];
+    const listResp = await apiCall(page, 'GET', `/api/v2/${org}/alerts/incidents?limit=1000`);
+    if (listResp.status !== 200) throw new Error(`Listing incidents failed: ${listResp.status}`);
+    const incidents = listResp.data.incidents.filter((incident) => incident.status !== 'resolved');
 
     let resolved = 0;
     for (const incident of incidents) {
@@ -435,11 +438,7 @@ async function resolveTestIncidents(page) {
             const incidentId = incident.id || incident.incident_id;
             if (!incidentId) continue;
 
-            // Acknowledge first (if still open), then resolve
-            await apiCall(page, 'PUT', `/api/v2/${org}/incidents/${incidentId}/acknowledge`).catch((e) => {
-                testLogger.warn('Acknowledge call failed (may already be acknowledged)', { error: e.message });
-            });
-            const resolveResp = await apiCall(page, 'PUT', `/api/v2/${org}/incidents/${incidentId}/resolve`);
+            const resolveResp = await apiCall(page, 'PATCH', `/api/v2/${org}/alerts/incidents/${incidentId}/update`, { status: 'resolved' });
             if (resolveResp.status === 200) {
                 resolved++;
                 testLogger.info(`Resolved incident: ${incidentTitle} (${incidentId})`);
@@ -982,6 +981,7 @@ test.describe("Incident Correlation Tests", { tag: '@enterprise' }, () => {
 
         // 3.1 Click resolve
         await pm.alertsPage.clickResolveOnFirstIncident();
+        await pm.incidentsPage.acceptResolveDialog('genuine_defect');
         await pm.alertsPage.waitForStatusUpdateNotification();
         testLogger.info('Clicked resolve');
 

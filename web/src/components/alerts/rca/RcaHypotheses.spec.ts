@@ -301,4 +301,21 @@ describe("RcaHypotheses (03 VE11, VE12, VE18, VE36; F8)", () => {
         .text(),
     ).toBe("No hypotheses recorded yet.");
   });
+
+  it("on the incident page every row starts open and can still be folded", async () => {
+    const wrapper = mountList(rcaRunSummary());
+    await wrapper.setProps({ boxed: true });
+    const boxed = mount(RcaHypotheses, {
+      props: { ...wrapper.props(), boxed: true },
+      global: { plugins: [i18n] },
+    });
+    const open = () =>
+      boxed
+        .findAll('[data-test="rca-fold-row-toggle"]')
+        .map((toggle) => toggle.element.closest("button")?.getAttribute("aria-expanded"));
+
+    expect(open().every((state) => state === "true")).toBe(true);
+    await boxed.find('[data-test="rca-fold-row-toggle"]').trigger("click");
+    expect(open()[0]).toBe("false");
+  });
 });

@@ -1,6 +1,7 @@
 import { resolveModelVendorLogo } from "./modelVendorLogo";
 import { classifyEntity } from "./serviceClassification";
 import { cssToken } from "@/utils/theme";
+import { callHealth, callRateText } from "./callRate";
 import { serviceHealthFromErrorRate, type ServiceHealthStatus } from "./serviceHealth";
 import { gt, raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { escapeHtml } from "@/utils/html";
@@ -30,6 +31,8 @@ export interface NodeSymbolMarks {
 export interface NetworkOverlay {
   badges?: Map<string, NodeBadge>;
   incidentLinks?: DrawnIncidentLink[];
+  /** Length of the window; given, each call's line shows its rate and takes its health colour. */
+  windowMinutes?: number;
 }
 
 /** Tree View: the layered graph with request counts, its ranks across or down the canvas. */
@@ -1749,7 +1752,15 @@ export const convertServiceGraphToNetwork = (
     const flow = edge.edge_kind === "flow";
     const cabled = edge.edge_kind === "cabled";
     const still = flow ? { cap: STILL_EDGE_CAP } : {};
-    const color = cabled && edge.down > 0 ? borderColorFor("critical") : edgeColor;
+    const rate =
+      !edge.edge_kind && overlay.windowMinutes ? callRateText(edge, overlay.windowMinutes) : null;
+    const health = rate ? callHealth(edge) : "healthy";
+    const color =
+      cabled && edge.down > 0
+        ? borderColorFor("critical")
+        : health !== "healthy"
+          ? borderColorFor(health)
+          : edgeColor;
     // A cable inside one column would run straight through the devices between its ends.
     const sameColumn = cabled && rank.has(edge.from) && rank.get(edge.from) === rank.get(edge.to);
     // A straight line across a skipped rank runs through that rank's nodes, reading as their call.
@@ -1783,9 +1794,15 @@ export const convertServiceGraphToNetwork = (
         opacity,
         ...still,
       },
-      label: {
-        show: false,
-      },
+      label: rate
+        ? {
+            show: true,
+            formatter: rate,
+            fontSize: 10,
+            color: isDarkMode ? "#cbd5e0" : "#4a5568",
+            opacity: opacity === QUIET_EDGE_OPACITY ? 0.5 : 1,
+          }
+        : { show: false },
       // An edge hover lights only the edge: links would inherit the series' adjacency fade.
       emphasis: {
         focus: "none",

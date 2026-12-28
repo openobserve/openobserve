@@ -270,6 +270,13 @@ describe("RcaThreadColumn", () => {
   });
 
   describe("TH38: saved thread (frame B)", () => {
+    it("says a failed run failed, not that it was saved", () => {
+      const wrapper = mountColumn({ ...SAVED, runState: "failed" });
+
+      expect(byTest(wrapper, "rca-thread-failed-pill").text()).toBe("Failed");
+      expect(byTest(wrapper, "rca-thread-saved-pill").exists()).toBe(false);
+    });
+
     it("shows the Saved pill, no running text, and the final note", () => {
       const wrapper = mountColumn(SAVED);
 
@@ -806,5 +813,16 @@ describe("RcaThreadColumn", () => {
       expect(byTest(wrapper, "rca-thread-activity-toggle").exists()).toBe(false);
       expect(byTest(wrapper, "rca-thread-entries").exists()).toBe(true);
     });
+  });
+
+  it("the page's panel names its run and can be closed; the other variants offer neither", async () => {
+    const panel = mountColumn({ variant: "panel", runLabel: raw("Run 2 · Oct 9, 08:53 UTC") });
+    expect(byTest(panel, "rca-thread-run-label").text()).toBe("Run 2 · Oct 9, 08:53 UTC");
+    await byTest(panel, "rca-thread-close").trigger("click");
+    expect(panel.emitted("close")).toHaveLength(1);
+
+    const column = mountColumn({ runLabel: raw("Run 2") });
+    expect(byTest(column, "rca-thread-close").exists()).toBe(false);
+    expect(byTest(column, "rca-thread-run-label").exists()).toBe(false);
   });
 });

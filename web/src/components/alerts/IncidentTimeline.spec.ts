@@ -428,6 +428,22 @@ describe("IncidentTimeline - getInlineEventText", () => {
     expect((w.vm as any).getInlineEventText(event)).toBe("by resolving one of its pages");
   });
 
+  it("shows a status update's text, escaped, with the time of the next one", async () => {
+    const w = await mountComp();
+    await flushPromises();
+    const vm = w.vm as unknown as TimelineLabels;
+    const event = {
+      type: "status_update",
+      data: { message: "<b>Rolling</b>\nback", next_update_at: 1_796_000_000_000_000 },
+    };
+    const text = vm.getInlineEventText(event);
+    expect(text).toContain("&lt;b&gt;Rolling&lt;/b&gt;<br>back<br>Next update: ");
+    expect(vm.getEventBadgeText(event)).toBe("Status update");
+    expect(vm.getInlineEventText({ type: "status_update", data: { message: "Fixed" } })).toBe(
+      "Fixed",
+    );
+  });
+
   it("returns text for ai_analysis_begin", async () => {
     const w = await mountComp();
     await flushPromises();

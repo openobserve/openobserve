@@ -15,6 +15,8 @@
 
 //! HTTP handlers for alert incident management
 
+use std::collections::BTreeMap;
+
 #[cfg(feature = "enterprise")]
 use axum::Json;
 use axum::{
@@ -26,16 +28,47 @@ use openobserve_core::auth::UserEmail;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+#[cfg(feature = "enterprise")]
+use super::incident_requests;
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 #[cfg(feature = "enterprise")]
 use crate::request::security;
 
 /// Query parameters for listing incidents
 #[derive(Debug, Deserialize, IntoParams, ToSchema)]
+#[into_params(parameter_in = Query)]
 pub struct ListIncidentsQuery {
-    /// Filter by status (open, acknowledged, resolved)
+    /// Filter by status (open, acknowledged, resolved), comma separated
     #[serde(default)]
     pub status: Option<String>,
+    /// Filter by severity (P1 to P4), comma separated
+    #[serde(default)]
+    pub severity: Option<String>,
+    /// Filter by where the latest analysis stands (root_cause, inconclusive, failed, running,
+    /// not_run), comma separated; not for security cases
+    #[serde(default)]
+    pub ai: Option<String>,
+    /// `me`, `none` or an owner's email
+    #[serde(default)]
+    pub owner: Option<String>,
+    /// JSON of label keys with the values to keep, such as `{"service":["api","web"]}`
+    #[serde(default)]
+    pub labels: Option<String>,
+    /// Part of the title, a label or an alert's name, a whole incident id, or a severity or status
+    #[serde(default)]
+    pub q: Option<String>,
+    /// Only incidents resolved at or after this time (microseconds)
+    #[serde(default)]
+    pub resolved_since: Option<i64>,
+    /// Only incidents that this alert (id) opened
+    #[serde(default)]
+    pub opening_alert: Option<String>,
+    /// last_alert (default), severity, opened, resolved or firings
+    #[serde(default)]
+    pub sort: Option<String>,
+    /// asc or desc (default)
+    #[serde(default)]
+    pub order: Option<String>,
     /// Maximum number of results
     #[serde(default = "default_limit")]
     pub limit: u64,
@@ -48,15 +81,63 @@ pub struct ListIncidentsQuery {
     pub siem: bool,
 }
 
+impl Default for ListIncidentsQuery {
+    fn default() -> Self {
+        Self {
+            status: None,
+            severity: None,
+            ai: None,
+            owner: None,
+            labels: None,
+            q: None,
+            resolved_since: None,
+            opening_alert: None,
+            sort: None,
+            order: None,
+            limit: default_limit(),
+            offset: 0,
+            #[cfg(feature = "enterprise")]
+            siem: false,
+        }
+    }
+}
+
 fn default_limit() -> u64 {
     50
 }
 
 /// The SQL binders take `i64`, and a larger page value panics the request.
 #[cfg(any(feature = "enterprise", test))]
-fn bounded_page(limit: u64, offset: u64) -> (u64, u64) {
+pub(super) fn bounded_page(limit: u64, offset: u64) -> (u64, u64) {
     let max = i64::MAX as u64;
     (limit.min(max), offset.min(max))
+}
+
+/// The window of the recurring incidents, beside the list's own parameters
+#[derive(Debug, Default, Deserialize, IntoParams, ToSchema)]
+#[into_params(parameter_in = Query)]
+pub struct RecurringWindowQuery {
+    /// Days to look back, 1 to 90; 30 by default
+    #[serde(default)]
+    pub days: Option<i64>,
+}
+
+/// Query parameters for the labels to filter by
+#[derive(Debug, Default, Deserialize, IntoParams, ToSchema)]
+#[into_params(parameter_in = Query)]
+pub struct IncidentLabelsQuery {
+    /// Only labels of incidents with this status (open, acknowledged, resolved), comma separated
+    #[serde(default)]
+    pub status: Option<String>,
+}
+
+/// Query parameters for Insights
+#[derive(Debug, Default, Deserialize, IntoParams, ToSchema)]
+#[into_params(parameter_in = Query)]
+pub struct IncidentInsightsQuery {
+    /// 7, 30 (default) or 90 days up to now
+    #[serde(default)]
+    pub days: Option<u32>,
 }
 
 /// Severity values for incident updates
@@ -113,16 +194,70 @@ pub enum UpdatePayload {
         verdict: Option<config::meta::alerts::incidents::CaseVerdict>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+        /// Why an incident other than a security case was resolved; only with `resolved`
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resolution: Option<ResolutionRequest>,
     },
     /// Assign the incident to an org member's email; an empty string unassigns it
     Assignee { assigned_to: String },
 }
 
+/// What a person records with a close
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResolutionRequest {
+    /// Text here, so an unknown cause answers 400 like every other bad value.
+    #[schema(value_type = Option<config::meta::oncall::ResolutionCause>)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
+    /// At most 2,000 characters
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
 /// Response for list incidents
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Default, Serialize, ToSchema)]
 pub struct ListIncidentsResponse {
     pub incidents: Vec<config::meta::alerts::incidents::Incident>,
     pub total: u64,
+    /// Incidents of each severity, counted as if the list did not filter by it
+    pub severity_counts: BTreeMap<String, u64>,
+    /// A label filter hit its read limit, so the counts and the last pages miss incidents
+    pub labels_cut: bool,
+}
+
+/// One alert that keeps opening incidents on one target
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RecurringIncidentGroup {
+    /// The latest of them
+    pub incident: config::meta::alerts::incidents::Incident,
+    /// How many opened in the window
+    pub count: i64,
+    pub opening_alert_id: Option<String>,
+    /// The newest cause recorded on any of them, however long ago
+    pub last_cause: Option<config::meta::alerts::incidents::RecordedCause>,
+}
+
+/// Response for recurring incidents
+#[derive(Debug, Default, Serialize, ToSchema)]
+pub struct RecurringIncidentsResponse {
+    pub groups: Vec<RecurringIncidentGroup>,
+    /// Groups, not incidents
+    pub total: u64,
+    /// Groups by their latest incident's severity, counted as if the list did not filter by it
+    pub severity_counts: BTreeMap<String, u64>,
+    /// As for the list
+    pub labels_cut: bool,
+}
+
+/// A person's word on where an incident stands
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct StatusUpdateRequest {
+    /// At most 10,000 characters
+    pub message: String,
+    /// When the next update is due (microseconds), in the next 30 days
+    #[serde(default)]
+    pub next_update_at: Option<i64>,
 }
 
 #[utoipa::path(post, path = "/v2/{org_id}/alerts/incidents", context_path = "/api", tag = "Incidents", operation_id = "CreateServiceIncident", summary = "Open or attach to a service version incident", params(("org_id" = String, Path)), request_body = config::meta::alerts::incidents::ManualIncidentRequest, responses((status = 201, description = "Incident created", content_type = "application/json", body = Object), (status = 200, description = "Attached to incident", content_type = "application/json", body = Object), (status = 403, description = "Forbidden")), security(("Authorization" = [])), extensions(("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false}))))]
@@ -207,7 +342,7 @@ pub async fn create_incident(
     tag = "Incidents",
     operation_id = "ListIncidents",
     summary = "List alert incidents",
-    description = "Retrieves a list of correlated alert incidents with optional status filtering and pagination.",
+    description = "Retrieves a page of correlated alert incidents, filtered and sorted, with the total and the count per severity.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -215,6 +350,7 @@ pub async fn create_incident(
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = ListIncidentsResponse),
+        (status = 400, description = "Unknown filter or sort value", content_type = "application/json", body = ()),
         (status = 500, description = "Internal error", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -239,26 +375,40 @@ pub async fn list_incidents(
         // Cases live on the Security pages only, whoever may also read them there.
         infra::table::alert_incidents::CaseFilter::NoCases
     };
-    let (limit, offset) = bounded_page(query.limit, query.offset);
-    match openobserve_core::alerts::incidents::list_incidents_filtered(
-        &org_id,
-        query.status.as_deref(),
-        cases,
-        limit,
-        offset,
-    )
-    .await
-    {
-        Ok((mut incidents, total)) => {
-            let ids: Vec<String> = incidents.iter().map(|i| i.id.clone()).collect();
-            let hidden = case_histories_hidden(&org_id, &ids, &headers, &user_email.user_id).await;
-            for incident in incidents.iter_mut().filter(|i| hidden.contains(&i.id)) {
-                incident.rca = None;
-            }
-            MetaHttpResponse::json(ListIncidentsResponse { incidents, total })
-        }
+    let asked = match incident_requests::page_query(&query, &user_email.user_id, cases) {
+        Ok(asked) => asked,
+        Err(msg) => return MetaHttpResponse::bad_request(msg),
+    };
+    let page = match infra::table::alert_incidents::list::page(&org_id, &asked).await {
+        Ok(page) => page,
+        Err(e) => return MetaHttpResponse::internal_error(e),
+    };
+    match shown_incidents(&org_id, page.rows, &headers, &user_email.user_id).await {
+        Ok(incidents) => MetaHttpResponse::json(ListIncidentsResponse {
+            incidents,
+            total: page.total,
+            severity_counts: page.severity_counts,
+            labels_cut: page.labels_cut,
+        }),
         Err(e) => MetaHttpResponse::internal_error(e),
     }
+}
+
+/// The rows as a page shows them, in their order, without the analysis the caller may not see.
+#[cfg(feature = "enterprise")]
+async fn shown_incidents(
+    org_id: &str,
+    rows: Vec<infra::table::entity::alert_incidents::Model>,
+    headers: &axum::http::HeaderMap,
+    user_id: &str,
+) -> Result<Vec<config::meta::alerts::incidents::Incident>, anyhow::Error> {
+    let mut incidents = openobserve_core::alerts::incidents::listed_incidents(org_id, rows).await?;
+    let ids: Vec<String> = incidents.iter().map(|i| i.id.clone()).collect();
+    let hidden = case_histories_hidden(org_id, &ids, headers, user_id).await;
+    for incident in incidents.iter_mut().filter(|i| hidden.contains(&i.id)) {
+        incident.rca = None;
+    }
+    Ok(incidents)
 }
 
 #[cfg(feature = "enterprise")]
@@ -458,16 +608,22 @@ pub async fn update_incident(
             }
         }
         UpdatePayload::Assignee { assigned_to } => {
-            let assigned_to = assigned_to.trim();
-            if !assigned_to.is_empty()
-                && !matches!(db::user::get(Some(&org_id), assigned_to).await, Ok(Some(_)))
-            {
-                return MetaHttpResponse::bad_request("The assignee is not a member of this org");
-            }
+            // Stored in the member's own spelling, which is what `owner=me` compares.
+            let assigned_to = match assigned_to.trim() {
+                "" => None,
+                typed => match db::user::get(Some(&org_id), typed).await {
+                    Ok(Some(member)) => Some(member.email),
+                    _ => {
+                        return MetaHttpResponse::bad_request(
+                            "The assignee is not a member of this org",
+                        );
+                    }
+                },
+            };
             match openobserve_core::alerts::incidents::update_assignee(
                 &org_id,
                 &incident_id,
-                Some(assigned_to).filter(|a| !a.is_empty()),
+                assigned_to.as_deref(),
                 &user_id,
             )
             .await
@@ -483,10 +639,18 @@ pub async fn update_incident(
             status,
             verdict,
             reason,
+            resolution,
         } => {
+            let resolves = status == IncidentStatus::Resolved;
+            let resolution = match incident_requests::checked_resolution(
+                resolution, resolves, is_case, &user_id,
+            ) {
+                Ok(resolution) => resolution,
+                Err(msg) => return MetaHttpResponse::bad_request(msg),
+            };
             let verdict = match o2_enterprise::enterprise::security::cases::closing_verdict(
                 is_case,
-                status == IncidentStatus::Resolved,
+                resolves,
                 verdict,
                 reason.as_deref(),
             ) {
@@ -503,20 +667,36 @@ pub async fn update_incident(
             {
                 return crate::request::alerts::ack::error_response(e);
             }
-            let change = config::meta::audit::AuditChange::acted(
-                config::meta::audit::ObjectType::Incident,
-                &incident_id,
-                status_action(status),
-            );
-            let response = match openobserve_core::alerts::incidents::update_status(
-                &org_id,
-                &incident_id,
-                status.as_str(),
-                &user_id,
-            )
-            .await
-            {
-                Ok(incident) if status == IncidentStatus::Resolved => {
+            let cause = resolution.as_ref().and_then(|r| r.cause);
+            let change = config::meta::audit::AuditChange {
+                reason: cause.map(|cause| cause.as_str().to_string()),
+                ..config::meta::audit::AuditChange::acted(
+                    config::meta::audit::ObjectType::Incident,
+                    &incident_id,
+                    status_action(status),
+                )
+            };
+            let updated = match &resolution {
+                Some(resolution) => {
+                    openobserve_core::alerts::incidents::resolve_incident(
+                        &org_id,
+                        &incident_id,
+                        resolution,
+                    )
+                    .await
+                }
+                None => {
+                    openobserve_core::alerts::incidents::update_status(
+                        &org_id,
+                        &incident_id,
+                        status.as_str(),
+                        &user_id,
+                    )
+                    .await
+                }
+            };
+            let response = match updated {
+                Ok(incident) if resolves => {
                     if let Some((verdict, reason)) = verdict
                         && let Err(e) = openobserve_core::incidents::append_event(
                             &org_id,
@@ -623,33 +803,212 @@ pub async fn get_external_alert_payload(
     )
 )]
 pub async fn get_incident_stats(Path(org_id): Path<String>) -> Response {
-    use infra::table::alert_incidents::{CaseFilter, count_filtered};
+    use infra::table::alert_incidents::{CaseFilter, insights};
 
     // Counts what the list without `siem` shows: incidents, never security cases.
-    let cases = CaseFilter::NoCases;
-    let open_count = match count_filtered(&org_id, None, cases).await {
-        Ok(all) => count_filtered(&org_id, Some("resolved"), cases)
+    match insights::stats(&org_id, CaseFilter::NoCases).await {
+        Ok(counts) => MetaHttpResponse::json(incident_requests::stats_of(counts)),
+        Err(e) => MetaHttpResponse::internal_error(e),
+    }
+}
+
+/// Refuses unless the caller may list the org's incidents; the route's own check is not enough
+/// where a new path has no permission entry of its own.
+#[cfg(feature = "enterprise")]
+async fn guard_incident_list(org_id: &str, user_id: &str) -> Result<(), Response> {
+    let answer = security::try_incidents_allowed(org_id, user_id, "LIST").await;
+    openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
+}
+
+/// ListIncidentLabels
+#[utoipa::path(
+    get,
+    path = "/v2/{org_id}/alerts/incidents/labels",
+    context_path = "/api",
+    tag = "Incidents",
+    operation_id = "ListIncidentLabels",
+    summary = "List the labels of incidents",
+    description = "Retrieves the labels incidents carry, most common first, to filter the list by. Security cases are left out. This endpoint is only available with enterprise features enabled.",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        IncidentLabelsQuery,
+    ),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = infra::table::alert_incidents::list::LabelOptions),
+        (status = 400, description = "Unknown status", content_type = "application/json", body = ()),
+        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn list_incident_labels(
+    Path(org_id): Path<String>,
+    #[cfg(feature = "enterprise")] Query(query): Query<IncidentLabelsQuery>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Err(resp) = guard_incident_list(&org_id, &user_email.user_id).await {
+            return resp;
+        }
+        let filter = match incident_requests::labels_filter(query.status.as_deref()) {
+            Ok(filter) => filter,
+            Err(msg) => return MetaHttpResponse::bad_request(msg),
+        };
+        match infra::table::alert_incidents::list::label_options(&org_id, &filter).await {
+            Ok(options) => MetaHttpResponse::json(options),
+            Err(e) => MetaHttpResponse::internal_error(e),
+        }
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = org_id;
+        MetaHttpResponse::forbidden("Not Supported")
+    }
+}
+
+/// ListRecurringIncidents
+#[utoipa::path(
+    get,
+    path = "/v2/{org_id}/alerts/incidents/recurring",
+    context_path = "/api",
+    tag = "Incidents",
+    operation_id = "ListRecurringIncidents",
+    summary = "List recurring incidents",
+    description = "Retrieves the incidents one alert opened more than once on the same target, each group once with its latest incident, which the filters apply to. The largest group comes first unless a sort is given. Security cases are left out, so `siem` is refused. This endpoint is only available with enterprise features enabled.",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        RecurringWindowQuery,
+        ListIncidentsQuery,
+    ),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = RecurringIncidentsResponse),
+        (status = 400, description = "Unknown filter or sort value, or days outside 1 to 90", content_type = "application/json", body = ()),
+        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn list_recurring_incidents(
+    Path(org_id): Path<String>,
+    #[cfg(feature = "enterprise")] Query(window): Query<RecurringWindowQuery>,
+    #[cfg(feature = "enterprise")] Query(query): Query<ListIncidentsQuery>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+    #[cfg(feature = "enterprise")] headers: axum::http::HeaderMap,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        let user_id = &user_email.user_id;
+        if let Err(resp) = guard_incident_list(&org_id, user_id).await {
+            return resp;
+        }
+        if query.siem {
+            return MetaHttpResponse::bad_request("Security cases have no recurring groups");
+        }
+        let now = config::utils::time::now_micros();
+        let asked = match incident_requests::recurring_query(&query, window.days, user_id, now) {
+            Ok(asked) => asked,
+            Err(msg) => return MetaHttpResponse::bad_request(msg),
+        };
+        let page = match infra::table::alert_incidents::repeat::recurring(&org_id, &asked).await {
+            Ok(page) => page,
+            Err(e) => return MetaHttpResponse::internal_error(e),
+        };
+        let (latest, groups): (Vec<_>, Vec<_>) = page
+            .rows
+            .into_iter()
+            .map(|row| {
+                let opening_alert_id = row.latest.opening_alert_id.clone();
+                (row.latest, (row.count, opening_alert_id, row.last_cause))
+            })
+            .unzip();
+        match shown_incidents(&org_id, latest, &headers, user_id).await {
+            Ok(incidents) => MetaHttpResponse::json(RecurringIncidentsResponse {
+                groups: incidents
+                    .into_iter()
+                    .zip(groups)
+                    .map(|(incident, (count, opening_alert_id, last_cause))| {
+                        RecurringIncidentGroup {
+                            incident,
+                            count,
+                            opening_alert_id,
+                            last_cause,
+                        }
+                    })
+                    .collect(),
+                total: page.total,
+                severity_counts: page.severity_counts,
+                labels_cut: page.labels_cut,
+            }),
+            Err(e) => MetaHttpResponse::internal_error(e),
+        }
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = org_id;
+        MetaHttpResponse::forbidden("Not Supported")
+    }
+}
+
+/// GetIncidentInsights
+#[utoipa::path(
+    get,
+    path = "/v2/{org_id}/alerts/incidents/insights",
+    context_path = "/api",
+    tag = "Incidents",
+    operation_id = "GetIncidentInsights",
+    summary = "Get incident insights",
+    description = "Retrieves counts over the open incidents, and those opened and resolved in the last 7, 30 or 90 UTC days. Security cases are left out. This endpoint is only available with enterprise features enabled.",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        IncidentInsightsQuery,
+    ),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = infra::table::alert_incidents::insights::IncidentInsights),
+        (status = 400, description = "Days other than 7, 30 or 90", content_type = "application/json", body = ()),
+        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn get_incident_insights(
+    Path(org_id): Path<String>,
+    #[cfg(feature = "enterprise")] Query(query): Query<IncidentInsightsQuery>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Err(resp) = guard_incident_list(&org_id, &user_email.user_id).await {
+            return resp;
+        }
+        let days = match incident_requests::insights_days(query.days) {
+            Ok(days) => days,
+            Err(msg) => return MetaHttpResponse::bad_request(msg),
+        };
+        let groups = db::system_settings::get_semantic_field_groups(&org_id).await;
+        let cluster_keys = incident_requests::cluster_label_keys(&groups);
+        let now = config::utils::time::now_micros();
+        match infra::table::alert_incidents::insights::insights(&org_id, now, days, &cluster_keys)
             .await
-            .map(|resolved| all.saturating_sub(resolved)),
-        Err(e) => Err(e),
-    };
-    let open_count = match open_count {
-        Ok(c) => c as i64,
-        Err(e) => return MetaHttpResponse::internal_error(e),
-    };
-
-    let stats = config::meta::alerts::incidents::IncidentStats {
-        total_incidents: 0, // Would need additional query
-        open_incidents: open_count,
-        acknowledged_incidents: 0,
-        resolved_incidents: 0,
-        by_severity: std::collections::HashMap::new(),
-        by_service: std::collections::HashMap::new(),
-        mttr_minutes: None,
-        alerts_per_incident_avg: 0.0,
-    };
-
-    MetaHttpResponse::json(stats)
+        {
+            Ok(insights) => MetaHttpResponse::json(insights),
+            Err(e) => MetaHttpResponse::internal_error(e),
+        }
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = org_id;
+        MetaHttpResponse::forbidden("Not Supported")
+    }
 }
 
 /// Response for severity update — wraps Incident and signals whether analysis is running
@@ -1971,6 +2330,50 @@ pub async fn post_incident_comment(
     MetaHttpResponse::forbidden("Not Supported")
 }
 
+/// Tells everyone following the incident where it stands; a resolved one still takes updates.
+pub async fn post_incident_status_update(
+    Path((org_id, incident_id)): Path<(String, String)>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+    #[cfg(feature = "enterprise")] Json(body): Json<StatusUpdateRequest>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        use config::meta::alerts::incidents::IncidentEvent;
+
+        let user_id = user_email.user_id;
+        let now = config::utils::time::now_micros();
+        if let Err(msg) = incident_requests::checked_status_update(&body, now) {
+            return MetaHttpResponse::bad_request(msg);
+        }
+        if let Err(resp) =
+            security::guard_case_or_incidents(&org_id, &user_id, &incident_id, "PUT", "POST").await
+        {
+            return resp;
+        }
+        // The primary, so the update names the status an ack or a close just wrote.
+        let incident = match infra::table::alert_incidents::get_rw(&org_id, &incident_id).await {
+            Ok(Some(incident)) => incident,
+            Ok(None) => return MetaHttpResponse::not_found("Incident not found"),
+            Err(e) => return MetaHttpResponse::internal_error(e),
+        };
+        let state = incident.status.parse().unwrap_or_default();
+        let event = IncidentEvent::status_update(user_id, body.message, state, body.next_update_at);
+        let appended =
+            openobserve_core::incidents::append_event(&org_id, &incident_id, event.clone()).await;
+        match appended {
+            Ok(()) => MetaHttpResponse::json(event),
+            Err(e) => {
+                MetaHttpResponse::internal_error(format!("Failed to add the status update: {e}"))
+            }
+        }
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org_id, incident_id);
+        MetaHttpResponse::forbidden("Not Supported")
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct CommentRequest {
     pub comment: String,
@@ -2006,10 +2409,7 @@ pub async fn trigger_incident_rca(_path: Path<(String, String)>) -> Response {
 )]
 pub async fn list_incidents(_path: Path<String>, _query: Query<ListIncidentsQuery>) -> Response {
     // Only supported with enterprise features enabled
-    MetaHttpResponse::json(ListIncidentsResponse {
-        incidents: vec![],
-        total: 0,
-    })
+    MetaHttpResponse::json(ListIncidentsResponse::default())
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -2223,13 +2623,7 @@ mod tests {
 
     #[test]
     fn test_list_incidents_query_defaults() {
-        let query = ListIncidentsQuery {
-            status: None,
-            limit: default_limit(),
-            offset: 0,
-            #[cfg(feature = "enterprise")]
-            siem: false,
-        };
+        let query = ListIncidentsQuery::default();
         assert_eq!(query.limit, 50);
         assert_eq!(query.offset, 0);
         assert!(query.status.is_none());
@@ -2251,6 +2645,45 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn the_incident_summaries_are_refused_without_the_list_grant() {
+        use axum::http::StatusCode;
+
+        crate::request::security::tests::meta_store().await;
+        let org = || Path("summaries-org".to_string());
+        for (viewer, grants, status) in [
+            (
+                "summaries-get-viewer",
+                &["incidents:GET"],
+                StatusCode::FORBIDDEN,
+            ),
+            ("summaries-list-viewer", &["incidents:LIST"], StatusCode::OK),
+        ] {
+            crate::request::security::tests::grant(viewer, grants);
+            let user = || {
+                Headers(UserEmail {
+                    user_id: viewer.to_string(),
+                })
+            };
+            let answers = [
+                list_incident_labels(org(), Query(Default::default()), user()).await,
+                list_recurring_incidents(
+                    org(),
+                    Query(Default::default()),
+                    Query(Default::default()),
+                    user(),
+                    HeaderMap::new(),
+                )
+                .await,
+                get_incident_insights(org(), Query(Default::default()), user()).await,
+            ];
+            for answer in answers {
+                assert_eq!(answer.status(), status, "{viewer}");
+            }
+        }
+    }
+
     #[test]
     fn test_list_incidents_query_with_status() {
         let query = ListIncidentsQuery {
@@ -2259,6 +2692,7 @@ mod tests {
             offset: 25,
             #[cfg(feature = "enterprise")]
             siem: true,
+            ..Default::default()
         };
         assert_eq!(query.status.unwrap(), "open");
         assert_eq!(query.limit, 100);
@@ -2269,10 +2703,7 @@ mod tests {
 
     #[test]
     fn test_list_incidents_response_structure() {
-        let response = ListIncidentsResponse {
-            incidents: vec![],
-            total: 0,
-        };
+        let response = ListIncidentsResponse::default();
         assert_eq!(response.incidents.len(), 0);
         assert_eq!(response.total, 0);
     }
@@ -2308,11 +2739,16 @@ mod tests {
             linked_case_ids: None,
             origin: None,
             detection_gone: None,
+            resolved_by: None,
+            resolve_cause: None,
+            resolve_note: None,
+            repeat: None,
         };
 
         let response = ListIncidentsResponse {
             incidents: vec![incident],
             total: 1,
+            ..Default::default()
         };
         assert_eq!(response.incidents.len(), 1);
         assert_eq!(response.total, 1);
@@ -2361,6 +2797,7 @@ mod tests {
             status: IncidentStatus::Acknowledged,
             verdict: None,
             reason: None,
+            resolution: None,
         };
         let json = serde_json::to_string(&payload).unwrap();
         assert!(json.contains("acknowledged"));
@@ -2406,6 +2843,7 @@ mod tests {
     #[test]
     fn test_update_payload_rejects_a_second_field() {
         for json in [
+            r#"{"status":"resolved","resolution":{"because":"x"}}"#,
             r#"{"title":"x","status":"resolved"}"#,
             r#"{"severity":"P4","status":"resolved"}"#,
             r#"{"title":"x","severity":"P1"}"#,
@@ -2430,6 +2868,7 @@ mod tests {
                 status: IncidentStatus::Resolved,
                 verdict: Some(config::meta::alerts::incidents::CaseVerdict::FalsePositive),
                 reason: Some(_),
+                resolution: None,
             }
         ));
         let assign: UpdatePayload = serde_json::from_str(r#"{"assigned_to":"a@acme.io"}"#).unwrap();
@@ -2440,6 +2879,23 @@ mod tests {
         assert!(
             serde_json::from_str::<UpdatePayload>(r#"{"assigned_to":"a","title":"x"}"#).is_err()
         );
+    }
+
+    #[test]
+    fn a_resolve_carries_its_cause_and_note_as_sent() {
+        let close: UpdatePayload = serde_json::from_str(
+            r#"{"status":"resolved","resolution":{"cause":"not_a_cause","note":"n"}}"#,
+        )
+        .unwrap();
+        let UpdatePayload::Status {
+            resolution: Some(resolution),
+            ..
+        } = close
+        else {
+            panic!("Expected a resolution");
+        };
+        assert_eq!(resolution.cause.as_deref(), Some("not_a_cause"));
+        assert_eq!(resolution.note.as_deref(), Some("n"));
     }
 
     #[test]
@@ -2571,6 +3027,7 @@ mod tests {
                 cancelled_by: Some("a.rao@acme.io".to_string()),
                 error_reason: None,
                 has_record: true,
+                run_number: None,
             }],
             has_more: true,
         })
@@ -2618,6 +3075,10 @@ mod tests {
             linked_case_ids: None,
             origin: None,
             detection_gone: None,
+            resolved_by: None,
+            resolve_cause: None,
+            resolve_note: None,
+            repeat: None,
         };
         let json = serde_json::to_value(&incident).unwrap();
         assert!(json.as_object().unwrap().contains_key("rca"));
@@ -2767,6 +3228,7 @@ mod tests {
             pending_question_id: None,
             questions_asked: 0,
             deadline_closed_at: None,
+            run_number: None,
         }
     }
 
@@ -3602,6 +4064,11 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            resolved_by: None,
+            resolve_cause: None,
+            resolve_note: None,
+            opening_alert_id: None,
+            repeat_key: None,
         };
         alert_incidents::Entity::insert(alert_incidents::ActiveModel::from(row).reset_all())
             .exec(conn)
@@ -5142,6 +5609,46 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     #[tokio::test]
+    async fn a_status_update_names_the_status_and_needs_an_incident() {
+        use axum::http::StatusCode;
+
+        let conn = steering_tables().await;
+        let org = steering_org("statusupdate");
+        steering_incident(conn, &org, "ops", None).await;
+        infra::table::alert_incidents::update_status(&org, &sid(&org, "ops"), "resolved")
+            .await
+            .unwrap();
+        let post = |id: &str, user: &str| {
+            post_incident_status_update(
+                Path((org.clone(), sid(&org, id))),
+                Headers(UserEmail {
+                    user_id: user.to_string(),
+                }),
+                Json(StatusUpdateRequest {
+                    message: "Rolled back".to_string(),
+                    next_update_at: None,
+                }),
+            )
+        };
+        assert_eq!(
+            post("gone", STEER_ROOT).await.status(),
+            StatusCode::NOT_FOUND
+        );
+        let refused = post("ops", STEER_READER).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        let posted = post("ops", STEER_ROOT).await;
+        assert_eq!(posted.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(posted.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let event: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(event["data"]["state"], "resolved", "{event}");
+        let stored = infra::table::incident_events::get(&org, &sid(&org, "ops")).await;
+        assert_eq!(serde_json::to_value(stored.unwrap().last()).unwrap(), event);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
     async fn test_a_security_case_sub_route_needs_the_security_grant() {
         use axum::http::StatusCode;
         use config::meta::{alerts::alert::Alert, folder::Folder};
@@ -5217,10 +5724,9 @@ mod tests {
         crate::request::security::tests::grant(&admin, &["GET", "PUT", "DELETE"]);
         for (siem, listed) in [(false, "ops"), (true, "case")] {
             let query = ListIncidentsQuery {
-                status: None,
                 limit: 10,
-                offset: 0,
                 siem,
+                ..Default::default()
             };
             let user = Headers(UserEmail {
                 user_id: admin.clone(),
@@ -5415,10 +5921,9 @@ mod tests {
             let org = org.clone();
             async move {
                 let query = ListIncidentsQuery {
-                    status: None,
                     limit: 10,
-                    offset: 0,
                     siem: true,
+                    ..Default::default()
                 };
                 let user = Headers(UserEmail {
                     user_id: ANALYST.to_string(),

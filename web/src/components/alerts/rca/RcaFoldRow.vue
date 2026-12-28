@@ -25,8 +25,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #trigger>
         <span class="flex min-w-0 flex-1 items-center gap-3" data-test="rca-fold-row-toggle">
           <slot name="lead" />
+          <span v-if="$slots.sub" class="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span
+              class="text-sm font-semibold [text-wrap:pretty] break-words"
+              :class="muted ? 'text-text-secondary' : 'text-text-heading'"
+            >
+              <slot />
+            </span>
+            <span class="text-text-secondary text-xs break-words"><slot name="sub" /></span>
+          </span>
           <OTruncatedText
-            v-if="!open"
+            v-else-if="!open"
             as="span"
             class="flex-1 text-sm font-semibold"
             :class="muted ? 'text-text-secondary' : 'text-text-heading'"

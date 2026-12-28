@@ -45,7 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="badge && badge > 0"
             class="menu-badge text-3xs text-text-inverse shadow-error-500/50 border-menu-badge-ring bg-gradient-notification absolute -top-1 -right-2 z-1 flex h-4 min-w-4 animate-pulse items-center justify-center rounded-full border-2 px-1 leading-none font-bold shadow-md [animation-iteration-count:3]"
             aria-live="polite"
-            :aria-label="t('common.notificationsCount', { count: badge })"
+            :aria-label="badgeLabel || t('common.notificationsCount', { count: badge })"
           >
             {{ badge > 99 ? "99+" : badge }}
           </div>
@@ -178,6 +178,11 @@ export default defineComponent({
     badge: {
       type: Number,
       default: 0,
+    },
+    /** What the badge counts, for assistive tech. */
+    badgeLabel: {
+      type: String as unknown as PropType<I18nText>,
+      default: undefined,
     },
 
     // Trigger mode — render as a non-navigating <button> that opens a submenu

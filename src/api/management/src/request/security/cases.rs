@@ -760,10 +760,8 @@ mod tests {
         for siem in [false, true] {
             use crate::request::alerts::incidents::{ListIncidentsQuery, list_incidents};
             let query = ListIncidentsQuery {
-                status: None,
-                limit: 50,
-                offset: 0,
                 siem,
+                ..Default::default()
             };
             let page = body(
                 list_incidents(

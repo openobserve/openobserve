@@ -1942,6 +1942,7 @@ export const BADGE_GROUPS = {
         labelKey: "alerts.incidents.correlationSecondaryMatch",
       },
       alertid: { variant: "default-soft", labelKey: "alerts.incidents.correlationAlertId" },
+      entity: { variant: "primary-soft", labelKey: "alerts.incidents.correlationEntity" },
     },
     fallback: { variant: "default-soft" },
   },

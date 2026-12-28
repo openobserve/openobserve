@@ -215,6 +215,27 @@ describe("OPageHeader with a status", () => {
     plain.unmount();
   });
 
+  it("puts the trail on the title's own line, above the subtitle, only when asked", () => {
+    const header = (props: Record<string, unknown>) =>
+      mount(OPageHeader, {
+        props: { title: raw("Incident"), subtitle: raw("Open"), ...props },
+        slots: { "title-trail": "<span data-test='trail'>P1</span>" },
+        global: { plugins: [i18n, createRouter({ history: createMemoryHistory(), routes: [] })] },
+      });
+    const inTitle = header({ trailInTitle: true });
+    expect(inTitle.findAll('[data-test="trail"]')).toHaveLength(1);
+    expect(inTitle.find('[data-test="trail"]').element.parentElement).toBe(
+      inTitle.find("h1").element.parentElement,
+    );
+    inTitle.unmount();
+    const beside = header({});
+    expect(beside.findAll('[data-test="trail"]')).toHaveLength(1);
+    expect(beside.find('[data-test="trail"]').element.parentElement).not.toBe(
+      beside.find("h1").element.parentElement,
+    );
+    beside.unmount();
+  });
+
   it("keeps a floored title's 10rem row floor unless the trail floor is asked for", () => {
     const className = trailBlock({});
     expect(className).toContain("md:@max-4xl/page:min-w-40");

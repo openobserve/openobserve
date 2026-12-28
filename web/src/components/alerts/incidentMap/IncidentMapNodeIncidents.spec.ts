@@ -13,11 +13,20 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it } from "vitest";
-import { mount } from "@vue/test-utils";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
 import i18n from "@/locales";
 import IncidentMapNodeIncidents from "./IncidentMapNodeIncidents.vue";
+import incidents from "@/services/incidents";
+import { withQueryClient } from "@/test/unit/helpers/queryClient";
 import type { IncidentOverlay, MapIncident } from "@/utils/incidents/incidentMap";
+
+const route = { name: "incidentMap", params: {} as Record<string, string> };
+vi.mock("vue-router", () => ({ useRoute: () => route }));
+vi.mock("@/services/incidents", async (original) => ({
+  ...(await original<typeof import("@/services/incidents")>()),
+  default: { get: vi.fn() },
+}));
 
 const store = { state: { timezone: "UTC", selectedOrganization: { identifier: "default" } } };
 const incident = (id: string, service: string, severity: MapIncident["severity"] = "P2") => ({
@@ -61,10 +70,66 @@ const overlay: IncidentOverlay = {
 const mountSection = (node: { id: string; label?: string } | null) =>
   mount(IncidentMapNodeIncidents, {
     props: { overlay, node },
-    global: { plugins: [i18n], provide: { store } },
+    global: { plugins: [i18n, withQueryClient()], provide: { store } },
   });
 
+const detail = (over: Record<string, unknown> = {}) =>
+  ({
+    data: {
+      id: "pay",
+      severity: "P1",
+      group_values: { "k8s-cluster": "prod-eu" },
+      triggers: [
+        { alert_id: "a", alert_fired_at: 1 },
+        { alert_id: "a", alert_fired_at: 1 },
+        { alert_id: "a", alert_fired_at: 2 },
+      ],
+      ...over,
+    },
+  }) as never;
+
 describe("IncidentMapNodeIncidents", () => {
+  beforeEach(() => {
+    vi.mocked(incidents.get).mockReset().mockResolvedValue(detail());
+    route.name = "incidentMap";
+    route.params = {};
+  });
+
+  it("adds the cluster, the firings and the analysis of each incident", async () => {
+    const wrapper = mountSection({ id: "payments" });
+    expect(wrapper.find('[data-test="incident-map-node-facts-loading"]').exists()).toBe(true);
+    await flushPromises();
+
+    const facts = wrapper.get('[data-test="incident-map-node-facts-pay"]');
+    expect(facts.get('[data-test="incident-map-node-facts-cluster"]').text()).toBe("prod-eu");
+    expect(facts.get('[data-test="incident-map-node-facts-firings"]').text()).toBe("2");
+    expect(facts.get('[data-test="incident-map-node-facts-analysis"]').text()).not.toBe("");
+  });
+
+  it("keeps the incident and its links when those facts cannot be read", async () => {
+    vi.mocked(incidents.get).mockRejectedValue({ response: { status: 403 } });
+    const wrapper = mountSection({ id: "payments" });
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="incident-map-node-facts-firings"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="incident-map-node-incidents-open-pay"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="incident-map-node-facts-pay"]').text()).toContain(
+      "Last firing",
+    );
+  });
+
+  it("opens an incident with its button, which the incident's own page leaves out", async () => {
+    const wrapper = mountSection({ id: "payments" });
+    await wrapper.get('[data-test="incident-map-node-incidents-go-pay"]').trigger("click");
+    expect(wrapper.emitted("open-incident")).toHaveLength(1);
+
+    route.name = "incidentDetail";
+    route.params = { id: "pay" };
+    const own = mountSection({ id: "payments" });
+    expect(own.find('[data-test="incident-map-node-incidents-go-pay"]').exists()).toBe(false);
+    expect(own.find('[data-test="incident-map-node-incidents-go-p2"]').exists()).toBe(true);
+  });
+
   it("lists the incidents on the node, each with its links", () => {
     const wrapper = mountSection({ id: "payments", label: "payments" });
 

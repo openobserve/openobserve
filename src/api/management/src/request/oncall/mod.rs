@@ -325,6 +325,13 @@ pub struct CauseAnalyticsQuery {
     pub to: Option<i64>,
 }
 
+/// The window of [`delivery_analytics`], with the defaults of [`CauseAnalyticsQuery`].
+#[derive(Debug, Default, Deserialize)]
+pub struct DeliveryAnalyticsQuery {
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+}
+
 /// Promotes a firing to a full incident.
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 pub struct PromoteRequest {
@@ -6210,6 +6217,55 @@ pub async fn cause_analytics(
                 }))
             }
             Err(e) => internal_error("cause_analytics", &e),
+        }
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org_id, q);
+        MetaHttpResponse::forbidden("Not Supported")
+    }
+}
+
+/// How many of the org's pages reached somebody.
+#[utoipa::path(
+    get,
+    path = "/{org_id}/oncall/analytics/deliveries",
+    context_path = "/api",
+    tag = "OnCall",
+    operation_id = "OnCallDeliveryAnalytics",
+    summary = "How many pages were delivered over a window",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("from" = Option<i64>, Query, description = "Window start (microseconds); defaults to 30 days before `to`"),
+        ("to" = Option<i64>, Query, description = "Window end (microseconds); defaults to now"),
+    ),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = infra::table::oncall_responses::OrgPageDelivery),
+        (status = 400, description = "Window inverted or too long", content_type = "application/json", body = Object),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "list"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn delivery_analytics(
+    Path(org_id): Path<String>,
+    Query(q): Query<DeliveryAnalyticsQuery>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
+            return res;
+        }
+        let (from, to) = match analytics_window(q.from, q.to) {
+            Ok(w) => w,
+            Err(msg) => return MetaHttpResponse::bad_request(msg),
+        };
+        match infra::table::oncall_responses::org_page_delivery(&org_id, from, to).await {
+            Ok(delivery) => MetaHttpResponse::json(delivery),
+            Err(e) => internal_error("delivery_analytics", &e),
         }
     }
     #[cfg(not(feature = "enterprise"))]

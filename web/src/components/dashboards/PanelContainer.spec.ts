@@ -3544,6 +3544,60 @@ describe("PanelContainer", () => {
       expect(wrapper.emitted("exploreAddToDashboard")).toEqual([[mockPanelData]]);
     });
 
+    describe("query actions", () => {
+      const executed = {
+        queries: [{ query: "SELECT 1", startTime: 1_000_000, endTime: 2_000_000 }],
+      };
+      const metricsPanel = {
+        ...mockPanelData,
+        queryType: "sql",
+        queries: [{ query: "SELECT 1", fields: { stream: "cpu", stream_type: "metrics" } }],
+      };
+      const show = async (props: Record<string, unknown>) => {
+        wrapper = createWrapper(props, menuStubs);
+        wrapper.vm.metaDataValue(executed);
+        await wrapper.vm.$nextTick();
+      };
+      const shown = () =>
+        ["panel-query-open-metrics", "panel-query-copy"].filter((id) =>
+          wrapper.find(`[data-test="${id}"]`).exists(),
+        );
+
+      it.each([
+        [{ viewOnly: true }],
+        [{ viewOnly: true, exploreActions: true }],
+        [{ viewOnly: false, queryActions: true }],
+      ])("are not offered for %o", async (props) => {
+        await show({ ...props, data: metricsPanel });
+        expect(shown()).toEqual([]);
+      });
+
+      it("wait until the panel ran a query", async () => {
+        wrapper = createWrapper(
+          { viewOnly: true, queryActions: true, data: metricsPanel },
+          menuStubs,
+        );
+        expect(shown()).toEqual([]);
+        wrapper.vm.metaDataValue(executed);
+        await wrapper.vm.$nextTick();
+        expect(shown()).toEqual(["panel-query-open-metrics", "panel-query-copy"]);
+        expect(moreVertTriggers()).toHaveLength(1);
+        expect(moreVertTriggers()[0].attributes("data-test")).toBe("panel-query-actions-btn");
+      });
+
+      it("open the Metrics page in a new tab", async () => {
+        const open = vi.spyOn(window, "open").mockReturnValue(null);
+        await show({ viewOnly: true, queryActions: true, data: metricsPanel });
+        await wrapper.find('[data-test="panel-query-open-metrics"]').trigger("click");
+        expect(open).toHaveBeenCalledWith(
+          expect.stringMatching(/\/metrics\?.*from=1000000&to=2000000/),
+          "_blank",
+          "noopener",
+        );
+        open.mockRestore();
+      });
+    });
+
     describe("single view-only menu", () => {
       const items = [
         "ai-entry-panel-explain",

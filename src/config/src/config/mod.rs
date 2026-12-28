@@ -224,7 +224,12 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 208: secret store integration: synthetics_probe_tokens.location_id and secret_ref_validations.
 // 209: index autoresolve_runs by incident, for the runs an incident lists.
 // 210: add alert_incident_alerts.row_labels, the anchor keys of a firing's other rows.
-pub const DB_SCHEMA_VERSION: u64 = 210;
+// 211: add alert_incidents.resolved_by, resolve_cause and resolve_note.
+// 212: add alert_incidents.opening_alert_id and repeat_key, keyed for the last 30 days.
+// 213: index alert_incidents by org with created_at, last_alert_at and resolved_at.
+// 214: add rca_runs.run_number, a run's number on its incident.
+// 215: add alert_incident_alerts.actual_value, the value that fired an alert.
+pub const DB_SCHEMA_VERSION: u64 = 215;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

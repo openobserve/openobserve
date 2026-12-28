@@ -230,6 +230,9 @@ pub struct PreviousResult {
     #[serde(default)]
     pub confidence: Option<String>,
     pub ended_at: i64,
+    /// Its one-line answer; absent for a run that ended before it was kept.
+    #[serde(default)]
+    pub headline: Option<String>,
 }
 
 /// The `alert_incidents.rca_summary` JSON: display-only fields of the latest run.
@@ -252,6 +255,8 @@ pub struct RunSummaryFields {
     pub deadline_at: Option<i64>,
     /// Who cancelled the latest run (display only).
     pub cancelled_by: Option<String>,
+    /// The completed run's one-line answer ([`crate::meta::oncall::rca_run::headline_of`]).
+    pub headline: Option<String>,
     pub previous: Option<PreviousResult>,
 }
 
@@ -269,6 +274,7 @@ impl Default for RunSummaryFields {
             detail: None,
             deadline_at: None,
             cancelled_by: None,
+            headline: None,
             previous: None,
         }
     }
@@ -324,6 +330,9 @@ pub struct RcaRunItem {
     /// The run stored a record, so a cancelled or failed run's partial ledger still opens.
     #[serde(default)]
     pub has_record: bool,
+    /// The run's number on its incident, from 1; absent for alert runs and pre-run reports.
+    #[serde(default)]
+    pub run_number: Option<i32>,
 }
 
 /// One analysis run (`rca_runs` row).
@@ -379,6 +388,9 @@ pub struct RcaRun {
     /// When the sweeper closed the answer deadline, µs.
     #[serde(default)]
     pub deadline_closed_at: Option<i64>,
+    /// The run's number on its incident, from 1; absent for alert runs and pre-run reports.
+    #[serde(default)]
+    pub run_number: Option<i32>,
 }
 
 /// `GET .../rca/runs` response.
@@ -414,6 +426,7 @@ impl V1Report {
             cancelled_by: None,
             error_reason: None,
             has_record: false,
+            run_number: None,
         }
     }
 
@@ -450,6 +463,7 @@ impl V1Report {
             pending_question_id: None,
             questions_asked: 0,
             deadline_closed_at: None,
+            run_number: None,
         }
     }
 
@@ -511,6 +525,7 @@ pub fn next_previous(
             outcome: seen_outcome.map(str::to_string),
             confidence: seen_confidence.map(str::to_string),
             ended_at,
+            headline: seen_summary.and_then(|s| s.headline.clone()),
         }),
         _ => seen_summary.and_then(|s| s.previous.clone()),
     }
@@ -649,6 +664,7 @@ mod tests {
                 outcome: Some("root_cause".to_string()),
                 confidence: Some("high".to_string()),
                 ended_at,
+                headline: Some("Pool exhausted".to_string()),
             }),
             ..Default::default()
         }
@@ -672,8 +688,16 @@ mod tests {
                 outcome: Some("root_cause".to_string()),
                 confidence: Some("medium".to_string()),
                 ended_at: 42,
+                headline: None,
             })
         );
+        let answered = RunSummaryFields {
+            headline: Some("Disk full".to_string()),
+            ..older.clone()
+        };
+        let seen = (Some("R1"), Some(RunState::Completed), Some(42));
+        let next = next_previous(seen.0, seen.1, seen.2, None, None, Some(&answered)).unwrap();
+        assert_eq!(next.headline.as_deref(), Some("Disk full"));
 
         // A failed, cancelled or live seen run keeps the seen summary's `previous`.
         for state in [

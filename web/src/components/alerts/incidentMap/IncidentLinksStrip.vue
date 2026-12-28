@@ -15,16 +15,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <OCard
+  <OverviewCard
     v-if="links.length"
-    variant="glass"
-    class="shrink-0 gap-2 px-4 py-3"
+    :title="t('alerts.incidents.map.linkedIncidents')"
     data-test="incident-links-strip"
   >
-    <div class="flex items-center gap-2">
-      <h3 class="text-text-heading text-sm font-semibold">
-        {{ t("alerts.incidents.map.linkedIncidents") }}
-      </h3>
+    <template #title-extra>
       <OButton
         v-if="mapBuilt"
         variant="ghost-primary"
@@ -35,15 +31,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @click="openMap(incident)"
         >{{ t("alerts.incidents.map.viewOnMap") }}</OButton
       >
-    </div>
+    </template>
     <IncidentLinkList :items="links" @open="openIncident" />
-  </OCard>
+  </OverviewCard>
 </template>
 
 <script setup lang="ts">
 import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OCard from "@/lib/core/Card/OCard.vue";
+import OverviewCard from "../incidentDetail/overview/OverviewCard.vue";
 import IncidentLinkList from "./IncidentLinkList.vue";
 import { useMapIncidentNav } from "./useMapIncidentNav";
 import type { RelatedIncident } from "@/utils/incidents/incidentMap";

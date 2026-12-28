@@ -19,6 +19,8 @@
 //! in `config::meta::alerts::state` so it is unit-testable without a database.
 //! This module is the persistence layer only.
 
+use std::collections::HashSet;
+
 use config::meta::{
     alerts::{
         dispatch::DeliveryEpisode,
@@ -42,6 +44,9 @@ use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
     errors,
 };
+
+/// `(alert id, group key)` pairs bound per query.
+const HELD_PAIRS_CHUNK: usize = 500;
 
 /// What [`persist_group_plan`] wrote, so callers replicate, emit and clear only that.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -250,6 +255,48 @@ pub async fn last_downtime_ids_with<C: sea_orm::ConnectionTrait>(
         .into_iter()
         .filter_map(|m| m.last_downtime_id.map(|id| (m.alert_id, id)))
         .collect())
+}
+
+/// Which of these `(alert id, group key)` pairs the alerts keep a row for.
+pub async fn group_keys_held(
+    pairs: &[(String, String)],
+) -> Result<HashSet<(String, String)>, errors::Error> {
+    group_keys_held_with(get_orm_client_ro().await, pairs).await
+}
+
+/// [`group_keys_held`] against a caller-supplied connection.
+pub async fn group_keys_held_with<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    pairs: &[(String, String)],
+) -> Result<HashSet<(String, String)>, errors::Error> {
+    use sea_orm::sea_query::Expr;
+
+    let distinct: Vec<(String, String)> = pairs
+        .iter()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .cloned()
+        .collect();
+    let mut held = HashSet::with_capacity(distinct.len());
+    for chunk in distinct.chunks(HELD_PAIRS_CHUNK) {
+        let among = Expr::tuple([
+            Expr::col(alert_states::Column::AlertId).into(),
+            Expr::col(alert_states::Column::GroupKey).into(),
+        ])
+        .in_tuples(chunk.iter().cloned());
+        let found: Vec<(String, String)> = alert_states::Entity::find()
+            .select_only()
+            .columns([
+                alert_states::Column::AlertId,
+                alert_states::Column::GroupKey,
+            ])
+            .filter(among)
+            .into_tuple()
+            .all(conn)
+            .await?;
+        held.extend(found);
+    }
+    Ok(held)
 }
 
 /// All per-group rows for one alert.
@@ -1562,6 +1609,35 @@ mod tests {
             last_downtime_id: None,
             firing_started_at: None,
         }
+    }
+
+    #[tokio::test]
+    async fn only_the_group_keys_an_alert_keeps_are_held() {
+        let db = db().await;
+        for (alert, key) in [("a1", "host=h1"), ("a1", "host=h2"), ("a2", "host=h1")] {
+            let row = alert_states::Model {
+                alert_id: alert.to_string(),
+                group_key: key.to_string(),
+                ..model(None)
+            };
+            alert_states::ActiveModel::from(row)
+                .insert(&db)
+                .await
+                .unwrap();
+        }
+        let pair = |alert: &str, key: &str| (alert.to_string(), key.to_string());
+        let mut asked: Vec<_> = (0..HELD_PAIRS_CHUNK)
+            .map(|n| pair("a1", &format!("host=x{n}")))
+            .collect();
+        asked.extend([
+            pair("a1", "host=h1"),
+            pair("a1", "host=h1"),
+            pair("a2", "host=h2"),
+            pair("a2", "host=h1"),
+        ]);
+        let held = group_keys_held_with(&db, &asked).await.unwrap();
+        assert_eq!(held, [pair("a1", "host=h1"), pair("a2", "host=h1")].into());
+        assert!(group_keys_held_with(&db, &[]).await.unwrap().is_empty());
     }
 
     #[test]

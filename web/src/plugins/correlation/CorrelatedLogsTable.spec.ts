@@ -925,4 +925,41 @@ describe("CorrelatedLogsTable.vue", () => {
       );
     });
   });
+
+  describe("readable lines (opt-in)", () => {
+    const columnsOf = (w: any) =>
+      w
+        .findComponent({ name: "OTable" })
+        .vm.$attrs.columns.map((column: { id: string }) => column.id);
+    const header = (w: any) => w.findComponent({ name: "CorrelationEventHeader" });
+
+    it("shows time, stream and message, and leaves the header to the host", async () => {
+      await withResults([{ _timestamp: 1, message: "timeout" }]);
+      wrapper = createWrapper({ readable: true, hideHeader: true });
+      await flushPromises();
+      const ids = columnsOf(wrapper);
+      expect(ids[0]).toBe("_timestamp");
+      expect(ids.at(-1)).toBe("log_message");
+      expect(ids).toHaveLength(3);
+      expect(header(wrapper).exists()).toBe(false);
+    });
+
+    it("changes nothing for hosts that don't ask for it", async () => {
+      await withResults([{ _timestamp: 1, message: "timeout" }]);
+      wrapper = createWrapper();
+      await flushPromises();
+      expect(columnsOf(wrapper)).not.toContain("log_message");
+      expect(header(wrapper).exists()).toBe(true);
+    });
+
+    it("reports the time of the line under the pointer", async () => {
+      await withResults([{ _timestamp: 7, message: "timeout" }]);
+      wrapper = createWrapper({ readable: true });
+      await flushPromises();
+      const table = wrapper.findComponent({ name: "OTable" }).vm.$attrs;
+      table.onRowMouseenter({ _timestamp: 7 });
+      table.onRowMouseleave();
+      expect(wrapper.emitted("rowHover")).toEqual([[7], [null]]);
+    });
+  });
 });

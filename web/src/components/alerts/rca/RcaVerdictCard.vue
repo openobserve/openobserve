@@ -17,10 +17,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <section
     data-test="rca-verdict-card"
-    class="border-border-default flex flex-col gap-3 border-b pb-5"
+    class="border-border-default flex flex-col gap-3"
+    :class="boxed ? 'rounded-default bg-surface-base border p-4' : 'border-b pb-5'"
   >
+    <RcaVerdictPanel
+      v-if="boxed && graded && summary"
+      :summary="summary"
+      :headline="headline"
+      :verdict-details="verdictDetails"
+      :report-text="reportText"
+      :firing-scope="firingScope"
+      :alerts-now="alertsNow"
+      :timezone="timezone"
+      :run-span="runSpan"
+      :dimensions="dimensions"
+      :service-map="serviceMap"
+      :seen-before="seenBefore"
+      @open-hypothesis="$emit('open-hypothesis', $event)"
+      @show-unverified="$emit('show-unverified')"
+      @jump="$emit('jump', $event)"
+    />
     <RcaVerdictSummary
-      v-if="graded && summary"
+      v-else-if="graded && summary"
       :summary="summary"
       :headline="headline"
       :verdict-details="verdictDetails"
@@ -160,8 +178,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :stage-index="stageIndex"
       :stage="stage"
     />
+    <slot v-if="cardState === 'investigating'" name="running" />
 
-    <dl v-if="graded && suspectText" class="m-0 min-w-0">
+    <dl v-if="graded && suspectText && !boxed" class="m-0 min-w-0">
       <dt class="text-text-secondary text-xs">
         {{ t("alerts.incidents.rcaSummary.suspectChange") }}
       </dt>
@@ -432,13 +451,7 @@ import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import type {
-  RcaChangeKind,
-  RcaRunError,
-  RcaRunMode,
-  RcaRunSummary,
-  RcaSummaryCause,
-} from "@/services/incidents";
+import type { RcaRunError, RcaRunMode, RcaRunSummary, RcaSummaryCause } from "@/services/incidents";
 import {
   RCA_OUTCOME_PILL,
   rcaBandLabel,
@@ -457,8 +470,10 @@ import RcaBlockedBanner from "./RcaBlockedBanner.vue";
 import RcaInlineText from "./RcaInlineText.vue";
 import RcaPill from "./RcaPill.vue";
 import RcaStageStepper from "./RcaStageStepper.vue";
+import RcaVerdictPanel from "./RcaVerdictPanel.vue";
 import RcaVerdictSummary from "./RcaVerdictSummary.vue";
-import type { RcaAlertsNow, RcaFiringScope } from "./rcaLight";
+import type { RcaAlertsNow, RcaFiringScope, RcaIncidentDimension, RcaJumpTarget } from "./rcaLight";
+import { rcaChangeKindLabel, rcaChangeRemarks } from "./useRcaVerdictFacts";
 
 const props = withDefaults(
   defineProps<{
@@ -517,6 +532,13 @@ const props = withDefaults(
     startLockedReason?: I18nText;
     /** Shown inside the assistant's thread, which is already the thread to follow. */
     inThread?: boolean;
+    /** The incident page's card, whose graded answer has fact tiles and counts to jump to. */
+    boxed?: boolean;
+    /** `boxed` only: when the run ran and for how long. */
+    runSpan?: I18nText | null;
+    dimensions?: RcaIncidentDimension[];
+    serviceMap?: boolean;
+    seenBefore?: number | null;
   }>(),
   {
     waitingInput: false,
@@ -550,6 +572,11 @@ const props = withDefaults(
     timezone: "UTC",
     startLockedReason: undefined,
     inThread: false,
+    boxed: false,
+    runSpan: null,
+    dimensions: () => [],
+    serviceMap: false,
+    seenBefore: null,
   },
 );
 
@@ -567,6 +594,8 @@ defineEmits<{
   resume: [];
   /** The open-finding chip: open that hypothesis. */
   "open-hypothesis": [hypothesisId: string];
+  /** `boxed` only: a fact or count that leads to another part of the page. */
+  jump: [target: RcaJumpTarget];
 }>();
 
 const { t } = useI18nTyped();
@@ -761,29 +790,18 @@ const blindSpotCount = computed(() =>
   partial.value ? (props.summary?.blind_spots.length ?? 0) : 0,
 );
 
-const CHANGE_KIND: Record<RcaChangeKind, I18nText> = {
-  deploy: t("alerts.incidents.rcaSummary.changeKind.deploy"),
-  commit: t("alerts.incidents.rcaSummary.changeKind.commit"),
-  config_change: t("alerts.incidents.rcaSummary.changeKind.configChange"),
-  feature_flag: t("alerts.incidents.rcaSummary.changeKind.featureFlag"),
-  infra: t("alerts.incidents.rcaSummary.changeKind.infra"),
-};
-
 /** "Deploy 4f2c1e · 14:02 UTC (diff not read) (from a.rao)"; null hides the row. */
 const suspectText = computed<I18nText | null>(() => {
   const change = card.value?.suspect_change;
   if (!change) return null;
   const parts = [
     t("alerts.incidents.rcaSummary.suspectRef", {
-      kind: CHANGE_KIND[change.kind],
+      kind: rcaChangeKindLabel(t, change.kind),
       reference: change.reference,
       time: formatTimestampInTimezone(change.occurred_at, "HH:mm", "UTC"),
     }),
+    ...rcaChangeRemarks(t, change),
   ];
-  if (change.shown_state === "not_read") parts.push(t("alerts.incidents.rcaSummary.diffNotRead"));
-  if (change.lead_author) {
-    parts.push(t("alerts.incidents.rcaSummary.fromAuthor", { author: change.lead_author }));
-  }
   return raw(parts.join(" "));
 });
 

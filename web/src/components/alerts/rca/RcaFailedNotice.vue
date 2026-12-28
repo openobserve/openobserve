@@ -28,7 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </p>
     <p class="text-banner-error-soft-text m-0 mt-0.5 text-sm">
       <template v-if="short">
-        {{ t("alerts.incidents.rcaLight.lastTry", { time: lastTry }) }}
+        {{ t("alerts.incidents.v8.analysis.lastTry", { time: lastTry }) }}
       </template>
       <template v-else>
         {{ t("alerts.incidents.rcaLight.failedText", { reason: firstReason }) }}
@@ -78,7 +78,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         icon-left="arrow-forward"
         @click="$emit('open-analysis')"
       >
-        {{ t("alerts.incidents.rcaLight.goToAnalysis") }}
+        {{ t("alerts.incidents.v8.analysis.openAnalysisView") }}
       </OButton>
       <OTooltip v-else :content="startLockedReason" :disabled="!startLockedReason">
         <span class="inline-flex">
@@ -114,7 +114,7 @@ const props = withDefaults(
     failed: RcaFailedAnalyses;
     /** The app's time zone. */
     timezone?: string;
-    /** The Report tab's pointer to Incident Analysis, without Retry or reasons. */
+    /** The Report view's pointer to the analysis, without Retry or reasons. */
     short?: boolean;
     retrying?: boolean;
     /** Why no new run can start: Retry stays visible, disabled, with this reason. */

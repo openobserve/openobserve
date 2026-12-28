@@ -22,11 +22,6 @@ import { RCA_T0, rcaRunItem, sec } from "@/test/unit/fixtures/rcaThread";
 // ODropdown renders its menu only when open; the stubs render every item so the
 // menu contents can be asserted and selected directly.
 const stubs = {
-  OPopover: {
-    props: ["open"],
-    template:
-      "<div data-test='popover-stub' :data-open='open'><slot name='trigger' /><slot v-if='open' /></div>",
-  },
   ODropdown: { template: "<div><slot name='trigger' /><slot /></div>" },
   ODropdownGroup: {
     props: ["label"],
@@ -54,6 +49,7 @@ const stubs = {
 const RUNS = [
   rcaRunItem({
     run_id: "run-4",
+    run_number: 4,
     trigger: "reanalyze",
     started_by: "j.okafor@acme.io",
     state: "running",
@@ -62,6 +58,7 @@ const RUNS = [
   }),
   rcaRunItem({
     run_id: "run-3",
+    run_number: 3,
     trigger: "manual",
     started_by: "a.rao@acme.io",
     state: "failed",
@@ -70,16 +67,25 @@ const RUNS = [
   }),
   rcaRunItem({
     run_id: "run-2",
+    run_number: 2,
     trigger: "oncall_page",
     state: "cancelled",
     started_at: RCA_T0 + sec(900),
     has_record: true,
   }),
-  rcaRunItem({ run_id: "run-1", trigger: "auto_new_incident", state: "completed" }),
+  rcaRunItem({
+    run_id: "run-1",
+    run_number: 1,
+    trigger: "auto_new_incident",
+    state: "completed",
+    outcome: "root_cause_identified",
+    confidence: "medium",
+  }),
 ];
 
-const mountBar = (props: Record<string, unknown> = {}) =>
+const mountBar = (props: Record<string, unknown> = {}, slots: Record<string, string> = {}) =>
   mount(RcaAnalysisBar, {
+    slots,
     props: {
       runs: RUNS,
       latestRunId: "run-4",
@@ -96,49 +102,6 @@ const mountBar = (props: Record<string, unknown> = {}) =>
 const byTest = (wrapper: VueWrapper, id: string) => wrapper.find(`[data-test="${id}"]`);
 
 describe("RcaAnalysisBar (contract E5)", () => {
-  describe("report variant", () => {
-    it("shows Copy report and Download as Markdown as buttons, and no analysis actions", async () => {
-      const wrapper = mountBar({ variant: "report", live: false, selectedRunId: "run-4" });
-
-      for (const id of ["rca-reanalyze-btn", "rca-ask-btn", "rca-more-btn", "rca-cancel-btn"]) {
-        expect(byTest(wrapper, id).exists()).toBe(false);
-      }
-      await byTest(wrapper, "rca-report-copy-btn").trigger("click");
-      await byTest(wrapper, "rca-report-download-btn").trigger("click");
-      expect(wrapper.emitted("copy-report")).toHaveLength(1);
-      expect(wrapper.emitted("download-report")).toHaveLength(1);
-    });
-
-    it("previews the copied Markdown in a popover that floats over the page", async () => {
-      const wrapper = mountBar({
-        variant: "report",
-        live: false,
-        copyPreview: "# Title · incident analysis\nLink: x",
-      });
-
-      const preview = byTest(wrapper, "rca-copy-preview");
-      expect(preview.text()).toContain("Copied to clipboard");
-      expect(preview.text()).toContain(
-        "Preview of the copied Markdown · Download as Markdown saves the same text",
-      );
-      expect(byTest(wrapper, "rca-copy-preview-text").text()).toBe(
-        "# Title · incident analysis\nLink: x",
-      );
-      await byTest(wrapper, "rca-copy-preview-close").trigger("click");
-      expect(wrapper.emitted("close-preview")).toHaveLength(1);
-      expect(
-        byTest(mountBar({ variant: "report", live: false }), "rca-copy-preview").exists(),
-      ).toBe(false);
-    });
-
-    it("hides the report buttons while the shown run is live", () => {
-      const wrapper = mountBar({ variant: "report" });
-
-      expect(byTest(wrapper, "rca-report-copy-btn").exists()).toBe(false);
-      expect(byTest(wrapper, "rca-run-selector").exists()).toBe(true);
-    });
-  });
-
   describe("run selector", () => {
     it("lists the history runs, newest first, with their trigger labels", () => {
       const wrapper = mountBar();
@@ -177,11 +140,46 @@ describe("RcaAnalysisBar (contract E5)", () => {
       expect(wrapper.emitted("select-run")).toEqual([[null], ["run-2"], ["run-1"]]);
     });
 
+    it("a run the server did not number goes by its time, never by its place in the list", () => {
+      const runs = RUNS.map((run) => ({ ...run, run_number: null }));
+      const wrapper = mountBar({ runs });
+
+      const items = wrapper.findAll('[data-test^="rca-history-item-"]');
+      expect(items.map((item) => item.find("span").text())).toEqual([
+        "Live · Oct 9, 09:53 UTC",
+        "Oct 9, 09:23 UTC",
+        "Oct 9, 09:08 UTC",
+        "Oct 9, 08:53 UTC",
+      ]);
+    });
+
+    it("on the incident page each run also shows its answer, and the latest is marked", () => {
+      const wrapper = mountBar({ runDetails: true });
+      const items = wrapper.findAll('[data-test^="rca-history-item-"]');
+
+      expect(byTest(wrapper, "rca-history-group").text()).toContain("Runs, newest first");
+      expect(items[3].find("small").text()).toBe(
+        "Root cause identified · Medium confidence · Auto on incident open",
+      );
+      expect(items.map((item) => item.find('[data-test="rca-history-latest"]').exists())).toEqual([
+        true,
+        false,
+        false,
+        false,
+      ]);
+      expect(byTest(mountBar(), "rca-history-latest").exists()).toBe(false);
+    });
+
     it("labels a picked earlier run as the selection", () => {
       const wrapper = mountBar({ selectedRunId: "run-1", live: false });
 
       expect(byTest(wrapper, "rca-run-selector-label").text()).toBe("Run 1 · Oct 9, 08:53 UTC");
     });
+  });
+
+  it("holds the page's view switch", () => {
+    const wrapper = mountBar({}, { "view-switch": "<i data-test='switch' />" });
+    expect(byTest(wrapper, "rca-analysis-bar").find('[data-test="switch"]').exists()).toBe(true);
   });
 
   it("shows the subtitle", () => {

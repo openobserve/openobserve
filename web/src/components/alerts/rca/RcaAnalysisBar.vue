@@ -15,12 +15,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <!-- One row at any width: the subtitle truncates first, then Ask and Re-analyze drop to icons,
-       then the run label truncates. -->
+  <!-- One row at any width: the subtitle truncates first, then Ask drops to an icon, then the run
+       label truncates. -->
   <div
     data-test="rca-analysis-bar"
     class="@container flex flex-nowrap items-center gap-2.5"
-    :class="variant === 'report' ? 'max-md:flex-wrap' : ''"
+    :class="$slots['view-switch'] ? 'max-md:flex-wrap' : ''"
   >
     <ODropdown align="start" content-class="w-80">
       <template #trigger>
@@ -37,7 +37,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OIcon name="expand-more" size="sm" class="ms-1 shrink-0" />
         </OButton>
       </template>
-      <ODropdownGroup :label="t('alerts.incidents.rcaHistory')">
+      <ODropdownGroup
+        :label="
+          runDetails
+            ? t('alerts.incidents.v8.analysis.runsLabel')
+            : t('alerts.incidents.rcaHistory')
+        "
+      >
         <ODropdownItem
           v-for="(item, idx) in items"
           :key="item.runId"
@@ -47,6 +53,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @select="$emit('select-run', item.isLatest ? null : item.runId)"
         >
           <span :class="item.selected ? 'font-bold' : 'font-semibold'">{{ item.label }}</span>
+          <OBadge
+            v-if="runDetails && item.isLatest"
+            variant="default-soft"
+            size="xs"
+            class="ms-1.5"
+            data-test="rca-history-latest"
+            >{{ t("alerts.incidents.v8.analysis.latest") }}</OBadge
+          >
         </ODropdownItem>
       </ODropdownGroup>
     </ODropdown>
@@ -58,161 +72,87 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       {{ subtitle }}
     </span>
 
-    <template v-if="variant === 'report'">
-      <template v-if="!selectedIsLive">
+    <slot name="view-switch" />
+
+    <OButton
+      v-if="!live && canAsk"
+      data-test="rca-ask-btn"
+      variant="outline"
+      size="sm"
+      class="shrink-0"
+      icon-left="auto-awesome"
+      @click="$emit('ask')"
+    >
+      <span class="sr-only @2xl:not-sr-only">{{ t("alerts.incidents.rcaAsk.button") }}</span>
+    </OButton>
+
+    <ODropdown align="end" content-class="w-55">
+      <template #trigger>
         <OButton
-          ref="copyButton"
-          data-test="rca-report-copy-btn"
+          data-test="rca-more-btn"
           variant="outline"
-          size="sm"
+          size="icon-toolbar"
           class="shrink-0"
-          icon-left="content-copy"
-          :disabled="!hasReport"
-          @click="$emit('copy-report')"
+          :aria-label="t('alerts.incidents.rcaRun.more')"
         >
-          {{ t("alerts.incidents.rcaCopy") }}
-        </OButton>
-        <OPopover
-          :open="!!copyPreview"
-          :anchor="copyAnchor"
-          align="end"
-          :close-on-scroll="false"
-          :aria-label="t('alerts.incidents.rcaLight.copiedTitle')"
-          @update:open="!$event && $emit('close-preview')"
-        >
-          <section
-            data-test="rca-copy-preview"
-            class="flex w-[min(48rem,calc(100vw-1.5rem))] flex-col"
-          >
-            <header class="border-border-default flex items-center gap-2 border-b py-2 ps-3 pe-2">
-              <OIcon name="check-circle" size="sm" class="text-status-positive shrink-0" />
-              <span class="text-text-heading text-compact font-semibold">
-                {{ t("alerts.incidents.rcaLight.copiedTitle") }}
-              </span>
-              <span class="text-text-secondary min-w-0 flex-1 truncate text-xs">
-                {{ t("alerts.incidents.rcaLight.copiedHint") }}
-              </span>
-              <OButton
-                data-test="rca-copy-preview-close"
-                variant="ghost"
-                size="icon-sm"
-                icon-left="close"
-                :aria-label="t('alerts.incidents.rcaLight.closePreview')"
-                @click="$emit('close-preview')"
-              />
-            </header>
-            <pre
-              data-test="rca-copy-preview-text"
-              class="text-text-body m-0 max-h-[50vh] overflow-auto p-3 font-mono text-xs break-words whitespace-pre-wrap"
-              >{{ copyPreview }}</pre>
-          </section>
-        </OPopover>
-        <OButton
-          data-test="rca-report-download-btn"
-          variant="outline"
-          size="sm"
-          class="shrink-0"
-          icon-left="download"
-          :disabled="!hasReport"
-          @click="$emit('download-report')"
-        >
-          {{ t("alerts.incidents.rcaDownload") }}
+          <OIcon name="more-horiz" size="sm" />
         </OButton>
       </template>
-      <OButton
-        v-if="hasThread"
-        data-test="rca-report-open-thread-btn"
-        variant="outline"
-        size="sm"
-        class="shrink-0"
+      <ODropdownItem
+        data-test="rca-copy-btn"
+        icon-left="content-copy"
+        :disabled="!hasReport"
+        @select="$emit('copy-report')"
+      >
+        {{ t("alerts.incidents.rcaCopy") }}
+      </ODropdownItem>
+      <ODropdownItem
+        data-test="rca-download-btn"
+        icon-left="download"
+        :disabled="!hasReport"
+        @select="$emit('download-report')"
+      >
+        {{ t("alerts.incidents.rcaDownload") }}
+      </ODropdownItem>
+      <ODropdownItem
+        data-test="rca-copy-thread-btn"
         icon-left="forum"
-        @click="$emit('open-thread')"
+        :disabled="!hasThread"
+        @select="$emit('copy-thread')"
       >
-        {{ t("alerts.incidents.rcaLight.openThread") }}
-      </OButton>
-    </template>
-
-    <template v-else>
-      <OButton
-        v-if="!live && canAsk"
-        data-test="rca-ask-btn"
-        variant="outline"
-        size="sm"
-        class="shrink-0"
-        icon-left="auto-awesome"
-        @click="$emit('ask')"
-      >
-        <span class="sr-only @2xl:not-sr-only">{{ t("alerts.incidents.rcaAsk.button") }}</span>
-      </OButton>
-
-      <ODropdown align="end" content-class="w-55">
-        <template #trigger>
-          <OButton
-            data-test="rca-more-btn"
-            variant="outline"
-            size="icon-toolbar"
-            class="shrink-0"
-            :aria-label="t('alerts.incidents.rcaRun.more')"
-          >
-            <OIcon name="more-horiz" size="sm" />
-          </OButton>
-        </template>
+        {{ t("alerts.incidents.rcaThread.copy") }}
+      </ODropdownItem>
+      <!-- Cancel stops the run for everyone on the incident, so it sits here behind a confirm. -->
+      <template v-if="live">
+        <ODropdownSeparator />
         <ODropdownItem
-          data-test="rca-copy-btn"
-          icon-left="content-copy"
-          :disabled="!hasReport"
-          @select="$emit('copy-report')"
+          data-test="rca-cancel-btn"
+          variant="destructive"
+          icon-left="stop-circle"
+          :disabled="cancelling"
+          @select="$emit('cancel')"
         >
-          {{ t("alerts.incidents.rcaCopy") }}
+          {{ t("alerts.incidents.rcaRun.cancelRun") }}
         </ODropdownItem>
-        <ODropdownItem
-          data-test="rca-download-btn"
-          icon-left="download"
-          :disabled="!hasReport"
-          @select="$emit('download-report')"
-        >
-          {{ t("alerts.incidents.rcaDownload") }}
-        </ODropdownItem>
-        <ODropdownItem
-          data-test="rca-copy-thread-btn"
-          icon-left="forum"
-          :disabled="!hasThread"
-          @select="$emit('copy-thread')"
-        >
-          {{ t("alerts.incidents.rcaThread.copy") }}
-        </ODropdownItem>
-        <!-- Cancel stops the run for everyone on the incident, so it sits here behind a confirm. -->
-        <template v-if="live">
-          <ODropdownSeparator />
-          <ODropdownItem
-            data-test="rca-cancel-btn"
-            variant="destructive"
-            icon-left="stop-circle"
-            :disabled="cancelling"
-            @select="$emit('cancel')"
-          >
-            {{ t("alerts.incidents.rcaRun.cancelRun") }}
-          </ODropdownItem>
-        </template>
-      </ODropdown>
-    </template>
+      </template>
+    </ODropdown>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, type ComponentPublicInstance } from "vue";
+import { computed } from "vue";
+import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
-import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type { RcaRunItem } from "@/services/incidents";
-import { formatTimestampInTimezone } from "@/utils/date";
-import { timezoneAbbr } from "@/utils/formatters";
+import { RCA_OUTCOME_PILL, rcaBandLabel } from "@/utils/incidents/rcaSummary";
 import { rcaTriggerLabel } from "@/utils/incidents/rcaThread";
+import { rcaRunLabel, rcaRunTime } from "./rcaRunLabel";
 
 const props = withDefaults(
   defineProps<{
@@ -232,17 +172,14 @@ const props = withDefaults(
     /** The shown run has a report or a record and AI chat is available (J5). */
     canAsk?: boolean;
     cancelling?: boolean;
-    /** `report`: the Report tab's bar, with Copy report and Download as Markdown as buttons. */
-    variant?: "analysis" | "report";
     /** The app's time zone for run times. */
     timezone?: string;
-    /** The Markdown Copy report just put on the clipboard; null hides the preview. */
-    copyPreview?: string | null;
+    /** The incident page's run list: each run's answer, and which one is the latest. */
+    runDetails?: boolean;
   }>(),
   {
-    variant: "analysis",
     timezone: "UTC",
-    copyPreview: null,
+    runDetails: false,
     canAsk: false,
     cancelling: false,
   },
@@ -257,25 +194,19 @@ defineEmits<{
   "copy-thread": [];
   /** "Ask about this analysis": open a new AI chat with the analysis attached. */
   ask: [];
-  /** The Report tab's way to the analysis, with its thread in focus. */
-  "open-thread": [];
-  "close-preview": [];
 }>();
 
 const { t } = useI18nTyped();
 
-const runTime = (us: number) =>
-  `${formatTimestampInTimezone(us, "MMM D, HH:mm", props.timezone)} ${timezoneAbbr(props.timezone, new Date(us / 1000))}`;
-
-const copyButton = ref<ComponentPublicInstance | null>(null);
-const copyAnchor = computed(() => (copyButton.value?.$el as Element | undefined) ?? null);
-
 const items = computed(() =>
-  props.runs.map((run, idx) => {
-    const number = props.runs.length - idx;
+  props.runs.map((run) => {
     const isLatest = run.run_id === props.latestRunId;
     const liveRun = isLatest && props.live;
     const parts: string[] = [rcaTriggerLabel(run.trigger, run.started_by)];
+    if (props.runDetails && run.state === "completed" && run.outcome) {
+      const band = run.confidence ? [rcaBandLabel(run.confidence)] : [];
+      parts.unshift(t(RCA_OUTCOME_PILL[run.outcome].key), ...band);
+    }
     if (run.state === "failed") parts.push(t("alerts.incidents.rcaRun.state.failed"));
     if (run.state === "cancelled") parts.push(t("alerts.incidents.rcaRun.state.cancelled"));
     return {
@@ -285,9 +216,7 @@ const items = computed(() =>
       // Completed runs open a report and runs with a record (a cancelled or failed run's
       // partial ledger) open it; the latest run is always the way back.
       openable: isLatest || run.state === "completed" || run.has_record,
-      label: liveRun
-        ? t("alerts.incidents.rcaRun.runLive", { number })
-        : t("alerts.incidents.rcaLight.runAt", { number, time: runTime(run.started_at) }),
+      label: rcaRunLabel(t, run, rcaRunTime(run.started_at, props.timezone), liveRun),
       description: raw(parts.join(" · ")),
     };
   }),

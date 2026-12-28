@@ -344,6 +344,11 @@ mod m20261231_000022_retire_workflows;
 mod m20261231_000022_secret_store_integration;
 mod m20261231_000023_add_autoresolve_run_incident_index;
 mod m20261231_000024_add_row_labels_to_alert_incident_alerts;
+mod m20261231_000025_add_resolution_to_alert_incidents;
+mod m20261231_000026_add_repeat_key_to_alert_incidents;
+mod m20261231_000027_add_alert_incidents_list_indexes;
+mod m20261231_000028_add_run_number_to_rca_runs;
+mod m20261231_000029_add_actual_value_to_alert_incident_alerts;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1137,6 +1142,11 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000022_secret_store_integration::Migration),
             Box::new(m20261231_000023_add_autoresolve_run_incident_index::Migration),
             Box::new(m20261231_000024_add_row_labels_to_alert_incident_alerts::Migration),
+            Box::new(m20261231_000025_add_resolution_to_alert_incidents::Migration),
+            Box::new(m20261231_000026_add_repeat_key_to_alert_incidents::Migration),
+            Box::new(m20261231_000027_add_alert_incidents_list_indexes::Migration),
+            Box::new(m20261231_000028_add_run_number_to_rca_runs::Migration),
+            Box::new(m20261231_000029_add_actual_value_to_alert_incident_alerts::Migration),
         ]
     }
 }
@@ -1347,6 +1357,14 @@ mod tests {
         (
             210,
             "m20261231_000024_add_row_labels_to_alert_incident_alerts",
+        ),
+        (211, "m20261231_000025_add_resolution_to_alert_incidents"),
+        (212, "m20261231_000026_add_repeat_key_to_alert_incidents"),
+        (213, "m20261231_000027_add_alert_incidents_list_indexes"),
+        (214, "m20261231_000028_add_run_number_to_rca_runs"),
+        (
+            215,
+            "m20261231_000029_add_actual_value_to_alert_incident_alerts",
         ),
     ];
 

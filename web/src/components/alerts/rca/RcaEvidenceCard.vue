@@ -47,7 +47,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="bg-surface-base flex flex-col gap-2 px-3 py-2.5"
     >
       <OButton
-        v-if="resultState === 'idle'"
+        v-if="shownState === 'idle'"
         data-test="rca-evidence-show-result"
         class="self-start"
         variant="outline"
@@ -58,7 +58,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ t("alerts.incidents.rcaRun.showResult") }}
       </OButton>
       <p
-        v-else-if="resultState === 'loading' && isEmptyResult"
+        v-else-if="shownState === 'loading' && isEmptyResult"
         data-test="rca-evidence-result-loading"
         class="text-text-secondary m-0 flex items-center gap-2 text-xs"
       >
@@ -66,7 +66,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ t("common.loading") }}
       </p>
       <div
-        v-else-if="resultState === 'error'"
+        v-else-if="shownState === 'error'"
         data-test="rca-evidence-result-error"
         class="text-text-secondary flex flex-wrap items-center gap-2 text-xs"
       >
@@ -112,6 +112,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }}</span>
         </li>
       </ul>
+      <OButton
+        v-if="shownState === 'ready'"
+        data-test="rca-evidence-hide-result"
+        class="self-start"
+        variant="ghost-primary"
+        size="sm"
+        @click="hidden = true"
+      >
+        {{ t("alerts.incidents.rcaRun.hideResult") }}
+      </OButton>
     </div>
 
     <pre
@@ -173,7 +183,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :aria-controls="queryId"
         @click="queryOpen = !queryOpen"
       >
-        {{ t("alerts.incidents.rcaRun.showQuery") }}
+        {{
+          t(queryOpen ? "alerts.incidents.rcaRun.hideQuery" : "alerts.incidents.rcaRun.showQuery")
+        }}
       </OButton>
       <span data-test="rca-evidence-result" class="text-text-secondary min-w-0 flex-1">
         {{ entry.result_summary }}
@@ -352,7 +364,13 @@ const isEmptyResult = computed(() => {
   if (!current) return true;
   return current.kind === "rows" ? current.rows.length === 0 : current.series.length === 0;
 });
-const showResult = () => run(props.entry.link);
+const hidden = ref(false);
+const shownState = computed(() => (hidden.value ? "idle" : resultState.value));
+/** A hidden result is still held, so showing it again asks the server nothing. */
+const showResult = () => {
+  if (hidden.value) hidden.value = false;
+  else run(props.entry.link);
+};
 const textRows = computed(() => {
   const current = result.value;
   if (current?.kind !== "rows") return [];

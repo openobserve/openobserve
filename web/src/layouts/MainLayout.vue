@@ -245,6 +245,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import { configFullQuery } from "@/services/config.queries";
 import { orgSettingsQuery } from "@/services/organizations.queries";
+import { useUnownedIncidentsBadge } from "@/composables/useUnownedIncidentsBadge";
 import ONavbar from "@/lib/core/Navbar/ONavbar.vue";
 import { useRouteEnterFade } from "@/layouts/useRouteEnterFade";
 import { PAGE_ENTRANCE_KEY } from "@/lib/core/PageLayout/pageEntrance";
@@ -772,13 +773,14 @@ export default defineComponent({
       );
     }
 
+    const badgedLinks = useUnownedIncidentsBadge(linksList, menuReady);
     // Security links never enter linksList, so the observability list keeps its flag and license edits.
     const navLinks = computed(() =>
       !menuReady.value
         ? []
         : store.state.solutionMode === "security"
           ? securityNavLinks.value
-          : linksList.value,
+          : badgedLinks.value,
     );
 
     const langList = [

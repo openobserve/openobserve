@@ -6831,6 +6831,11 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            resolved_by: None,
+            resolve_cause: None,
+            resolve_note: None,
+            opening_alert_id: None,
+            repeat_key: None,
         };
         alert_incidents::Entity::insert(alert_incidents::ActiveModel::from(row).reset_all())
             .exec(conn)

@@ -535,6 +535,31 @@ describe("useIncidentRca (RR-35)", () => {
     });
   });
 
+  describe("a run that ends while it is watched", () => {
+    it.each([
+      ["completed", { variant: "success", message: "AI analysis finished" }],
+      ["failed", { variant: "error", message: "AI analysis failed" }],
+    ] as const)("%s says so once", async (ended, toasted) => {
+      host = mountHost(rca("running", "run-2", "run-2"));
+      await flushPromises();
+      expect(toastMock).not.toHaveBeenCalled();
+
+      host.incident.value!.rca = rca(ended, "run-2", "run-2");
+      await flushPromises();
+
+      expect(toastMock).toHaveBeenCalledTimes(1);
+      expect(toastMock).toHaveBeenCalledWith(toasted);
+    });
+
+    it("says nothing about a run that had ended before the page opened", async () => {
+      host = mountHost(null);
+      host.incident.value!.rca = rca("completed", "run-1", "run-1");
+      await flushPromises();
+
+      expect(toastMock).not.toHaveBeenCalled();
+    });
+  });
+
   describe("a refused trigger (AI credits, paid usage declined)", () => {
     const exhausted = (remedy: string) => ({
       isAxiosError: true,
@@ -690,6 +715,35 @@ describe("useIncidentRca (RR-35)", () => {
       proposedActions: [{ title: "Roll back", kind: "rollback", detail: "Revert." }],
       pageRecommendation: { action: "page", reason: "Exposure needs review." },
     });
+  });
+
+  it("keeps the newest run's answer apart from the run picked to read", async () => {
+    const answerOf = (runId: string) => ({
+      data: {
+        run_id: runId,
+        report: runId,
+        result: { verdict: { proposed_actions: [{ title: runId, kind: "other", detail: "" }] } },
+      },
+    });
+    service.getRcaRun.mockImplementation(
+      async (_org, _id, runId) => answerOf(runId as string) as never,
+    );
+    const summary = rca("completed", "run-3", "run-3");
+    summary.history = [reportRun("run-3"), reportRun("run-2")];
+    host = mountHost(summary);
+    await flushPromises();
+    host.api.viewRun("run-2");
+    await flushPromises();
+    expect(host.api.reportVerdict.value?.proposedActions[0].title).toBe("run-2");
+    expect(host.api.latestVerdict.value?.proposedActions[0].title).toBe("run-3");
+
+    // Another run completes while the older one stays picked.
+    const next = rca("completed", "run-4", "run-4");
+    next.history = [reportRun("run-4"), ...summary.history];
+    host.incident.value!.rca = next;
+    await flushPromises();
+    expect(host.api.reportVerdict.value?.proposedActions[0].title).toBe("run-2");
+    expect(host.api.latestVerdict.value?.proposedActions[0].title).toBe("run-4");
   });
 
   it("a report that fails to load is marked failed in place, and Retry reads it again", async () => {

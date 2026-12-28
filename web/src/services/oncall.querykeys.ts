@@ -127,6 +127,10 @@ export const oncallKeys = {
   responsesForIncident: (org: string, incidentId: string) =>
     orgKey(org, "oncall", "responses", "forIncident", incidentId),
 
+  /** Org-wide page counts over a window that the caller derives from the clock. */
+  analyticsDeliveries: (org: string, from: number, to: number) =>
+    orgKey(org, "oncall", "analytics", "deliveries", quantizeRange(from, to)),
+
   /** What each rule actually caught. Under the rules prefix, so a rule write drops it too. */
   ownershipStats: (org: string, teamId?: string, days?: number) =>
     orgKey(org, "oncall", "ownershipRules", "stats", teamId ?? "all", days ?? "default"),

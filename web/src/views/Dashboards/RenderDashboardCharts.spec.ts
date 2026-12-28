@@ -1689,7 +1689,7 @@ describe("RenderDashboardCharts", () => {
 
     const PanelContainerStub = {
       name: "PanelContainer",
-      props: ["data", "viewOnly", "exploreActions"],
+      props: ["data", "viewOnly", "exploreActions", "queryActions"],
       emits: ["exploreCreateAlert", "exploreAddToDashboard"],
       template: '<div data-test="panel-container-stub"></div>',
     };
@@ -1737,6 +1737,15 @@ describe("RenderDashboardCharts", () => {
 
       await mountWith({ viewOnly: true, exploreActions: true });
       expect(panel().props("exploreActions")).toBe(true);
+    });
+
+    it("passes queryActions to the panel, off by default", async () => {
+      await mountWith({ viewOnly: true });
+      expect(panel().props("queryActions")).toBe(false);
+      wrapper.unmount();
+
+      await mountWith({ viewOnly: true, queryActions: true });
+      expect(panel().props("queryActions")).toBe(true);
     });
 
     it("re-emits the panel's explore events with the panel schema", async () => {

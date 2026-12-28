@@ -57,6 +57,8 @@ pub struct Model {
     pub questions_asked: i32,
     /// When the sweeper closed the answer deadline, µs; steering is refused after it.
     pub deadline_closed_at: Option<i64>,
+    /// 1-based on its incident, never reused; NULL for an alert run.
+    pub run_number: Option<i32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

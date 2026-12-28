@@ -132,7 +132,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             titleMinWidth === 'content' ? 'shrink-0' : titleMinWidth ? 'min-w-40' : '',
           ]"
         >
-          <div class="flex min-w-0 items-center gap-1.5">
+          <div
+            class="flex min-w-0 items-center gap-1.5"
+            :class="[
+              trailInTitle ? 'max-lg:flex-wrap @max-4xl/page:flex-wrap' : '',
+              trailInTitle && wrapBelowXl ? 'max-xl:flex-wrap' : '',
+            ]"
+          >
             <component
               :is="headingTag"
               v-if="titleOverflow === 'visible'"
@@ -172,13 +178,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OIcon name="lock" size="sm" />
               <OTooltip :content="lockedLabel" />
             </span>
+            <slot v-if="trailInTitle" name="title-trail" />
           </div>
           <!-- A page without a subtitle centres its title lower than one with a subtitle. -->
           <OText
             v-if="hasSubtitle()"
             variant="meta"
             as="div"
-            class="-mt-0.5 flex h-5 min-w-0 items-center max-md:hidden"
+            class="flex h-5 min-w-0 items-center max-md:hidden"
+            :class="trailInTitle ? 'mt-1' : '-mt-0.5'"
           >
             <slot name="subtitle">
               <!-- leading-normal (not the meta variant's leading-none): truncate
@@ -191,7 +199,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <!-- Inline content placed immediately after the title block (e.g. a name
            input on create pages). Renders between title text and tabs/actions. -->
-        <slot name="title-trail" />
+        <slot v-if="!trailInTitle" name="title-trail" />
 
         <!-- A status arrives after paint; while the row wraps it takes width from the title, so the row never wraps or grows for it. One element moved by order keeps an open card open. -->
         <span v-if="statusComponent" :class="statusClass()">
@@ -317,6 +325,8 @@ const props = withDefaults(
     titleMinWidth?: boolean | "content";
     /** In a wrapping row, give the title and its #title-trail 24rem, so the actions wrap below instead of squeezing the trail. */
     trailMinWidth?: boolean;
+    /** Put #title-trail on the title's own line, above the subtitle, instead of beside both. */
+    trailInTitle?: boolean;
     /** Put the actions on their own line below the xl viewport, for a subtitle too dense to share the row. */
     wrapBelowXl?: boolean;
     /** Ends the title row at this reading-column width (ConstrainedPage's scale); the border still spans the header. */
@@ -331,6 +341,7 @@ const props = withDefaults(
     overflowFirst: false,
     titleMinWidth: false,
     trailMinWidth: false,
+    trailInTitle: false,
     wrapBelowXl: false,
   },
 );

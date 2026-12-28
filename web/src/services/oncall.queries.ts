@@ -551,6 +551,15 @@ export const unavailabilityQuery = (org: string, userEmail?: string, from?: numb
     staleTime: MEDIUM_STALE_TIME,
   });
 
+/** Org-wide page counts over a window; times are µs and the key buckets them to the minute. */
+export const deliveryAnalyticsQuery = (org: string, from: number, to: number) =>
+  queryOptions({
+    queryKey: oncallKeys.analyticsDeliveries(org, from, to),
+    queryFn: async () =>
+      (await oncallService.analyticsDeliveries({ org_identifier: org, from, to })).data,
+    staleTime: LIVE_STALE_TIME,
+  });
+
 // ── Writes ──────────────────────────────────────────────────────────────────
 
 /**

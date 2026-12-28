@@ -16,6 +16,7 @@
 import { describe, expect, it } from "vitest";
 import { mount, type VueWrapper } from "@vue/test-utils";
 import i18n from "@/locales";
+import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import ORadioGroup from "@/lib/forms/Radio/ORadioGroup.vue";
 import RcaGuidanceDialog from "./RcaGuidanceDialog.vue";
@@ -148,5 +149,40 @@ describe("RcaGuidanceDialog (04 §3 frame I, SG33, SG40)", () => {
     expect(build?.props("disabled")).toBe(true);
     await dialog(wrapper).vm.$emit("click:primary");
     expect(wrapper.emitted("start")).toEqual([[{ buildOnPrevious: false, guidance: "x" }]]);
+  });
+
+  describe("a new run from the incident page", () => {
+    const consent = (wrapper: VueWrapper) => wrapper.findComponent(OCheckbox);
+
+    it("a known cost needs a yes before the run can start, each time", async () => {
+      const wrapper = mountDialog({ newRun: true, creditCost: 25, creditsRemaining: 1240 });
+
+      expect(dialog(wrapper).props("title")).toBe("New analysis run");
+      expect(wrapper.get('[data-test="rca-guidance-cost"]').text()).toContain("25");
+      expect(wrapper.get('[data-test="rca-credits-remaining"]').text()).toContain("1,240");
+      expect(dialog(wrapper).props("primaryButtonDisabled")).toBe(true);
+      await dialog(wrapper).vm.$emit("click:primary");
+      expect(wrapper.emitted("start")).toBeUndefined();
+
+      await consent(wrapper).vm.$emit("update:modelValue", true);
+      expect(dialog(wrapper).props("primaryButtonDisabled")).toBe(false);
+      await dialog(wrapper).vm.$emit("click:primary");
+      expect(wrapper.emitted("start")).toEqual([[{ buildOnPrevious: true }]]);
+
+      await wrapper.setProps({ open: false });
+      await wrapper.setProps({ open: true });
+      expect(dialog(wrapper).props("primaryButtonDisabled")).toBe(true);
+    });
+
+    it("leaves the balance out when it is not known", () => {
+      const wrapper = mountDialog({ newRun: true, creditCost: 25 });
+      expect(wrapper.find('[data-test="rca-credits-remaining"]').exists()).toBe(false);
+    });
+
+    it("without a cost there is nothing to agree to", () => {
+      const wrapper = mountDialog({ newRun: true });
+      expect(wrapper.find('[data-test="rca-credit-consent"]').exists()).toBe(false);
+      expect(dialog(wrapper).props("primaryButtonDisabled")).toBe(false);
+    });
   });
 });

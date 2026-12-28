@@ -74,6 +74,43 @@ const network = (overlay = {}) =>
 const dataOf = (id: string) => network().data.find((n: any) => n.id === id);
 const linkTo = (target: string) => network().links.find((l: any) => l.target === target);
 
+describe("the rate and health of a call", () => {
+  const failing = {
+    ...graph,
+    edges: [
+      edge("web", "payments", { total_requests: 720, failed_requests: 295 }),
+      edge("payments", "ledger", { total_requests: 40 }),
+    ],
+  };
+  const links = (overlay = {}) =>
+    convertServiceGraphToNetwork(
+      failing,
+      "layered",
+      undefined,
+      false,
+      undefined,
+      1200,
+      700,
+      false,
+      overlay,
+    ).options.series[0].links;
+  const colour = (link: any) => link.lineStyle.color;
+
+  it("labels each line with its rate and colours the failing one", () => {
+    const [bad, good] = links({ windowMinutes: 10 });
+    expect(bad.label).toMatchObject({ show: true, formatter: "72/min" });
+    expect(good.label.formatter).toBe("4.0/min");
+    expect(colour(bad)).not.toBe(colour(good));
+    expect(bad.emphasis.lineStyle.color).toBe(colour(bad));
+  });
+
+  it("leaves the lines as they were without a window, as on the Traces page", () => {
+    const [bad, good] = links();
+    expect(bad.label).toEqual({ show: false });
+    expect(colour(bad)).toBe(colour(good));
+  });
+});
+
 describe("a node with no traffic in the window", () => {
   it("shows the reason in its tooltip, and none of its zero numbers", () => {
     const tooltip = dataOf("ledger").tooltip.formatter;

@@ -14,8 +14,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- "AI analysis" cell of the incidents list. A click anywhere in the
-     cell opens the incident on its Analysis tab; "Analyze" starts a run instead. -->
+<!-- "AI analysis" cell of the incidents list. The chip opens the incident on its AI analysis tab,
+     the chat icon opens the analysis beside the list, and "Analyze" starts a run. -->
 <template>
   <div
     class="group flex min-w-0 cursor-pointer flex-nowrap items-center gap-1"
@@ -39,7 +39,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OTag
         :variant="CHIP_VARIANT[model.tone]"
         size="sm"
-        :dot="!model.spinner && !model.locked"
+        :dot="!model.spinner && !model.locked && !headline"
         clickable
         class="max-w-full min-w-0"
         :data-tone="model.tone"
@@ -52,7 +52,35 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <template v-else-if="model.locked" #icon>
           <OIcon name="lock" size="xs" class="lock-chip" data-test="incident-ai-analysis-lock" />
         </template>
-        <span class="min-w-0 truncate">
+        <template v-else-if="headline" #icon>
+          <OIcon name="check-circle" size="xs" aria-hidden="true" />
+        </template>
+        <span
+          v-if="headline"
+          class="flex min-w-0 items-center gap-1.5"
+          data-test="incident-ai-analysis-headline"
+        >
+          <span class="truncate">{{ headline.text }}</span>
+          <span
+            v-if="headline.band"
+            class="inline-flex h-3 shrink-0 items-end gap-0.5"
+            aria-hidden="true"
+            :data-band="headline.band"
+            data-test="incident-ai-analysis-bars"
+          >
+            <span
+              v-for="(height, bar) in BAR_HEIGHT"
+              :key="height"
+              class="w-1 rounded-xs bg-current"
+              :class="[height, bar < rcaBandLevel(headline.band) ? '' : 'opacity-25']"
+            />
+          </span>
+          <span class="sr-only">{{ verdictText }}</span>
+          <span v-if="model.rerunNote" class="shrink-0" data-test="incident-ai-analysis-rerun-note">
+            · {{ model.rerunNote }}</span
+          >
+        </span>
+        <span v-else class="min-w-0 truncate">
           {{ model.label
           }}<span v-if="model.detail" data-test="incident-ai-analysis-detail">
             · {{ model.detail }}</span
@@ -60,7 +88,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             · {{ model.rerunNote }}</span
           >
         </span>
-        <OTooltip overflow-only :content="chipText" />
+        <OTooltip :overflow-only="!headline" :content="chipText" />
       </OTag>
       <OButton
         v-if="model.showAnalyzeOnHover"
@@ -75,14 +103,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ t("alerts.incidents.aiAnalysis.analyze") }}
       </OButton>
-      <!-- A run already exists, so the door follows it in the assistant instead of starting another. -->
       <AssistantIconButton
-        v-if="followTarget"
+        v-if="incident.rca"
         :icon="assistantGlyph.thread"
-        :label="t('alerts.incidents.rcaRun.followInThread')"
+        :label="
+          panelOpen
+            ? t('alerts.incidents.v8.list.closePanel')
+            : t('alerts.incidents.v8.list.openPanel')
+        "
+        :pressed="panelOpen"
         class="shrink-0"
-        data-test="incident-ai-analysis-follow-btn"
-        @click.stop="follow"
+        :data-incident-panel-btn="incident.id"
+        data-test="incident-ai-analysis-panel-btn"
+        @click.stop="emit('panel')"
       />
     </template>
   </div>
@@ -96,10 +129,11 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import type { Incident } from "@/services/incidents";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { useRcaTrigger } from "@/composables/useRcaTrigger";
-import { rcaCellModel, rcaFollowTarget, type RcaCellTone } from "@/utils/incidents/rcaCell";
+import { rcaCellModel, type RcaCellTone } from "@/utils/incidents/rcaCell";
+import { rcaBandLevel } from "@/utils/incidents/rcaSummary";
+import { aiHeadline } from "@/components/alerts/incidentList/incidentRowText";
 import AssistantIconButton from "@/components/ai-assistant/common/AssistantIconButton.vue";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
-import { useRcaFollow } from "@/components/ai-assistant/shell/rcaFollow";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -115,11 +149,15 @@ const props = defineProps<{
   rcaEnabled: boolean;
   /** Epoch milliseconds; the list ticks it so elapsed labels stay current. */
   now: number;
+  /** This row's analysis is open beside the list. */
+  panelOpen?: boolean;
 }>();
 
 const emit = defineEmits<{
   /** Open the incident on its Analysis tab. */
   open: [];
+  /** Open the analysis beside the list, or close it. */
+  panel: [];
   /** A run started; the list refetches to show it. */
   started: [runId: string];
   /** The server answered with an error; it may have created a failed run, so the list refetches. */
@@ -134,6 +172,9 @@ const CHIP_VARIANT: Record<RcaCellTone, BadgeVariant> = {
   ok: "success-soft",
   err: "error-soft",
 };
+
+/** The three confidence bars, lowest first. */
+const BAR_HEIGHT = ["h-1.5", "h-2.25", "h-3"] as const;
 
 const { t } = useI18nTyped();
 const store = useStore();
@@ -170,20 +211,19 @@ const model = computed(() =>
   }),
 );
 
-const chipText = computed(() =>
-  raw([model.value.label, model.value.detail, model.value.rerunNote].filter(Boolean).join(" · ")),
+/** The cause in one line; a run without one shows its outcome instead. */
+const headline = computed(() => aiHeadline(props.incident.rca));
+const verdictText = computed(() =>
+  raw([model.value.label, model.value.detail].filter(Boolean).join(" · ")),
 );
+const chipText = computed(() => {
+  const verdict = raw([verdictText.value, model.value.rerunNote].filter(Boolean).join(" · "));
+  return headline.value
+    ? t("alerts.incidents.v8.list.causeTooltip", { verdict, cause: raw(headline.value.text) })
+    : verdict;
+});
 
 const starting = ref(false);
-
-const followTarget = computed(() =>
-  rcaFollowTarget(props.incident, store.state.selectedOrganization.identifier),
-);
-const follow = (event: MouseEvent) => {
-  const target = followTarget.value;
-  // The assistant runtime is built on first use, so a list that never follows a run never builds it.
-  if (target) useRcaFollow().follow(target, event.currentTarget as HTMLElement | null);
-};
 
 // Spawned path (`reanalysis=true`, 202): the run continues on the server.
 const analyze = async () => {

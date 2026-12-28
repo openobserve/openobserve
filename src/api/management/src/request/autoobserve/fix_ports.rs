@@ -583,6 +583,7 @@ mod tests {
             resolved_at: None,
             labels: None,
             severity: None,
+            actual_value: None,
         }
     }
 
@@ -617,6 +618,11 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            resolved_by: None,
+            resolve_cause: None,
+            resolve_note: None,
+            opening_alert_id: None,
+            repeat_key: None,
         }
     }
 

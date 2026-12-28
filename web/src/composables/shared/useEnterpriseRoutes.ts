@@ -386,6 +386,16 @@ const useEnterpriseRoutes = () => {
       },
       beforeEnter: withFeatureGate("incidents", routeGuard),
     }),
+    // Before `incidents/:id`, which would otherwise read "insights" as an incident's id.
+    withLicenseFeature("incidents", {
+      path: "incidents/insights",
+      name: "incidentInsights",
+      component: () => import("@/views/IncidentInsights/IncidentInsightsPage.vue"),
+      meta: {
+        titleKey: "routeTitles.incidentInsights",
+      },
+      beforeEnter: withFeatureGate("incidents", routeGuard),
+    }),
     withLicenseFeature("incidents", {
       path: "incidents/:id",
       name: "incidentDetail",

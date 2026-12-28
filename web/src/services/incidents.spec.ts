@@ -84,6 +84,80 @@ describe("incidents service", () => {
     });
   });
 
+  describe("listPage", () => {
+    const url = "/api/v2/test-org/alerts/incidents";
+
+    it("sends only a page when nothing is filtered", () => {
+      incidents.listPage("test-org", { status: [], labels: { region: [] }, q: "  " });
+      expect(mockHttp.get).toHaveBeenCalledWith(url, { params: { limit: 50, offset: 0 } });
+    });
+
+    it("sends every filter in the server's names", () => {
+      incidents.listPage("test-org", {
+        status: ["open", "acknowledged"],
+        severity: ["P1", "P2"],
+        ai: ["root_cause", "not_run"],
+        owner: "me",
+        labels: { region: ["eu", "us"] },
+        q: " pool ",
+        resolvedSince: 1700000000000000,
+        openingAlert: "a1",
+        siem: true,
+        sort: "severity",
+        order: "asc",
+        limit: 25,
+        offset: 50,
+      });
+      expect(mockHttp.get).toHaveBeenCalledWith(url, {
+        params: {
+          status: "open,acknowledged",
+          severity: "P1,P2",
+          ai: "root_cause,not_run",
+          owner: "me",
+          labels: '{"region":["eu","us"]}',
+          q: "pool",
+          resolved_since: 1700000000000000,
+          opening_alert: "a1",
+          siem: true,
+          sort: "severity",
+          order: "asc",
+          limit: 25,
+          offset: 50,
+        },
+      });
+    });
+  });
+
+  describe("v8 writes", () => {
+    const update = "/api/v2/test-org/alerts/incidents/i1/update";
+
+    it("resolves with the cause nested under resolution", async () => {
+      mockHttp.patch.mockResolvedValue({ data: {} });
+      await incidents.resolve("test-org", "i1", { cause: "bad_deploy", note: "rolled back" });
+      expect(mockHttp.patch).toHaveBeenCalledWith(update, {
+        status: "resolved",
+        resolution: { cause: "bad_deploy", note: "rolled back" },
+      });
+    });
+
+    it("assigns an owner, and removes it with an empty email", async () => {
+      mockHttp.patch.mockResolvedValue({ data: {} });
+      await incidents.assignOwner("test-org", "i1", "a@b.c");
+      expect(mockHttp.patch).toHaveBeenLastCalledWith(update, { assigned_to: "a@b.c" });
+      await incidents.assignOwner("test-org", "i1", "");
+      expect(mockHttp.patch).toHaveBeenLastCalledWith(update, { assigned_to: "" });
+    });
+
+    it("posts a status update", async () => {
+      mockHttp.post.mockResolvedValue({ data: {} });
+      await incidents.postStatusUpdate("test-org", "i1", { message: "Hi", next_update_at: 9 });
+      expect(mockHttp.post).toHaveBeenCalledWith(
+        "/api/v2/test-org/alerts/incidents/i1/events/status_update",
+        { message: "Hi", next_update_at: 9 },
+      );
+    });
+  });
+
   describe("get", () => {
     it("should call http.get with correct URL", () => {
       mockHttp.get.mockResolvedValue({

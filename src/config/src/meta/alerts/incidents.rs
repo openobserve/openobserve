@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::rca_steering::SteerKind;
-use crate::meta::audit::ChangeAction;
+use crate::meta::{audit::ChangeAction, oncall::ResolutionCause};
 
 /// The `Reopened` reason of a manual status change; an unacknowledge writes another one.
 pub const MANUAL_REOPEN_REASON: &str = "Manually reopened";
@@ -44,6 +44,10 @@ pub const MAX_SHARED_ENTITIES: usize = 3;
 pub const ROW_LABEL_SETS_MAX: usize = 200;
 /// Bytes of one firing's serialized `row_labels`; sets past it are cut.
 pub const ROW_LABELS_MAX_BYTES: usize = 32 * 1024;
+/// Characters of the note a person leaves when resolving an incident.
+pub const RESOLVE_NOTE_MAX_CHARS: usize = 2_000;
+/// Stored in `rca_off_reason` when `start_run`, or the incident read before it, failed.
+pub const RCA_OFF_START_FAILED: &str = "start_failed";
 
 /// The anchor keys of a firing's other rows, as `alert_incident_alerts.row_labels` stores them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -399,6 +403,13 @@ pub struct Incident {
     pub last_alert_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved_at: Option<i64>,
+    /// Who closed it, [`SYSTEM_USER_EMAIL`] when it closed on its own; `null` is not recorded.
+    #[serde(default)]
+    pub resolved_by: Option<String>,
+    #[serde(default)]
+    pub resolve_cause: Option<ResolutionCause>,
+    #[serde(default)]
+    pub resolve_note: Option<String>,
 
     pub alert_count: i32,
 
@@ -464,6 +475,49 @@ pub struct Incident {
     /// Security case only: set when none of its detections exists any more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detection_gone: Option<DetectionGone>,
+
+    /// `null` for a security case and for an incident that opened before the window.
+    #[serde(default)]
+    pub repeat: Option<IncidentRepeat>,
+}
+
+/// How often the incident's opening alert opened one on the same target since `since`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct IncidentRepeat {
+    /// This incident included.
+    pub count: i64,
+    /// This incident's place among them, oldest first, from 1.
+    pub position: i64,
+    pub since: i64,
+    /// The newest cause recorded on another of them, however long ago.
+    pub last_cause: Option<RecordedCause>,
+}
+
+/// A cause a person recorded when resolving an incident.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct RecordedCause {
+    pub incident_id: String,
+    pub cause: ResolutionCause,
+    pub note: Option<String>,
+    pub by: Option<String>,
+    pub at: i64,
+}
+
+/// Who closed an incident and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resolution {
+    pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<ResolutionCause>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl Resolution {
+    /// Whether it says why; an automatic close never does.
+    pub fn is_explained(&self) -> bool {
+        self.cause.is_some() || self.note.is_some()
+    }
 }
 
 /// One alert's firings within an incident, for the list row.
@@ -494,6 +548,12 @@ pub struct IncidentAlert {
     pub annotations: Option<std::collections::HashMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detected_source: Option<String>,
+    /// The key `mute` takes for this firing's group; absent when the alert keeps no such group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_key: Option<String>,
+    /// The value that fired it; absent when it was not recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actual_value: Option<f64>,
 }
 
 /// The membership check's verdict on an alert that joined an incident.
@@ -869,9 +929,13 @@ pub fn map_external_severity(s: &str) -> IncidentSeverity {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct IncidentStats {
     pub total_incidents: i64,
+    /// Open or acknowledged.
     pub open_incidents: i64,
     pub acknowledged_incidents: i64,
     pub resolved_incidents: i64,
+    /// Open or acknowledged, assigned to nobody.
+    #[serde(default)]
+    pub unowned_open: i64,
     pub by_severity: HashMap<String, i64>,
     pub by_service: HashMap<String, i64>,
     /// Mean time to resolve in minutes
@@ -992,6 +1056,11 @@ pub enum IncidentEventType {
         /// none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+        /// The cause and note the person who closed it recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<ResolutionCause>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
 
     /// Resolved incident reopened
@@ -1235,6 +1304,17 @@ pub enum IncidentEventType {
         change_started: Option<bool>,
     },
 
+    /// A note for the people following the incident; nothing reminds anyone of `next_update_at`.
+    #[serde(rename = "status_update")]
+    StatusUpdate {
+        user_id: String,
+        message: String,
+        /// The incident's status when it was posted.
+        state: IncidentStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        next_update_at: Option<i64>,
+    },
+
     /// Forward-compatibility catch-all for event types this binary does not know.
     ///
     /// During a rolling deploy an old node reads rows written by a newer node. Without
@@ -1299,6 +1379,7 @@ impl IncidentEventType {
         "autoresolve_proposed",
         "autoresolve_decided",
         "autoresolve_ended",
+        "status_update",
     ];
 
     /// True when `raw` carries a `type` tag this binary recognizes.
@@ -1422,6 +1503,18 @@ impl IncidentEvent {
         Self::now(IncidentEventType::Resolved {
             user_id,
             reason: None,
+            cause: None,
+            note: None,
+        })
+    }
+
+    /// A person's close, with the cause and note they recorded.
+    pub fn resolved_with(resolution: &Resolution) -> Self {
+        Self::now(IncidentEventType::Resolved {
+            user_id: Some(resolution.by.clone()),
+            reason: None,
+            cause: resolution.cause,
+            note: resolution.note.clone(),
         })
     }
 
@@ -1430,6 +1523,8 @@ impl IncidentEvent {
         Self::now(IncidentEventType::Resolved {
             user_id: None,
             reason: Some(NO_FURTHER_ACTIVITY_REASON.to_string()),
+            cause: None,
+            note: None,
         })
     }
 
@@ -1647,6 +1742,20 @@ impl IncidentEvent {
         Self::now(IncidentEventType::Comment {
             user_id: user_id.into(),
             comment: comment.into(),
+        })
+    }
+
+    pub fn status_update(
+        user_id: impl Into<String>,
+        message: impl Into<String>,
+        state: IncidentStatus,
+        next_update_at: Option<i64>,
+    ) -> Self {
+        Self::now(IncidentEventType::StatusUpdate {
+            user_id: user_id.into(),
+            message: message.into(),
+            state,
+            next_update_at,
         })
     }
 
@@ -1887,6 +1996,65 @@ pub fn capped_labels(labels: &HashMap<String, String>) -> BTreeMap<String, Strin
     kept.into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect()
+}
+
+/// The text, number and boolean members of a JSON object, each as text.
+pub fn scalar_labels(object: &serde_json::Value) -> BTreeMap<String, String> {
+    let Some(members) = object.as_object() else {
+        return BTreeMap::new();
+    };
+    members
+        .iter()
+        .filter_map(|(key, value)| {
+            let text = match value {
+                serde_json::Value::String(text) => text.clone(),
+                serde_json::Value::Number(_) | serde_json::Value::Bool(_) => value.to_string(),
+                serde_json::Value::Null
+                | serde_json::Value::Array(_)
+                | serde_json::Value::Object(_) => return None,
+            };
+            Some((key.clone(), text))
+        })
+        .collect()
+}
+
+/// What an incident opened on: its group values, or its first firing's labels when it has none.
+pub fn repeat_target(
+    group_values: &serde_json::Value,
+    first_labels: Option<&str>,
+) -> BTreeMap<String, String> {
+    let grouped = scalar_labels(group_values);
+    if !grouped.is_empty() {
+        return grouped;
+    }
+    first_labels
+        .and_then(|labels| serde_json::from_str(labels).ok())
+        .map(|labels| scalar_labels(&labels))
+        .unwrap_or_default()
+}
+
+/// Two incidents share it when one alert opened both on one target; severity is left out, as it
+/// can change per firing.
+pub fn repeat_key(opening_alert_id: &str, target: &BTreeMap<String, String>) -> String {
+    let target = super::grouping::group_key(target);
+    // Length-prefixed, so an alert id can never run into the target.
+    sha256::digest(format!(
+        "{}:{opening_alert_id};{target}",
+        opening_alert_id.len()
+    ))
+}
+
+/// The resolve note as stored: trimmed, `None` when blank, refused over the limit.
+pub fn checked_resolve_note(note: Option<&str>) -> Result<Option<String>, String> {
+    let Some(note) = note.map(str::trim).filter(|note| !note.is_empty()) else {
+        return Ok(None);
+    };
+    if note.chars().count() > RESOLVE_NOTE_MAX_CHARS {
+        return Err(format!(
+            "The note may have at most {RESOLVE_NOTE_MAX_CHARS} characters"
+        ));
+    }
+    Ok(Some(note.to_string()))
 }
 
 /// A firing's group-by dimensions, SQL GROUP BY columns included: never its measured values or the
@@ -2329,6 +2497,8 @@ mod tests {
             IncidentEventType::Resolved {
                 user_id: None,
                 reason: None,
+                cause: None,
+                note: None,
             },
             IncidentEventType::Reopened {
                 user_id: "u".into(),
@@ -2462,6 +2632,12 @@ mod tests {
                 entities: Vec::new(),
                 allowlist: None,
                 change_started: None,
+            },
+            IncidentEventType::StatusUpdate {
+                user_id: "u".into(),
+                message: "m".into(),
+                state: IncidentStatus::Open,
+                next_update_at: None,
             },
         ];
 
@@ -3203,6 +3379,9 @@ mod tests {
             first_alert_at: 1000,
             last_alert_at: 2000,
             resolved_at,
+            resolved_by: None,
+            resolve_cause: None,
+            resolve_note: None,
             alert_count: 1,
             title,
             assigned_to,
@@ -3224,6 +3403,7 @@ mod tests {
             linked_case_ids: None,
             origin: None,
             detection_gone: None,
+            repeat: None,
         }
     }
 
@@ -3291,6 +3471,7 @@ mod tests {
             open_incidents: 5,
             acknowledged_incidents: 2,
             resolved_incidents: 3,
+            unowned_open: 4,
             by_severity: Default::default(),
             by_service: Default::default(),
             mttr_minutes: None,
@@ -3307,6 +3488,7 @@ mod tests {
             open_incidents: 1,
             acknowledged_incidents: 0,
             resolved_incidents: 4,
+            unowned_open: 0,
             by_severity: Default::default(),
             by_service: Default::default(),
             mttr_minutes: Some(15.5),
@@ -3522,7 +3704,9 @@ mod tests {
             stored.event_type,
             IncidentEventType::Resolved {
                 user_id: None,
-                reason: None
+                reason: None,
+                cause: None,
+                note: None
             }
         ));
         let plain = serde_json::to_value(IncidentEvent::resolved(None)).unwrap();
@@ -3532,9 +3716,128 @@ mod tests {
         let back: IncidentEvent = serde_json::from_value(closed.clone()).unwrap();
         assert!(matches!(
             &back.event_type,
-            IncidentEventType::Resolved { user_id: None, reason: Some(r) } if r == NO_FURTHER_ACTIVITY_REASON
+            IncidentEventType::Resolved { user_id: None, reason: Some(r), cause: None, note: None } if r == NO_FURTHER_ACTIVITY_REASON
         ));
         assert_eq!(serde_json::to_value(&back).unwrap(), closed);
+    }
+
+    #[test]
+    fn a_persons_close_carries_its_cause_and_note() {
+        let resolution = Resolution {
+            by: "ana@example.com".to_string(),
+            cause: Some(ResolutionCause::ConfigChangeOrDeploy),
+            note: Some("Rolled back the flag".to_string()),
+        };
+        let stored = serde_json::to_value(IncidentEvent::resolved_with(&resolution)).unwrap();
+        assert_eq!(
+            stored["data"],
+            serde_json::json!({
+                "user_id": "ana@example.com",
+                "cause": "config_change_or_deploy",
+                "note": "Rolled back the flag",
+            })
+        );
+        let back: IncidentEvent = serde_json::from_value(stored).unwrap();
+        assert!(matches!(
+            back.event_type,
+            IncidentEventType::Resolved {
+                cause: Some(ResolutionCause::ConfigChangeOrDeploy),
+                note: Some(_),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_status_update_round_trips_with_and_without_its_next_time() {
+        for next in [None, Some(1_798_000_000_000_000)] {
+            let event = IncidentEvent::status_update(
+                "ana@example.com",
+                "On it",
+                IncidentStatus::Open,
+                next,
+            );
+            let stored = serde_json::to_value(&event).unwrap();
+            assert_eq!(stored["type"], "status_update");
+            assert_eq!(stored["data"]["state"], "open");
+            assert_eq!(
+                stored["data"].get("next_update_at").is_some(),
+                next.is_some()
+            );
+            let back: IncidentEvent = serde_json::from_value(stored).unwrap();
+            assert!(matches!(
+                back.event_type,
+                IncidentEventType::StatusUpdate { next_update_at, .. } if next_update_at == next
+            ));
+        }
+    }
+
+    #[test]
+    fn an_incident_says_null_for_a_close_or_repeat_it_does_not_know() {
+        let json = serde_json::to_value(make_incident(Some(3000), None, None, None)).unwrap();
+        for key in ["resolved_by", "resolve_cause", "resolve_note", "repeat"] {
+            assert_eq!(json.get(key), Some(&serde_json::Value::Null), "{key}");
+        }
+        let mut old = json.as_object().unwrap().clone();
+        for key in ["resolved_by", "resolve_cause", "resolve_note", "repeat"] {
+            old.remove(key);
+        }
+        let back: Incident = serde_json::from_value(serde_json::Value::Object(old)).unwrap();
+        assert_eq!((back.resolved_by, back.repeat), (None, None));
+    }
+
+    fn target(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_repeat_key_is_the_alert_and_its_target_and_nothing_else() {
+        let key = repeat_key("a1", &target(&[("pod", "p"), ("ns", "n")]));
+        assert_eq!(key.len(), 64);
+        assert_eq!(key, repeat_key("a1", &target(&[("ns", "n"), ("pod", "p")])));
+        for (alert, other) in [
+            ("a2", target(&[("pod", "p"), ("ns", "n")])),
+            ("a1", target(&[("pod", "p")])),
+            ("a1", BTreeMap::new()),
+        ] {
+            assert_ne!(key, repeat_key(alert, &other), "{alert} {other:?}");
+        }
+        assert_ne!(
+            repeat_key("a1", &target(&[("a", "b,c=d")])),
+            repeat_key("a1", &target(&[("a", "b"), ("c", "d")]))
+        );
+    }
+
+    #[test]
+    fn a_repeat_target_is_the_group_values_or_else_the_first_firings_labels() {
+        let grouped = serde_json::json!({"service": "api", "shard": 3, "up": true, "x": null});
+        let labels = Some(r#"{"host":"h1"}"#);
+        assert_eq!(
+            repeat_target(&grouped, labels),
+            target(&[("service", "api"), ("shard", "3"), ("up", "true")])
+        );
+        let none = serde_json::json!({});
+        assert_eq!(repeat_target(&none, labels), target(&[("host", "h1")]));
+        for unusable in [None, Some("not json"), Some("[1]")] {
+            assert!(repeat_target(&none, unusable).is_empty(), "{unusable:?}");
+        }
+    }
+
+    #[test]
+    fn a_resolve_note_is_trimmed_dropped_when_blank_and_counted_in_characters() {
+        let longest = "é".repeat(RESOLVE_NOTE_MAX_CHARS);
+        for (raw, stored) in [
+            (None, None),
+            (Some("  \n "), None),
+            (Some(" Rolled back "), Some("Rolled back")),
+            (Some(longest.as_str()), Some(longest.as_str())),
+        ] {
+            assert_eq!(checked_resolve_note(raw).unwrap().as_deref(), stored);
+        }
+        assert!(checked_resolve_note(Some(&format!("{longest}x"))).is_err());
     }
 
     #[test]
@@ -3653,6 +3956,8 @@ mod tests {
                 "p99 disk latency > 2s".to_string(),
             )])),
             detected_source: Some("pagerduty".to_string()),
+            group_key: None,
+            actual_value: None,
         };
 
         let json = serde_json::to_value(&alert).unwrap();

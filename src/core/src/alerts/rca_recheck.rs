@@ -552,6 +552,7 @@ mod tests {
             resolved_at: None,
             labels: None,
             severity: None,
+            actual_value: None,
         }
         .into();
         alert_incident_alerts::Entity::insert(link.reset_all())

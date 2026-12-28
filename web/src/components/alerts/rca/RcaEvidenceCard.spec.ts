@@ -342,6 +342,7 @@ describe("RcaEvidenceCard (03 VE23–VE29)", () => {
       expect(byTest(wrapper, "rca-evidence-query").text()).toBe(
         "SELECT count(*) FROM \"checkout_api\" WHERE level = 'error'",
       );
+      expect(toggle.text()).toBe("Hide query");
       await toggle.trigger("click");
       expect(byTest(wrapper, "rca-evidence-query").exists()).toBe(false);
     });
@@ -391,6 +392,12 @@ describe("RcaEvidenceCard (03 VE23–VE29)", () => {
       const table = byTest(wrapper, "rca-evidence-result-table");
       expect(table.text()).toContain("checkout");
       expect(table.text()).toContain("1284");
+
+      await byTest(wrapper, "rca-evidence-hide-result").trigger("click");
+      expect(byTest(wrapper, "rca-evidence-result-table").exists()).toBe(false);
+      await byTest(wrapper, "rca-evidence-show-result").trigger("click");
+      expect(byTest(wrapper, "rca-evidence-result-table").text()).toContain("1284");
+      expect(fetchStream).toHaveBeenCalledTimes(1);
     });
 
     it("a failed run says so and offers Retry, which runs again", async () => {

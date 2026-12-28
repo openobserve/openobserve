@@ -15,11 +15,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <section data-test="rca-evidence-list" :aria-labelledby="headingId" class="flex flex-col">
-    <div class="mb-2.5 flex flex-wrap items-center gap-2">
-      <h3 :id="headingId" class="text-text-heading m-0 text-base font-bold">
-        {{ t("alerts.incidents.rcaSummary.evidence") }}
-      </h3>
+  <RcaSection
+    data-test="rca-evidence-list"
+    :title="t('alerts.incidents.rcaSummary.evidence')"
+    :boxed="boxed"
+    icon="search"
+    head-class="mb-2.5 flex flex-wrap items-center gap-2"
+  >
+    <template #head>
       <span class="text-text-secondary text-xs">
         {{
           t("alerts.incidents.rcaSummary.evidenceCount", {
@@ -50,7 +53,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ option.label }}
         </OToggleGroupItem>
       </OToggleGroup>
-    </div>
+    </template>
 
     <p
       v-if="evidence.length === 0"
@@ -81,8 +84,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </span>
         </template>
         <span class="font-normal"><RcaInlineText :text="claim(entry)" /></span>
+        <template v-if="boxed && hasClaim(entry)" #sub>
+          <span data-test="rca-evidence-source">{{ rcaEvidenceSource(entry) }}</span>
+        </template>
         <template #meta>
-          <RcaPill :tone="entry.decisive ? 'strong' : 'neutral'">
+          <span
+            v-if="boxed"
+            class="shrink-0 text-xs"
+            :class="
+              entry.decisive ? 'text-status-success-text font-semibold' : 'text-text-secondary'
+            "
+          >
+            {{
+              entry.decisive
+                ? t("alerts.incidents.rcaSummary.decisive")
+                : t("alerts.incidents.rcaSummary.supporting")
+            }}
+          </span>
+          <RcaPill v-else :tone="entry.decisive ? 'strong' : 'neutral'">
             {{
               entry.decisive
                 ? t("alerts.incidents.rcaSummary.decisive")
@@ -142,14 +161,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </li>
       </ul>
     </div>
-  </section>
+  </RcaSection>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, type ComponentPublicInstance } from "vue";
+import { computed, nextTick, ref, type ComponentPublicInstance } from "vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
-import { useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type {
   RcaEvidenceEntry,
   RcaSummaryHypothesis,
@@ -158,19 +177,26 @@ import type {
 import {
   filterRcaEvidence,
   rcaEvidenceClaim,
+  rcaEvidenceTitle,
   type RcaEvidenceFilter,
 } from "@/utils/incidents/rcaSummary";
 import RcaEvidenceCard from "./RcaEvidenceCard.vue";
 import RcaFoldRow from "./RcaFoldRow.vue";
 import RcaInlineText from "./RcaInlineText.vue";
 import RcaPill from "./RcaPill.vue";
+import RcaSection from "./RcaSection.vue";
 
-const props = defineProps<{
-  evidence: RcaEvidenceEntry[];
-  unverified: RcaUnverifiedCitation[];
-  hypotheses: RcaSummaryHypothesis[];
-  org: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    evidence: RcaEvidenceEntry[];
+    unverified: RcaUnverifiedCitation[];
+    hypotheses: RcaSummaryHypothesis[];
+    org: string;
+    /** The incident page's card, with each entry's source under its claim. */
+    boxed?: boolean;
+  }>(),
+  { boxed: false },
+);
 
 defineEmits<{
   /** A citation's hypothesis link was clicked. */
@@ -178,7 +204,6 @@ defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
-const headingId = useId();
 
 const filter = ref<RcaEvidenceFilter>("all");
 const decisiveCount = computed(() => props.evidence.filter((entry) => entry.decisive).length);
@@ -200,6 +225,12 @@ const toggle = (number: number) => {
 };
 
 const claim = rcaEvidenceClaim;
+// Without a claim the row already reads as its source and result.
+const hasClaim = (entry: RcaEvidenceEntry) =>
+  entry.citations.some((citation) => citation.observation);
+/** "SQL · Logs · checkout_api · 6 rows" */
+const rcaEvidenceSource = (entry: RcaEvidenceEntry): I18nText =>
+  raw([entry.kind, rcaEvidenceTitle(entry), entry.result_summary].filter(Boolean).join(" · "));
 
 const rows = new Map<number, HTMLElement>();
 const setRowRef = (number: number, el: Element | ComponentPublicInstance | null) => {

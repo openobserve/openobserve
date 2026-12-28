@@ -54,7 +54,7 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import MenuLink from "@/components/MenuLink.vue";
 import BetaBadge from "@/components/common/BetaBadge.vue";
 import { useNavGateContext } from "./useNavGateContext";
-import { RailNavigationMarkKey, type SubnavChild } from "./ONavbar.types";
+import { RailNavigationMarkKey, type NavItem, type SubnavChild } from "./ONavbar.types";
 import {
   AIM_IDLE,
   REST_TOLERANCE,
@@ -86,7 +86,7 @@ const props = defineProps<{
   /** Children that `requires`/`gate` removed upstream: they still light and retarget the tile. */
   filteredChildren?: SubnavChild[];
   /** When set, the tile navigates here on click and the flyout is hover-only. */
-  parentItem?: { link: string; title: string; icon: string; name: string };
+  parentItem?: Pick<NavItem, "link" | "title" | "icon" | "name" | "badge" | "badgeLabel">;
 }>();
 
 const store = useStore();
@@ -760,6 +760,8 @@ function onChildMouseenter(event: MouseEvent) {
       :link="tileLink"
       :active="isGroupActive"
       :expanded="isOpen"
+      :badge="parentItem.badge"
+      :badge-label="parentItem.badgeLabel"
       :paywalled="tilePaywalled"
       :license-locked="tileLicenseLocked"
       :license-locked-label="tileLockedLabel"
@@ -775,6 +777,8 @@ function onChildMouseenter(event: MouseEvent) {
       :link="`group-${groupKey}`"
       :active="isGroupActive"
       :expanded="isOpen"
+      :badge="parentItem?.badge"
+      :badge-label="parentItem?.badgeLabel"
       :paywalled="tilePaywalled"
       :license-locked="tileLicenseLocked"
       :license-locked-label="tileLockedLabel"

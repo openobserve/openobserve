@@ -41,6 +41,7 @@ import type {
   PriorityRung,
   Rotation,
   CauseAnalytics,
+  DeliveryAnalytics,
   ConfigRisks,
   Contact,
   EscalationPreview,
@@ -1137,6 +1138,21 @@ const oncall = {
       Object.keys(params).length ? { params } : undefined,
     );
   },
+
+  /// Org-wide page counts over a window. Times are µs.
+  analyticsDeliveries: ({
+    org_identifier,
+    from,
+    to,
+  }: {
+    org_identifier: string;
+    from: number;
+    to: number;
+  }) =>
+    http().get<DeliveryAnalytics>(`/api/${org_identifier}/oncall/analytics/deliveries`, {
+      params: { from, to },
+      silentForbidden: true,
+    }),
 
   /// Would a page to each member actually land, and why not. Computed from
   /// evidence, so every negative arrives with its own sentence.

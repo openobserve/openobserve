@@ -358,7 +358,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OTooltip :content="refreshTooltip" />
         </OButton>
         <ODropdown
-          v-if="assistantMenuItemsShown || exploreMenuItemsShown"
+          v-if="assistantMenuItemsShown || exploreMenuItemsShown || queryHandoff"
           side="bottom"
           align="end"
         >
@@ -367,14 +367,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               variant="ghost"
               size="icon"
               :aria-label="
-                exploreMenuItemsShown
+                exploreMenuItemsShown || queryHandoff
                   ? t('dashboard.moreActions')
                   : t('assistant.entry.panelActions')
               "
               :data-test="
                 exploreMenuItemsShown
                   ? 'panel-explore-actions-btn'
-                  : `dashboard-panel-${props.data.title}-ai-menu`
+                  : queryHandoff
+                    ? 'panel-query-actions-btn'
+                    : `dashboard-panel-${props.data.title}-ai-menu`
               "
             >
               <OIcon name="more-vert" size="sm" />
@@ -384,7 +386,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <AiEntryButton v-bind="panelDoor('explain')" appearance="menu-item" />
             <AiEntryButton v-bind="panelDoor('add_to_chat')" appearance="menu-item" />
           </template>
-          <ODropdownSeparator v-if="assistantMenuItemsShown && exploreMenuItemsShown" />
+          <ODropdownSeparator
+            v-if="assistantMenuItemsShown && (exploreMenuItemsShown || queryHandoff)"
+          />
+          <template v-if="queryHandoff">
+            <ODropdownItem
+              v-if="queryHandoff.metricsUrl"
+              data-test="panel-query-open-metrics"
+              icon-left="open-in-new"
+              @select="openQueryInMetrics"
+            >
+              {{ t("alerts.incidents.rcaSummary.openInMetrics") }}
+            </ODropdownItem>
+            <ODropdownItem
+              data-test="panel-query-copy"
+              icon-left="content-copy"
+              @select="copyPanelQuery"
+            >
+              {{ t("alerts.incidents.rcaSummary.copyQuery") }}
+            </ODropdownItem>
+          </template>
           <template v-if="exploreMenuItemsShown">
             <ODropdownItem
               data-test="panel-explore-create-alert"
@@ -818,6 +839,8 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { isEqual } from "lodash-es";
 import shortURL from "@/services/short_url";
 import { supportsResultSchema } from "@/utils/crossLinking";
+import { copyToClipboard } from "@/utils/clipboard";
+import { panelQueryHandoff } from "@/utils/dashboard/panelQueryHandoff";
 import { buildPanelLogsQuery } from "@/utils/dashboard/panelLogsQuery";
 import { isEnrichmentTablePanel } from "@/utils/dashboard/streamLifetime";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -907,6 +930,7 @@ export default defineComponent({
     "layoutMode",
     "kiosk",
     "exploreActions",
+    "queryActions",
   ],
   components: {
     AiEntryButton: defineAsyncComponent(
@@ -1275,6 +1299,22 @@ export default defineComponent({
     );
     // Only in viewOnly, so it can never sit beside the panel's own Create alert.
     const exploreMenuItemsShown = computed(() => props.viewOnly && props.exploreActions);
+    const queryHandoff = computed(() =>
+      props.viewOnly && props.queryActions
+        ? panelQueryHandoff(
+            props.data,
+            metaData.value?.queries,
+            store.state.selectedOrganization?.identifier ?? "",
+          )
+        : null,
+    );
+    const openQueryInMetrics = () =>
+      window.open(queryHandoff.value?.metricsUrl ?? "", "_blank", "noopener");
+    const copyPanelQuery = () =>
+      copyToClipboard(queryHandoff.value?.text ?? "", t, {
+        successMessage: t("alerts.incidents.rcaSummary.queryCopied"),
+        errorMessage: t("alerts.incidents.rcaSummary.queryCopyFailed"),
+      });
 
     //for edit panel
     const onEditPanel = (data: any, focus?: PanelEditorFocusTarget) => {
@@ -1753,6 +1793,9 @@ export default defineComponent({
       aiMenuShown,
       assistantMenuItemsShown,
       exploreMenuItemsShown,
+      queryHandoff,
+      openQueryInMetrics,
+      copyPanelQuery,
       props,
       goToLogsLocked,
       goToLogsLockedReason,

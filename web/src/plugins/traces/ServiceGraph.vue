@@ -260,6 +260,13 @@
                     :node="selectedNode"
                     @open-incident="$emit('open-incident', $event)"
                   />
+                  <IncidentMapNodeCalls
+                    v-if="incidents"
+                    :node-id="selectedNode.id"
+                    :graph="callGraphData"
+                    :window-minutes="panelWindowMinutes"
+                    @select="openPeer"
+                  />
                 </template>
               </ServiceGraphSidePanel>
             </div>
@@ -341,6 +348,7 @@ import OCardSection from "@/lib/core/Card/OCardSection.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
 import type { StatItem, StatTone } from "@/lib/data/StatStrip/OStatStrip.types";
+import { windowMinutesOf } from "@/utils/traces/callRate";
 import type { ServiceHealthStatus } from "@/utils/traces/serviceHealth";
 import {
   HEALTH_TIERS,
@@ -357,6 +365,7 @@ import {
   type IncidentOverlay,
 } from "@/utils/incidents/incidentMap";
 import { foldAnchors, foldIncidentNeighbours, isFoldId } from "@/utils/incidents/incidentFold";
+import IncidentMapNodeCalls from "@/components/alerts/incidentMap/IncidentMapNodeCalls.vue";
 import IncidentMapNodeIncidents from "@/components/alerts/incidentMap/IncidentMapNodeIncidents.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
@@ -401,6 +410,7 @@ export default defineComponent({
     OToggleGroupItem,
     OEmptyState,
     ServiceGraphNoDataState,
+    IncidentMapNodeCalls,
     IncidentMapNodeIncidents,
   },
   props: {
@@ -1042,6 +1052,7 @@ export default defineComponent({
         {
           badges: overlayDraw.value?.badges,
           incidentLinks: overlayDraw.value?.links,
+          windowMinutes: props.incidents ? windowMinutesOf(sidePanelTimeRange.value) : undefined,
         },
         canvas.chartWidth,
         tree,
@@ -1914,6 +1925,17 @@ export default defineComponent({
     };
 
     // Side Panel Handlers
+    const openNodePanel = (node: any) => {
+      selectedNode.value = node;
+      showSidePanel.value = true;
+      void panelRoute.open(
+        node.name || node.label || node.id,
+        node.where_key || "",
+        "operations",
+        node.service_type || "",
+      );
+    };
+
     const handleNodeClick = (params: any) => {
       // A collapsed boundary node: clicking it expands/collapses that kind
       // instead of opening the side panel.
@@ -1936,16 +1958,15 @@ export default defineComponent({
         showSidePanel.value = false;
         selectedNode.value = null;
       } else {
-        selectedNode.value = nodeData;
-        showSidePanel.value = true;
-        void panelRoute.open(
-          nodeData.name || nodeData.label || nodeData.id,
-          nodeData.where_key || "",
-          "operations",
-          nodeData.service_type || "",
-        );
+        openNodePanel(nodeData);
       }
     };
+
+    const openPeer = (id: string) => {
+      const node = graphData.value.nodes.find((n: any) => n.id === id);
+      if (node) openNodePanel(node);
+    };
+    const panelWindowMinutes = computed(() => windowMinutesOf(sidePanelTimeRange.value));
 
     const handleCloseSidePanel = () => {
       if (panelRoute.state.value.open) void panelRoute.close();
@@ -2007,6 +2028,8 @@ export default defineComponent({
       availableStreams,
       chartData,
       chartKey,
+      openPeer,
+      panelWindowMinutes,
       chartRendererRef,
       bindGraphRoam,
       graphContainerRef,
