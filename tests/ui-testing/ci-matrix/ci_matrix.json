@@ -465,7 +465,7 @@
     "group": "Logs",
     "browser": "chrome",
     "run_files": [
-      "logsFilterBuilder.spec.js",
+      "logsFilterAssist.spec.js",
       "logsQueryBuilder-chart.spec.js",
       "logsQueryBuilder-editor.spec.js",
       "logsQueryBuilder-filters-advanced.spec.js",
@@ -748,7 +748,6 @@
       "traces-autocomplete-filter-mode.spec.js",
       "traces-autocomplete-suggestions.spec.js",
       "traces-jk-navigation.spec.js",
-      "tracesFilterBuilder.spec.js",
       "tracesRedActions.spec.js"
     ],
     "disabled": []
