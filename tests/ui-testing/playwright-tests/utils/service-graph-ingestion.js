@@ -27,6 +27,7 @@ const crypto = require('crypto');
 const testLogger = require('./test-logger.js');
 const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
 const { ingestBase } = require('./ingest-url.js');
+const { ingestWithRetry, INGEST_OUTAGE_BUDGET_MS } = require('./ingest-retry.js');
 
 // ============================================================================
 // CONSTANTS
@@ -1237,17 +1238,21 @@ function buildTopologyResponse(serviceNames, edgePairs) {
  * Send a single trace payload via OTLP /v1/traces endpoint
  * Uses page.request.post (secure, keeps credentials in Node.js context)
  */
-async function ingestTrace(page, traceData, orgId) {
+async function ingestTrace(page, traceData, orgId, { deadline } = {}) {
   const headers = getHeaders();
   const baseUrl = getBaseUrl();
   const org = orgId || getOrgId();
   const payload = traceData.payload || traceData;
 
   try {
-    const response = await page.request.post(`${ingestBase(baseUrl)}/api/${org}/v1/traces`, {
-      headers,
-      data: payload,
-    });
+    const response = await ingestWithRetry(
+      () =>
+        page.request.post(`${ingestBase(baseUrl)}/api/${org}/v1/traces`, {
+          headers,
+          data: payload,
+        }),
+      { label: 'trace ingest', deadline }
+    );
 
     const status = response.status();
     let responseData = null;
@@ -1274,9 +1279,11 @@ async function ingestTrace(page, traceData, orgId) {
  */
 async function ingestTraces(page, traceDataArray, { delayMs = 50, orgId } = {}) {
   const results = [];
+  // One retry budget for the whole batch, so an ingest outage cannot stack a full budget per trace.
+  const deadline = Date.now() + INGEST_OUTAGE_BUDGET_MS;
 
   for (const traceData of traceDataArray) {
-    const result = await ingestTrace(page, traceData, orgId);
+    const result = await ingestTrace(page, traceData, orgId, { deadline });
     results.push(result);
 
     if (delayMs > 0) {
