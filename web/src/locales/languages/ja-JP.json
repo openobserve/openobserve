@@ -1504,6 +1504,7 @@
     "shareLink": "リンクを共有",
     "downloadTable": "現在のページをダウンロード",
     "patternsPartialResult": "パターンは選択した期間の一部から作成されました。",
+    "patternsVrlIgnored": "VRL 関数は適用されません。パターンは元のログから作成されます。",
     "customRange": "カスタム範囲の結果をダウンロード",
     "initialNumber": "初期番号",
     "range": "レコード数",

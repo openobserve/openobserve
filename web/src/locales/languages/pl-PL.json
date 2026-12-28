@@ -1504,6 +1504,7 @@
     "shareLink": "Udostępnij link",
     "downloadTable": "Pobierz bieżącą stronę",
     "patternsPartialResult": "Wzorce zostały zbudowane z części wybranego zakresu czasu.",
+    "patternsVrlIgnored": "Funkcja VRL nie jest stosowana. Wzorce są budowane na podstawie oryginalnych logów.",
     "customRange": "Pobierz wyniki dla niestandardowego zakresu",
     "initialNumber": "Numer początkowy",
     "range": "Liczba rekordów",

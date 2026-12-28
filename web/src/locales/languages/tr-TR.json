@@ -1504,6 +1504,7 @@
     "shareLink": "Bağlantıyı Paylaş",
     "downloadTable": "Mevcut sayfayı indir",
     "patternsPartialResult": "Desenler, seçilen zaman aralığının bir kısmından oluşturuldu.",
+    "patternsVrlIgnored": "VRL fonksiyonu uygulanmıyor. Desenler orijinal günlüklerden oluşturulur.",
     "customRange": "Özel aralık için sonuçları indir",
     "initialNumber": "İlk Numara",
     "range": "Kayıt Sayısı",

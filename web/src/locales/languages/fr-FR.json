@@ -1504,6 +1504,7 @@
     "shareLink": "Partager le lien",
     "downloadTable": "Télécharger la page actuelle",
     "patternsPartialResult": "Les motifs ont été générés à partir d'une partie de la plage temporelle sélectionnée.",
+    "patternsVrlIgnored": "La fonction VRL n'est pas appliquée. Les motifs sont construits à partir des logs d'origine.",
     "customRange": "Télécharger les résultats pour une plage personnalisée",
     "initialNumber": "Numéro de départ",
     "range": "Nombre d'enregistrements",

@@ -119,7 +119,7 @@ all ExportAlert
 all ExtendAlertLease
 all ExtendAlertMute
 all ExtendDowntime
-all ExtractPatterns
+ent ExtractPatterns
 all GenerateSql
 ent GetAiMyMemory
 ent GetAiOrgMemory

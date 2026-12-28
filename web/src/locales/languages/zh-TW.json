@@ -1504,6 +1504,7 @@
     "shareLink": "分享連結",
     "downloadTable": "下載目前頁面",
     "patternsPartialResult": "模式是依據所選時間範圍的一部分建立。",
+    "patternsVrlIgnored": "未套用 VRL 函式。模式是從原始日誌建置的。",
     "customRange": "下載自訂範圍的結果",
     "initialNumber": "起始編號",
     "range": "記錄數",
