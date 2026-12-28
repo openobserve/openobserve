@@ -27138,7 +27138,10 @@
       "minutes": "{count} phút | {count} phút",
       "hours": "{count} giờ | {count} giờ",
       "days": "{count} ngày | {count} ngày"
-    }
+    },
+    "searchAllFoldersPlaceholder": "Tìm kiếm SLO hoặc thẻ trên tất cả thư mục",
+    "searchThisFolder": "Thư mục này",
+    "searchAllFolders": "Tất cả thư mục"
   },
   "solutionSwitcher": {
     "title": "Giải pháp",

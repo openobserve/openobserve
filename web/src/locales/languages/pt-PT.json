@@ -27138,7 +27138,10 @@
       "minutes": "{count} minuto | {count} minutos",
       "hours": "{count} hora | {count} horas",
       "days": "{count} dia | {count} dias"
-    }
+    },
+    "searchAllFoldersPlaceholder": "Pesquisar SLO ou etiqueta em todas as pastas",
+    "searchThisFolder": "Esta pasta",
+    "searchAllFolders": "Todas as pastas"
   },
   "solutionSwitcher": {
     "title": "Solução",

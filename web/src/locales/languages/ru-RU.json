@@ -27138,7 +27138,10 @@
       "minutes": "{count} минута | {count} мин",
       "hours": "{count} час | {count} ч",
       "days": "{count} день | {count} дн."
-    }
+    },
+    "searchAllFoldersPlaceholder": "Поиск SLO или тега по всем папкам",
+    "searchThisFolder": "Эта папка",
+    "searchAllFolders": "Все папки"
   },
   "solutionSwitcher": {
     "title": "Решение",

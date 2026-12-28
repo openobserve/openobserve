@@ -27138,7 +27138,10 @@
       "minutes": "{count} dakika | {count} dakika",
       "hours": "{count} saat | {count} saat",
       "days": "{count} gün | {count} gün"
-    }
+    },
+    "searchAllFoldersPlaceholder": "Tüm klasörlerde SLO veya etiket ara",
+    "searchThisFolder": "Bu klasör",
+    "searchAllFolders": "Tüm klasörler"
   },
   "solutionSwitcher": {
     "title": "Çözüm",

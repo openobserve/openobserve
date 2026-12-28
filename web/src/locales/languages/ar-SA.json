@@ -27138,7 +27138,10 @@
       "minutes": "{count} دقيقة | {count} من الدقائق",
       "hours": "{count} ساعة | {count} من الساعات",
       "days": "{count} يوم | {count} من الأيام"
-    }
+    },
+    "searchAllFoldersPlaceholder": "ابحث عن SLO أو وسم عبر جميع المجلدات",
+    "searchThisFolder": "هذا المجلد",
+    "searchAllFolders": "جميع المجلدات"
   },
   "solutionSwitcher": {
     "title": "الحل",

@@ -27138,7 +27138,10 @@
       "minutes": "{count} minuut | {count} minuten",
       "hours": "{count} uur | {count} uur",
       "days": "{count} dag | {count} dagen"
-    }
+    },
+    "searchAllFoldersPlaceholder": "Zoek SLO of tag in alle mappen",
+    "searchThisFolder": "Deze map",
+    "searchAllFolders": "Alle mappen"
   },
   "solutionSwitcher": {
     "title": "Oplossing",

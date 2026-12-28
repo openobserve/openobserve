@@ -27138,7 +27138,10 @@
       "minutes": "{count}分 | {count}分",
       "hours": "{count}時間 | {count}時間",
       "days": "{count}日 | {count}日"
-    }
+    },
+    "searchAllFoldersPlaceholder": "すべてのフォルダでSLOまたはタグを検索",
+    "searchThisFolder": "このフォルダ",
+    "searchAllFolders": "すべてのフォルダ"
   },
   "solutionSwitcher": {
     "title": "ソリューション",

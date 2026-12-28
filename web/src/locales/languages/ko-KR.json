@@ -27138,7 +27138,10 @@
       "minutes": "{count}분 | {count}분",
       "hours": "{count}시간 | {count}시간",
       "days": "{count}일 | {count}일"
-    }
+    },
+    "searchAllFoldersPlaceholder": "모든 폴더에서 SLO 또는 태그 검색",
+    "searchThisFolder": "이 폴더",
+    "searchAllFolders": "모든 폴더"
   },
   "solutionSwitcher": {
     "title": "솔루션",

@@ -27138,7 +27138,10 @@
       "minutes": "{count} Minute | {count} Minuten",
       "hours": "{count} Stunde | {count} Stunden",
       "days": "{count} Tag | {count} Tage"
-    }
+    },
+    "searchAllFoldersPlaceholder": "SLO oder Tag über alle Ordner hinweg suchen",
+    "searchThisFolder": "Dieser Ordner",
+    "searchAllFolders": "Alle Ordner"
   },
   "solutionSwitcher": {
     "title": "Lösung",
