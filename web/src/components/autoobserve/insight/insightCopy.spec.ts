@@ -19,7 +19,7 @@ import config from "@/aws-exports";
 import { gt } from "@/types/i18n";
 import type { AutoObserveSuggestion } from "@/services/autoobserve";
 import { say } from "../v2/requestTypes";
-import { insightOf, toRequests } from "../live/liveAdapter";
+import { insightOf, toRequests, toSuggestionRows } from "../live/liveAdapter";
 
 const ID = "f49d3499f38e5e8a374debbca25af38c40c34d9b6c9e96ba68746e17883073f9";
 const MIN = 60_000;
@@ -146,12 +146,33 @@ describe("insightCopy: why a Not working alert can't fire (tests 1-4)", () => {
 
   it("says an empty scope matched nothing in the searched window, and hides it without one", () => {
     const withWindow = parts(notWorking({ pattern: "empty_scope", searched_secs: 86_400 }));
-    expect(withWindow.why).toBe(
-      "No rows matched its filters in the last 1 day, so it cannot fire.",
+    expect(withWindow.why).toBe("No rows matched its filters in the last 1 day.");
+    const fired = parts(
+      notWorking({
+        pattern: "empty_scope",
+        searched_secs: 86_400,
+        last_fired_at: us(NOW_MS - 3_600_000),
+      }),
+    );
+    expect(fired.why).toMatch(
+      /^No rows matched its filters in the last 1 day; it last fired .+\.$/,
     );
     const without = parts(notWorking({ pattern: "empty_scope" }));
     expect(without.why).toBeNull();
     expect(without.cta?.label).toBe("Review alert");
+    const blind = gap("blind_guardrail", {
+      monitor_name: "orders_fatal",
+      reason: "empty_scope",
+      last_fired_at: us(NOW_MS - 3_600_000),
+      searched_us: 86_400_000_000,
+    });
+    const quiet = parts(blind);
+    expect(String(quiet.headline)).toBe("“orders_fatal” matched no rows lately");
+    expect(quiet.why).toMatch(
+      /^No rows matched its filters in the last 1 day; it last fired .+\.$/,
+    );
+    expect(quiet.next).toBe("Check that its filter still matches the rows it should.");
+    expect(String(toSuggestionRows(gt, zone, [blind], NOW_MS)[0].note)).toMatch(/\. Check that/);
   });
 });
 

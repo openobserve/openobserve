@@ -19,6 +19,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'pull_request' || github.event.action == 'synchronize' }}
 
 env:
+  ZO_TELEMETRY: "false"
   COLUMNS: 150
   ZO_RESULT_CACHE_ENABLED: true
   # coverage mapping needs no DWARF; dropping debuginfo (test inherits dev) cuts compile and link time

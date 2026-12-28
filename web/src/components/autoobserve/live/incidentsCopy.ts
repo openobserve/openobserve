@@ -19,8 +19,10 @@ import type {
   AutoObserveFindingKind,
   AutoObserveIncidentItem,
   AutoObserveIncidentList,
+  AutoObservePage,
+  AutoObservePageOutcome,
 } from "@/services/autoobserve";
-import type { Incident } from "@/services/incidents";
+import type { Incident, RunFailure } from "@/services/incidents";
 import {
   NOT_RUN,
   OUTCOME,
@@ -31,7 +33,8 @@ import {
 import type { AiFinding } from "../insight/insightCta";
 import { logsForFinding, PAGED_LEAD_US } from "../insight/targets/logsTargets";
 import type { IssuesRange } from "../v2/autoobserveRoute";
-import { agoText, dayKey, formatWhen } from "./liveCopy";
+import type { UnfoldOutcome, UnfoldTone } from "../unfold.types";
+import { agoText, dayKey, formatWhen, spanText } from "./liveCopy";
 
 export interface AnalysisLine {
   label: I18nText;
@@ -40,6 +43,8 @@ export interface AnalysisLine {
   spinner: boolean;
   hasRun: boolean;
   shared: I18nText;
+  /** The shared line leads with how many of the rows it covers. */
+  counted?: boolean;
 }
 
 export interface SharedAnalysis {
@@ -115,7 +120,37 @@ const SHARED_NOT_RUN: Record<keyof typeof NOT_RUN, I18nKey> = {
   start_failed: "autoobserveLive.issues.shared.startFailed",
 };
 
+const FAILURE_KEY: Record<RunFailure, { detail: I18nKey; shared: I18nKey }> = {
+  provider_out_of_credit: {
+    detail: "autoobserveLive.incidents.analysis.failure.provider_out_of_credit",
+    shared: "autoobserveLive.issues.shared.failure.provider_out_of_credit",
+  },
+  provider_unavailable: {
+    detail: "autoobserveLive.incidents.analysis.failure.provider_unavailable",
+    shared: "autoobserveLive.issues.shared.failure.provider_unavailable",
+  },
+  timed_out: {
+    detail: "autoobserveLive.incidents.analysis.failure.timed_out",
+    shared: "autoobserveLive.issues.shared.failure.timed_out",
+  },
+  interrupted: {
+    detail: "autoobserveLive.incidents.analysis.failure.interrupted",
+    shared: "autoobserveLive.issues.shared.failure.interrupted",
+  },
+  other: {
+    detail: "autoobserveLive.incidents.analysis.failedDetail",
+    shared: "autoobserveLive.issues.shared.failure.other",
+  },
+};
+
+// The gap between the first signal and the incident that is worth a line of its own.
+const OPENED_LATER_MS = 15 * 60_000;
+
 const EMPTY = raw("");
+
+/** A failed run's plain sentence by class; null when unclassified, so the run keeps its own reason. */
+export const failureSentence = (t: TranslateFn, failure?: RunFailure | null): I18nText | null =>
+  failure && failure !== "other" && FAILURE_KEY[failure] ? t(FAILURE_KEY[failure].detail) : null;
 
 const line = (
   label: I18nText,
@@ -161,30 +196,97 @@ export const issuesStreamNames = (item: AutoObserveIncidentItem): string[] => [
   ...(item.members ?? []).flatMap((m) => m.stream_name ?? []),
 ];
 
+export type PageTone = "neutral" | "pending" | "warning" | "error";
+
+/** One paging outcome in each surface's words: list cell, card sentence, drawer title, unfold card. */
+export interface PageOutcomeCopy {
+  short: I18nText;
+  sentence: I18nText;
+  title: I18nText;
+  tone: PageTone;
+  /** Asks for the on-call routing CTA. */
+  routing: boolean;
+  unfold: { outcome: UnfoldOutcome; tone: UnfoldTone };
+}
+
+const PAGE_OUTCOME: Record<
+  AutoObservePageOutcome,
+  Omit<PageOutcomeCopy, "short" | "sentence" | "title"> & {
+    short: I18nKey;
+    sentence: I18nKey;
+    title: I18nKey;
+  }
+> = {
+  paged: {
+    short: "insight.kind.paged.page.pagedTeam",
+    sentence: "insight.kind.paged.page.pagedTeam",
+    title: "autoobserve.drawer.notification",
+    tone: "neutral",
+    routing: false,
+    unfold: { outcome: "paged", tone: "neutral" },
+  },
+  unrouted: {
+    short: "autoobserveLive.issues.page.unrouted",
+    sentence: "insight.kind.paged.page.unrouted",
+    title: "autoobserve.issueLive.page.unrouted",
+    tone: "warning",
+    routing: true,
+    unfold: { outcome: "notified", tone: "warning" },
+  },
+  failed: {
+    short: "autoobserveLive.issues.page.failed",
+    sentence: "insight.kind.paged.page.failed",
+    title: "autoobserve.issueLive.page.failed",
+    tone: "error",
+    routing: false,
+    unfold: { outcome: "fixFailed", tone: "danger" },
+  },
+  pending: {
+    short: "autoobserveLive.issues.page.pending",
+    sentence: "insight.kind.paged.page.pending",
+    title: "autoobserve.drawer.notification",
+    tone: "pending",
+    routing: false,
+    unfold: { outcome: "open", tone: "neutral" },
+  },
+  budgeted: {
+    short: "autoobserveLive.issues.page.budgeted",
+    sentence: "insight.kind.paged.page.budgeted",
+    title: "autoobserve.issueLive.page.budgeted",
+    tone: "warning",
+    routing: false,
+    unfold: { outcome: "held", tone: "warning" },
+  },
+};
+
+/** Who an incident paged; null when the server recorded nothing or sent an unknown outcome. */
+export const pageOutcomeCopy = (
+  t: TranslateFn,
+  page: AutoObservePage | null | undefined,
+): PageOutcomeCopy | null => {
+  const copy = page ? PAGE_OUTCOME[page.outcome] : undefined;
+  if (!page || !copy) return null;
+  const team =
+    page.outcome === "paged" && page.team_name
+      ? t("insight.kind.paged.page.paged", { team: raw(page.team_name) })
+      : null;
+  return {
+    ...copy,
+    short: team ?? t(copy.short),
+    sentence: team ?? t(copy.sentence),
+    title: t(copy.title),
+  };
+};
+
 export interface PageCell {
   text: I18nText;
   tone: "neutral" | "warning" | "error";
 }
 
-/** Who an incident paged, in the words of the home card; null when the server recorded nothing. */
+/** Who an incident paged, in the words of the list cell. */
 export const issuesPageCell = (t: TranslateFn, item: AutoObserveIncidentItem): PageCell | null => {
-  switch (item.page?.outcome) {
-    case "paged":
-      return {
-        tone: "neutral",
-        text: item.page.team_name
-          ? t("insight.kind.paged.page.paged", { team: raw(item.page.team_name) })
-          : t("insight.kind.paged.page.pagedTeam"),
-      };
-    case "unrouted":
-      return { tone: "warning", text: t("autoobserveLive.issues.page.unrouted") };
-    case "failed":
-      return { tone: "error", text: t("autoobserveLive.issues.page.failed") };
-    case "pending":
-      return { tone: "neutral", text: t("autoobserveLive.issues.page.pending") };
-    default:
-      return null;
-  }
+  const copy = pageOutcomeCopy(t, item.page);
+  return copy && { text: copy.short, tone: copy.tone === "pending" ? "neutral" : copy.tone };
 };
 
 /** What Ask AI hands the chat for a paged finding; null when the finding is unreadable. */
@@ -308,16 +410,17 @@ export const analysisLine = (
       const detail = outcome === "blocked" ? raw(summary?.detail ?? "") : EMPTY;
       return line(t(known.key), known.tone, true, detail);
     }
-    case "failed":
-      return sharedAs(
-        line(
-          t("alerts.incidents.aiAnalysis.failed"),
-          "err",
-          true,
-          t("autoobserveLive.incidents.analysis.failedDetail"),
+    case "failed": {
+      // An unknown class from a newer server reads as today's fixed sentence.
+      const failure = FAILURE_KEY[summary?.failure ?? "other"] ?? FAILURE_KEY.other;
+      return {
+        ...sharedAs(
+          line(t("alerts.incidents.aiAnalysis.failed"), "err", true, t(failure.detail)),
+          t(failure.shared),
         ),
-        t("autoobserveLive.issues.shared.failed"),
-      );
+        counted: true,
+      };
+    }
     case "cancelled":
       return line(t("alerts.incidents.rcaRun.state.cancelled"), "err", true);
     default:
@@ -342,9 +445,15 @@ export const sharedAnalysis = (
   if (!best || best.count < 2) return null;
   const key = best.key;
   const line = lines.find((l) => keyOf(l) === key) as AnalysisLine;
+  const stopped = () =>
+    t("autoobserveLive.issues.shared.stopped", {
+      count: raw(String(best.count)),
+      total: raw(String(lines.length)),
+    });
   // When other states sit beside it, the state's chip label says which rows the sentence is about.
-  const text =
-    best.count === lines.length
+  const text = line.counted
+    ? raw(`${stopped()} ${line.shared}`)
+    : best.count === lines.length
       ? line.shared
       : t("autoobserveLive.incidents.sharedFor", { label: line.label, reason: line.shared });
   return { text, covers: (l) => keyOf(l) === key };
@@ -374,13 +483,27 @@ export const openedText = (
   item: AutoObserveIncidentItem,
   now: number,
 ): I18nText =>
-  t("autoobserveLive.incidents.opened", {
+  t("autoobserveLive.incidents.started", {
     when: agoText(
       t,
       locale,
-      Math.max(0, Math.floor((now - item.incident.created_at / 1000) / 60_000)),
+      Math.max(0, Math.floor((now - item.finding.first_seen_at / 1000) / 60_000)),
     ),
   });
+
+/** "Incident opened {gap} later" when the incident opened well after the signal started. */
+export const openedLaterText = (
+  t: TranslateFn,
+  locale: string,
+  item: AutoObserveIncidentItem,
+): I18nText | null => {
+  const gapMs = item.incident.created_at / 1000 - item.finding.first_seen_at / 1000;
+  return gapMs >= OPENED_LATER_MS
+    ? t("autoobserveLive.incidents.openedLater", {
+        gap: spanText(locale, Math.floor(gapMs / 60_000)),
+      })
+    : null;
+};
 
 export const pagingNote = (t: TranslateFn): I18nText => t("autoobserveLive.incidents.pagingNote");
 
@@ -424,7 +547,7 @@ export const analysisLink = (org: string, id: string): IncidentRoute => ({
   query: { org_identifier: org, tab: "incidentAnalysis" },
 });
 
-// A run's step attaches just after the run ends and no served time marks that end, so the client notes when it saw it.
+// An older server sends no run end, so the client notes when it first saw the run ended.
 const runEndSeenMs = new Map<string, number>();
 
 const awaitsStep = (item: AutoObserveIncidentItem, nowMs: number): boolean => {
@@ -433,6 +556,8 @@ const awaitsStep = (item: AutoObserveIncidentItem, nowMs: number): boolean => {
   if (!run.run_id || run.state !== "completed" || !view) return false;
   // A ready step from an earlier run still waits for this run's step.
   if (view.step.run_id === run.run_id) return false;
+  const ended = run.summary?.ended_at;
+  if (typeof ended === "number") return nowMs - ended / 1000 < CONTEXT_GRACE_MS;
   const seen = runEndSeenMs.get(run.run_id) ?? nowMs;
   runEndSeenMs.set(run.run_id, seen);
   return nowMs - seen < CONTEXT_GRACE_MS;
@@ -510,6 +635,8 @@ export const issuesCopy = (t: TranslateFn) => ({
   offDesc: t("autoobserveLive.incidents.emptyOff.desc"),
   filterEmptyTitle: t("autoobserve.issues.emptyTitle"),
   filterEmptyDesc: t("autoobserve.issues.emptyDescription"),
+  missing: t("autoobserveLive.issues.missing"),
+  missingFailed: t("autoobserveLive.issues.missingFailed"),
 });
 
 export const issuesEmptyTitle = (t: TranslateFn, range: IssuesRange): I18nText =>

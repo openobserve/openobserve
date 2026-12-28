@@ -178,6 +178,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="hover:bg-muted/50 pe-page-edge flex items-center ps-[calc(var(--spacing-page-edge)+0.375rem)]"
           @focusin="index === displayValues.length - 1 && loadFromFocus()"
         >
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the row click is a mouse shortcut; the checkbox inside is the keyboard control -->
           <div
             class="flex min-h-7 min-w-0 flex-1 items-center gap-1 py-0.5"
             :class="showMultiSelect ? 'cursor-pointer' : ''"

@@ -30,7 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               icon-left="history"
               icon-right="arrow-drop-down"
               data-test="rum-analytics-funnel-recent-btn"
-              >{{ t("rum.analytics.funnel.recent") }}</OButton
+              ><span class="max-md:sr-only">{{ t("rum.analytics.funnel.recent") }}</span></OButton
             >
           </template>
           <ODropdownItem
@@ -44,7 +44,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </ODropdown>
         <span
           v-if="recent.length"
-          class="border-border-default mx-1 h-5 border-s"
+          class="border-border-default mx-1 h-5 border-s max-md:hidden"
           aria-hidden="true"
         />
         <span>
@@ -67,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :disabled="dashboardsLocked || !dashboardReady"
             data-test="rum-analytics-funnel-add-dashboard-btn"
             @click="dashboardOpen = true"
-            >{{ t("rum.analytics.dashboard.add") }}</OButton
+            ><span class="max-md:sr-only">{{ t("rum.analytics.dashboard.add") }}</span></OButton
           >
           <OTooltip v-if="dashboardsLocked" :content="dashboardsLockedReason" />
           <OTooltip v-else-if="!dashboardReady" :content="dashboardTip" />

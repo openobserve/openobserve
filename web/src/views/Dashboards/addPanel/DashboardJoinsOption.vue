@@ -133,25 +133,12 @@ export interface Query {
   };
 }
 
-export interface DashboardPanelData {
-  data: {
-    queries: Query[];
-    queryType?: string;
-  };
-  layout: {
-    currentQueryIndex: number;
-  };
-}
-
 const JOIN_LOGICAL_OPERATORS = {
   AND: "AND",
-  OR: "OR",
 } as const;
 
 const JOIN_TYPES = {
   INNER: "inner",
-  LEFT: "left",
-  RIGHT: "right",
 } as const;
 
 export default defineComponent({

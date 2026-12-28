@@ -6,6 +6,7 @@
     :class="{ 'bg-accent/10!': grouped }"
     :data-test="expandable ? rowTestIds.expand : undefined"
   >
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drag grip; the row's axis buttons add the field by keyboard -->
     <span
       v-if="drag"
       :class="[

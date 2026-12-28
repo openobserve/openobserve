@@ -79,12 +79,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <OFormSection :title="t('telemetryAdvisor.settings.rulesHeading')">
         <dl
-          class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm"
+          class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm max-md:grid-cols-1 max-md:gap-y-0"
           data-test="telemetry-advisor-settings-rules"
         >
           <template v-for="rule in rules" :key="rule.key">
             <dt class="font-medium">{{ rule.label }}</dt>
-            <dd class="text-text-secondary">{{ rule.text }}</dd>
+            <dd class="text-text-secondary max-md:pb-2">{{ rule.text }}</dd>
           </template>
         </dl>
         <OText variant="meta" as="p" class="mt-3">{{

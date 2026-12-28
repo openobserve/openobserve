@@ -1383,7 +1383,7 @@ function widenTo(period: string) {
               "
             />
           </OButton>
-          <div class="w-60 shrink-0">
+          <div class="w-60 shrink-0 max-md:w-auto max-md:min-w-0 max-md:flex-1">
             <OSelect
               :aria-label="t('siem.aria.stream')"
               :model-value="selectedStream"

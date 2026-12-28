@@ -279,7 +279,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-model="activeTabModel"
         dense
         align="left"
-        class="min-w-0 shrink-0"
+        class="max-w-full min-w-0 shrink-0"
         data-test="trace-details-sidebar-tabs"
       >
         <!-- LLM Preview Tab (conditional - shown first for LLM traces) -->
@@ -610,6 +610,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <template #field-dropdown="{ field, value: fieldValue }">
                 <ul class="m-0 flex list-none flex-col p-0">
+                  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the button inside is the keyboard control and its click bubbles here -->
                   <li
                     v-for="action in filterActions"
                     :key="action.operator"
@@ -669,6 +670,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <AttributeValueCell :field="row.field" :value="row.value">
                   <template #dropdown="{ field, value: fieldValue }">
                     <ul class="m-0 flex list-none flex-col p-0">
+                      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the button inside is the keyboard control and its click bubbles here -->
                       <li
                         v-for="action in filterActions"
                         :key="action.operator"
@@ -799,7 +801,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="trace-details-sidebar-no-events"
           />
         </OTabPanel>
-        <OTabPanel name="error" class="h-full">
+        <OTabPanel name="error" class="@container/error-tab h-full">
           <TraceErrorTab
             :span="span"
             :search-query="searchQuery"
@@ -3054,10 +3056,12 @@ export default defineComponent({
   th {
   }
 
-  th:first-child,
-  td:first-child {
-    width: 12.5rem;
-    min-width: 12.5rem;
+  @container error-tab (min-width: 40rem) {
+    th:first-child,
+    td:first-child {
+      width: 12.5rem;
+      min-width: 12.5rem;
+    }
   }
 
   th:nth-child(2),
@@ -3169,10 +3173,6 @@ export default defineComponent({
 }
 
 .traces-correlated-metrics-container {
-  :deep(.dimension-sidebar) {
-    padding-left: 0.25rem;
-  }
-
   :deep(.dimension-sidebar-search-container) {
     padding: 0.375rem 0.2rem !important;
   }
@@ -3180,9 +3180,5 @@ export default defineComponent({
 
 .traces-correlated-logs-container :deep(.logs-table-container .o2-scroll-container) {
   height: 100% !important;
-}
-
-.traces-events-table-container :deep(.table-container) {
-  border-radius: 0 !important;
 }
 </style>

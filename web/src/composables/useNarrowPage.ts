@@ -13,13 +13,19 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import type { App } from "vue";
-import Logs from "./logs/Index.vue";
-import AppTraces from "./traces/Index.vue";
+import { computed, type ComputedRef } from "vue";
 
-export default {
-  install: (app: App) => {
-    app.component("zinc-logs", Logs);
-    app.component("zinc-traces", AppTraces);
-  },
-};
+import useBreakpoint from "@/composables/useBreakpoint";
+import { useMainWidth } from "@/composables/useMainWidth";
+
+/** Mirrors the `@max-4xl/page` variant, so JS-driven layout switches with the CSS. */
+export const NARROW_PAGE_PX = 896;
+
+/** Below `lg`, or a laptop whose open assistant leaves the page a tablet's width. */
+export default function useNarrowPage(): ComputedRef<boolean> {
+  const { lgUp } = useBreakpoint();
+  const mainWidthPx = useMainWidth();
+  return computed(
+    () => !lgUp.value || (mainWidthPx.value > 0 && mainWidthPx.value < NARROW_PAGE_PX),
+  );
+}

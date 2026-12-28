@@ -3,7 +3,6 @@
 // min/max are validated only for numeric configs; categorical/boolean hide and drop them, so no "≥1 category" rule.
 
 import { z } from "zod";
-import type { ScoreDataType } from "@/services/online-evals.service";
 
 // Stable-identifier rule (lowercase letters, digits, underscores). Only enforced
 // on create — in edit the name is immutable (the input is disabled).
@@ -91,6 +90,3 @@ export const makeScoreConfigSchema = (
 // Intentionally NO categorical "≥1 category" rule — empty categorical is allowed.
 
 export type ScoreConfigForm = z.infer<ReturnType<typeof makeScoreConfigSchema>>;
-
-// Re-exported so the component can keep its `ScoreDataType` typing.
-export type { ScoreDataType };

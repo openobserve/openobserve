@@ -32,6 +32,8 @@ import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
+import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { useNow } from "@/composables/useNow";
 import {
@@ -71,6 +73,11 @@ const rows = computed<McpGrantRow[]>(
 );
 const revoke = useMutation(revokeMyGrantMutation());
 const narrow = useMutation(narrowMyGrantMutation());
+
+const busyRow = computed(() => {
+  if (narrow.isPending.value) return narrow.variables.value?.grantId;
+  return revoke.isPending.value ? revoke.variables.value?.grantId : undefined;
+});
 
 const notice = ref<Notice | null>(null);
 // ConfirmDialog closes before it confirms, so the target outlives the open flag.
@@ -266,7 +273,7 @@ const identity = (row: McpGrantRow) => ({
         dense
         :inline-actions="failedNotice"
         :content="noticeLine"
-        class="max-w-2xl"
+        class="max-w-2xl max-xl:max-w-lg @max-4xl/page:flex-1"
         :data-test="`connected-apps-notice-${notice.kind}`"
       >
         <template v-if="failedNotice" #actions>
@@ -296,6 +303,7 @@ const identity = (row: McpGrantRow) => ({
         :org="org"
         page="mine"
         test-id="connected-apps-region"
+        class="max-xl:max-w-lg @max-4xl/page:flex-1"
       />
       <ORefreshButton
         layout="inline"
@@ -348,6 +356,7 @@ const identity = (row: McpGrantRow) => ({
             v-if="row.access === 'role'"
             variant="outline"
             size="sm"
+            class="max-md:hidden"
             :loading="narrow.isPending.value && narrow.variables.value?.grantId === row.id"
             :data-test="`connected-apps-make-read-only-${row.id}`"
             @click.stop="makeReadOnly(row)"
@@ -357,12 +366,43 @@ const identity = (row: McpGrantRow) => ({
           <OButton
             variant="outline-destructive"
             size="sm"
+            class="max-md:hidden"
             :loading="revoke.isPending.value && revoke.variables.value?.grantId === row.id"
             :data-test="`connected-apps-revoke-${row.id}`"
             @click.stop="askRevoke(row)"
           >
             {{ t("mcpOAuth.revoke") }}
           </OButton>
+          <ODropdown side="bottom" align="end">
+            <template #trigger>
+              <OButton
+                icon-left="more-vert"
+                :aria-label="t('common.moreActions')"
+                variant="ghost"
+                size="icon-xs-sq"
+                class="md:hidden"
+                :loading="busyRow === row.id"
+                :data-test="`connected-apps-${row.id}-menu`"
+                @click.stop
+              />
+            </template>
+            <ODropdownItem
+              v-if="row.access === 'role'"
+              icon-left="visibility"
+              :data-test="`connected-apps-make-read-only-${row.id}-menu`"
+              @select="makeReadOnly(row)"
+            >
+              {{ t("mcpOAuth.makeReadOnly") }}
+            </ODropdownItem>
+            <ODropdownItem
+              icon-left="link-off"
+              variant="destructive"
+              :data-test="`connected-apps-revoke-${row.id}-menu`"
+              @select="askRevoke(row)"
+            >
+              {{ t("mcpOAuth.revoke") }}
+            </ODropdownItem>
+          </ODropdown>
         </div>
       </template>
       <template #error>

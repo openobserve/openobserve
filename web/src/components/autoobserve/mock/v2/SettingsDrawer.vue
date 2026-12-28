@@ -104,13 +104,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
         <div v-if="advancedOpen" class="flex flex-col gap-8">
           <DrawerSection :title="t('autoobserve2.settingsDrawer.perKind')">
-            <!-- OSelect drops its id on the popover trigger, so a wrapping label names it; prevent stops a second toggle. -->
-            <label
+            <div
               v-for="kind in kinds"
               :key="kind.id"
               class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
               :data-test="`autoobserve2-settings-kind-${kind.id}`"
-              @click.prevent
             >
               <div class="flex min-w-0 flex-1 basis-48 flex-col">
                 <span class="text-text-heading text-sm">{{ t(kind.name) }}</span>
@@ -121,29 +119,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OSelect
                 v-model="autonomyModes[kind.id]"
                 :options="kindOptions(kind)"
+                :aria-label="t(kind.name)"
                 size="sm"
                 width="sm"
               />
-            </label>
+            </div>
           </DrawerSection>
 
           <DrawerSection :title="t('autoobserve2.settingsDrawer.digestDay')">
-            <label @click.prevent>
-              <span class="sr-only">{{ t("autoobserve2.settingsDrawer.digestDay") }}</span>
-              <OSelect v-model="digestDay" :options="dayOptions" />
-            </label>
+            <OSelect
+              v-model="digestDay"
+              :options="dayOptions"
+              :aria-label="t('autoobserve2.settingsDrawer.digestDay')"
+            />
           </DrawerSection>
           <DrawerSection :title="t('autoobserve2.settingsDrawer.excluded')">
-            <label @click.prevent>
-              <span class="sr-only">{{ t("autoobserve2.settingsDrawer.excluded") }}</span>
-              <OSelect
-                v-model="excluded"
-                :placeholder="t('autoobserve2.settingsDrawer.excludedNone')"
-                :options="serviceOptions"
-                multiple
-                searchable
-              />
-            </label>
+            <OSelect
+              v-model="excluded"
+              :aria-label="t('autoobserve2.settingsDrawer.excluded')"
+              :placeholder="t('autoobserve2.settingsDrawer.excludedNone')"
+              :options="serviceOptions"
+              multiple
+              searchable
+            />
           </DrawerSection>
         </div>
       </div>

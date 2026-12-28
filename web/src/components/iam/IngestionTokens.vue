@@ -420,7 +420,7 @@ export default defineComponent({
         resizable: true,
         hideable: true,
         size: COL.name,
-        minSize: 160,
+        minSize: 200,
         meta: { align: "left", flex: true },
       },
       {
@@ -431,7 +431,7 @@ export default defineComponent({
         resizable: true,
         hideable: true,
         size: 240,
-        // Flex floors (name 160 + description 80 + token 110 + splunk 110) plus the
+        // Flex floors (name 200 + description 80 + token 110 + splunk 110) plus the
         // fixed columns must stay under ~950px, or narrow windows scroll sideways.
         // Description truncates behind a tooltip, so it has the lowest floor.
         minSize: 80,
@@ -465,7 +465,7 @@ export default defineComponent({
         accessorKey: "enabled",
         sortable: true,
         hideable: true,
-        size: 120,
+        size: 104,
         meta: { align: "left" },
       },
       {
@@ -475,7 +475,7 @@ export default defineComponent({
         sortable: true,
         resizable: true,
         hideable: true,
-        size: COL.owner,
+        size: 200,
         meta: { align: "left" },
       },
       {

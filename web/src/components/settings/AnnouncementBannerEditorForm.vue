@@ -50,7 +50,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-model="splitPct"
         class="h-full"
         unit="%"
-        :horizontal="isMobile"
+        :horizontal="narrowPage"
         :limits="[35, 70]"
         separator-class="field-list-separator"
       >
@@ -569,6 +569,7 @@ import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vu
 import EditorDraftLeaveDialog from "@/components/common/drafts/EditorDraftLeaveDialog.vue";
 import { useEditorDraft, type EditorDraftLeaveChoice } from "@/composables/useEditorDraft";
 import useBreakpoint from "@/composables/useBreakpoint";
+import useNarrowPage from "@/composables/useNarrowPage";
 import OButton from "@/lib/core/Button/OButton.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
@@ -662,6 +663,7 @@ const { t } = useI18nTyped();
 const store = useStore();
 const router = useRouter();
 const { isMobile } = useBreakpoint();
+const narrowPage = useNarrowPage();
 const { update, isPending } = useAnnouncementConfigUpdate();
 
 const FORM_ID = "announcement-banner-editor-form";
@@ -688,7 +690,7 @@ const index = props.index;
 let original = props.original;
 
 const isNew = computed(() => index === null);
-const splitPct = ref(55);
+const splitPct = ref(narrowPage.value ? 65 : 55);
 const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const saveError = ref<I18nText | "">("");
 const conflict = ref(false);

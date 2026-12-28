@@ -23,6 +23,11 @@ const dnd = vi.hoisted(() => ({ pipelineObj: null as any }));
 vi.mock("@/composables/useBreakpoint", () => ({
   default: () => ({ lgUp: breakpoint.lgUp }),
 }));
+vi.mock("@/composables/useMainWidth", async () => {
+  const { ref } = await import("vue");
+  const width = ref(0);
+  return { mainWidth: width, useMainWidth: () => width };
+});
 
 // Mock dependencies
 vi.mock("@/utils/zincutils", () => ({
@@ -137,6 +142,7 @@ let mockOnNodesChange: any;
 let mockOnEdgesChange: any;
 let mockOnConnect: any;
 let mockValidateConnection: any;
+const mockOpenSourcePicker = vi.fn();
 
 vi.mock("./useDnD", () => ({
   default: () => {
@@ -168,6 +174,7 @@ vi.mock("./useDnD", () => ({
       onEdgesChange: mockOnEdgesChange,
       onConnect: mockOnConnect,
       validateConnection: mockValidateConnection,
+      openSourcePicker: mockOpenSourcePicker,
       pipelineObj: mockPipelineObj,
     };
   },
@@ -268,6 +275,12 @@ describe("PipelineFlow.vue", () => {
     const startNode = wrapper.find('[data-test="pipeline-flow-start-node"]');
     expect(startNode.exists()).toBe(true);
     expect(startNode.text()).toBe("Choose a Source");
+  });
+
+  it.each(["Enter", " "])("opens the source picker from the start node with %j", async (key) => {
+    wrapper = mountComponent();
+    await wrapper.find('[data-test="pipeline-flow-start-node"]').trigger("keydown", { key });
+    expect(mockOpenSourcePicker).toHaveBeenCalledTimes(1);
   });
 
   // Test 9: Empty canvas text is hidden when nodes exist
@@ -555,6 +568,22 @@ describe("PipelineFlow.vue", () => {
       await new Promise((resolve) => setTimeout(resolve, 150));
 
       expect(mockFitView).toHaveBeenCalledWith({ padding: 1 });
+    });
+
+    it("re-fits when an open assistant narrows the page on desktop", async () => {
+      const { mainWidth } = (await import("@/composables/useMainWidth")) as any;
+      await mountAndSettle();
+      wrapper.vm.pipelineObj.currentSelectedPipeline = { nodes: [{ id: "n1" }], edges: [] };
+      await nextTick();
+      expect(mockFitView).not.toHaveBeenCalled();
+
+      mainWidth.value = 780;
+      await nextTick();
+      wrapper.vm.vueFlowRef = { fitView: mockFitView };
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      mainWidth.value = 0;
+
+      expect(mockFitView).toHaveBeenCalledTimes(1);
     });
 
     it("does not re-fit a loaded pipeline on desktop", async () => {

@@ -96,7 +96,9 @@ const childReason = (
         />
       </div>
 
-      <div class="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
+      <div
+        class="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3 xl:@max-4xl/page:grid-cols-2"
+      >
         <div
           v-for="(child, index) in rows"
           :key="child.alert_id"

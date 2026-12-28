@@ -134,6 +134,20 @@ describe("AlertInsightsContextMenu - keyboard / outside click", () => {
     w.unmount();
   });
 
+  it.each([
+    ["edit-alert", "Enter", "edit-alert"],
+    ["edit-alert", " ", "edit-alert"],
+    ["view-history", "Enter", "view-history"],
+    ["cancel", " ", "close"],
+  ])("menu item %s is focusable and acts on key %j", async (item, key, event) => {
+    const w = await mountComp({ value: "My Alert", panelId: "Panel_Dedup_Impact" });
+    const el = w.find(`[data-test="context-menu-${item}"]`);
+    expect(el.attributes()).toMatchObject({ role: "menuitem", tabindex: "0" });
+    await el.trigger("keydown", { key });
+    expect(w.emitted(event)).toHaveLength(1);
+    w.unmount();
+  });
+
   it("click outside triggers close emit", async () => {
     const w = await mountComp();
     document.dispatchEvent(new MouseEvent("click", { bubbles: true }));

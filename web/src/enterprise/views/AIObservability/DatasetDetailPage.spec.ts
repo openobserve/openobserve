@@ -76,7 +76,7 @@ vi.mock("@/lib/core/PageLayout/OPageLayout.vue", () => ({
     props: ["back"],
     template: `<div class="o-page-layout">
       <button v-if="back" data-test="app-page-header-back" @click="back.onClick?.()" />
-      <slot name="actions" /><slot />
+      <slot name="actions-overflow" /><slot name="actions" /><slot />
     </div>`,
   },
 }));

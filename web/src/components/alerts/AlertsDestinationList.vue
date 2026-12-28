@@ -119,7 +119,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OSearchInput
                 v-model="filterQuery"
                 data-test="destination-list-search-input"
-                class="min-w-0 flex-1 max-md:min-w-40"
+                class="min-w-0 flex-1 max-md:min-w-32"
                 :placeholder="t('alert_destinations.search')"
               />
             </div>
