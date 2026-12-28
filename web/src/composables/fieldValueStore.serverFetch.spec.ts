@@ -358,18 +358,20 @@ describe("requestFieldValues — when things go wrong", () => {
 });
 
 describe("fieldValuesUnavailable — telling a failure from an empty answer", () => {
-  it("is false before anything was asked, after an empty answer and for a field the stream lacks", async () => {
+  it("is false before anything was asked, after an empty answer and for a missing field or stream", async () => {
     const store = await freshStore();
     expect(store.fieldValuesUnavailable(ctx, "region")).toBe(false);
     vi.mocked(streamService.fieldValues).mockResolvedValue(apiResponse([]) as any);
     await store.requestFieldValues(ctx, "region");
     expect(store.fieldValuesUnavailable(ctx, "region")).toBe(false);
 
-    vi.mocked(streamService.fieldValues).mockRejectedValue({
-      response: { status: 400, data: { code: 20004 } },
-    });
-    await expect(store.requestFieldValues(ctx, "no_such_label")).resolves.toEqual([]);
-    expect(store.fieldValuesUnavailable(ctx, "no_such_label")).toBe(false);
+    for (const code of [20002, 20004]) {
+      vi.mocked(streamService.fieldValues).mockRejectedValue({
+        response: { status: 400, data: { code } },
+      });
+      await expect(store.requestFieldValues(ctx, `missing_${code}`)).resolves.toEqual([]);
+      expect(store.fieldValuesUnavailable(ctx, `missing_${code}`)).toBe(false);
+    }
   });
 
   it("is true after a failed request, and stays true through the cooldown", async () => {

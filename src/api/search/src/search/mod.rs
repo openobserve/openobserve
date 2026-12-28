@@ -619,7 +619,7 @@ pub(crate) async fn prepare_values(
     }
 
     let Some((req, field)) = search else {
-        let err = missing_field_error(ctx, &values_req).await;
+        let err = not_found_error(ctx, &values_req).await;
         return Err(Refusal::error(err, &ctx.trace_id));
     };
     Ok((ctx.search_input(req, cache), field, from as usize))
@@ -646,8 +646,17 @@ pub(crate) fn reshape_values_page(res: &mut SearchResponse, field: &str, from: u
     res.hits = vec![json::json!({ "field": field, "values": values })];
 }
 
-/// The error a SQL search gives for an unknown field: clients tell it from a failed search by code.
-async fn missing_field_error(ctx: &SearchCtx, req: &ValuesRequest) -> infra::errors::Error {
+/// The error a SQL search gives for an unknown stream or field: clients tell these from a failed
+/// search by code.
+async fn not_found_error(ctx: &SearchCtx, req: &ValuesRequest) -> infra::errors::Error {
+    match infra::schema::get(&ctx.org_id, &req.stream_name, ctx.stream_type).await {
+        Err(e) => return e,
+        Ok(schema) if schema.fields().is_empty() => {
+            return ErrorCodes::SearchStreamNotFound(req.stream_name.clone()).into();
+        }
+        Ok(_) => {}
+    }
+
     let err = ErrorCodes::SearchFieldNotFound(format!("No field named {}.", req.fields[0]));
     let streams = std::slice::from_ref(&req.stream_name);
     enrich_field_error(err.into(), &ctx.org_id, ctx.stream_type, streams).await
@@ -1499,7 +1508,7 @@ mod tests {
     // Enterprise `authorize` checks real grants, which the test account has none of.
     #[cfg(not(feature = "enterprise"))]
     #[tokio::test]
-    async fn prepare_values_checks_the_time_before_it_refuses_a_missing_field() {
+    async fn prepare_values_checks_the_time_before_it_refuses_a_missing_stream() {
         let user = UserEmail {
             user_id: "user@example.com".to_string(),
         };
@@ -1518,7 +1527,7 @@ mod tests {
         for (param, refused) in [
             ("start_time", "start_time is empty"),
             ("end_time", "end_time is empty"),
-            ("", "unknown field 'missing'"),
+            ("", "Search stream not found: logs"),
         ] {
             let values_req = values_request_from_url(&url, "logs", StreamType::Logs)
                 .ok()
@@ -1531,8 +1540,8 @@ mod tests {
                 .unwrap();
             let body: json::Value = json::from_slice(&body).unwrap();
             assert_eq!(body["message"], refused);
-            let missing_field = body["code"] == 20004;
-            assert_eq!(missing_field, param.is_empty(), "{body}");
+            let missing_stream = body["code"] == 20002;
+            assert_eq!(missing_stream, param.is_empty(), "{body}");
             url.insert(param.to_string(), "10".to_string());
         }
     }
