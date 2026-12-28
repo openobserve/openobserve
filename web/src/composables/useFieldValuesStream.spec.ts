@@ -400,6 +400,34 @@ describe("logs request parity", () => {
     expect(fieldValues.value.level).toMatchObject({ isLoading: false, errMsg: "held", values: [] });
   });
 
+  it("reads as ended when a field reset with nothing in flight had its state dropped", () => {
+    const { fetchFieldValues, fieldValues, resetFieldValues } = useFieldValuesStream(gt);
+    resetFieldValues("level", true);
+    fetchFieldValues({ ...LOGS_FIELD_VALUES_PARITY.quickSingle[0] });
+    lastCall().handlers.complete(lastCall().payload, "t1");
+    fieldValues.value = {};
+    resetFieldValues("level");
+    expect(fieldValues.value.level.settled).toBe(fieldValues.value.level.generation);
+  });
+
+  it("keeps the list a cancelled refetch left when its next page brings nothing", () => {
+    const stream = useFieldValuesStream(gt);
+    const { fieldValues } = stream;
+    const request = { ...LOGS_FIELD_VALUES_PARITY.quickSingle[0], size: 10 };
+    stream.fetchFieldValues({ ...request });
+    lastCall().handlers.data(lastCall().payload, {
+      type: "search_response_hits",
+      content: { results: { hits: [{ values: [hit("error", 3)] }] } },
+    });
+    lastCall().handlers.complete(lastCall().payload, "t1");
+    stream.resetFieldValues("level", true, true);
+    stream.fetchFieldValues({ ...request });
+    stream.cancelFieldStream("level");
+    stream.fetchMoreFieldValues({ ...request, size: 20 });
+    lastCall().handlers.complete(lastCall().payload, "t2");
+    expect(fieldValues.value.level.values).toEqual([{ key: "error", count: 3 }]);
+  });
+
   it("keeps a refetched list on screen, busy, until the new values replace it (X3)", () => {
     const { fetchFieldValues, fieldValues, resetFieldValues } = useFieldValuesStream(gt);
     const request = { ...LOGS_FIELD_VALUES_PARITY.quickSingle[0], size: 10 };
