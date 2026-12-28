@@ -45,13 +45,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="llm-top-errors-table"
       @row-click="onRowClick"
     >
-      <template #cell-message="{ value }">
-        <OTruncatedText v-if="value" as="span" class="text-error-600 block">{{
+      <template #cell-message="{ row, value }">
+        <OTruncatedText v-if="Number(row.described)" as="span" class="text-error-600 block">{{
           value
         }}</OTruncatedText>
-        <span v-else class="text-text-secondary italic">{{
-          t("aiObservability.panels.topErrors.noMessage")
-        }}</span>
+        <!-- No error text anywhere on the span: the row names the span that failed. -->
+        <OTruncatedText v-else as="span" class="text-text-secondary block italic">{{
+          t("aiObservability.panels.topErrors.failedSpan", { span: value || "—" })
+        }}</OTruncatedText>
       </template>
       <template #cell-operation="{ row }">
         <span class="flex min-w-0" data-test="llm-top-errors-where">
@@ -84,7 +85,9 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import LLMPanelCard from "./LLMPanelCard.vue";
-import { renderPanelSql, type LLMPanelDef } from "./config/llmInsightsPanels";
+import { errorMessageSql, renderPanelSql, type LLMPanelDef } from "./config/llmInsightsPanels";
+import useStreams from "@/composables/useStreams";
+import { textColumns } from "./utils/traceErrorSummary";
 import { useLLMStreamQuery } from "./composables/useLLMStreamQuery";
 import { useAiOnCancel } from "@/enterprise/composables/useAiCancelView";
 import type { LLMPanelDrill } from "./llmInsightsDrill";
@@ -108,8 +111,11 @@ const { t } = useI18nTyped();
 const store = useStore();
 const timezone = computed(() => store.state.timezone || "UTC");
 const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
+const { getStream } = useStreams(t);
 
 const rows = ref<any[]>([]);
+// The message expression the shown rows were grouped by, so a click selects the same spans.
+let rowsMessageSql = "";
 const loading = ref(false);
 const failed = ref(false);
 // A Cancel before the first answer leaves nothing known, which is not "no errors".
@@ -174,7 +180,18 @@ function whereParts(row: { operation?: string | null; operations?: number }): {
 }
 
 function onRowClick(row: any) {
-  emit("drill", { panel: props.panel, series: String(row.message ?? ""), atMicros: null });
+  emit("drill", {
+    panel: props.panel,
+    series: String(row.message ?? ""),
+    atMicros: null,
+    seriesSql: rowsMessageSql,
+  });
+}
+
+/** An unreadable schema leaves only the span name to group by. */
+async function streamTextColumns(stream: string): Promise<Set<string>> {
+  const schema = await getStream(stream, "traces", true).catch(() => null);
+  return textColumns(schema?.schema ?? []);
 }
 
 async function load() {
@@ -184,16 +201,20 @@ async function load() {
   failed.value = false;
   cancelled.value = false;
   try {
+    const errorMessage = errorMessageSql(await streamTextColumns(props.streamName));
+    if (mine !== seq) return;
     const sql = renderPanelSql(props.panel.query.sql, {
       stream: props.streamName,
       startTime: props.startTime,
       endTime: props.endTime,
       interval: "",
       agentFilter: props.agentFilter,
+      errorMessage,
     });
     const hits = (await executeQuery(sql, props.startTime, props.endTime)) as any[];
     if (mine !== seq) return;
     rows.value = hits;
+    rowsMessageSql = errorMessage.message;
     landed = true;
   } catch (e) {
     if (mine !== seq) return;

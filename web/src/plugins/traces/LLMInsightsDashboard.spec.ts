@@ -1572,13 +1572,22 @@ describe("LLMInsightsDashboard — traces chart drill", () => {
         $: { setupState: Record<string, unknown> & { onDrill: (d: unknown) => void } };
       }
     ).$.setupState;
-    const drill = (id: string) => {
+    const drill = (id: string, seriesSql?: string) => {
       const panel = LLM_INSIGHTS_PANELS.find((p) => p.id === id);
-      state.onDrill({ panel, series: "timeout", atMicros: null });
+      state.onDrill({ panel, series: "timeout", atMicros: null, seriesSql });
       return state.traceListSelection;
     };
-    expect(drill("top-errors")).toMatchObject({ seriesValue: "timeout", llmSpans: true });
-    expect(drill("failing-tools")).toMatchObject({ seriesValue: "timeout", llmSpans: undefined });
+    // The table grouped by an expression built from the stream's columns; the list filters on that one.
+    expect(drill("top-errors", "msg_expr")).toMatchObject({
+      seriesSql: "msg_expr",
+      seriesValue: "timeout",
+      llmSpans: true,
+    });
+    expect(drill("failing-tools")).toMatchObject({
+      seriesSql: "gen_ai_tool_name",
+      seriesValue: "timeout",
+      llmSpans: undefined,
+    });
   });
 });
 

@@ -33,6 +33,8 @@ export interface LLMPanelDrill {
   panel: LLMPanelDef;
   series: string | null;
   atMicros: number | null;
+  /** The series expression when it depends on the stream; else the panel's `drill.seriesSql`. */
+  seriesSql?: string;
 }
 
 /** The span column a page click filters on (a model series, a Cost by row). */

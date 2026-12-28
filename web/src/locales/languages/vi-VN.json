@@ -21704,6 +21704,7 @@
         "empty": "Không có lỗi trong khoảng thời gian này",
         "loadFailed": "Không thể tải các lỗi",
         "noMessage": "Không có thông báo lỗi",
+        "failedSpan": "{span} thất bại (không có nội dung lỗi)",
         "columns": {
           "message": "Lỗi",
           "where": "Vị trí",

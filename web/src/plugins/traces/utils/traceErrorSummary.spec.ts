@@ -14,7 +14,14 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { errorSpansDeepestFirst, spanErrorMessage, spanErrorText } from "./traceErrorSummary";
+import {
+  errorSpansDeepestFirst,
+  spanErrorMessage,
+  spanErrorText,
+  spanErrorTextSql,
+  textColumns,
+  toolResultErrorLine,
+} from "./traceErrorSummary";
 
 const span = (id: string, parent: string, extra: Record<string, unknown> = {}) => ({
   span_id: id,
@@ -139,5 +146,129 @@ describe("spanErrorText", () => {
       message: "",
       code: "",
     });
+  });
+
+  // Each source is read only when every more specific one is empty.
+  it("reads the sources most specific first", () => {
+    const span: Record<string, unknown> = {
+      status_message: "status",
+      exception_message: "exception attribute",
+      events: JSON.stringify([
+        { name: "exception", "exception.message": "event message", "exception.type": "EventType" },
+      ]),
+      error_message: "error message",
+      error_type: "ErrorType",
+      exception_type: "ExceptionType",
+      gen_ai_tool_call_result: JSON.stringify({
+        content: [{ text: "tool said no" }],
+        isError: true,
+      }),
+    };
+    const steps: Array<[string, () => void]> = [
+      ["status", () => delete span.status_message],
+      ["exception attribute", () => delete span.exception_message],
+      [
+        "event message",
+        () => (span.events = [{ name: "exception", "exception.type": "EventType" }]),
+      ],
+      ["error message", () => delete span.error_message],
+      ["ErrorType", () => delete span.error_type],
+      ["ExceptionType", () => delete span.exception_type],
+      ["EventType", () => delete span.events],
+      ["tool said no", () => delete span.gen_ai_tool_call_result],
+      ["", () => {}],
+    ];
+    for (const [expected, drop] of steps) {
+      expect(spanErrorText(span).message).toBe(expected);
+      drop();
+    }
+  });
+
+  it("reads the span's latest exception event", () => {
+    const events = [
+      { name: "exception", "exception.message": "first attempt" },
+      { name: "exception", "exception.message": "final attempt" },
+      { name: "log", message: "retry gave up" },
+    ];
+    expect(spanErrorText({ events }).message).toBe("final attempt");
+  });
+});
+
+describe("toolResultErrorLine", () => {
+  const failed = (text: string) =>
+    JSON.stringify({ content: [{ type: "text", text }], isError: true });
+
+  it("takes the last non-empty line, where a traceback or shell output puts the error", () => {
+    expect(
+      toolResultErrorLine(
+        failed("Traceback (most recent call last):\n  File \"x.py\"\nKeyError: 'judge'\n\n"),
+      ),
+    ).toBe("KeyError: 'judge'");
+  });
+
+  it("turns a trailing [exit code N] into exit N after that line", () => {
+    expect(toolResultErrorLine(failed("ls: cannot access 'x'\n\n\n[exit code 2]"))).toBe(
+      "ls: cannot access 'x' · exit 2",
+    );
+    expect(toolResultErrorLine(failed("[exit code 143]\n"))).toBe("exit 143");
+  });
+
+  it("keeps a single-line message whole", () => {
+    expect(toolResultErrorLine(failed("Path 'a.ts' not found"))).toBe("Path 'a.ts' not found");
+  });
+
+  it("reads only results marked failed", () => {
+    expect(toolResultErrorLine(JSON.stringify({ content: [{ text: "ok" }], isError: false }))).toBe(
+      "",
+    );
+    expect(toolResultErrorLine("plain output\n[exit code 1]")).toBe("");
+    expect(toolResultErrorLine(undefined)).toBe("");
+  });
+});
+
+describe("spanErrorTextSql", () => {
+  it("coalesces the sources in spanErrorText's order", () => {
+    const sql = spanErrorTextSql(
+      new Set([
+        "gen_ai_tool_call_result",
+        "exception_type",
+        "error_type",
+        "error_message",
+        "events",
+        "exception_message",
+        "status_message",
+      ]),
+    )!;
+    const at = (needle: string) => sql.indexOf(needle);
+    const positions = [
+      at("btrim(status_message)"),
+      at("btrim(exception_message)"),
+      at("'exception.message'"),
+      at("btrim(error_message)"),
+      at("btrim(error_type)"),
+      at("btrim(exception_type)"),
+      at("'exception.type'"),
+      at("json_get_bool(gen_ai_tool_call_result, 'isError')"),
+    ];
+    expect(positions.every((p) => p >= 0)).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    expect(sql.startsWith("COALESCE(")).toBe(true);
+  });
+
+  // A column the stream lacks fails the whole query, so it is never named.
+  it("names only the columns the stream has", () => {
+    expect(spanErrorTextSql(new Set(["status_message", "span_id"]))).toBe(
+      "NULLIF(btrim(status_message), '')",
+    );
+    expect(spanErrorTextSql(new Set(["span_id"]))).toBeNull();
+  });
+
+  it("takes only text columns from a schema", () => {
+    const fields = [
+      { name: "status_message", type: "Utf8" },
+      { name: "error_type", type: "Int64" },
+      { name: "events", type: "LargeUtf8" },
+    ];
+    expect([...textColumns(fields)]).toEqual(["status_message", "events"]);
   });
 });

@@ -21704,6 +21704,7 @@
         "empty": "Geen fouten in dit venster",
         "loadFailed": "Kon de fouten niet laden",
         "noMessage": "Geen foutmelding",
+        "failedSpan": "{span} mislukt (geen fouttekst)",
         "columns": {
           "message": "Fout",
           "where": "Waar",

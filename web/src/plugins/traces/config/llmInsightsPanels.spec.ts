@@ -12,12 +12,31 @@ import {
   renderPanelSql,
   compactSql,
   llmCallUsageSum,
-  ERROR_MESSAGE_SQL,
+  errorMessageSql,
   type LLMPanelDef,
 } from "./llmInsightsPanels";
 import { buildLLMPanelSchema } from "../llmPanelSchema";
 import { formatUnitValue, getUnitValue } from "@/utils/dashboard/convertDataIntoUnitValue";
 import { formatAxisTickValue } from "@/utils/dashboard/axisTickFormat";
+import { spanErrorTextSql } from "../utils/traceErrorSummary";
+
+describe("errorMessageSql", () => {
+  it("is the failed span's error text, else its span name, flagged by whether text was found", () => {
+    const columns = new Set(["status_message", "events"]);
+    const text = spanErrorTextSql(columns);
+    expect(errorMessageSql(columns)).toEqual({
+      message: `CASE WHEN span_status = 'ERROR' THEN COALESCE(${text}, operation_name) END`,
+      described: `CASE WHEN ${text} IS NULL THEN 0 ELSE 1 END`,
+    });
+  });
+
+  it("falls back to the span name, marked undescribed, when the stream has no error text column", () => {
+    expect(errorMessageSql(new Set(["span_id", "operation_name"]))).toEqual({
+      message: "CASE WHEN span_status = 'ERROR' THEN operation_name END",
+      described: "0",
+    });
+  });
+});
 
 describe("renderPanelSql", () => {
   // The placeholders are global — every occurrence must be replaced, not
@@ -359,14 +378,39 @@ describe("LLM_INSIGHTS_PANELS — registry invariants", () => {
   it("top-errors groups errored spans by message, most traces first, ties in a stable order", () => {
     const top = LLM_INSIGHTS_PANELS.find((p) => p.id === "top-errors")!;
     expect(top.type).toBe("error-table");
-    expect(top.drill).toEqual({ seriesSql: ERROR_MESSAGE_SQL, errored: true, llmSpans: true });
-    const sql = compactSql(top.query.sql);
-    expect(sql).toContain(`${ERROR_MESSAGE_SQL} as message`);
+    expect(top.drill).toEqual({ errored: true, llmSpans: true });
+    const error = errorMessageSql(new Set(["status_message"]));
+    const sql = renderPanelSql(top.query.sql, {
+      stream: "s",
+      startTime: 0,
+      endTime: 1,
+      interval: "",
+      errorMessage: error,
+    });
+    // Grouped, shown and drilled by one expression, so a click lands on the spans the row counted.
+    expect(sql).toContain(
+      `SELECT ${error.message} as message, MAX(${error.described}) as described`,
+    );
+    expect(sql).toContain(`GROUP BY ${error.message} ORDER BY`);
     for (const alias of ["as operation", "as operations", "as traces", "as last_seen"]) {
       expect(sql).toContain(alias);
     }
     expect(sql).toContain("WHERE span_status = 'ERROR' AND gen_ai_operation_name IS NOT NULL");
     expect(sql).toMatch(/ORDER BY traces DESC, last_seen DESC, message LIMIT 10$/);
+  });
+
+  it("top-errors without the stream's columns names a failure by its span", () => {
+    const top = LLM_INSIGHTS_PANELS.find((p) => p.id === "top-errors")!;
+    const sql = renderPanelSql(top.query.sql, {
+      stream: "s",
+      startTime: 0,
+      endTime: 1,
+      interval: "",
+    });
+    expect(sql).toContain(
+      "SELECT CASE WHEN span_status = 'ERROR' THEN operation_name END as message, MAX(0) as described",
+    );
+    expect(sql).not.toContain("{{");
   });
 
   it("latency-trend is each model's p95 per time bucket, not stacked", () => {

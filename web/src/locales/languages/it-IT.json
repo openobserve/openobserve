@@ -21704,6 +21704,7 @@
         "empty": "Nessun errore in questa finestra",
         "loadFailed": "Impossibile caricare gli errori",
         "noMessage": "Nessun messaggio di errore",
+        "failedSpan": "{span} non riuscito (nessun testo di errore)",
         "columns": {
           "message": "Errore",
           "where": "Dove",

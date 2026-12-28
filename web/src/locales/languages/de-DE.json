@@ -21704,6 +21704,7 @@
         "empty": "Keine Fehler in diesem Zeitfenster",
         "loadFailed": "Fehler konnten nicht geladen werden",
         "noMessage": "Keine Fehlermeldung",
+        "failedSpan": "{span} fehlgeschlagen (kein Fehlertext)",
         "columns": {
           "message": "Fehler",
           "where": "Wo",

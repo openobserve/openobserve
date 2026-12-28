@@ -21702,6 +21702,7 @@
         "empty": "No errors in this window",
         "loadFailed": "Could not load the errors",
         "noMessage": "No error message",
+        "failedSpan": "{span} failed (no error text)",
         "columns": {
           "message": "Error",
           "where": "Where",

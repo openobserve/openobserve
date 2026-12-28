@@ -1399,7 +1399,8 @@ function onDrill(d: LLMPanelDrill) {
   const measure = d.panel.query.measures?.find((m) => t(m.labelKey) === d.series);
   // The title names the series; the only empty one is the Top errors row with no message.
   const series = d.series || t("aiObservability.panels.topErrors.noMessage");
-  const bySeries = !!drill.seriesSql && !agentOnly;
+  const seriesSql = d.seriesSql || drill.seriesSql;
+  const bySeries = !!seriesSql && !agentOnly;
   const bucket = { from: Math.max(start, props.startTime), to: Math.min(end, props.endTime) };
   // Traces binned by their first span are judged over the whole window, as the chart counted them.
   const byStart = !!drill.byTraceStart && d.atMicros !== null;
@@ -1408,7 +1409,7 @@ function onDrill(d: LLMPanelDrill) {
       startTime: byStart ? props.startTime : bucket.from,
       endTime: byStart ? props.endTime : bucket.to,
       ...(byStart ? { startedFrom: bucket.from, startedTo: bucket.to } : {}),
-      seriesSql: bySeries ? drill.seriesSql : undefined,
+      seriesSql: bySeries ? seriesSql : undefined,
       seriesValue: bySeries ? (d.series ?? undefined) : undefined,
       errored: measure?.errored ?? drill.errored,
       ...(agentOnly ? { agentOnly: true } : {}),
